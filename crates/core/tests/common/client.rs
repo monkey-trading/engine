@@ -59,8 +59,14 @@ impl Client {
     /// `admin`, with the harness's ML-DSA-65 key's signature beside this key's, as an operator whose ML-DSA-65 key
     /// id the log records sends it (`harness_pq`).
     pub fn admin_hybrid(&self, nonce: u64, command: AdminCommand) -> Command {
+        self.admin_paired(nonce, command, OPERATOR_SEED)
+    }
+
+    /// `admin`, with the signature of the ML-DSA-65 key from `pq_seed` (`pq_key`) beside this key's, as the pair of
+    /// an admin key the registry names sends it.
+    pub fn admin_paired(&self, nonce: u64, command: AdminCommand, pq_seed: u8) -> Command {
         let hash = admin_hash(&self.domain, &command, nonce, self.expires_at);
-        let auth = RequestAuth { pq: Some(harness_pq_auth(hash)), ..self.auth(nonce, hash) };
+        let auth = RequestAuth { pq: Some(pq_auth(pq_seed, hash)), ..self.auth(nonce, hash) };
         Command::SignedAdmin(Box::new(AdminRequest { command, auth }))
     }
 
@@ -110,19 +116,31 @@ impl Client {
 /// `OPERATOR_SEED`: the second half of every admin command the harness signs once an id is recorded, whichever
 /// ECDSA key signs the first.
 pub fn harness_pq() -> ExpandedSigningKey<MlDsa65> {
-    ExpandedSigningKey::from_seed(&Seed::from([OPERATOR_SEED; 32]))
+    pq_key(OPERATOR_SEED)
 }
 
 /// `harness_pq`'s public key.
 pub fn harness_pq_public() -> PqPublicKey {
-    PqPublicKey::from_bytes(&harness_pq().verifying_key().encode()).expect("an encoded key")
+    pq_public(OPERATOR_SEED)
 }
 
 /// `harness_pq`'s signature over `engine.hybrid.v1 ‖ digest`, beside its key.
 pub fn harness_pq_auth(digest: B256) -> PqAuth {
-    let signature = harness_pq().sign_deterministic(&pq_message(digest), &[]).expect("an empty context");
-    PqAuth {
-        public_key: harness_pq_public(),
-        signature: PqSignature::from_bytes(&signature.encode()).expect("3309 bytes"),
-    }
+    pq_auth(OPERATOR_SEED, digest)
+}
+
+/// The ML-DSA-65 key whose seed is 32 bytes of `seed`.
+pub fn pq_key(seed: u8) -> ExpandedSigningKey<MlDsa65> {
+    ExpandedSigningKey::from_seed(&Seed::from([seed; 32]))
+}
+
+/// `pq_key(seed)`'s public key.
+pub fn pq_public(seed: u8) -> PqPublicKey {
+    PqPublicKey::from_bytes(&pq_key(seed).verifying_key().encode()).expect("an encoded key")
+}
+
+/// `pq_key(seed)`'s signature over `engine.hybrid.v1 ‖ digest`, beside its key.
+pub fn pq_auth(seed: u8, digest: B256) -> PqAuth {
+    let signature = pq_key(seed).sign_deterministic(&pq_message(digest), &[]).expect("an empty context");
+    PqAuth { public_key: pq_public(seed), signature: PqSignature::from_bytes(&signature.encode()).expect("3309 bytes") }
 }

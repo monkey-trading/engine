@@ -378,18 +378,14 @@ impl Node {
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
     }
 
-    /// Turns rotation off, if it is on, and mirrors the timelock's installation of an operator, which
-    /// ends the turns.
+    /// Turns rotation off, if it is on, and mirrors the timelock's installation of an operator, which ends the turns.
     fn end_turns(&mut self) {
         if self.seq.engine.operator_election().rotation_enabled {
             self.turn_rotation_off();
         }
-        let installation = RegistryInstallation {
-            candidate: AccountId([0xc9; 20]),
-            admin_key: AccountId([0xd9; 20]),
-            block: 16,
-            chain_ref: "0x06:0".into(),
-        };
+        let (candidate, admin_key) = (AccountId([0xc9; 20]), AccountId([0xd9; 20]));
+        let installation =
+            RegistryInstallation { candidate, admin_key, admin_pq_key_id: None, block: 16, chain_ref: "0x06:0".into() };
         let events = self.seq.sequence(Command::InstallOperator(installation)).unwrap().expect("admitted");
         assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");
         assert!(self.seq.engine.daily_turns().in_effect.is_none(), "the installation left a turn in effect");
@@ -485,7 +481,8 @@ fn trader() -> AccountId {
 
 /// A second member of the set.
 fn other() -> SetMember {
-    SetMember { candidate: AccountId([0xc2; 20]), admin_key: AccountId([0xd2; 20]), weight: TokenUnits(1) }
+    let (candidate, admin_key) = (AccountId([0xc2; 20]), AccountId([0xd2; 20]));
+    SetMember { candidate, admin_key, admin_pq_key_id: None, weight: TokenUnits(1) }
 }
 
 /// A checkpoint at `seq`.

@@ -137,7 +137,9 @@ contract ParameterVoteHandler is Test {
         }
         uint32 before = schedule.setCount();
         vm.prank(address(registry));
-        schedule.adopt(++epoch, uint64(block.timestamp + delay), members, members, weights, true);
+        // The vote reads no ML-DSA-65 key id, so the set names zeros.
+        bytes32[] memory pqKeyIds = new bytes32[](count);
+        schedule.adopt(++epoch, uint64(block.timestamp + delay), members, members, pqKeyIds, weights, true);
         uint32 setId = schedule.setCount();
         if (setId == before) return;
         for (uint256 i = 0; i < count; ++i) {

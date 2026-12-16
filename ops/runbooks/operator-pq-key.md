@@ -34,19 +34,24 @@ computer that recovered the secp256k1 key from its public key therefore still co
   daily turns. Where votes govern activations and no daily turns run, it records the id right before
   the passed vote's V108 activation applies. A new log records the id with the operator at genesis.
   A configuration that names no ML-DSA-65 key activates no protocol
-  version after V107. The configurations in [config/release/](../../config/release) and
-  [production-node.toml](production-node.toml) name none, so the deployments that run them sign
-  with the secp256k1 key alone.
+  version after V107. [config/release/production.toml](../../config/release/production.toml) and
+  [production-node.toml](production-node.toml) name a placeholder, marked `REPLACE`, which the
+  deployment's own key replaces. Staging's configurations name none, so its members sign with the
+  secp256k1 key alone.
 - **The id stays.** No instruction or chain event removes it. Only `rotate-operator` moves it, and
   only to another pair, as [Rotating to a replacement key](#rotating-to-a-replacement-key)
   describes.
-- **Elections, installations and daily turns do not move the key.** Each names an admin key by its
-  address alone. From V108, the engine refuses each one that names another address when it comes
-  due, keeps the pair in effect, and raises a Warning: `election_refused`, `installation_refused` or
-  `turn_refused`. The candidate seated before a refused election keeps its seat, its share and its
-  time in office. A refused installation still ends the drawn turns and unseats the elected
-  candidate, as the registry does on chain, and the operator's share then follows the operator's
-  address until an election seats a candidate. [Alerts](alerts.md) says what to do for each.
+- **Elections, installations and daily turns hand over a pair.** From V111 the registry names every
+  admin key as a pair: a candidate registers its admin key's address and ML-DSA-65 key together, and
+  the timelock's `installOperator` names both. An election, an installation or a turn then hands the
+  whole pair to its candidate's admin key. One that the log mirrored before V111, or a turn from a
+  rotation set adopted before it, names an address alone. From V108, the engine refuses each such one
+  that names another address when it comes due, keeps the pair in effect, and raises a Warning:
+  `election_refused`, `installation_refused` or `turn_refused`. The candidate seated before a refused
+  election keeps its seat, its share and its time in office. A refused installation still ends the
+  drawn turns and unseats the elected candidate, as the registry does on chain, and the operator's
+  share then follows the operator's address until an election seats a candidate.
+  [Alerts](alerts.md) says what to do for each.
 - **Signing before the log records the id.** Until the log records the id, the engine takes the
   secp256k1 signature alone and refuses an ML-DSA-65 signature. `engine admin` and the workers read
   `pq_key_id` from `GET /v1/operator` before each instruction, and sign with the ML-DSA-65 key only
@@ -98,14 +103,12 @@ them without the passphrase. A wrong passphrase and an altered file are refused 
 
 Use this procedure to make a deployment's log record the key.
 
-**Do not name the key for a deployment that runs elections or daily turns on a release whose
-newest protocol version is V108.** From the activation on, the engine refuses every election,
-installation and turn that names another admin key, so the operator's key stays with the operator
-in effect. Such a deployment takes V108 together with the protocol version that carries the
-registry's ML-DSA-65 admin keys. Until then, a passed vote to activate V108 is refused, because no
-configuration of the deployment names a key whose id the log could record. A trading server whose
-configuration names the key refuses to start on a log that runs daily turns and records no id, and
-names this section.
+**A deployment that runs daily turns names the key from its log's genesis.** The rotation sets of a
+log that records no id name their members' admin addresses alone, so once the id were recorded, the
+engine would refuse every turn to another member. A trading server whose configuration names the key
+therefore refuses to start on a log that runs daily turns and records no id, and names this section.
+Such a deployment starts a new log, with a registry and schedule whose admin keys are pairs (V111),
+and every member's configuration names the key from that log's genesis.
 
 1. Add the line that `pq-keygen` printed to the configuration's `[operator]` table, beside
    `public_key`.
@@ -233,8 +236,9 @@ release reads it after a rollback; on a Ledger, the bundle is typed data, which 
 reads.
 
 `sign-admission` signs with both halves when you pass the key file with `--pq-key-file`. A holder of
-the enclave's keys requires both when the key that answers for the successor is the operator key
-that its log records, and the log records that key's ML-DSA-65 id. That is the case in an upgrade
+the enclave's keys requires both when the key that answers for the successor is a turn's admin key or
+the operator's that the registry names, whose ML-DSA-65 id the registry names beside it from V111,
+and when it is the operator key that its log records with that key's ML-DSA-65 id, as in an upgrade
 while rotation is off. [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take)
 gives the procedure.
 
@@ -301,10 +305,11 @@ Use this section when no copy of the key file opens, or when no one knows its pa
 secp256k1 key on the Ledger, with no copy of its seed, has the same effect.
 
 Every administrative instruction needs both halves of the pair in effect, and so does
-`rotate-operator`. Elections, installations and daily turns name an admin key's address alone, so
-none of them can move the key while the log records the id. The log is therefore left with no key
-that can sign an administrative instruction. Only a release whose protocol version carries an
-ML-DSA-65 key id with an installation lets the timelock install a new pair.
+`rotate-operator`. While operator rotation is off, the log is therefore left with no key that can
+sign an administrative instruction. From V111 the timelock's `installOperator` names a new pair, and
+the installation hands the log's key to it when it comes due, as
+[When no standby qualifies](standby.md#when-no-standby-qualifies) describes. While rotation is
+on, the next election or turn to another candidate hands over that candidate's pair.
 
 For clients, trading, deposits and withdrawals go on, because none of them needs an administrative
 instruction. No market can be listed or changed, and no status notice can be set. The benchmark

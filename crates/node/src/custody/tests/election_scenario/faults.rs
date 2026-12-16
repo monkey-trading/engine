@@ -34,7 +34,7 @@ use serde_json::json;
 use super::chain::{Chain, Parameters, delegateCall, setParametersCall, setRotationCall};
 use super::node::{Node, POSTED_CHECKPOINT_EVERY};
 use super::operator_share::{FLOOR_UNITS, next_epoch};
-use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, address, completed_through, monkey};
+use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, completed_through, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
 use crate::liveness::Released;
@@ -99,7 +99,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     );
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = SigningKey::from_slice(&[0x42; 32]).unwrap();
-    let mut chain = Chain::start(&signing, address(&deployer)).await;
+    let mut chain = Chain::start(&signing, &deployer).await;
     // `witness` reads Arbitrum's block number, which an `ArbSys` stand-in at 0x64 answers from Anvil's.
     let stand_in = deploy(&chain.provider, chain.accounts[0], "ChainArbSys.sol/ChainArbSys.json", &[]).await;
     let code: Bytes = chain.provider.request("eth_getCode", (stand_in, "latest")).await.unwrap();

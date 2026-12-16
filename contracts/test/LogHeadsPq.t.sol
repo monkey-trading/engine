@@ -256,7 +256,7 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(_heldHead().seq, forged.seq);
         _lapse();
         (uint64 promotedTurn, uint16 position) = schedule.promote();
-        (OperatorSchedule.Assignment memory promoted,) = schedule.assignmentOf(promotedTurn, position);
+        (OperatorSchedule.Assignment memory promoted,) = _assignmentOf(promotedTurn, position);
         assertEq(promoted.headSeq, first.seq, "the verified head's seq");
         assertEq(promoted.headLink, first.link, "the verified head's link");
     }
@@ -268,7 +268,7 @@ contract LogHeadsPqTest is LivenessTest {
         logHeads.verifyHead(1, _pqSign(later));
         _lapse();
         (uint64 promotedTurn, uint16 position) = schedule.promote();
-        (OperatorSchedule.Assignment memory promoted,) = schedule.assignmentOf(promotedTurn, position);
+        (OperatorSchedule.Assignment memory promoted,) = _assignmentOf(promotedTurn, position);
         assertEq(promoted.headSeq, later.seq);
         assertEq(promoted.headLink, later.link);
     }
@@ -311,7 +311,9 @@ contract LogHeadsPqTest is LivenessTest {
         _setRotation(false);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (deployerKey, deployerKey, _digest(0), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (deployerKey, deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG)
+            )
         );
         _setRotation(true);
         uint64 later = _nextTurn() + 1;

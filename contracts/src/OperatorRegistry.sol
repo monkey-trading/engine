@@ -3,10 +3,10 @@ pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
-import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {InputRecords} from "./InputRecords.sol";
+import {RegistrationCheck} from "./RegistrationCheck.sol";
 import {Staking} from "./Staking.sol";
 import {TurnHolding} from "./TurnHolding.sol";
 
@@ -51,9 +51,11 @@ interface IVault {
 /// fixed at deployment. While rotation is off and no drawn turn runs, the timelock alone may also
 /// install a new operator in effect (#502), the fallback for a failed operator whose key is gone, and
 /// move the registry to another vault and schedule (`setCustody`). The operator in effect, a candidate
-/// elected and waiting to take effect, and a member holding a turn cannot leave. A candidate registers
-/// an admin key only with that key's EIP-712 authorization, so no one can reserve a key the candidate
-/// advertised before it registers. A candidate's self-bond counts as the staking contract locks it now, so a
+/// elected and waiting to take effect, and a member holding a turn cannot leave. An admin key is a pair,
+/// a secp256k1 address and an ML-DSA-65 key, which the engine follows together. A candidate registers
+/// one only with both halves' EIP-712 authorization of that candidate and pair (`RegistrationCheck`), so
+/// no one can reserve a key the candidate advertised before it registers, or pair an authorization with
+/// another key. A candidate's self-bond counts as the staking contract locks it now, so a
 /// slash of it below the minimum leaves the candidate unqualified. `RotationChanged`, `Elected` and
 /// `OperatorInstalled`, the events the engine mirrors, are counted and hashed as they are emitted
 /// (`InputRecords`). The walk behind `holdsTurn` runs in a `TurnHolding` the registry deploys.
@@ -82,11 +84,14 @@ contract OperatorRegistry is InputRecords {
         uint64 livenessTimeout;
     }
 
-    /// @notice What a candidate registers. The release is the enclave build and config it runs:
-    /// its 48-byte SEV-SNP launch measurement and the SHA-256 of its config file. The enclave is
-    /// the address its enclave's key attests, which the vault's limited `setSigner` installs.
+    /// @notice What a candidate registers. Its admin key is a pair: `adminKey`, the secp256k1 address, and
+    /// `adminPqKey`, the 1,952-byte ML-DSA-65 public key, whose keccak256 is the key's PQ key id. The release is
+    /// the enclave build and config it runs: its 48-byte SEV-SNP launch measurement and the SHA-256 of its
+    /// config file. The enclave is the address its enclave's key attests, which the vault's limited
+    /// `setSigner` installs.
     struct Registration {
         address adminKey;
+        bytes adminPqKey;
         address enclave;
         uint256 bond;
         bytes launchDigest;
@@ -95,10 +100,11 @@ contract OperatorRegistry is InputRecords {
         string handoverEndpoint;
     }
 
-    /// @notice A registered candidate; `release` is `keccak256(launchDigest ‖ configHash)`, as the
-    /// vault names a release.
+    /// @notice A registered candidate; `adminPqKeyId` is its admin key's PQ key id, and `release` is
+    /// `keccak256(launchDigest ‖ configHash)`, as the vault names a release.
     struct Candidate {
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;
@@ -108,10 +114,11 @@ contract OperatorRegistry is InputRecords {
         string handoverEndpoint;
     }
 
-    /// @notice The operator in effect, and since when: its term starts there.
+    /// @notice The operator in effect, its admin key pair, and since when: its term starts there.
     struct Operator {
         address candidate;
         address adminKey;
+        bytes32 adminPqKeyId;
         bytes32 release;
         uint64 since;
     }
@@ -134,15 +141,17 @@ contract OperatorRegistry is InputRecords {
         uint64 epoch;
         address candidate;
         address adminKey;
+        bytes32 adminPqKeyId;
         bytes32 release;
         uint64 effectiveAt;
         bool promoted;
     }
 
-    /// @notice The initial operator in effect: the deployment's key and release. Its candidate
+    /// @notice The initial operator in effect: the deployment's key pair and release. Its candidate
     /// identity is its admin key's address.
     struct InitialOperator {
         address adminKey;
+        bytes32 adminPqKeyId;
         bytes launchDigest;
         bytes32 configHash;
     }
@@ -150,15 +159,6 @@ contract OperatorRegistry is InputRecords {
     /// @notice How long after its close an election takes effect, before the finality margin: the
     /// engine's notice for an operator key rotation.
     uint256 public constant NOTICE = 7 days;
-
-    /// @notice The EIP-712 type the admin key signs to authorize its registration by a candidate.
-    bytes32 public constant REGISTRATION_AUTHORIZATION_TYPEHASH =
-        keccak256("RegistrationAuthorization(address candidate,address adminKey,uint256 nonce)");
-
-    /// @dev The EIP-712 domain this registry signs registrations under, as the vault's vocabulary
-    /// builds it, without the inherited contract: the registry sits at the contract size limit.
-    bytes32 private constant DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
 
     /// @notice The largest candidate cap any parameters may set: with the one place beyond the cap the
     /// operator in effect may take, it bounds the gas of a close, which reads every candidate.
@@ -176,6 +176,10 @@ contract OperatorRegistry is InputRecords {
 
     /// @notice The contract this registry deployed to walk `holdsTurn`.
     TurnHolding public immutable turnHolding;
+
+    /// @notice The contract this registry deployed to check an admin key pair's authorization of a
+    /// registration: its digest (`RegistrationCheck.registrationDigest`) and both halves' signatures.
+    RegistrationCheck public immutable registrationCheck;
 
     /// @notice The deployment's timelock.
     TimelockController public immutable governance;
@@ -210,8 +214,18 @@ contract OperatorRegistry is InputRecords {
     /// @notice Each registered candidate's admin key's holder, so no two share a key.
     mapping(address adminKey => address candidate) public keyHolder;
 
+    /// @notice Each registered candidate's admin ML-DSA-65 key's holder, by PQ key id, so no two share one
+    /// and no rotation set names one twice.
+    mapping(bytes32 adminPqKeyId => address candidate) public pqKeyHolder;
+
+    /// @notice The PQ key id each admin key was first registered with, which binds the address to that ML-DSA-65
+    /// key for good: a re-registration of the address names the same key, so a rotation set that adopted the pair
+    /// names the key its candidate holds whenever the set draws it.
+    mapping(address adminKey => bytes32 adminPqKeyId) public pairedPqKeyId;
+
     /// @notice The nonce the admin key's next authorization is signed over: each registration under the key
-    /// consumes one, so an authorization registers once and a stale one never registers again.
+    /// consumes one, so an authorization registers once and a stale one never registers again. Read by
+    /// `registrationCheck`.
     mapping(address adminKey => uint256) public authorizationNonce;
 
     /// @notice Releases the timelock approved, keyed by `keccak256(abi.encode(candidate, release))`.
@@ -225,10 +239,11 @@ contract OperatorRegistry is InputRecords {
     /// candidate registered on another's release is never approved for it.
     mapping(bytes32 release => address candidate) public releaseOwner;
 
-    /// @dev A rotation set a close is choosing: its first `count` members, their admin keys and weights.
+    /// @dev A rotation set a close is choosing: its first `count` members, their admin key pairs and weights.
     struct Chosen {
         address[] members;
         address[] keys;
+        bytes32[] pqKeyIds;
         uint256[] weights;
         uint256 count;
     }
@@ -254,6 +269,9 @@ contract OperatorRegistry is InputRecords {
         string apiHostname,
         string handoverEndpoint
     );
+    /// @notice `candidate` registered the admin ML-DSA-65 public key `adminPqKey`, whose PQ key id is
+    /// `adminPqKeyId`, beside the address `CandidateRegistered` names.
+    event AdminPqKeyRegistered(address indexed candidate, bytes32 indexed adminPqKeyId, bytes adminPqKey);
     event CandidateDeregistered(address indexed candidate);
     event CandidateEnclaveChanged(address indexed candidate, address indexed enclave);
     /// @notice `candidate`'s candidacy moved to `release`; for the operator in effect, the release
@@ -269,16 +287,24 @@ contract OperatorRegistry is InputRecords {
 
     event EpochClosed(uint64 indexed epoch);
 
-    /// @notice The close of `epoch` elected `candidate`, whose `adminKey` and `release` take effect at
-    /// `effectiveAt`.
+    /// @notice The close of `epoch` elected `candidate`, whose admin key pair, `adminKey` and the ML-DSA-65 key
+    /// `adminPqKeyId`, and `release` take effect at `effectiveAt`.
     /// @dev A liveness promotion emits it too, so the engine mirrors a promotion as an election.
     event Elected(
-        uint64 indexed epoch, address indexed candidate, address adminKey, bytes32 release, uint64 effectiveAt
+        uint64 indexed epoch,
+        address indexed candidate,
+        address adminKey,
+        bytes32 adminPqKeyId,
+        bytes32 release,
+        uint64 effectiveAt
     );
 
-    /// @notice The timelock installed `candidate`, whose `adminKey` runs `release`, as the operator in
-    /// effect: the governance fallback for a failed operator whose key is gone (#502).
-    event OperatorInstalled(address indexed candidate, address indexed adminKey, bytes32 indexed release);
+    /// @notice The timelock installed `candidate`, whose admin key pair, `adminKey` and the ML-DSA-65 key
+    /// `adminPqKeyId`, runs `release`, as the operator in effect: the governance fallback for a failed operator
+    /// whose key is gone (#502).
+    event OperatorInstalled(
+        address indexed candidate, address indexed adminKey, bytes32 indexed release, bytes32 adminPqKeyId
+    );
 
     event ParametersChanged(Parameters parameters);
 
@@ -297,6 +323,9 @@ contract OperatorRegistry is InputRecords {
     error ReleaseNotApproved(bytes32 release);
     error CandidateCapReached(uint256 cap);
     error AdminKeyTaken(address candidate);
+    error AdminPqKeyTaken(address candidate);
+    error AdminKeyPaired(bytes32 adminPqKeyId);
+    error NoPqKey();
     error ReleaseTaken(address candidate);
     error BondBelowMinimum(uint256 bond, uint256 minimum);
     error OperatorCannotLeave();
@@ -340,6 +369,7 @@ contract OperatorRegistry is InputRecords {
             revert InvalidGovernance();
         }
         if (initial.adminKey == address(0)) revert ZeroAddress();
+        if (initial.adminPqKeyId == 0) revert NoPqKey();
         if (
             minimums_.epochLength == 0 || minimums_.livenessTimeout == 0 || minimums_.maxCandidates == 0
                 || maximums_.eligibilityBps > BPS || maximums_.quorumBps > BPS
@@ -352,8 +382,9 @@ contract OperatorRegistry is InputRecords {
         governance = governance_;
         staking = new Staking(monkey_, cooldownSeconds_, epochSeconds_);
         turnHolding = new TurnHolding();
+        registrationCheck = new RegistrationCheck();
         bytes32 release = _release(initial.launchDigest, initial.configHash);
-        current = Operator(initial.adminKey, initial.adminKey, release, uint64(block.timestamp));
+        current = Operator(initial.adminKey, initial.adminKey, initial.adminPqKeyId, release, uint64(block.timestamp));
         releaseOwner[release] = initial.adminKey;
         openEpochStart = uint64(block.timestamp);
     }
@@ -364,28 +395,39 @@ contract OperatorRegistry is InputRecords {
     }
 
     /// @notice Registers the caller as a candidate, locking `registration.bond` of its stake as its
-    /// self-bond, with `signature` the admin key's EIP-712 authorization of this candidate under
-    /// `registrationDigest`, so a key is registered only for a candidate it authorized. The candidate
+    /// self-bond, with `signature` and `pqSignature` the admin key pair's ECDSA and ML-DSA-65 authorizations
+    /// of this candidate under `registrationCheck`'s digest, which names the pair, so a key is registered only
+    /// for a candidate it authorized and no authorization pairs with another key. The ML-DSA-65 half is checked
+    /// through the vault's verifier, which reads the key from its key store, so the key is deployed there first
+    /// (`RegistrationCheck`). An admin key or ML-DSA-65 key another candidate holds is refused, and so is an admin
+    /// key first registered with another ML-DSA-65 key (`pairedPqKeyId`). The candidate
     /// enters `candidateList`, and counts toward the candidate cap, once the
     /// timelock approves its release; until then it is registered but unlisted, cannot be elected, and
     /// does not count toward the cap, so unapproved registrations cannot fill it. A candidate that
     /// left may register again once its previous self-bond is free; it re-enters the list at once when
     /// its release is still approved, under the cap in force then.
-    function register(Registration calldata registration, bytes calldata signature) external {
+    function register(Registration calldata registration, bytes calldata signature, bytes calldata pqSignature)
+        external
+    {
         if (candidates[msg.sender].adminKey != address(0)) revert AlreadyRegistered();
-        address adminKey = registration.adminKey;
-        if (adminKey == address(0) || registration.enclave == address(0)) revert ZeroAddress();
+        if (registration.enclave == address(0)) revert ZeroAddress();
         _refuseStandbyKey(registration.enclave);
-        if (!_authorizedByAdminKey(msg.sender, adminKey, signature)) revert UnauthorizedAdminKey();
-        ++authorizationNonce[adminKey];
-        if (keyHolder[adminKey] != address(0)) revert AdminKeyTaken(keyHolder[adminKey]);
+        bytes32 pqKeyId = _holdKeys(registration.adminKey, registration.adminPqKey, signature, pqSignature);
+        _enroll(registration, pqKeyId);
+    }
+
+    /// @dev Records the caller's candidacy under `registration`, whose admin ML-DSA-65 key has PQ key id `pqKeyId`,
+    /// once its keys are held: checks its bond and endpoint, locks its self-bond, and lists it when its release is
+    /// approved.
+    function _enroll(Registration calldata registration, bytes32 pqKeyId) private {
         if (registration.bond < parameters.minSelfBond) {
             revert BondBelowMinimum(registration.bond, parameters.minSelfBond);
         }
         _checkEndpoint(registration);
         bytes32 release = _release(registration.launchDigest, registration.configHash);
         candidates[msg.sender] = Candidate(
-            adminKey,
+            registration.adminKey,
+            pqKeyId,
             registration.enclave,
             registration.bond,
             release,
@@ -393,10 +435,9 @@ contract OperatorRegistry is InputRecords {
             registration.apiHostname,
             registration.handoverEndpoint
         );
-        keyHolder[adminKey] = msg.sender;
         emit CandidateRegistered(
             msg.sender,
-            adminKey,
+            registration.adminKey,
             release,
             registration.enclave,
             registration.bond,
@@ -405,29 +446,36 @@ contract OperatorRegistry is InputRecords {
             registration.apiHostname,
             registration.handoverEndpoint
         );
+        emit AdminPqKeyRegistered(msg.sender, pqKeyId, registration.adminPqKey);
         staking.lockBond(msg.sender, registration.bond);
         if (releaseApproved[keccak256(abi.encode(msg.sender, release))]) _enlist(msg.sender);
         // A release approved before this registration (or while it was away) lists it at once.
         _endKeylessRun(msg.sender);
     }
 
-    /// @notice The EIP-712 digest the admin key signs to authorize `candidate`'s registration of
-    /// `adminKey`; the domain names this registry on this chain.
-    function registrationDigest(address candidate, address adminKey) public view returns (bytes32) {
-        bytes32 domain = keccak256(
-            abi.encode(
-                DOMAIN_TYPEHASH, keccak256("EngineOperatorRegistry"), keccak256("1"), block.chainid, address(this)
-            )
-        );
-        return keccak256(
-            abi.encodePacked(
-                hex"1901",
-                domain,
-                keccak256(
-                    abi.encode(REGISTRATION_AUTHORIZATION_TYPEHASH, candidate, adminKey, authorizationNonce[adminKey])
-                )
-            )
-        );
+    /// @dev Checks the admin key pair `adminKey` and `adminPqKey`'s authorization of the caller's registration
+    /// (`RegistrationCheck.authorized`), consumes the key's nonce, and records the caller as holding both keys,
+    /// refusing either when another candidate holds it. Returns the ML-DSA-65 key's PQ key id. A key of another
+    /// length than ML-DSA-65's has no blob in the key store, so the verifier refuses it.
+    function _holdKeys(
+        address adminKey,
+        bytes calldata adminPqKey,
+        bytes calldata signature,
+        bytes calldata pqSignature
+    ) private returns (bytes32 pqKeyId) {
+        if (adminKey == address(0)) revert ZeroAddress();
+        pqKeyId = keccak256(adminPqKey);
+        if (!registrationCheck.authorized(msg.sender, adminKey, pqKeyId, signature, pqSignature)) {
+            revert UnauthorizedAdminKey();
+        }
+        ++authorizationNonce[adminKey];
+        bytes32 paired = pairedPqKeyId[adminKey];
+        if (paired == bytes32(0)) pairedPqKeyId[adminKey] = pqKeyId;
+        else if (paired != pqKeyId) revert AdminKeyPaired(paired);
+        if (keyHolder[adminKey] != address(0)) revert AdminKeyTaken(keyHolder[adminKey]);
+        if (pqKeyHolder[pqKeyId] != address(0)) revert AdminPqKeyTaken(pqKeyHolder[pqKeyId]);
+        keyHolder[adminKey] = msg.sender;
+        pqKeyHolder[pqKeyId] = msg.sender;
     }
 
     /// @dev Reverts when `enclave` is a standby key registered in the schedule.
@@ -447,18 +495,6 @@ contract OperatorRegistry is InputRecords {
         }
     }
 
-    /// @dev Whether `signature` is the admin key's authorization of `candidate`'s registration of
-    /// `adminKey`. `tryRecover`, not `recover`: the comparison below is the refusal, and a malformed
-    /// signature recovering no one is one.
-    function _authorizedByAdminKey(address candidate, address adminKey, bytes calldata signature)
-        private
-        view
-        returns (bool)
-    {
-        (address recovered,,) = ECDSA.tryRecover(registrationDigest(candidate, adminKey), signature);
-        return recovered == adminKey;
-    }
-
     /// @notice Removes the caller's candidacy; its self-bond stays locked for one cooldown. The
     /// operator in effect while no turn names one, a candidate elected and waiting to take effect,
     /// and, while a turn names the operator or drawn turns run, a member that holds a turn or may hold
@@ -476,6 +512,7 @@ contract OperatorRegistry is InputRecords {
         ) revert OperatorCannotLeave();
         if (listed[msg.sender] != 0) _delist(msg.sender);
         delete keyHolder[registered.adminKey];
+        delete pqKeyHolder[registered.adminPqKeyId];
         delete candidates[msg.sender];
         emit CandidateDeregistered(msg.sender);
         staking.releaseBond(msg.sender);
@@ -678,17 +715,18 @@ contract OperatorRegistry is InputRecords {
     /// margin from now, a promotion when `promoted`, with the operator it replaces as the handover source.
     function _elect(uint64 epoch, address candidate, Parameters memory p, bool promoted) private {
         Candidate storage elected = candidates[candidate];
-        (address adminKey, bytes32 release) = (elected.adminKey, elected.release);
+        (address adminKey, bytes32 pqKeyId, bytes32 release) = (elected.adminKey, elected.adminPqKeyId, elected.release);
         uint64 effectiveAt = uint64(block.timestamp + NOTICE + p.finalityMargin);
-        pending = Election(epoch, candidate, adminKey, release, effectiveAt, promoted);
+        pending = Election(epoch, candidate, adminKey, pqKeyId, release, effectiveAt, promoted);
         source = _source();
-        emit Elected(epoch, candidate, adminKey, release, effectiveAt);
-        _recordInput(Elected.selector, abi.encode(epoch, candidate, adminKey, release, effectiveAt));
+        emit Elected(epoch, candidate, adminKey, pqKeyId, release, effectiveAt);
+        _recordInput(Elected.selector, abi.encode(epoch, candidate, adminKey, pqKeyId, release, effectiveAt));
     }
 
-    /// @notice Installs `candidate` with `adminKey` as the operator in effect, running the release
-    /// `launchDigest`/`configHash` names: the timelock-only fallback for a failed operator whose key
-    /// is gone and no election can move, since an election needs rotation on (#502). Rotation must be
+    /// @notice Installs `candidate` with the admin key pair `adminKey` and `adminPqKeyId`, its ML-DSA-65 key's
+    /// PQ key id, as the operator in effect, running the release `launchDigest`/`configHash` names: the
+    /// timelock-only fallback for a failed operator whose key is gone and no election can move, since an
+    /// election needs rotation on (#502). Rotation must be
     /// off — while it is on, elections, promotions and turns move the role — so a pending election is
     /// already cancelled, and every drawn turn must have ended: the installation ends the last turn's
     /// naming. The installed operator takes effect at once; the engine
@@ -699,18 +737,22 @@ contract OperatorRegistry is InputRecords {
     /// when registered, keeps its own and moves with `setRelease` like any operator in effect. Reverts
     /// `ReleaseTaken` for a release that belongs to another candidate (`releaseOwner`).
     /// @dev The replaced operator's later moves change only its candidacy, never the vault's release.
-    function installOperator(address candidate, address adminKey, bytes calldata launchDigest, bytes32 configHash)
-        external
-        onlyGovernance
-    {
+    function installOperator(
+        address candidate,
+        address adminKey,
+        bytes32 adminPqKeyId,
+        bytes calldata launchDigest,
+        bytes32 configHash
+    ) external onlyGovernance {
         _requireIdle(schedule);
         if (candidate == address(0) || adminKey == address(0)) revert ZeroAddress();
+        if (adminPqKeyId == 0) revert NoPqKey();
         bytes32 release = _release(launchDigest, configHash);
         _own(candidate, release);
-        current = Operator(candidate, adminKey, release, uint64(block.timestamp));
+        current = Operator(candidate, adminKey, adminPqKeyId, release, uint64(block.timestamp));
         delete source;
-        emit OperatorInstalled(candidate, adminKey, release);
-        _recordInput(OperatorInstalled.selector, abi.encode(candidate, adminKey, release));
+        emit OperatorInstalled(candidate, adminKey, release, adminPqKeyId);
+        _recordInput(OperatorInstalled.selector, abi.encode(candidate, adminKey, release, adminPqKeyId));
     }
 
     /// @notice The operator in effect: the member of the schedule's turn while it names one, else
@@ -802,7 +844,10 @@ contract OperatorRegistry is InputRecords {
     /// @dev The operator in effect, pending one settled.
     function _inEffect() private view returns (Operator memory) {
         if (pending.effectiveAt != 0 && block.timestamp >= pending.effectiveAt) {
-            return Operator(pending.candidate, pending.adminKey, pending.release, pending.effectiveAt);
+            return
+                Operator(
+                    pending.candidate, pending.adminKey, pending.adminPqKeyId, pending.release, pending.effectiveAt
+                );
         }
         return current;
     }
@@ -832,7 +877,7 @@ contract OperatorRegistry is InputRecords {
         (candidate, generation, since, until) = turns.namedAt(uint64(block.timestamp));
         if (candidate == address(0) || current.since >= until) return (named, 0, until);
         Candidate storage member = candidates[candidate];
-        named = Operator(candidate, member.adminKey, member.release, since);
+        named = Operator(candidate, member.adminKey, member.adminPqKeyId, member.release, since);
     }
 
     /// @dev Whether `candidate` holds a turn while turns still matter: a turn names the operator
@@ -848,7 +893,10 @@ contract OperatorRegistry is InputRecords {
     /// election from its effective time, else the operator in effect.
     function _elected() private view returns (Operator memory) {
         if (pending.effectiveAt != 0 && (pending.promoted || block.timestamp >= pending.effectiveAt)) {
-            return Operator(pending.candidate, pending.adminKey, pending.release, pending.effectiveAt);
+            return
+                Operator(
+                    pending.candidate, pending.adminKey, pending.adminPqKeyId, pending.release, pending.effectiveAt
+                );
         }
         return current;
     }
@@ -937,20 +985,29 @@ contract OperatorRegistry is InputRecords {
     /// is at most the member's votes now, and a member with none leaves.
     function _adopt(uint64 epoch, Parameters memory p) private {
         uint256 listedCount = candidateList.length;
-        Chosen memory chosen =
-            Chosen(new address[](listedCount), new address[](listedCount), new uint256[](listedCount), 0);
+        Chosen memory chosen = Chosen(
+            new address[](listedCount),
+            new address[](listedCount),
+            new bytes32[](listedCount),
+            new uint256[](listedCount),
+            0
+        );
         (uint256 listedVotes, uint256 base) = _keyed(p, chosen);
         bool quorum = _share(base, p, chosen) * BPS >= uint256(p.quorumBps) * listedVotes;
         if (!quorum) chosen.count = 0;
         _carry(base, p, quorum, chosen);
-        (address[] memory members, address[] memory keys, uint256[] memory weights, uint256 count) =
-            (chosen.members, chosen.keys, chosen.weights, chosen.count);
+        (address[] memory members, address[] memory keys, bytes32[] memory pqKeyIds, uint256[] memory weights) =
+            (chosen.members, chosen.keys, chosen.pqKeyIds, chosen.weights);
+        uint256 count = chosen.count;
         assembly ("memory-safe") {
             mstore(members, count)
             mstore(keys, count)
+            mstore(pqKeyIds, count)
             mstore(weights, count)
         }
-        schedule.adopt(epoch, uint64(block.timestamp + NOTICE + p.finalityMargin), members, keys, weights, quorum);
+        schedule.adopt(
+            epoch, uint64(block.timestamp + NOTICE + p.finalityMargin), members, keys, pqKeyIds, weights, quorum
+        );
     }
 
     /// @dev Adds to `chosen` the listed candidates a close may take by votes that have votes, by their
@@ -967,7 +1024,8 @@ contract OperatorRegistry is InputRecords {
             listedVotes += votes;
             if (!_qualified(candidate, p) || schedule.promotable(candidate) == address(0)) continue;
             base += votes;
-            if (votes > 0) _add(chosen, candidate, candidates[candidate].adminKey, votes);
+            Candidate storage registered = candidates[candidate];
+            if (votes > 0) _add(chosen, candidate, registered.adminKey, registered.adminPqKeyId, votes);
         }
     }
 
@@ -980,13 +1038,14 @@ contract OperatorRegistry is InputRecords {
             uint256 weight = chosen.weights[i];
             if (weight * BPS < uint256(p.eligibilityBps) * base) continue;
             kept += weight;
-            _add(chosen, chosen.members[i], chosen.keys[i], weight);
+            _add(chosen, chosen.members[i], chosen.keys[i], chosen.pqKeyIds[i], weight);
         }
     }
 
     /// @dev Adds to `chosen` each member of the latest set the close carries, in that set's order: one
-    /// still listed under the admin key the set adopted, qualified and with votes, and with `quorum` only
-    /// one eligible against `base` votes with no promotable standby key, which a quorum does not adopt by
+    /// still listed under the admin key the set adopted, with the ML-DSA-65 key it registered, qualified and
+    /// with votes, and with `quorum` only one eligible against `base` votes with no promotable standby key,
+    /// which a quorum does not adopt by
     /// votes, that the schedule carries (`carryWithoutKey`). Below the quorum the close takes no one by
     /// votes, so it measures no member against the votes of others. Its weight is the lesser of its weight
     /// there and its votes now.
@@ -1006,14 +1065,18 @@ contract OperatorRegistry is InputRecords {
             if (quorum && !keyless) continue;
             if (cast < weight) weight = cast;
             if (keyless && !schedule.carryWithoutKey(candidate, quorum, p.epochLength)) continue;
-            _add(chosen, candidate, adminKey, weight);
+            _add(chosen, candidate, adminKey, candidates[candidate].adminPqKeyId, weight);
         }
     }
 
-    /// @dev Appends `candidate` under `adminKey` with `weight` to `chosen`.
-    function _add(Chosen memory chosen, address candidate, address adminKey, uint256 weight) private pure {
+    /// @dev Appends `candidate` under the admin key pair `adminKey` and `pqKeyId` with `weight` to `chosen`.
+    function _add(Chosen memory chosen, address candidate, address adminKey, bytes32 pqKeyId, uint256 weight)
+        private
+        pure
+    {
         uint256 at = chosen.count++;
-        (chosen.members[at], chosen.keys[at], chosen.weights[at]) = (candidate, adminKey, weight);
+        (chosen.members[at], chosen.keys[at], chosen.pqKeyIds[at], chosen.weights[at]) =
+        (candidate, adminKey, pqKeyId, weight);
     }
 
     /// @dev The eligible candidate with the most votes, the earlier registration on a tie, other
@@ -1068,7 +1131,8 @@ contract OperatorRegistry is InputRecords {
     /// @dev Makes an election whose time has come the operator in effect.
     function _settle() private {
         if (pending.effectiveAt == 0 || block.timestamp < pending.effectiveAt) return;
-        current = Operator(pending.candidate, pending.adminKey, pending.release, pending.effectiveAt);
+        current =
+            Operator(pending.candidate, pending.adminKey, pending.adminPqKeyId, pending.release, pending.effectiveAt);
         delete pending;
     }
 

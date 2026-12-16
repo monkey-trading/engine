@@ -86,7 +86,7 @@ contract PromotionOrderTest is FirstTurnTest {
         _theOthersRegisterKeysAndEveStaysSilent();
         address member = schedule.turnOf(turn).candidate;
         assertTrue(member == bob || member == carol || member == dave, "a member before eve in the scan");
-        (OperatorSchedule.Assignment memory promoted,) = schedule.assignmentOf(turn, schedule.turnOf(turn).position);
+        (OperatorSchedule.Assignment memory promoted,) = _assignmentOf(turn, schedule.turnOf(turn).position);
         assertEq(vault.checkpointSigner(), promoted.standbyKey);
     }
 

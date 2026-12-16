@@ -39,7 +39,7 @@ contract PromotionTest is LivenessTest {
         view
         returns (OperatorSchedule.Assignment memory assignment, OperatorSchedule.Revision[] memory revisions)
     {
-        return schedule.assignmentOf(at, position);
+        return _assignmentOf(at, position);
     }
 
     function _moveRelease(address candidate, uint256 seed_) internal {
@@ -471,7 +471,7 @@ contract PromotionTest is LivenessTest {
         registry.setRotation(false);
         vm.warp(schedule.turnsRunUntil());
         vm.prank(address(governance));
-        registry.installOperator(alice, _key(alice), _digest(7), CONFIG);
+        registry.installOperator(alice, _key(alice), _pqKeyId(_key(alice)), _digest(7), CONFIG);
         vm.prank(address(governance));
         registry.setRotation(true);
         uint64 later = _nextTurn() + 1;

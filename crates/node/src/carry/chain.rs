@@ -22,7 +22,7 @@ sol! {
     function monkey() external view returns (address);
     function staking() external view returns (address);
     function rotationSwitch() external view returns (bool);
-    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
 }
 
 /// The contracts a move's start reads, besides the custody vault the quorum is bound to.
@@ -48,8 +48,9 @@ pub(crate) struct MoveState {
     pub source_registry: Address,
     pub registry_vault: Address,
     pub rotation_switch: bool,
-    /// The admin key of the registry's operator in effect.
+    /// The admin key of the registry's operator in effect, and the PQ key id of its ML-DSA-65 key.
     pub admin_key: Address,
+    pub admin_pq_key_id: B256,
     /// The staking contract the registry deployed, as it records it.
     pub registry_staking: Address,
     /// The vault MONKEY's minter mints against.
@@ -133,6 +134,7 @@ pub(crate) async fn read<R: VaultReader + Sync>(
         registry_vault,
         rotation_switch,
         admin_key: operator.adminKey,
+        admin_pq_key_id: operator.adminPqKeyId,
         registry_staking,
         minter_vault,
         minter_token,

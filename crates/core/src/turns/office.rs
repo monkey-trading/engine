@@ -34,15 +34,14 @@ impl Engine {
 
     /// From `V53`, when the first accepted turn waiting to apply does, which ends the office of the
     /// account in it before any turn is in effect, and from `V71` that of a promotion; `Millis::MAX` before `V53` or with none waiting.
-    /// From `V108`, once the operator's ML-DSA-65 key id is recorded, a turn naming another address does not count, as it
-    /// is refused when it comes due and hands nothing over.
+    /// From `V108`, once the operator's ML-DSA-65 key id is recorded, a turn naming another address alone does not count,
+    /// as it is refused when it comes due and hands nothing over.
     pub(crate) fn first_turn_applies_at(&self) -> Millis {
         if self.protocol_version < ProtocolVersion::V53 {
             return Millis::MAX;
         }
-        let (refusing, operator) =
-            (self.refuses_address_only_handovers(), self.operator.map(|operator| operator.address));
-        let applies = |assigned: &&TurnAssignment| !refusing || Some(assigned.admin_key) == operator;
+        let applies =
+            |assigned: &&TurnAssignment| !self.refuses_handover_to(assigned.admin_key, assigned.admin_pq_key_id);
         self.daily_turns
             .assigned
             .values()

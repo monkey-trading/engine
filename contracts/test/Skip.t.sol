@@ -115,7 +115,7 @@ contract SkipScheduleTest is SkipTest {
         assertEq(current.seed, drawn.seed);
         assertEq(current.source, drawn.source, "the draw's source stays");
         (OperatorSchedule.Assignment memory assignment, OperatorSchedule.Revision[] memory revisions) =
-            schedule.assignmentOf(turn, 1);
+            _assignmentOf(turn, 1);
         assertEq(assignment.candidate, bob);
         assertEq(assignment.adminKey, _key(bob));
         assertEq(assignment.setId, setId);
@@ -126,7 +126,7 @@ contract SkipScheduleTest is SkipTest {
         assertEq(revisions.length, 1);
         assertEq(revisions[0].release, release);
         assertEq(revisions[0].generation, generation);
-        (OperatorSchedule.Assignment memory first,) = schedule.assignmentOf(turn, 0);
+        (OperatorSchedule.Assignment memory first,) = _assignmentOf(turn, 0);
         assertEq(first.candidate, alice, "the drawn assignment stays");
         assertTrue(schedule.heldTurn(turn, alice));
         assertTrue(schedule.heldTurn(turn, bob));
@@ -300,7 +300,7 @@ contract SkipScheduleTest is SkipTest {
         schedule.skip();
         OperatorSchedule.Turn memory moved = schedule.turnOf(turn + 1);
         assertGt(moved.generation, schedule.turnOf(turn).generation, "alice holds no keys to continue");
-        (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn + 1, next.position);
+        (, OperatorSchedule.Revision[] memory revisions) = _assignmentOf(turn + 1, next.position);
         assertEq(revisions.length, 2, "recorded as a revision, erasing none");
         assertEq(revisions[0].generation, next.generation);
         assertEq(revisions[1].generation, moved.generation);
@@ -317,7 +317,7 @@ contract SkipScheduleTest is SkipTest {
         schedule.skip();
         uint64 skipped = schedule.turnOf(turn).generation;
         assertEq(schedule.turnOf(turn + 1).generation, skipped, "bob's next turn continues as a repeat turn");
-        (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn + 1, next.position);
+        (, OperatorSchedule.Revision[] memory revisions) = _assignmentOf(turn + 1, next.position);
         assertEq(revisions[revisions.length - 1].generation, skipped);
         assertEq(revisions[revisions.length - 1].release, registry.candidateOf(bob).release);
     }

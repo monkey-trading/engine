@@ -34,6 +34,7 @@ fn registry_logs_decode_to_mirrorable_events_with_effective_times_in_millisecond
         epoch: 4,
         candidate: Address::repeat_byte(0xc1),
         adminKey: Address::repeat_byte(0xa1),
+        adminPqKeyId: B256::repeat_byte(0x91),
         release: B256::repeat_byte(3),
         effectiveAt: 1_793_000_000,
     };
@@ -44,6 +45,7 @@ fn registry_logs_decode_to_mirrorable_events_with_effective_times_in_millisecond
             epoch: 4,
             candidate: AccountId([0xc1; 20]),
             admin_key: AccountId([0xa1; 20]),
+            admin_pq_key_id: B256::repeat_byte(0x91),
             effective_at: 1_793_000_000_000,
         }
     );
@@ -51,11 +53,16 @@ fn registry_logs_decode_to_mirrorable_events_with_effective_times_in_millisecond
         candidate: Address::repeat_byte(0xc2),
         adminKey: Address::repeat_byte(0xa2),
         release: B256::repeat_byte(4),
+        adminPqKeyId: B256::repeat_byte(0x92),
     };
     let event = rpc.decode_staking(&emitted(REGISTRY, installed.encode_log_data())).unwrap();
     assert_eq!(
         event.kind,
-        StakingEventKind::Installed { candidate: AccountId([0xc2; 20]), admin_key: AccountId([0xa2; 20]) }
+        StakingEventKind::Installed {
+            candidate: AccountId([0xc2; 20]),
+            admin_key: AccountId([0xa2; 20]),
+            admin_pq_key_id: B256::repeat_byte(0x92),
+        }
     );
 }
 
@@ -65,6 +72,7 @@ fn registry_logs_are_refused_from_another_address_or_past_the_millisecond_range(
         epoch: 1,
         candidate: Address::repeat_byte(0xc1),
         adminKey: Address::repeat_byte(0xa1),
+        adminPqKeyId: B256::repeat_byte(0x91),
         release: B256::ZERO,
         effectiveAt: effective_at,
     };

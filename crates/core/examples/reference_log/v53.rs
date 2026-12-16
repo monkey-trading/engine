@@ -29,7 +29,12 @@ pub(crate) fn session(h: &mut Harness) {
     let members = [70, 30]
         .into_iter()
         .enumerate()
-        .map(|(i, weight)| SetMember { candidate: member(i).0, admin_key: member(i).1, weight: TokenUnits(weight) })
+        .map(|(i, weight)| SetMember {
+            candidate: member(i).0,
+            admin_key: member(i).1,
+            admin_pq_key_id: None,
+            weight: TokenUnits(weight),
+        })
         .collect();
     // Mirrored late, already in effect on chain.
     let (effective_at, block, chain_ref) = (h.ts, 52_000_000, "0xset:52:0".to_owned());
@@ -66,6 +71,7 @@ pub(crate) fn session(h: &mut Harness) {
     let installation = RegistryInstallation {
         candidate: INSTALLED,
         admin_key: Client::new(INSTALLED_SEED).account,
+        admin_pq_key_id: None,
         block: 52_000_030,
         chain_ref: "0xinstall:52:0".into(),
     };

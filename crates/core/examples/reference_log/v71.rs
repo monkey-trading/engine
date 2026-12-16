@@ -40,7 +40,7 @@ pub(crate) fn session(h: &mut Harness) {
         (PROMOTED, Client::new(PROMOTED_SEED).account),
     ]
     .into_iter()
-    .map(|(candidate, admin_key)| SetMember { candidate, admin_key, weight: TokenUnits(1) })
+    .map(|(candidate, admin_key)| SetMember { candidate, admin_key, admin_pq_key_id: None, weight: TokenUnits(1) })
     .collect();
     let (block, chain_ref, effective_at) = (71_000_010, "0xset:71:0".to_owned(), h.ts + 60_000);
     let adoption = RegistryRotationSet { set: 3, epoch: 71, effective_at, quorum: true, members, block, chain_ref };

@@ -1,7 +1,8 @@
 //! The operator key's rotation, from `V35`: a signed `RotateOperator` takes effect seven days after
 //! it is logged, and from then the old key signs nothing, and the new one signs under the chain and
 //! vault the log's `Operator` records. From `V108` a rotation names the pair, the new key's address and its
-//! ML-DSA-65 key's id, and the pending rotation carries both.
+//! ML-DSA-65 key's id, and the pending rotation carries both, as it does an election's or installation's pair from
+//! `V111`.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,7 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
 /// A rotation waiting out its notice, with the pair it hands over to: from `V108` a signed rotation names the new
-/// key's ML-DSA-65 key id too, which elections, installations and turns do not.
+/// key's ML-DSA-65 key id too, and from `V111` so do elections, installations and turns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingRotation {
@@ -116,13 +117,19 @@ impl Engine {
     /// nothing from then. From `V88` the waiting elections whose time has come are then seated, and
     /// the next one's handover left pending (`Engine::advance_waiting_elections`). A rotation naming
     /// an ML-DSA-65 key id hands that over too; once the operator's id is recorded, one naming another
-    /// address alone is refused (`refuse_handover`), so no handover clears the id, as is each waiting
-    /// election whose time has come that names another address (`Engine::refused_due_elections`).
+    /// address alone is refused (`refuse_handover`), so no handover clears the id, and the waiting elections
+    /// whose time has come are taken in turn, each naming another address alone refused and each naming a pair
+    /// (`V111`) handing it over (`Engine::due_elections_in_turn`).
     pub(crate) fn apply_due_rotation(&mut self, ts: Millis, events: &mut Vec<Event>) {
         let refusing = self.refuses_address_only_handovers();
         if refusing && self.due_waiting_key(ts).is_some() {
-            // Each waiting election whose time has come, and the last behind them, names an address alone.
-            events.extend(self.refused_due_elections(ts));
+            let (left, refusals) = self.due_elections_in_turn(ts);
+            events.extend(refusals);
+            let operator = self.operator.as_mut().expect("an election is recorded beside an operator");
+            if (operator.address, operator.pq_key_id) != (left.address, left.pq_key_id) {
+                (operator.address, operator.pq_key_id) = (left.address, left.pq_key_id);
+                self.operator_bounds.rotations += 1;
+            }
         } else if let Some(rotation) = self.due_rotation(ts) {
             if refusing && rotation.pq_key_id.is_none() {
                 events.push(self.refuse_handover(rotation));

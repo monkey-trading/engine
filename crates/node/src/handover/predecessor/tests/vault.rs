@@ -164,7 +164,11 @@ impl crate::handover::quorum::ReleaseQuorum for Majority {
         let turn = turn.filter(|_| now_ms.is_some()).as_ref().map(crate::handover::quorum::TurnFacts::from);
         let rotation = reads.rotation.map_or_else(|| self.rotation.finalized.load(Ordering::SeqCst), |(at, _)| at);
         let admin_key = dev_config().operator().unwrap().address;
-        let named = reads.named.unwrap_or(Some(crate::handover::quorum::Named { admin_key, release: current.id }));
+        let named = reads.named.unwrap_or(Some(crate::handover::quorum::Named {
+            admin_key,
+            admin_pq_key_id: alloy::primitives::B256::ZERO,
+            release: current.id,
+        }));
         let held = crate::handover::quorum::Held { current, synced, turn, rotation, named };
         Box::pin(async move { lost.map_or(Ok(held), Err) })
     }

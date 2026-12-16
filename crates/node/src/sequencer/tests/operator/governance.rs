@@ -360,8 +360,12 @@ fn switch_on(seq: &mut Sequencer) {
 
 /// Mirrors a rotation set of one member, in effect from `effective_at`.
 pub(super) fn adopt_set(seq: &mut Sequencer, effective_at: Millis) {
-    let member =
-        SetMember { candidate: AccountId([0xc1; 20]), admin_key: AccountId([0xa1; 20]), weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: AccountId([0xa1; 20]),
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let (members, chain_ref) = (vec![member], "0x01:1".to_owned());
     let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block: 11, chain_ref };
     let events = seq.sequence(Command::AdoptRotationSet(set)).unwrap().expect("admitted");

@@ -106,3 +106,17 @@ pub(super) fn is_prefix(copy: &Path, log: &Path, through: u64) {
     let as_json = |commands: &[Sequenced]| serde_json::to_value(commands).unwrap();
     assert_eq!(as_json(&copied[..through]), as_json(&logged[..through]), "the copy differs from the log");
 }
+
+/// The turn history's record of `turn` in an operator view.
+pub(super) fn turn_record(view: &Value, turn: u64) -> &Value {
+    let records = view["turns"]["records"].as_array().expect("the turn history");
+    records
+        .iter()
+        .find(|record| record["turn"] == serde_json::json!(turn))
+        .unwrap_or_else(|| panic!("no record of turn {turn}: {view}"))
+}
+
+/// The open epoch's time in office.
+pub(super) fn office_of(engine: &engine_core::Engine) -> Option<BTreeMap<AccountId, Millis>> {
+    engine.staking().and_then(|staking| staking.office.as_ref()).map(|office| office.served.clone())
+}

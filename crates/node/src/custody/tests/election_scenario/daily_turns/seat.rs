@@ -80,6 +80,18 @@ impl Member {
         engine_core::eip712::address(self.key.verifying_key())
     }
 
+    /// The PQ key id of the admin key's ML-DSA-65 half, its twin (`PqKey::twin`), which its candidacy registers.
+    pub(super) fn operator_pq_key_id(&self) -> B256 {
+        crate::admin::PqKey::twin(&self.key).public_key().key_id()
+    }
+
+    /// Its node's seat on `chain` running `release`: its admin key, with its ML-DSA-65 twin's id when the chain's nodes
+    /// name the operator's ML-DSA-65 key, its API and its relayer.
+    fn seat(&self, chain: &Chain, release: B256) -> Seat {
+        let operator_pq_key_id = chain.hybrid_operator.then(|| self.operator_pq_key_id());
+        Seat { operator: self.operator(), operator_pq_key_id, release, api: self.api, relayer: self.relayer }
+    }
+
     /// The release the registry records for it.
     pub(super) fn release(&self) -> Release {
         Release { launch_digest: self.digest, config_sha256: CONFIG_HASH }
@@ -100,7 +112,7 @@ impl Member {
     /// accepts the operator's self-signed certificate, its log and history, the chain's custody and
     /// vault, and the config hash its release names.
     pub(super) fn config(&self, chain: &Chain) -> NodeConfig {
-        let mut cfg = scenario_config();
+        let mut cfg = if chain.hybrid_operator { crate::test_support::dev_config() } else { scenario_config() };
         cfg.operator.rotation_enabled = true;
         cfg.tee.use_published_mock_key = false;
         cfg.tee.sealing = Some(
@@ -229,7 +241,7 @@ impl Holder {
         let (holding, store) = (&members[member], Arc::new(store));
         let key = Arc::new(store.keys().enclave_key().unwrap());
         let release = B256::from(store.release().id());
-        let seat = Seat { operator: holding.operator(), release, api: holding.api, relayer: holding.relayer };
+        let seat = holding.seat(chain, release);
         let seated = (seat, Arc::new(Metrics::new()), store.clone());
         let node = Node::start_seated(chain, key, seated, holding.dir.clone(), clock, source).await;
         Self::listen(chain, holding, member, store, node).await
@@ -249,7 +261,7 @@ impl Holder {
         let store = Arc::new(store);
         let key = Arc::new(store.keys().enclave_key().unwrap());
         let release = B256::from(store.release().id());
-        let seat = Seat { operator: holding.operator(), release, api: holding.api, relayer: holding.relayer };
+        let seat = holding.seat(chain, release);
         let seated = (seat, metrics, store.clone());
         let node = Node::start_from_replica(chain, key, seated, (holding.dir.clone(), clock), replica, source).await;
         (Self::listen(chain, holding, member, store, node).await, moved)

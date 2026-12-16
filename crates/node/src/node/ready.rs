@@ -189,10 +189,11 @@ impl Ready {
         // This member's admin key is the operator's from the promotion's block, which the log's scan
         // has yet to reach: a benchmark hold only the outgoing key could end lifts, so the mirror
         // that hands the log over to this key comes in.
-        let admin_key = cfg.operator()?.address;
+        let operator = cfg.operator()?;
+        let (admin_key, admin_pq_key_id) = (operator.address, operator.pq_key_id);
         let since = Millis::try_from(promotion.at).unwrap_or(Millis::MAX).saturating_mul(1000);
         if let Some(setup) = setup.as_mut() {
-            setup.registry_operator = Some(crate::checkpoints::RegistryOperator { admin_key, since });
+            setup.registry_operator = Some(crate::checkpoints::RegistryOperator { admin_key, admin_pq_key_id, since });
         }
         let fixed = (promotion.checkpoint_seq > 0).then_some(promotion.checkpoint_seq);
         // The vault's latest is the checkpoint the promotion fixed, or, on a restart, a later one this

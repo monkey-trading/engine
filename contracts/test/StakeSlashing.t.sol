@@ -238,7 +238,7 @@ contract StakeSlashingTest is SlashingTest {
         vm.expectRevert(abi.encodeWithSelector(Staking.StillDisputeContract.selector, address(votes)));
         staking.releaseLapsed(address(votes), staker);
 
-        DisputeVaultStandIn next = new DisputeVaultStandIn(makeAddr("next signer"));
+        DisputeVaultStandIn next = new DisputeVaultStandIn(makeAddr("next signer"), vault.pqVerifier());
         standIn.retire();
         _govern(
             address(registry),

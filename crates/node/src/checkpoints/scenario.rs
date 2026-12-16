@@ -6,7 +6,7 @@ use crate::checkpoints::Health;
 mod anvil;
 pub(crate) use anvil::Anvil;
 mod pq;
-pub(crate) use pq::deploy_pq;
+pub(crate) use pq::{deploy_pq, deploy_pq_with_store, store_key};
 mod source;
 mod tasks;
 mod transact;

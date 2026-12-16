@@ -98,6 +98,9 @@ type Seated = (Seat, Option<Replica>, Arc<Metrics>, Arc<KeyStore>);
 #[derive(Clone, Copy)]
 pub(super) struct Seat {
     pub(super) operator: AccountId,
+    /// The PQ key id of the operator key's ML-DSA-65 half, which a chain naming the operator's ML-DSA-65 key
+    /// (`Chain::hybrid_operator`) gives each member's config beside its address.
+    pub(super) operator_pq_key_id: Option<alloy::primitives::B256>,
     pub(super) release: B256,
     pub(super) api: SocketAddr,
     /// The account its checkpoint posts are sent from, its own, so no member's pending post holds
@@ -188,6 +191,7 @@ impl Node {
         let mut operator = Operator { vault: AccountId(chain.vault.into()), ..cfg.operator().unwrap() };
         if let Some(seat) = seat {
             operator.address = seat.operator;
+            operator.pq_key_id = seat.operator_pq_key_id.or(operator.pq_key_id);
         }
         let custody_cfg = custody_section(chain, &dir, cfg.custody);
         let genesis = setup::scenario_genesis(chain, cfg.genesis);

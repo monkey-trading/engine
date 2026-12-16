@@ -18,7 +18,7 @@ abstract contract SlashingTest is RegistryTest {
 
     function _deploySlashing() internal {
         _deployRegistry();
-        standIn = new DisputeVaultStandIn(makeAddr("stand-in signer"));
+        standIn = new DisputeVaultStandIn(makeAddr("stand-in signer"), vault.pqVerifier());
         _govern(
             address(registry),
             abi.encodeCall(OperatorRegistry.setCustody, (address(standIn), OperatorSchedule(address(0))))

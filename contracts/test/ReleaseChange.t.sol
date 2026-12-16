@@ -175,9 +175,9 @@ contract ReleaseChangeTest is RegistryTest {
 
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.ReleaseTaken.selector, alice));
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(1), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(1), CONFIG);
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(5), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(5), CONFIG);
         assertEq(registry.releaseOwner(_release(5)), carol, "an installation's release");
         _refusedApproval(bob, 5, carol);
         _approve(carol, 5);
@@ -384,7 +384,7 @@ contract ReleaseChangeTest is RegistryTest {
         _stake(late, MIN_BOND);
         bytes memory authorization = _authorization(late);
         vm.prank(late);
-        registry.register(_registration(_key(late), MIN_BOND, 200), authorization);
+        registry.register(_registration(_key(late), MIN_BOND, 200), authorization, "");
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.CandidateCapReached.selector, MAX_CANDIDATES));
         vm.prank(address(governance));
         registry.setReleaseApproval(late, _digest(200), CONFIG, true);
@@ -628,7 +628,7 @@ contract ReleaseChangeTest is RegistryTest {
         _stake(candidate, MIN_BOND);
         bytes memory authorization = _authorization(candidate);
         vm.prank(candidate);
-        registry.register(_registration(_key(candidate), MIN_BOND, seed), authorization);
+        registry.register(_registration(_key(candidate), MIN_BOND, seed), authorization, "");
     }
 
     /// @dev Fills the candidate list to the cap with approved candidates.
@@ -642,7 +642,10 @@ contract ReleaseChangeTest is RegistryTest {
     function _install(address candidate, uint256 seed) internal {
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (candidate, _key(candidate), _digest(seed), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator,
+                (candidate, _key(candidate), _pqKeyId(_key(candidate)), _digest(seed), CONFIG)
+            )
         );
     }
 

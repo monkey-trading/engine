@@ -112,7 +112,7 @@ fn recovery_admits_the_key_the_finalised_registry_installed_before_the_log_mirro
     let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let installed = Operator { address: key, ..recorded };
-    let seated = |admin_key, since| Some(RegistryOperator { admin_key, since });
+    let seated = |admin_key, since| Some(RegistryOperator { admin_key, admin_pq_key_id: None, since });
     // Refused without the registry's word, when it names another key, when the log's scan has
     // passed the seating (so the log would hold its mirror), and on another deployment.
     for (operator, registry) in [
@@ -149,6 +149,7 @@ fn a_key_installed_again_is_a_new_seating() {
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };
@@ -166,7 +167,7 @@ fn a_key_installed_again_is_a_new_seating() {
     seq.flush().unwrap();
     drop(seq);
 
-    let again = Some(RegistryOperator { admin_key: key, since: logged - 1_000 });
+    let again = Some(RegistryOperator { admin_key: key, admin_pq_key_id: None, since: logged - 1_000 });
     let mut seq = start_over_a_rollover(&dir, &clock, Operator { address: key, ..recorded }, again);
     assert!(seq.sequence(Command::Tick).unwrap().is_some(), "no hold waits on the key the installation replaces");
 }
@@ -185,6 +186,7 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                 epoch: 1,
                 candidate: AccountId([0xc1; 20]),
                 admin_key: next,
+                admin_pq_key_id: None,
                 effective_at: clock.now_ms() + NOTICE_MS,
                 block: 12,
                 chain_ref: "0x0b:0".into(),
@@ -235,6 +237,7 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: first,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };
@@ -244,7 +247,7 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
     drop(seq);
 
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
-    let registry = Some(RegistryOperator { admin_key: second, since: clock.now_ms() - 60_000 });
+    let registry = Some(RegistryOperator { admin_key: second, admin_pq_key_id: None, since: clock.now_ms() - 60_000 });
     let mut seq = recover_installed(&dir, clock.clone(), Operator { address: second, ..recorded }, registry).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     assert_eq!(seq.engine.due_rotation(clock.now_ms()).map(|rotation| rotation.address), Some(first));
@@ -463,4 +466,4 @@ mod pq_key;
 mod queued;
 mod sub_accounts;
 mod turn_log;
-pub(crate) use turn_log::{hybrid_turn_log, recover_turns, turn_log, turn_log_under};
+pub(crate) use turn_log::{hybrid_pair_turn_log, hybrid_turn_log, recover_turns, turn_log, turn_log_under};

@@ -40,7 +40,7 @@ use crate::custody::tests::election_scenario::liveness::{
     DIGEST_C, KEYS, RULE, checkpointSignerCall, drawCall, etch_arb_sys, latchesCall, receiveSeedCall, relayAliasCall,
     seedEpochCall, signerEpochCall, turnOfCall,
 };
-use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B, address};
+use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B};
 use crate::log::{CheckpointDomain, LogEntry};
 use crate::seed_relay::schedule::{BOUNDARY_OFFSET, TURN_SECS};
 use crate::sequencer::replay_path_with_attested;
@@ -86,7 +86,7 @@ async fn run() -> anyhow::Result<()> {
     // the vault is built with.
     let signing = Arc::new(EnclaveKey::from_secret(&crate::tee::random_secret()));
     let deployer = SigningKey::from_slice(&[0x41; 32])?;
-    let mut chain = Chain::start_with_trailing_finality(&signing, address(&deployer), DEPLOYER_DIGEST).await;
+    let mut chain = Chain::start_with_trailing_finality(&signing, &deployer, DEPLOYER_DIGEST).await;
     chain.fund(None, U256::from(1_000_000_000_000u64)).await;
     etch_arb_sys(&chain).await;
     let receiver = deploy(

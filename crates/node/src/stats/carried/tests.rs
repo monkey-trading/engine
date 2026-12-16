@@ -149,6 +149,7 @@ fn assigned(turn: u64) -> Event {
         reason: TurnReason::Draw,
         candidate: MEMBER,
         admin_key: AccountId([0xa1; 20]),
+        admin_pq_key_id: None,
         applies_at: T0 + 86_400_000,
     }
 }

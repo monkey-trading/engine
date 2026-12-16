@@ -23,8 +23,8 @@ use crate::log::CheckpointDomain;
 use crate::tee::sealing::Release;
 
 /// Who answers for a successor: whose it is, for what is logged and refused, the key whose admission
-/// admits it, with its ML-DSA-65 key's id when the log records one, and the promotable standby key the schedule
-/// lists for it, if any.
+/// admits it, with its ML-DSA-65 key's id where the registry names one beside the address or the log records one,
+/// and the promotable standby key the schedule lists for it, if any.
 pub(super) struct Answers {
     pub who: String,
     pub admin_key: AccountId,
@@ -50,16 +50,31 @@ impl<C: CheckpointChain> Predecessor<C> {
                 hex::encode(release.id())
             );
             let who = "the registry's operator".to_owned();
-            let pq_key_id = self.recorded_pq_key_id(named.admin_key).await?;
+            let pq_key_id = self.admission_pq_key_id(named.admin_key, named.admin_pq_key_id).await?;
             return Ok(Answers { who, admin_key: named.admin_key, pq_key_id, standby: None });
         }
         let Operator { address: admin_key, pq_key_id, .. } = self.log_operator().await?;
         Ok(Answers { who: "this log's operator".to_owned(), admin_key, pq_key_id, standby: None })
     }
 
+    /// The ML-DSA-65 key id an admission by `admin_key`, which the registry pairs with `registered`, must carry: the
+    /// registry's id, read where the address is, or with none the one the log records when `admin_key` is the log's
+    /// operator address, so that an admin key's ECDSA half alone admits nothing.
+    /// Error cases:
+    /// - the registry names no id and the log's operator cannot be read (see `log_operator`)
+    pub(super) async fn admission_pq_key_id(
+        &self,
+        admin_key: AccountId,
+        registered: B256,
+    ) -> anyhow::Result<Option<B256>> {
+        match registered {
+            B256::ZERO => self.recorded_pq_key_id(admin_key).await,
+            id => Ok(Some(id)),
+        }
+    }
+
     /// The ML-DSA-65 key id an admission by `admin_key` must carry: the one the log records when `admin_key` is the
-    /// log's operator address, as the registry or a turn names it by its address alone, so that the operator's ECDSA
-    /// half alone admits nothing.
+    /// log's operator address, so that the operator's ECDSA half alone admits nothing.
     /// Error cases:
     /// - the log's operator cannot be read (see `log_operator`)
     pub(super) async fn recorded_pq_key_id(&self, admin_key: AccountId) -> anyhow::Result<Option<B256>> {

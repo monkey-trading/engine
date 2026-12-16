@@ -35,7 +35,7 @@ sol! {
     function cooldown() external view returns (uint256);
     function staking() external view returns (address);
     function emissionsStart() external view returns (uint256);
-    struct InitialOperator { address adminKey; bytes launchDigest; bytes32 configHash; }
+    struct InitialOperator { address adminKey; bytes32 adminPqKeyId; bytes launchDigest; bytes32 configHash; }
     struct RegistryParameters {
         uint64 epochLength;
         uint64 finalityMargin;
@@ -120,6 +120,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     let monkey = monkeyCall::abi_decode_returns(&call(minter, monkeyCall {}.abi_encode()).await).unwrap();
     let initial = InitialOperator {
         adminKey: accounts[1],
+        adminPqKeyId: B256::repeat_byte(0x0a),
         launchDigest: Bytes::from(vec![0; 48]),
         configHash: B256::repeat_byte(1),
     };

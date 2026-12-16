@@ -187,7 +187,8 @@ needs its own approval, and an approval for one step does not cover the next.
     at all while it has no promotable key.
 - **The release that brings in the operator's hybrid admin key changes nothing on the wire until an
   ML-DSA-65 key is in use.** Its holder asks for an admission's ML-DSA-65 half only when its
-  configuration names `operator.pq_public_key`, and `engine admin` adds that half to an instruction,
+  configuration names `operator.pq_public_key`, or from the release that pairs the registry's admin
+  keys (V111) an operator registry, and `engine admin` adds that half to an instruction,
   an admission or a secrets bundle only with `--pq-key-file`. `deliver-secrets` on a Ledger signs the
   bundle as typed data, which the release before cannot read either.
   - While no configuration names the key, and secrets are delivered from a key file without
@@ -224,6 +225,13 @@ needs its own approval, and an approval for one step does not cover the next.
     over.
   - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
     relaunch, as a protocol version rollback does.
+- **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
+  and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
+  or give the ML-DSA-65 key id, and `Elected`, `OperatorInstalled` and `RotationSetAdopted` carry it, so a node of
+  this release matches no event of a registry or schedule deployed from earlier code, and reads none of their
+  answers. Deploy the registry with its staking contract, the schedule and the lens from this release, with every
+  contract that names them, and point every configuration at them before a node of this release runs. The alpha and
+  staging deploy them fresh, as [Deploy the contracts](#deploy-the-contracts) describes.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -533,11 +541,13 @@ again before the registry records it.**
      `cast call $MINTER 'monkey()(address)' --rpc-url $RPC` prints;
    - the `[staking]` values `cooldown` and `epoch`, in seconds, as `cooldownSeconds_` and
      `epochSeconds_`, with which the registry deploys the `Staking` contract (it also deploys `TurnHolding`,
-     which walks the turns for `holdsTurn`, and takes no argument);
+     which walks the turns for `holdsTurn`, and `RegistrationCheck`, which checks both halves of a
+     registration, and neither takes an argument);
    - the timelock;
-   - the initial operator, which is the operator's admin key that `operator.public_key` names, with
-     a placeholder launch digest and configuration hash, since the first release does not exist yet
-     (see below);
+   - the initial operator, which is the operator's admin key pair: the address of the key that
+     `operator.public_key` names, and the PQ key id of the ML-DSA-65 key that `operator.pq_public_key`
+     names, `jq -r .key_id <operator pq key file>`, with a placeholder launch digest and configuration
+     hash, since the first release does not exist yet (see below);
    - the parameters in force, which are the launch values that
      [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists, as the
      tuple of `[registry.parameters]`: the epoch length and the finality margin in seconds, the
@@ -550,8 +560,8 @@ again before the registry records it.**
      5,256,000,000 MONKEY at the launch budget: 5,256,000 MONKEY in force, 525,600 as the lowest and
      52,560,000 as the highest.
 
-   The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and
-   with `ZeroAddress` when the initial admin key is zero. It reverts with `InvalidBounds` when the
+   The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, with
+   `ZeroAddress` when the initial admin key is zero, and with `NoPqKey` when its PQ key id is zero. It reverts with `InvalidBounds` when the
    bounds are not valid, and with `ParameterOutOfBounds` when a parameter lies outside them. It
    reverts with `InvalidLaunchDigest` unless the launch digest is 48 bytes long.
 
@@ -565,13 +575,13 @@ again before the registry records it.**
    ```
 
    The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then deploy
-   the registry with the operator's admin key, the placeholder release and the values of
+   the registry with the operator's admin key pair, the placeholder release and the values of
    [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch, the
    reverse of the order in `[staking]`:
 
    ```shell
    MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
-   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
+   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,<admin pq key id>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
    ```
 
    Set `REGISTRY` to the address that the command prints, which must be the planned one, and check
@@ -816,6 +826,7 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
    DIGEST=0x...                                   # measurement.json: launch_digest (48 bytes)
    CONFIG_HASH=0x$(sha256sum node.toml | cut -d' ' -f1)
    ADMIN_KEY=0x...                                # the address of operator.public_key
+   ADMIN_PQ_KEY_ID=0x...                          # the id of operator.pq_public_key: jq -r .key_id <its file>
    ```
 
    Confirm that the release belongs to no other candidate, which makes the call revert `ReleaseTaken`:
@@ -833,7 +844,7 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
 
    ```shell
    TARGET=$REGISTRY
-   DATA=$(cast calldata 'installOperator(address,address,bytes,bytes32)' $ADMIN_KEY $ADMIN_KEY $DIGEST $CONFIG_HASH)
+   DATA=$(cast calldata 'installOperator(address,address,bytes32,bytes,bytes32)' $ADMIN_KEY $ADMIN_KEY $ADMIN_PQ_KEY_ID $DIGEST $CONFIG_HASH)
    ```
 
    **Changes the live system.** The owner must approve this contract call, and the multisig signs
@@ -842,18 +853,19 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
    The call reverts with `UnauthorizedGovernance` unless the timelock makes it, with `RotationActive`
    while rotation is on, with `TurnsPending` while a drawn turn of the registry's schedule runs, with
    `InvalidLaunchDigest` unless the digest is 48 bytes, with `ZeroAddress` for a zero candidate or
-   key, and with `ReleaseTaken` for a release another candidate owns. It keeps the initial operator's
-   key. The engine mirrors an installation as a rotation only when it names another key than the
-   one in effect.
+   key, with `NoPqKey` for a zero PQ key id, and with `ReleaseTaken` for a release another candidate
+   owns. It keeps the initial operator's key pair. The engine mirrors an installation as a rotation only
+   when it names another pair than the one in effect.
 
 3. Confirm the registry's release:
 
    ```shell
-   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)
    ```
 
-   The third field of the first command's output equals the second command's output. Once step 1 of
+   The third field of the first command's output is `$ADMIN_PQ_KEY_ID`, and its fourth equals the second
+   command's output. Once step 1 of
    [First deployment](#first-deployment) has named the release on the vault, it also equals the
    vault's `currentRelease()`, which
    [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)

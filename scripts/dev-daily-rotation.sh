@@ -10,8 +10,9 @@
 # effect, and five turns are drawn from relayed seeds, each at its draw deadline. At each boundary the
 # turn's member takes the keys and only the tail past its replica's tip from the incumbent, unless it
 # holds the turn on, and starts from the replica; the incumbent then follows it.
-# It checks, at each boundary: that an admin command signed by the turn's key applies and the
-# previous turn's key is refused; that the handover completes while the vault's finalized view
+# It checks, at each boundary: that the turn's pair, its admin key and the ML-DSA-65 key its set named,
+# is the log's operator, that an admin command signed by the turn's pair applies and the previous
+# turn's key is refused; that the handover completes while the vault's finalized view
 # still names the incumbent's release; that only the tail's bytes move and no whole-log replay runs
 # in the switch, whose window, the wall time from the incumbent's last command to the member's
 # TurnTaken, it prints and holds to a budget; that the member's first command is TurnTaken and the

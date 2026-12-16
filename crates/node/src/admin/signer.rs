@@ -112,6 +112,11 @@ impl AdminSigner {
         self.pq.as_ref().map(|pq| pq.public.key_id())
     }
 
+    /// The ML-DSA-65 half's public key, when the signer holds one.
+    pub(crate) fn pq_public_key(&self) -> Option<&PqPublicKey> {
+        self.pq.as_ref().map(PqKey::public_key)
+    }
+
     /// Both halves over the EIP-712 digest of `separator` and `struct_hash`; on a Ledger, once the operator
     /// confirms it.
     /// Error cases:

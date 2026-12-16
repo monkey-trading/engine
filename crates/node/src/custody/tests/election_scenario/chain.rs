@@ -22,11 +22,13 @@ use crate::checkpoints::scenario::{Anvil, deploy, transact};
 use crate::config::FinalityTag;
 use crate::tee::EnclaveKey;
 
+mod registration;
+
 /// The handover endpoint a candidate registers when its scenario runs no listener.
 const UNSERVED_ENDPOINT: &str = "127.0.0.1:9443";
 
 sol! {
-    struct InitialOperator { address adminKey; bytes launchDigest; bytes32 configHash; }
+    struct InitialOperator { address adminKey; bytes32 adminPqKeyId; bytes launchDigest; bytes32 configHash; }
     struct Parameters {
         uint64 epochLength;
         uint64 finalityMargin;
@@ -38,6 +40,7 @@ sol! {
     }
     struct Registration {
         address adminKey;
+        bytes adminPqKey;
         address enclave;
         uint256 bond;
         bytes launchDigest;
@@ -45,7 +48,7 @@ sol! {
         string apiHostname;
         string handoverEndpoint;
     }
-    struct Operator { address candidate; address adminKey; bytes32 release; uint64 since; }
+    struct Operator { address candidate; address adminKey; bytes32 adminPqKeyId; bytes32 release; uint64 since; }
     struct Delegation { address candidate; uint256 amount; }
     function monkey() external view returns (address);
     function staking() external view returns (address);
@@ -57,8 +60,7 @@ sol! {
     function undelegate(address candidate, uint256 amount) external;
     function redelegate(address from, address to, uint256 amount) external;
     function delegationsOf(address account) external view returns (Delegation[]);
-    function registrationDigest(address candidate, address adminKey) external view returns (bytes32);
-    function register(Registration registration, bytes signature) external;
+    function register(Registration registration, bytes signature, bytes pqSignature) external;
     function setReleaseApproval(address candidate, bytes launchDigest, bytes32 configHash, bool approved) external;
     function setRotation(bool enabled) external;
     function closeEpoch() external returns (uint64);
@@ -88,6 +90,9 @@ pub(super) struct Chain {
     pub(super) monkey: Address,
     pub(super) governance: Address,
     pub(super) registry: Address,
+    /// The key store of the vault's ML-DSA-65 verifier, which holds each admin key's blob a registration is checked
+    /// under.
+    pub(super) key_store: Address,
     pub(super) staking: Address,
     /// The block the registry, and the staking contract with it, deployed in.
     pub(super) staking_deployed: u64,
@@ -106,18 +111,17 @@ pub(super) struct Chain {
     pub(super) release_tag: FinalityTag,
     /// The source vault, carry file and start time of a node whose fresh log carries another's state.
     pub(super) carry: Option<(Address, std::path::PathBuf, engine_core::types::Millis)>,
-    /// Whether a node over this chain names the operator's ML-DSA-65 key, so its log runs the latest version; the
-    /// registry's elections and installations, which name an admin address alone, are then refused, so a scenario
-    /// that sets it runs none.
+    /// Whether a node over this chain names the operator's ML-DSA-65 key, so its log runs the latest version, on which
+    /// the registry's elections, installations and turns hand over their admin key pairs (`V111`).
     pub(super) hybrid_operator: bool,
     salts: u64,
 }
 
 impl Chain {
     /// Starts Anvil with its genesis at `T0_SECS` and the quorum's proxies, and deploys a mock USDC,
-    /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key` the operator
-    /// in effect.
-    pub(super) async fn start(enclave: &EnclaveKey, deployer_key: Address) -> Self {
+    /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key`'s pair, its address and its
+    /// ML-DSA-65 twin (`PqKey::twin`), the operator in effect.
+    pub(super) async fn start(enclave: &EnclaveKey, deployer_key: &k256::ecdsa::SigningKey) -> Self {
         Self::launch(enclave, deployer_key, DEPLOYER_DIGEST, FinalityTag::Latest).await
     }
 
@@ -126,13 +130,18 @@ impl Chain {
     /// vault's readers wait for.
     pub(super) async fn start_with_trailing_finality(
         enclave: &EnclaveKey,
-        operator_key: Address,
+        operator_key: &k256::ecdsa::SigningKey,
         digest: [u8; 48],
     ) -> Self {
         Self::launch(enclave, operator_key, digest, FinalityTag::Finalized).await
     }
 
-    async fn launch(enclave: &EnclaveKey, deployer_key: Address, digest: [u8; 48], release_tag: FinalityTag) -> Self {
+    async fn launch(
+        enclave: &EnclaveKey,
+        deployer_key: &k256::ecdsa::SigningKey,
+        digest: [u8; 48],
+        release_tag: FinalityTag,
+    ) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // One slot per epoch: Anvil's finalized block is two below its head.
         let trailing: &[&str] = if release_tag == FinalityTag::Finalized { &["--slots-in-an-epoch", "1"] } else { &[] };
@@ -161,8 +170,8 @@ impl Chain {
         let timelock = (delay, vec![from], vec![from], Address::ZERO).abi_encode_params();
         let governance = deploy(&provider, from, "TimelockController.sol/TimelockController.json", &timelock).await;
         let schedule = crate::test_support::DEV_EXIT_SCHEDULE;
-        let (signer_pq, pq_verifier) =
-            crate::checkpoints::scenario::deploy_pq(&provider, from, enclave.pq_public_key()).await;
+        let (signer_pq, pq_verifier, key_store) =
+            crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
         let signer = Address::from(enclave.address());
         let args = (usdc, signer, signer_pq, pq_verifier, governance, from, schedule.0, schedule.1, schedule.2);
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
@@ -183,6 +192,7 @@ impl Chain {
             monkey: Address::ZERO,
             governance,
             registry: Address::ZERO,
+            key_store,
             staking: Address::ZERO,
             staking_deployed: 0,
             lens: None,
@@ -196,7 +206,8 @@ impl Chain {
         };
         chain.monkey = chain.view(minter, monkeyCall {}).await;
         let initial = InitialOperator {
-            adminKey: deployer_key,
+            adminKey: Address::from(engine_core::eip712::address(deployer_key.verifying_key()).0),
+            adminPqKeyId: crate::admin::PqKey::twin(deployer_key).public_key().key_id(),
             launchDigest: Bytes::from(digest.to_vec()),
             configHash: CONFIG_HASH.into(),
         };
@@ -261,8 +272,9 @@ impl Chain {
         self.send(funder, self.vault, deposit).await;
     }
 
-    /// Registers `candidate` with `admin_key` — which must authorize the registration with its
-    /// EIP-712 signature, as `register` checks — a self-bond of `bond`, and the release `digest`.
+    /// Registers `candidate` with `admin_key`'s pair, its address and its ML-DSA-65 twin (`PqKey::twin`), whose blob it
+    /// deploys into the key store first — both halves authorize the registration over the digest naming the pair, as
+    /// `register` checks — a self-bond of `bond`, and the release `digest`.
     pub(super) async fn register(
         &self,
         candidate: Address,
@@ -310,8 +322,10 @@ impl Chain {
         api_hostname: &str,
     ) {
         let admin = Address::from(engine_core::eip712::address(admin_key.verifying_key()).0);
+        let authorization = self.authorize_registration(candidate, admin_key).await;
         let registration = Registration {
             adminKey: admin,
+            adminPqKey: authorization.pq_key.clone(),
             enclave: admin,
             bond,
             launchDigest: Bytes::from(digest.to_vec()),
@@ -319,14 +333,7 @@ impl Chain {
             apiHostname: api_hostname.into(),
             handoverEndpoint: endpoint.into(),
         };
-        let digest: B256 = self.view(self.registry, registrationDigestCall { candidate, adminKey: admin }).await;
-        let signature = engine_core::eip712::sign(admin_key, &digest);
-        self.send(
-            candidate,
-            self.registry,
-            registerCall { registration, signature: signature.to_vec().into() }.abi_encode(),
-        )
-        .await;
+        self.send(candidate, self.registry, authorization.register(registration)).await;
     }
 
     /// Has the timelock approve `candidate` running the release `digest`.

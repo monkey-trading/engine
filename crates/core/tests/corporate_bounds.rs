@@ -111,8 +111,12 @@ fn govern(h: &mut Harness) {
         StakingConfig { liquidity_floor: f("1000000"), epoch_ms: DAY_MS, start_ms: h.ts, cooldown_ms: 28 * DAY_MS };
     h.operator_admin(AdminCommand::InitStaking(config));
     h.admin(AdminCommand::SetGovernance(GovernanceConfig { vote: AccountId([0x70; 20]), restriction_ttl_ms: DAY_MS }));
-    let member =
-        SetMember { candidate: AccountId([0xc1; 20]), admin_key: Client::operator().account, weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: Client::operator().account,
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let set = RegistryRotationSet {
         set: 1,
         epoch: 1,

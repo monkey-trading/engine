@@ -26,8 +26,8 @@ fn with_set_under(version: ProtocolVersion, excess: u128) -> Harness {
     switch(&mut h, true);
     let promoted = Client::new(PROMOTED_SEED).account;
     let members = vec![
-        SetMember { candidate: MEMBER, admin_key: key(), weight: TokenUnits(1) },
-        SetMember { candidate: PROMOTED, admin_key: promoted, weight: TokenUnits(1) },
+        SetMember { candidate: MEMBER, admin_key: key(), admin_pq_key_id: None, weight: TokenUnits(1) },
+        SetMember { candidate: PROMOTED, admin_key: promoted, admin_pq_key_id: None, weight: TokenUnits(1) },
     ];
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = h.ts + NOTICE_MS;

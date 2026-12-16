@@ -225,7 +225,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         for (uint256 i = 0; i < logs.length; ++i) {
             if (logs[i].emitter != address(schedule)) continue;
             if (logs[i].topics[0] != OperatorSchedule.RotationSetAdopted.selector) continue;
-            (, quorum,,,) = abi.decode(logs[i].data, (uint64, bool, address[], address[], uint256[]));
+            (, quorum,,,,) = abi.decode(logs[i].data, (uint64, bool, address[], address[], bytes32[], uint256[]));
         }
         assertEq(schedule.setCount(), 2);
     }
@@ -381,7 +381,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         registry.setReleaseApproval(alice, _digest(1), CONFIG, true);
         bytes memory authorization = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization, "");
         assertTrue(schedule.promotable(alice) != address(0), "her first key is promotable again");
         _moveAliceAsTheEpochEnds(11);
         _closeNext();
@@ -400,7 +400,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         vm.warp(block.timestamp + COOLDOWN);
         bytes memory authorization = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization, "");
         assertEq(schedule.promotable(alice), address(0), "her release is not approved yet");
         vm.prank(address(governance));
         registry.setReleaseApproval(alice, _digest(1), CONFIG, true);

@@ -35,7 +35,7 @@ sol! {
         uint64 issuedAt;
         uint64 expiresAt;
     }
-    struct InitialOperator { address adminKey; bytes launchDigest; bytes32 configHash; }
+    struct InitialOperator { address adminKey; bytes32 adminPqKeyId; bytes launchDigest; bytes32 configHash; }
     struct RegistryParameters {
         uint64 epochLength;
         uint64 finalityMargin;
@@ -47,6 +47,7 @@ sol! {
     }
     struct CandidateRegistration {
         address adminKey;
+        bytes adminPqKey;
         address enclave;
         uint256 bond;
         bytes launchDigest;
@@ -79,8 +80,8 @@ sol! {
     function monkey() external view returns (address);
     function stake(uint256 amount) external;
     function setRegistry(address registry_) external;
-    function registrationDigest(address candidate, address adminKey) external view returns (bytes32);
-    function register(CandidateRegistration registration, bytes signature) external;
+    function authorizationNonce(address adminKey) external view returns (uint256);
+    function register(CandidateRegistration registration, bytes signature, bytes pqSignature) external;
     function setEnclave(address enclave) external;
     function setReleaseApproval(address candidate, bytes launchDigest, bytes32 configHash, bool approved) external;
     function setRelease(bytes launchDigest, bytes32 configHash) external;
@@ -90,14 +91,14 @@ sol! {
     function staking() external view returns (address);
     function delegate(address candidate, uint256 amount) external;
     function redelegate(address from, address to, uint256 amount) external;
-    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
     function closeEpoch() external returns (uint64);
     function openEpochStart() external view returns (uint64);
     function rotationEnabled() external view returns (bool);
     function pendingElection()
         external
         view
-        returns (uint64 epoch, address candidate, address adminKey, bytes32 release, uint64 effectiveAt);
+        returns (uint64 epoch, address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 effectiveAt);
     function schedule(address target, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay) external;
     function execute(address target, uint256 value, bytes payload, bytes32 predecessor, bytes32 salt) external payable;
     event WithdrawalPaid(address indexed account, uint256 amount, uint64 indexed nonce, uint64 approvedSeq);

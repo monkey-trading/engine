@@ -24,7 +24,7 @@ use crate::custody::{StandbyReader, until_answered};
 use crate::handover::discovery::{Registered, members};
 use crate::liveness::chain::{promotable, rotationStateCall};
 use crate::standby_key::chain::{
-    AgreedBlock, StandbyChain, StandbyDomain, assignmentHeadOfCall, signerEpochCall, turnAtCall,
+    AgreedBlock, StandbyChain, StandbyDomain, assignmentHeadOfCall, candidateOfCall, signerEpochCall, turnAtCall,
 };
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::{KeyStore, Release, Sealer};
@@ -67,6 +67,8 @@ pub(crate) struct Assigned {
     pub candidate: AccountId,
     /// The admin key the set adopted for the member.
     pub admin_key: AccountId,
+    /// The PQ key id of the ML-DSA-65 key the member's candidacy registers beside its admin key at the block.
+    pub admin_pq_key_id: B256,
     /// The release the assignment names the member's holding in: its latest revision's.
     pub release: [u8; 32],
     /// The release of the signer epoch's newest v2 head, the enclave holding the keys; `None` before
@@ -254,6 +256,7 @@ impl Assigned {
         ScheduledTurn {
             candidate: self.candidate,
             admin_key: self.admin_key,
+            admin_pq_key_id: self.admin_pq_key_id,
             release: self.release,
             generation: self.binding.generation,
             set: self.set,
@@ -370,10 +373,11 @@ pub(crate) async fn read(
     let epoch = epoch?;
     let (turn, named) = (found.turn, found._1);
     let position = named.position;
-    let (made, head_release, standby) = tokio::try_join!(
+    let (made, head_release, standby, member) = tokio::try_join!(
         call(block, "assigned_assignment", domain.schedule, assignmentHeadOfCall { turn, position }),
         call(block, "assigned_head_release", log_heads, headReleaseCall { epoch }),
         promotable(block, &domain, AccountId(named.candidate.0.0)),
+        call(block, "assigned_candidate", domain.registry, candidateOfCall { candidate: named.candidate }),
     )?;
     let release = made.latest.release.0;
     Ok(Some(Assigned {
@@ -383,6 +387,7 @@ pub(crate) async fn read(
         set: named.setId,
         candidate: AccountId(named.candidate.0.0),
         admin_key: AccountId(made._0.adminKey.0.0),
+        admin_pq_key_id: member.adminPqKeyId,
         release,
         head_release: (head_release != B256::ZERO).then_some(head_release.0),
         revised: made.count > U256::from(1),

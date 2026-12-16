@@ -185,6 +185,7 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
     let installation = RegistryInstallation {
         candidate: AccountId([0xc9; 20]),
         admin_key: AccountId([0xd9; 20]),
+        admin_pq_key_id: None,
         block: 16,
         chain_ref: "0x06:0".into(),
     };
@@ -337,6 +338,7 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
         epoch: 1,
         candidate: AccountId([0xc1; 20]),
         admin_key: AccountId([0x66; 20]),
+        admin_pq_key_id: None,
         effective_at,
         block,
         chain_ref,
@@ -345,4 +347,61 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
     assert!(h.engine.election_governs_key(), "the election narrows deliveries");
     // The node's config still names the pair the log rotated away from.
     assert_eq!(log_admits(&h.engine, old.address, old, None, Some(h.ts)), [new]);
+}
+
+// From `V111` an installation the log's scan has yet to reach may move the recorded address to another ML-DSA-65 key,
+// the fallback for an operator that lost one half: that pair delivers to a node whose config names it, and the pair
+// the log records does not, while a config naming a third key takes the recorded pair's.
+#[test]
+fn an_unscanned_installation_moving_the_recorded_address_takes_deliveries_from_its_pair() {
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let recorded = *h.engine.operator().expect("an operator");
+    let progress = Command::StakingProgress {
+        block: h.log.len() as u64,
+        block_hash: B256::repeat_byte(9),
+        block_time: Some(h.ts),
+        named_turn: None,
+    };
+    assert!(!h.cmd(progress).iter().any(|event| matches!(event, Event::AdminRejected { .. })));
+    let moved = Operator { pq_key_id: Some(B256::repeat_byte(0x5e)), ..recorded };
+    let seated = crate::checkpoints::RegistryOperator {
+        admin_key: recorded.address,
+        admin_pq_key_id: moved.pq_key_id,
+        since: h.ts,
+    };
+    assert_eq!(log_admits(&h.engine, recorded.address, moved, Some(seated), Some(h.ts)), [moved]);
+    let third = Operator { pq_key_id: Some(B256::repeat_byte(0x5f)), ..recorded };
+    assert_eq!(log_admits(&h.engine, recorded.address, third, Some(seated), Some(h.ts)), [recorded]);
+}
+
+// An installation seating the recorded pair again, which the log's scan has yet to reach, supersedes a pending rotation
+// of the address to another ML-DSA-65 key: once due, the rotation's pair delivers nothing.
+#[test]
+fn an_unscanned_reseating_of_the_recorded_pair_supersedes_a_rotation_to_another_ml_dsa_key() {
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let recorded = *h.engine.operator().expect("an operator");
+    let next = Operator { pq_key_id: Some(B256::repeat_byte(0x52)), ..recorded };
+    let rotation = AdminCommand::RotateOperator { address: recorded.address, pq_key_id: next.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    let due = h.engine.operator_bounds().rotation.expect("the rotation is pending").effective_at;
+    let progress = Command::StakingProgress {
+        block: h.log.len() as u64,
+        block_hash: B256::repeat_byte(9),
+        block_time: Some(h.ts),
+        named_turn: None,
+    };
+    assert!(!h.cmd(progress).iter().any(|event| matches!(event, Event::AdminRejected { .. })));
+    assert_eq!(log_admits(&h.engine, recorded.address, recorded, None, Some(due)), [recorded, next]);
+    let reseated = crate::checkpoints::RegistryOperator {
+        admin_key: recorded.address,
+        admin_pq_key_id: recorded.pq_key_id,
+        since: h.ts,
+    };
+    assert_eq!(log_admits(&h.engine, recorded.address, recorded, Some(reseated), Some(due)), [recorded]);
 }

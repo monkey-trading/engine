@@ -22,11 +22,12 @@ sol! {
         uint256 minSelfBond;
         uint64 livenessTimeout;
     }
-    struct Operator { address candidate; address adminKey; bytes32 release; uint64 since; }
+    struct Operator { address candidate; address adminKey; bytes32 adminPqKeyId; bytes32 release; uint64 since; }
     struct Election {
         uint64 epoch;
         address candidate;
         address adminKey;
+        bytes32 adminPqKeyId;
         bytes32 release;
         uint64 effectiveAt;
         bool promoted;
@@ -46,6 +47,7 @@ sol! {
     struct Row {
         address candidate;
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;
@@ -119,6 +121,8 @@ struct ParametersView {
 struct OperatorView {
     candidate: AccountId,
     admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key: keccak-256 of its public key.
+    admin_pq_key_id: B256,
     release: B256,
     since_ms: Millis,
 }
@@ -128,6 +132,7 @@ struct ElectionView {
     epoch: u64,
     candidate: AccountId,
     admin_key: AccountId,
+    admin_pq_key_id: B256,
     release: B256,
     effective_at_ms: Millis,
     /// Whether it is a liveness promotion, which names its release at once.
@@ -149,6 +154,8 @@ enum Role {
 struct CandidateView {
     address: AccountId,
     admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key, which the candidate registered with both halves.
+    admin_pq_key_id: B256,
     enclave: AccountId,
     self_bond: TokenUnits,
     release: B256,
@@ -195,6 +202,7 @@ impl OperatorView {
         Ok(Self {
             candidate: AccountId(operator.candidate.into()),
             admin_key: AccountId(operator.adminKey.into()),
+            admin_pq_key_id: operator.adminPqKeyId,
             release: operator.release,
             since_ms: millis(operator.since, what)?,
         })
@@ -255,6 +263,7 @@ impl OperatorList {
                         epoch: pending.epoch,
                         candidate: AccountId(pending.candidate.into()),
                         admin_key: AccountId(pending.adminKey.into()),
+                        admin_pq_key_id: pending.adminPqKeyId,
                         release: pending.release,
                         effective_at_ms: millis(pending.effectiveAt, "the pending election's effective time")?,
                         promoted: pending.promoted,
@@ -281,6 +290,7 @@ fn candidate(row: &Row) -> anyhow::Result<CandidateView> {
     Ok(CandidateView {
         address: AccountId(row.candidate.into()),
         admin_key: AccountId(row.adminKey.into()),
+        admin_pq_key_id: row.adminPqKeyId,
         enclave: AccountId(row.enclave.into()),
         self_bond: units(row.bond, "a self-bond")?,
         release: row.release,

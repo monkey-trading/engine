@@ -134,10 +134,10 @@ pub(crate) fn untaken(turns: &DailyTurns, operator: AccountId) -> Vec<u64> {
         .collect()
 }
 
-/// Whether the log runs daily turns, which hand the operator key between members by an admin address alone: rotation is
-/// on, or drawn turns still stand, and a rotation set is recorded. A log recording the operator's ML-DSA-65 key id
-/// refuses each such handover to another address, so the node records no id on such a log
-/// (`required::hybrid::pq_key_record`), and a start under a config naming the key refuses one that records none.
+/// Whether the log runs daily turns: rotation is on, or drawn turns still stand, and a rotation set is recorded. On a log
+/// recording no ML-DSA-65 key id for the operator, which runs `V107` at most, every set names its members' admin
+/// addresses alone, and recording the id would refuse each turn to another address, so the node records no id on such
+/// a log (`required::hybrid::pq_key_record`), and a start under a config naming the key refuses one that records none.
 pub(crate) fn runs_daily_turns(engine: &Engine) -> bool {
     engine.rotation_by_election() && !engine.daily_turns().sets.is_empty()
 }

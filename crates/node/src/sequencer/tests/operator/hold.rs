@@ -24,6 +24,7 @@ fn install(key: AccountId) -> Command {
     Command::InstallOperator(RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     })
@@ -45,7 +46,7 @@ fn re_seating_the_recorded_key_supersedes_a_due_rotation_to_another_key() {
     drop(seq);
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
 
-    let reseated = RegistryOperator { admin_key: recorded.address, since: FRONTIER + 1_000 };
+    let reseated = RegistryOperator { admin_key: recorded.address, admin_pq_key_id: None, since: FRONTIER + 1_000 };
     let mut seq = recovered(&dir, &clock, Some(reseated));
     assert_eq!(reseated.unscanned(&seq.engine), Some(recorded.address));
     assert_eq!(seq.engine.due_rotation(clock.now_ms()).map(|rotation| rotation.address), Some(other));
@@ -66,7 +67,7 @@ fn re_seating_the_recorded_key_supersedes_a_due_election_behind_its_re_election(
     queue_elections(&dir, &clock, [RECORDED_SEED, INSTALLED_SEED]);
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
 
-    let reseated = RegistryOperator { admin_key: recorded.address, since: FRONTIER + 1_000 };
+    let reseated = RegistryOperator { admin_key: recorded.address, admin_pq_key_id: None, since: FRONTIER + 1_000 };
     let mut seq = recovered(&dir, &clock, Some(reseated));
     assert_eq!(reseated.unscanned(&seq.engine), Some(recorded.address));
     let due = seq.engine.due_rotation(clock.now_ms()).map(|rotation| rotation.address);
@@ -82,8 +83,11 @@ fn re_seating_the_recorded_key_supersedes_no_election_of_it() {
     // From `V88`: the recorded key's two re-elections wait in turn and hand over to no other key.
     let (dir, clock) = staked_log("reseat-over-re-elections", Some(FRONTIER));
     queue_elections(&dir, &clock, [RECORDED_SEED, RECORDED_SEED]);
-    let reseated =
-        RegistryOperator { admin_key: crate::test_support::classical_dev_operator().address, since: FRONTIER + 1_000 };
+    let reseated = RegistryOperator {
+        admin_key: crate::test_support::classical_dev_operator().address,
+        admin_pq_key_id: None,
+        since: FRONTIER + 1_000,
+    };
     let seq = recovered(&dir, &clock, Some(reseated));
     assert_eq!(seq.engine.operator_election().waiting.len(), 1);
     assert_eq!(reseated.unscanned(&seq.engine), None);
@@ -101,6 +105,7 @@ fn queue_elections(dir: &Path, clock: &Arc<TestClock>, seeds: [u8; 2]) {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: address(seed),
+            admin_pq_key_id: None,
             effective_at: FRONTIER - i64::try_from(3 - epoch).unwrap() * 3_600_000,
             block: 11 + epoch,
             chain_ref: format!("0x0b:{epoch}"),
@@ -123,7 +128,8 @@ fn queue_elections(dir: &Path, clock: &Arc<TestClock>, seeds: [u8; 2]) {
 #[test]
 fn a_promoted_key_the_scan_has_not_reached_lifts_a_hold_the_outgoing_key_alone_could_end() {
     let (dir, clock) = staked_log("promoted-seating", Some(FRONTIER));
-    let promoted = RegistryOperator { admin_key: address(INSTALLED_SEED), since: FRONTIER + 1_000 };
+    let promoted =
+        RegistryOperator { admin_key: address(INSTALLED_SEED), admin_pq_key_id: None, since: FRONTIER + 1_000 };
     let mut seq = recovered(&dir, &clock, Some(promoted));
     assert_eq!(promoted.unscanned(&seq.engine), Some(promoted.admin_key));
     assert!(!holds(&mut seq, &clock), "a hold waits for a snapshot only the outgoing key could sign");
@@ -140,7 +146,7 @@ fn an_unscanned_installation_whose_own_key_is_due_keeps_the_hold() {
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
 
     // The scan has not passed the seating, and the installed key's notice has run out: it can sign.
-    let seating = RegistryOperator { admin_key: key, since: FRONTIER + 1_000 };
+    let seating = RegistryOperator { admin_key: key, admin_pq_key_id: None, since: FRONTIER + 1_000 };
     let mut seq = recovered(&dir, &clock, Some(seating));
     assert_eq!(seating.unscanned(&seq.engine), Some(key));
     assert_eq!(seq.engine.due_rotation(clock.now_ms()).map(|rotation| rotation.address), Some(key));
@@ -206,9 +212,10 @@ fn no_benchmark_hold_waits_on_a_key_an_installation_supersedes_until_the_install
     let (dir, clock) = staked_log("installed-hold", Some(FRONTIER));
     let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
-    let seating = RegistryOperator { admin_key: key, since: FRONTIER + 1_000 };
+    let seating = RegistryOperator { admin_key: key, admin_pq_key_id: None, since: FRONTIER + 1_000 };
     let seated = Some(seating);
-    let reseated = Some(RegistryOperator { admin_key: recorded.address, since: FRONTIER + 1_000 });
+    let reseated =
+        Some(RegistryOperator { admin_key: recorded.address, admin_pq_key_id: None, since: FRONTIER + 1_000 });
     // With no installation, or the registry seating the recorded key again, a hold drops what
     // follows it: at startup, after trusted time recovers over a rollover, and at a changed
     // schedule's rollover. With an installation the log has yet to mirror, each hold ends at the
@@ -250,6 +257,7 @@ fn no_benchmark_hold_waits_on_a_key_an_installation_supersedes_until_the_install
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };

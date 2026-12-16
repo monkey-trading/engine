@@ -38,6 +38,7 @@ fn install(h: &mut Harness, admin_key: AccountId, chain_ref: &str) -> Vec<Event>
     h.cmd(Command::InstallOperator(RegistryInstallation {
         candidate: CANDIDATE,
         admin_key,
+        admin_pq_key_id: None,
         block,
         chain_ref: chain_ref.into(),
     }))
@@ -67,11 +68,16 @@ fn the_timelock_installs_an_operator_while_rotation_is_off() {
     let events = install(&mut h, installed(), "0xinstall:0");
     assert_eq!(
         events.last(),
-        Some(&Event::OperatorInstalled { candidate: CANDIDATE, admin_key: installed(), effective_at })
+        Some(&Event::OperatorInstalled {
+            candidate: CANDIDATE,
+            admin_key: installed(),
+            admin_pq_key_id: None,
+            effective_at
+        })
     );
     assert_eq!(
         h.engine.operator_election().installed,
-        Some(InstalledOperator { candidate: CANDIDATE, admin_key: installed(), effective_at })
+        Some(InstalledOperator { candidate: CANDIDATE, admin_key: installed(), admin_pq_key_id: None, effective_at })
     );
     assert_eq!(
         h.engine.operator_bounds().rotation,
@@ -132,7 +138,12 @@ fn an_installation_naming_the_key_in_effect_records_no_rotation() {
     let effective_at = h.ts + NOTICE_MS;
     assert_eq!(
         events.last(),
-        Some(&Event::OperatorInstalled { candidate: CANDIDATE, admin_key: operator().address, effective_at })
+        Some(&Event::OperatorInstalled {
+            candidate: CANDIDATE,
+            admin_key: operator().address,
+            admin_pq_key_id: None,
+            effective_at
+        })
     );
     assert_eq!(h.engine.operator_bounds().rotation, None);
     h.advance_to(effective_at);
@@ -147,7 +158,10 @@ fn a_later_installation_replaces_the_pending_handover() {
     let other = Client::new(0x78).account;
     let effective_at = h.ts + NOTICE_MS;
     let events = install(&mut h, other, "0xinstall:1");
-    assert_eq!(events.last(), Some(&Event::OperatorInstalled { candidate: CANDIDATE, admin_key: other, effective_at }));
+    assert_eq!(
+        events.last(),
+        Some(&Event::OperatorInstalled { candidate: CANDIDATE, admin_key: other, admin_pq_key_id: None, effective_at })
+    );
     assert_eq!(
         h.engine.operator_bounds().rotation,
         Some(PendingRotation { address: other, effective_at, pq_key_id: None })
@@ -204,6 +218,7 @@ fn an_election_after_an_installation_applies_normally() {
         epoch: 1,
         candidate: AccountId([0xc9; 20]),
         admin_key: elected,
+        admin_pq_key_id: None,
         effective_at: election_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:0".into(),
@@ -233,6 +248,7 @@ fn deferred_election() -> (Harness, AccountId, Millis) {
         epoch: 1,
         candidate: AccountId([0xc9; 20]),
         admin_key: elected,
+        admin_pq_key_id: None,
         effective_at: registry_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:0".into(),
@@ -267,6 +283,7 @@ fn an_installation_supersedes_the_elections_a_cancellation_could_restore() {
         epoch: 2,
         candidate: AccountId([0xca; 20]),
         admin_key: promoted,
+        admin_pq_key_id: None,
         effective_at: promoted_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),

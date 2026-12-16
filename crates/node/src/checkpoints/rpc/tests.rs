@@ -134,8 +134,8 @@ async fn the_registry_operator_is_read_at_the_pinned_finalized_block_only_while_
             (VAULT, registryCall::SELECTOR) => word(named.as_slice()),
             (REGISTRY, rotationEnabledCall::SELECTOR) => word(&[u8::from(rotation)]),
             (REGISTRY, operatorInEffectCall::SELECTOR) => {
-                [word(&[0xc2; 20]), word(&[0xa2; 20]), word(&[0x44; 32]), word(&1_793_000_000u64.to_be_bytes())]
-                    .concat()
+                let since = word(&1_793_000_000u64.to_be_bytes());
+                [word(&[0xc2; 20]), word(&[0xa2; 20]), word(&[0x55; 32]), word(&[0x44; 32]), since].concat()
             }
             other => panic!("unexpected read {other:?}"),
         };
@@ -179,7 +179,11 @@ async fn the_registry_operator_is_read_at_the_pinned_finalized_block_only_while_
     let finalized = observation(View::Finalized);
     assert_eq!(
         rpc.registry_operator_at(&finalized).await.unwrap(),
-        Some(RegistryOperator { admin_key: engine_core::types::AccountId([0xa2; 20]), since: 1_793_000_000_000 })
+        Some(RegistryOperator {
+            admin_key: engine_core::types::AccountId([0xa2; 20]),
+            admin_pq_key_id: Some(B256::repeat_byte(0x55)),
+            since: 1_793_000_000_000
+        })
     );
     // While rotation is on, elections move the key; a vault with no registry has none to name.
     *registry.lock().unwrap() = (REGISTRY, true);
@@ -196,15 +200,15 @@ async fn the_registry_operator_is_read_at_the_pinned_finalized_block_only_while_
 
 /// The schedule's reassignments over a range of turns, read at the latest block: a turn its draw alone
 /// holds is read no further; one a promotion or a skip followed gives each of its assignments, the
-/// draw's, its first, marked as none, and skips the positions it never assigned. Each assignment's
-/// revision history is longer than the stand-in answers `assignmentOf` for, as an RPC's limits refuse a
-/// member's repeated release moves, and the assignments read are the same. A registry with no schedule
+/// draw's, its first, marked as none, and skips the positions it never assigned. Each assignment is read
+/// through its first revision alone, however many release moves its member makes, and the assignments read
+/// are the same. A registry with no schedule
 /// gives none, and a vault with no registry cannot answer.
 #[tokio::test]
 async fn reassignments_name_each_assignment_of_the_turns_a_promotion_or_skip_followed() {
     use crate::checkpoints::Assigned;
     use crate::checkpoints::rpc::schedule::{TurnReturn, scheduleCall, turnOfCall};
-    use crate::standby_key::chain::{RevisionReturn, assignmentOfCall, revisionOfCall, revisionOfReturn};
+    use crate::standby_key::chain::{RevisionReturn, revisionOfCall, revisionOfReturn};
     const VAULT: Address = Address::repeat_byte(0x11);
     const REGISTRY: Address = Address::repeat_byte(0x22);
     const SCHEDULE: Address = Address::repeat_byte(0x33);
@@ -254,10 +258,6 @@ async fn reassignments_name_each_assignment_of_the_turns_a_promotion_or_skip_fol
                     _ => assigned(Address::ZERO),
                 };
                 revisionOfCall::abi_encode_returns(&at)
-            }
-            (SCHEDULE, assignmentOfCall::SELECTOR) => {
-                let error = json!({"code": -32000, "message": "response size exceeded"});
-                return Json(json!({"jsonrpc":"2.0","id":request["id"],"error":error}));
             }
             other => panic!("unexpected read {other:?}"),
         };

@@ -6,30 +6,26 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow};
 use engine_core::types::AccountId;
 use engine_verify::CpuModel;
-use engine_wire::{Signer, verify_hybrid};
 use hpke::{Deserializable, Kem};
-use sha2::Digest as _;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::timeout;
 use tracing::{error, info, warn};
 
 use crate::checkpoints::{CheckpointChain, CheckpointRpc};
 use crate::config::{NodeConfig, TeeProvider};
 use crate::handover::assigned::{Assigned, Assignments};
-use crate::handover::evidence::{self, Quoting, same_policy};
+use crate::handover::evidence::{self, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::signatures::requested_report_data;
-use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
+use crate::handover::tail::{TailMiss, tail_report_data};
 use crate::handover::{
-    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, ensure_requested_kem,
-    ensure_requested_key_set, ensure_requested_signatures, keys_report_data, receive, request_report_data, seal_keys,
-    send, send_bytes, sign_confirmed, vault_reader,
+    Kx, Reply, Request, bound_report_data, ensure_requested_kem, ensure_requested_key_set, ensure_requested_signatures,
+    request_report_data, send, vault_reader,
 };
-use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
+use crate::log::CheckpointDomain;
 use crate::tee::keys::Head;
 use crate::tee::sealing::{KeyStore, Release};
 use crate::tee::secrets::SecretStore;
@@ -86,16 +82,15 @@ pub(crate) struct Predecessor<C = CheckpointRpc> {
     /// release and the rotation switch an admission rests on (`handover::quorum`).
     quorum: Arc<dyn ReleaseQuorum>,
     /// Whether its challenge asks for an admission's ML-DSA-65 half (`Challenge::admission_pq`): the config names the
-    /// operator's ML-DSA-65 key, without which its log records no key id, as a start refuses a log recording one under
-    /// a config naming none.
+    /// operator's ML-DSA-65 key or an operator registry, which names one beside every admin key (`asks_admission_pq`).
     admission_pq: bool,
 }
 
 /// How one connection ended.
 enum Served {
     /// The successor confirmed: the node ends. With a reader, the turn's assignment the successor bound,
-    /// as this release read it last before the keys went.
-    Confirmed(Option<Assigned>),
+    /// as this release read it last before the keys went, boxed as the larger variant.
+    Confirmed(Option<Box<Assigned>>),
     /// The keys stayed here, or went out unconfirmed.
     Unconfirmed,
 }
@@ -313,41 +308,10 @@ impl<C: CheckpointChain> Predecessor<C> {
         match self.hand_over(stream, &public_key, &report_data, head.clone(), tails, after).await {
             Ok(()) => {
                 info!(alert_resolved = "handover_unconfirmed", "the successor holds the keys; this release exits");
-                Ok(Served::Confirmed(bound))
+                Ok(Served::Confirmed(bound.map(Box::new)))
             }
             Err(e) => Ok(unconfirmed(&format!("{e:#}"))),
         }
-    }
-
-    /// Every segment past the successor's tip, newest last: the sealed listings the drain wrote.
-    /// Empty when the head already ends the successor's copy.
-    /// Error cases:
-    /// - the manifest cannot be read
-    fn tail_listings(&self, head: &Head, tip: Option<u64>) -> anyhow::Result<Vec<SegmentInfo>> {
-        let manifest = Manifest::load(&self.log_dir)?;
-        let tails: Vec<_> =
-            manifest.segments.iter().filter(|listed| tip.is_none_or(|tip| listed.last_seq > tip)).cloned().collect();
-        ensure!(
-            tails.last().is_none_or(|listed| listed.last_seq == head.seq),
-            "the log's last segment ends at seq {}, not the final seq {}",
-            tails.last().map_or(0, |listed| listed.last_seq),
-            head.seq
-        );
-        Ok(tails)
-    }
-
-    /// Reads one segment and verifies it against its sealed listing.
-    /// Error cases:
-    /// - the segment cannot be read, or the bytes differ from the listing
-    fn segment_bytes(&self, listed: &SegmentInfo) -> anyhow::Result<Vec<u8>> {
-        let bytes =
-            std::fs::read(self.log_dir.join(&listed.file)).with_context(|| format!("reading {}", listed.file))?;
-        ensure!(
-            bytes.len() as u64 == listed.bytes && hex::encode(sha2::Sha256::digest(&bytes)) == listed.sha256,
-            "the log segment {} differs from its listing",
-            listed.file
-        );
-        Ok(bytes)
     }
 
     /// The successor's release, the measurement its quote proves and the config hash it binds,
@@ -389,80 +353,17 @@ impl<C: CheckpointChain> Predecessor<C> {
         info!(seq = head.seq, root = %head.root, "sequencing stopped at the final checkpoint");
         Ok(head)
     }
-
-    /// Sends the keys and `head` encrypted to `public_key`, with this enclave's quote over them,
-    /// the segments past the successor's tip named inside the ciphertext, and each segment's bytes
-    /// behind them as one raw frame per listing — or, with `after`, the entries the log holds past
-    /// that seq, listed inside the ciphertext and sent as raw frames — and waits for the successor to
-    /// sign `report_data`'s confirmation with the signing key, on both halves, and acknowledges it the same way.
-    /// Error cases:
-    /// - the tail cannot be read (see `tail::read_tail`)
-    /// - encryption, quoting, or the exchange fails, or the confirmation is missing or either half is not the
-    ///   key's
-    async fn hand_over(
-        &self,
-        stream: &mut TcpStream,
-        public_key: &[u8],
-        report_data: &[u8; 64],
-        head: Head,
-        tails: Vec<SegmentInfo>,
-        after: Option<u64>,
-    ) -> anyhow::Result<()> {
-        let tail = after.map(|after| read_tail(&self.log_dir, after, &head)).transpose()?;
-        let tails = if tail.is_some() { Vec::new() } else { tails };
-        let mut keys = self.store.keys();
-        // The checkpoint this release was handed anchors only its own log, and a release before it refuses the field.
-        (keys.predecessor_head, keys.handed_checkpoint) = (Some(head), None);
-        keys.handover_tails = tails.clone();
-        keys.handover_tail = tail.as_ref().map(|(listing, _)| listing.clone());
-        // Certificates stay with the member whose hostname they name (`tee::certificates`), so one an
-        // earlier release sealed with the keys does not leave with them.
-        keys.certificate = None;
-        let (encapped_key, ciphertext) = seal_keys(self.domain, public_key, report_data, &keys)?;
-        let bound = keys_report_data(self.domain, report_data, &encapped_key, &ciphertext);
-        let quoting =
-            Quoting { provider: self.provider, processor: self.processor.as_deref(), kds_base: &self.kds_base };
-        let evidence = evidence::produce(&quoting, self.attestor.as_ref(), &self.store.platform(), bound).await?;
-        let keys =
-            Reply::Keys { encapped_key: hex::encode(encapped_key), ciphertext: hex::encode(ciphertext), evidence };
-        send(stream, &keys).await?;
-        for listed in &tails {
-            let bytes = self.segment_bytes(listed)?;
-            send_bytes(stream, &bytes).await?;
-            info!(file = %listed.file, "sent a log segment with the keys");
-        }
-        if let Some((listing, bytes)) = &tail {
-            send_tail(stream, bytes).await?;
-            info!(
-                entries = listing.entries,
-                bytes = listing.bytes,
-                after = listing.after,
-                "sent the tail past the successor's tip"
-            );
-        }
-        info!("sent the keys to the successor");
-        // The successor replays the whole restored log before it seals and confirms, so the wait
-        // covers a replay, not one message.
-        let confirm: Confirm = timeout(REPLY_TIMEOUT, receive(stream)).await.context("no confirmation in time")??;
-        let key = self.store.keys().enclave_key()?;
-        ensure!(AccountId(key.address()) == self.signer, "the keys no longer hold the signing key");
-        let identity = Signer::hybrid(key.address(), key.pq_public_key().clone());
-        let digest = confirm_digest(self.domain, report_data);
-        verify_hybrid(&identity, &digest, &confirm.signature, confirm.pq_signature.as_deref())
-            .map_err(|e| anyhow!("the confirmation is not the signing key's: {e}"))?;
-        let acknowledged = sign_confirmed(&key, self.domain, report_data)?;
-        let reply = Reply::Confirmed { signature: acknowledged.ecdsa, pq_signature: Some(acknowledged.pq) };
-        send(stream, &reply).await
-    }
 }
 
 /// Whether a holder under `cfg` asks for an admission's ML-DSA-65 half (`Challenge::admission_pq`): its config names
-/// the operator's ML-DSA-65 key. Only such a config records the key's id, and a start refuses a log past `V107` under
-/// one naming none, so a holder under any other requires no such half, and its challenge reads as the release before's.
+/// the operator's ML-DSA-65 key, or an operator registry, which names a PQ key id beside every admin key it names, the
+/// registry's operator's and each turn member's. A holder under neither requires no such half, and its challenge reads
+/// as the release before's.
 /// Error cases:
 /// - the config's operator does not parse (see `NodeConfig::operator`)
 pub(super) fn asks_admission_pq(cfg: &NodeConfig) -> anyhow::Result<bool> {
-    Ok(cfg.operator()?.pq_key_id.is_some())
+    let registry = cfg.custody.evm.as_ref().is_some_and(|evm| evm.staking.is_some());
+    Ok(cfg.operator()?.pq_key_id.is_some() || registry)
 }
 
 /// Refuses the request with `reason`, which the successor reports.
@@ -491,6 +392,7 @@ fn unconfirmed(why: &str) -> Served {
 
 mod assignment;
 pub(super) mod checks;
+mod delivery;
 mod listener;
 mod requester;
 mod secrets;

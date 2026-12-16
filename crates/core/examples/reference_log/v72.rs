@@ -27,7 +27,7 @@ const PROMOTED: AccountId = AccountId([0xc2; 20]);
 fn adopt(h: &mut Harness, set: u32, block: u64, effective_at: Millis) {
     let members = [(MEMBERS[0], Client::new(MEMBER_SEEDS[0]).account), (PROMOTED, Client::new(PROMOTED_SEED).account)]
         .into_iter()
-        .map(|(candidate, admin_key)| SetMember { candidate, admin_key, weight: TokenUnits(1) })
+        .map(|(candidate, admin_key)| SetMember { candidate, admin_key, admin_pq_key_id: None, weight: TokenUnits(1) })
         .collect();
     let chain_ref = format!("0xset:72:{set}");
     let epoch = 68 + u64::from(set);

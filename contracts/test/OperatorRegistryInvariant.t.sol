@@ -6,7 +6,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {Staking} from "../src/Staking.sol";
-import {RegistryTest} from "./helpers/RegistryTest.sol";
+import {RegistryTest, testPqKey} from "./helpers/RegistryTest.sol";
 
 /// @notice Random staking, delegation, candidacy, approvals, release moves, rotation switches,
 /// closes and clock moves among a few actors, recording each election the registry makes.
@@ -137,6 +137,7 @@ contract RegistryHandler is Test {
         address adminKey = vm.addr(uint256(uint160(account)));
         OperatorRegistry.Registration memory registration = OperatorRegistry.Registration(
             adminKey,
+            testPqKey(adminKey),
             vm.addr(uint256(keccak256(abi.encode("enclave", account)))),
             bond,
             _digest(actorSeed % actors.length),
@@ -144,10 +145,12 @@ contract RegistryHandler is Test {
             "api.example",
             "handover.example:9443"
         );
-        (uint8 v, bytes32 r, bytes32 s) =
-            vm.sign(uint256(uint160(account)), registry.registrationDigest(account, adminKey));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            uint256(uint160(account)),
+            registry.registrationCheck().registrationDigest(account, adminKey, keccak256(testPqKey(adminKey)))
+        );
         vm.prank(account);
-        registry.register(registration, abi.encodePacked(r, s, v));
+        registry.register(registration, abi.encodePacked(r, s, v), "");
     }
 
     /// @dev Acts on one call in four, so candidacies last long enough to be elected.
@@ -222,7 +225,7 @@ contract RegistryHandler is Test {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].topics[0] != OperatorRegistry.Elected.selector) continue;
-            (,, uint64 effectiveAt) = abi.decode(logs[i].data, (address, bytes32, uint64));
+            (,,, uint64 effectiveAt) = abi.decode(logs[i].data, (address, bytes32, bytes32, uint64));
             (, uint64 finalityMargin,,,,,) = registry.parameters();
             if (!enabled || waiting || effectiveAt != block.timestamp + registry.NOTICE() + finalityMargin) {
                 misplacedElections++;
@@ -258,6 +261,7 @@ contract OperatorRegistryInvariantTest is RegistryTest {
 
     function setUp() public {
         _deployRegistry();
+        _followVault();
         handler = new RegistryHandler(registry, address(minter));
         targetContract(address(handler));
     }

@@ -41,7 +41,8 @@ fn an_installations_refusal_stays_out_of_a_clients_reply() {
     let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let (candidate, admin_key) = (AccountId([0xc2; 20]), address(INSTALLED_SEED));
-    let install = RegistryInstallation { candidate, admin_key, block: 11, chain_ref: "0x01:0".into() };
+    let install =
+        RegistryInstallation { candidate, admin_key, admin_pq_key_id: None, block: 11, chain_ref: "0x01:0".into() };
     let events = seq.sequence(Command::InstallOperator(install)).unwrap().expect("admitted");
     let Some(Event::OperatorInstalled { effective_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
     clock.advance(Duration::from_millis((effective_at - 1_000 - clock.now_ms()) as u64));

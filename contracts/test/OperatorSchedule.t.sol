@@ -36,7 +36,9 @@ contract OperatorScheduleTest is ScheduleTest {
         uint64 effectiveAt = uint64(block.timestamp + 7 days + FINALITY_MARGIN);
         (address[] memory members, uint256[] memory weights) = _two(alice, bob);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.RotationSetAdopted(1, epoch, effectiveAt, true, members, _keys(members), weights);
+        emit OperatorSchedule.RotationSetAdopted(
+            1, epoch, effectiveAt, true, members, _keys(members), _pqKeyIds(_keys(members)), weights
+        );
         registry.closeEpoch();
         assertEq(registry.pendingElection().effectiveAt, 0, "a registry with a schedule elects no one");
 
@@ -95,7 +97,14 @@ contract OperatorScheduleTest is ScheduleTest {
         weights[1] = 1_000e18;
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.RotationSetAdopted(
-            2, _closingEpoch(), uint64(block.timestamp + 7 days + FINALITY_MARGIN), false, kept, _keys(kept), weights
+            2,
+            _closingEpoch(),
+            uint64(block.timestamp + 7 days + FINALITY_MARGIN),
+            false,
+            kept,
+            _keys(kept),
+            _pqKeyIds(_keys(kept)),
+            weights
         );
         registry.closeEpoch();
     }
@@ -180,7 +189,9 @@ contract OperatorScheduleTest is ScheduleTest {
         assertLt(block.timestamp + 7 days, late, "its own notice would end before the late close's set");
         (address[] memory kept, uint256[] memory weights) = _one(alice);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.RotationSetAdopted(3, _closingEpoch(), late, true, kept, _keys(kept), weights);
+        emit OperatorSchedule.RotationSetAdopted(
+            3, _closingEpoch(), late, true, kept, _keys(kept), _pqKeyIds(_keys(kept)), weights
+        );
         registry.closeEpoch();
         assertEq(schedule.setAt(late), 3);
     }
@@ -206,7 +217,9 @@ contract OperatorScheduleTest is ScheduleTest {
         vm.warp(uint256(registry.openEpochStart()) + EPOCH);
         uint64 effectiveAt = uint64(block.timestamp + 7 days + FINALITY_MARGIN);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.RotationSetAdopted(3, _closingEpoch(), effectiveAt, false, three, _keys(three), weights);
+        emit OperatorSchedule.RotationSetAdopted(
+            3, _closingEpoch(), effectiveAt, false, three, _keys(three), _pqKeyIds(_keys(three)), weights
+        );
         registry.closeEpoch();
     }
 
@@ -460,7 +473,7 @@ contract OperatorScheduleTest is ScheduleTest {
         uint256[] memory weights = new uint256[](2);
         (pair[0], pair[1], weights[0], weights[1]) = (alice, bob, 99, 1);
         vm.prank(address(registry));
-        schedule.adopt(1, uint64(block.timestamp), pair, _keys(pair), weights, true);
+        schedule.adopt(1, uint64(block.timestamp), pair, _keys(pair), _pqKeyIds(_keys(pair)), weights, true);
         MockSeedReceiver mock = new MockSeedReceiver();
         vm.prank(address(governance));
         schedule.setSeedReceiver(SeedReceiver(address(mock)));
@@ -580,7 +593,7 @@ contract OperatorScheduleTest is ScheduleTest {
         registry.setRotation(false);
         vm.warp(schedule.turnsRunUntil());
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
         vm.prank(address(governance));
         registry.setRotation(true);
         uint64 later = _nextTurn();
@@ -633,7 +646,9 @@ contract OperatorScheduleTest is ScheduleTest {
         uint64 effectiveAt = uint64(block.timestamp + 7 days + FINALITY_MARGIN);
         address[] memory none = new address[](0);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.RotationSetAdopted(2, _closingEpoch(), effectiveAt, true, none, none, new uint256[](0));
+        emit OperatorSchedule.RotationSetAdopted(
+            2, _closingEpoch(), effectiveAt, true, none, none, _pqKeyIds(none), new uint256[](0)
+        );
         registry.closeEpoch();
         vm.warp(effectiveAt);
         assertEq(schedule.currentSetId(), 2);
@@ -659,7 +674,14 @@ contract OperatorScheduleTest is ScheduleTest {
         address[] memory none = new address[](0);
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.RotationSetAdopted(
-            2, _closingEpoch(), uint64(block.timestamp + 7 days + FINALITY_MARGIN), true, none, none, new uint256[](0)
+            2,
+            _closingEpoch(),
+            uint64(block.timestamp + 7 days + FINALITY_MARGIN),
+            true,
+            none,
+            none,
+            _pqKeyIds(none),
+            new uint256[](0)
         );
         registry.closeEpoch();
     }
@@ -675,7 +697,7 @@ contract OperatorScheduleTest is ScheduleTest {
         (uint8 v, bytes32 r, bytes32 sig) = vm.sign(newKey, _registrationDigest(registry, bob, vm.addr(newKey)));
         OperatorRegistry.Registration memory registration = _registration(vm.addr(newKey), MIN_BOND, 2);
         vm.prank(bob);
-        registry.register(registration, abi.encodePacked(r, sig, v));
+        registry.register(registration, abi.encodePacked(r, sig, v), "");
         assertTrue(registry.isListed(bob), "its release is still approved");
 
         uint64 turn = _nextTurn() + 1;
@@ -695,7 +717,14 @@ contract OperatorScheduleTest is ScheduleTest {
         (address[] memory kept, uint256[] memory weights) = _one(alice);
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.RotationSetAdopted(
-            2, _closingEpoch(), uint64(block.timestamp + 7 days + FINALITY_MARGIN), false, kept, _keys(kept), weights
+            2,
+            _closingEpoch(),
+            uint64(block.timestamp + 7 days + FINALITY_MARGIN),
+            false,
+            kept,
+            _keys(kept),
+            _pqKeyIds(_keys(kept)),
+            weights
         );
         registry.closeEpoch();
     }
@@ -745,7 +774,7 @@ contract OperatorScheduleTest is ScheduleTest {
         vm.warp(schedule.turnsRunUntil());
         _assertCannotLeave(alice, "named after its turn ends");
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
         assertTrue(registry.holdsTurn(alice));
         vm.prank(alice);
         registry.deregister();
@@ -879,7 +908,7 @@ contract OperatorScheduleTest is ScheduleTest {
         assertEq(until, schedule.boundary(turn + 1) + 1 days);
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.TurnsPending.selector, until));
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
 
         // Past the last turn's end its member stays named, and the timelock cannot name a release.
         vm.warp(uint256(until) + 10 days);
@@ -891,7 +920,7 @@ contract OperatorScheduleTest is ScheduleTest {
         vault.setCurrentRelease(_digest(8), CONFIG);
 
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
         assertEq(registry.namedOperator().candidate, carol);
         assertEq(registry.operatorGeneration(), 0);
         assertFalse(registry.rotationEnabled());
@@ -1009,7 +1038,7 @@ contract OperatorScheduleTest is ScheduleTest {
         vm.expectRevert(OperatorSchedule.UnauthorizedRegistry.selector);
         schedule.releaseMoved(alice);
         vm.expectRevert(OperatorSchedule.UnauthorizedRegistry.selector);
-        schedule.adopt(0, 0, new address[](0), new address[](0), new uint256[](0), true);
+        schedule.adopt(0, 0, new address[](0), new address[](0), new bytes32[](0), new uint256[](0), true);
         vm.expectRevert(OperatorSchedule.UnauthorizedRegistry.selector);
         schedule.carryWithoutKey(alice, false, 1 days);
         vm.expectRevert(OperatorSchedule.UnauthorizedRegistry.selector);
@@ -1039,7 +1068,7 @@ contract OperatorScheduleTest is ScheduleTest {
         _stake(dave, MIN_BOND);
         bytes memory authorization = _authorization(dave);
         vm.prank(dave);
-        registry.register(_registration(_key(dave), MIN_BOND, 200), authorization);
+        registry.register(_registration(_key(dave), MIN_BOND, 200), authorization, "");
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.CandidateCapReached.selector, 100));
         vm.prank(address(governance));
         registry.setReleaseApproval(dave, _digest(200), CONFIG, true);
@@ -1189,7 +1218,7 @@ contract OperatorScheduleFuzzTest is ScheduleTest {
             weights[i] = bound(uint256(keccak256(abi.encode(weightSeed, i))), 1, 1e30);
         }
         vm.prank(address(registry));
-        schedule.adopt(1, uint64(block.timestamp), members, members, weights, true);
+        schedule.adopt(1, uint64(block.timestamp), members, members, _pqKeyIds(members), weights, true);
         uint32 setId = schedule.setCount();
 
         uint256 total = 0;

@@ -8,7 +8,7 @@ use engine_node::config::{CustodyProvider, FeedProvider, TeeProvider};
 
 /// Values no deployment runs with, which a config holds until the deployment sets its own: example
 /// domains, repeated-digit addresses, the operator key whose private key was discarded, and block 1.
-pub const PLACEHOLDER_VALUES: [&str; 17] = [
+pub const PLACEHOLDER_VALUES: [&str; 18] = [
     "example.com",
     "0x1111111111111111",
     "0x2222222222222222",
@@ -25,6 +25,7 @@ pub const PLACEHOLDER_VALUES: [&str; 17] = [
     "0xdddddddddddddddd",
     "0xeeeeeeeeeeeeeeee",
     "0x045a1ac079d8e8d3",
+    "OX6zV73S8/k6B0iz",
     "start_block = 1 ",
 ];
 

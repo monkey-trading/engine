@@ -193,11 +193,10 @@ of its choosing. The bounds are:
   The trading server refuses the same instructions before the log. A secrets bundle needs both
   signatures in the same way, and so does an admission that the log's own operator signs for a
   successor, as at an upgrade while rotation is off. An admission by a registry operator's or a
-  turn's admin key needs its ECDSA signature alone, because the registry names no ML-DSA-65 key,
-  unless that admin key is the address of the log's operator and the log records its ML-DSA-65 key
-  id: then it needs both signatures. A holder asks a successor for an admission's ML-DSA-65
-  signature only when its configuration names the operator's ML-DSA-65 key, without which its log
-  records no id. While no configuration names one and `engine admin` signs from a key file alone,
+  turn's admin key needs both signatures too, its ML-DSA-65 half under the key id that the registry
+  records for that admin key, read where the holder reads the address: the named operator's pair, or
+  the turn's member's candidacy. A holder asks a successor for an admission's ML-DSA-65 signature
+  when its configuration names the operator's ML-DSA-65 key or an operator registry. While no configuration names one and `engine admin` signs from a key file alone,
   the challenge, the admissions, the secrets bundles and the instructions read as the release
   before reads them.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
@@ -225,7 +224,9 @@ of its choosing. The bounds are:
   two-thirds vote of the rotation set for a command that both releases refuse is the limit of that. No handover then clears the id. From V108, an
   election, an installation or a daily turn that names another address alone is refused when it
   comes due, with the event `election_refused`, `installation_refused` or `turn_refused`, each of
-  several that come due at once with its own event, in order. The pair in
+  several that come due at once with its own event, in order. From V111 the registry names every
+  admin key as a pair, which an election, an installation or a turn hands over, so only a handover
+  the log mirrored before V111 names an address alone. The pair in
   effect stays, and so do the seated candidate and its time in office. A refused installation still
   ends the drawn turns and unseats the elected candidate, as the registry does on chain, and the
   operator's share then follows the operator's address until an election seats a candidate. No
@@ -356,13 +357,14 @@ of its choosing. The bounds are:
 
 Known limits:
 
-- Elections, installations and daily turns name an admin key by its address alone. Once a log
-  records the operator's ML-DSA-65 key id, none of them moves the operator's key on that log. The
-  engine refuses `rotate-operator` while operator rotation is on, or while daily turns name the
-  operator, and a rotation needs both halves of the pair in effect. An operator that loses either
-  half, with no copy, therefore leaves the log with no key that can sign an administrative
-  instruction, a benchmark snapshot or a secrets bundle. Only a release whose protocol version lets
-  the timelock's installation name an ML-DSA-65 key id can then install a new pair.
+- An operator that loses either half of its pair, with no copy, can sign no administrative
+  instruction, benchmark snapshot or secrets bundle. The engine refuses `rotate-operator` while
+  operator rotation is on, or while daily turns name the operator, and a rotation needs both halves
+  of the pair in effect. From V111 the next election or turn to another candidate hands the log's key
+  to that candidate's pair, and while rotation is off the timelock's installation names a new pair,
+  which signs seven days after its mirror is logged; the log has no working admin key until then.
+  Before V111 elections, installations and turns name an admin key by its address alone, so none of
+  them moves the key on a log that records the operator's ML-DSA-65 key id.
 - The house loss trigger caps how fast the house loses, not what a fast client takes from the
   house's income. [The loss-rate trigger study](../research/loss-rate-trigger/README.md) gives the
   bound and the kinds of trading it leaves open.
@@ -2278,12 +2280,10 @@ Known limits:
 - `engine replay --custody-config` holds the signer's key from `--pq-key` and the keys the log's
   `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported unchecked, not
   refused; the vault checked them when it took them.
-- On a log that records no ML-DSA-65 key id for the operator, such as the alpha deployment's, the
-  operator signs administrative instructions, secrets bundles and admissions with ECDSA alone. The
-  admin key of a daily turn, or of the operator that the registry names, carries no ML-DSA-65 key
-  id, so its admissions are ECDSA alone, unless that key is the address of a log's operator whose
-  ML-DSA-65 key id the log records. A quantum computer that recovered such a key
-  from its public key could forge what it signs.
+- On a log that records no ML-DSA-65 key id for the operator, the operator signs administrative
+  instructions and secrets bundles with ECDSA alone, and the engine follows the registry's pairs only
+  once its configuration names the operator's key, from which it records one. A quantum computer that
+  recovered such a key from its public key could forge what it signs.
 - A quantum computer that recovered the enclave's secp256k1 key could post log heads that only move the
   heartbeat clock, which `LogHeads` takes on their ECDSA signature. It could keep an assignment beating,
   or overtake the honest heads, block the operator's posts and force a promotion or the governance
@@ -2383,8 +2383,16 @@ chains.
 ## Elections and daily turns
 
 The operator registry elects the operator, and the operator in effect is the one that the registry
-currently names. The admin key that signs the operator's instructions follows the registry's
-elections, which the engine mirrors from finalised chain events. While rotation is on, the vault's
+currently names. Each admin key the registry names is a pair: its secp256k1 address and the PQ key id
+of its ML-DSA-65 key. A candidate registers the pair only with both halves' signatures over one EIP-712
+digest that names the candidate, the address, the PQ key id and the key's next authorisation nonce, so
+no ECDSA authorisation can be paired with another ML-DSA-65 key. The registry checks the ECDSA half
+first, then the ML-DSA-65 half through the verifier the vault names (`Vault.pqVerifier`), which only
+the vault's timelock repoints, and refuses an admin key or an ML-DSA-65 key that another candidate
+holds. The timelock's `installOperator` and the deployment name a pair the timelock vouches for, as it
+vouches for the enclave key it installs with `setSigner`. The admin key pair that signs the operator's
+instructions follows the registry's elections, which the engine mirrors from finalised chain events
+(from V111). While rotation is on, the vault's
 current release follows the operator in effect, and an elected release takes the enclave's keys and
 the log from the incumbent's enclave from the election's effective time. The registry elects again
 only once the last election has taken effect, so an election that the engine mirrors while the one
@@ -2400,7 +2408,12 @@ margin later. Each daily turn begins at a boundary at 22:30 UTC. From the turn's
 day before its boundary, until the boundary, anyone can draw the turn from the set in effect at the
 draw deadline, with a seed relayed from Ethereum. A turn's admin key signs from its boundary only
 when a set mirrored at least seven days earlier names it, counting from the first of the unbroken
-run of mirrored sets that named its candidate with that key.
+run of mirrored sets that named its candidate with that key, and from V111 with the same pair. A set
+names each member's pair, and refuses a PQ key id named twice. The schedule's turn assignment names
+its member's address alone, as its set adopted it, so a turn takes the PQ key id that its set named
+beside that address: the two come from one adoption and cannot disagree. The registry pairs an admin
+key's address with the first ML-DSA-65 key it registers with, for good, so a set never draws a
+candidate that registered the address again under another ML-DSA-65 key.
 
 From the boundary, the vault names the turn's release, in the generation the schedule fixed, without
 a transaction. Both enclaves of a handover accept the turn's member from the finalised schedule once

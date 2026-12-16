@@ -27,12 +27,14 @@ async fn the_quorum_reads_the_vaults_release_its_fold_and_the_turn_the_schedule_
         boundary: boundary(),
         candidate: AccountId(MEMBER.0.0),
         admin_key: AccountId([0xd1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [0x33; 32],
         generation: 12,
         set: 4,
     };
     assert_eq!(held.turn, Some(turn), "the turn, with its member's registered key and release");
-    let named = Named { admin_key: AccountId([0xd2; 20]), release: [0x34; 32] };
+    let named =
+        Named { admin_key: AccountId([0xd2; 20]), admin_pq_key_id: alloy::primitives::B256::ZERO, release: [0x34; 32] };
     assert_eq!((held.rotation, held.named), (true, Some(named)), "the switch and the operator the registry names");
 }
 
@@ -94,6 +96,7 @@ fn script_release(block: &mut Scripted) {
     let named = namedOperatorReturn {
         candidate: Address::repeat_byte(0xc2),
         adminKey: Address::repeat_byte(0xd2),
+        adminPqKeyId: alloy::primitives::B256::ZERO,
         release: B256::repeat_byte(0x34),
         since: 1,
     };
@@ -107,6 +110,7 @@ fn script_turn(block: &mut Scripted, now: Millis) {
     block.answer(SCHEDULE, turnAtCall { timestamp }, &turnAtReturn { turn: TURN, _1: drawn() });
     let member = CandidateReturn {
         adminKey: Address::repeat_byte(0xd1),
+        adminPqKeyId: alloy::primitives::B256::ZERO,
         enclave: Address::repeat_byte(0xe1),
         bond: alloy::primitives::U256::from(1),
         release: B256::repeat_byte(0x33),

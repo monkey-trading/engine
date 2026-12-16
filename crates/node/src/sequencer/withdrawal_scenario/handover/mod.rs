@@ -79,7 +79,8 @@ pub(super) async fn elected_operator_takes_over() -> anyhow::Result<()> {
     // after, and the timelock names A's real release while rotation is still off.
     let operator_key = SigningKey::from_slice(&OPERATOR)?;
     let operator = Address::from(engine_core::eip712::address(operator_key.verifying_key()).0);
-    let staking = chain.deploy_registry(operator, A_DIGEST, PLACEHOLDER_CONFIG, 3_600, false).await?;
+    let operator_pq = crate::admin::PqKey::twin(&operator_key).public_key().key_id();
+    let staking = chain.deploy_registry((operator, operator_pq), A_DIGEST, PLACEHOLDER_CONFIG, 3_600, false).await?;
     let staking_start = now_ms() + 30_000;
     let a_port = free_port()?;
     let a_handover = free_port()?;

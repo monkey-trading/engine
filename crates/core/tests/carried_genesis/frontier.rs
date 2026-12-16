@@ -64,19 +64,25 @@ fn scan_refused(h: &mut Harness, block: u64, hash: u8) -> bool {
 fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
     let chain_ref = |kind: &str| format!("0x{kind}:{block}");
     let (candidate, operator) = (AccountId([0xc1; 20]), Client::operator().account);
-    let installation =
-        RegistryInstallation { candidate, admin_key: operator, block, chain_ref: chain_ref("installation") };
+    let installation = RegistryInstallation {
+        candidate,
+        admin_key: operator,
+        admin_pq_key_id: None,
+        block,
+        chain_ref: chain_ref("installation"),
+    };
     let switch =
         Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: chain_ref("rotation") };
     let election = RegistryElection {
         epoch: 1,
         candidate,
         admin_key: AccountId([0xe1; 20]),
+        admin_pq_key_id: None,
         effective_at: h.ts,
         block,
         chain_ref: chain_ref("election"),
     };
-    let member = SetMember { candidate, admin_key: operator, weight: TokenUnits(1) };
+    let member = SetMember { candidate, admin_key: operator, admin_pq_key_id: None, weight: TokenUnits(1) };
     let set = RegistryRotationSet {
         set: 1,
         epoch: 1,

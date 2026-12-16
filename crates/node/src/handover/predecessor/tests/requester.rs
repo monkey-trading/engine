@@ -225,7 +225,7 @@ async fn with_rotation_on_only_the_named_operators_admin_key_admits_a_successor_
     exchange.rotation.latest.store(true, Ordering::SeqCst);
     exchange.rotation.finalized.store(true, Ordering::SeqCst);
     let (admin, admin_key) = key(0x66);
-    let named = Named { admin_key, release: exchange.upgrade().id() };
+    let named = Named { admin_key, admin_pq_key_id: alloy::primitives::B256::ZERO, release: exchange.upgrade().id() };
     exchange.majority.reads.lock().unwrap().named = Some(Some(named));
     let cases = [
         ("the log operator's admission", Some(operator_key()), "is signed by"),
@@ -267,9 +267,45 @@ async fn a_registry_naming_the_log_operator_admits_only_with_both_halves_of_its_
     exchange.make_upgrade_current();
     exchange.rotation.latest.store(true, Ordering::SeqCst);
     exchange.rotation.finalized.store(true, Ordering::SeqCst);
-    let named = Named { admin_key: exchange.operator(), release: exchange.upgrade().id() };
+    let named = Named {
+        admin_key: exchange.operator(),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
+        release: exchange.upgrade().id(),
+    };
     exchange.majority.reads.lock().unwrap().named = Some(Some(named));
     let hybrid = exchange.admission(&operator_key());
+    let other_pq = Admission { pq: exchange.admission(&key(0x77).0).pq, ..hybrid.clone() };
+    let cases = [
+        ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),
+        ("another key's ML-DSA-65 half", other_pq, "ML-DSA-65 signature is not key"),
+    ];
+    for (what, admission, refusal) in cases {
+        exchange.send_admission(Some(admission));
+        let err = exchange.take().await.err().unwrap_or_else(|| panic!("{what}: the keys moved"));
+        assert!(format!("{err:#}").contains(refusal), "{what}: {err:#}");
+        exchange.assert_kept(what);
+    }
+    exchange.send_admission(Some(hybrid));
+    let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
+    let answer = exchange.answer_drain(Ok(head));
+    exchange.take().await.expect("the enclave both halves admitted took the keys");
+    assert_eq!(answer.await.unwrap(), 1, "sequencing stopped once");
+}
+
+/// From `V111` the registry names an ML-DSA-65 key id beside the operator it names, so an admission by that operator's
+/// admin key, another than the log's operator, needs both halves under that id: its ECDSA half alone, or with another
+/// key's ML-DSA-65 half, admits nothing.
+#[tokio::test]
+async fn a_registry_named_operator_admits_only_with_the_ml_dsa_key_the_registry_names_beside_it() {
+    let mut exchange = Exchange::start("handover-named-pair").await;
+    exchange.make_upgrade_current();
+    exchange.rotation.latest.store(true, Ordering::SeqCst);
+    exchange.rotation.finalized.store(true, Ordering::SeqCst);
+    let (admin, admin_key) = key(0x66);
+    let admin_pq_key_id = crate::admin::PqKey::twin(&admin).public_key().key_id();
+    let named = Named { admin_key, admin_pq_key_id, release: exchange.upgrade().id() };
+    exchange.majority.reads.lock().unwrap().named = Some(Some(named));
+    let hybrid = exchange.admission(&admin);
     let other_pq = Admission { pq: exchange.admission(&key(0x77).0).pq, ..hybrid.clone() };
     let cases = [
         ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),

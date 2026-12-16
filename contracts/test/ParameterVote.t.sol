@@ -488,7 +488,7 @@ contract ParameterVoteTest is ScheduleTest {
         }
         _setRotation(true);
         vm.prank(address(registry));
-        schedule.adopt(1, uint64(block.timestamp), members, members, weights, true);
+        schedule.adopt(1, uint64(block.timestamp), members, members, _pqKeyIds(members), weights, true);
         uint32 setId = schedule.currentSetId();
         // At least one voter, who proposes.
         voters |= 1;
@@ -537,7 +537,7 @@ contract ParameterVoteTest is ScheduleTest {
         }
         _setRotation(true);
         vm.prank(address(registry));
-        schedule.adopt(1, uint64(block.timestamp), members, members, weights, true);
+        schedule.adopt(1, uint64(block.timestamp), members, members, _pqKeyIds(members), weights, true);
         bytes memory longest = _bytes(votes.MAX_COMMAND_BYTES(), "gas");
 
         _cool();

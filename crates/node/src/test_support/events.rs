@@ -336,8 +336,19 @@ pub fn every_event() -> Vec<Event> {
             awards: 1,
         }),
         Event::RotationSwitched { enabled: true, election_cancelled: false },
-        Event::OperatorElected { epoch: 3, candidate: account, admin_key: account, effective_at: 1_793_000_000_000 },
-        Event::OperatorInstalled { candidate: account, admin_key: account, effective_at: 1_793_000_000_000 },
+        Event::OperatorElected {
+            epoch: 3,
+            candidate: account,
+            admin_key: account,
+            admin_pq_key_id: None,
+            effective_at: 1_793_000_000_000,
+        },
+        Event::OperatorInstalled {
+            candidate: account,
+            admin_key: account,
+            admin_pq_key_id: None,
+            effective_at: 1_793_000_000_000,
+        },
         Event::ElectionRejected { chain_ref: "0xef:4".into(), reason: "rotation is off".into() },
         Event::ElectionRefused {
             epoch: 3,
@@ -353,6 +364,7 @@ pub fn every_event() -> Vec<Event> {
             reason: engine_core::turns::TurnReason::Draw,
             candidate: account,
             admin_key: account,
+            admin_pq_key_id: None,
             applies_at: 1_793_226_600_000,
         },
         Event::TurnRefused {

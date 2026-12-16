@@ -277,7 +277,7 @@ contract StandbyKeysTest is LivenessTest {
         bytes memory authorization = _authorization(dave);
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.EnclaveIsStandbyKey.selector, key));
         vm.prank(dave);
-        registry.register(registration, authorization);
+        registry.register(registration, authorization, "");
     }
 
     function test_AnUnregisteredOrUnapprovedCandidateCannotRegisterAKey() public {
@@ -289,7 +289,7 @@ contract StandbyKeysTest is LivenessTest {
         _stake(dave, 10_000e18);
         bytes memory authorization = _authorization(dave);
         vm.prank(dave);
-        registry.register(_registration(_key(dave), MIN_BOND, 4), authorization);
+        registry.register(_registration(_key(dave), MIN_BOND, 4), authorization, "");
         vouch = _vouchFor(_signer(), dave, key);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.ReleaseNotApproved.selector, _release(4)));
         _register(dave, key, 7, _expiry(), vouch);
@@ -320,7 +320,7 @@ contract StandbyKeysTest is LivenessTest {
         uint64 epoch = registry.openEpoch() + uint64((block.timestamp - registry.openEpochStart()) / epochLength) - 1;
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.RotationSetAdopted(
-            1, epoch, uint64(block.timestamp + 7 days + FINALITY_MARGIN), true, members, keys, weights
+            1, epoch, uint64(block.timestamp + 7 days + FINALITY_MARGIN), true, members, keys, _pqKeyIds(keys), weights
         );
         registry.closeEpoch();
 

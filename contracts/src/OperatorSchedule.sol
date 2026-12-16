@@ -265,6 +265,10 @@ contract OperatorSchedule is SeedSchedule {
     mapping(uint64 turn => mapping(uint16 position => Assignment)) private assignments;
     mapping(uint64 turn => mapping(uint16 position => Revision[])) private revisions;
 
+    /// @notice Set `setId` was adopted for the close of `epoch`, taking effect at `effectiveAt`: `candidates`
+    /// with the admin key pairs the registry holds for them, `adminKeys` and the PQ key ids of their ML-DSA-65
+    /// keys, `adminPqKeyIds`, and their `weights`. A turn's assignment names its member's admin key as its set
+    /// adopted it, and the PQ key id beside it here is the one that key pairs with.
     event RotationSetAdopted(
         uint32 indexed setId,
         uint64 indexed epoch,
@@ -272,6 +276,7 @@ contract OperatorSchedule is SeedSchedule {
         bool quorum,
         address[] candidates,
         address[] adminKeys,
+        bytes32[] adminPqKeyIds,
         uint256[] weights
     );
     /// @notice Turn `turn` was assigned from set `setId` at `position`, for `reason` (0 a draw, 1 a
@@ -396,9 +401,10 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @notice Adopts the rotation set a close of `epoch` makes, as the registry chose it: `candidates`,
-    /// each distinct, with the admin keys they hold and positive `weights`. It takes effect at
-    /// `effectiveAt`, or when the latest adopted set does if that is later, so sets take effect in the
-    /// order adopted. An empty set is adopted only after a set with members.
+    /// each distinct, with the admin key pairs they hold, `adminKeys` and `adminPqKeyIds`, and positive
+    /// `weights`. The PQ key ids are reported, not kept: an assignment names the admin key the set kept.
+    /// It takes effect at `effectiveAt`, or when the latest adopted set does if that is later, so sets take
+    /// effect in the order adopted. An empty set is adopted only after a set with members.
     /// @dev A set holds at most the registry's `CANDIDATE_LIMIT` plus one members, 101: it comes from the
     /// registry's list, which the named operator's place beyond the cap bounds.
     function adopt(
@@ -406,13 +412,15 @@ contract OperatorSchedule is SeedSchedule {
         uint64 effectiveAt,
         address[] calldata candidates,
         address[] calldata adminKeys,
+        bytes32[] calldata adminPqKeyIds,
         uint256[] calldata weights,
         bool quorum
     ) external onlyRegistry {
         RotationSet storage latest = sets[setCount];
         if (candidates.length == 0 && latest.members.length == 0) return;
         if (effectiveAt < latest.effectiveAt) effectiveAt = latest.effectiveAt;
-        _record(epoch, effectiveAt, quorum, candidates, adminKeys, weights);
+        uint32 setId = _record(epoch, effectiveAt, candidates, adminKeys, weights);
+        emit RotationSetAdopted(setId, epoch, effectiveAt, quorum, candidates, adminKeys, adminPqKeyIds, weights);
     }
 
     /// @notice Whether the set the registry is choosing carries `candidate`, a member of the latest set
@@ -736,16 +744,6 @@ contract OperatorSchedule is SeedSchedule {
         }
     }
 
-    /// @notice Turn `turn`'s assignment at `position`, and its releases and generations in order.
-    function assignmentOf(uint64 turn, uint16 position) external view returns (Assignment memory, Revision[] memory) {
-        return (_assignment(turn, position), revisions[turn][position]);
-    }
-
-    /// @dev The one copy of an assignment into memory both reads share, which keeps the runtime under EIP-170.
-    function _assignment(uint64 turn, uint16 position) private view returns (Assignment memory) {
-        return assignments[turn][position];
-    }
-
     /// @notice Turn `turn`'s assignment at `position`, how many revisions it has and the latest, zeros when
     /// it has none, at a cost that does not grow with the revisions.
     function assignmentHeadOf(uint64 turn, uint16 position)
@@ -756,7 +754,7 @@ contract OperatorSchedule is SeedSchedule {
         Revision[] storage list = revisions[turn][position];
         count = list.length;
         if (count != 0) latest = list[count - 1];
-        return (_assignment(turn, position), count, latest);
+        return (assignments[turn][position], count, latest);
     }
 
     /// @notice Turn `turn`'s assignment at `position`: its member, and its revision at `index`, zeros past
@@ -873,16 +871,15 @@ contract OperatorSchedule is SeedSchedule {
         return turns[turn].source;
     }
 
-    /// @dev Stores the next set and reports it.
+    /// @dev Stores the next set, returning its id.
     function _record(
         uint64 epoch,
         uint64 effectiveAt,
-        bool quorum,
         address[] calldata members,
         address[] calldata keys,
         uint256[] calldata weights
-    ) private {
-        uint32 setId = ++setCount;
+    ) private returns (uint32 setId) {
+        setId = ++setCount;
         RotationSet storage set = sets[setId];
         (set.epoch, set.effectiveAt) = (epoch, effectiveAt);
         uint256 cumulative = 0;
@@ -890,7 +887,6 @@ contract OperatorSchedule is SeedSchedule {
             cumulative += weights[i];
             set.members.push(Member(members[i], keys[i], cumulative));
         }
-        emit RotationSetAdopted(setId, epoch, effectiveAt, quorum, members, keys, weights);
     }
 
     /// @dev Turn `turn`'s final seed: the receiver's, or, only when it refuses with `NoRelayedSeed`,

@@ -55,6 +55,7 @@ fn queued_log(name: &str) -> (PathBuf, Arc<TestClock>) {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: address(seed),
+            admin_pq_key_id: None,
             effective_at: clock.now_ms() + NOTICE_MS + i64::try_from(epoch).unwrap() * 3_600_000,
             block: 11 + epoch,
             chain_ref: format!("0x0b:{epoch}"),

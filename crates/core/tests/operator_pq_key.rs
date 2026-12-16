@@ -1,11 +1,13 @@
 //! The operator's hybrid key from `V108`, through `Engine::apply`: the activation needs the operator's ML-DSA-65
 //! key id recorded, every admin command then needs both halves under the operator's pair, a client request
 //! carrying an ML-DSA-65 part is refused, and `RotateOperator` names the pair. Address-only handovers are in
-//! `operator_pq_key/handovers.rs`.
+//! `operator_pq_key/handovers.rs`, and the registry's pairs from `V111` in `operator_pq_key/registry_pairs.rs`.
 
 mod common;
 #[path = "operator_pq_key/handovers.rs"]
 mod handovers;
+#[path = "operator_pq_key/registry_pairs.rs"]
+mod registry_pairs;
 
 use common::{BTC, Client, Harness, f, harness_pq_auth, harness_pq_public, operator};
 use engine_core::Engine;

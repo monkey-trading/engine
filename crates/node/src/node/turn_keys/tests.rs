@@ -148,6 +148,7 @@ fn drawn(turn: u64, release: [u8; 32], generation: u64) -> ScheduledTurn {
         boundary: engine_core::turns::boundary(turn).unwrap(),
         candidate: AccountId([0xc1; 20]),
         admin_key: AccountId([0xb1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release,
         generation,
         set: 1,

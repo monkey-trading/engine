@@ -152,7 +152,12 @@ const THIRD: B256 = B256::repeat_byte(0xb3);
 
 /// A third member of the set.
 fn third() -> SetMember {
-    SetMember { candidate: AccountId([0xc3; 20]), admin_key: AccountId([0xd3; 20]), weight: TokenUnits(1) }
+    SetMember {
+        candidate: AccountId([0xc3; 20]),
+        admin_key: AccountId([0xd3; 20]),
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    }
 }
 
 /// Makes every seal over `store`'s current file (`update`), the keys of the node `name` starts, fail

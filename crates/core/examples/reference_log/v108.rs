@@ -130,6 +130,7 @@ fn handovers(h: &mut Harness) {
     let installation = RegistryInstallation {
         candidate: AccountId([0xdd; 20]),
         admin_key: installed,
+        admin_pq_key_id: None,
         block: 108_000_002,
         chain_ref: "0xinstall:108".into(),
     };

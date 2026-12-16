@@ -231,6 +231,7 @@ fn a_tails_writers_are_the_turn_taken_and_the_reassignments_after_it() {
         reason: TurnReason::Skip,
         candidate: skipped_to,
         admin_key: skipped_to,
+        admin_pq_key_id: None,
         applies_at: 0,
     };
     takings.command(25, &[skip]);

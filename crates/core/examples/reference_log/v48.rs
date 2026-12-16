@@ -26,6 +26,7 @@ pub(crate) fn session(h: &mut Harness) {
     let refused = h.cmd(Command::InstallOperator(RegistryInstallation {
         candidate: CANDIDATE,
         admin_key: installed,
+        admin_pq_key_id: None,
         block: 48_000_010,
         chain_ref: "0xinstall:48:0".into(),
     }));
@@ -42,6 +43,7 @@ pub(crate) fn session(h: &mut Harness) {
     let events = h.cmd(Command::InstallOperator(RegistryInstallation {
         candidate: CANDIDATE,
         admin_key: installed,
+        admin_pq_key_id: None,
         block: 48_000_030,
         chain_ref: "0xinstall:48:1".into(),
     }));

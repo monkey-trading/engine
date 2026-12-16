@@ -72,14 +72,14 @@ impl<C: CheckpointChain> Predecessor<C> {
                 None => None,
             };
             let who = format!("turn {}'s member {}", turn.turn, turn.candidate);
-            let pq_key_id = self.recorded_pq_key_id(turn.admin_key).await?;
+            let pq_key_id = self.admission_pq_key_id(turn.admin_key, turn.admin_pq_key_id).await?;
             let answers = Answers { who, admin_key: turn.admin_key, pq_key_id, standby };
             ensure_requester(self.domain, answers, (request, report_data), release)?;
             return self.ensure_logged(&turn).await;
         };
         ensure_bound(&assigned, request.binding.as_ref(), release)?;
         let who = format!("turn {}'s member {}", assigned.binding.turn, assigned.candidate);
-        let pq_key_id = self.recorded_pq_key_id(assigned.admin_key).await?;
+        let pq_key_id = self.admission_pq_key_id(assigned.admin_key, assigned.admin_pq_key_id).await?;
         let answers = Answers { who, admin_key: assigned.admin_key, pq_key_id, standby: assigned.standby };
         ensure_requester(self.domain, answers, (request, report_data), release)?;
         match assigned.reason {

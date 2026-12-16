@@ -354,7 +354,9 @@ contract LivenessRuleTest is LivenessTest {
         assertGe(block.timestamp, schedule.turnsRunUntil());
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (deployerKey, deployerKey, _digest(0), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (deployerKey, deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG)
+            )
         );
         assertEq(registry.operatorGeneration(), 0);
         _govern(address(schedule), abi.encodeCall(OperatorSchedule.setLiveness, (_rule(61, 30, 5, 200))));

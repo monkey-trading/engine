@@ -197,7 +197,7 @@ fn an_upgrade_over_an_unpaid_rollover_records_the_hybrid_key_only_after_its_benc
     assert!(matches!(written[at + 1], Command::Admin(AdminCommand::ActivateProtocol { .. })), "{:?}", &written[at..]);
 }
 
-// Daily turns hand the key between members by an address alone, which a log recording the id would refuse, and a
+// A log at `V107` runs daily turns from sets naming admin addresses alone, which a log recording the id would refuse, and a
 // turn coming due at the record's own stamp would move the key first: a start under a config naming the key refuses a
 // log that runs them and records no id, naming the runbook's section, and writes nothing; the config naming none starts.
 #[test]
@@ -350,7 +350,15 @@ fn waiting_elections_of(
 fn elected(epoch: u64, admin_key: AccountId, effective_at: Millis) -> Command {
     let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
     let block = 11 + epoch;
-    Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref })
+    Command::ElectOperator(RegistryElection {
+        epoch,
+        candidate,
+        admin_key,
+        admin_pq_key_id: None,
+        effective_at,
+        block,
+        chain_ref,
+    })
 }
 
 /// Whether the log in `dir` records the operator's ML-DSA-65 key id.
@@ -407,5 +415,6 @@ fn recover_as(dir: &Path, operator: Operator) -> anyhow::Result<Sequencer> {
     Ok(seq)
 }
 
+mod installed;
 mod replies;
 mod votes;

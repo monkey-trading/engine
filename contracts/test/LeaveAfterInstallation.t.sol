@@ -25,7 +25,9 @@ contract LeaveAfterInstallationTest is LivenessTest {
         _setRotation(false);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (deployerKey, deployerKey, _digest(0), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (deployerKey, deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG)
+            )
         );
         assertEq(registry.operatorGeneration(), 0);
         _postV1();

@@ -43,7 +43,12 @@ fn members() -> Vec<SetMember> {
     [50, 30, 20]
         .into_iter()
         .enumerate()
-        .map(|(i, weight)| SetMember { candidate: CANDIDATES[i], admin_key: key(i), weight: TokenUnits(weight) })
+        .map(|(i, weight)| SetMember {
+            candidate: CANDIDATES[i],
+            admin_key: key(i),
+            admin_pq_key_id: None,
+            weight: TokenUnits(weight),
+        })
         .collect()
 }
 
@@ -147,7 +152,12 @@ fn a_set_out_of_order_or_malformed_is_refused() {
     refused(&adopt(&mut h, 2, twice), "each candidate and key once");
     let many = |count: u8| {
         (1..=count)
-            .map(|i| SetMember { candidate: AccountId([i; 20]), admin_key: AccountId([i; 20]), weight: TokenUnits(1) })
+            .map(|i| SetMember {
+                candidate: AccountId([i; 20]),
+                admin_key: AccountId([i; 20]),
+                admin_pq_key_id: None,
+                weight: TokenUnits(1),
+            })
             .collect::<Vec<_>>()
     };
     refused(&adopt(&mut h, 2, many(102)), "at most 101 members, not 102");
@@ -197,6 +207,7 @@ fn a_drawn_key_mirrored_before_its_boundary_signs_from_the_boundary() {
             reason: TurnReason::Draw,
             candidate: CANDIDATES[1],
             admin_key: key(1),
+            admin_pq_key_id: None,
             applies_at: start,
         })
     );
@@ -336,6 +347,7 @@ fn drawn_turns_stand_after_rotation_turns_off_until_an_installation_ends_them() 
     let installation = engine_core::election::RegistryInstallation {
         candidate: AccountId([0xb9; 20]),
         admin_key: installed,
+        admin_pq_key_id: None,
         block,
         chain_ref,
     };
@@ -404,6 +416,7 @@ fn an_election_is_refused_once_the_schedule_adopted_a_set() {
         epoch: 9,
         candidate: CANDIDATES[0],
         admin_key: key(0),
+        admin_pq_key_id: None,
         effective_at: h.ts + NOTICE_MS,
         block,
         chain_ref,

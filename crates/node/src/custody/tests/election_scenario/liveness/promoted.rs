@@ -40,7 +40,7 @@ use crate::clock::now_ms;
 use crate::custody::tests::election_scenario::chain::{
     Chain, Parameters, delegateCall, setParametersCall, setRotationCall,
 };
-use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B, address, dev_parameters, monkey};
+use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B, dev_parameters, monkey};
 use crate::log::CheckpointDomain;
 use crate::sequencer::SignedWithdrawal;
 use crate::sequencer::replay_path_with_attested;
@@ -90,8 +90,7 @@ async fn run() -> anyhow::Result<()> {
     let signing = Arc::new(EnclaveKey::from_secret(&crate::tee::random_secret()));
     let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32])?;
     // Each block final once two follow it, as the members' reads of the schedule and the vault wait for.
-    let operator = address(&deployer);
-    let mut chain = Chain::start_with_trailing_finality(&signing, operator, DEPLOYER_DIGEST).await;
+    let mut chain = Chain::start_with_trailing_finality(&signing, &deployer, DEPLOYER_DIGEST).await;
     // Deposits before the chain moves on: the vault takes none once its checkpoints are stale.
     let trader = User::new(1)?;
     chain.fund(None, U256::from(HOUSE)).await;

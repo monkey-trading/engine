@@ -227,8 +227,12 @@ async fn govern(node: &Node, block: &mut u64) {
         let events = node.state.submit(stake).await.unwrap();
         assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
     }
-    let member =
-        SetMember { candidate: AccountId([0xc1; 20]), admin_key: node.state.operator.address, weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: node.state.operator.address,
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let adoption = RegistryRotationSet {
         set: 1,
         epoch: 1,

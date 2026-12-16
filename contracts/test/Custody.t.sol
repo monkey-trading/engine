@@ -127,7 +127,9 @@ contract CustodyTest is ScheduleTest {
         _govern(address(next), abi.encodeCall(Vault.setRegistry, (address(registry))));
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (carol, _key(carol), _digest(9), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (carol, _key(carol), _pqKeyId(_key(carol)), _digest(9), CONFIG)
+            )
         );
         assertEq(address(nextSchedule.logHeads().vault()), address(next));
         assertEq(address(oldHeads.vault()), address(old));
@@ -260,7 +262,9 @@ contract CustodyTest is ScheduleTest {
         _govern(address(next), abi.encodeCall(Vault.setRegistry, (address(registry))));
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (alice, _key(alice), _pqKeyId(_key(alice)), _digest(1), CONFIG)
+            )
         );
         _setRotation(true);
         next.syncRelease();
@@ -292,7 +296,9 @@ contract CustodyTest is ScheduleTest {
         _govern(address(next), abi.encodeCall(Vault.setRegistry, (address(registry))));
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (deployerKey, deployerKey, _digest(0), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (deployerKey, deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG)
+            )
         );
         (vault, schedule, logHeads) = (next, nextSchedule, nextSchedule.logHeads());
         privateKeyOf[next.checkpointSigner()] = NEXT_KEY;

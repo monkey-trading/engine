@@ -37,6 +37,7 @@ sol! {
     // decodes it, a flat tuple does not.
     struct CandidateReturn {
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;
@@ -79,10 +80,6 @@ sol! {
         bytes32 release;
         uint64 generation;
     }
-    function assignmentOf(uint64 turn, uint16 position)
-        external
-        view
-        returns (AssignmentReturn memory, RevisionReturn[] memory);
     function assignmentHeadOf(uint64 turn, uint16 position)
         external
         view

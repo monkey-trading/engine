@@ -25,7 +25,6 @@ mod seat;
 mod seeds;
 mod switch;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,7 +47,7 @@ use crate::checkpoints::staking_scenario::access::Source;
 use crate::clock::test_clock::TestClock;
 use crate::sequencer::replay_path_with_trust;
 use crate::tee::keys::KeySet;
-use checks::{credited, logged_commands, office, operator_view, turn_taken};
+use checks::{credited, logged_commands, office, office_of, operator_view, turn_record, turn_taken};
 use install::installation_ends_the_turns;
 use load::Client;
 use payouts::Leg;
@@ -59,7 +58,6 @@ use switch::{Members, Switched, switch};
 sol! {
     struct Turn { address candidate; uint16 position; uint8 reason; uint32 setId; uint64 generation; uint64 prior; bytes32 seed; address source; }
     function setCustody(address vault_, address schedule_) external;
-    function installOperator(address candidate, address adminKey, bytes calldata launchDigest, bytes32 configHash) external;
     function setRegistry(address registry_) external;
     function draw(uint64 turn) external returns (address);
     function turnOf(uint64 turn) external view returns (Turn);
@@ -112,8 +110,12 @@ async fn scenario() {
     );
     let keys = KeySet::generate().unwrap();
     let enclave = Address::from(keys.enclave_key().unwrap().address());
-    let a = address(&k256::ecdsa::SigningKey::from_slice(&KEYS[0]).unwrap());
-    let mut chain = Chain::start_with_trailing_finality(&keys.enclave_key().unwrap(), a, DIGEST_A).await;
+    let a_key = k256::ecdsa::SigningKey::from_slice(&KEYS[0]).unwrap();
+    let a = address(&a_key);
+    let mut chain = Chain::start_with_trailing_finality(&keys.enclave_key().unwrap(), &a_key, DIGEST_A).await;
+    // The nodes name the operator's ML-DSA-65 key, so their logs run the latest version, which follows the pair each
+    // turn's set names; each admin key's ML-DSA-65 half is its twin (`PqKey::twin`).
+    chain.hybrid_operator = true;
     let members = [
         Member::new("A", a, (KEYS[0], DIGEST_A), chain.accounts[5]),
         Member::new("B", chain.accounts[3], (KEYS[1], DIGEST_B), chain.accounts[6]),
@@ -203,6 +205,7 @@ async fn scenario() {
         .map(|(member, stake)| SetMember {
             candidate: AccountId(member.candidate.into()),
             admin_key: member.operator(),
+            admin_pq_key_id: Some(member.operator_pq_key_id()),
             weight: TokenUnits(monkey(stake).to()),
         })
         .collect();
@@ -355,7 +358,9 @@ async fn scenario() {
         let view = operator_view(&holder.node).await;
         let record = turn_record(&view, turn);
         assert_eq!((&view["turn"]["turn"], &view["turn"]["taken"]), (&json!(turn), &json!(true)), "{view}");
+        // The turn's pair is the log's operator from its boundary: its address and the ML-DSA-65 key its set named.
         assert_eq!(view["operator"], json!(members[member].operator()), "{view}");
+        assert_eq!(view["pq_key_id"], json!(members[member].operator_pq_key_id()), "{view}");
         let taken_ms = record["taken_ms"].as_i64().expect("the record has its TurnTaken");
 
         // The next turn is drawn at its deadline, this boundary, once the handover is done.
@@ -471,8 +476,9 @@ async fn draw(chain: &Chain, node: &Node, members: &[Member], turn: u64, at: u64
     node.wait(&format!("turn {turn}'s draw to mirror"), move |e| e.daily_turns().assigned.contains_key(&turn)).await;
     let assigned = node.query(move |e| e.daily_turns().assigned[&turn]).await;
     let boundary = boundary_secs(turn) as Millis * 1000;
-    let expected = (AccountId(drawn.candidate.into()), members[member].operator(), boundary);
-    assert_eq!((assigned.candidate, assigned.admin_key, assigned.applies_at), expected, "turn {turn}");
+    let pair = (members[member].operator(), Some(members[member].operator_pq_key_id()));
+    let mirrored = (assigned.candidate, (assigned.admin_key, assigned.admin_pq_key_id), assigned.applies_at);
+    assert_eq!(mirrored, (AccountId(drawn.candidate.into()), pair, boundary), "turn {turn}");
     println!(
         "PASS: turn {turn} was drawn for {} from its relayed seed at its deadline, and its key mirrored to apply from the boundary",
         members[member].name
@@ -483,18 +489,4 @@ async fn draw(chain: &Chain, node: &Node, members: &[Member], turn: u64, at: u64
 /// When turn `turn` starts, in seconds.
 fn boundary_secs(turn: u64) -> u64 {
     u64::try_from(engine_core::turns::boundary(turn).unwrap() / 1000).unwrap()
-}
-
-/// The turn history's record of `turn` in an operator view.
-fn turn_record(view: &Value, turn: u64) -> &Value {
-    let records = view["turns"]["records"].as_array().expect("the turn history");
-    records
-        .iter()
-        .find(|record| record["turn"] == json!(turn))
-        .unwrap_or_else(|| panic!("no record of turn {turn}: {view}"))
-}
-
-/// The open epoch's time in office.
-fn office_of(engine: &engine_core::Engine) -> Option<BTreeMap<AccountId, Millis>> {
-    engine.staking().and_then(|staking| staking.office.as_ref()).map(|office| office.served.clone())
 }

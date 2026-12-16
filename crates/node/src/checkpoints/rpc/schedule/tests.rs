@@ -14,7 +14,7 @@ use crate::checkpoints::rpc::CandidateReturn;
 use crate::checkpoints::{CheckpointChain, LifecycleEvidence, VaultState};
 use crate::config::{CheckpointSection, FinalityTag};
 use crate::log::CheckpointDomain;
-use crate::standby_key::chain::{RevisionReturn, assignmentOfCall, revisionOfReturn};
+use crate::standby_key::chain::{RevisionReturn, revisionOfReturn};
 
 const VAULT: Address = Address::repeat_byte(0x11);
 const REGISTRY: Address = Address::repeat_byte(0x22);
@@ -31,9 +31,9 @@ struct Chain {
 
 /// The members of a turn's assignments before its latest, read at the pinned finalized block: turn 8 was
 /// drawn for A at position 0, skipped past an unassigned position to B at 2, then to C at 3, its latest,
-/// which is not read; turn 7, its draw alone at position 2, is read no further. Each assignment's
-/// revision history is longer than the stand-in answers `assignmentOf` for, as an RPC's limits refuse a
-/// member's repeated release moves, and the members read are the same. A registry with no schedule, or a
+/// which is not read; turn 7, its draw alone at position 2, is read no further. Each assignment is read
+/// through its first revision alone, however many release moves its member makes, and the members read
+/// are the same. A registry with no schedule, or a
 /// vault with no registry, gives none, and an observation finality has not fixed, or one pinned to no
 /// block, is refused.
 #[tokio::test]
@@ -88,9 +88,8 @@ async fn serve() -> (CheckpointRpc, Arc<Chain>, tokio::task::JoinHandle<()>) {
     (rpc, chain, server)
 }
 
-/// Answers the vault's, registry's and schedule's reads at the pinned block, panicking on any other,
-/// and refuses every `assignmentOf` as over its response limit; an assignment's member of turn 9 takes
-/// 10 ms for each position below 10, and member 0x91's registration 60 ms.
+/// Answers the vault's, registry's and schedule's reads at the pinned block, panicking on any other; an
+/// assignment's member of turn 9 takes 10 ms for each position below 10, and member 0x91's registration 60 ms.
 async fn answer(State(chain): State<Arc<Chain>>, Json(request): Json<Value>) -> Json<Value> {
     let (registry, schedule) = *chain.named.lock().unwrap();
     let call = &request["params"][0];
@@ -107,6 +106,7 @@ async fn answer(State(chain): State<Arc<Chain>>, Json(request): Json<Value>) -> 
             }
             candidateOfCall::abi_encode_returns(&CandidateReturn {
                 adminKey: Address::repeat_byte(byte + 1),
+                adminPqKeyId: alloy::primitives::B256::ZERO,
                 enclave: Address::ZERO,
                 bond: Default::default(),
                 release: B256::repeat_byte(byte),
@@ -144,10 +144,6 @@ async fn answer(State(chain): State<Arc<Chain>>, Json(request): Json<Value>) -> 
                 other => panic!("assignment {other:?} read"),
             };
             revisionOfCall::abi_encode_returns(&first_revision(member))
-        }
-        (SCHEDULE, assignmentOfCall::SELECTOR) => {
-            let error = json!({"code": -32000, "message": "response size exceeded"});
-            return Json(json!({"jsonrpc":"2.0","id":request["id"],"error":error}));
         }
         other => panic!("unexpected read {other:?}"),
     };

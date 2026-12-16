@@ -199,7 +199,7 @@ fn a_haircut_that_withholds_the_whole_part_allocates_the_member_nothing() {
 fn a_member_under_a_daily_turn_is_cut_from_its_turn_taken() {
     let member = AccountId([0xd1; 20]);
     let mut h = penalised(1_000_000_000, PENALTY);
-    let members = vec![SetMember { candidate: member, admin_key: key(), weight: TokenUnits(1) }];
+    let members = vec![SetMember { candidate: member, admin_key: key(), admin_pq_key_id: None, weight: TokenUnits(1) }];
     let effective_at = h.ts + NOTICE_MS;
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let adoption = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };

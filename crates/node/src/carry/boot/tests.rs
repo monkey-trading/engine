@@ -13,6 +13,8 @@ use crate::test_support::scratch_dir;
 const VAULT: Address = Address::repeat_byte(0x11);
 const SOURCE: Address = Address::repeat_byte(0x22);
 const OPERATOR: Address = Address::repeat_byte(0x33);
+/// The PQ key id of the operator's ML-DSA-65 key.
+const PQ_KEY_ID: B256 = B256::repeat_byte(0x34);
 const ROOT: B256 = B256::repeat_byte(0x44);
 const TOKEN: Address = Address::repeat_byte(0x55);
 const REGISTRY: Address = Address::repeat_byte(0x77);
@@ -24,7 +26,7 @@ const STAKING: Address = Address::repeat_byte(0x99);
 type Unmet = (&'static str, fn(&mut MoveState));
 
 fn expected() -> Expected {
-    Expected { chain_id: 42_161, vault: VAULT, source: SOURCE, operator: OPERATOR }
+    Expected { chain_id: 42_161, vault: VAULT, source: SOURCE, operator: OPERATOR, operator_pq_key_id: Some(PQ_KEY_ID) }
 }
 
 /// The contracts a config names for the move: the ones it keeps.
@@ -42,6 +44,7 @@ fn done() -> MoveState {
         registry_vault: VAULT,
         rotation_switch: false,
         admin_key: OPERATOR,
+        admin_pq_key_id: PQ_KEY_ID,
         registry_staking: STAKING,
         minter_vault: VAULT,
         minter_token: TOKEN,
@@ -59,12 +62,13 @@ fn file(source: CarrySource) -> CarryFile {
 #[test]
 fn every_unmet_condition_of_a_done_move_is_named() {
     assert!(unmet(&done(), &expected()).is_empty());
-    let cases: [Unmet; 6] = [
+    let cases: [Unmet; 7] = [
         ("signer", |state| state.source_signer = Address::repeat_byte(1)),
         ("no checkpoint", |state| state.source_checkpoint = None),
         ("registry follows", |state| state.registry_vault = SOURCE),
         ("rotation switch", |state| state.rotation_switch = true),
         ("operator in effect", |state| state.admin_key = Address::repeat_byte(2)),
+        ("ML-DSA-65 key", |state| state.admin_pq_key_id = B256::repeat_byte(2)),
         ("minter follows", |state| state.minter_vault = SOURCE),
     ];
     for (named, change) in cases {

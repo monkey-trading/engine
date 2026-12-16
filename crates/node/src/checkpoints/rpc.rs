@@ -65,9 +65,9 @@ sol! {
     function pendingElection()
         external
         view
-        returns (uint64 epoch, address candidate, address adminKey, bytes32 release, uint64 effectiveAt);
-    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
-    function namedOperator() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+        returns (uint64 epoch, address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 effectiveAt);
+    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
+    function namedOperator() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
     function pendingPromotion() external view returns (bool);
     // A struct return with dynamic members is offset-prefixed on the wire; a named struct return
     // decodes it, a flat tuple does not.
@@ -80,6 +80,7 @@ sol! {
     function handoverSource() external view returns (HandoverSourceReturn memory source);
     struct CandidateReturn {
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;
@@ -264,7 +265,9 @@ impl CheckpointRpc {
             .ok()
             .and_then(|seconds| seconds.checked_mul(1000))
             .context("the registry's seating time is out of range")?;
-        Ok(Some(RegistryOperator { admin_key: engine_core::types::AccountId(in_effect.adminKey.0.0), since }))
+        let admin_key = engine_core::types::AccountId(in_effect.adminKey.0.0);
+        let admin_pq_key_id = (!in_effect.adminPqKeyId.is_zero()).then_some(in_effect.adminPqKeyId);
+        Ok(Some(RegistryOperator { admin_key, admin_pq_key_id, since }))
     }
 
     /// Executes a read at one canonical block hash.

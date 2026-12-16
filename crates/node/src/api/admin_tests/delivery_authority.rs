@@ -98,6 +98,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
         epoch: 1,
         candidate: "0x00000000000000000000000000000000000000c1".parse().unwrap(),
         admin_key: elected,
+        admin_pq_key_id: None,
         effective_at: NOW + 3_600_000,
         block: 2,
         chain_ref: "0xelect:0".into(),
@@ -157,6 +158,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: elected(seed),
+            admin_pq_key_id: None,
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
@@ -194,6 +196,7 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: elected(seed),
+            admin_pq_key_id: None,
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
@@ -396,12 +399,13 @@ async fn an_installed_successor_takes_deliveries_from_its_own_key_and_not_the_fa
     assert!(!unread.admits(own).await.unwrap(), "a key no registry read names");
     assert!(unread.admits(failed).await.unwrap(), "the key the log records");
 
-    let successor = authority(Some(RegistryOperator { admin_key: own, since: NOW - 30_000 }));
+    let successor = authority(Some(RegistryOperator { admin_key: own, admin_pq_key_id: None, since: NOW - 30_000 }));
     assert!(successor.admits(own).await.unwrap(), "the installed key before its mirror");
     assert!(!successor.admits(failed).await.unwrap(), "the failed key before the mirror");
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: own,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };
@@ -447,7 +451,7 @@ async fn re_seating_the_recorded_key_takes_deliveries_from_it_and_not_a_due_rota
     };
     let unread = authority(None);
     assert!(unread.admits(rotated).await.unwrap(), "the due rotation's key, with no registry read");
-    let reseated = authority(Some(RegistryOperator { admin_key: old, since: NOW - 30_000 }));
+    let reseated = authority(Some(RegistryOperator { admin_key: old, admin_pq_key_id: None, since: NOW - 30_000 }));
     assert!(reseated.admits(old).await.unwrap(), "the key the registry seated again");
     assert!(!reseated.admits(rotated).await.unwrap(), "the due rotation's key, which the seating supersedes");
 }

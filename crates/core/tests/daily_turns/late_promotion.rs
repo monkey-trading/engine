@@ -316,6 +316,7 @@ fn an_installation_ends_the_record_of_refused_draws() {
     let installation = engine_core::election::RegistryInstallation {
         candidate: AccountId([0xb9; 20]),
         admin_key: AccountId([0x6a; 20]),
+        admin_pq_key_id: None,
         block,
         chain_ref,
     };

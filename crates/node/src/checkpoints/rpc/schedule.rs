@@ -94,6 +94,7 @@ impl CheckpointRpc {
             boundary,
             candidate: AccountId(drawn.candidate.0.0),
             admin_key: AccountId(member.adminKey.0.0),
+            admin_pq_key_id: member.adminPqKeyId,
             release: member.release.0,
             generation: drawn.generation,
             set: drawn.setId,

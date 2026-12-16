@@ -206,6 +206,7 @@ async fn a_certificate_store_that_does_not_open_refuses_before_the_member_connec
         boundary: 0,
         candidate: signer,
         admin_key: signer,
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [0; 32],
         generation: 0,
         set: 1,
@@ -252,6 +253,7 @@ async fn read_member(cfg: &NodeConfig, signer: AccountId, follower: &Follower) -
         boundary: 0,
         candidate: signer,
         admin_key: signer,
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [0; 32],
         generation: 0,
         set: 1,
@@ -353,7 +355,8 @@ async fn write_member_log(cfg: &mut NodeConfig) -> u64 {
     };
     let switch =
         Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
-    let members = vec![SetMember { candidate, admin_key: member, weight: engine_core::emissions::TokenUnits(1) }];
+    let weight = engine_core::emissions::TokenUnits(1);
+    let members = vec![SetMember { candidate, admin_key: member, admin_pq_key_id: None, weight }];
     let (block, chain_ref) = (12, "0x02:0".to_owned());
     let effective_at = START + NOTICE_MS;
     let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };

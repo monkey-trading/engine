@@ -9,6 +9,7 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {SeedReceiver} from "../src/SeedReceiver.sol";
 import {Staking} from "../src/Staking.sol";
 import {Vault} from "../src/Vault.sol";
+import {testPqKey} from "./helpers/RegistryTest.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockArbSys} from "./mocks/MockArbSys.sol";
 
@@ -239,12 +240,9 @@ contract ScheduleHandler is Test {
     function install(uint256 actorSeed) external observed {
         address candidate = actors[actorSeed % actors.length];
         vm.prank(governance);
-        try registry.installOperator(
-            candidate,
-            vm.addr(uint256(keccak256(abi.encode("installed", actorSeed)))),
-            _digest(500 + actorSeed % actors.length),
-            CONFIG
-        ) {}
+        address adminKey = vm.addr(uint256(keccak256(abi.encode("installed", actorSeed))));
+        bytes32 pqKeyId = keccak256(testPqKey(adminKey));
+        try registry.installOperator(candidate, adminKey, pqKeyId, _digest(500 + actorSeed % actors.length), CONFIG) {}
             catch {}
     }
 
@@ -321,8 +319,8 @@ contract ScheduleHandler is Test {
 
     /// @dev Checks a set the call's close adopted against the votes and keys at that close.
     function _checkSet(uint32 setId, bytes memory data) internal {
-        (, bool quorum, address[] memory members,, uint256[] memory weights) =
-            abi.decode(data, (uint64, bool, address[], address[], uint256[]));
+        (, bool quorum, address[] memory members,,, uint256[] memory weights) =
+            abi.decode(data, (uint64, bool, address[], address[], bytes32[], uint256[]));
         if (members.length != 0) adoptedSets++;
         if (!quorum) carriedSets++;
         (,, address[] memory before,) = schedule.setOf(setId - 1);

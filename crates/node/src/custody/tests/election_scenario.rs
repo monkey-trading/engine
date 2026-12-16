@@ -74,8 +74,12 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let deployer = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let (key_a, key_b) = (SigningKey::from_slice(&[0x55; 32]).unwrap(), SigningKey::from_slice(&[0x56; 32]).unwrap());
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(&enclave, address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, &deployer).await;
+    // The node names the operator's ML-DSA-65 key, so its log runs the latest version, which follows the pairs the
+    // registry elects; each admin key's ML-DSA-65 half is its twin (`PqKey::twin`).
+    chain.hybrid_operator = true;
     let mut node = Node::start(&chain, enclave).await;
+    let pq_id = |key: &SigningKey| crate::admin::PqKey::twin(key).public_key().key_id();
     let [a, b, c, d] = [chain.accounts[2], chain.accounts[3], chain.accounts[4], chain.accounts[5]];
 
     // 1. Four accounts stake, and two register as candidates with self-bonds, whose releases the
@@ -129,22 +133,24 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     node.wait("the election to mirror", |e| e.operator_election().last.is_some()).await;
     let election = node.query(|e| e.operator_election().last).await.unwrap();
     assert_eq!(
-        (election.candidate, election.admin_key, election.effective_at),
-        (AccountId(b.into()), AccountId(address(&key_b).into()), EFFECTIVE_MS)
+        (election.candidate, election.admin_key, election.admin_pq_key_id, election.effective_at),
+        (AccountId(b.into()), AccountId(address(&key_b).into()), Some(pq_id(&key_b)), EFFECTIVE_MS)
     );
     let (deployer_id, b_key) = (format!("{:#x}", address(&deployer)), format!("{:#x}", address(&key_b)));
     let (status, view) = node.get("/v1/operator").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["operator"], json!(deployer_id));
-    assert_eq!(view["pending_rotation"], json!({ "address": b_key, "effective_at": EFFECTIVE_MS }));
+    let pending = json!({ "address": b_key, "effective_at": EFFECTIVE_MS, "pq_key_id": pq_id(&key_b) });
+    assert_eq!(view["pending_rotation"], pending);
+    assert_eq!(view["pq_key_id"], json!(pq_id(&deployer)));
     assert_eq!(
         (view["rotation_enabled"].clone(), view["last_election"]["candidate"].clone()),
         (json!(true), json!(format!("{b:#x}")))
     );
 
-    // 7. Before the effective time the deployer's commands apply. From it, once the custody
+    // 7. Before the effective time the deployer's pair's commands apply. From it, once the custody
     //    watcher has mirrored a finalised block stamped at or after it, they are refused and the
-    //    elected key's apply. No block follows that one before the deployer's last request, so the
+    //    elected pair's apply. No block follows that one before the deployer's last request, so the
     //    request reaches the log rather than being refused at the route.
     node.advance_to(EFFECTIVE_MS - 60_000).await;
     let block = chain.mine_at(EFFECTIVE_SECS - 60).await;
@@ -157,10 +163,17 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let refused = json!({ "type": "admin_rejected", "reason": "invalid signature" });
     assert_eq!(node.admin(&deployer, reduce_only(false)).await, (StatusCode::OK, refused));
     assert_eq!(node.admin(&key_b, reduce_only(false)).await, (StatusCode::OK, json!({ "type": "admin_applied" })));
+    // The elected address with the deployer's ML-DSA-65 key signs nothing either: the log follows the pair, so the
+    // route refuses it before the log, as it refuses any request the pair in effect did not sign.
+    let (status, mixed) = node.admin_paired(&key_b, &deployer, reduce_only(true)).await;
+    assert_eq!((status, mixed), (StatusCode::UNAUTHORIZED, json!({ "error": "invalid signature" })));
     let (_, view) = node.get("/v1/operator").await;
-    assert_eq!((view["operator"].clone(), view["pending_rotation"].clone()), (json!(b_key), json!(null)));
+    assert_eq!(
+        (view["operator"].clone(), view["pq_key_id"].clone(), view["pending_rotation"].clone()),
+        (json!(b_key), json!(pq_id(&key_b)), json!(null))
+    );
     let on_chain = chain.view(chain.registry, operatorInEffectCall {}).await;
-    assert_eq!((on_chain.candidate, on_chain.adminKey), (b, address(&key_b)));
+    assert_eq!((on_chain.candidate, on_chain.adminKey, on_chain.adminPqKeyId), (b, address(&key_b), pq_id(&key_b)));
 
     // b's self-bond cannot leave its stake while it is registered.
     let revert = chain.reverted(b, chain.staking, startUnstakeCall { amount: monkey(40_000) }.abi_encode()).await;

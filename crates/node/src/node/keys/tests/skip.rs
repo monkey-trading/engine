@@ -23,6 +23,7 @@ async fn a_skip_naming_the_sealed_keys_pages_nothing_and_a_failed_latest_read_is
         boundary,
         candidate: AccountId([0xb0; 20]),
         admin_key: AccountId([0xb1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [0x77; 32],
         generation: 6,
         set: 1,

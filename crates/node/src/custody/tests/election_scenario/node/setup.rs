@@ -165,9 +165,9 @@ pub(super) fn start_ms(chain: &Chain) -> Millis {
     chain.carry.as_ref().map_or(T0_SECS as Millis * 1000, |(_, _, at)| *at)
 }
 
-/// The dev config with an operator that names no ML-DSA-65 key, as `config/anvil.toml`'s names none: the registry's
-/// elections, installations and turns the scenarios run name an admin address alone, which a log refuses once it
-/// records the operator's key id, so the operator signs with ECDSA alone and its logs stay at `V107`.
+/// The dev config with an operator that names no ML-DSA-65 key, as `config/anvil.toml`'s names none, so the operator
+/// signs with ECDSA alone and its logs stay at `V107`, where the registry's elections, installations and turns hand over
+/// an admin address alone. A chain setting `hybrid_operator` runs the dev config's pair instead.
 pub(in crate::custody::tests::election_scenario) fn scenario_config() -> NodeConfig {
     let mut cfg = crate::test_support::dev_config();
     cfg.operator.pq_public_key = None;
