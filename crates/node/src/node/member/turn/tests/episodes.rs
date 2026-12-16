@@ -116,7 +116,7 @@ async fn a_forged_posted_head_pages_its_ml_dsa_half_once_and_no_rollback() {
         operator.wait_for_connections(operator.connections() + 2).await;
         *fixture.heads.0.lock().unwrap() = Some(Head { seq: later, link: held.prefix_at(later).unwrap() });
         let ended = next(&mut resolved, "log_head_pq_invalid").await;
-        assert_eq!(ended["epoch"], paged["epoch"], "the episode is the signer epoch's");
+        assert!(ended["message"].contains(&format!("at seq {seq} ")), "the forged head's episode ends: {ended:?}");
         let pages: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
         let named = |name: &str| pages.iter().filter(|alert| alert["alert"] == name).count();
         assert_eq!((named("log_head_pq_invalid"), named("operator_log_rollback")), (0, 0), "{pages:?}");
