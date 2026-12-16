@@ -571,13 +571,13 @@ again before the registry records it.**
    ```
 
    The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then deploy
-   the registry with the operator's admin key, the placeholder release and the values of
+   the registry with the operator's admin key pair, the placeholder release and the values of
    [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch, the
    reverse of the order in `[staking]`:
 
    ```shell
    MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
-   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
+   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,<admin pq key id>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
    ```
 
    Set `REGISTRY` to the address that the command prints, which must be the planned one, and check

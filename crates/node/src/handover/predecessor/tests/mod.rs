@@ -36,18 +36,23 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use anyhow::bail;
+use anyhow::{bail, ensure};
 use engine_core::Fixed;
 use engine_core::command::{Command, Sequenced};
+use sha2::Digest as _;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 use tokio::sync::broadcast;
 
 use crate::checkpoints::{CurrentRelease, Observation, VaultState, View};
 use crate::clock::SystemClock;
-use crate::handover::evidence::Peer;
-use crate::handover::{Challenge, KEM_ID, Kx, Published, confirmed_digest, take};
+use crate::handover::evidence::{Peer, Quoting};
+use crate::handover::{
+    Challenge, Confirm, KEM_ID, Kx, Published, confirm_digest, confirmed_digest, keys_report_data, receive, seal_keys,
+    send_bytes, take,
+};
 use crate::log::{Checkpoint, CommandEntry, LogEntry};
 use crate::sequencer::StreamMsg;
 use crate::tee::MockAttestor;
