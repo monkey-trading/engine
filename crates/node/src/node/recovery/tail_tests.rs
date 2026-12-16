@@ -11,9 +11,13 @@ use engine_core::eip712::B256;
 use crate::config::NodeConfig;
 use crate::log::journal::frontier::{EndUnauthenticated, TailUnauthenticated};
 use crate::log::{CheckpointParent, LogEntry};
-use crate::node::tests::read_log_and_history_observe;
+use crate::node::tests::{read_log_and_history_observe, read_log_handed};
 use crate::tee::EnclaveKey;
-use crate::test_support::{TestSequencer, capture_alerts, dev_config, forge_command, log_entries, scratch_dir};
+use crate::tee::keys::{Head, KeySet};
+use crate::tee::sealing::{KeyStore, MockSealer};
+use crate::test_support::{
+    TestSequencer, capture_alerts, dev_config, final_checkpoint, forge_command, log_entries, scratch_dir,
+};
 
 /// A node config whose log and history index are under a scratch directory named `name`.
 fn config(name: &str) -> NodeConfig {
@@ -294,4 +298,41 @@ async fn a_new_keys_first_start_keeps_the_outgoing_keys_mac_after_the_vaults_che
     assert_eq!(after[..before.len()], before[..], "the new key wrote after the copy");
     assert!(matches!(after[before.len()], LogEntry::Command(_)), "the new key's first entry is a command");
     crate::test_support::assert_checkpoints_follow_their_signers_commands(&after);
+}
+
+/// A successor that took a log from a release before the journal, and restarts once its first start has checked the log
+/// against the predecessor's final checkpoint but before it wrote a MAC of its own, recovers that log: the handed
+/// checkpoint still anchors the tail, which holds no MAC of the successor's, until a checkpoint of its own follows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_restarted_before_its_first_mac_recovers_the_log_it_took() {
+    let cfg = config("recovery-tail-handed");
+    let node = TestSequencer::start_before_journal(&cfg.node.log_dir, 1024);
+    for _ in 0..3 {
+        node.submit(Command::Tick).await;
+    }
+    let (reply, stopped) = tokio::sync::oneshot::channel();
+    node.tx.send(crate::sequencer::Request::FinalCheckpoint(reply)).await.unwrap();
+    stopped.await.unwrap().unwrap();
+    node.stop().await;
+    let handed =
+        final_checkpoint(&log_entries(&cfg.node.log_dir)).cloned().expect("the predecessor's final checkpoint");
+    let mut keys = KeySet::for_key(&EnclaveKey::test_key()).unwrap();
+    keys.predecessor_head = Some(Head { seq: handed.seq, root: handed.root.clone() });
+    let sealer = MockSealer { launch_digest: [0x11; 48] };
+    let store = KeyStore::create(&scratch_dir("recovery-tail-handed-keys"), &sealer, [0xc1; 32], 1, keys).unwrap();
+    let operator = engine_core::types::AccountId([0; 20]);
+
+    // The first start reads the log the keys came with and checks it against their checkpoint.
+    let first = read_log_handed(&cfg, &store).await.unwrap_or_else(|e| panic!("the first start reads the log: {e:#}"));
+    crate::node::log_check::after_handover(Some(&store), operator, &first, None).unwrap();
+    assert_eq!(store.keys().predecessor_head, None, "the first start checked the log against the checkpoint");
+    // Its restart, before a MAC of its own, reads the log again, which still ends at that checkpoint.
+    let again = read_log_handed(&cfg, &store).await.unwrap_or_else(|e| panic!("the restart reads the log: {e:#}"));
+    crate::node::log_check::after_handover(Some(&store), operator, &again, None).unwrap();
+    let kept = store.keys().handed_checkpoint.map(|head| head.seq);
+    assert_eq!(
+        kept,
+        Some(handed.seq),
+        "the handed checkpoint was forgotten before a checkpoint of the successor's own"
+    );
 }

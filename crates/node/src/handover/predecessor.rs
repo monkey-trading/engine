@@ -411,7 +411,8 @@ impl<C: CheckpointChain> Predecessor<C> {
         let tail = after.map(|after| read_tail(&self.log_dir, after, &head)).transpose()?;
         let tails = if tail.is_some() { Vec::new() } else { tails };
         let mut keys = self.store.keys();
-        keys.predecessor_head = Some(head);
+        // The checkpoint this release was handed anchors only its own log, and a release before it refuses the field.
+        (keys.predecessor_head, keys.handed_checkpoint) = (Some(head), None);
         keys.handover_tails = tails.clone();
         keys.handover_tail = tail.as_ref().map(|(listing, _)| listing.clone());
         // Certificates stay with the member whose hostname they name (`tee::certificates`), so one an

@@ -2148,7 +2148,8 @@ pair holds while either half holds.
   MAC binds its place and link alone. Before it replays its log, a start finds the last of its own MACs in the
   newest segments and cuts the complete entries after it, a batch a crash cut short or a tail the host appended,
   unless the posted log head, the vault's checkpoint or a handover's final checkpoint names a later seq, or such a
-  checkpoint is among them. Then it changes nothing and refuses under Critical `log_tail_unauthenticated`, as it does
+  checkpoint is among them. The sealed keys keep a handover's final checkpoint until a checkpoint of the successor's
+  own follows it, so a restart before the successor's first MAC still has that anchor. Then it changes nothing and refuses under Critical `log_tail_unauthenticated`, as it does
   on a log that holds no MAC of its own and no anchored checkpoint in its newest segments. A log with no MAC or seal of its own but such a checkpoint,
   as an earlier release's whose checkpoint the vault holds, is cut back to that checkpoint, with a warning and no
   alert, unless the posted log head names a later seq; when another signer wrote that checkpoint, as on a standby's

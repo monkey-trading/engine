@@ -379,18 +379,29 @@ pub(super) async fn watch_release(
 
 /// Refuses the first start after a handover unless the log ends at the predecessor's final
 /// checkpoint, so this release never continues from a log the host truncated, replaced, or extended
-/// at the handover; once it passes, the head is forgotten, since this release then extends the log,
-/// and the head the log check verified becomes what `check` makes of the one the keys
-/// carried and the handed-over checkpoint, sealed in the same write (`log_check::own_check`).
+/// at the handover; once it passes, the head is no longer checked, since this release then extends the
+/// log, but kept as the handed checkpoint, which anchors the log's tail (`handed_anchor`), and the head
+/// the log check verified becomes what `check` makes of the one the keys carried and the handed-over
+/// checkpoint, sealed in the same write (`log_check::own_check`). A later start whose log's last
+/// checkpoint follows the handed one forgets it: this release's seals and MACs then anchor the tail.
 /// Error cases:
-/// - the log does not end at that checkpoint, or forgetting the head cannot be sealed
+/// - the log does not end at that checkpoint, or the change to the keys cannot be sealed
 pub(crate) fn check_predecessor_head(
     store: Option<&KeyStore>,
     last_seq: Option<u64>,
     last_checkpoint: Option<&Checkpoint>,
     check: impl FnOnce(Option<VerifiedHead>, &[crate::log_check::Holder], &Head) -> Option<VerifiedHead>,
 ) -> anyhow::Result<()> {
-    let Some(head) = store.and_then(|store| store.keys().predecessor_head) else { return Ok(()) };
+    let Some(keys) = store.map(KeyStore::keys) else { return Ok(()) };
+    let Some(head) = keys.predecessor_head else {
+        // A checkpoint after the handed one is this release's own, with the seal before it and the MAC after it.
+        let past = |handed: &Head| last_checkpoint.is_some_and(|checkpoint| checkpoint.seq > handed.seq);
+        if keys.handed_checkpoint.as_ref().is_some_and(past) {
+            let store = store.expect("keys come from a store");
+            store.update(|keys| keys.handed_checkpoint = None).context("forgetting the handed checkpoint")?;
+        }
+        return Ok(());
+    };
     let ends_at_head =
         last_seq == Some(head.seq) && last_checkpoint.is_some_and(|cp| cp.seq == head.seq && cp.root == head.root);
     ensure!(
@@ -404,9 +415,17 @@ pub(crate) fn check_predecessor_head(
     let update = |keys: &mut KeySet| {
         let checked = check(keys.log_check, &keys.holders, &head);
         crate::log_check::seal_verified(keys, checked);
-        keys.predecessor_head = None;
+        keys.handed_checkpoint = keys.predecessor_head.take();
     };
-    store.update(update).context("forgetting the predecessor's checkpoint")
+    store.update(update).context("keeping the predecessor's checkpoint as the handed one")
+}
+
+/// The checkpoint a handover's keys came with that anchors the log's tail at a start (`frontier::Anchors`): the
+/// predecessor's final checkpoint, before the first start checks the log against it and after, until a checkpoint of
+/// this release's own follows it (`check_predecessor_head`).
+pub(crate) fn handed_anchor(store: Option<&KeyStore>) -> Option<Head> {
+    let keys = store?.keys();
+    keys.predecessor_head.or(keys.handed_checkpoint)
 }
 
 /// Why a release with no keys sealed in `dir` for the vault's `generation` of it, and no flag, does
