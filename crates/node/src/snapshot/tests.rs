@@ -42,6 +42,9 @@ fn snapshot_configuration_refuses_zero_limits_and_unknown_keys() {
     assert_eq!(cfg.trusted_signers, [pair]);
 }
 
+/// A change to a cache's envelope.
+type Alteration<'a> = Box<dyn Fn(&mut Envelope) + 'a>;
+
 /// A pinned enclave's address and PQ key id.
 const ADDRESS: &str = "0x4343434343434343434343434343434343434343";
 const ID: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
@@ -57,7 +60,7 @@ fn a_cache_counts_only_under_a_pin_on_both_halves() {
     let genuine = fs::read(&path).unwrap();
     read(&cfg, &path, 31337, snapshot.vault).expect("the genuine cache verifies under its pin");
     let other = EnclaveKey::generate();
-    let alterations: [(&str, Box<dyn Fn(&mut Envelope)>); 4] = [
+    let alterations: [(&str, Alteration<'_>); 4] = [
         ("a stripped ML-DSA half", Box::new(|envelope| envelope.pq_signature.clear())),
         (
             "an altered ML-DSA half",
