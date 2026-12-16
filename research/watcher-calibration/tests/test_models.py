@@ -774,3 +774,23 @@ def test_the_probes_prefix_is_the_one_the_engine_computes_over_the_samples_comma
     # A line with the envelope is not the engine's command.
     with pytest.raises(ValueError):
         log_sample.canonical(b'{"seq":7}')
+
+
+def test_a_sample_is_consecutive_commands_without_their_envelope(tmp_path):
+    import gzip
+
+    from fetch import log_sample
+
+    segment = tmp_path / "000000.jsonl"
+    lines = [b'{"entry":"command","seq":%d,"ts":1}\n' % n for n in (5, 6, 7, 9)]
+    segment.write_bytes(lines[0] + b'{"entry":"mac","seq":0}\n' + lines[1] + lines[2] + lines[3])
+    assert log_sample.sample(segment, 6, 2) == [b'{"seq":6,"ts":1}', b'{"seq":7,"ts":1}']
+    with pytest.raises(ValueError, match="missing"):
+        log_sample.sample(segment, 7, 3)
+    with pytest.raises(ValueError, match="not 2"):
+        log_sample.sample(segment, 9, 2)
+    # The same sample is the same bytes.
+    a, b = tmp_path / "a.gz", tmp_path / "b.gz"
+    log_sample.write([b"x", b"y"], a)
+    log_sample.write([b"x", b"y"], b)
+    assert a.read_bytes() == b.read_bytes() and gzip.decompress(a.read_bytes()) == b"x\ny\n"
