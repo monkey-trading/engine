@@ -57,6 +57,11 @@ impl Logs {
         self.lines().filter(|l| l.contains(text)).count()
     }
 
+    /// Every line captured so far, as the text they were written as.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().expect("log buffer")).into_owned()
+    }
+
     /// Every line captured so far.
     fn lines(&self) -> std::vec::IntoIter<String> {
         let text = String::from_utf8_lossy(&self.0.lock().expect("log buffer")).into_owned();

@@ -7,10 +7,13 @@ use tracing::field::{Field, Visit};
 use tracing::subscriber::DefaultGuard;
 use tracing::{Event as LogEvent, Subscriber};
 use tracing_subscriber::Registry;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::fmt;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 use crate::test_support::Alert;
 use crate::test_tracing::keep_callsites_interested;
+use crate::trusted_time::tests::logs::Logs;
 
 /// Collects the fields of every event that carries the `key` field: `alert`, or `alert_resolved`.
 struct AlertLayer(mpsc::UnboundedSender<Alert>, &'static str);
@@ -46,6 +49,18 @@ pub fn capture_alerts() -> (DefaultGuard, mpsc::UnboundedReceiver<Alert>) {
     keep_callsites_interested();
     let (tx, rx) = mpsc::unbounded_channel();
     (tracing::subscriber::set_default(Registry::default().with(AlertLayer(tx, "alert"))), rx)
+}
+
+/// As `capture_alerts`, and every line at `debug` and above is also written to the returned `Logs`, for a test
+/// whose failure message names what the node logged.
+pub fn capture_alerts_and_logs() -> (DefaultGuard, mpsc::UnboundedReceiver<Alert>, Logs) {
+    keep_callsites_interested();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let lines = fmt::layer().with_writer(move || writer.clone()).with_ansi(false).with_filter(LevelFilter::DEBUG);
+    let subscriber = Registry::default().with(AlertLayer(tx, "alert")).with(lines);
+    (tracing::subscriber::set_default(subscriber), rx, logs)
 }
 
 /// Routes every thread's logs to an alert collector for the rest of the process, for a scenario whose
