@@ -394,8 +394,8 @@ A tier can also take a share off every margin band of the initial requirement, s
 opens at more than the market's own leverage, as [Margin and close-out](#margin-and-close-out)
 describes. Tier 1 takes 5% off each band, tier 2 takes 10% and tier 3 takes 15%, and tier 0 takes none. Each
 discounted band rounds up to the basis point, so the first band of EUR-USD, 0.5% and 200x at tier 0, is 0.48%
-(208x), 0.45% (222x) and 0.43% (233x) at tiers 1 to 3, and the first band of BTC-USD, 1% and 100x, is 0.95% (105x),
-0.9% (111x) and 0.85% (118x).
+(208x), 0.45% (222x) and 0.43% (232x) at tiers 1 to 3, and the first band of BTC-USD, 1% and 100x, is 0.95% (105x),
+0.9% (111x) and 0.85% (117x).
 
 If your tier falls, no working order is cancelled and no position is closed. Only new orders beyond
 the lower tier's limits are refused.

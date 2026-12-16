@@ -267,8 +267,8 @@ profit_fee_curve = [
 # From protocol V64 a tier's margin_floor_bps is the least rate each margin
 # band charges in its accounts' initial requirement, which new risk and
 # withdrawals must leave; close-outs read the market's bands alone. The owner set every
-# tier's floor to none on 2026-12-04 (#1589): every tier trades at each market's own
-# bands, as EUR-USD's 0.5% (200x), and the higher tiers take the margin discount below. A floor
+# tier's floor to none on 2026-12-04 (#1589): no tier's floor raises a band above the market's
+# own, as EUR-USD's 0.5% (200x), and the higher tiers take the margin discount below. A floor
 # stays at or above its launch value, so a table that names one later cannot go below it.
 # From protocol V66 a tier's max_resting_orders is the orders an account rests at once, in place of
 # max_resting_orders above (D11), and its requests_per_second the signed requests a second the node
@@ -279,8 +279,8 @@ profit_fee_curve = [
 # (#614, D1): 10% and 20% at tiers 2 and 3, and 10%, 25% and 50% at tiers 1 to 3.
 # From protocol V106 a tier's margin_discount_bps is the share it takes off every margin band of its
 # accounts' initial requirement, before the floor, rounded up to the basis point. The owner confirmed 5%, 10%
-# and 15% at tiers 1 to 3 on 2026-12-16 from the study (#1589), and tier 0 names none. A launch discount
-# bounds every later one, so a discount named later can never rise above these.
+# and 15% at tiers 1 to 3 on 2026-12-16 from the launch-cap study (#1589, `research/launch-caps`), and tier 0
+# names none. A launch discount bounds every later one, so a discount named later can never rise above these.
 # The table moves only after a seven-day notice, never more generously (D7).
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500, margin_floor_bps = 0, max_resting_orders = 25, requests_per_second = 2 },
