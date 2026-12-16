@@ -57,3 +57,20 @@ fn a_last_line_a_crash_left_unterminated_is_kept_apart_from_the_next_head() {
     assert_eq!(held.len(), 2, "the torn line and the head are separate lines: {held:?}");
     assert!(serde_json::from_str::<SignedHead>(&held[1]).is_ok(), "the head is whole");
 }
+
+#[test]
+fn a_head_written_after_a_rollback_that_failed_starts_a_line_of_its_own() {
+    let dir = scratch_dir("watch-evidence-rollback");
+    let mut heads = Heads::open(&dir).unwrap();
+    heads.keep(head(1, 9, 4));
+    // A write failed part way and the file could not be cut back to where it began.
+    heads.tear("{\"epoch\":1,\"head\":{\"seq\":10");
+    heads.keep(head(1, 10, 5));
+    heads.keep(head(1, 11, 6));
+    let held = lines(&dir);
+    assert_eq!(held.len(), 4, "the first head, the prefix, and the two heads after it: {held:?}");
+    assert!(serde_json::from_str::<SignedHead>(&held[1]).is_err(), "the prefix stays a line of its own");
+    for line in [&held[0], &held[2], &held[3]] {
+        assert!(serde_json::from_str::<SignedHead>(line).is_ok(), "each head is whole: {line}");
+    }
+}
