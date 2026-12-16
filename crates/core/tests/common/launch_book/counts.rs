@@ -9,12 +9,13 @@ use engine_core::{Engine, Fixed};
 use crate::common::Harness;
 use crate::common::launch_book::mix::{Mix, WeakKind};
 
-/// The cash a weak account holds (`WeakKind`).
+/// The cash a weak account holds (`WeakKind`), `discount_bps` the margin discount of the tier it is dealt.
 pub(super) fn weak_cash(
     engine: &Engine,
     account: &engine_core::account::Account,
     market: MarketId,
     kind: &WeakKind,
+    discount_bps: i64,
 ) -> Fixed {
     let mut bare = account.clone();
     bare.balance = Fixed::ZERO;
@@ -30,7 +31,9 @@ pub(super) fn weak_cash(
             });
             (margin - credit).mul_bps(level) - equity - Fixed::ONE
         }
-        WeakKind::BelowWeekendMargin => engine.equity_and_margin(&bare, None).1,
+        // The margin at the account's tier discount, as its initial requirement reads it: the gap's start reads the
+        // same discount, so the weekend margin the market is listed with lifts the requirement above the cash.
+        WeakKind::BelowWeekendMargin => engine.margin_at_discount(&bare, discount_bps),
     }
 }
 
