@@ -86,3 +86,22 @@ async fn a_started_poster_ends_an_earlier_episode_once_it_stands_on_a_head() {
     drop(tx);
     assert!(task.await.unwrap().is_ok());
 }
+
+/// A forged head whose first check could not be read: the next read finds it forged and ends the read episode, though
+/// every read after it skips the rest of the poster's read on the head.
+#[tokio::test(start_paused = true)]
+async fn a_forged_head_ends_the_read_episode_its_unreadable_check_opened() {
+    let chain = FakeChain::new(Some(Head { seq: 9, link: B256::from([9; 32]) }));
+    chain.forge(1, 9);
+    chain.fail_next_verdicts(1);
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let (tx, task) = spawn(chain.clone(), Duration::from_secs(60));
+    tx.send_replace(Head { seq: 3, link: B256::from([3; 32]) });
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let lines = router.take();
+    assert_eq!(named(&lines, "log_head_read_failed", false), 1, "{lines:?}");
+    assert_eq!(named(&lines, "log_head_read_failed", true), 1, "{lines:?}");
+    assert_eq!(named(&lines, "log_head_pq_invalid", false), 1, "{lines:?}");
+    drop(tx);
+    assert!(task.await.unwrap().is_ok());
+}
