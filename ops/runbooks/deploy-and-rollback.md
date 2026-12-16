@@ -535,9 +535,16 @@ again before the registry records it.**
      a placeholder launch digest and configuration hash, since the first release does not exist yet
      (see below);
    - the parameters in force, which are the launch values that
-     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists;
-   - the lowest and the highest value that the timelock may later set for each parameter, which
-     the owner chooses.
+     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists, as the
+     tuple of `[registry.parameters]`: the epoch length and the finality margin in seconds, the
+     eligibility and the quorum in basis points, the candidate cap, the minimum self-bond in MONKEY
+     base units and the liveness timeout in seconds;
+   - the lowest and the highest value that the timelock may later set for each parameter, as the
+     tuples of `[registry.minimums]` and `[registry.maximums]`, in the same order. The owner decided
+     them on #360, and they cannot change once the registry is deployed. The self-bond's three values
+     are shares of MONKEY's maximum supply, `2 x 26,280 x` the minter's `period_budget`, so
+     5,256,000,000 MONKEY at the launch budget: 5,256,000 MONKEY in force, 525,600 as the lowest and
+     52,560,000 as the highest.
 
    The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and
    with `ZeroAddress` when the initial admin key is zero. It reverts with `InvalidBounds` when the
@@ -553,7 +560,24 @@ again before the registry records it.**
    PLACEHOLDER_CONFIG_HASH=$(cast keccak 'registry placeholder configuration')
    ```
 
-   The digest is 48 bytes, as a launch measurement is. While rotation is off, the placeholder
+   The digest is 48 bytes, as a launch measurement is. Deploy the registry with the operator's admin
+   key, the placeholder release and the file's values:
+
+   ```shell
+   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
+   ```
+
+   Set `MONKEY` to the token's address, `MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)`.
+   The cooldown comes before the epoch, the reverse of the order in `[staking]`. Set `REGISTRY` to the address that the command prints, which must be
+   the planned one, and check the parameters in force against the file:
+
+   ```shell
+   cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   cast call $REGISTRY 'minimums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   cast call $REGISTRY 'maximums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   ```
+
+   While rotation is off, the placeholder
    changes nothing: the vault names its own release, which
    [First deployment](#first-deployment) sets. The registry's operator release must equal the
    vault's before rotation turns on, and

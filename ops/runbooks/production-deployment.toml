@@ -47,6 +47,38 @@ period_budget = "100000000000000000000000"
 epoch = 86400 # 1 day
 cooldown = 2419200 # 28 days
 
+# The `OperatorRegistry` constructor's parameters in force and the lowest and highest the timelock may later set
+# for each, in the struct's order (deploy-and-rollback.md, "Deploy the contracts", step 5). The owner decided them
+# on #360 on 2026-11-01. The self-bond is a share of MONKEY's maximum supply, `2 x 26,280 x [minter]
+# period_budget` base units, in basis points of it here and in base units on the command line. Times are in
+# seconds. The registry's bounds cannot change once deployed.
+[registry.parameters]
+epoch_length = 1209600 # 14 days
+finality_margin = 86400 # 1 day, added to the seven-day notice
+eligibility_bps = 100 # 1%
+quorum_bps = 2500 # 25%
+max_candidates = 25
+min_self_bond_bps = 10 # 0.1% of the maximum supply
+liveness_timeout = 259200 # 3 days
+
+[registry.minimums]
+epoch_length = 691200 # 8 days
+finality_margin = 3600 # 1 hour
+eligibility_bps = 10 # 0.1%
+quorum_bps = 1000 # 10%
+max_candidates = 3
+min_self_bond_bps = 1 # 0.01%
+liveness_timeout = 86400 # 1 day
+
+[registry.maximums]
+epoch_length = 2592000 # 30 days
+finality_margin = 604800 # 7 days
+eligibility_bps = 1000 # 10%
+quorum_bps = 5000 # 50%
+max_candidates = 100
+min_self_bond_bps = 100 # 1%
+liveness_timeout = 604800 # 7 days
+
 # `init-staking`'s house NAV floor, in whole USD: NAV at or below it distributes nothing.
 [init_staking]
 liquidity_floor = "30500000"
