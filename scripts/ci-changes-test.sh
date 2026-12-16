@@ -158,6 +158,8 @@ case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
 case_ pull_request "rust" crates/node/src/watch/tests/check.rs
 case_ pull_request "rust watch engine_build" config/watch.toml
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
+case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
+case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch contracts $anvil production_secrets log_heads watch engine_build" \
   scripts/dev-ct-log.py contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh

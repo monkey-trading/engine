@@ -356,7 +356,7 @@ jobs:
                 scripts/dev-signed-api.sh | scripts/dev-status-notice.sh) areas+=" signed_api" ;;
                 scripts/dev-production-secrets.sh) areas+=" production_secrets" ;;
                 scripts/dev-log-heads.sh) areas+=" log_heads" ;;
-                scripts/dev-watch.sh) areas+=" watch" ;;
+                scripts/dev-watch.sh | scripts/dev-watch-load.sh | scripts/dev-watch-load-test.sh) areas+=" watch" ;;
                 scripts/dev-watch-late.sh) areas+=" scenario_tests watch" ;;
                 scripts/dev-acme.sh) areas+=" acme" ;;
                 scripts/dev-corporate-actions.sh | scripts/dev-operator-bounds.sh | scripts/dev-params-notice.sh \

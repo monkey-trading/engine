@@ -114,6 +114,9 @@ for port in "$anvil_port" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" 
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use"; fi
 done
 
+step "Check the load's bookkeeping against crafted logs"
+"$root/scripts/dev-watch-load-test.sh" || fail "the load's checks do not hold"
+
 step "Build the node (skipped when ENGINE_PREBUILT names CI's artifact build)"
 [ -n "${ENGINE_PREBUILT:-}" ] || cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
 # Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
@@ -342,36 +345,27 @@ for index in "${!trader_keys[@]}"; do
   run_load "$index" >>"$work/load.log" 2>/dev/null &
   load_pids+=("$!")
 done
-# Counts the load's outcomes labelled $1, a kind and a trader's index, so far.
-load_count() { grep -c "^$1\$" "$work/load.log" 2>/dev/null || true; }
-# The load's outcomes so far, counted by kind and trader.
-load_summary() { cut -d' ' -f1,2 "$work/load.log" | tr -d ':' | sort | uniq -c | tr '\n' ' '; }
-# What every trader must keep doing: cancel a rested limit, fill a market order, and fill a limit through the book.
-load_kinds=(cancelled market limit)
-# The counts of each trader's cancels and fills so far, trader by trader and kind by kind.
-load_counts() {
-  local trader kind
-  for trader in "${!trader_keys[@]}"; do
-    for kind in "${load_kinds[@]}"; do printf '%s ' "$(load_count "$kind $trader")"; done
+# The load's bookkeeping, held to crafted logs by scripts/dev-watch-load-test.sh.
+load_log="$work/load.log"
+load_traders=${#trader_keys[@]}
+source "$root/scripts/dev-watch-load.sh"
+# Fails, naming `$1`, unless every trader's loop is alive.
+load_alive() {
+  local pid
+  for pid in "${load_pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || fail "a trader's load stopped $1: $(load_summary)"
   done
-}
-# Whether every trader has cancelled an order and filled a market order and a limit since the counts `$1`.
-load_grew() {
-  local before=($1) now=($(load_counts)) i
-  for i in "${!now[@]}"; do [[ "${now[$i]}" -gt "${before[$i]}" ]] || return 1; done
 }
 # Fails, naming leg `$2`, unless every trader's loop is alive and each trader has cancelled an order and filled a
 # market order and a limit since the counts `$1`.
 load_moved() {
-  local pid
-  for pid in "${load_pids[@]}"; do
-    kill -0 "$pid" 2>/dev/null || fail "a trader's load stopped during $2: $(load_summary)"
-  done
+  load_alive "during $2"
   load_grew "$1" || fail "a trader did not cancel, fill a market order and fill a limit during $2: $(load_summary)"
 }
 loaded=""
 for _ in $(seq 1 120); do
   load_grew "$(load_counts | sed 's/[0-9][0-9]*/0/g')" && loaded=yes && break
+  load_alive "at its start"
   sleep 0.5
 done
 [[ -n "$loaded" ]] || fail "a trader's load did not cancel, fill a market order and fill a limit: $(load_summary)"
