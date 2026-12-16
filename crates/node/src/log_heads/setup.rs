@@ -98,8 +98,8 @@ impl Pending {
     fn from_heads(mut poster: Poster<HeadsRpc>, heads: super::rpc::StartupHeads, freeze: super::FreezeLatch) -> Self {
         poster.confirmed = heads.current.map(|head| (heads.epoch, head));
         // Startup checked the log against the current head only when its signer signed it: a forged one gave way to
-        // the epoch's verified head, or an earlier epoch's.
-        poster.confirmed_checked = poster.confirmed.is_some() && heads.newest == poster.confirmed;
+        // the epoch's verified head, or an earlier epoch's, whatever seq and link they name.
+        poster.confirmed_checked = poster.confirmed.is_some() && heads.current_checked;
         if let Some((epoch, head)) = heads.newest {
             info!(epoch, seq = head.seq, "startup checks the log against the head signer epoch {epoch} posted");
         }

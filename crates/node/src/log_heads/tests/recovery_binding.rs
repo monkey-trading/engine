@@ -222,7 +222,8 @@ fn startup_checks_the_newest_head_of_this_keys_epochs_and_parents_only_on_the_cu
     std::fs::create_dir_all(&rpc_dir).unwrap();
     let log = recover(&dir, 1);
     let start = |current, newest: Option<Head>| {
-        let heads = crate::log_heads::rpc::StartupHeads { epoch: 3, current, newest: newest.map(|head| (2, head)) };
+        let newest = newest.map(|head| (2, head));
+        let heads = crate::log_heads::rpc::StartupHeads { epoch: 3, current, current_checked: false, newest };
         crate::log_heads::setup::startup(Some(crate::log_heads::setup::Pending::for_test_heads(heads, &rpc_dir)), &log)
     };
     let earlier = Head { seq: 1, link: last_prefix };
@@ -246,15 +247,24 @@ fn a_forged_current_head_parents_the_first_post_but_is_no_head_startup_checked()
     let rpc_dir = crate::test_support::scratch_dir("log-head-forged-current-rpc");
     std::fs::create_dir_all(&rpc_dir).unwrap();
     let log = recover(&dir, 1);
-    let start = |current: Head, newest: Head| {
-        let heads = crate::log_heads::rpc::StartupHeads { epoch: 3, current: Some(current), newest: Some((3, newest)) };
+    let start = |current: Head, newest: Head, checked: bool| {
+        let current_checked = checked;
+        let heads = crate::log_heads::rpc::StartupHeads {
+            epoch: 3,
+            current: Some(current),
+            current_checked,
+            newest: Some((3, newest)),
+        };
         let pending = crate::log_heads::setup::Pending::for_test_heads(heads, &rpc_dir);
         crate::log_heads::setup::startup(Some(pending), &log).unwrap().expect("[log_heads] is configured")
     };
     let (verified, forged) = (Head { seq: 1, link: last_prefix }, Head { seq: 9, link: B256::from([9; 32]) });
-    let setup = start(forged, verified);
+    let setup = start(forged, verified, false);
     assert_eq!((setup.poster.confirmed, setup.poster.confirmed_checked), (Some((3, forged)), false));
-    let setup = start(verified, verified);
+    // A forged held repeat of the verified head's seq and link is no checked head either.
+    let setup = start(verified, verified, false);
+    assert_eq!((setup.poster.confirmed, setup.poster.confirmed_checked), (Some((3, verified)), false));
+    let setup = start(verified, verified, true);
     assert_eq!((setup.poster.confirmed, setup.poster.confirmed_checked), (Some((3, verified)), true));
 }
 
