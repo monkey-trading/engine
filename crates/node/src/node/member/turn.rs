@@ -122,6 +122,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if let Some(standby) = standby {
             standby.stop().await;
         }
+        // Its own turn ends its following: no check of a quote it followed under pages, and no episode stays open.
+        crate::standby::operator_key::stop_following(&self.operator_keys);
         turn
     }
 
@@ -425,7 +427,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             // The generation a confirmed handover gave away is the successor's now.
             Some(turn)
                 if turn.release == self.release.id()
-                    && self.handed.is_some_and(|handed| handed.generation == Some(turn.generation)) =>
+                    && self.handed.as_ref().is_some_and(|handed| handed.generation == Some(turn.generation)) =>
             {
                 Ok(Holding::Follow(Some(turn), own_next))
             }
@@ -476,7 +478,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let sample = self.sample.expect("sampled above");
         let reached =
             sample.earliest_ms.saturating_add(Millis::try_from(sample.at.elapsed().as_millis()).unwrap_or(Millis::MAX));
-        Ok(reached.max(self.handed.and_then(|handed| handed.reached).unwrap_or(Millis::MIN)))
+        Ok(reached.max(self.handed.as_ref().and_then(|handed| handed.reached).unwrap_or(Millis::MIN)))
     }
 }
 

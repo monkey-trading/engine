@@ -2,7 +2,7 @@
 //! the standby keys, the member link, the liveness caller and the standby certificate, a promoted
 //! start, and the key's registration.
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::handover::evidence::Quoting;
 use crate::node::member::promoted::Resumed;
@@ -57,7 +57,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     // Until the follower links the copy, an operator that handed its keys over answers
                     // from its log's last command: the successor may have no other member to ask.
                     if let Some((head, sealer)) =
-                        self.handed.and_then(|handed| handed.head).filter(|_| follower.is_none())
+                        self.handed.as_ref().and_then(|handed| handed.head).filter(|_| follower.is_none())
                     {
                         opened.copy().seed(head, sealer);
                     }
@@ -78,6 +78,22 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         let Some(open) = standby.as_mut() else { return Ok(Kept::Follow) };
         if let Err(e) = open.supervise(self.cfg).await {
             warn!("restarting the member link and the liveness caller failed, trying again: {e:#}");
+        }
+        // The key this member handed over is its successor's, which it follows at once; a failed read is tried again at
+        // the next pass.
+        if let Some(key) = self.handed.as_ref().and_then(|handed| handed.key.clone()) {
+            match open.seed_handed(&self.operator_keys, key).await {
+                Ok(seeded) => {
+                    match seeded {
+                        true => info!("holding the operator key this member handed over"),
+                        false => debug!("the vault's signer is no longer the enclave this member handed over"),
+                    }
+                    if let Some(handed) = self.handed.as_mut() {
+                        handed.key = None;
+                    }
+                }
+                Err(e) => warn!("holding the operator key this member handed over failed, trying again: {e:#}"),
+            }
         }
         open.seal_held(&self.operator_keys);
         if let Some((replica, ..)) = follower.as_mut()

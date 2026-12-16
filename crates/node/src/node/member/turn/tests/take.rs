@@ -75,6 +75,27 @@ async fn each_refused_tip_pages_naming_the_turn_and_keeps_the_replica() {
     assert_eq!(paged, [named("handover_tip_not_on_log", "ERROR"), lagged.clone(), lagged]);
 }
 
+/// A member's wait for its turn ends its following: an `operator_quote_unverified` episode still open then, of the
+/// origin it followed, ends with the wait, however the turn goes (#1632).
+#[tokio::test]
+async fn the_wait_for_a_turn_ends_an_open_operator_quote_episode() {
+    let (_guard, _alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let lagged = Answer::Missed(TailMiss::Lagged);
+    let (fixture, operator, served, _) = in_own_turn("member-turn-episode", vec![lagged; TAIL_ATTEMPTS]).await;
+    let mut member = fixture.member();
+    let key = crate::tee::EnclaveKey::test_key();
+    let (enclave, followed) = (AccountId(key.address()), format!("https://{}", operator.host));
+    member.operator_keys =
+        crate::standby::operator_key::unverified_for_test(enclave, key.pq_public_key().clone(), &followed);
+    let turn = member.until_turn().await;
+    served.abort();
+    assert!(matches!(turn.unwrap(), Turn::Hold), "the member did not fall back to the cold start");
+    let ended = std::iter::from_fn(|| resolved.try_recv().ok())
+        .find(|event| event["alert_resolved"] == "operator_quote_unverified")
+        .expect("the episode stayed open past the wait");
+    assert_eq!(ended["origin"], followed);
+}
+
 /// Every source's failure is classified, though a later source, the turn before's, fails another
 /// way: the incumbent's tail that changed the copy rebuilds the replica, and its refusals page.
 #[tokio::test]

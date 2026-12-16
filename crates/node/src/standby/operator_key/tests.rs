@@ -204,6 +204,8 @@ async fn a_hardware_member_checks_a_new_epoch_or_another_key_in_full_first() {
     assert_eq!(member.take(&moved, &key).await.unwrap(), *other.pq_public_key());
 }
 
+mod episodes;
+
 // ── Helpers ──
 
 /// The chip the hardware tests' quotes come from.
@@ -238,6 +240,8 @@ struct Source {
     attested: Attested,
     epoch: Arc<AtomicU64>,
     checks: Arc<AtomicUsize>,
+    /// The checks that ran to their end.
+    finished: Arc<AtomicUsize>,
     check: (PeerChecks, String),
 }
 
@@ -246,20 +250,23 @@ impl Source {
     fn new(checks: &PeerChecks, root: &str, keys: HeldKeys) -> Self {
         let attested = Attested { checks: Arc::new(checks.clone()), chain: None, keys };
         let (epoch, counted) = (Arc::new(AtomicU64::new(3)), Arc::new(AtomicUsize::new(0)));
-        Self { attested, epoch, checks: counted, check: (checks.clone(), root.to_owned()) }
+        let finished = Arc::new(AtomicUsize::new(0));
+        Self { attested, epoch, checks: counted, finished, check: (checks.clone(), root.to_owned()) }
     }
 
     /// The key for `key`'s enclave at `origin`, whatever release the quote proves.
     async fn take(&mut self, origin: &str, key: &EnclaveKey) -> anyhow::Result<PqPublicKey> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let (checks, root) = self.check.clone();
-        let counted = self.checks.clone();
+        let (counted, finished) = (self.checks.clone(), self.finished.clone());
         let check: Check = Box::new(move |followed| {
             counted.fetch_add(1, Ordering::SeqCst);
-            let (checks, root) = (checks.clone(), root.clone());
-            Box::pin(
-                async move { checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await },
-            )
+            let (checks, root, finished) = (checks.clone(), root.clone(), finished.clone());
+            Box::pin(async move {
+                let checked = checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await;
+                finished.fetch_add(1, Ordering::SeqCst);
+                checked
+            })
         });
         self.attested.take(&followed(origin, key), async move { Ok(epoch) }, check).await
     }
@@ -267,6 +274,11 @@ impl Source {
     /// The full checks it started, in the background or not.
     fn checks(&self) -> usize {
         self.checks.load(Ordering::SeqCst)
+    }
+
+    /// How many of its checks ran to their end.
+    fn finished(&self) -> usize {
+        self.finished.load(Ordering::SeqCst)
     }
 
     /// Waits for its background check, if any, to finish.

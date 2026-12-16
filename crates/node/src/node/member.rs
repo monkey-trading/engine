@@ -43,7 +43,7 @@ pub(crate) mod turn;
 mod warm;
 
 /// How a node's run ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Ended {
     /// A shutdown signal stopped it.
     Stopped,
@@ -63,22 +63,26 @@ pub(super) enum Ended {
 /// member link answers until its replica is built: a successor's start check, in a set of two, has no
 /// other member to ask. With a reader of the latest agreed block, `to` is the assignment the successor
 /// bound, as the holder read it last before the keys went (#596): a skip a reorg later removes gives
-/// the drawn turn back by it, whatever the member reads after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// the drawn turn back by it, whatever the member reads after. `key` is the ML-DSA-65 key of the keys it sealed, which
+/// a successor holds after a handover and the member's followers then hold (`operator_key::seed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "a handover's record names whom the turn went to"]
 pub(crate) struct Handed {
     pub generation: Option<u64>,
     pub reached: Option<Millis>,
     pub head: Option<(Head, AccountId)>,
     pub to: Option<Assigned>,
+    pub key: Option<(AccountId, engine_wire::PqPublicKey)>,
 }
 
 impl Handed {
     /// What a run whose keys `store` sealed, if any, gives away, trusted time having reached `reached`,
     /// its log ending at `last`, a command those keys sealed.
     pub(super) fn of(store: Option<&KeyStore>, reached: Option<Millis>, last: Option<Head>) -> Self {
-        let sealer = store.and_then(|store| store.keys().enclave_key().ok()).map(|key| AccountId(key.address()));
-        Self { generation: store.map(KeyStore::generation), reached, head: last.zip(sealer), to: None }
+        let enclave = store.and_then(|store| store.keys().enclave_key().ok());
+        let key = enclave.map(|enclave| (AccountId(enclave.address()), enclave.pq_public_key().clone()));
+        let head = last.zip(key.as_ref().map(|(sealer, _)| *sealer));
+        Self { generation: store.map(KeyStore::generation), reached, head, to: None, key }
     }
 
     /// What a run that ended before it sequenced gives away: the generation `store` sealed, if any.
@@ -156,7 +160,7 @@ pub(super) async fn run_turns(
     let mut handed = None;
     loop {
         let replica = match member {
-            true => match wait(handed).await? {
+            true => match wait(handed.clone()).await? {
                 Turn::Hold => None,
                 Turn::Replica(start) => Some(start),
                 Turn::Stop => return Ok(()),
