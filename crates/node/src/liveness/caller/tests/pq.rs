@@ -98,17 +98,24 @@ async fn a_chain_head_waits_with_no_key_held_or_no_post_returned() {
     }
 }
 
-/// The stream's signed head is the chain's: its pair was checked as it arrived, so no read is made.
+/// The stream's signed head is the chain's post, its digest and its half's hash the ones `LogHeads` stored: its pair was
+/// checked as it arrived, so no half is read from the head's log, which no provider here returns, under a key the
+/// member does not hold.
 #[tokio::test(start_paused = true)]
 async fn the_streams_signed_head_is_recorded_with_no_read() {
     let copy = copy();
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
     let chain = chain(None);
-    chain.set(|state| state.head = (4, 1_000, 0));
+    let half = crate::log_heads::pq_bytes(&super::pq_signature()).unwrap();
     let mut streamed = signed(1, 4);
     streamed.head.head.link = B256::from(U256::from(4));
+    let digest = streamed.head.digest(DOMAIN.standby.chain_id, DOMAIN.standby.vault, 1);
+    chain.set(|state| state.pq = (state.pq.0, B256::from(digest), keccak256(&half), None));
     copy.signed_head(streamed);
     run(caller(chain, copy.clone(), crate::standby::HeldKeys::default())).await;
     assert_eq!(copy.conflicted(1), Some(4));
+    let unchecked = router.take().into_iter().filter(|line| line.name == "liveness_head_unchecked");
+    assert_eq!(unchecked.filter(|line| line.severity.is_some()).count(), 0, "the check read nothing");
 }
 
 /// A promotion's caller first sends `verifyHead` with the newest head's posted half when the verified head is

@@ -73,6 +73,8 @@ pub(crate) struct ChainState {
     pub source: Address,
     /// The epoch's stored head: seq, signing time, posted-at.
     pub head: (u64, u64, u64),
+    /// The block the epoch's stored head bound, a held head's; zero for a live head.
+    pub head_bound: u64,
     /// How long each call takes to answer.
     pub latency: std::time::Duration,
     /// The candidate that registered each standby key, by key.
@@ -130,6 +132,7 @@ impl Default for ChainState {
             prior: (0, Vec::new()),
             source: Address::ZERO,
             head: (0, 0, 0),
+            head_bound: 0,
             latency: std::time::Duration::ZERO,
             holders: Vec::new(),
             approved: true,
@@ -338,7 +341,7 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
             seq,
             link: B256::from(U256::from(seq)),
             signedAt: signed_at,
-            boundBlock: 0,
+            boundBlock: chain.head_bound,
             postedAt: posted_at,
         })
     } else {
