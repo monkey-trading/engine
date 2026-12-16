@@ -11,7 +11,8 @@
 # batch time, stream lag, the sequencer's busy share, and the process's CPU and resident memory,
 # against the launch bar, and, as each window does, how long the host's tasks waited on storage and for a
 # CPU and the I/O its disks completed, where the host reports them; each window also prints a storage
-# probe's longest block and whether a stall of the runner's own storage excuses it. The run's log then
+# probe's longest block, the median of its blocks and how many were stalls (reported only) and
+# whether a stall of the runner's own storage excuses it. The run's log then
 # replays to its roots. It fails if either measured leg breaks the bar, with a loaded runner's
 # tolerance, also in the windows such a stall does not excuse, or did not measure what it claims: a
 # request refused, rejected or unanswered, a subscriber that took no frame, lost its connection or had not

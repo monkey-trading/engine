@@ -5,7 +5,7 @@ use crate::load_scenario::host::{DiskIo, Disks};
 fn window(block: Block) -> Storage {
     let io = DiskIo { ops: 7_200, bytes: 72_000_000, flushes: 0 };
     let window = Waited { io_ms: Some(400.0), cpu_ms: Some(1_000.0), disk_io: Some(io) };
-    Storage { block, median: Duration::ZERO, slow: 1, window, secs: 24.0 }
+    Storage { block, window, secs: 24.0, ..Storage::default() }
 }
 
 /// A write blocked `blocked_ms`, over which the disks under the probe's file completed `ops` I/Os
@@ -146,13 +146,15 @@ fn a_window_reports_the_median_block_and_how_many_were_slow() {
     assert_eq!(reading.block.blocked, Duration::from_millis(183));
     assert_eq!((reading.median, reading.slow), (Duration::from_millis(49), 2));
     let line = describe(Some(&reading));
-    assert!(line.starts_with("[blocked_ms=183 median_ms=49 slow_blocks=2 "), "{line}");
+    assert!(line.starts_with("[blocked_ms=183 median_ms=49.0 slow_blocks=2 "), "{line}");
     assert_eq!(describe(None), "n/a");
-    // An even count takes the upper middle one, and no blocks give none.
-    shared.record(block(10, 1, 0), at(25_000));
-    shared.record(block(20, 1, 0), at(26_000));
-    let carried = shared.take(at(48_000), at(48_300), Waits::default());
-    assert_eq!((carried.median, carried.slow), (Duration::from_millis(20), 1));
+    // The 900 ms block kept past the cut counts here with three more, so the count is even: the median is
+    // the upper of the two middle blocks, 30 ms and not 20, and one block is slow. No blocks give none.
+    for (ms, ended) in [(10, 25_000), (20, 26_000), (30, 27_000)] {
+        shared.record(block(ms, 1, 0), at(ended));
+    }
+    let even = shared.take(at(48_000), at(48_300), Waits::default());
+    assert_eq!((even.median, even.slow), (Duration::from_millis(30), 1));
     let none = shared.take(at(72_000), at(72_300), Waits::default());
     assert_eq!((none.median, none.slow), (Duration::ZERO, 0));
     let breaches = [breach("order_to_fill_us", "p99", 70_000.0, 35_975.0)];

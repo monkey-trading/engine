@@ -22,6 +22,9 @@
 //! or cores it keeps busy, leaves the probe unblocked, and a median, a price's stamp, which does not
 //! wait on the sync, and the busy share are never excused.
 //!
+//! The probe also reports, for each window, the median of its blocks and how many were `STALLED` or
+//! longer, which excuse nothing.
+//!
 //! A stall that straddles a window's edge holds orders in the next window too, which the probe's block
 //! may not reach, so a window beside an excused one whose every breach is a tail a stall can hold is
 //! covered with it (`covered`). A leg with fewer than `MIN_JUDGED` of its windows left to judge measured
@@ -181,14 +184,16 @@ impl Shared {
     }
 
     /// The window whose samples were begun at `begun` and taken by `cut`, the disks' totals then being
-    /// `host`: its longest block of those that ended `MARGIN` or more before `begun`, and what the disks
+    /// `host`: its longest block of those that ended `MARGIN` or more before `begun`, with the median and
+    /// the count of `STALLED` or longer of the same blocks, and what the disks
     /// did since the last cut. A block that ended after the cut is kept for the next window, and one that
     /// ended between counts in neither.
     fn take(&self, begun: Instant, cut: Instant, host: Waits) -> Storage {
         let mut blocks = self.blocks.lock().expect("the probe's blocks");
         let (window, secs) = (host.since(&blocks.host), cut.saturating_duration_since(blocks.since).as_secs_f64());
-        let counted = |ended: &Instant| ended.checked_add(MARGIN).is_some_and(|counted| counted <= begun);
-        let counted: Vec<Block> = blocks.ended.iter().filter(|(ended, _)| counted(ended)).map(|(_, b)| *b).collect();
+        let in_time = |ended: &Instant| ended.checked_add(MARGIN).is_some_and(|counted| counted <= begun);
+        let counted: Vec<Block> =
+            blocks.ended.iter().filter(|(ended, _)| in_time(ended)).map(|(_, block)| *block).collect();
         let block = counted.iter().copied().max_by_key(|block| block.blocked).unwrap_or_default();
         let mut sorted: Vec<Duration> = counted.iter().map(|block| block.blocked).collect();
         sorted.sort_unstable();
@@ -260,9 +265,9 @@ pub(super) fn describe(reading: Option<&Storage>) -> String {
         |reading| {
             let Storage { block, median, slow, window, .. } = reading;
             format!(
-                "[blocked_ms={} median_ms={} slow_blocks={slow} {}] window=[{window}]",
+                "[blocked_ms={} median_ms={:.1} slow_blocks={slow} {}] window=[{window}]",
                 block.blocked.as_millis(),
-                median.as_millis(),
+                median.as_secs_f64() * 1e3,
                 block.host
             )
         },
