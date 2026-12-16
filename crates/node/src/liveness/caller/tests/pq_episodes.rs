@@ -1,7 +1,8 @@
 //! A member's caller around the chain head's ML-DSA half: a promotion waits for the newest head's verification within
 //! a heartbeat interval from its own first failure, the stream's half goes to `verifyHead` only when it is the posted
-//! one, a check that stays unreadable pages Warning `liveness_head_unchecked` until one reads, and the first head it
-//! stands on after a start ends a `log_head_pq_invalid` episode an earlier process left open.
+//! one, a check that stays unreadable pages Warning `liveness_head_unchecked` until one reads or finds its head
+//! checked, or the epoch holds no head, and the first head it stands on after a start ends the episodes of both an
+//! earlier process left open.
 
 use std::sync::Arc;
 
@@ -134,14 +135,68 @@ async fn an_unreadable_check_pages_once_it_persists_and_resolves_on_a_read() {
 }
 
 /// The first chain head a started caller stands on ends a `log_head_pq_invalid` episode an earlier process opened,
-/// once.
+/// and its first check that reads a `liveness_head_unchecked` one, each once.
 #[tokio::test(start_paused = true)]
-async fn a_started_caller_ends_an_earlier_episode_once_it_stands_on_a_head() {
+async fn a_started_caller_ends_earlier_episodes_once_it_stands_on_a_head() {
     let (_guard, mut router) = crate::alerts::capture_until_dropped();
     let task = tokio::spawn(caller(chain(Some(signed_half())), Copy::default()).run());
-    tokio::time::sleep(TEST_POLL * 6).await;
+    tokio::time::sleep(POLLS * 3).await;
     task.abort();
     let lines = router.take();
-    let resolved = lines.iter().filter(|l| l.name == "log_head_pq_invalid" && l.severity.is_none()).count();
-    assert_eq!(resolved, 1, "{lines:?}");
+    let resolved = |name: &str| lines.iter().filter(|l| l.name == name && l.severity.is_none()).count();
+    assert_eq!((resolved("log_head_pq_invalid"), resolved("liveness_head_unchecked")), (1, 1), "{lines:?}");
+}
+
+/// After a start, the first check that reads ends a `liveness_head_unchecked` episode an earlier process opened, once,
+/// whichever way it reads: the stream's head, a forged head, or an epoch holding no head to check.
+#[tokio::test(start_paused = true)]
+async fn a_started_caller_ends_an_earlier_unchecked_episode_on_any_read() {
+    for case in ["stream", "forged", "none"] {
+        let (_guard, mut router) = crate::alerts::capture_until_dropped();
+        let forged = (case == "forged").then(|| vec![0x5a; engine_wire::PQ_SIGNATURE_BYTES]);
+        let chain = chain(forged);
+        let copy = Copy::default();
+        if case == "stream" {
+            let mut streamed = signed(1, 4);
+            streamed.head.head.link = B256::from(U256::from(4));
+            let digest = streamed.head.digest(DOMAIN.standby.chain_id, DOMAIN.standby.vault, 1);
+            let half = crate::log_heads::pq_bytes(&streamed.pq_signature).unwrap();
+            chain.set(|state| state.pq = (state.pq.0, B256::from(digest), alloy::primitives::keccak256(&half), None));
+            copy.signed_head(streamed);
+        }
+        if case == "none" {
+            chain.set(|state| state.head = (0, 0, 0));
+        }
+        let task = tokio::spawn(caller(chain, copy).run());
+        tokio::time::sleep(POLLS * 3).await;
+        task.abort();
+        let lines = router.take();
+        let resolved = lines.iter().filter(|l| l.name == "liveness_head_unchecked" && l.severity.is_none()).count();
+        assert_eq!(resolved, 1, "{case}: {lines:?}");
+    }
+}
+
+/// A check that finds its head already checked ends a `liveness_head_unchecked` episode as a read does.
+#[tokio::test(start_paused = true)]
+async fn a_head_checked_before_ends_the_unchecked_episode() {
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let chain = chain(Some(signed_half()));
+    let task = tokio::spawn(caller(chain.clone(), Copy::default()).run());
+    tokio::time::sleep(POLLS).await;
+    router.take();
+    chain.set(|state| {
+        state.head.0 = 5;
+        state.pq.3 = None;
+    });
+    tokio::time::sleep(POLLS * 2).await;
+    let unchecked = |lines: &[crate::alerts::AlertLine], resolved: bool| {
+        lines.iter().filter(|l| l.name == "liveness_head_unchecked" && l.severity.is_some() != resolved).count()
+    };
+    let lines = router.take();
+    assert_eq!((unchecked(&lines, false), unchecked(&lines, true)), (1, 0), "{lines:?}");
+    chain.set(|state| state.head.0 = 4);
+    tokio::time::sleep(POLLS).await;
+    task.abort();
+    let lines = router.take();
+    assert_eq!((unchecked(&lines, false), unchecked(&lines, true)), (0, 1), "{lines:?}");
 }

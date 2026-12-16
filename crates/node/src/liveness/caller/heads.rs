@@ -22,12 +22,14 @@ use crate::standby_key::chain::{AgreedBlock, StandbyChain};
 const UNCHECKED_POLLS: u32 = 2;
 
 /// What the caller checked of the chain's heads: the last head and its result, so a head is checked once while it
-/// stands, the keys the member holds for the vault's signer, the unreadable checks in a row, and whether it has found
-/// a head to stand on since it started, before which the `log_head_pq_invalid` alert's state is unknown.
+/// stands, the keys the member holds for the vault's signer, the unreadable checks in a row, whether a check has read
+/// since it started, before which the `liveness_head_unchecked` alert's state is unknown, and whether it has found a
+/// head to stand on since it started, before which the `log_head_pq_invalid` alert's state is unknown.
 pub(crate) struct ChainHeads {
     pub keys: HeldKeys,
     checked: Option<(u64, Head, bool)>,
     unread: u32,
+    read: bool,
     reconciled: bool,
 }
 
@@ -44,7 +46,7 @@ pub(crate) enum Checked {
 
 impl ChainHeads {
     pub(crate) fn new(keys: HeldKeys) -> Self {
-        Self { keys, checked: None, unread: 0, reconciled: false }
+        Self { keys, checked: None, unread: 0, read: false, reconciled: false }
     }
 
     /// Whether `head`, `view`'s epoch's head on chain, is the vault's signer's: the stream's `signed` head, whose pair
@@ -64,6 +66,7 @@ impl ChainHeads {
         if let Some((epoch, checked, signed)) = self.checked
             && (epoch, checked) == (view.epoch, head)
         {
+            self.read_again();
             return if signed { Checked::Signed } else { Checked::Forged };
         }
         let key = crate::standby::operator_key::held_key(&self.keys, view.signer);
@@ -115,8 +118,12 @@ impl ChainHeads {
         }
     }
 
-    /// Ends the `log_head_pq_invalid` episode once `view`'s epoch's head on chain is no longer the forged one.
+    /// Ends the `log_head_pq_invalid` episode once `view`'s epoch's head on chain is no longer the forged one, and a
+    /// `liveness_head_unchecked` one while the epoch holds no head, so none is left to check.
     pub(crate) fn read(&mut self, view: &View) {
+        if view.head.link == alloy::primitives::B256::ZERO {
+            self.read_again();
+        }
         let on_chain = Head { seq: view.head.seq, link: view.head.link };
         if let Some((epoch, forged, false)) = self.checked
             && (epoch, forged) != (view.epoch, on_chain)
@@ -131,9 +138,11 @@ impl ChainHeads {
         }
     }
 
-    /// A check read: ends a `liveness_head_unchecked` episode.
+    /// A check read, or found its head checked: ends a `liveness_head_unchecked` episode, and the first time since a
+    /// start one an earlier process opened; one with none open is dropped.
     fn read_again(&mut self) {
-        if std::mem::take(&mut self.unread) >= UNCHECKED_POLLS {
+        let first = !std::mem::replace(&mut self.read, true);
+        if std::mem::take(&mut self.unread) >= UNCHECKED_POLLS || first {
             info!(alert_resolved = "liveness_head_unchecked", "the chain head's ML-DSA half is checked again");
         }
     }
