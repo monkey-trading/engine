@@ -28,6 +28,9 @@ pub(super) struct Heads {
     pending: VecDeque<String>,
     /// Whether the last write failed.
     failing: bool,
+    /// Whether a failed write may have left part of its line that the file could not be cut back from: the next
+    /// write then starts a line of its own.
+    torn: bool,
 }
 
 impl Heads {
@@ -54,7 +57,7 @@ impl Heads {
         if !text.is_empty() && !text.ends_with('\n') {
             file.write_all(b"\n").and_then(|()| file.sync_data()).context("ending the heads file's last line")?;
         }
-        Ok(Self { file, recent, seen, pending: VecDeque::new(), failing: false })
+        Ok(Self { file, recent, seen, pending: VecDeque::new(), failing: false, torn: false })
     }
 
     /// Queues `head` and writes what is queued.
@@ -73,17 +76,25 @@ impl Heads {
                 self.pending.pop_front();
                 continue;
             }
-            // A write that fails part way leaves a prefix of the line: the file goes back to where the write began.
+            // A write that fails part way leaves a prefix of the line: the file goes back to where the write began, and
+            // where it cannot, the next write starts a line of its own, so no head is ever appended to a prefix.
             let began = self.file.metadata().map(|meta| meta.len()).ok();
-            let written = self.file.write_all(format!("{line}\n").as_bytes()).and_then(|()| self.file.sync_data());
+            let lead = if self.torn { "\n" } else { "" };
+            let written =
+                self.file.write_all(format!("{lead}{line}\n").as_bytes()).and_then(|()| self.file.sync_data());
             if let Err(e) = written {
-                if let Some(began) = began {
-                    let _ = self.file.set_len(began);
-                }
-                warn!(alert = "watch_evidence_failed", "a signed head could not be written, and stays queued: {e}");
+                let cut_back = began.is_some_and(|began| self.file.set_len(began).is_ok());
+                self.torn |= !cut_back;
+                let left =
+                    if cut_back { "" } else { "; the file could not be cut back, so a partial line may stay in it" };
+                warn!(
+                    alert = "watch_evidence_failed",
+                    "a signed head could not be written, and stays queued: {e}{left}"
+                );
                 self.failing = true;
                 return;
             }
+            self.torn = false;
             let line = self.pending.pop_front().expect("the head just written");
             self.seen.insert(line.clone());
             self.recent.push_back(line);
@@ -96,6 +107,20 @@ impl Heads {
         if std::mem::take(&mut self.failing) {
             info!(alert_resolved = "watch_evidence_failed", "the queued signed heads are written");
         }
+    }
+
+    /// Makes the writes to the file at `path` fail as a failing disk does: `prefix` lands first, as a write that
+    /// fails part way leaves it, and the file is then open read-only, so a write and its cut-back both fail.
+    #[cfg(test)]
+    pub(super) fn fail_writes(&mut self, path: &Path, prefix: &str) {
+        self.file.write_all(prefix.as_bytes()).unwrap();
+        self.file = File::open(path).unwrap();
+    }
+
+    /// Opens the file at `path` for appending again.
+    #[cfg(test)]
+    pub(super) fn restore_writes(&mut self, path: &Path) {
+        self.file = OpenOptions::new().append(true).open(path).unwrap();
     }
 
     /// How many heads wait to be written.
