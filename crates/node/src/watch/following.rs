@@ -17,6 +17,7 @@ use crate::liveness::link::Copy as Link;
 use crate::log::{CheckpointDomain, ReplayWorkers};
 use crate::log_heads::SignedHead;
 use crate::sequencer::{Expected, Identities};
+use crate::standby::archive::ArchiveClient;
 use crate::standby::backfill::{self, Trust};
 use crate::standby::deployment::Deployed;
 use crate::standby::{Followed, Follower, OperatorKeys, ReplicaRefused, rollback_evidence};
@@ -60,6 +61,10 @@ pub(super) struct Following {
     deployment: Deployment,
     follow: FollowSection,
     bucket: Option<Bucket>,
+    /// The client the archive's bucket is read with.
+    archive: ArchiveClient,
+    /// The newest posting a catch-up from the bucket alone was last tried through.
+    bucket_tried: Option<(u64, B256)>,
     link: Link,
     /// The operator tried next, and how many steps in a row failed.
     next: usize,
@@ -163,6 +168,8 @@ impl Following {
             deployment,
             follow: follow.clone(),
             bucket,
+            archive,
+            bucket_tried: None,
             link,
             next: 0,
             failures: 0,
@@ -178,13 +185,53 @@ impl Following {
         Self {
             follower: Some(follower),
             deployment,
-            follow,
             bucket: None,
+            archive: crate::standby::archive::archive_client(follow.danger_accept_invalid_certs)
+                .expect("the archive's client"),
+            follow,
+            bucket_tried: None,
             link: Link::default(),
             next: 0,
             failures: 0,
             paged: None,
             refused: None,
+        }
+    }
+
+    /// The same, reading `bucket` with `archive`, after a whole round of operators failed.
+    #[cfg(test)]
+    pub(super) fn reading(mut self, archive: ArchiveClient, bucket: Bucket) -> Self {
+        (self.archive, self.bucket) = (archive, Some(bucket));
+        self.failures = self.follow.operators.len() as u32;
+        self
+    }
+
+    /// Catches the copy up from the archive's bucket alone once a whole round of operators has failed: the log
+    /// through the newest of `posted`, the checkpoints the vault accepted, past the copy's tip that the bucket holds,
+    /// read from the range holding the tip on, and each entry after the copy's head taken as a tail's is
+    /// (`Follower::take_tail`), its seal and link checked and the replica applying it. A copy the bucket cannot move
+    /// is tried again only once a newer posting appears.
+    pub(super) async fn catch_up_from_bucket(&mut self, posted: &[(u64, B256)]) {
+        if self.failures < self.follow.operators.len() as u32 {
+            return;
+        }
+        let (Some(bucket), Some(follower)) = (self.bucket.as_ref(), self.follower.as_mut()) else { return };
+        let Some(head) = follower.head() else { return };
+        let mut newest_first: Vec<(u64, B256)> = posted.iter().filter(|(seq, _)| *seq > head.seq).copied().collect();
+        newest_first.sort_unstable_by(|a, b| b.cmp(a));
+        newest_first.dedup();
+        if newest_first.first().is_none() || newest_first.first().copied() == self.bucket_tried {
+            return;
+        }
+        self.bucket_tried = newest_first.first().copied();
+        for (seq, root) in newest_first {
+            match bucket::take_through(&self.archive, bucket, (seq, root), follower).await {
+                Ok(taken) => {
+                    info!(seq, taken, "no operator serves, so the copy caught up from the archive's bucket");
+                    return;
+                }
+                Err(e) => warn!(seq, "the archive's bucket does not take the copy through this checkpoint: {e:#}"),
+            }
         }
     }
 

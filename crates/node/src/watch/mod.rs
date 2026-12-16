@@ -246,6 +246,16 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Ok(observed) => {
                 note_readable(&mut self.unreadable);
                 self.signer = observed.signer;
+                // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
+                let posted: Vec<(u64, B256)> = self
+                    .scan
+                    .events()
+                    .iter()
+                    .map(|event| (event.seq, event.root))
+                    .chain(observed.latest)
+                    .chain(self.open_postings.keys().copied())
+                    .collect();
+                self.following.catch_up_from_bucket(&posted).await;
                 self.judge(&observed)
             }
             Err(e) => {

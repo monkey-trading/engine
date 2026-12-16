@@ -39,7 +39,7 @@ pub(crate) use range::{
     range_key, range_seqs, tail_prefix, whole_ranges,
 };
 mod read;
-pub(crate) use read::{ArchiveOrigins, Bucket, Origins, Segments, read_through};
+pub(crate) use read::{ArchiveOrigins, Bucket, Origins, Segments, read_through, read_through_from};
 pub use read::{LocalLog, PublishedLog};
 #[cfg(test)]
 pub(crate) use read::{RANGE_BYTES, download, origin};

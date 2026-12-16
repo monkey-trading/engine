@@ -9,8 +9,9 @@ use anyhow::Context;
 use engine_core::eip712::B256;
 use tracing::warn;
 
-use crate::archive::{Bucket, read_through};
-use crate::log::{LogEntry, Manifest, SegmentedLog};
+use crate::archive::{Bucket, read_through, read_through_from};
+use crate::log::{LogEntry, Manifest, Offset, SegmentedLog, offset_of};
+use crate::standby::Follower;
 use crate::standby::archive::ArchiveClient;
 
 /// Writes into the directory `dir` the log in `bucket` through the newest of `posted`, the checkpoints the vault
@@ -92,4 +93,90 @@ fn write(staged: &Path, dir: &Path, segment_commands: u64) -> anyhow::Result<()>
     }
     writer.seal_open_segment().context("listing the copy's last segment")?;
     writer.sync().context("syncing the copy")
+}
+
+/// How many bytes of entries a catch-up hands the copy at a time.
+const TAKE_BYTES: usize = 4 << 20;
+
+/// Takes into `follower`'s copy, as a tail (`Follower::take_tail`), the entries after its head of the log in `bucket`
+/// through the vault's checkpoint `(seq, root)`, read from the range holding the copy's next seq on, a few MiB at a
+/// time; returns how many entries the copy took.
+/// Error cases:
+/// - the copy holds no entry, the bucket holds the log through none of the checkpoint, a line does not parse, or the
+///   copy refuses an entry (see `Follower::take_tail`)
+pub(super) async fn take_through(
+    archive: &ArchiveClient,
+    bucket: &Bucket,
+    (seq, root): (u64, B256),
+    follower: &mut Follower,
+) -> anyhow::Result<u64> {
+    let head = follower.head().context("the copy holds no entry")?;
+    let mut taker = Taker { follower, head, previous: None, line: Vec::new(), pending: Vec::new(), taken: 0 };
+    read_through_from(archive.public(), bucket, (seq, root), head.seq + 1, &mut taker).await?;
+    let last = std::mem::take(&mut taker.line);
+    taker.line(&last)?;
+    taker.take()?;
+    Ok(taker.taken)
+}
+
+/// Hands the copy the entries after its head as the bucket's read writes them.
+struct Taker<'a> {
+    follower: &'a mut Follower,
+    /// The copy's head, and the offset of the last entry read.
+    head: Offset,
+    previous: Option<Offset>,
+    /// The partial last line, and the whole lines after the head not yet taken.
+    line: Vec<u8>,
+    pending: Vec<u8>,
+    taken: u64,
+}
+
+impl Taker<'_> {
+    /// Takes the pending lines into the copy.
+    /// Error cases:
+    /// - the copy refuses an entry (see `Follower::take_tail`)
+    fn take(&mut self) -> anyhow::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        self.taken += self.follower.take_tail(self.head, &self.pending)?;
+        self.head = self.follower.head().context("the copy's head after a take")?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    /// Reads one whole line, keeping it when its entry is after the head.
+    /// Error cases:
+    /// - the line is not a log entry, or does not follow the one before it
+    fn line(&mut self, line: &[u8]) -> anyhow::Result<()> {
+        if line.trim_ascii().is_empty() {
+            return Ok(());
+        }
+        let entry: LogEntry = serde_json::from_slice(line).context("a line the bucket served is not a log entry")?;
+        let at = offset_of(self.previous, &entry)?;
+        self.previous = Some(at);
+        if at > self.head {
+            self.pending.extend_from_slice(line);
+            self.pending.push(b'\n');
+        }
+        Ok(())
+    }
+}
+
+impl std::io::Write for Taker<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.line.extend_from_slice(bytes);
+        while let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.line.drain(..=end).collect();
+            self.line(&line[..end]).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        }
+        if self.pending.len() >= TAKE_BYTES {
+            self.take().map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }

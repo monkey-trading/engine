@@ -13,6 +13,8 @@ use crate::standby::archive::ArchiveClient;
 use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, scratch_path};
 use crate::watch::bucket::fill;
 use crate::watch::check::{Checks, Held, Judged, Verdict};
+use crate::watch::config::FollowSection;
+use crate::watch::following::{Deployment, Following};
 
 #[tokio::test]
 async fn the_log_is_read_from_the_bucket_through_the_newest_posted_checkpoint_it_holds() {
@@ -106,4 +108,45 @@ async fn what_a_failed_backfill_left_is_set_aside_before_the_bucket_log_is_writt
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_copy_that_trails_catches_up_from_the_bucket_once_no_operator_serves() {
+    let (bucket, (operator, view)) = (StandIn::start().await, log_of("watch-bucket-catch-up", 2).await);
+    upload(&bucket, &operator, &view, 2);
+    let held = checkpoints(&operator);
+    let early = *held.iter().find(|(seq, _)| *seq < range_seqs()).expect("a checkpoint in the first range");
+    let late = *held.iter().rev().find(|(seq, _)| *seq < 2 * range_seqs()).expect("a checkpoint in the ranges");
+    assert!(late.0 > early.0);
+    let archive = ArchiveClient::of(bucket.client.clone());
+    let copy = scratch_dir("watch-bucket-catch-up-copy");
+    fill(&archive, &bucket_of(&bucket), &copy, &[early], SEGMENT_COMMANDS)
+        .await
+        .expect("the copy through the early one");
+    let follow = FollowSection {
+        operators: vec!["https://127.0.0.1:9".to_owned()],
+        mirrors: Vec::new(),
+        bucket: None,
+        pq_key_id: None,
+        alpha_classical: true,
+        danger_accept_invalid_certs: true,
+    };
+    let deployment = || Deployment { chain_id: 31_337, vault: engine_core::types::AccountId([0; 20]) };
+
+    // While the operators have not all failed, the bucket is not read.
+    let mut following = Following::over(open(&copy), deployment(), follow.clone());
+    following.catch_up_from_bucket(&[early, late]).await;
+    assert_eq!(following.follower().unwrap().last_seq(), Some(early.0));
+    drop(following);
+
+    // Once a whole round of operators has failed, the copy takes the bucket's log through the newest checkpoint.
+    let mut following = Following::over(open(&copy), deployment(), follow).reading(archive.clone(), bucket_of(&bucket));
+    following.catch_up_from_bucket(&[early, late]).await;
+    let follower = following.follower().unwrap();
+    assert_eq!(follower.last_seq(), Some(late.0), "the copy caught up through the late checkpoint");
+    let mut checks = Checks::new(Duration::from_secs(60));
+    assert_eq!(checks.judge(Judged::Checkpoint(late.0, late.1), follower, Instant::now()), Verdict::Matches);
+    // The copy holds what it took: a reopening replays it to the same tip.
+    drop(following);
+    assert_eq!(open(&copy).last_seq(), Some(late.0));
 }

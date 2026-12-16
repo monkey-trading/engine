@@ -30,10 +30,23 @@ pub(crate) async fn read_through(
     (seq, root): (u64, B256),
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
+    read_through_from(http, log, (seq, root), 0, out).await
+}
+
+/// `read_through` from the range holding seq `from` on: what a copy that holds the log before `from` lacks.
+/// Error cases:
+/// - as `read_through`
+pub(crate) async fn read_through_from(
+    http: &Client,
+    log: &Bucket,
+    (seq, root): (u64, B256),
+    from: u64,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
     let last = seq / range_seqs();
     let (mut ranges, mut pieces) = (Ranges::new(log.clone()), Ranges::new(log.tail(seq, &root)?));
     let mut in_tail = false;
-    for index in 0..=last {
+    for index in (from / range_seqs()).min(last)..=last {
         let wanted = (index * range_seqs(), if index < last { (index + 1) * range_seqs() - 1 } else { seq });
         let mut lines = None;
         if !in_tail {
