@@ -289,7 +289,8 @@ load_request() {
   done
   echo "$answer"
 }
-# The outcome of an answer for load.log: `$1` when it holds an event of type `$2`, else `refused` and why.
+# The outcome of an answer for load.log: `$1`, a kind and a trader's index, when it holds an event of type `$2`, else
+# `refused`, the label, and why.
 outcome() {
   if jq -e --arg type "$2" 'any(.[]?; .type == $type)' <<<"$3" >/dev/null 2>&1; then
     echo "$1"
@@ -297,37 +298,42 @@ outcome() {
     local why
     why="$(jq -c 'if type == "array" then ([.[] | select(.type | endswith("rejected")) | .reason][0] // map(.type))
       else (.error? // .) end' <<<"$3" 2>/dev/null | head -n 1)"
-    echo "refused ${why:-$(tr -d '\n' <<<"${3:-no answer}")}" | cut -c1-160
+    echo "refused $1: ${why:-$(tr -d '\n' <<<"${3:-no answer}")}" | cut -c1-160
   fi
 }
 # One trader's loop: `$1` indexes `trader_keys` and `traders`.
 run_load() {
   set +e
-  local round=0 side key="${trader_keys[$1]}" account="${traders[$1]}" mark answer order_id kind through
+  local round=0 side key="${trader_keys[$1]}" account="${traders[$1]}" mark answer order_id kind through label
   while true; do
     side=buy
     ((round % 2)) && side=sell
     round=$((round + 1))
     if ! mark="$(curl --max-time 5 -skf "$api/v1/markets" | jq -er '.[] | select(.id == 1) | .mark')"; then
-      echo failed
+      echo "failed $1"
       sleep 1
       continue
     fi
     kind="$(awk -v mark="$mark" 'BEGIN { printf "{\"kind\":\"limit\",\"price\":\"%.2f\"}", mark / 2 }')"
     answer="$(load_request "$key" "$account" /v1/orders order \
       "{\"account\":\"$account\",\"client_id\":$((round * 10 + 1)),\"market\":1,\"side\":\"buy\",\"qty\":\"0.01\",\"kind\":$kind}")"
-    outcome rested order_accepted "$answer"
+    outcome "rested $1" order_accepted "$answer"
     order_id="$(jq -er '.[]? | select(.type == "order_accepted") | .order_id' <<<"$answer" 2>/dev/null)"
     if [[ -n "$order_id" ]]; then
       answer="$(load_request "$key" "$account" /v1/orders/cancel cancel "{\"account\":\"$account\",\"order_id\":$order_id}")"
-      outcome cancelled order_cancelled "$answer"
+      outcome "cancelled $1" order_cancelled "$answer"
     fi
+    # The mark again, as the rest and cancel took a while: a market order quotes the mark it expects to fill near.
+    mark="$(curl --max-time 5 -skf "$api/v1/markets" | jq -er '.[] | select(.id == 1) | .mark')" || mark=""
+    [[ -n "$mark" ]] || { echo "failed $1"; sleep 1; continue; }
     # Assigned apart: bash 3.2 ends a command substitution at a quoted `)` inside a `for` list.
     through="$(awk -v mark="$mark" -v side="$side" 'BEGIN { printf "{\"kind\":\"limit\",\"price\":\"%.2f\"}", mark * (side == "buy" ? 1.05 : 0.95) }')"
     for kind in "{\"kind\":\"market\",\"quoted\":\"$mark\"}" "$through"; do
+      label="market $1"
+      [[ "$kind" == "$through" ]] && label="limit $1"
       answer="$(load_request "$key" "$account" /v1/orders order \
         "{\"account\":\"$account\",\"client_id\":$((round * 10 + 2)),\"market\":1,\"side\":\"$side\",\"qty\":\"0.01\",\"kind\":$kind}")"
-      outcome filled fill "$answer"
+      outcome "$label" fill "$answer"
     done
     sleep 0.2
   done
@@ -336,22 +342,39 @@ for index in "${!trader_keys[@]}"; do
   run_load "$index" >>"$work/load.log" 2>/dev/null &
   load_pids+=("$!")
 done
-# Counts the load's outcomes of kind $1 so far.
+# Counts the load's outcomes labelled $1, a kind and a trader's index, so far.
 load_count() { grep -c "^$1\$" "$work/load.log" 2>/dev/null || true; }
-# The load's outcomes so far, counted by kind.
-load_summary() { cut -d' ' -f1 "$work/load.log" | sort | uniq -c | tr '\n' ' '; }
-# Fails unless the load has filled and cancelled orders since the counts $1 and $2 were taken, naming leg $3.
+# The load's outcomes so far, counted by kind and trader.
+load_summary() { cut -d' ' -f1,2 "$work/load.log" | tr -d ':' | sort | uniq -c | tr '\n' ' '; }
+# What every trader must keep doing: cancel a rested limit, fill a market order, and fill a limit through the book.
+load_kinds=(cancelled market limit)
+# The counts of each trader's cancels and fills so far, trader by trader and kind by kind.
+load_counts() {
+  local trader kind
+  for trader in "${!trader_keys[@]}"; do
+    for kind in "${load_kinds[@]}"; do printf '%s ' "$(load_count "$kind $trader")"; done
+  done
+}
+# Whether every trader has cancelled an order and filled a market order and a limit since the counts `$1`.
+load_grew() {
+  local before=($1) now=($(load_counts)) i
+  for i in "${!now[@]}"; do [[ "${now[$i]}" -gt "${before[$i]}" ]] || return 1; done
+}
+# Fails, naming leg `$2`, unless every trader's loop is alive and each trader has cancelled an order and filled a
+# market order and a limit since the counts `$1`.
 load_moved() {
-  [[ "$(load_count filled)" -gt "$1" && "$(load_count cancelled)" -gt "$2" ]] \
-    || fail "the load filled or cancelled nothing during $3: $(load_summary)"
+  local pid
+  for pid in "${load_pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || fail "a trader's load stopped during $2: $(load_summary)"
+  done
+  load_grew "$1" || fail "a trader did not cancel, fill a market order and fill a limit during $2: $(load_summary)"
 }
 loaded=""
 for _ in $(seq 1 120); do
-  [[ "$(load_count filled)" -ge 3 && "$(load_count cancelled)" -ge 3 ]] && loaded=yes && break
-  kill -0 "${load_pids[0]}" 2>/dev/null || fail "the load stopped"
+  load_grew "$(load_counts | sed 's/[0-9][0-9]*/0/g')" && loaded=yes && break
   sleep 0.5
 done
-[[ -n "$loaded" ]] || fail "the load filled and cancelled too little: $(load_summary)"
+[[ -n "$loaded" ]] || fail "a trader's load did not cancel, fill a market order and fill a limit: $(load_summary)"
 echo "the load is running: $(load_summary)"
 
 vault_has_checkpoint() { [[ "$(cast call "$vault" "hasCheckpoint()(bool)" --rpc-url "$rpc")" == true ]]; }
@@ -415,7 +438,7 @@ log_lines() { wc -l <"$work/watch.log" | tr -d ' '; }
 
 step "Leg 1 (follows): the watcher builds its copy from the archive and the stream and matches what the vault holds"
 : >"$work/watch.log"
-leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
+leg_counts="$(load_counts)"
 start_watch
 caught=""
 for _ in $(seq 1 240); do
@@ -435,11 +458,11 @@ done
 [[ -n "$matched" ]] || fail "the watcher matched fewer than three posted checkpoints"
 if grep -q 'alert=' "$work/watch.log"; then fail "the watcher raised an alert while the operator was honest: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
 [[ -n "$(find "$work/watch/evidence" -name heads.jsonl -size +0 2>/dev/null)" ]] || echo "note: no signed head arrived on the stream yet"
-load_moved "$leg_filled" "$leg_cancelled" "leg 1"
+load_moved "$leg_counts" "leg 1"
 echo "PASS: leg 1 (follows): copy at seq $(copy_seq) of $(last_log_seq); $(grep -c 'the vault.s checkpoint matches the replay' "$work/watch.log") checkpoints matched; no alert; under load"
 
 step "Leg 2 (restart from the archive): a watcher that keeps nothing rebuilds its copy from the node's archive"
-leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
+leg_counts="$(load_counts)"
 stop_watch
 rm -rf "$work/watch"
 before="$(log_lines)"
@@ -459,7 +482,7 @@ for _ in $(seq 1 120); do
 done
 [[ -n "$matched" ]] || fail "the rebuilt watcher matched fewer than two checkpoints"
 if tail -n +"$((before + 1))" "$work/watch.log" | grep -q 'alert='; then fail "the rebuilt watcher raised an alert: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
-load_moved "$leg_filled" "$leg_cancelled" "leg 2"
+load_moved "$leg_counts" "leg 2"
 echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
@@ -479,12 +502,12 @@ PY_DIGEST
 }
 before="$(log_lines)"
 # Posted while the load is filling and cancelling orders.
-leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
+leg_counts="$(load_counts)"
 for _ in $(seq 1 60); do
-  [[ "$(load_count filled)" -gt "$leg_filled" && "$(load_count cancelled)" -gt "$leg_cancelled" ]] && break
+  load_grew "$leg_counts" && break
   sleep 0.5
 done
-load_moved "$leg_filled" "$leg_cancelled" "leg 3, before the post"
+load_moved "$leg_counts" "leg 3, before the post"
 false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
