@@ -25,10 +25,9 @@
 #
 # The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
 # ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
-# passes the vault's ECDSA check: the scenario plays the thief that holds the signing key. The thief holds the ML-DSA
-# half too, so the vault checks that half through a stand-in that accepts every signature
-# (`contracts/test/mocks/MockPqVerifier.sol`), as no tool here signs ML-DSA with the mock key; the watcher judges
-# roots, never signatures.
+# passes both of the vault's checks: the scenario plays the thief that holds the signing key, both halves of it. The
+# vault checks the ML-DSA half through the ML-DSA-65 stack (`scripts/dev-pq-stack.sh`), and the false checkpoint's
+# half is signed under the mock enclave's published seed (`crates/node/examples/mock_pq_sign.rs`).
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
@@ -49,7 +48,7 @@ rpc_c_port="${RPC_C_PORT:-20548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
 # Anvil's default test mnemonic: account 0 deploys, 2 deploys the timelock, 3 relays checkpoints, 4 relays log
-# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA verifier's stand-in, and 7 to 9 trade.
+# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA-65 stack and the mock enclave's key blob, and 7 to 9 trade.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -117,10 +116,15 @@ done
 step "Check the load's bookkeeping against crafted logs"
 "$root/scripts/dev-watch-load-test.sh" || fail "the load's checks do not hold"
 
-step "Build the node (skipped when ENGINE_PREBUILT names CI's artifact build)"
-[ -n "${ENGINE_PREBUILT:-}" ] || cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
+step "Build the node and the ML-DSA signer (skipped when ENGINE_PREBUILT names CI's artifact build)"
+if [ -z "${ENGINE_PREBUILT:-}" ]; then
+  cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
+  cargo build -q --locked -p engine-node --example mock_pq_sign --manifest-path "$root/Cargo.toml"
+fi
 # Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
-engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)/debug/engine"
+target="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
+engine="$target/debug/engine"
+mock_pq_sign="$target/debug/examples/mock_pq_sign"
 # The synthetic access source the node screens requests with, and the request signer the load uses.
 source "$root/scripts/dev-access-fixture.sh"
 build_access_tools
@@ -136,7 +140,7 @@ for _ in $(seq 1 50); do
 done
 [[ -n "$anvil_up" ]] || fail "anvil did not come up"
 
-step "Deploy the mock USDC, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
+step "Deploy the mock USDC, the ML-DSA-65 stack, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
 cd "$root/contracts"
 # `--constructor-args` takes every argument after it, so the contract and its arguments go last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
@@ -147,13 +151,11 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
-# The verifier's stand-in answers every query with `PqVerifier.verify`'s selector, its accepting word; from a deployer
-# of its own for the same reason.
+# The ML-DSA-65 stack, from a deployer of its own for the same reason, and the mock enclave's key blob, which the
+# vault checks each checkpoint's ML-DSA half against.
 source "$root/scripts/dev-pq-stack.sh"
-mock_pq_id="$(cast keccak "$(mock_enclave_pq_key)")"
-pq_verifier="$(forge create --rpc-url "$rpc" --private-key "$(key 6)" --broadcast --json \
-  test/mocks/MockPqVerifier.sol:MockPqVerifier --constructor-args "$(cast sig 'verify(bytes32,bytes32,bytes)')" \
-  | jq -r '.deployedTo')"
+deploy_pq_stack "$(key 6)"
+mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deploying the mock enclave's key blob failed"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
   "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
@@ -508,6 +510,21 @@ before="$(log_lines)"
 # Posted while the load is filling and cancelling orders.
 leg_counts="$(load_counts)"
 load_through "$leg_counts" "leg 3, before the post"
+# Why `postCheckpoint` of the false root at seq `$1` over parent `$2`, `$3`, signed `$4` and `$5`, reverts now, as
+# `cast call` reports it; empty when it would not revert.
+post_reverts() {
+  cast call "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$1" "$false_root" true "$2" "$3" \
+    "$4" "$5" --gas-limit 3000000 --from "$(cast wallet address --private-key "$thief_relayer_key")" --rpc-url "$rpc" \
+    2>&1 >/dev/null || true
+}
+# Whether the revert `$1` is the vault's latest having moved: another post extended it first.
+stale_parent() {
+  local error
+  for error in 'CheckpointParentMismatch()' 'CheckpointNotExtended()'; do
+    [[ "$1" == *"$(cast sig "$error")"* || "$1" == *"${error%()}"* ]] && return 0
+  done
+  return 1
+}
 false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
@@ -517,18 +534,31 @@ for attempt in 1 2 3 4 5 6 7 8; do
   data="$(checkpoint_digest 31337 "$vault" "$false_seq" "$false_root" "$parent_seq" "$parent_root")"
   signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$(cast keccak "$data")")"
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
-  # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed.
-  # The ML-DSA half is any bytes: the vault's verifier stand-in accepts them.
+  # Its ML-DSA half, over `engine.hybrid.v1 ‖ digest` as the enclave signs it.
+  pq_signature="$("$mock_pq_sign" "$(cast keccak "$data")")" || fail "no ML-DSA half for the false checkpoint"
+  # The vault's ML-DSA check is real: the same checkpoint with a junk half is refused.
+  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" 0x00)"
+  if stale_parent "$why"; then
+    echo "the vault's latest moved (attempt $attempt); reading it again"
+    false_seq=""
+    continue
+  fi
+  [[ "$why" == *"$(cast sig 'InvalidPqSignature()')"* || "$why" == *InvalidPqSignature* ]] \
+    || fail "the vault did not refuse a junk ML-DSA half: ${why:-it took it}"
+  # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed. The
+  # vault's ML-DSA check costs about 1.6M gas.
   out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$false_seq" "$false_root" \
-    true "$parent_seq" "$parent_root" "$signature" 0x00 --gas-limit 1000000 --private-key "$thief_relayer_key" \
-    --rpc-url "$rpc" --json)" ||
+    true "$parent_seq" "$parent_root" "$signature" "$pq_signature" --gas-limit 3000000 \
+    --private-key "$thief_relayer_key" --rpc-url "$rpc" --json)" ||
     fail "the false post failed (cast's error is above)"
   if [[ "$(jq -r .status <<<"$out")" == 0x1 ]]; then
     received_ms="$(python3 -c 'import time; print(int(time.time() * 1000))')"
     break
   fi
-  # The node's own post landed between the read and the send (a stale parent): read it again.
-  echo "the false post reverted (attempt $attempt); reading the vault's latest again"
+  # Only the node's own post landing between the read and the send (a stale parent) is retried.
+  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" "$pq_signature")"
+  stale_parent "$why" || fail "the false post reverted: ${why:-and replays without a revert}"
+  echo "the false post reverted on a stale parent (attempt $attempt); reading the vault's latest again"
   false_seq=""
 done
 [[ -n "$false_seq" ]] || fail "the false checkpoint did not land in 8 attempts"

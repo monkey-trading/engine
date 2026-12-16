@@ -285,8 +285,8 @@ jobs:
                 # The scenarios' signed access source and request signer.
                 crates/node/examples/access_source.rs | crates/core/examples/sign_request.rs)
                   areas+=" rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart" ;;
-                # The log heads scenario's signer of the mock enclave's ML-DSA halves.
-                crates/node/examples/mock_pq_sign.rs) areas+=" rust log_heads" ;;
+                # The log heads and log watcher scenarios' signer of the mock enclave's ML-DSA halves.
+                crates/node/examples/mock_pq_sign.rs) areas+=" rust log_heads watch" ;;
                 # The latency budget's engine-core benchmarks, and the harness they share.
                 crates/core/tests/hot_path_benchmark* | crates/core/tests/launch_book_benchmark* \
                   | crates/core/tests/mass_events_benchmark* | crates/core/tests/binaries_benchmark*)
@@ -1442,7 +1442,9 @@ jobs:
           name: engine-build
           path: target/debug
       - name: Make the downloaded build executable
-        run: chmod +x target/debug/engine target/debug/examples/access_source target/debug/examples/sign_request
+        run: |
+          chmod +x target/debug/engine target/debug/examples/access_source target/debug/examples/sign_request \
+            target/debug/examples/mock_pq_sign
       - uses: ./.github/actions/install-foundry
       - name: Install contract dependencies
         working-directory: contracts
