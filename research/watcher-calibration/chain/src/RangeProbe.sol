@@ -3,7 +3,8 @@ pragma solidity 0.8.36;
 
 /// @notice Measures what a published command range and a checkpoint's added fields cost on chain. `publish` extends
 /// the command prefix over log entries as the trading server does (`crates/node/src/log/commitment.rs`): each
-/// entry's identity is SHA-256 over `engine.log.command.v1` and the entry, and the prefix SHA-256 over
+/// entry's identity is SHA-256 over `engine.log.command.v1` and the entry, the bytes of a serialized `CommandEntry`
+/// without the log line's `"entry":"command"` envelope, and the prefix SHA-256 over
 /// `engine.log.command-prefix.v1`, the previous prefix and that identity. `store` writes fresh storage slots, as
 /// checkpoint v3's fields would.
 contract RangeProbe {

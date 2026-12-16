@@ -62,10 +62,15 @@ reference venue held at the flow that study carries over; at 10x it holds $484M.
 
 ### Chain limits and costs
 
-Measured on Arbitrum Sepolia on 2026-12-14, by publishing real log entries through a probe contract that extends the
-command prefix as the trading server does (`chain/measure.py`), each publication's prefix checked against the one
-computed off chain, and by posting signed checkpoints to the repository's `Vault` deployed there
-(`chain/checkpoint.py`); priced at Arbitrum One's prices read the same hour:
+Measured on Arbitrum Sepolia on 2026-12-14, by publishing real log lines through a probe contract that extends the
+command prefix as the trading server does (`chain/measure.py`), and by posting signed checkpoints to the repository's
+`Vault` deployed there (`chain/checkpoint.py`); priced at Arbitrum One's prices read the same hour. That run published
+each line with the log's `"entry":"command"` envelope, about 18 bytes a command more than the engine's command
+identity covers, and its prefix check compared the probe with this study's own hash. The probe takes the bare
+commands, and `tests/command_vector.json` holds `prefix_over` to the engine's own prefix over them. The figures below
+are the run's, until the publication is measured again on the bare commands (the study's final run). The vector comes
+from `engine-node`'s `command_digest` and `extend_command_prefix` over `data/derived/log_entries.jsonl.gz`, each line
+parsed as a `CommandEntry`; a new sample needs it computed again the same way.
 
 - **Transaction size.** The sequencer included a transaction carrying 94,884 bytes of calldata and silently dropped
   ones of 95,972, 99,780 and 109,572 bytes. The RPC endpoint accepted each, and none was ever included. A publication
@@ -641,7 +646,10 @@ python -I fetch/extract_segments.py --stopped <old log directory> data/raw/node/
 python -I fetch/history.py data/raw <first hour YYYYmmddHH> <last hour YYYYmmddHH>
 python -I derive/quotes.py data/raw/node/data/log data/derived local=data/raw/local ovh=data/raw/ovh
 python -I derive/references.py data/raw/node/data/log data/raw data/derived
-# The chain, from a funded Arbitrum Sepolia key, with staging's mock USDC and timelock for the vault:
+# The probe's commands, as the engine's command identity hashes them (a CommandEntry without the log line's envelope),
+# from consecutive commands of a segment; then the chain, from a funded Arbitrum Sepolia key, with staging's mock USDC
+# and timelock for the vault:
+python -I fetch/log_sample.py <segment> <first seq> 600 data/derived/log_entries.jsonl.gz
 python -I chain/measure.py data/raw/chain/measure.json <mnemonic file> <index>
 python -I chain/checkpoint.py data/derived/chain_checkpoint.json <mnemonic file> <index> <usdc> <timelock>
 python -I derive/chain.py data/raw/chain/measure.json data/raw/node/data/log data/derived/chain_measure.json

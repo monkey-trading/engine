@@ -1,6 +1,6 @@
 """What publishing a command range and posting a checkpoint cost on Arbitrum One, from the Arbitrum Sepolia run.
 
-`chain/measure.py` records, for publications of real log entries of growing size, the gas each transaction used on
+`chain/measure.py` records, for publications of real log lines of growing size, the gas each transaction used on
 Arbitrum Sepolia, which is execution and calldata, and the gas Arbitrum One charges at its current prices for posting
 the same transaction's data to Ethereum (NodeInterface's estimate, read-only). A least-squares fit gives the execution
 gas per transaction and per calldata byte, and the data gas per transaction and per calldata byte. A range then costs
@@ -46,7 +46,7 @@ class Fit:
 def fit(measure_path: Path) -> Fit:
     m = json.loads(measure_path.read_text())
     rows = [r for r in m["publish"] if r.get("status") == 1]
-    # The sample's entries are all about 450 bytes, so entries and bytes move together: the fit is per byte, which
+    # The 2026-12-14 run's lines are all about 450 bytes, so entries and bytes move together: the fit is per byte, which
     # for longer entries overstates the per-entry part slightly.
     x = np.array([[1.0, r["calldata_bytes"]] for r in rows])
     y = np.array([r["gas_used"] for r in rows], dtype=float)
