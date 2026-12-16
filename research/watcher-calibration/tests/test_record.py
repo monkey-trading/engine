@@ -145,7 +145,7 @@ def test_a_stopped_logs_newest_segments_are_taken_in_one_pass(tmp_path):
     (log / "manifest.jsonl").write_text("{}\n")
     # The segment the stopped node was writing ends mid-line.
     last = log / f"{extract_segments.KEEP + 2:06}.jsonl"
-    last.write_text(prices(5000, "101.5") + "\n" + prices(5001, "101.6")[:30])
+    last.write_text(prices(5000, "101.5") + "\n" + prices(5001, "101.6")[:-10])
 
     # The running loop's pass keeps the newest KEEP segments back and removes what it extracts.
     assert extract_segments.sweep(log, quotes) == 3
@@ -156,5 +156,11 @@ def test_a_stopped_logs_newest_segments_are_taken_in_one_pass(tmp_path):
     assert len(list(quotes.glob("*.tsv.gz"))) == extract_segments.KEEP + 3
     with gzip.open(quotes / f"5000-{last.stem}.tsv.gz", "rt") as fh:
         assert fh.read().splitlines() == ["5000\t1\tkraken\t4995\t101.5"]
+    # The running loop refuses a damaged line, which only a stopped node leaves at a log's end.
+    with pytest.raises(json.JSONDecodeError):
+        extract_segments.extract(last, tmp_path / "x.tsv.gz")
+    # A newest segment holding only an unfinished line has no first stamp and is passed over.
+    (log / f"{extract_segments.KEEP + 3:06}.jsonl").write_text(prices(6000, "1.0")[:20])
+    assert extract_segments.sweep(log, quotes, stopped=True) == 0
     # A second stopped pass finds every segment already extracted.
     assert extract_segments.sweep(log, quotes, stopped=True) == 0
