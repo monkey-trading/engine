@@ -633,6 +633,10 @@ while :; do python -I fetch/kraken_ohlc.py data/raw/<vantage point>/ohlc; sleep 
 python -I fetch/node_config.py ../../config/dev.toml data/raw/node/config.toml data/raw/node/data
 engine run --config data/raw/node/config.toml
 python -I fetch/extract_segments.py data/raw/node/data/log data/raw/node/quotes   # keeps finished segments as quotes
+# When the node stops and restarts on a fresh log, stop the loop above and take the old log's newest segments, which it
+# keeps back for the node, from the stopped log into the same quotes directory (this removes none); derive/quotes.py
+# then reads the new log with every earlier log's quotes beside it:
+python -I fetch/extract_segments.py --stopped <old log directory> data/raw/node/quotes
 # Each closed hour, or once the recording ends:
 python -I fetch/history.py data/raw <first hour YYYYmmddHH> <last hour YYYYmmddHH>
 python -I derive/quotes.py data/raw/node/data/log data/derived local=data/raw/local ovh=data/raw/ovh
