@@ -14,7 +14,7 @@ use std::time::Duration;
 use engine_core::command::Command;
 use engine_core::eip712::B256;
 
-use super::copy::signer;
+use super::copy::{DOMAIN, signer};
 use super::poll::{Scripted, block, config, posted};
 use crate::archive::range_seqs;
 use crate::archive::scenario::{until, uploading};
@@ -29,7 +29,8 @@ use crate::watch::check::Held;
 /// The root of the forged checkpoint.
 const FALSE_ROOT: B256 = B256::new([0x66; 32]);
 
-#[tokio::test]
+// The start replays the copy in `block_in_place`, which a multi-threaded runtime alone takes.
+#[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_watch_late_start() {
     let (bucket, dir, vault) = (StandIn::start().await, scratch_dir("watch-late"), Vault::default());
 
@@ -43,7 +44,7 @@ async fn dev_scenario_watch_late_start() {
     for _ in 0..2 {
         honest.push(post_next(&node, &dir, &vault, &metrics).await);
     }
-    let newest = honest.last().expect("a posted checkpoint").0;
+    let (newest, newest_root) = *honest.last().expect("a posted checkpoint");
     println!("    the vault holds the node's checkpoint at seq {newest}");
 
     println!("==> 2. the signer's key posts a false checkpoint past it, the vault accepts it, and the node stops");
@@ -82,6 +83,7 @@ async fn dev_scenario_watch_late_start() {
     );
 
     println!("==> 4. the node's checkpoints match the replay; the forged one names commands nobody serves");
+    assert!(watcher.matched.contains(&(newest, newest_root)), "the node's newest checkpoint matched the replay");
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     assert!(
         !paged.iter().any(|alert| alert["alert"] == "watch_root_mismatch"),
@@ -105,11 +107,10 @@ async fn dev_scenario_watch_late_start() {
 /// reading `bucket`, and paging commands nobody serves at once.
 fn late_config(dir: &std::path::Path, bucket: &StandIn) -> crate::watch::WatchConfig {
     let mut cfg = config(dir);
-    cfg.custody.vault = engine_core::types::AccountId([0; 20]).to_string();
+    (cfg.custody.chain_id, cfg.custody.vault) = (DOMAIN.chain_id, DOMAIN.vault.to_string());
     cfg.follow.operators = vec!["https://127.0.0.1:9".to_owned()];
     cfg.follow.bucket = Some(bucket.url.to_string());
     cfg.follow.pq_key_id = Some(B256::from(EnclaveKey::test_key().pq_public_key().key_id()));
-    cfg.follow.alpha_classical = false;
     cfg.log_grace = Duration::ZERO;
     cfg
 }
