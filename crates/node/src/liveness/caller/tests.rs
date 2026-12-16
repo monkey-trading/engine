@@ -23,6 +23,8 @@ mod verify_head;
 
 /// A call sent: where to, and its data.
 type SentCall = (Address, Vec<u8>);
+/// The calls to an address whose data starts with a selector, and the message they fail with.
+type Failing = (Address, [u8; 4], &'static str);
 
 /// The calls sent, and what the endpoint answers.
 #[derive(Clone, Default)]
@@ -37,7 +39,7 @@ struct Sent {
     /// The endpoint fails every request, as one down or not signing for the caller does.
     down: Arc<Mutex<bool>>,
     /// Calls to an address whose data starts with a selector fail, with the message.
-    fails: Arc<Mutex<Vec<(Address, [u8; 4], &'static str)>>>,
+    fails: Arc<Mutex<Vec<Failing>>>,
     /// The balance reads asked for, one a chain read.
     balance_reads: Arc<Mutex<u32>>,
 }
