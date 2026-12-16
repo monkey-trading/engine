@@ -348,3 +348,31 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
     // The node's config still names the pair the log rotated away from.
     assert_eq!(log_admits(&h.engine, old.address, old, None, Some(h.ts)), [new]);
 }
+
+// From `V111` an installation the log's scan has yet to reach may move the recorded address to another ML-DSA-65 key,
+// the fallback for an operator that lost one half: that pair delivers to a node whose config names it, and the pair
+// the log records does not, while a config naming a third key takes the recorded pair's.
+#[test]
+fn an_unscanned_installation_moving_the_recorded_address_takes_deliveries_from_its_pair() {
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let recorded = *h.engine.operator().expect("an operator");
+    let progress = Command::StakingProgress {
+        block: h.log.len() as u64,
+        block_hash: B256::repeat_byte(9),
+        block_time: Some(h.ts),
+        named_turn: None,
+    };
+    assert!(!h.cmd(progress).iter().any(|event| matches!(event, Event::AdminRejected { .. })));
+    let moved = Operator { pq_key_id: Some(B256::repeat_byte(0x5e)), ..recorded };
+    let seated = crate::checkpoints::RegistryOperator {
+        admin_key: recorded.address,
+        admin_pq_key_id: moved.pq_key_id,
+        since: h.ts,
+    };
+    assert_eq!(log_admits(&h.engine, recorded.address, moved, Some(seated), Some(h.ts)), [moved]);
+    let third = Operator { pq_key_id: Some(B256::repeat_byte(0x5f)), ..recorded };
+    assert_eq!(log_admits(&h.engine, recorded.address, third, Some(seated), Some(h.ts)), [recorded]);
+}

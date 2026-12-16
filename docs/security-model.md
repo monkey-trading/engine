@@ -2373,7 +2373,9 @@ when a set mirrored at least seven days earlier names it, counting from the firs
 run of mirrored sets that named its candidate with that key, and from V111 with the same pair. A set
 names each member's pair, and refuses a PQ key id named twice. The schedule's turn assignment names
 its member's address alone, as its set adopted it, so a turn takes the PQ key id that its set named
-beside that address: the two come from one adoption and cannot disagree.
+beside that address: the two come from one adoption and cannot disagree. The registry pairs an admin
+key's address with the first ML-DSA-65 key it registers with, for good, so a set never draws a
+candidate that registered the address again under another ML-DSA-65 key.
 
 From the boundary, the vault names the turn's release, in the generation the schedule fixed, without
 a transaction. Both enclaves of a handover accept the turn's member from the finalised schedule once

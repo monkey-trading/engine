@@ -236,8 +236,9 @@ release reads it after a rollback; on a Ledger, the bundle is typed data, which 
 reads.
 
 `sign-admission` signs with both halves when you pass the key file with `--pq-key-file`. A holder of
-the enclave's keys requires both when the key that answers for the successor is the operator key
-that its log records, and the log records that key's ML-DSA-65 id. That is the case in an upgrade
+the enclave's keys requires both when the key that answers for the successor is a turn's admin key or
+the operator's that the registry names, whose ML-DSA-65 id the registry names beside it from V111,
+and when it is the operator key that its log records with that key's ML-DSA-65 id, as in an upgrade
 while rotation is off. [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take)
 gives the procedure.
 

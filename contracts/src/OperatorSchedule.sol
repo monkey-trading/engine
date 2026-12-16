@@ -402,9 +402,9 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @notice Adopts the rotation set a close of `epoch` makes, as the registry chose it: `candidates`,
     /// each distinct, with the admin key pairs they hold, `adminKeys` and `adminPqKeyIds`, and positive
-    /// `weights`. The PQ key ids are reported, not kept: an assignment names the admin key the set kept. It takes effect at
-    /// `effectiveAt`, or when the latest adopted set does if that is later, so sets take effect in the
-    /// order adopted. An empty set is adopted only after a set with members.
+    /// `weights`. The PQ key ids are reported, not kept: an assignment names the admin key the set kept.
+    /// It takes effect at `effectiveAt`, or when the latest adopted set does if that is later, so sets take
+    /// effect in the order adopted. An empty set is adopted only after a set with members.
     /// @dev A set holds at most the registry's `CANDIDATE_LIMIT` plus one members, 101: it comes from the
     /// registry's list, which the named operator's place beyond the cap bounds.
     function adopt(

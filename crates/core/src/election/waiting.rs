@@ -6,6 +6,7 @@
 //! over, so a command after several of their times takes the last pair that one of them hands over.
 
 use crate::auth::Operator;
+use crate::eip712::B256;
 use crate::election::{Election, SeatedCandidate};
 use crate::engine::Engine;
 use crate::event::Event;
@@ -100,9 +101,15 @@ impl Engine {
     /// the last's behind them, not cancelled. None while none waits, as the pending rotation then names the
     /// next key.
     pub fn awaited_election_keys(&self) -> impl Iterator<Item = AccountId> + '_ {
+        self.awaited_election_pairs().map(|(admin_key, _)| admin_key)
+    }
+
+    /// `awaited_election_keys`, each with the ML-DSA-65 key id its election names beside it from `V111`.
+    pub fn awaited_election_pairs(&self) -> impl Iterator<Item = (AccountId, Option<B256>)> + '_ {
         let waiting = &self.operator_election.waiting;
         let behind = self.operator_election.last.filter(|_| !waiting.is_empty());
-        waiting.iter().copied().chain(behind).filter(|election| !election.cancelled).map(|election| election.admin_key)
+        let awaited = waiting.iter().copied().chain(behind).filter(|election| !election.cancelled);
+        awaited.map(|election| (election.admin_key, election.admin_pq_key_id))
     }
 
     /// Whether `election`'s time has come by `ts` and the staking mirror's finalised frontier has

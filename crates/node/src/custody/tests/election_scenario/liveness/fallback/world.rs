@@ -16,8 +16,8 @@ use super::super::{
     relayAliasCall, seedEpochCall, setCustodyCall, setRegistryCall, signerEpochCall, turnOfCall,
 };
 use super::{
-    DIGESTS, KEYS, MAXIMUMS, MINIMUMS, RULE, STAKES, STEP, SWITCH_BUDGET_SECS, TAKE, TakeWindowArg, assignmentOfCall,
-    boundary, memberAtCall, postCheckpointCall, seedReceiverCall, signerSinceCall,
+    DIGESTS, KEYS, MAXIMUMS, MINIMUMS, RULE, STAKES, STEP, SWITCH_BUDGET_SECS, TAKE, TakeWindowArg,
+    assignmentHeadOfCall, boundary, memberAtCall, postCheckpointCall, seedReceiverCall, signerSinceCall,
 };
 use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
@@ -308,7 +308,8 @@ impl World {
         loop {
             let named: Turn = self.chain.view(schedule, turnOfCall { turn }).await;
             if named.reason == 1 && named.candidate == self.members[to].candidate {
-                let assignment = self.chain.view(schedule, assignmentOfCall { turn, position: named.position }).await;
+                let assignment =
+                    self.chain.view(schedule, assignmentHeadOfCall { turn, position: named.position }).await;
                 return assignment._0.at;
             }
             if trades && started.elapsed() > Duration::from_secs(20) {

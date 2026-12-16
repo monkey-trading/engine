@@ -82,9 +82,8 @@ const DEPLOYMENT: [&str; 40] = [
     "archive.bucket",
     "archive.public_url",
 ];
-/// Values each deployment sets for itself when its config holds them: a later release's recovery caches
-/// pin the enclave its own running release attests, and the operator's ML-DSA-65 key, which staging's members
-/// name once they have generated theirs.
+/// Values each deployment sets for itself when its config holds them: the enclave a later release's recovery caches
+/// pin, and the operator's ML-DSA-65 key, which staging's members name once they have generated theirs.
 const DEPLOYMENT_IF_SET: [&str; 2] = ["snapshots.trusted_signers", "operator.pq_public_key"];
 /// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the SEV-SNP
 /// host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which a
@@ -150,9 +149,8 @@ fn staging_differs_from_production_only_in_what_a_deployment_sets() {
     assert_eq!(differ, Vec::<String>::new());
 }
 
-/// Staging's members start on one log, so each differs from operator A's `staging.toml` only in what a
-/// member sets for itself, and holds its own value of each: two members on one relayer would race for
-/// its nonces.
+/// Staging's members start on one log, so each differs from operator A's `staging.toml` only in what a member sets
+/// for itself, and holds its own value of each: two members on one relayer would race for its nonces.
 #[test]
 fn each_staging_member_differs_from_staging_only_in_what_a_member_sets() {
     let members: Vec<String> = environments().into_iter().filter(|name| name.starts_with("staging")).collect();
@@ -432,6 +430,7 @@ fn set_values(text: &str) -> String {
         )
         .collect();
     set = set.replace("example.com", "trading.test").replace("start_block = 1\n", "start_block = 250000000\n");
+    set = set.replace("pq_public_key = \"OX6zV73S", "pq_public_key = \"c0ffee00"); // another ML-DSA-65 key
     for placeholder in production_config::PLACEHOLDER_VALUES.iter().filter(|value| value.starts_with("0x")) {
         set = set.replace(placeholder, &format!("0xc0ffee{}", &placeholder[8..]));
     }

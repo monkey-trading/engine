@@ -121,9 +121,11 @@ fn turns_due_together_hand_over_each_pair_in_turn_order() {
     assign(&mut h, first, 1, FIRST_SEED);
     assign(&mut h, first + 1, 1, SECOND_SEED);
     h.advance_to(boundary(first + 1).expect("in range"));
+    let rotations = h.engine.operator_bounds().rotations;
     h.cmd(Command::Tick);
     let operator = h.engine.operator().copied().expect("an operator");
     assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
+    assert_eq!(h.engine.operator_bounds().rotations, rotations + 2, "each turn's pair handed over in turn");
     assert_eq!(h.engine.daily_turns().in_effect.map(|in_effect| in_effect.turn), Some(first + 1));
     assert_eq!(signed_by_pair(&mut h, SECOND_SEED, SECOND_SEED), Some(Event::AdminApplied));
 }

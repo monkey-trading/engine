@@ -137,7 +137,13 @@ async fn a_carried_start_refuses_a_staking_contract_the_registry_did_not_deploy(
     let cfg = served().await;
     let evm = cfg.custody.evm.as_ref().unwrap();
     let vault: Address = cfg.custody.vault.parse().unwrap();
-    let expected = Expected { chain_id: cfg.custody.chain_id, vault, source: SOURCE, operator: OPERATOR };
+    let expected = Expected {
+        chain_id: cfg.custody.chain_id,
+        vault,
+        source: SOURCE,
+        operator: OPERATOR,
+        operator_pq_key_id: None,
+    };
     let contracts = |staking| MoveContracts { source: SOURCE, registry: REGISTRY, minter: MINTER, staking };
     let quorum = ContractQuorum::connect(&cfg.custody, "carry").unwrap();
     let read = |staking| chain::read(quorum.quorum(), contracts(staking), (expected.chain_id, evm.usdc));

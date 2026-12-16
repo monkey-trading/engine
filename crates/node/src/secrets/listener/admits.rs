@@ -66,9 +66,13 @@ pub(super) fn log_admits(
         || engine.operator_bounds().rotation.is_some_and(|r| r.address == configured && r.address != recorded.address)
         || engine.awaited_election_keys().any(|key| key == configured)
         || installed.and_then(|seated| seated.unscanned(engine)) == Some(configured);
+    // From `V111` the installation may pair the recorded address with another ML-DSA-65 key, which then delivers.
+    let unscanned = installed.filter(|seated| seated.unscanned(engine).is_some());
+    let installed_pair = unscanned.is_some_and(|seated| seated.seats_pair(configured, configured_pair.pq_key_id));
     let due = now.and_then(|now| engine.due_operator(now)).filter(|due| due.address == signer && !own_key_only);
     // The narrowing is to this node's operator's address: when the log records that address, it records the
     // ML-DSA-65 key in effect for it, which a rotation of that half alone may have moved from the config's.
-    let admitted = if own_key_only && configured != recorded.address { configured_pair } else { recorded };
+    let admitted =
+        if (own_key_only && configured != recorded.address) || installed_pair { configured_pair } else { recorded };
     (signer == admitted.address).then_some(admitted).into_iter().chain(due).collect()
 }

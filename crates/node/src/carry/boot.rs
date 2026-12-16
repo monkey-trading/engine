@@ -45,8 +45,9 @@ pub(crate) struct Expected {
     pub vault: Address,
     /// The source log's vault.
     pub source: Address,
-    /// The config's operator key.
+    /// The config's operator key, and the PQ key id of its ML-DSA-65 key when it names one.
     pub operator: Address,
+    pub operator_pq_key_id: Option<B256>,
 }
 
 /// Each condition of a done move that `state` does not meet, as a sentence; none once the move is done.
@@ -68,6 +69,11 @@ pub(crate) fn unmet(state: &MoveState, expected: &Expected) -> Vec<String> {
         unmet.push(format!(
             "the registry's operator in effect signs with {}, not {}",
             state.admin_key, expected.operator
+        ));
+    } else if let Some(id) = expected.operator_pq_key_id.filter(|id| *id != state.admin_pq_key_id) {
+        unmet.push(format!(
+            "the registry's operator in effect pairs {} with ML-DSA-65 key {}, not {id}",
+            state.admin_key, state.admin_pq_key_id
         ));
     }
     if state.minter_vault != expected.vault {
@@ -191,6 +197,7 @@ pub(crate) async fn carried_parts(
         vault: cfg.custody.vault.parse().context("custody.vault")?,
         source: Address::from(carry.vault.0),
         operator: Address::from(cfg.operator()?.address.0),
+        operator_pq_key_id: cfg.operator()?.pq_key_id,
     };
     let contracts = MoveContracts {
         source: expected.source,

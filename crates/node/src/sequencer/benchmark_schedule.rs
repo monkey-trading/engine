@@ -61,8 +61,8 @@ impl Sequencer {
     /// before its notice has run.
     fn hold_has_signer(&self, ts: Millis) -> bool {
         let due = self.engine.due_key(ts);
-        if let Some(key) = self.registry_operator.and_then(|seated| seated.unscanned(&self.engine)) {
-            return due.is_some_and(|due| due.address == key);
+        if let Some(seated) = self.registry_operator.filter(|seated| seated.unscanned(&self.engine).is_some()) {
+            return due.is_some_and(|due| seated.seats(due.address, due.pq_key_id));
         }
         let installed = self.engine.operator_election().installed;
         let waiting = self.engine.operator_bounds().rotation.is_some_and(|rotation| {

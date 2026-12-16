@@ -152,6 +152,35 @@ contract RegistryPqTest is RegistryTest {
         assertEq(registry.pqKeyHolder(held), bob);
     }
 
+    function test_AnAdminKeyRegistersAgainOnlyWithItsFirstMlDsaKey() public {
+        (OperatorRegistry.Registration memory registration, bytes memory signature, bytes memory pqSignature) =
+            _signed(alice);
+        vm.prank(alice);
+        registry.register(registration, signature, pqSignature);
+        bytes32 first = keccak256(registration.adminPqKey);
+        assertEq(registry.pairedPqKeyId(_key(alice)), first);
+        vm.prank(alice);
+        registry.deregister();
+
+        // Alice's admin key, free again, paired with another ML-DSA-65 key for bob: both halves sign, and the pair is
+        // refused, so a rotation set that adopted alice's pair never draws the address under another key.
+        OperatorRegistry.Registration memory repaired = _registration(_key(alice), MIN_BOND, 2);
+        repaired.adminPqKey = testPqKey(_key(bob));
+        bytes32 other = keccak256(repaired.adminPqKey);
+        bytes32 digest = _registrationDigest(registry, bob, _key(alice), other);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(alice), digest);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.AdminKeyPaired.selector, first));
+        registry.register(repaired, abi.encodePacked(r, s, v), pqSign(other, digest));
+
+        repaired.adminPqKey = registration.adminPqKey;
+        digest = _registrationDigest(registry, bob, _key(alice), first);
+        (v, r, s) = vm.sign(_adminKey(alice), digest);
+        vm.prank(bob);
+        registry.register(repaired, abi.encodePacked(r, s, v), pqSign(first, digest));
+        assertEq(abi.encode(registry.keyHolder(_key(alice)), registry.pqKeyHolder(first)), abi.encode(bob, bob));
+    }
+
     function test_ARegistrationWaitsForAVaultToFollow() public {
         _deployRegistry();
         _stake(alice, MIN_BOND);

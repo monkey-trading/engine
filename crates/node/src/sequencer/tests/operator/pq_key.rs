@@ -415,5 +415,6 @@ fn recover_as(dir: &Path, operator: Operator) -> anyhow::Result<Sequencer> {
     Ok(seq)
 }
 
+mod installed;
 mod replies;
 mod votes;

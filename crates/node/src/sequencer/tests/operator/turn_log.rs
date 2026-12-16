@@ -21,7 +21,7 @@ pub(crate) fn turn_log_under(
 ) -> (PathBuf, Arc<TestClock>, u64, AccountId) {
     let (dir, clock) = staked_log_under(name, Some(FRONTIER), policy.clone());
     let recorded = crate::test_support::classical_dev_operator();
-    let turn = draw_turn(&dir, &clock, (recorded, address(INSTALLED_SEED)), others, policy);
+    let turn = draw_turn(&dir, &clock, (recorded, (address(INSTALLED_SEED), None)), others, policy);
     (dir, clock, turn, address(INSTALLED_SEED))
 }
 
@@ -29,25 +29,31 @@ pub(crate) fn turn_log_under(
 /// names `member` and whose turn is drawn for it, an hour before the turn's boundary: the log's directory, the clock and
 /// the turn.
 pub(crate) fn hybrid_turn_log(name: &str, member: AccountId) -> (PathBuf, Arc<TestClock>, u64) {
+    hybrid_pair_turn_log(name, (member, None))
+}
+
+/// `hybrid_turn_log`, whose set names `member`'s admin key with the ML-DSA-65 key id beside it, if any, as from `V111`.
+pub(crate) fn hybrid_pair_turn_log(name: &str, member: (AccountId, Option<B256>)) -> (PathBuf, Arc<TestClock>, u64) {
     let operator = dev_config().operator().unwrap();
     let (dir, clock) = staked_log_recording(name, (Some(FRONTIER), None), operator, |_| {});
     let turn = draw_turn(&dir, &clock, (operator, member), &[], None);
     (dir, clock, turn)
 }
 
-/// Turns rotation on in the log in `dir`, which records `recorded`, mirrors a set naming `member` with `others`, and,
-/// an hour before its boundary, a turn for `member`, which it returns, under the access policy `policy`.
+/// Turns rotation on in the log in `dir`, which records `recorded`, mirrors a set naming `member`'s admin key, with its
+/// ML-DSA-65 key id if any, with `others`, and, an hour before its boundary, a turn for `member`, which it returns,
+/// under the access policy `policy`.
 fn draw_turn(
     dir: &Path,
     clock: &Arc<TestClock>,
-    (recorded, member): (Operator, AccountId),
+    (recorded, (member, admin_pq_key_id)): (Operator, (AccountId, Option<B256>)),
     others: &[SetMember],
     policy: Option<AccessPolicy>,
 ) -> u64 {
     let candidate = AccountId([0xc1; 20]);
     let mut seq = recover_installed_under(dir, clock.clone(), recorded, None, policy).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let mut members = vec![SetMember { candidate, admin_key: member, admin_pq_key_id: None, weight: TokenUnits(1) }];
+    let mut members = vec![SetMember { candidate, admin_key: member, admin_pq_key_id, weight: TokenUnits(1) }];
     members.extend_from_slice(others);
     let effective_at = clock.now_ms() + NOTICE_MS;
     let (block, chain_ref) = (12, "0x02:0".to_owned());

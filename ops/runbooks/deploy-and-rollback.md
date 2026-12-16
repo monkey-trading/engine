@@ -187,7 +187,8 @@ needs its own approval, and an approval for one step does not cover the next.
     at all while it has no promotable key.
 - **The release that brings in the operator's hybrid admin key changes nothing on the wire until an
   ML-DSA-65 key is in use.** Its holder asks for an admission's ML-DSA-65 half only when its
-  configuration names `operator.pq_public_key`, and `engine admin` adds that half to an instruction,
+  configuration names `operator.pq_public_key`, or from the release that pairs the registry's admin
+  keys (V111) an operator registry, and `engine admin` adds that half to an instruction,
   an admission or a secrets bundle only with `--pq-key-file`. `deliver-secrets` on a Ledger signs the
   bundle as typed data, which the release before cannot read either.
   - While no configuration names the key, and secrets are delivered from a key file without
@@ -224,6 +225,13 @@ needs its own approval, and an approval for one step does not cover the next.
     over.
   - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
     relaunch, as a protocol version rollback does.
+- **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
+  and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
+  or give the ML-DSA-65 key id, and `Elected`, `OperatorInstalled` and `RotationSetAdopted` carry it, so a node of
+  this release matches no event of a registry or schedule deployed from earlier code, and reads none of their
+  answers. Deploy the registry with its staking contract, the schedule and the lens from this release, with every
+  contract that names them, and point every configuration at them before a node of this release runs. The alpha and
+  staging deploy them fresh, as [Deploy the contracts](#deploy-the-contracts) describes.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

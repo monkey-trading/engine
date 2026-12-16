@@ -195,7 +195,8 @@ pub(crate) fn skip(turn: u64, position: u16, candidate: u8, release: [u8; 32], g
 }
 
 /// Scripts the turn in effect's assignment at `position`, for `reason`, naming `candidate` with the
-/// releases `revisions`, under signer epoch 3, with the epoch's newest head's release.
+/// releases `revisions`, under signer epoch 3, with the epoch's newest head's release, the candidacy registering the
+/// ML-DSA-65 key `0xd2…` beside its admin key.
 pub(crate) fn script_turn(block: &mut Scripted, (position, reason): (u16, u8), revisions: &[(B256, u64)]) {
     let candidate = Address::repeat_byte(0xc1);
     let named = TurnReturn {
@@ -211,6 +212,17 @@ pub(crate) fn script_turn(block: &mut Scripted, (position, reason): (u16, u8), r
     block.answer(SCHEDULE, turnAtCall { timestamp: TIME }, &turnAtReturn { turn: TURN, _1: named });
     block.answer(SCHEDULE, promotableCall { candidate }, &Address::repeat_byte(0x5b));
     block.answer(VAULT, signerEpochCall {}, &3);
+    let registered = CandidateReturn {
+        adminKey: Address::repeat_byte(0xd1),
+        adminPqKeyId: B256::repeat_byte(0xd2),
+        enclave: Address::ZERO,
+        bond: U256::ZERO,
+        release: B256::ZERO,
+        registration: 0,
+        apiHostname: String::new(),
+        handoverEndpoint: String::new(),
+    };
+    block.answer(REGISTRY, candidateOfCall { candidate }, &registered);
     let made = AssignmentReturn {
         candidate,
         adminKey: Address::repeat_byte(0xd1),
@@ -243,6 +255,7 @@ async fn a_skip_reads_as_its_assignment_with_its_latest_release_and_generation()
     assert_eq!(assigned.reason, Reason::Skip);
     assert_eq!((assigned.set, assigned.candidate), (2, AccountId([0xc1; 20])));
     assert_eq!(assigned.admin_key, AccountId([0xd1; 20]), "the key the set adopted");
+    assert_eq!(assigned.admin_pq_key_id, B256::repeat_byte(0xd2), "the ML-DSA-65 key its candidacy registers");
     assert_eq!(assigned.release, [2; 32], "the latest revision's release");
     assert_eq!(assigned.head_release, Some([0xee; 32]));
     assert_eq!(assigned.boundary, engine_core::turns::boundary(TURN).unwrap());
@@ -260,9 +273,8 @@ async fn a_member_with_no_promotable_standby_key_reads_as_holding_none() {
     assert_eq!(assigned.standby, None);
 }
 
-/// An assignment whose member moved its release over and over has more revisions than an RPC answers
-/// `assignmentOf` for; the read takes the count and the latest revision, and the block answers no
-/// `assignmentOf`.
+/// An assignment whose member moved its release over and over has more revisions than an RPC answers in
+/// one list; the read takes the count and the latest revision.
 #[tokio::test]
 async fn an_assignment_with_thousands_of_revisions_reads_through_its_head() {
     let mut block = Scripted::scheduled();
@@ -347,9 +359,9 @@ async fn an_epoch_with_no_v2_head_names_no_head_release() {
     assert_eq!(read(&&block, CHAIN_ID, VAULT, LOG_HEADS).await.unwrap().unwrap().head_release, None);
 }
 
-/// Each assignment's member is read through `revisionOf`'s first revision: the block answers no
-/// `assignmentOf`, which an assignment whose member moved its release over and over makes too large for
-/// an RPC to answer, and the members read are the same.
+/// Each assignment's member is read through `revisionOf`'s first revision, never a whole revision list,
+/// which an assignment whose member moved its release over and over makes too large for an RPC to answer,
+/// and the members read are the same.
 #[tokio::test]
 async fn a_set_reads_each_member_with_its_registration_and_its_assignments_position() {
     let mut block = Scripted::scheduled();

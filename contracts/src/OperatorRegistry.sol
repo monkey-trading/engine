@@ -218,6 +218,11 @@ contract OperatorRegistry is InputRecords {
     /// and no rotation set names one twice.
     mapping(bytes32 adminPqKeyId => address candidate) public pqKeyHolder;
 
+    /// @notice The PQ key id each admin key was first registered with, which binds the address to that ML-DSA-65
+    /// key for good: a re-registration of the address names the same key, so a rotation set that adopted the pair
+    /// names the key its candidate holds whenever the set draws it.
+    mapping(address adminKey => bytes32 adminPqKeyId) public pairedPqKeyId;
+
     /// @notice The nonce the admin key's next authorization is signed over: each registration under the key
     /// consumes one, so an authorization registers once and a stale one never registers again. Read by
     /// `registrationCheck`.
@@ -319,6 +324,7 @@ contract OperatorRegistry is InputRecords {
     error CandidateCapReached(uint256 cap);
     error AdminKeyTaken(address candidate);
     error AdminPqKeyTaken(address candidate);
+    error AdminKeyPaired(bytes32 adminPqKeyId);
     error NoPqKey();
     error ReleaseTaken(address candidate);
     error BondBelowMinimum(uint256 bond, uint256 minimum);
@@ -393,7 +399,8 @@ contract OperatorRegistry is InputRecords {
     /// of this candidate under `registrationCheck`'s digest, which names the pair, so a key is registered only
     /// for a candidate it authorized and no authorization pairs with another key. The ML-DSA-65 half is checked
     /// through the vault's verifier, which reads the key from its key store, so the key is deployed there first
-    /// (`RegistrationCheck`). An admin key or ML-DSA-65 key another candidate holds is refused. The candidate
+    /// (`RegistrationCheck`). An admin key or ML-DSA-65 key another candidate holds is refused, and so is an admin
+    /// key first registered with another ML-DSA-65 key (`pairedPqKeyId`). The candidate
     /// enters `candidateList`, and counts toward the candidate cap, once the
     /// timelock approves its release; until then it is registered but unlisted, cannot be elected, and
     /// does not count toward the cap, so unapproved registrations cannot fill it. A candidate that
@@ -462,6 +469,9 @@ contract OperatorRegistry is InputRecords {
             revert UnauthorizedAdminKey();
         }
         ++authorizationNonce[adminKey];
+        bytes32 paired = pairedPqKeyId[adminKey];
+        if (paired == bytes32(0)) pairedPqKeyId[adminKey] = pqKeyId;
+        else if (paired != pqKeyId) revert AdminKeyPaired(paired);
         if (keyHolder[adminKey] != address(0)) revert AdminKeyTaken(keyHolder[adminKey]);
         if (pqKeyHolder[pqKeyId] != address(0)) revert AdminPqKeyTaken(pqKeyHolder[pqKeyId]);
         keyHolder[adminKey] = msg.sender;
@@ -715,8 +725,8 @@ contract OperatorRegistry is InputRecords {
 
     /// @notice Installs `candidate` with the admin key pair `adminKey` and `adminPqKeyId`, its ML-DSA-65 key's
     /// PQ key id, as the operator in effect, running the release `launchDigest`/`configHash` names: the
-    /// timelock-only fallback for a failed operator whose key
-    /// is gone and no election can move, since an election needs rotation on (#502). Rotation must be
+    /// timelock-only fallback for a failed operator whose key is gone and no election can move, since an
+    /// election needs rotation on (#502). Rotation must be
     /// off — while it is on, elections, promotions and turns move the role — so a pending election is
     /// already cancelled, and every drawn turn must have ended: the installation ends the last turn's
     /// naming. The installed operator takes effect at once; the engine
@@ -1034,8 +1044,8 @@ contract OperatorRegistry is InputRecords {
 
     /// @dev Adds to `chosen` each member of the latest set the close carries, in that set's order: one
     /// still listed under the admin key the set adopted, with the ML-DSA-65 key it registered, qualified and
-    /// with votes, and with `quorum` only
-    /// one eligible against `base` votes with no promotable standby key, which a quorum does not adopt by
+    /// with votes, and with `quorum` only one eligible against `base` votes with no promotable standby key,
+    /// which a quorum does not adopt by
     /// votes, that the schedule carries (`carryWithoutKey`). Below the quorum the close takes no one by
     /// votes, so it measures no member against the votes of others. Its weight is the lesser of its weight
     /// there and its votes now.

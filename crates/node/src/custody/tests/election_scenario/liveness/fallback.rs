@@ -73,7 +73,7 @@ sol! {
         uint64 at;
     }
     struct RevisionArg { bytes32 release; uint64 generation; }
-    function assignmentOf(uint64 turn, uint16 position) external view returns (AssignmentArg memory, RevisionArg[] memory);
+    function assignmentHeadOf(uint64 turn, uint16 position) external view returns (AssignmentArg memory, uint256 count, RevisionArg memory latest);
 }
 
 /// The members' admin keys, digests and stakes: A, B, C and D.
@@ -206,7 +206,7 @@ async fn dev_scenario_a_down_successor_falls_back_to_the_next_member() {
     let (promoted_at, fenced_at) = world.until_promoted().await;
     assert!(fenced_at < promoted_at, "A fenced at {fenced_at}, not before the promotion at {promoted_at}");
     // The promotion waits out the take window of C's skip, at position 1, past the untaken count.
-    let skipped = world.chain.view(schedule, assignmentOfCall { turn: turns[4], position: 1 }).await._0;
+    let skipped = world.chain.view(schedule, assignmentHeadOfCall { turn: turns[4], position: 1 }).await._0;
     assert_eq!((skipped.candidate, skipped.reason), (world.members[C].candidate, 1), "the skip named C");
     let counted = (boundary(turns[4]) / RULE.0 + u64::from(RULE.2) + 2) * RULE.0;
     let window = (skipped.at / RULE.0 + u64::from(TAKE) + 1) * RULE.0;

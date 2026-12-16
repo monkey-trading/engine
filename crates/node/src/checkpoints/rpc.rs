@@ -265,7 +265,9 @@ impl CheckpointRpc {
             .ok()
             .and_then(|seconds| seconds.checked_mul(1000))
             .context("the registry's seating time is out of range")?;
-        Ok(Some(RegistryOperator { admin_key: engine_core::types::AccountId(in_effect.adminKey.0.0), since }))
+        let admin_key = engine_core::types::AccountId(in_effect.adminKey.0.0);
+        let admin_pq_key_id = (!in_effect.adminPqKeyId.is_zero()).then_some(in_effect.adminPqKeyId);
+        Ok(Some(RegistryOperator { admin_key, admin_pq_key_id, since }))
     }
 
     /// Executes a read at one canonical block hash.

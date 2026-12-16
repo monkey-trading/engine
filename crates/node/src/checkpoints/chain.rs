@@ -68,6 +68,8 @@ pub(crate) struct ScheduledTurn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RegistryOperator {
     pub admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key, which a registry that pairs its admin keys names beside it.
+    pub admin_pq_key_id: Option<B256>,
     /// The block time the registry seated it, in milliseconds.
     pub since: Millis,
 }
@@ -80,13 +82,26 @@ impl RegistryOperator {
     /// `V88` an election waiting to take effect that names another, which the seating then
     /// supersedes. The log may already hold the installation, whose handover then waits out its
     /// notice; an earlier installation of the same key tells nothing, since the timelock may install
-    /// a key again. A log whose scan records no frontier time cannot tell, and reads as scanned.
+    /// a key again. A log whose scan records no frontier time cannot tell, and reads as scanned. A log recording
+    /// the address with another ML-DSA-65 key records another key (`seats`).
     pub(crate) fn unscanned(self, engine: &Engine) -> Option<AccountId> {
         let frontier = engine.staking().and_then(|staking| staking.completed_through).and_then(|through| through.time);
-        let recorded = engine.operator().is_some_and(|operator| operator.address == self.admin_key);
+        let recorded = engine.operator().is_some_and(|operator| self.seats(operator.address, operator.pq_key_id));
         let superseded = engine.operator_bounds().rotation.is_some_and(|rotation| rotation.address != self.admin_key)
             || engine.awaited_election_keys().any(|key| key != self.admin_key);
         (frontier.is_some_and(|time| self.since >= time) && (!recorded || superseded)).then_some(self.admin_key)
+    }
+
+    /// Whether it seats `address`, paired with `pq_key_id`: the address, and the ML-DSA-65 key id where both name
+    /// one, so a log or config naming none, or a registry naming none, compares the address alone.
+    pub(crate) fn seats(self, address: AccountId, pq_key_id: Option<B256>) -> bool {
+        address == self.admin_key && pq_key_id.zip(self.admin_pq_key_id).is_none_or(|(named, seated)| named == seated)
+    }
+
+    /// Whether it seats exactly the pair `address` and `pq_key_id`, an ML-DSA-65 key id included: an installation
+    /// that moves the recorded address to another ML-DSA-65 key.
+    pub(crate) fn seats_pair(self, address: AccountId, pq_key_id: Option<B256>) -> bool {
+        self.admin_pq_key_id.is_some() && (self.admin_key, self.admin_pq_key_id) == (address, pq_key_id)
     }
 }
 

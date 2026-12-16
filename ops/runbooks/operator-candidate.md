@@ -241,6 +241,9 @@ be elected or adopted into a rotation set.
    - `BondBelowMinimum`, when the bond is below the minimum self-bond;
    - `AdminKeyTaken`, when another candidate registered the admin key;
    - `AdminPqKeyTaken`, when another candidate registered the ML-DSA-65 key;
+   - `AdminKeyPaired(<id>)`, when the admin key was first registered with the ML-DSA-65 key `<id>`. An admin
+     key's address stays paired with its first ML-DSA-65 key for good, so to change the ML-DSA-65 key, register
+     a new admin key address with it;
    - `UnauthorizedAdminKey`, when either signature is not the admin key pair's over this candidate, the
      pair and the key's current nonce, which includes an ML-DSA-65 key the verifier's store does not hold;
    - `VaultNotSet`, when the registry follows no vault yet;
@@ -714,14 +717,13 @@ another host holds another key, so it takes nothing.
    alone, sign the admission with the earlier release's `engine admin`, which writes that form, as
    [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.
 
-   The holder also requires your own ML-DSA-65 signature on the admission when your admin key is
-   the operator key that its log records, and the log records your ML-DSA-65 key's id. That is the
-   case in an upgrade while rotation is off. For it, add `--pq-key-file <your ML-DSA-65 key file>`
-   before `sign-admission`, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. The
-   command then signs with both halves, and prints your ML-DSA-65 key's id after the address. The
-   admin key of a turn, or of the operator that the registry names, carries no ML-DSA-65 key id, so
-   an admission by it carries the ECDSA signature alone, unless that key is the operator key that
-   the log records with your ML-DSA-65 key's id. Then add `--pq-key-file` as above.
+   The holder also requires your own ML-DSA-65 signature on the admission. Your admin key is a turn's,
+   or the operator's that the registry names, and from V111 the registry names your ML-DSA-65 key's id
+   beside it, so a holder that follows the registry takes an admission by it only with both halves. So
+   does a holder whose log records your admin key as its operator with your ML-DSA-65 key's id, as in
+   an upgrade while rotation is off. Add `--pq-key-file <your ML-DSA-65 key file>` before
+   `sign-admission`, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. The command then
+   signs with both halves, and prints your ML-DSA-65 key's id after the address.
 
 3. Copy `handover-admission.json` into the trading server's `[tee.sealing]` directory.
 

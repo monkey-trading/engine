@@ -1030,7 +1030,9 @@ an index: load only the rule whose hint matches the current action.
   key id and the key's nonce (`RegistrationCheck.registrationDigest`, domain version 2), the ECDSA half checked first
   and the ML-DSA-65 half through the vault's verifier (`Vault.pqVerifier`, `PqCheck.accepts`), whose key store must
   hold the key, so a key is registered only for a candidate it authorized and no authorization pairs with another
-  key, and an admin key or ML-DSA-65 key another candidate holds is refused (`AdminKeyTaken`, `AdminPqKeyTaken`);
+  key, and an admin key or ML-DSA-65 key another candidate holds is refused (`AdminKeyTaken`, `AdminPqKeyTaken`), as
+  is an admin key first registered with another ML-DSA-65 key (`pairedPqKeyId`, `AdminKeyPaired`), so a set that
+  adopted a pair draws its address under no other key;
   `Elected`, `OperatorInstalled` (`installOperator` takes the pair), the deployment's initial operator and every
   rotation set the registry adopts name the pair (`test/RegistryPq.t.sol`) — and move to another release the timelock approved for them (`setRelease`, how the
   operator in effect upgrades while rotation is on), the timelock approves releases, each release

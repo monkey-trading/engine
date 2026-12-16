@@ -41,9 +41,9 @@ contract RegistryLens {
         bool pendingPromotion;
     }
 
-    /// @notice One listed candidate: its registration, with its admin key pair, its votes, whether it would count in a close
-    /// now, and its role. `registration` is its registration order, and `bond` the self-bond the staking
-    /// contract locks for it now, which a slash lowers.
+    /// @notice One listed candidate: its registration, with its admin key pair, its votes, whether it would
+    /// count in a close now, and its role. `registration` is its registration order, and `bond` the
+    /// self-bond the staking contract locks for it now, which a slash lowers.
     struct Row {
         address candidate;
         address adminKey;
