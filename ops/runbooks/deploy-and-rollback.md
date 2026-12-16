@@ -1374,11 +1374,11 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
-   staging's own `$START` in place of the file's `start` in the minter's deployment: a whole hour far
-   enough ahead to reach and sign sub-step 6's instructions before it. A
-   trading server started with new keys refuses to start while the registry's rotation is off, and
+   staging's own registry bounds in place of the file's (sub-step 1) and staging's own `$START` in place of
+   the file's `start` in the minter's deployment: a whole hour far enough ahead to reach and sign sub-step 6's
+   instructions before it. A trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
-   1. Give the registry staging's own parameters and bounds in step 5's constructor in place of the
+   1. Give the registry staging's own parameters and bounds in step 5 of [Deploy the contracts](#deploy-the-contracts), in place of the
       file's, since the bounds cannot change after the registry is deployed and production's forbid
       them: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
       one-day epoch, the shortest a schedule allows, so that the close that adopts the first rotation
