@@ -1580,6 +1580,13 @@ jobs:
       - name: Check the build's download retries
         if: matrix.run == 'first'
         run: ./scripts/check-image-retry.sh
+      - name: DEBUG docker
+        if: always()
+        run: |
+          docker info | head -60
+          cat /etc/docker/daemon.json
+          sudo journalctl -u docker --no-pager | tail -40
+          docker pull debian@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f || true
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
