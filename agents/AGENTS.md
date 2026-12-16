@@ -940,7 +940,8 @@ an index: load only the rule whose hint matches the current action.
   trailing copy up (`watch/bucket.rs`, `archive::read_through_from`), and judges each posted
   root against the replay at its seq (`watch/check.rs`: a checkpoint entry's root, or the root the replica
   takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
-  Critical `watch_root_mismatch` and `watch_head_mismatch`, Warning `watch_log_missing`, with the signed
+  Critical `watch_root_mismatch` and `watch_head_mismatch`, Warning `watch_log_missing`, Critical `watch_head_forged`
+  for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
   heads kept in `evidence/heads.jsonl` and the walk's progress in `state.json` (`watch/state.rs`); it proves
   and submits nothing (`ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;

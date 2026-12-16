@@ -8,6 +8,7 @@ use alloy::primitives::{Address, B256};
 use alloy::sol;
 use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 
 use crate::config::CustodySection;
 use crate::custody::evm::{BlockRef, PostedCheckpoint, VaultReader};
@@ -15,6 +16,7 @@ use crate::custody::quorum::Quorum;
 use crate::custody::rpc::VaultRpc;
 use crate::custody::standby_keys::QuorumBlock;
 use crate::handover::assigned::call;
+use crate::log_heads::{Head, pq};
 use crate::standby_key::chain::AgreedBlock;
 
 // The vault's getters, as `contracts/src/Vault.sol` declares them.
@@ -116,6 +118,20 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
     pub(crate) async fn block(&self, number: u64) -> anyhow::Result<BlockRef> {
         let header = crate::custody::quorum::last_header(self.quorum.headers(number, number).await?, number)?;
         Ok(BlockRef { number, hash: header.hash })
+    }
+
+    /// The verdict on `head`, signer epoch `epoch`'s newest posted head at the agreed block `at`, under `key`, the
+    /// ML-DSA key held for the epoch's signer (`log_heads::pq::verdict`): whether its ML-DSA half verifies.
+    /// Error cases:
+    /// - as `log_heads::pq::verdict`
+    pub(crate) async fn head_verdict(
+        &self,
+        at: BlockRef,
+        (epoch, (seq, link)): (u64, (u64, B256)),
+        key: Option<&PqPublicKey>,
+    ) -> anyhow::Result<pq::Verdict> {
+        let block = QuorumBlock::at(&self.quorum, at).await?;
+        pq::verdict(&block, (self.log_heads, self.vault), (epoch, Head { seq, link }), key).await
     }
 
     /// The signer of each of epochs `1..=epoch` at the agreed block `at`: every key that may have sealed a

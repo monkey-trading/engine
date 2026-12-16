@@ -5,9 +5,12 @@
 use std::collections::BTreeSet;
 
 use anyhow::Context;
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 
 use crate::custody::{BlockRef, Observed, PostedCheckpoint, VaultReader, WatchReader};
+pub(crate) use crate::log_heads::pq::Verdict as HeadVerdict;
 
 /// The most windows one poll reads while it catches up on the vault's history.
 pub(super) const MAX_WINDOWS_PER_POLL: usize = 16;
@@ -39,6 +42,16 @@ pub(crate) trait WatchChain {
     /// Error cases:
     /// - the providers have no quorum on a read
     async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>>;
+
+    /// Whether the ML-DSA half of `head`, signer epoch `epoch`'s newest posted head at `at`, verifies under `key`.
+    /// Error cases:
+    /// - a read fails, or the half cannot be checked (see `WatchReader::head_verdict`)
+    async fn head_verdict(
+        &self,
+        at: BlockRef,
+        head: (u64, (u64, B256)),
+        key: Option<&PqPublicKey>,
+    ) -> anyhow::Result<HeadVerdict>;
 }
 
 impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
@@ -66,6 +79,16 @@ impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
     /// See `WatchReader::signers`.
     async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
         WatchReader::signers(self, at, epoch).await
+    }
+
+    /// See `WatchReader::head_verdict`.
+    async fn head_verdict(
+        &self,
+        at: BlockRef,
+        head: (u64, (u64, B256)),
+        key: Option<&PqPublicKey>,
+    ) -> anyhow::Result<HeadVerdict> {
+        WatchReader::head_verdict(self, at, head, key).await
     }
 }
 

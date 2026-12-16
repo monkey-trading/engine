@@ -1,6 +1,7 @@
 //! The signed heads the watcher keeps.
 
 use alloy::primitives::{Address, B256};
+use base64::Engine as _;
 
 use crate::log_heads::{Head, HeadV2, Hold, SignedHead};
 use crate::test_support::scratch_dir;
@@ -22,7 +23,9 @@ fn head(epoch: u64, seq: u64, link: u8) -> SignedHead {
         block_number: 0,
         block_hash: B256::ZERO,
     };
-    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)), pq_signature: String::new() }
+    // An ML-DSA half of its own per head, as base64: a fault proof needs both halves of each head.
+    let pq_signature = base64::engine::general_purpose::STANDARD.encode([seq as u8, link].repeat(8));
+    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)), pq_signature }
 }
 
 fn lines(dir: &std::path::Path) -> Vec<String> {
@@ -44,6 +47,11 @@ fn two_heads_that_differ_only_in_their_link_are_both_kept_and_a_whole_repeat_is_
     reopened.keep(head(1, 8, 3));
     assert_eq!(lines(&dir).len(), 3, "a head the file holds is not written again after a restart");
     assert_eq!(reopened.waiting(), 0);
+    // Each line holds the head whole, both halves.
+    let read: Vec<SignedHead> = lines(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let halves: Vec<_> = read.iter().map(|kept| kept.pq_signature.clone()).collect();
+    let sent: Vec<_> = [head(1, 7, 1), head(1, 7, 2), head(1, 8, 3)].map(|sent| sent.pq_signature).to_vec();
+    assert_eq!(halves, sent, "each line keeps its head's ML-DSA half");
 }
 
 #[test]

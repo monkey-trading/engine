@@ -2880,7 +2880,9 @@ seal chain before the copy takes it. It replays each entry before the copy takes
 strict-majority quorum, and compares each posted root with the root its replay reaches at that seq, and each
 posted head with the copy's cumulative command prefix there. It pages Critical `watch_root_mismatch` and
 `watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a posting names commands the
-copy cannot get. It keeps every signed head the stream carried.
+copy cannot get. A posted head it does not hold whose ML-DSA half does not verify under the vault signer's key
+pages Critical `watch_head_forged` instead, as the enclave's ECDSA key signed it alone. It keeps every signed head
+the stream carried.
 
 A watcher that is running therefore notices a checkpoint the vault accepted that the published log does not
 produce, whoever signed it, without anyone replaying the log by hand. It pages on a log that does not replay to

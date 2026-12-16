@@ -2,9 +2,9 @@
 //! operator in effect's signed stream and the public archive into a copy of the log, replays it, and checks every
 //! checkpoint the vault accepts, and every head the LogHeads contract holds, against the replay. It pages when
 //! something does not hold: Critical `watch_root_mismatch` for a posted root the replay does not reach,
-//! Critical `watch_head_mismatch` for a head whose link the copy does not hold, and Warning `watch_log_missing`
-//! for commands a posting names that the copy cannot get. It keeps the signed heads it sees. It proves and
-//! submits nothing yet.
+//! Critical `watch_head_mismatch` for a head whose link the copy does not hold, Critical `watch_head_forged` for such a
+//! head whose ML-DSA half does not verify, and Warning `watch_log_missing` for commands a posting names that the copy
+//! cannot get. It keeps the signed heads it sees. It proves and submits nothing yet.
 //!
 //! The chain is read through the custody providers as a strict-majority quorum (`custody::WatchReader`), and the
 //! copy is the one a standby builds (`standby::Follower`): the host that carries a connection can delay or drop
@@ -24,6 +24,10 @@ use tokio::time::sleep;
 use tracing::{error, info, warn};
 
 use crate::custody::{Observed, WatchReader};
+use crate::watch::chain::HeadVerdict;
+
+/// A posted head under its signer epoch: `(epoch, (seq, link))`.
+type EpochHead = (u64, (u64, B256));
 use crate::telemetry::{Telemetry, init_worker_telemetry};
 
 mod bucket;
@@ -148,6 +152,10 @@ pub(super) struct Watcher<'a, C> {
     signer: AccountId,
     /// Since when the chain has not read.
     unreadable: Option<Instant>,
+    /// The last posted head whose ML-DSA half was checked, and what the check found.
+    head_checked: Option<(EpochHead, HeadVerdict)>,
+    /// The last posted head whose check could not be read, whose failure is logged once.
+    head_unread: Option<EpochHead>,
 }
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
@@ -213,9 +221,12 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             open: BTreeSet::new(),
             signer: observed.signer,
             unreadable: None,
+            head_checked: None,
+            head_unread: None,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
+        watcher.check_head(&observed).await;
         watcher.judge(&observed)?;
         Ok(watcher)
     }
@@ -263,12 +274,40 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     .chain(self.open_postings.keys().copied())
                     .collect();
                 self.following.catch_up_from_bucket(&posted).await;
+                self.check_head(&observed).await;
                 self.judge(&observed)
             }
             Err(e) => {
                 note_unreadable(&mut self.unreadable, self.cfg.log_grace, &e);
                 Ok(())
             }
+        }
+    }
+}
+
+impl<C: WatchChain> Watcher<'_, C> {
+    /// Checks the ML-DSA half of the head `LogHeads` holds, once per head, when the copy does not hold its link, under
+    /// the key the copy's seals by the vault's signer verified under: a half that does not verify was signed by the
+    /// ECDSA key alone. A head whose half cannot be checked is judged as posted, its page saying so, and checked again
+    /// at the next poll.
+    pub(super) async fn check_head(&mut self, observed: &Observed) {
+        let Some((seq, link)) = observed.head else { return };
+        let head = (observed.epoch, (seq, link));
+        if self.head_checked.as_ref().is_some_and(|(checked, _)| *checked == head) {
+            return;
+        }
+        let Some(follower) = self.following.follower() else { return };
+        if follower.replica().link_at(seq).is_some_and(|held| held.link == link) {
+            return;
+        }
+        let key = follower.replica().signer_pq_key(&observed.signer).cloned();
+        match self.chain.head_verdict(observed.at, head, key.as_ref()).await {
+            Ok(verdict) => (self.head_checked, self.head_unread) = (Some((head, verdict)), None),
+            Err(e) if self.head_unread != Some(head) => {
+                warn!(seq, "the posted head's ML-DSA half could not be checked, so it is judged as posted: {e:#}");
+                self.head_unread = Some(head);
+            }
+            Err(_) => {}
         }
     }
 }

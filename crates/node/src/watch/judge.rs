@@ -10,6 +10,7 @@ use tracing::{error, info, warn};
 
 use crate::custody::Observed;
 use crate::watch::Watcher;
+use crate::watch::chain::HeadVerdict;
 use crate::watch::chain::WatchChain;
 use crate::watch::check::{Judged, Verdict};
 use crate::watch::state::State;
@@ -34,6 +35,8 @@ pub(super) enum Open {
     Missing(Judged),
     /// A posted head whose link the copy has passed and no longer retains.
     Unchecked(Judged),
+    /// A posted head the copy does not hold whose ML-DSA half does not verify: signed by the ECDSA key alone.
+    Forged(Judged),
     /// A signed head from the stream the copy holds another link for, under this signer epoch.
     StreamHead(u64),
     /// The replay refused the operator's log.
@@ -126,30 +129,47 @@ impl<C: WatchChain> Watcher<'_, C> {
                     follower.release(previous);
                 }
                 let what = Judged::Head(seq, link);
-                match self.checks.judge(what, follower, now) {
-                    Verdict::Differs { held } => {
+                let head = (observed.epoch, (seq, link));
+                let checked = self.head_checked.as_ref().filter(|(checked, _)| *checked == head).map(|(_, v)| v);
+                let forged = match checked {
+                    Some(HeadVerdict::Forged(why)) => Some(why.clone()),
+                    _ => None,
+                };
+                let unread = if self.head_unread == Some(head) { "; its ML-DSA half could not be checked" } else { "" };
+                match (self.checks.judge(what, follower, now), forged) {
+                    // A head the copy does not hold that the operator's ML-DSA key never signed is a forgery by the
+                    // ECDSA key alone, not the operator's history: the key is exposed.
+                    (Verdict::Differs { .. } | Verdict::Missing { .. } | Verdict::Unretained, Some(why)) => {
+                        error!(
+                            alert = "watch_head_forged", seq, posted_link = %link,
+                            "the LogHeads contract holds a head of signer epoch {} the copy does not, whose ML-DSA half does not verify, so the enclave's ECDSA key signed it alone: {why}",
+                            observed.epoch
+                        );
+                        open.insert(Open::Forged(what));
+                    }
+                    (Verdict::Differs { held }, None) => {
                         error!(
                             alert = "watch_head_mismatch", seq, posted_link = %link, source = "log_heads",
-                            "the LogHeads contract holds a head the copy does not: posted {link}, copy {}",
+                            "the LogHeads contract holds a head the copy does not: posted {link}, copy {}{unread}",
                             held.map_or_else(|| "none".to_owned(), |link| link.to_string())
                         );
                         open.insert(Open::Differs(what));
                     }
-                    Verdict::Missing { from, to } => {
+                    (Verdict::Missing { from, to }, None) => {
                         warn!(
                             alert = "watch_log_missing", seq, posted = %link, kind = "head",
-                            "the copy cannot get commands {from} to {to}, which a posted log head covers"
+                            "the copy cannot get commands {from} to {to}, which a posted log head covers{unread}"
                         );
                         open.insert(Open::Missing(what));
                     }
-                    Verdict::Unretained => {
+                    (Verdict::Unretained, _) => {
                         warn!(
                             alert = "watch_head_unchecked", seq, posted_link = %link,
                             "the LogHeads contract holds a head the copy has passed and no longer retains the link of"
                         );
                         open.insert(Open::Unchecked(what));
                     }
-                    Verdict::Matches | Verdict::Waiting => {}
+                    (Verdict::Matches | Verdict::Waiting, _) => {}
                 }
             }
             while let Ok(head) = self.head_rx.try_recv() {
@@ -205,7 +225,10 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Unchecked(Judged::Head(seq, link)) => {
                     info!(alert_resolved = "watch_head_unchecked", seq = *seq, posted_link = %link, "the head is no longer posted");
                 }
-                Open::Unchecked(Judged::Checkpoint(..)) | Open::Refused => {}
+                Open::Forged(Judged::Head(seq, link)) => {
+                    info!(alert_resolved = "watch_head_forged", seq = *seq, posted_link = %link, "the forged head is no longer posted");
+                }
+                Open::Unchecked(Judged::Checkpoint(..)) | Open::Forged(Judged::Checkpoint(..)) | Open::Refused => {}
             }
         }
         self.open = open;

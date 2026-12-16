@@ -73,8 +73,9 @@ async fn dev_scenario_watch_late_start() {
         finalized: Some(at),
     };
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let mut watcher =
-        Watcher::open(&cfg, Scripted { observed, events }).await.expect("the watcher starts from the bucket");
+    let mut watcher = Watcher::open(&cfg, Scripted { observed, verdict: None, asked: Default::default(), events })
+        .await
+        .expect("the watcher starts from the bucket");
     let follower = watcher.following.follower().expect("the copy is followed");
     assert_eq!(
         follower.last_seq(),

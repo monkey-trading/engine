@@ -236,3 +236,12 @@ async fn the_posted_head_kept_at_the_start_is_compared_however_far_the_replay_go
     follower.replica_mut().forget_retained();
     assert_eq!(checks.judge(Judged::Head(seq, false_link), &mut follower, now), Verdict::Unretained);
 }
+
+#[tokio::test]
+async fn the_replica_holds_the_ml_dsa_key_the_copys_seals_verified_under() {
+    let operator = scratch_dir("watch-copy-signer-key");
+    ticks(&operator, 4).await;
+    let follower = open(&operator);
+    assert_eq!(follower.replica().signer_pq_key(&signer()), Some(EnclaveKey::test_key().pq_public_key()));
+    assert_eq!(follower.replica().signer_pq_key(&AccountId([9; 20])), None, "no key for a signer that sealed nothing");
+}
