@@ -238,6 +238,7 @@ fn carries_state(path: &Path) -> Option<bool> {
 ///   key than the one `roots` names at its seq
 /// - the fetch fails (`download`), or the snapshot is refused (`open_signed`)
 /// - its checkpoint is not the one the copy holds, or its state is stamped at or after `before`
+/// - its replay state says a journal MAC is the entry right before its checkpoint, and the copy holds none there
 async fn candidate(
     fetching: Option<Fetching<'_>>,
     (dir, copy): (&Path, &Path),
@@ -247,7 +248,8 @@ async fn candidate(
     roots: &impl AcceptedRoots,
 ) -> anyhow::Result<Signed> {
     let offset = Offset { seq: listing.seq, index: listing.index };
-    let Some(LogEntry::Checkpoint(held)) = entry_at(copy, offset)?.filter(|held| match held {
+    let (before_checkpoint, held) = entry_and_before(copy, offset)?;
+    let Some(LogEntry::Checkpoint(held)) = held.filter(|held| match held {
         LogEntry::Checkpoint(held) => held.root == listing.root,
         _ => false,
     }) else {
@@ -281,6 +283,13 @@ async fn candidate(
     };
     let checked = open_signed(&path, domain, signers).and_then(|signed| {
         ensure!(signed.snapshot.checkpoint == held, "its checkpoint is not the one the copy holds at {offset}");
+        // Without the MAC its writer put there, the read from the checkpoint would not know the lines the first MAC
+        // after it binds when the host holds no segment before it, so lines put after the checkpoint would stand.
+        let mac_before = signed.snapshot.carried.as_ref().is_some_and(|carried| carried.mac_before);
+        ensure!(
+            !mac_before || matches!(before_checkpoint, Some(LogEntry::Mac(_))),
+            "the copy holds no journal MAC right before the checkpoint at {offset}, where its writer put one"
+        );
         let stamped = signed.snapshot.engine.now();
         ensure!(
             before.is_none_or(|before| stamped < before),
@@ -299,15 +308,24 @@ async fn candidate(
 /// Error cases:
 /// - the log cannot be read up to `offset` (`SegmentedLog::read_span_ahead`)
 pub(crate) fn entry_at(path: &Path, offset: Offset) -> anyhow::Result<Option<LogEntry>> {
-    let (mut at, mut found) = (None, None);
+    Ok(entry_and_before(path, offset)?.1)
+}
+
+/// The entry the log directory at `path` holds right before `offset`, in a read from the start of the segment that
+/// holds the command at its seq, and the one it holds at `offset`, if it holds them.
+/// Error cases:
+/// - the log cannot be read up to `offset` (`SegmentedLog::read_span_ahead`)
+fn entry_and_before(path: &Path, offset: Offset) -> anyhow::Result<(Option<LogEntry>, Option<LogEntry>)> {
+    let (mut at, mut before, mut found) = (None, None, None);
     SegmentedLog::read_span_ahead(path, offset.seq, |entry| {
         let here = log::offset_of(at, &entry)?;
         at = Some(here);
         if here < offset {
+            before = Some(entry);
             return Ok(());
         }
         found = (here == offset).then_some(entry);
         Err(Stop.into())
     })?;
-    Ok(found)
+    Ok((before, found))
 }

@@ -180,6 +180,8 @@ impl SignerKey {
     }
 }
 
+#[cfg(test)]
+mod checkpoint_tests;
 pub(crate) mod frontier;
 pub(crate) mod lines;
 #[cfg(test)]

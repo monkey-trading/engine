@@ -291,6 +291,25 @@ fn plant(dir: &std::path::Path, entry: &crate::log::SignerKey, at: impl Fn(&[&[u
     None
 }
 
+/// Puts `entry` in place of the entry right before the checkpoint at `seq` of the log in `dir`, every other line keeping
+/// its bytes and every entry its offset, and relists that segment: a host that took away what the writer put there.
+/// Returns the entry it replaced.
+pub fn replace_before_checkpoint(dir: &std::path::Path, seq: u64, entry: &LogEntry) -> LogEntry {
+    let replacing = [serde_json::to_vec(entry).unwrap(), b"\n".to_vec()].concat();
+    let file = segment_of(dir, seq);
+    let bytes = std::fs::read(dir.join(&file)).unwrap();
+    let mut lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+    let at = lines
+        .iter()
+        .position(|line| matches!(entry_of(line), Some(LogEntry::Checkpoint(checkpoint)) if checkpoint.seq == seq))
+        .filter(|at| *at > 0)
+        .expect("a checkpoint at the seq after an entry of its segment");
+    let replaced = entry_of(lines[at - 1]).expect("an entry before the checkpoint");
+    lines[at - 1] = &replacing;
+    relist(dir, &file, &lines.concat());
+    replaced
+}
+
 /// The entry `line` holds, if it holds one.
 fn entry_of(line: &[u8]) -> Option<LogEntry> {
     serde_json::from_slice(line).ok()

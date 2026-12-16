@@ -33,6 +33,8 @@ pub(crate) struct Fold {
     access: crate::sequencer::access::AccessAlerts,
     /// The seq of the checkpoint folded last, while no entry has followed it.
     at_checkpoint: Option<u64>,
+    /// Whether the entry folded last is a journal MAC, which a checkpoint after it notes (`Carried::mac_before`).
+    after_mac: bool,
 }
 
 impl Fold {
@@ -76,9 +78,11 @@ impl Fold {
             sealed_by: replay.origin.cover().sealed_by().clone(),
             pq_keys: replay.origin.cover().keys().iter().map(|(signer, key)| (*signer, key.to_base64())).collect(),
             pq_candidates: replay.origin.cover().candidates().iter().map(|(by, key)| (*by, key.to_base64())).collect(),
+            mac_before: replay.origin.mac_before(),
         };
         let (links, approved, access) = (replay.recent.clone(), replay.approved.clone(), replay.access_alerts.clone());
-        Ok(Self { state, links, authorized, approved, access, at_checkpoint })
+        let after_mac = matches!(replay.origin.tail(), crate::sequencer::origin::tail::Tail::Mac { .. });
+        Ok(Self { state, links, authorized, approved, access, at_checkpoint, after_mac })
     }
 
     /// The state a daily snapshot of the checkpoint at `seq`, folded last, carries.
@@ -154,19 +158,19 @@ impl Fold {
         if self.links.len() > PrefixRing::CAPACITY {
             self.links.pop_front();
         }
-        self.at_checkpoint = None;
+        (self.at_checkpoint, self.after_mac) = (None, false);
         Ok(())
     }
 
     /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, a `pq`
     /// seal, its signer's last seal then being the command it names and the candidate key it verifies under adopted
     /// (`adopt`), or a `signer` entry, whose key is then a candidate unless its signer has one adopted; a MAC folds
-    /// nothing.
+    /// nothing but that a checkpoint right after it follows one (`Carried::mac_before`).
     /// Error cases:
     /// - as `withdrawal` and `checkpoint`, or a `signer` entry's key does not decode
     pub(crate) fn entry(&mut self, entry: &crate::log::LogEntry) -> anyhow::Result<()> {
         use crate::log::LogEntry;
-        match entry {
+        let folded = match entry {
             LogEntry::Withdrawal(withdrawal) => self.withdrawal(withdrawal),
             LogEntry::Checkpoint(checkpoint) => self.checkpoint(checkpoint),
             LogEntry::Pq(seal) => {
@@ -189,7 +193,9 @@ impl Fold {
                 Ok(())
             }
             LogEntry::Command(_) | LogEntry::Mac(_) => Ok(()),
-        }
+        };
+        self.after_mac = matches!(entry, LogEntry::Mac(_));
+        folded
     }
 
     /// Adopts, for `seal`'s signer with no key adopted, the newest of its candidate keys that `seal` verifies under, its
@@ -226,7 +232,7 @@ impl Fold {
             self.approved.pop_front();
         }
         self.state.signed.insert(key);
-        self.at_checkpoint = None;
+        (self.at_checkpoint, self.after_mac) = (None, false);
         Ok(())
     }
 
@@ -244,7 +250,8 @@ impl Fold {
         state.checkpoint_signers.insert(checkpoint.signer.parse().context("the checkpoint's signer")?);
         state.checkpoints += 1;
         state.genesis.checkpoint();
-        self.at_checkpoint = Some(checkpoint.seq);
+        state.mac_before = self.after_mac;
+        (self.at_checkpoint, self.after_mac) = (Some(checkpoint.seq), false);
         Ok(())
     }
 }

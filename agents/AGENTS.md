@@ -349,7 +349,7 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/journal.rs`, #1597: `pq` entries, each its signer's ML-DSA seal over a command's seal link, the
   cumulative prefix and its previous seal's seq, signed on a `pq-seal` thread and appended to the next batch, a second
   or more after the last, at the next second once the log goes quiet, before every checkpoint entry, and at a drain or
-  stop; a `mac` at the end of every batch and of every segment, under a key derived from the journal key; a `signer`
+  stop; a `mac` at the end of every batch and of every segment and right before every checkpoint entry, under a key derived from the journal key; a `signer`
   entry with the key in each segment before its first seal; `sequencer/origin/pq.rs` the rule every replay, replica
   and standby holds a signer to whose identity names an ML-DSA key, the seal-ahead workers checking the seals, and
   `engine replay`'s `--pq-key` and "PQ-covered through seq N; M commands after it"; `log/journal/frontier.rs` a
@@ -538,8 +538,9 @@ an index: load only the rule whose hint matches the current action.
   busy on skipped, its drop waiting at most 2 s, Warning `daily_snapshot_failed`; each carrying, beside the engine, the
   replay state a replay of the log holds after its checkpoint (`sequencer/replay/carried.rs`: the command count, prefix
   and latest links, checkpoint accounting, genesis progress, activations, parameters' seq, every checkpoint's signer and
-  root, turn takings, approvals in payout order with their latest authorizations and deferred approvals, and each
-  signer's last `pq` seal and ML-DSA key), which the stats worker folds beside its copy (`sequencer/replay/fold.rs`,
+  root, turn takings, approvals in payout order with their latest authorizations and deferred approvals, each
+  signer's last `pq` seal and ML-DSA key, and whether a `mac` is the entry right before the checkpoint, which a start
+  from the snapshot then requires there), which the stats worker folds beside its copy (`sequencer/replay/fold.rs`,
   seeded from the replay a start ends with), and the history
   anchors (`daily_snapshots/history.rs`: the dashboard record at the checkpoint, and the marks cache's chain anchors, as
   the marks task's frozen copy of the cache at the checkpoint holds them, with a Merkle-Patricia root over the copy's

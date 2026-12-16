@@ -45,6 +45,9 @@ pub(crate) struct Origin {
     cover: Cover,
     /// Where the replay's read ended (`ended_with`).
     tail: tail::Tail,
+    /// Whether a journal MAC is the entry right before the last checkpoint the replay applied, or before the snapshot's
+    /// it went on from, as a daily snapshot of that checkpoint carries it (`Carried::mac_before`).
+    mac_before: bool,
     /// The offset of the read's last entry and the seal link after it, if it applied one.
     end: Option<(Offset, B256)>,
     /// This enclave's journal, for its own recovery's replay, and where the read stands in its writes (`journal`).
@@ -192,6 +195,17 @@ impl Origin {
         self.cover.resume_candidates(candidates);
     }
 
+    /// Takes whether a journal MAC is the entry right before the checkpoint of the snapshot a replay goes on from, as
+    /// the snapshot carries it.
+    pub(crate) fn resume_mac_before(&mut self, mac_before: bool) {
+        self.mac_before = mac_before;
+    }
+
+    /// Whether a journal MAC is the entry right before the last checkpoint the replay applied (`mac_before`).
+    pub(crate) fn mac_before(&self) -> bool {
+        self.mac_before
+    }
+
     /// Records the cumulative prefix after the command last taken, which a seal over it names.
     pub(crate) fn prefix(&mut self, prefix: engine_core::eip712::B256) {
         self.cover.prefix(prefix);
@@ -336,6 +350,8 @@ impl Origin {
     ) -> anyhow::Result<()> {
         self.seals.end_run()?;
         self.cover.checkpoint()?;
+        // The tail is still the entry before the checkpoint's (`ended_with`).
+        self.mac_before = matches!(self.tail, tail::Tail::Mac { .. });
         self.link = checkpoint_link(checkpoint)?;
         if authenticated {
             ensure!(

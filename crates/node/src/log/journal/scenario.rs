@@ -69,15 +69,19 @@ async fn dev_scenario_pq_covered_log() {
     node.stop().await;
     let entries = log_entries(&dir);
 
-    // Seals a second or more apart, each segment's key before its first, and one before every checkpoint entry.
+    // Seals a second or more apart, each segment's key before its first, and one before every checkpoint entry, with a
+    // MAC between them, which a read from the checkpoint starts the lines the next MAC binds at.
     let seals = entries.iter().filter(|entry| matches!(entry, LogEntry::Pq(_))).count();
     assert!(seals >= 3, "{seals} seals in {FLOW:?} of flow and its checkpoints");
     assert!(entries.iter().any(|entry| matches!(entry, LogEntry::Signer(_))), "no signer entry");
+    let checkpoints = entries.iter().filter(|entry| matches!(entry, LogEntry::Checkpoint(_))).count();
+    assert!(checkpoints >= 2, "{checkpoints} checkpoints in {FLOW:?} of flow");
     for (index, entry) in entries.iter().enumerate() {
         if let LogEntry::Checkpoint(checkpoint) = entry {
             assert!(
-                matches!(&entries[index - 1], LogEntry::Pq(seal) if seal.seq == checkpoint.seq),
-                "the checkpoint at seq {} follows no seal of it",
+                matches!(&entries[index - 1], LogEntry::Mac(_))
+                    && matches!(&entries[index - 2], LogEntry::Pq(seal) if seal.seq == checkpoint.seq),
+                "the checkpoint at seq {} follows no seal of it and a MAC after the seal",
                 checkpoint.seq
             );
         }
@@ -93,12 +97,14 @@ async fn dev_scenario_pq_covered_log() {
         );
     }
 
-    // One run's seal removed: the one before a checkpoint in the middle of the log.
+    // One run's seal removed: the one before a checkpoint in the middle of the log, the MAC between them.
     let removed = entries
         .iter()
         .enumerate()
         .filter(|(index, entry)| {
-            matches!(entry, LogEntry::Pq(_)) && matches!(entries.get(index + 1), Some(LogEntry::Checkpoint(_)))
+            matches!(entry, LogEntry::Pq(_))
+                && matches!(entries.get(index + 1), Some(LogEntry::Mac(_)))
+                && matches!(entries.get(index + 2), Some(LogEntry::Checkpoint(_)))
         })
         .map(|(index, _)| index)
         .nth(1)
