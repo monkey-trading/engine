@@ -1,7 +1,7 @@
 //! A member's caller around the chain head's ML-DSA half: a promotion waits for the newest head's verification within
-//! a heartbeat interval, the stream's half goes to `verifyHead` only when it is the posted one, a check that stays
-//! unreadable pages Warning `liveness_head_unchecked` until one reads, and the first head it stands on after a start
-//! ends a `log_head_pq_invalid` episode an earlier process left open.
+//! a heartbeat interval from its own first failure, the stream's half goes to `verifyHead` only when it is the posted
+//! one, a check that stays unreadable pages Warning `liveness_head_unchecked` until one reads, and the first head it
+//! stands on after a start ends a `log_head_pq_invalid` episode an earlier process left open.
 
 use std::sync::Arc;
 
@@ -59,6 +59,33 @@ async fn a_promotion_waits_a_heartbeat_interval_for_the_newest_heads_verificatio
     task.abort();
     assert!(promotions(&sent) > 0, "and goes on a heartbeat interval after the first failure");
     assert!(calls_to(&sent, crate::liveness::fake::LOG_HEADS, verifyHeadCall::SELECTOR).is_empty());
+}
+
+/// The wait counts from the first failure for the promotion due now: a poll that decides no promotion clears it, so a
+/// promotion due again later in the epoch waits a heartbeat interval from its own first failure.
+#[tokio::test(start_paused = true)]
+async fn a_promotion_due_again_waits_from_its_own_first_failure() {
+    let chain = chain(None);
+    chain.set(|state| {
+        state.verified = (3, 0);
+        state.due_at = state.time;
+    });
+    let caller = caller(chain.clone(), Copy::default());
+    let sent = caller.sending.clone();
+    let task = tokio::spawn(caller.run());
+    tokio::time::sleep(POLLS).await;
+    chain.set(|state| {
+        state.due_at = u64::MAX;
+        state.time += state.interval;
+    });
+    tokio::time::sleep(POLLS).await;
+    chain.set(|state| state.due_at = state.time);
+    tokio::time::sleep(POLLS).await;
+    assert_eq!(promotions(&sent), 0, "the promotion due again waits though the first failure was an interval ago");
+    chain.set(|state| state.time += state.interval);
+    tokio::time::sleep(POLLS).await;
+    task.abort();
+    assert!(promotions(&sent) > 0, "and goes on a heartbeat interval after its own first failure");
 }
 
 /// A held head can repeat another's seq and link with another half: the stream's half goes to `verifyHead` only when

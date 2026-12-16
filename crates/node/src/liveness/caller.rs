@@ -200,7 +200,8 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         // brings from then on is read for at once, by the later of that block time and the clock.
         let mut stale_at: Option<(u64, u64)> = None;
         let mut heads = ChainHeads::new(self.keys.clone());
-        // The epoch and chain time of the first failure in a row to verify the newest head before a promotion.
+        // The epoch and chain time of the first failure in a row to verify the newest head before the promotion due
+        // now; a poll that decides no promotion clears it.
         let mut verifying = None;
         loop {
             let woken = tokio::select! {
@@ -269,6 +270,7 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                 ?decided,
                 "the liveness caller read the chain"
             );
+            verifying = verifying.filter(|_| decided.iter().any(|call| matches!(call, Call::Promote)));
             if unowned && !decided.iter().any(|call| matches!(call, Call::Skip | Call::Promote)) {
                 unowned = false;
                 info!(alert_resolved = "liveness_key_holder_unknown", "no skip or promotion is due");
@@ -357,7 +359,7 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
     /// chain refused the head's half (`verify_newest`), so the verified head stands; after a read or send failure, only
     /// once the failures have lasted a heartbeat interval of chain time from the first, so that a head whose half no
     /// provider shows holds no promotion off for longer. `failing` holds the epoch and time of the first failure in a
-    /// row.
+    /// row for the promotion due now, which `run` clears on a poll that decides none.
     async fn verified_before_promotion(&self, view: &View, now: u64, failing: &mut Option<(u64, u64)>) -> bool {
         let time = view.time.max(now);
         if self.verify_newest(view.epoch).await {
