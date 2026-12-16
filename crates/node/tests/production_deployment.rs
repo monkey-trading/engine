@@ -1,5 +1,6 @@
 //! The launch deployment's inputs, `ops/runbooks/production-deployment.toml`, hold the owner's decision
-//! of 2026-11-14 on #436 for the contracts' constructors and the operator's two initialisations, and on
+//! of 2026-11-14 on #436 for the contracts' constructors and the operator's two initialisations, on #360 (of
+//! 2026-11-01) for the operator registry's parameters and bounds, and on
 //! #1175 for the operator schedule's and the parameter vote's, the contracts would accept them, and the
 //! deploy runbook's commands carry them, and record the vote and the fault proof in the schedule's
 //! governance record.
@@ -23,6 +24,7 @@ struct Inputs {
     vault: Vault,
     minter: Minter,
     staking: Staking,
+    registry: Registry,
     init_staking: InitStaking,
     schedule: Schedule,
     parameter_vote: ParameterVote,
@@ -54,6 +56,45 @@ struct Minter {
 struct Staking {
     epoch: u64,
     cooldown: u64,
+}
+
+/// `OperatorRegistry`'s parameters in force and the bounds the timelock may later set them within.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registry {
+    parameters: RegistryValues,
+    minimums: RegistryValues,
+    maximums: RegistryValues,
+}
+
+/// `OperatorRegistry.Parameters`, in the struct's order: seconds but for the basis points and the cap, with the
+/// minimum self-bond as basis points of MONKEY's maximum supply.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryValues {
+    epoch_length: u64,
+    finality_margin: u64,
+    eligibility_bps: u64,
+    quorum_bps: u64,
+    max_candidates: u64,
+    min_self_bond_bps: u64,
+    liveness_timeout: u64,
+}
+
+impl RegistryValues {
+    /// The values as the constructor's tuple prints them, the self-bond in MONKEY base units of `max_supply`.
+    fn tuple(self, max_supply: u128) -> String {
+        format!(
+            "\"({},{},{},{},{},{},{})\"",
+            self.epoch_length,
+            self.finality_margin,
+            self.eligibility_bps,
+            self.quorum_bps,
+            self.max_candidates,
+            max_supply * u128::from(self.min_self_bond_bps) / u128::from(BPS),
+            self.liveness_timeout
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -125,6 +166,9 @@ const DAY: u64 = 86_400;
 const MAX_DETECTION: u64 = 600;
 const MAX_HEAD_BLOCKS: u64 = 256;
 const STOP_MARGIN: u64 = 15;
+/// `OperatorRegistry.CANDIDATE_LIMIT` and its basis points.
+const CANDIDATE_LIMIT: u64 = 100;
+const BPS: u64 = 10_000;
 /// `ParameterVote.MAX_WINDOW`.
 const MAX_VOTE_WINDOW: u64 = 30 * DAY;
 
@@ -154,6 +198,79 @@ fn every_value_is_the_owners_decision_on_436() {
 fn the_staking_cooldown_covers_at_least_one_epoch() {
     let Staking { epoch, cooldown } = inputs().staking;
     assert!(epoch > 0 && cooldown >= epoch, "Staking's constructor refuses a cooldown below the epoch");
+}
+
+/// MONKEY's maximum supply, `2 x PERIODS_PER_HALVING x period_budget`, in base units.
+fn max_supply() -> u128 {
+    inputs().minter.period_budget.0 * 2 * u128::from(PERIODS_PER_HALVING)
+}
+
+#[test]
+fn every_registry_value_is_the_owners_decision_on_360() {
+    let Registry { parameters: p, minimums: lo, maximums: hi } = inputs().registry;
+    let row = |v: RegistryValues| {
+        (
+            (v.epoch_length, v.finality_margin),
+            (v.eligibility_bps, v.quorum_bps, v.max_candidates),
+            (v.min_self_bond_bps, v.liveness_timeout),
+        )
+    };
+    // A 14 day epoch (8 to 30), a 1 day finality margin (1 hour to 7 days), 1% eligibility (0.1 to 10%), 25%
+    // quorum (10 to 50%), 25 candidates (3 to 100), a self-bond of 0.1% of the maximum supply (0.01 to 1%) and a
+    // 3 day liveness timeout (1 to 7 days).
+    assert_eq!(row(p), ((14 * DAY, DAY), (100, 2_500, 25), (10, 3 * DAY)));
+    assert_eq!(row(lo), ((8 * DAY, 3_600), (10, 1_000, 3), (1, DAY)));
+    assert_eq!(row(hi), ((30 * DAY, 7 * DAY), (1_000, 5_000, 100), (100, 7 * DAY)));
+    // 0.1%, 0.01% and 1% of 5,256,000,000 MONKEY, in base units.
+    assert_eq!(u128::from(p.min_self_bond_bps) * max_supply() / u128::from(BPS), 5_256_000 * 10u128.pow(18));
+    assert_eq!(u128::from(lo.min_self_bond_bps) * max_supply() / u128::from(BPS), 525_600 * 10u128.pow(18));
+    assert_eq!(u128::from(hi.min_self_bond_bps) * max_supply() / u128::from(BPS), 52_560_000 * 10u128.pow(18));
+}
+
+#[test]
+fn the_registry_accepts_the_values() {
+    let Registry { parameters: p, minimums: lo, maximums: hi } = inputs().registry;
+    let (timelock, vault) = (inputs().timelock, inputs().vault);
+    let fields = |v: RegistryValues| {
+        [
+            v.epoch_length,
+            v.finality_margin,
+            v.eligibility_bps,
+            v.quorum_bps,
+            v.max_candidates,
+            v.min_self_bond_bps,
+            v.liveness_timeout,
+        ]
+    };
+    // `_checkBounds`: each parameter within its bounds, and each bound in order.
+    let (p, lo, hi) = (fields(p), fields(lo), fields(hi));
+    assert!((0..7).all(|i| lo[i] <= p[i] && p[i] <= hi[i]), "{p:?} within {lo:?} and {hi:?}");
+    // The constructor's `InvalidBounds`: a nonzero epoch, liveness timeout and candidate cap at the lowest, shares
+    // within 100% and a cap within `CANDIDATE_LIMIT` at the highest. The eligibility and quorum minimums are
+    // nonzero too (#1515), and `setCustody` refuses an election epoch under a day.
+    assert!(lo[0] >= DAY && lo[6] > 0 && lo[4] > 0);
+    assert!(lo[2] > 0 && lo[3] > 0 && hi[2] <= BPS && hi[3] <= BPS && hi[4] <= CANDIDATE_LIMIT);
+    assert!(hi[5] <= BPS, "the self-bond is a share of the maximum supply");
+    // The registry's longest liveness timeout and the timelock's delay stay under the exit period.
+    assert!(hi[6] + timelock.min_delay < vault.exit_period);
+}
+
+#[test]
+fn the_runbooks_registry_deployment_carries_the_inputs() {
+    let Registry { parameters, minimums, maximums } = inputs().registry;
+    let supply = max_supply();
+    let staking = inputs().staking;
+    let args = format!("{} {} {}", parameters.tuple(supply), minimums.tuple(supply), maximums.tuple(supply));
+    let (cooldown, epoch) = (staking.cooldown, staking.epoch);
+    let runbook = fs::read_to_string(RUNBOOK).unwrap();
+    let line = runbook
+        .lines()
+        .find(|line| line.contains("OperatorRegistry.sol:OperatorRegistry"))
+        .expect("the runbook deploys the registry");
+    let prefix = format!("--constructor-args $MONKEY {cooldown} {epoch} $TIMELOCK ");
+    assert!(line.contains(&prefix), "the runbook's registry deployment lacks `{prefix}`");
+    // The tuples follow the initial operator's, in order and at the end.
+    assert!(line.trim().ends_with(&args), "the runbook's registry deployment lacks `{args}`");
 }
 
 #[test]

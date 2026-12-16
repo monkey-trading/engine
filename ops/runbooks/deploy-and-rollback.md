@@ -535,9 +535,16 @@ again before the registry records it.**
      a placeholder launch digest and configuration hash, since the first release does not exist yet
      (see below);
    - the parameters in force, which are the launch values that
-     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists;
-   - the lowest and the highest value that the timelock may later set for each parameter, which
-     the owner chooses.
+     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists, as the
+     tuple of `[registry.parameters]`: the epoch length and the finality margin in seconds, the
+     eligibility and the quorum in basis points, the candidate cap, the minimum self-bond in MONKEY
+     base units and the liveness timeout in seconds;
+   - the lowest and the highest value that the timelock may later set for each parameter, as the
+     tuples of `[registry.minimums]` and `[registry.maximums]`, in the same order. The owner decided
+     them on #360, and they cannot change once the registry is deployed. The self-bond's three values
+     are shares of MONKEY's maximum supply, `2 x 26,280 x` the minter's `period_budget`, so
+     5,256,000,000 MONKEY at the launch budget: 5,256,000 MONKEY in force, 525,600 as the lowest and
+     52,560,000 as the highest.
 
    The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and
    with `ZeroAddress` when the initial admin key is zero. It reverts with `InvalidBounds` when the
@@ -553,8 +560,26 @@ again before the registry records it.**
    PLACEHOLDER_CONFIG_HASH=$(cast keccak 'registry placeholder configuration')
    ```
 
-   The digest is 48 bytes, as a launch measurement is. While rotation is off, the placeholder
-   changes nothing: the vault names its own release, which
+   The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then deploy
+   the registry with the operator's admin key, the placeholder release and the values of
+   [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch, the
+   reverse of the order in `[staking]`:
+
+   ```shell
+   MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
+   forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
+   ```
+
+   Set `REGISTRY` to the address that the command prints, which must be the planned one, and check
+   the parameters in force and both bounds against the file:
+
+   ```shell
+   cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   cast call $REGISTRY 'minimums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   cast call $REGISTRY 'maximums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
+   ```
+
+   While rotation is off, the placeholder changes nothing: the vault names its own release, which
    [First deployment](#first-deployment) sets. The registry's operator release must equal the
    vault's before rotation turns on, and
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
@@ -1349,15 +1374,18 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
-   staging's own `$START` in place of the file's `start` in the minter's deployment: a whole hour far
-   enough ahead to reach and sign sub-step 6's instructions before it. A
-   trading server started with new keys refuses to start while the registry's rotation is off, and
+   staging's own registry bounds in place of the file's (sub-step 1) and staging's own `$START` in place of
+   the file's `start` in the minter's deployment: a whole hour far enough ahead to reach and sign sub-step 6's
+   instructions before it. A trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
-   1. Give the registry staging's parameters, as its constructor's parameters or later through the
-      timelock, within the bounds the deployment set: a minimum self-bond of 0, since no candidate
-      holds MONKEY before the engine emits it, a one-day epoch, the shortest a schedule allows, so
-      that the close that adopts the first rotation set can be made a day after the registry's
-      deployment, and a finality margin of 0, so that a set takes effect seven days after its close.
+   1. Give the registry staging's own parameters and bounds in step 5 of [Deploy the contracts](#deploy-the-contracts), in place of the
+      file's, since the bounds cannot change after the registry is deployed and production's forbid
+      them: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
+      one-day epoch, the shortest a schedule allows, so that the close that adopts the first rotation
+      set can be made a day after the registry's deployment, and a finality margin of 0, so that a
+      set takes effect seven days after its close. Staging's parameters are
+      `"(86400,0,100,2500,25,0,259200)"`, its lowest values `"(86400,0,0,0,1,0,3600)"` and its highest
+      `"(2419200,604800,10000,10000,100,<MONKEY's maximum supply in base units>,1209600)"`.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
       `staging.toml`, and approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
