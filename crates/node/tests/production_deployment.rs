@@ -91,7 +91,7 @@ impl RegistryValues {
             self.eligibility_bps,
             self.quorum_bps,
             self.max_candidates,
-            max_supply * u128::from(self.min_self_bond_bps) / 10_000,
+            max_supply * u128::from(self.min_self_bond_bps) / u128::from(BPS),
             self.liveness_timeout
         )
     }
@@ -222,9 +222,9 @@ fn every_registry_value_is_the_owners_decision_on_360() {
     assert_eq!(row(lo), ((8 * DAY, 3_600), (10, 1_000, 3), (1, DAY)));
     assert_eq!(row(hi), ((30 * DAY, 7 * DAY), (1_000, 5_000, 100), (100, 7 * DAY)));
     // 0.1%, 0.01% and 1% of 5,256,000,000 MONKEY, in base units.
-    assert_eq!(u128::from(p.min_self_bond_bps) * max_supply() / 10_000, 5_256_000 * 10u128.pow(18));
-    assert_eq!(u128::from(lo.min_self_bond_bps) * max_supply() / 10_000, 525_600 * 10u128.pow(18));
-    assert_eq!(u128::from(hi.min_self_bond_bps) * max_supply() / 10_000, 52_560_000 * 10u128.pow(18));
+    assert_eq!(u128::from(p.min_self_bond_bps) * max_supply() / u128::from(BPS), 5_256_000 * 10u128.pow(18));
+    assert_eq!(u128::from(lo.min_self_bond_bps) * max_supply() / u128::from(BPS), 525_600 * 10u128.pow(18));
+    assert_eq!(u128::from(hi.min_self_bond_bps) * max_supply() / u128::from(BPS), 52_560_000 * 10u128.pow(18));
 }
 
 #[test]

@@ -560,16 +560,18 @@ again before the registry records it.**
    PLACEHOLDER_CONFIG_HASH=$(cast keccak 'registry placeholder configuration')
    ```
 
-   The digest is 48 bytes, as a launch measurement is. Deploy the registry with the operator's admin
-   key, the placeholder release and the file's values:
+   The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then deploy
+   the registry with the operator's admin key, the placeholder release and the values of
+   [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch, the
+   reverse of the order in `[staking]`:
 
    ```shell
+   MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
    forge create src/OperatorRegistry.sol:OperatorRegistry --rpc-url $RPC --account <deployer> --broadcast --constructor-args $MONKEY 2419200 86400 $TIMELOCK "(<admin key>,$PLACEHOLDER_DIGEST,$PLACEHOLDER_CONFIG_HASH)" "(1209600,86400,100,2500,25,5256000000000000000000000,259200)" "(691200,3600,10,1000,3,525600000000000000000000,86400)" "(2592000,604800,1000,5000,100,52560000000000000000000000,604800)"
    ```
 
-   Set `MONKEY` to the token's address, `MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)`.
-   The cooldown comes before the epoch, the reverse of the order in `[staking]`. Set `REGISTRY` to the address that the command prints, which must be
-   the planned one, and check the parameters in force against the file:
+   Set `REGISTRY` to the address that the command prints, which must be the planned one, and check
+   the parameters in force and both bounds against the file:
 
    ```shell
    cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
@@ -577,8 +579,7 @@ again before the registry records it.**
    cast call $REGISTRY 'maximums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
    ```
 
-   While rotation is off, the placeholder
-   changes nothing: the vault names its own release, which
+   While rotation is off, the placeholder changes nothing: the vault names its own release, which
    [First deployment](#first-deployment) sets. The registry's operator release must equal the
    vault's before rotation turns on, and
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
@@ -1377,11 +1378,14 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    enough ahead to reach and sign sub-step 6's instructions before it. A
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
-   1. Give the registry staging's parameters, as its constructor's parameters or later through the
-      timelock, within the bounds the deployment set: a minimum self-bond of 0, since no candidate
-      holds MONKEY before the engine emits it, a one-day epoch, the shortest a schedule allows, so
-      that the close that adopts the first rotation set can be made a day after the registry's
-      deployment, and a finality margin of 0, so that a set takes effect seven days after its close.
+   1. Give the registry staging's own parameters and bounds in step 5's constructor in place of the
+      file's, since the bounds cannot change after the registry is deployed and production's forbid
+      them: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
+      one-day epoch, the shortest a schedule allows, so that the close that adopts the first rotation
+      set can be made a day after the registry's deployment, and a finality margin of 0, so that a
+      set takes effect seven days after its close. Staging's parameters are
+      `"(86400,0,100,2500,25,0,259200)"`, its lowest values `"(86400,0,0,0,1,0,3600)"` and its highest
+      `"(2419200,604800,10000,10000,100,<MONKEY's maximum supply in base units>,1209600)"`.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
       `staging.toml`, and approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
