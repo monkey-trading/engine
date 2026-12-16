@@ -264,8 +264,8 @@ mod skip;
 
 /// An incumbent that accepts the stream's connection and never completes its handshake holds neither
 /// catch-up before the take, the copy's opened at the turn nor the take's own, past its budget: the
-/// predecessor is asked well within `FETCH_TIMEOUT`, and the catch-up that never reached the incumbent
-/// says so at warn level.
+/// predecessor is asked well within `FETCH_TIMEOUT`, and each catch-up, which never reached the incumbent,
+/// has said so at warn level by then.
 #[tokio::test]
 async fn an_incumbent_that_stalls_its_handshake_holds_the_catch_ups_to_their_budgets() {
     let (_guard, mut logged) = crate::test_support::capture_field("message");
@@ -288,38 +288,26 @@ async fn an_incumbent_that_stalls_its_handshake_holds_the_catch_ups_to_their_bud
         }
         started.elapsed()
     };
-    let mut turn = std::pin::pin!(member.until_turn());
     let waited = tokio::select! {
         waited = drive => waited,
-        _ = &mut turn => panic!("the member left its turn before asking the predecessor"),
+        _ = member.until_turn() => panic!("the member left its turn before asking the predecessor"),
     };
-    assert!(waited < crate::standby::FETCH_TIMEOUT / 3, "the predecessor was asked after {waited:?}");
-    // The warning is logged by the take's follow of the incumbent while the predecessor answers, after the ask:
-    // the member goes on running while it is waited for, within a bound, and every event seen is kept so a
-    // failure names the path the take went through (#1659).
-    let mut seen = Vec::new();
-    let waiting = async {
-        let mut running = true;
-        loop {
-            tokio::select! {
-                event = logged.recv() => {
-                    let Some(event) = event else { return false };
-                    let warned = event["level"] == "WARN" && event["message"].contains("connected");
-                    seen.push(format!("{} {}", event["level"], event["message"]));
-                    if warned {
-                        return true;
-                    }
-                }
-                _ = &mut turn, if running => running = false,
-            }
-        }
-    };
-    let warned = tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.unwrap_or(false);
     served.abort();
     holding.abort();
-    assert!(
-        warned,
-        "a catch-up that never reached the incumbent did not warn: the predecessor was asked after {waited:?}; \
-         events logged in order: {seen:#?}"
-    );
+    assert!(waited < crate::standby::FETCH_TIMEOUT / 3, "the predecessor was asked after {waited:?}");
+    // Each catch-up ends before the take connects, so its warning is logged before the predecessor is asked. Its work
+    // and its budget end together, so the warning names either as what ended it while it still connected (#1659).
+    let warnings: Vec<String> = std::iter::from_fn(|| logged.try_recv().ok())
+        .filter(|event| event["level"] == "WARN")
+        .map(|event| event["message"].clone())
+        .collect();
+    let catch_ups =
+        ["catching the copy up before this member's turn failed", "catching the copy up before the tail failed"];
+    for catch_up in catch_ups {
+        let warned = warnings.iter().any(|warning| {
+            warning.starts_with(catch_up)
+                && (warning.contains("connected") || warning.contains("took the stint's budget"))
+        });
+        assert!(warned, "no warning {catch_up:?} before the predecessor was asked; warnings in order: {warnings:#?}");
+    }
 }
