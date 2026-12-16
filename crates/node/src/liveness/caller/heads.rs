@@ -3,7 +3,7 @@
 //! operator's liveness rule, it checks the head's ML-DSA half: a head the stream brought already had its pair checked
 //! by the follower; any other's half is read from the head's log and verified under the key the member holds for the
 //! vault's signer (`log_heads::pq::verdict`). A head whose half fails is never recorded, and raises Critical
-//! `log_head_pq_invalid` for its epoch; a check that stays unreadable raises Warning `liveness_head_unchecked`. Before a
+//! `log_head_pq_invalid`; a check that stays unreadable raises Warning `liveness_head_unchecked`. Before a
 //! promotion, which fixes the epoch's verified head, the caller makes the chain's newest head the verified one when it
 //! is not (`LogHeads.verifyHead`), with its posted half.
 
@@ -84,14 +84,15 @@ impl ChainHeads {
                 if let Some((epoch, was, false)) = self.checked.replace((view.epoch, head, false)) {
                     info!(
                         alert_resolved = "log_head_pq_invalid",
-                        epoch, "the forged log head at seq {} is no longer the epoch's posted head", was.seq
+                        "the forged log head of signer epoch {epoch} at seq {} is no longer the epoch's posted head",
+                        was.seq
                     );
                 }
                 error!(
                     alert = "log_head_pq_invalid",
-                    epoch = view.epoch,
-                    "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not the vault's signer's \
-                     ({why}): its ECDSA half was forged; this member records nothing of it",
+                    "the on-chain log head of signer epoch {} at seq {} (link {}) carries an ML-DSA half that is not \
+                     the vault's signer's ({why}): its ECDSA half was forged; this member records nothing of it",
+                    view.epoch,
                     head.seq,
                     head.link
                 );
@@ -124,7 +125,8 @@ impl ChainHeads {
             self.reconciled = true;
             info!(
                 alert_resolved = "log_head_pq_invalid",
-                epoch, "the forged log head at seq {} is no longer the epoch's posted head", forged.seq
+                "the forged log head of signer epoch {epoch} at seq {} is no longer the epoch's posted head",
+                forged.seq
             );
         }
     }
@@ -137,10 +139,10 @@ impl ChainHeads {
     }
 
     /// Signer epoch `epoch`'s chain head is the signer's. The first time since a start, this ends a
-    /// `log_head_pq_invalid` episode for the epoch that an earlier process opened; one with none open is dropped.
+    /// `log_head_pq_invalid` episode an earlier process opened, under any epoch; one with none open is dropped.
     fn stands(&mut self, epoch: u64) {
         if !std::mem::replace(&mut self.reconciled, true) {
-            info!(alert_resolved = "log_head_pq_invalid", epoch, "the epoch's chain head is not forged");
+            info!(alert_resolved = "log_head_pq_invalid", "signer epoch {epoch}'s chain head is not forged");
         }
     }
 }

@@ -163,3 +163,21 @@ async fn the_walk_ends_at_an_epoch_of_another_pair() {
     ]));
     assert_eq!(anchor(&block).await, None, "another key's current epoch starts no walk");
 }
+
+/// Every page and resolution of `log_head_pq_invalid` is one episode, whatever epoch its head is in: the first head the
+/// poster stands on after a start ends the pages the start raised for the epochs it walked back through.
+#[tokio::test]
+async fn the_first_head_the_poster_stands_on_ends_the_pages_for_walked_epochs() {
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let block = Block(BTreeMap::from([
+        (1, epoch(pair(), Some((head(9), forged())), Some(head(7)))),
+        (2, epoch(pair(), Some((head(12), forged())), None)),
+        (3, epoch(pair(), None, None)),
+    ]));
+    assert_eq!(anchor(&block).await, Some((1, head(7))));
+    crate::log_heads::pq::Checks::default().stands(3);
+    let lines: Vec<_> = router.take().into_iter().filter(|line| line.name == "log_head_pq_invalid").collect();
+    let keys: std::collections::BTreeSet<_> = lines.iter().map(crate::alerts::AlertLine::key).collect();
+    assert_eq!(keys.len(), 1, "one episode: {keys:?}");
+    assert_eq!(lines.iter().filter(|line| line.severity.is_none()).count(), 1, "which the poster's head ends");
+}

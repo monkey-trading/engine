@@ -4,8 +4,9 @@
 //! freezing on it or refusing to start below it, it verifies that half under the signer epoch's PQ key: the half is
 //! read from the head's log, which carries it (`Quorum::posted_half`), by the keccak-256 `LogHeads` stored, and checked
 //! over the digest stored beside it (`pqCommitments`), both read through the custody quorum. A head whose half fails
-//! had its ECDSA half forged: the node never acts on it, and raises Critical `log_head_pq_invalid` for its signer
-//! epoch, which a read finding a head the node can stand on resolves, also after a restart.
+//! had its ECDSA half forged: the node never acts on it, and raises Critical `log_head_pq_invalid`, one episode whatever
+//! signer epoch the head is in, which a read finding a head the node can stand on resolves, also after a restart or a
+//! change of signer epoch.
 
 use alloy::primitives::{Address, B256};
 use alloy::sol;
@@ -79,7 +80,7 @@ pub(crate) async fn verdict(
 /// `LogHeads` checked. While the epoch holds neither, and `signer` signs it, the same of each earlier epoch of the same
 /// signer pair, newest first, back to the first another pair signed: a `setSigner` that reinstalls the pair starts an
 /// empty epoch whose earlier epochs' heads still bind this log. A forged head is never acted on, so no start is refused
-/// on it: it raises Critical `log_head_pq_invalid` for its epoch.
+/// on it: it raises Critical `log_head_pq_invalid`, naming the head's epoch.
 /// Error cases:
 /// - a read fails or does not decode, or as `verdict`
 pub(crate) async fn start_anchor(
@@ -141,9 +142,8 @@ async fn epoch_anchor(
     };
     error!(
         alert = "log_head_pq_invalid",
-        epoch,
-        "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not the signer's ({why}): its ECDSA \
-         half was forged; the start checks the log against {instead}",
+        "the on-chain log head of signer epoch {epoch} at seq {} (link {}) carries an ML-DSA half that is not the \
+         signer's ({why}): its ECDSA half was forged; the start checks the log against {instead}",
         head.seq,
         head.link
     );
@@ -171,7 +171,7 @@ pub(super) struct Checks {
 impl Checks {
     /// Whether the poster freezes on `posted`, signer epoch `epoch`'s on-chain head, which runs ahead of its log or
     /// names another prefix at a seq it holds: only when `key` signed it. A forged head raises Critical
-    /// `log_head_pq_invalid` for its epoch, once while it stands, and a head the check could not read raises
+    /// `log_head_pq_invalid`, once while it stands, and a head the check could not read raises
     /// `log_head_read_failed` in the poster's read episode (`read_failed`); neither freezes. A head found forged stays
     /// so while it stands, with no read again; one the check could not read is checked again at the next read.
     pub(super) async fn freezes_on(
@@ -193,9 +193,8 @@ impl Checks {
                 self.forged = Some((epoch, posted));
                 error!(
                     alert = "log_head_pq_invalid",
-                    epoch,
-                    "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not this enclave's \
-                     ({why}): its ECDSA half was forged; acting on nothing it says",
+                    "the on-chain log head of signer epoch {epoch} at seq {} (link {}) carries an ML-DSA half that is \
+                     not this enclave's ({why}): its ECDSA half was forged; acting on nothing it says",
                     posted.seq,
                     posted.link
                 );
@@ -218,19 +217,18 @@ impl Checks {
             self.reconciled = true;
             info!(
                 alert_resolved = "log_head_pq_invalid",
-                epoch = forged_epoch,
-                "the forged log head at seq {} is no longer the epoch's posted head",
+                "the forged log head of signer epoch {forged_epoch} at seq {} is no longer the epoch's posted head",
                 forged.seq
             );
         }
     }
 
     /// Signer epoch `epoch`'s on-chain head is one the poster stands on: one this log holds, one its signer signed, or
-    /// none. The first time since a start, this ends a `log_head_pq_invalid` episode for the epoch that the start's
-    /// check, or an earlier process, opened; one with none open is dropped.
+    /// none. The first time since a start, this ends a `log_head_pq_invalid` episode that the start's check, for this
+    /// epoch or one it walked back to, or an earlier process, under any epoch, opened; one with none open is dropped.
     pub(super) fn stands(&mut self, epoch: u64) {
         if self.forged.is_none() && !std::mem::replace(&mut self.reconciled, true) {
-            info!(alert_resolved = "log_head_pq_invalid", epoch, "the epoch's posted log head is not forged");
+            info!(alert_resolved = "log_head_pq_invalid", "signer epoch {epoch}'s posted log head is not forged");
         }
     }
 }
