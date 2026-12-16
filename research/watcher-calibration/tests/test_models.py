@@ -403,13 +403,49 @@ def test_strata_by_volatility():
     assert tolerance.stratum_of(float("nan"), edges) is None
 
 
+def test_the_supported_rules_are_the_fill_tests_windows():
+    assert all(tolerance.supported(f"trades±{w // 1000}s") for w in references.FILL_WINDOWS_MS)
+    assert not any(tolerance.supported(r) for r in ("candle 1m", "Kraken's published candle 1m"))
+
+
+def _rule_row(rule, empty_share, largest, room, symbol="BTC", source="coinbase"):
+    return {"symbol": symbol, "source": source, "rule": rule, "hours": "all", "quotes": 100,
+            "empty_share": empty_share, "largest_outside": largest, "median_room": room}
+
+
+def _rules():
+    rows = []
+    for symbol, source in (("BTC", "coinbase"), ("BTC", "kraken")):
+        rows += [_rule_row("trades±1s", 0.2, 1.0, 0.5, symbol, source),
+                 _rule_row("trades±5s", 0.005, 3.2, 1.0, symbol, source),
+                 _rule_row("candle 1m", 0.0, 0.5, 0.2, symbol, source)]
+    # Kraken's published candle has rows for Kraken alone.
+    return rows + [_rule_row("Kraken's published candle 1m", 0.0, 0.1, 0.1, "BTC", "kraken")]
+
+
 def test_the_proposal_takes_the_rule_leaving_the_least_room():
-    rows = [
-        {"rule": "trades±1s", "hours": "all", "quotes": 100, "empty_share": 0.2, "largest_outside": 1.0, "median_room": 0.5},
-        {"rule": "trades±5s", "hours": "all", "quotes": 100, "empty_share": 0.005, "largest_outside": 3.2, "median_room": 1.0},
-        {"rule": "candle 1m", "hours": "all", "quotes": 100, "empty_share": 0.0, "largest_outside": 0.5, "median_room": 9.0},
-    ]
-    assert tolerance.propose(rows) == {"crypto": 4.0, "crypto_rule": "trades±5s", "crypto_room_bps": 5.0}
+    # The candle rules leave the least room, but the hourly fill test has no statistic for them: the least among the
+    # trade windows, over every source, is chosen.
+    assert tolerance.propose(_rules()) == {"crypto": 4.0, "crypto_rule": "trades±5s", "crypto_room_bps": 5.0}
+    assert tolerance.supported("trades±10s") and not tolerance.supported("candle 1m")
+    # A trade window judged on one source's rows alone is not a rule the whole recording supports.
+    partial = [r for r in _rules() if not (r["rule"] == "trades±5s" and r["source"] == "kraken")]
+    assert tolerance.propose(partial) == {}
+
+
+def test_a_skew_stage_without_size_test_statistics_removes_the_stale_table(tmp_path, monkeypatch):
+    import run
+    from model import report
+
+    proposal = tolerance.propose(_rules())
+    assert proposal["crypto_rule"].startswith("trades")
+    monkeypatch.setattr(run, "RESULTS", tmp_path)
+    # The fill test has statistics for no rule the recording supports: no aggregate, and an earlier run's table.
+    (tmp_path / "tolerance.json").write_text(json.dumps({"proposal": proposal, "aggregate": {}}))
+    (tmp_path / "skew_size_test.csv").write_text("flow,market\nlaunch,BTC-USD\n")
+    run.stage_skew()
+    assert not (tmp_path / "skew_size_test.csv").exists()
+    assert "Under the hourly size test" not in report.skew_section(tmp_path)
 
 
 # The observers and the references.

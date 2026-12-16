@@ -120,14 +120,22 @@ def trade_gaps(refs) -> list[dict]:
             for (m, v), (h, g) in sorted(longest.items())]
 
 
+def supported(rule: str) -> bool:
+    """Whether the whole pipeline can run on a reference rule: the hourly fill test (`derive/references.py`,
+    `fill_test`) takes its statistics from a window of published trades, so a candle rule has none."""
+    return rule.startswith("trades±")
+
+
 def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
-    """Crypto's tolerance: of the trade-range rules whose windows are empty for at most `max_empty` of quotes in
-    every market and source, the one leaving a skew the least room (its tolerance plus the median room), its
-    tolerance the largest honest distance outside the range, rounded up to a whole bp."""
+    """Crypto's tolerance: of the supported trade-range rules (`supported`) judged over every market and source the
+    recording holds, whose windows are empty for at most `max_empty` of quotes in each, the one leaving a skew the
+    least room (its tolerance plus the median room), its tolerance the largest honest distance outside the range,
+    rounded up to a whole bp."""
+    everything = {(r["symbol"], r["source"]) for r in rules if r["hours"] == "all" and r["quotes"]}
     best = None
-    for rule in sorted({r["rule"] for r in rules}):
+    for rule in sorted({r["rule"] for r in rules if supported(r["rule"])}):
         rows = [r for r in rules if r["rule"] == rule and r["hours"] == "all" and r["quotes"]]
-        if not rows or any(r["empty_share"] > max_empty for r in rows):
+        if {(r["symbol"], r["source"]) for r in rows} != everything or any(r["empty_share"] > max_empty for r in rows):
             continue
         tolerance = math.ceil(max(r["largest_outside"] for r in rows))
         room = round(tolerance + max(r["median_room"] for r in rows), 2)
