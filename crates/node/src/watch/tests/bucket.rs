@@ -62,3 +62,36 @@ async fn a_bucket_that_holds_the_log_through_none_of_the_checkpoints_fills_nothi
     let none = fill(&archive, &bucket_of(&bucket), &copy, &[], SEGMENT_COMMANDS).await;
     assert!(none.is_err(), "no posted checkpoint gave a log");
 }
+
+#[tokio::test]
+async fn segments_a_failed_backfill_left_are_set_aside_before_the_log_is_read_from_the_bucket() {
+    let (bucket, (operator, view)) = (StandIn::start().await, log_of("watch-bucket-leftovers", 2).await);
+    upload(&bucket, &operator, &view, 2);
+    let held = checkpoints(&operator);
+    let posted = *held.iter().rev().find(|(seq, _)| *seq < 2 * range_seqs()).expect("a checkpoint in the ranges");
+    let mut segments: Vec<_> = std::fs::read_dir(&operator)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect();
+    segments.sort();
+    assert!(segments.len() >= 2, "the operator's log has several segments");
+    let archive = ArchiveClient::of(bucket.client.clone());
+    // One leftover segment would take the bucket's log after it; two or more, unlisted, refuse the open.
+    for (case, leftovers) in [(1, &segments[..1]), (2, &segments[..2])] {
+        let copy = scratch_dir(&format!("watch-bucket-leftovers-copy-{case}"));
+        std::fs::create_dir_all(&copy).unwrap();
+        for segment in leftovers {
+            std::fs::copy(segment, copy.join(segment.file_name().unwrap())).unwrap();
+        }
+        let read = fill(&archive, &bucket_of(&bucket), &copy, &[posted], SEGMENT_COMMANDS)
+            .await
+            .expect("the bucket's log is written over the leftovers");
+        assert_eq!(read, posted.0);
+        assert_eq!(open(&copy).last_seq(), Some(posted.0), "the copy is the bucket's log alone");
+        let aside = copy.with_extension("partial");
+        assert_eq!(std::fs::read_dir(&aside).unwrap().count(), leftovers.len(), "the leftovers are kept aside");
+    }
+}
