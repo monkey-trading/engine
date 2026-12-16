@@ -68,7 +68,7 @@ async fn a_skip_this_member_gave_away_or_already_holds_keys_for_does_not_take_it
     let assignments = Arc::new(FakeAssignments::default());
     assignments.set(Some(skip_of_own(fixture.release().id(), 0x0c)));
     let mut member = fixture.member_reading(&assignments);
-    member.handed_over(Handed { generation: Some(SKIPPED), reached: None, head: None, to: None });
+    member.handed_over(Handed { generation: Some(SKIPPED), reached: None, head: None, to: None, key: None });
     assert!(matches!(member.holding().await.unwrap(), Holding::Follow(..)), "it took back the turn it handed over");
     let sealer = MockSealer { launch_digest: DIGEST };
     KeyStore::create(&fixture.keys, &sealer, fixture.cfg.file_sha256, SKIPPED, KeySet::generate().unwrap()).unwrap();
@@ -195,7 +195,7 @@ async fn a_member_that_handed_its_drawn_turn_to_a_skip_takes_it_back_once_a_reor
     fixture.time.set(OWN + 1);
     let drawn = Assigned { reason: Reason::Draw, ..skip(12, 0, 0x0e, fixture.release().id(), GENERATION) };
     let skipped = skip(12, 1, 0x0b, [0x0b; 32], SKIPPED);
-    let handed = |to| Handed { generation: Some(GENERATION), reached: None, head: None, to };
+    let handed = |to| Handed { generation: Some(GENERATION), reached: None, head: None, to, key: None };
     let take_back =
         |holding: Holding| matches!(holding, Holding::Take(turn) if (turn.turn, turn.generation) == (12, GENERATION));
     let assignments = Arc::new(FakeAssignments::default());

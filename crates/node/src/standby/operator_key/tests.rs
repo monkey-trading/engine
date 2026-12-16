@@ -224,13 +224,15 @@ async fn a_member_that_stops_following_ends_its_episode_and_aborts_a_running_che
     let resolution = resolved.try_recv().expect("stopping ends the episode");
     assert!(crate::alerts::resolution::ends_episode(&raised, &resolution), "{resolution:?}");
 
-    // A check still running when the member stops following is aborted: once its answer would have come, nothing paged.
+    // A check still running when the member stops following is aborted: once its answer would have come, it has not
+    // finished, and nothing paged.
     let c = serve_late(served).await;
     member.take(&c, &key).await.unwrap();
+    let finished = member.finished();
     stop_following(&keys);
     tokio::time::sleep(LATE * 3).await;
+    assert_eq!(member.finished(), finished, "the check was not aborted");
     assert!(alerts.try_recv().is_err(), "a check of an origin no longer followed paged");
-    assert!(keys.lock().unwrap().recheck.is_none(), "the check was not aborted");
 }
 
 /// A full check that takes the key at an origin whose episode is open, as after a new signer epoch, ends that episode
@@ -256,23 +258,32 @@ async fn a_full_check_that_takes_the_key_ends_its_origins_episode() {
     assert!(crate::alerts::resolution::ends_episode(&raised, &resolution), "{resolution:?}");
 }
 
-/// A member that handed the signer's keys over holds the ML-DSA key they carry for that signer and epoch, so it follows
-/// its successor, which holds them, at once, while the successor's node has no collateral to check its quote by; a
-/// held key of another epoch does not stand for it (#1632).
+/// A member that handed the signer's keys over holds the ML-DSA key they carry for that signer and epoch, while the
+/// vault's signer is still that enclave, so it follows its successor, which holds them, at once, while the successor's
+/// node has no collateral to check its quote by; a held key of another epoch does not stand for it, and one a check
+/// already took for that signer and epoch stays with the origin the check took it at (#1632).
 #[tokio::test]
 async fn a_member_seeded_with_the_key_it_handed_over_follows_its_successor_at_once() {
     let key = EnclaveKey::test_key();
-    let (chain, _, root, checks) = vendor();
+    let (chain, collateral, root, checks) = vendor();
     let served = hardware(&chain, &key.attestation_bundle([0x33; 32], [0x44; 32])).to_string();
     let keys = HeldKeys::default();
     let mut member = Source::new(&checks, &root, keys.clone());
-    let (successor, _) = serve_hardware(served, None).await;
+    let (successor, _) = serve_hardware(served.clone(), None).await;
+    let handed = (AccountId(key.address()), key.pq_public_key().clone());
+    assert!(!seed(&keys, (AccountId([0xee; 20]), 3), handed.clone()), "the vault's signer is another enclave");
     assert!(member.take(&successor, &key).await.is_err(), "with nothing held, it waits for the collateral");
 
-    seed(&keys, AccountId(key.address()), 2, key.pq_public_key().clone());
+    assert!(seed(&keys, (handed.0, 2), handed.clone()));
     assert!(member.take(&successor, &key).await.is_err(), "the key of another epoch waits for the collateral");
-    seed(&keys, AccountId(key.address()), 3, key.pq_public_key().clone());
+    assert!(seed(&keys, (handed.0, 3), handed.clone()));
     assert_eq!(member.take(&successor, &key).await.unwrap(), *key.pq_public_key());
+
+    let (checked, _) = serve_hardware(served, Some(collateral)).await;
+    member.take(&checked, &key).await.unwrap();
+    member.settled().await;
+    assert!(seed(&keys, (handed.0, 3), handed));
+    assert_eq!(keys.lock().unwrap().held.as_ref().unwrap().origin, checked, "the origin a check took the key at");
 }
 
 // ── Helpers ──
@@ -309,6 +320,8 @@ struct Source {
     attested: Attested,
     epoch: Arc<AtomicU64>,
     checks: Arc<AtomicUsize>,
+    /// The checks that ran to their end.
+    finished: Arc<AtomicUsize>,
     check: (PeerChecks, String),
 }
 
@@ -317,20 +330,23 @@ impl Source {
     fn new(checks: &PeerChecks, root: &str, keys: HeldKeys) -> Self {
         let attested = Attested { checks: Arc::new(checks.clone()), chain: None, keys };
         let (epoch, counted) = (Arc::new(AtomicU64::new(3)), Arc::new(AtomicUsize::new(0)));
-        Self { attested, epoch, checks: counted, check: (checks.clone(), root.to_owned()) }
+        let finished = Arc::new(AtomicUsize::new(0));
+        Self { attested, epoch, checks: counted, finished, check: (checks.clone(), root.to_owned()) }
     }
 
     /// The key for `key`'s enclave at `origin`, whatever release the quote proves.
     async fn take(&mut self, origin: &str, key: &EnclaveKey) -> anyhow::Result<PqPublicKey> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let (checks, root) = self.check.clone();
-        let counted = self.checks.clone();
+        let (counted, finished) = (self.checks.clone(), self.finished.clone());
         let check: Check = Box::new(move |followed| {
             counted.fetch_add(1, Ordering::SeqCst);
-            let (checks, root) = (checks.clone(), root.clone());
-            Box::pin(
-                async move { checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await },
-            )
+            let (checks, root, finished) = (checks.clone(), root.clone(), finished.clone());
+            Box::pin(async move {
+                let checked = checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await;
+                finished.fetch_add(1, Ordering::SeqCst);
+                checked
+            })
         });
         self.attested.take(&followed(origin, key), async move { Ok(epoch) }, check).await
     }
@@ -338,6 +354,11 @@ impl Source {
     /// The full checks it started, in the background or not.
     fn checks(&self) -> usize {
         self.checks.load(Ordering::SeqCst)
+    }
+
+    /// How many of its checks ran to their end.
+    fn finished(&self) -> usize {
+        self.finished.load(Ordering::SeqCst)
     }
 
     /// Waits for its background check, if any, to finish.

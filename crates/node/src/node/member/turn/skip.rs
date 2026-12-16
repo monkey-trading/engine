@@ -76,9 +76,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let assigned = self.latest().await.filter(|assigned| assigned.binding.turn == finalised.turn)?;
         let own = self.release.id();
         // The successor this member handed the keys to was a skip's member that this assignment no longer is.
-        let handed_to = self.handed.and_then(|handed| handed.to);
+        let handed_to = self.handed.as_ref().and_then(|handed| handed.to);
         let restored = handed_to.is_some_and(|to| to.reason == Reason::Skip && to.binding != assigned.binding);
-        let given = |generation| self.handed.is_some_and(|handed| handed.generation == Some(generation));
+        let given = |generation| self.handed.as_ref().is_some_and(|handed| handed.generation == Some(generation));
         if assigned.reason == Reason::Draw {
             let generation = assigned.binding.generation;
             let back = restored

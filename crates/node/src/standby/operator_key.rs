@@ -96,9 +96,10 @@ pub(crate) struct Keys {
     unverified: Option<String>,
 }
 
-/// The key a member took, for the vault's signer and signer epoch it was checked under, and the origin
-/// whose quote was checked in full. The signer's keys, the ML-DSA key among them, move together at a
-/// handover, so another origin that presents the same key under the same signer and epoch holds them.
+/// The key a member took, for the vault's signer and signer epoch it was checked under, or handed over (`seed`), and
+/// the origin whose quote was checked in full, none for a key handed over. The signer's keys, the ML-DSA key among
+/// them, move together at a handover, so another origin that presents the same key under the same signer and epoch
+/// holds them.
 #[derive(Clone)]
 struct Held {
     enclave: AccountId,
@@ -434,9 +435,9 @@ async fn fetch(followed: &Followed, path: &str) -> anyhow::Result<Vec<u8>> {
 mod episode;
 mod held;
 pub(crate) use episode::stop_following;
-#[cfg(test)]
-pub(crate) use held::held_for_test;
 pub(crate) use held::{held_expect, held_key, restore, sealable, seed, signer_and_epoch};
+#[cfg(test)]
+pub(crate) use held::{held_for_test, unverified_for_test};
 
 #[cfg(test)]
 mod tests;

@@ -202,3 +202,17 @@ async fn a_members_samples_discipline_the_process_clock() {
     let error = clock.now_ms() - host.true_ms();
     assert!(error.abs() <= 1_000, "the member's sample left the clock {error}ms from trusted time");
 }
+
+/// A run's record of what it gave away names the enclave and the ML-DSA key of the keys it sealed, which a member holds
+/// for its successor once a handover is confirmed (`operator_key::seed`, #1632).
+#[test]
+fn a_runs_record_names_the_key_its_keys_carry() {
+    let key = crate::tee::EnclaveKey::test_key();
+    let keys = crate::tee::keys::KeySet::for_key(&key).unwrap();
+    let sealer = crate::tee::sealing::MockSealer { launch_digest: [0x11; 48] };
+    let dir = crate::test_support::scratch_dir("member-handed-key");
+    let store = KeyStore::create(&dir, &sealer, [0xc1; 32], 1, keys).unwrap();
+    let handed = Handed::of(Some(&store), None, None);
+    assert_eq!(handed.key, Some((AccountId(key.address()), key.pq_public_key().clone())));
+    assert_eq!(Handed::sealed(None).key, None, "a run with no keys sealed names none");
+}

@@ -2,7 +2,7 @@
 //! the standby keys, the member link, the liveness caller and the standby certificate, a promoted
 //! start, and the key's registration.
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::handover::evidence::Quoting;
 use crate::node::member::promoted::Resumed;
@@ -65,7 +65,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     if let Some(key) = self.handed.as_ref().and_then(|handed| handed.key.clone()) {
                         match opened.seed_handed(&self.operator_keys, key).await {
                             Ok(true) => info!("holding the operator key this member handed over"),
-                            Ok(false) => {}
+                            Ok(false) => debug!("the vault's signer is no longer the enclave this member handed over"),
                             Err(e) => warn!("holding the operator key this member handed over failed: {e:#}"),
                         }
                     }
