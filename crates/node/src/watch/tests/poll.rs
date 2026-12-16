@@ -21,9 +21,9 @@ use crate::watch::{Watcher, note_readable, note_unreadable};
 const FALSE_ROOT: B256 = B256::new([0x66; 32]);
 
 /// A chain whose agreed block, vault state and events a test scripts.
-struct Scripted {
-    observed: Observed,
-    events: Vec<PostedCheckpoint>,
+pub(super) struct Scripted {
+    pub(super) observed: Observed,
+    pub(super) events: Vec<PostedCheckpoint>,
 }
 
 impl WatchChain for Scripted {
@@ -49,16 +49,16 @@ impl WatchChain for Scripted {
     }
 }
 
-fn block(number: u64) -> BlockRef {
+pub(super) fn block(number: u64) -> BlockRef {
     BlockRef { number, hash: B256::from([number as u8; 32]) }
 }
 
-fn posted(seq: u64, root: B256, block: u64) -> PostedCheckpoint {
+pub(super) fn posted(seq: u64, root: B256, block: u64) -> PostedCheckpoint {
     PostedCheckpoint { seq, root, block, block_hash: B256::ZERO, log_index: 0 }
 }
 
 /// The dev watcher config with its data directory in `dir`.
-fn config(dir: &std::path::Path) -> WatchConfig {
+pub(super) fn config(dir: &std::path::Path) -> WatchConfig {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/watch.toml");
     let text =
         std::fs::read_to_string(source).unwrap().replace("data/watch-alerts", &format!("{}/alerts", dir.display()));
