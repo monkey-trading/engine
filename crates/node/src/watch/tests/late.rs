@@ -43,7 +43,7 @@ async fn dev_scenario_watch_late_start() {
     for _ in 0..2 {
         honest.push(post_next(&node, &dir, &vault, &metrics).await);
     }
-    let (newest, newest_root) = *honest.last().expect("a posted checkpoint");
+    let newest = honest.last().expect("a posted checkpoint").0;
     println!("    the vault holds the node's checkpoint at seq {newest}");
 
     println!("==> 2. the signer's key posts a false checkpoint past it, the vault accepts it, and the node stops");
