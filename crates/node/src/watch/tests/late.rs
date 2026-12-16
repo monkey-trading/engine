@@ -9,27 +9,28 @@
 //! names being what an availability challenge acts on. A forged root over commands the watcher can get, which is what
 //! a watcher that was running sees, is `watch_root_mismatch` (`dev-watch.sh`'s legs and `tests::bucket`).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use engine_core::command::Command;
 use engine_core::eip712::B256;
 
-use super::copy::open;
+use super::copy::{DOMAIN, signer};
+use super::poll::{Scripted, block, config, posted};
 use crate::archive::range_seqs;
 use crate::archive::scenario::{until, uploading};
 use crate::archive::stand_in::{StandIn, Vault, checkpoints, newest_checkpoint};
+use crate::custody::Observed;
 use crate::metrics::Metrics;
-use crate::standby::archive::ArchiveClient;
-use crate::test_support::{TestSequencer, deposit, scratch_dir};
-use crate::watch::bucket::fill;
-use crate::watch::check::{Checks, Held, Judged, Verdict};
+use crate::tee::EnclaveKey;
+use crate::test_support::{TestSequencer, capture_alerts_and_resolutions, deposit, scratch_dir};
+use crate::watch::Watcher;
+use crate::watch::check::Held;
 
 /// The root of the forged checkpoint.
 const FALSE_ROOT: B256 = B256::new([0x66; 32]);
-/// The grace a late watcher gives commands that no source serves.
-const GRACE: Duration = Duration::from_secs(60);
 
-#[tokio::test]
+// The start replays the copy in `block_in_place`, which a multi-threaded runtime alone takes.
+#[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_watch_late_start() {
     let (bucket, dir, vault) = (StandIn::start().await, scratch_dir("watch-late"), Vault::default());
 
@@ -52,32 +53,48 @@ async fn dev_scenario_watch_late_start() {
     running.abort();
     node.stop().await;
 
-    println!("==> 3. a watcher with nothing kept reads the bucket alone, through the newest checkpoint it holds");
-    let posted: Vec<(u64, B256)> =
-        honest.iter().map(|(seq, root)| (*seq, *root)).chain([(false_seq, FALSE_ROOT)]).collect();
-    let archive = ArchiveClient::of(bucket.client.clone());
-    let copy = scratch_dir("watch-late-copy");
-    let read = fill(&archive, &crate::archive::origin::bucket_of(&bucket), &copy, &posted, 4)
-        .await
-        .expect("the bucket holds the log through the node's checkpoint");
+    println!("==> 3. a watcher starts with nothing kept and no operator serving: it reads the bucket alone");
+    let cfg = late_config(&scratch_dir("watch-late-data"), &bucket);
+    // The vault's events: the node's two checkpoints, then the forged one, the vault's latest.
+    let events: Vec<_> = honest
+        .iter()
+        .chain(&[(false_seq, FALSE_ROOT)])
+        .zip(1..)
+        .map(|((seq, root), block)| posted(*seq, *root, block))
+        .collect();
+    let at = block(events.len() as u64);
+    let observed = Observed {
+        at,
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((false_seq, FALSE_ROOT)),
+        head: None,
+        finalized: Some(at),
+    };
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let mut watcher =
+        Watcher::open(&cfg, Scripted { observed, events }).await.expect("the watcher starts from the bucket");
+    let follower = watcher.following.follower().expect("the copy is followed");
     assert_eq!(
-        read, newest,
+        follower.last_seq(),
+        Some(newest),
         "the forged checkpoint is not one the bucket holds, so the node's is the one read through"
     );
-    let mut follower = open(&copy);
-    assert_eq!(follower.last_seq(), Some(newest));
 
-    println!("==> 4. the node's checkpoint matches the replay; the forged one names commands nobody serves");
-    let mut checks = Checks::new(GRACE);
-    let now = Instant::now();
-    assert_eq!(checks.judge(Judged::Checkpoint(newest, newest_root), &mut follower, now), Verdict::Matches);
-    let forged = Judged::Checkpoint(false_seq, FALSE_ROOT);
-    assert_eq!(checks.judge(forged, &mut follower, now), Verdict::Waiting);
-    assert_eq!(
-        checks.judge(forged, &mut follower, now + GRACE),
-        Verdict::Missing { from: newest + 1, to: false_seq },
-        "watch_log_missing names the range the forged checkpoint covers"
+    println!("==> 4. the node's checkpoints match the replay; the forged one names commands nobody serves");
+    assert!(watcher.matched.contains(&(newest, newest_root)), "the node's newest checkpoint matched the replay");
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert!(
+        !paged.iter().any(|alert| alert["alert"] == "watch_root_mismatch"),
+        "the node's checkpoints match: {paged:?}"
     );
+    let missing = paged
+        .iter()
+        .find(|alert| alert["alert"] == "watch_log_missing")
+        .unwrap_or_else(|| panic!("the forged checkpoint's commands are missing: {paged:?}"));
+    assert_eq!(missing["seq"], false_seq.to_string().as_str());
+    assert_eq!(missing["kind"], "checkpoint");
     println!(
         "PASS: a late watcher reads the bucket alone; the forged checkpoint's commands {} to {false_seq} are missing",
         newest + 1
@@ -85,6 +102,18 @@ async fn dev_scenario_watch_late_start() {
 }
 
 // ── Helpers ──
+
+/// The dev watcher config with its data in `dir`, for the test log's deployment, whose operator nobody serves,
+/// reading `bucket`, and paging commands nobody serves at once.
+fn late_config(dir: &std::path::Path, bucket: &StandIn) -> crate::watch::WatchConfig {
+    let mut cfg = config(dir);
+    (cfg.custody.chain_id, cfg.custody.vault) = (DOMAIN.chain_id, DOMAIN.vault.to_string());
+    cfg.follow.operators = vec!["https://127.0.0.1:9".to_owned()];
+    cfg.follow.bucket = Some(bucket.url.to_string());
+    cfg.follow.pq_key_id = Some(B256::from(EnclaveKey::test_key().pq_public_key().key_id()));
+    cfg.log_grace = Duration::ZERO;
+    cfg
+}
 
 /// Ticks `node` two ranges past the vault's latest checkpoint, takes its newest checkpoint as the vault's latest and
 /// finalizes the one before it, and waits for its tail to go up; returns its seq and root.
