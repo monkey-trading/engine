@@ -196,7 +196,7 @@ impl WatchConfig {
 /// address, with no credentials, query or fragment.
 /// Error cases:
 /// - not a URL, another scheme, a non-loopback HTTP host, or credentials, a query or a fragment
-pub(super) fn endpoint_url(url: &str, allow_http_loopback: bool) -> anyhow::Result<Url> {
+pub(crate) fn endpoint_url(url: &str, allow_http_loopback: bool) -> anyhow::Result<Url> {
     let parsed = Url::parse(url).map_err(|e| anyhow::anyhow!("not a URL: {e}"))?;
     ensure!(
         parsed.username().is_empty()

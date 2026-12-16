@@ -43,6 +43,7 @@ pub use daily_snapshots::DailySnapshotsSection;
 pub use standby::StandbySection;
 mod custody;
 mod standby;
+pub(crate) use custody::check_providers;
 pub use custody::{EvmCustodySection, FaultProofCustodySection, FinalityTag, RpcProviderSection, VoteCustodySection};
 mod feeds;
 pub use feeds::*;

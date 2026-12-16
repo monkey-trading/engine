@@ -26,8 +26,8 @@ use crate::custody::stall::{PollError, Polled, Stall};
 use crate::custody::watchdog::Watchdog;
 use crate::sequencer::Request;
 pub use types::{
-    Beneficiary, BlockRef, Finality, GovernanceRecord, HeadPost, HeadSupport, PostedHead, RangedDeposits, StakingEvent,
-    StakingEventKind, VaultDeposit, VaultIdentity, VaultReader, VaultRecord,
+    Beneficiary, BlockRef, Finality, GovernanceRecord, HeadPost, HeadSupport, PostedCheckpoint, PostedHead,
+    RangedDeposits, StakingEvent, StakingEventKind, VaultDeposit, VaultIdentity, VaultReader, VaultRecord,
 };
 mod legacy;
 mod lifecycle;

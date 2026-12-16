@@ -25,7 +25,8 @@ use crate::standby::archive::bootstrap_archive;
 use crate::standby::operator::Followed;
 
 mod trust;
-pub(super) use trust::{Trust, identities, read_trust};
+pub(crate) use trust::Trust;
+pub(super) use trust::{identities, read_trust};
 
 /// The keys every checkpoint, typed withdrawal and command seal of a copy must be one of, and what its replays expect
 /// of the followed operator's ML-DSA key (`identities`).
@@ -56,7 +57,7 @@ enum Found {
 /// episode (`resolve`).
 /// Error cases:
 /// - as `finish_cut`, `undo_refresh`, `fetch` and `cold_start`
-pub(super) async fn prepare(
+pub(crate) async fn prepare(
     archive: &ArchiveClient,
     operator: &Followed,
     dir: &Path,

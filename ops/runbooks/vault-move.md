@@ -649,6 +649,11 @@ rotation set, and its turns run in the launch log once its seven-day notice has 
 Open to the public at least eight days after the launch log's first instruction, once a rotation
 set adopted after the move has waited out its notice and its turns run in the launch log.
 
+Before opening, check that the operator's watcher is running ([The operator's watcher](watcher.md#the-operators-watcher)): at
+least one `engine watch`, on a host apart from every trading server, whose config is published for
+others to run. It has followed the launch log from its first instruction and has raised no
+`watch_root_mismatch`, `watch_head_mismatch` or `watch_replay_refused`.
+
 Remove the `frozen` file from the data disk of every launch member but the one that holds the turn,
 and restart each. Then do the same for the turn's trading server, which `/v1/operator` names. Until
 then, check that the launch log admits no client request:

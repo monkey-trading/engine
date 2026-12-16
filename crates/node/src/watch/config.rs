@@ -1,0 +1,159 @@
+//! The watcher's config: one TOML file, loaded and validated once at startup. It holds no key and no
+//! secret of the node's, only the deployment to watch (its chain, vault and LogHeads contract and the
+//! custody providers it reads them through), the operators whose log it follows, and where alerts go.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use alloy::primitives::Address;
+use anyhow::{Context, ensure};
+use engine_core::eip712::B256;
+use serde::Deserialize;
+
+use crate::config::{CustodyProvider, CustodySection, LoggingSection, MetricsSection, OutboxSection, WebhookRoute};
+use crate::ct_watch::endpoint_url;
+
+/// The watcher's whole config file.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchConfig {
+    /// Where the watcher keeps its copy of the log, the signed heads it has seen and its progress. Nothing
+    /// in it is trusted on restart: the copy replays and the progress only says how far the vault's events
+    /// were all matched.
+    pub data_dir: PathBuf,
+    /// How often the chain is read, and so how long after a posting a page can come.
+    #[serde(with = "humantime_serde", default = "default_poll_interval")]
+    pub poll_interval: Duration,
+    /// How long a posted checkpoint's, or head's, commands may be missing from a copy that holds every command
+    /// the operator has before `watch_log_missing` pages.
+    #[serde(with = "humantime_serde", default = "default_log_grace")]
+    pub log_grace: Duration,
+    /// The LogHeads contract of the deployment.
+    pub log_heads: Address,
+    /// The deployment's chain and vault, and the RPC providers read as a strict-majority quorum: the node's
+    /// own `[custody]` section, of which only `chain_id`, `vault` and `[custody.evm]`'s providers, tags,
+    /// `start_block`, `max_block_range` and `rpc_timeout` are read.
+    pub custody: CustodySection,
+    pub follow: FollowSection,
+    pub logging: LoggingSection,
+    /// The operator listener for `GET /metrics`. Keep it off any public interface.
+    pub metrics: MetricsSection,
+    pub alerts: WatchAlerts,
+}
+
+/// Whose log is followed.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowSection {
+    /// The API origins of every operator that may hold the keys, tried in turn: the stream and archive of
+    /// the one serving the vault's signer are followed. Every frame verifies against the signer the vault
+    /// records, so an origin that serves anything else is refused.
+    pub operators: Vec<String>,
+    /// Archive mirrors, tried before the operators for what a backfill needs.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
+    /// The public origin of the archive's bucket, `https://host`: the operator's own `[archive].public_url`. A
+    /// backfill reads it before the mirrors and the operators, and a watcher that starts when no operator serves
+    /// reads the log from it alone, through the newest checkpoint the vault accepted that it holds.
+    #[serde(default)]
+    pub bucket: Option<String>,
+    /// The id of the ML-DSA-65 key the operators' attestation names, as `engine verify-attestation` prints it:
+    /// the stream's chain points verify under it. Every deployment's watcher names one but the alpha's.
+    #[serde(default)]
+    pub pq_key_id: Option<B256>,
+    /// Follow with ECDSA alone: true only for the alpha deployment, whose releases attest no ML-DSA key.
+    #[serde(default)]
+    pub alpha_classical: bool,
+    /// Accept an operator's self-signed or private-CA certificate. Development only; a production build
+    /// refuses it.
+    #[serde(default)]
+    pub danger_accept_invalid_certs: bool,
+}
+
+/// Where alerts go: the node's `[alerts]` shape without the settings only the node uses.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchAlerts {
+    pub outbox: OutboxSection,
+    /// An alert that repeats with no resolve line pages again only after it has been quiet this long.
+    #[serde(with = "humantime_serde")]
+    pub episode_quiet: Duration,
+    /// Where Critical alerts are posted. Required unless the watcher runs with `--allow-mock`.
+    pub critical: Option<WebhookRoute>,
+    /// Where Warning alerts are posted.
+    pub warning: Option<WebhookRoute>,
+}
+
+/// Five seconds.
+fn default_poll_interval() -> Duration {
+    Duration::from_secs(5)
+}
+
+/// Two minutes.
+fn default_log_grace() -> Duration {
+    Duration::from_secs(120)
+}
+
+impl WatchConfig {
+    /// Loads and validates the config at `path`. `allow_mock` also accepts plain HTTP to a loopback address
+    /// and a certificate check that is off, which only a dev setup uses.
+    /// Error cases:
+    /// - the file cannot be read or parsed, or a value fails its structural checks
+    pub fn load(path: &Path, allow_mock: bool) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let cfg: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        cfg.validate(allow_mock).with_context(|| format!("validating {}", path.display()))?;
+        Ok(cfg)
+    }
+
+    /// Checks the intervals, the custody section, the operators and the alert routes.
+    /// Error cases:
+    /// - an interval is zero, the quiet interval does not exceed the poll interval, or the grace is shorter
+    ///   than the poll interval
+    /// - custody is not EVM, names fewer than three providers, or has a zero range, interval or timeout, or
+    ///   its vault does not parse
+    /// - no operator is named, a URL is not HTTPS (or loopback HTTP with `allow_mock`) or carries
+    ///   credentials, or neither `pq_key_id` nor `alpha_classical` is set, or both are
+    /// - a production build is given `danger_accept_invalid_certs`
+    /// - a webhook route names no environment variable
+    pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
+        ensure!(!self.data_dir.as_os_str().is_empty(), "data_dir is empty");
+        ensure!(
+            !self.poll_interval.is_zero() && !self.log_grace.is_zero(),
+            "poll_interval and log_grace must be positive"
+        );
+        ensure!(self.log_grace >= self.poll_interval, "log_grace must be at least poll_interval");
+        // Open alerts are asserted on every poll, so the quiet interval must outlast the gap between polls, or
+        // each assertion would page again.
+        ensure!(self.alerts.episode_quiet > self.poll_interval, "alerts.episode_quiet must exceed poll_interval");
+        ensure!(self.custody.provider == CustodyProvider::Evm, "a watcher reads the chain: custody.provider is evm");
+        let evm = self.custody.evm.as_ref().context("custody.provider = \"evm\" needs a [custody.evm] section")?;
+        crate::config::check_providers(&evm.providers, "custody.evm.providers")?;
+        ensure!(
+            evm.max_block_range > 0 && evm.rpc_timeout > Duration::ZERO,
+            "custody.evm.max_block_range and rpc_timeout must be non-zero"
+        );
+        self.custody.vault.parse::<Address>().context("custody.vault")?;
+        ensure!(!self.follow.operators.is_empty(), "follow.operators names no operator");
+        for origin in self.follow.operators.iter().chain(&self.follow.mirrors).chain(&self.follow.bucket) {
+            endpoint_url(origin, allow_mock).with_context(|| format!("follow origin {origin}"))?;
+        }
+        ensure!(
+            self.follow.pq_key_id.is_some() != self.follow.alpha_classical,
+            "follow names the operators' ML-DSA key id (pq_key_id), or alpha_classical for the alpha deployment, not both"
+        );
+        ensure!(
+            !self.follow.danger_accept_invalid_certs || (allow_mock && !cfg!(feature = "production")),
+            "follow.danger_accept_invalid_certs needs --allow-mock, and is refused in a production build"
+        );
+        self.alerts.outbox.validate().context("alerts.outbox")?;
+        // A watcher runs outside the enclave, so no bundle delivers a secret to it.
+        for route in [&self.alerts.critical, &self.alerts.warning].into_iter().flatten() {
+            ensure!(
+                route.url_env.is_some() && route.url_secret.is_none(),
+                "an alerts route takes url_env: the watcher has no delivered secrets"
+            );
+        }
+        Ok(())
+    }
+}

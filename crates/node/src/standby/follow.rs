@@ -34,11 +34,11 @@ struct Heartbeat {
 }
 use super::chain::{Chain, Step};
 use super::operator::Followed;
-use crate::config::NodeConfig;
 use crate::liveness::link::Copy;
 use crate::log::{LogEntry, LogWriter, Offset};
 use crate::log_heads::{Head, SignedHead};
 use crate::sequencer::replay::LiveReplay;
+use crate::standby::deployment::Deployed;
 
 /// An entry the operator sealed that the replica refused: the replica may hold part of it, so it is
 /// rebuilt from the copy, which did not take the entry.
@@ -69,7 +69,7 @@ impl std::error::Error for ReplicaRefused {}
 pub(super) async fn follow(
     writer: &mut LogWriter,
     copied: &mut Chain,
-    cfg: &NodeConfig,
+    cfg: &impl Deployed,
     following: (&Followed, &Signer),
     budget: Duration,
     replica: Option<&mut LiveReplay>,
@@ -84,7 +84,7 @@ pub(super) async fn follow(
 pub(super) async fn follow_until(
     writer: &mut LogWriter,
     copied: &mut Chain,
-    cfg: &NodeConfig,
+    cfg: &impl Deployed,
     (followed, signer): (&Followed, &Signer),
     (budget, until): (Duration, Option<tokio::sync::watch::Receiver<bool>>),
     mut replica: Option<&mut LiveReplay>,
@@ -147,10 +147,7 @@ pub(super) async fn follow_until(
     // Whatever the operator's heartbeat interval, it is at most the longest a server may run.
     let mut verifier = engine_wire::FrameVerifier::new(
         signer.clone(),
-        engine_wire::Deployment {
-            chain_id: cfg.custody.chain_id,
-            vault: cfg.custody.vault.parse::<AccountId>().context("custody.vault")?.0,
-        },
+        engine_wire::Deployment { chain_id: cfg.chain_id(), vault: cfg.vault()?.0 },
         engine_wire::Connection::new(challenge, &path_and_query),
         MAX_HEARTBEAT_INTERVAL_MS,
     );
@@ -341,7 +338,7 @@ pub(super) fn bare_head(text: &str) -> Option<serde_json::Value> {
 pub(super) fn signed_head(
     link: &Copy,
     mut value: serde_json::Value,
-    cfg: &NodeConfig,
+    cfg: &impl Deployed,
     (followed, signer): (&Followed, &Signer),
 ) -> anyhow::Result<()> {
     // The tag names the message; the signed head is the rest of it.
@@ -350,8 +347,8 @@ pub(super) fn signed_head(
     }
     let signed: SignedHead = serde_json::from_value(value).context("a log_head message is no signed head")?;
     anyhow::ensure!(signer.address() == followed.enclave.0, "the heads' identity is not the followed enclave");
-    let vault = cfg.custody.vault.parse::<AccountId>().context("custody.vault")?;
-    let digest = signed.head.digest(cfg.custody.chain_id, alloy::primitives::Address::from(vault.0), signed.epoch);
+    let vault = cfg.vault()?;
+    let digest = signed.head.digest(cfg.chain_id(), alloy::primitives::Address::from(vault.0), signed.epoch);
     crate::log_heads::verify_head_pair(signer, digest, &signed.signature, &signed.pq_signature)
         .with_context(|| format!("a signed head is not the followed enclave {}'s", followed.enclave))?;
     link.saw(signed.epoch, signed.head.head);
@@ -366,7 +363,7 @@ pub(super) fn signed_head(
 pub(super) async fn standby_stint(
     writer: &mut LogWriter,
     copied: &mut Chain,
-    cfg: &NodeConfig,
+    cfg: &impl Deployed,
     (keys, operator): (&mut super::OperatorKeys, &super::operator::Followed),
     budget: Duration,
 ) -> anyhow::Result<Option<Offset>> {

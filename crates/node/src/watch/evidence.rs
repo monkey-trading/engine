@@ -1,0 +1,106 @@
+//! The signed log heads the operator's stream carried, kept as the watcher saw them: a proof that two signed
+//! artefacts conflict needs both. One line of JSON each, written whole and synced, in the order they arrived; a head
+//! already in the file's last lines, whole, is not written again, and two heads that differ in any field are both
+//! kept. A head that could not be written stays queued and is written at the next attempt, with Warning
+//! `watch_evidence_failed` until it is.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::Context;
+use tracing::{info, warn};
+
+use crate::log_heads::SignedHead;
+
+const FILE: &str = "heads.jsonl";
+/// How many of the latest lines are remembered to keep a head from being written twice.
+const REMEMBERED: usize = 4096;
+
+/// The heads file.
+pub(super) struct Heads {
+    file: File,
+    /// The latest lines written or found, oldest first, and the same as a set.
+    recent: VecDeque<String>,
+    seen: BTreeSet<String>,
+    /// The heads that arrived and are not written yet, oldest first.
+    pending: VecDeque<String>,
+    /// Whether the last write failed.
+    failing: bool,
+}
+
+impl Heads {
+    /// Opens the heads file in `dir`, appending to what it holds; a last line a crash left without its newline is
+    /// ended first, so the next head starts a line of its own and the torn one is kept as it was.
+    /// Error cases:
+    /// - the directory or file cannot be created, read or opened
+    pub(super) fn open(dir: &Path) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        let path = dir.join(FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let skip = text.lines().count().saturating_sub(REMEMBERED);
+        let recent: VecDeque<String> = text.lines().skip(skip).map(str::to_owned).collect();
+        let seen = recent.iter().cloned().collect();
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        if !text.is_empty() && !text.ends_with('\n') {
+            file.write_all(b"\n").and_then(|()| file.sync_data()).context("ending the heads file's last line")?;
+        }
+        Ok(Self { file, recent, seen, pending: VecDeque::new(), failing: false })
+    }
+
+    /// Queues `head` and writes what is queued.
+    pub(super) fn keep(&mut self, head: SignedHead) {
+        match serde_json::to_string(&head) {
+            Ok(line) => self.pending.push_back(line),
+            Err(e) => warn!(alert = "watch_evidence_failed", "a signed head could not be encoded: {e:#}"),
+        }
+        self.retry();
+    }
+
+    /// Writes the queued heads, stopping at the first that cannot be written, which stays first in the queue.
+    pub(super) fn retry(&mut self) {
+        while let Some(line) = self.pending.front() {
+            if self.seen.contains(line) {
+                self.pending.pop_front();
+                continue;
+            }
+            // A write that fails part way leaves a prefix of the line: the file goes back to where the write began.
+            let began = self.file.metadata().map(|meta| meta.len()).ok();
+            let written = self.file.write_all(format!("{line}\n").as_bytes()).and_then(|()| self.file.sync_data());
+            if let Err(e) = written {
+                if let Some(began) = began {
+                    let _ = self.file.set_len(began);
+                }
+                warn!(alert = "watch_evidence_failed", "a signed head could not be written, and stays queued: {e}");
+                self.failing = true;
+                return;
+            }
+            let line = self.pending.pop_front().expect("the head just written");
+            self.seen.insert(line.clone());
+            self.recent.push_back(line);
+            if self.recent.len() > REMEMBERED
+                && let Some(oldest) = self.recent.pop_front()
+            {
+                self.seen.remove(&oldest);
+            }
+        }
+        if std::mem::take(&mut self.failing) {
+            info!(alert_resolved = "watch_evidence_failed", "the queued signed heads are written");
+        }
+    }
+
+    /// How many heads wait to be written.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.pending.len()
+    }
+}

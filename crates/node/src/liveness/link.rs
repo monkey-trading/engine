@@ -140,6 +140,9 @@ struct CopyState {
     recent: VecDeque<(Offset, LogEntry)>,
     /// The newest signed head the operator's stream carried, which the liveness caller relays.
     signed: Option<SignedHead>,
+    /// Where every signed head the stream carried is also sent, whole and in order (`deliver_heads`), for a reader
+    /// that keeps them all and not only the newest.
+    delivered: Option<tokio::sync::mpsc::UnboundedSender<SignedHead>>,
     /// The cumulative prefix after each of the copy's latest commands, by seq, and the key that sealed
     /// the command, if known.
     links: BTreeMap<u64, (B256, Option<AccountId>)>,
@@ -311,14 +314,7 @@ impl Copy {
 
     /// Records a signed head the operator's stream carried, keeping the newest.
     pub(crate) fn signed_head(&self, head: SignedHead) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // The followed enclave's heads only: another epoch than the held one is the one in effect now.
-        let newer = state.signed.as_ref().is_none_or(|held| {
-            head.epoch != held.epoch
-                || (head.head.head.seq, head.head.signed_at) > (held.head.head.seq, held.head.signed_at)
-        });
-        if newer {
-            state.signed = Some(head);
+        if self.0.lock().unwrap_or_else(PoisonError::into_inner).keep_signed(head) {
             self.1.notify_one();
         }
     }
@@ -489,6 +485,7 @@ impl<C: StandbyChain + Send + 'static> Server<C> {
 mod ask;
 mod attested;
 mod entries;
+mod heads;
 mod state;
 pub(crate) use ask::{Asking, Tcp, describe, verified_status};
 pub(crate) mod slots;

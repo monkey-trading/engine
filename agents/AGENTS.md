@@ -927,7 +927,16 @@ an index: load only the rule whose hint matches the current action.
   holding no key of the node's: it verifies the node's attestation, follows RFC 6962 logs (bounded
   reads, tree head signatures checked, no consistency proofs), and raises `unattested_certificate`
   for a certificate for the API domain whose key no verified attestation names, through the same
-  alert routing.
+  alert routing. `engine watch` (`watch/`) is another, outside the enclave and holding no key: it reads the
+  vault's `CheckpointPosted` events and the LogHeads contract's head through the custody quorum
+  (`custody/watch_reader.rs`, `VaultReader::checkpoints`), follows the operator in effect's signed stream
+  and archive into a copy as a standby does (`standby::Follower` and `standby::backfill`, which take their
+  deployment from `standby/deployment.rs`'s `Deployed`, not from a node config), and judges each posted
+  root against the replay at its seq (`watch/check.rs`: a checkpoint entry's root, or the root the replica
+  takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
+  Critical `watch_root_mismatch` and `watch_head_mismatch`, Warning `watch_log_missing`, with the signed
+  heads kept in `evidence/heads.jsonl` and the walk's progress in `state.json` (`watch/state.rs`); it proves
+  and submits nothing (`ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1210,7 +1219,9 @@ an index: load only the rule whose hint matches the current action.
   default and at most that in a production build, within the 256 blocks a fixed fallback block's hash can
   be recorded for) paces the fallback fixer's reads.
   `ct-watch.toml` is the Certificate Transparency watcher's config, documenting what it needs: the
-  domain, the node and its release manifest, the logs to follow, and alert routing.
+  domain, the node and its release manifest, the logs to follow, and alert routing. `watch.toml` is
+  `engine watch`'s: the dev setup against `anvil.toml`'s deployment, with the node's `[custody]` shape, the
+  LogHeads contract, the operators to follow and their ML-DSA key id, and alert routing.
   A field reads a delivered secret by name, never its value: `{name}` in a URL's path or query,
   `api_key_secret`, a CME connection's `oauth.client_id_secret` and `oauth.client_secret_secret` (none in the production template), an
   Alpaca connection's `key_pair.key_id_secret` and `key_pair.secret_key_secret`, or
@@ -1639,6 +1650,16 @@ an index: load only the rule whose hint matches the current action.
   `dev-ct-watch.sh`, the Certificate Transparency watcher against a mock node and a loopback
   stand-in log (`dev-ct-log.py`), a webhook stand-in, a foreign-key certificate, a restart
   rotation, and a log outage;
+  `dev-watch.sh`, `engine watch` on Anvil, a block a second, beside a dev node trading under a load of signed
+  orders from three funded accounts (market orders, limits through the book, and limits rested and cancelled): the
+  watcher backfills its copy from the node's archive, follows its stream, matches every checkpoint the vault accepts
+  and raises nothing, a restart that keeps nothing rebuilds the copy from the archive, a false checkpoint signed with
+  the mock key, whose ML-DSA half the vault checks through a stand-in verifier that accepts every signature
+  (`MockPqVerifier`), posted mid-load extending the vault's latest raises Critical `watch_root_mismatch` naming the
+  seq and the posted root, and the replay's, or that the copy holds no checkpoint at the seq it had passed, no later
+  than the first block after the posting's plus the watcher's 250 ms poll, which it prints, the node stops on
+  `checkpoint_conflict`, a restart that keeps its copy raises the page again, and a late start reads the bucket
+  stand-in alone (`dev-watch-late.sh`);
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
@@ -1796,11 +1817,11 @@ an index: load only the rule whose hint matches the current action.
   metrics and alert routing
   dev scenario, the alert outbox kill/restart scenario (with the metrics and alert routing, browser-origin, proxy protocol,
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
-  on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
+  on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2083,6 +2104,13 @@ Run from the repo root:
   config/ct-watch.toml` (outside the enclave; `--allow-mock` accepts a mock node and loopback HTTP,
   dev only, refused in a `production` build); its dev scenario: `./scripts/dev-ct-watch.sh` (needs
   `python3`, OpenSSL 3, `curl`, and `jq`; loopback stand-ins only)
+- Log watcher: `cargo run -p engine-node -- watch --config config/watch.toml` (outside the enclave;
+  `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
+  `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
+  dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
+  its page bounded by the next block and a poll), and its
+  replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
+  sequencer::recovery_scale::watch_bench -- --ignored --nocapture` (written beside `replay_bench`'s log)
 - Snapshot restart dev scenario: `./scripts/dev-snapshot-restart.sh` (needs `python3`, `curl`, and
   `jq`; runs a dev node with `[snapshots]` and a synthetic signed access source on private temporary
   data and public Roughtime servers)

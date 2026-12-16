@@ -39,7 +39,7 @@ pub(crate) use range::{
     range_key, range_seqs, tail_prefix, whole_ranges,
 };
 mod read;
-pub(crate) use read::{ArchiveOrigins, Bucket, Origins, Segments};
+pub(crate) use read::{ArchiveOrigins, Bucket, Origins, Segments, read_through};
 pub use read::{LocalLog, PublishedLog};
 #[cfg(test)]
 pub(crate) use read::{RANGE_BYTES, download, origin};
@@ -102,6 +102,6 @@ fn same_entries(a: &[u8], b: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod scenario;
+pub(crate) mod scenario;
 #[cfg(test)]
 mod tests;

@@ -194,7 +194,7 @@ async fn copy_of(node: &TestSequencer, dir: &Path, copy: &Path, ranges: u64) {
 }
 
 /// An uploader of `dir` to `bucket` below `vault`'s finality, warning after `lag`, its sources and its metrics.
-pub(super) fn uploading(
+pub(crate) fn uploading(
     bucket: &StandIn,
     dir: &Path,
     lag: Duration,
@@ -207,7 +207,7 @@ pub(super) fn uploading(
 }
 
 /// Waits until `done` holds.
-pub(super) async fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(started.elapsed() < WAIT, "timed out waiting for {what}");

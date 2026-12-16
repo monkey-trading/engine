@@ -20,7 +20,7 @@ chmod +x "$tmp/bin/git"
 feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_load soak"
 anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
-  snapshot_restart signed_api production_secrets log_heads"
+  snapshot_restart signed_api production_secrets log_heads watch"
 node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 every="rust contracts image agent_scripts merge_approval ci_changes snp_host release $node wasm_verifier"
@@ -72,16 +72,16 @@ done
 for rotation in crates/node/src/handover/tail.rs crates/node/src/node/member/turn.rs crates/node/src/seed_relay/mod.rs \
   crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/operator.rs \
   crates/node/src/api/awards.rs; do
-  case_ pull_request "rust $anvil log_heads scenario_tests recovery_scale engine_build" "$rotation"
+  case_ pull_request "rust $anvil log_heads watch scenario_tests recovery_scale engine_build" "$rotation"
 done
 for reader in crates/node/src/archive/read/segments.rs crates/node/src/archive/read/source.rs \
   crates/node/src/archive/window/restore.rs crates/node/src/archive/window/bounds.rs; do
-  case_ pull_request "rust $anvil log_heads scenario_tests recovery_scale soak engine_build" "$reader"
+  case_ pull_request "rust $anvil log_heads watch scenario_tests recovery_scale soak engine_build" "$reader"
 done
 for custody in crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs crates/node/src/exit.rs \
   crates/node/src/withdrawals.rs crates/node/src/sequencer/payouts.rs; do
   case_ pull_request \
-    "rust vault_deposits sub_accounts scenario_tests production_secrets log_heads snapshot_restart recovery_scale engine_build" \
+    "rust vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale engine_build" \
     "$custody"
 done
 case_ pull_request "rust vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
@@ -132,12 +132,13 @@ case_ pull_request "rust" config/ct-watch.toml
 case_ pull_request "rust attestation_verifier" crates/node/src/verify/tests/mod.rs
 case_ pull_request "rust short_turns" crates/core/tests/short_turns.rs
 case_ pull_request "rust wasm_verifier" crates/verify-wasm/src/lib.rs
-case_ pull_request "contracts $anvil production_secrets log_heads engine_build" contracts/src/Vault.sol
+case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol
 case_ pull_request "contracts" contracts/test/Vault.t.sol
 case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
 case_ pull_request "rust contracts log_heads engine_build" contracts/test/fixtures/hybrid.json
 case_ pull_request "rust contracts" contracts/test/fixtures/log-heads-hybrid.json
-case_ pull_request "vault_deposits production_secrets log_heads engine_build" scripts/dev-pq-stack.sh
+case_ pull_request "vault_deposits production_secrets log_heads watch engine_build" scripts/dev-pq-stack.sh
+case_ pull_request "vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" scripts/dev-access-fixture.sh
 case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json
 case_ pull_request "rust contracts release" contracts/test/fixtures/sub_account_code.json
 case_ pull_request "rust image $node" config/dev.toml
@@ -152,7 +153,12 @@ case_ pull_request "recovery_scale" scripts/dev-recovery-scale.sh
 case_ pull_request "share_feeds" scripts/dev-share-feeds.sh
 case_ pull_request "scenario_tests" scripts/dev-holding-fee.sh
 case_ pull_request "scenario_tests" scripts/dev-hybrid-tls.sh
-case_ pull_request "ct_watch contracts $anvil production_secrets log_heads engine_build" \
+case_ pull_request "rust watch scenario_tests engine_build" crates/node/src/watch/mod.rs
+case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
+case_ pull_request "rust" crates/node/src/watch/tests/check.rs
+case_ pull_request "rust watch engine_build" config/watch.toml
+case_ pull_request "watch engine_build" scripts/dev-watch.sh
+case_ pull_request "ct_watch contracts $anvil production_secrets log_heads watch engine_build" \
   scripts/dev-ct-log.py contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release" image/retry

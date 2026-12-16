@@ -6,6 +6,7 @@
 
 mod cover;
 mod retained;
+mod rooted;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -50,6 +51,8 @@ pub(crate) struct LiveReplay {
     checked: Option<crate::log_check::answer::CheckedHeads>,
     /// Where each command's derived rows are written as the replica applies it (`store_rows_in`).
     rows: Option<Arc<RowsStore>>,
+    /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took.
+    rooted: rooted::Rooted,
 }
 
 impl LiveReplay {
@@ -72,6 +75,7 @@ impl LiveReplay {
             retained: Retained::default(),
             checked: None,
             rows: None,
+            rooted: rooted::Rooted::default(),
         }
     }
 
@@ -201,9 +205,13 @@ impl LiveReplay {
                     ts: command.sequenced.ts,
                     sealer: command.seal.as_ref().map(|seal| seal.signer),
                 });
+                if self.rooted.wanted.remove(&command.sequenced.seq) {
+                    self.take_root(command.sequenced.seq);
+                }
             }
             LogEntry::Checkpoint(checkpoint) => {
                 self.retained.checkpoint(checkpoint);
+                self.record_entry_root(checkpoint);
                 let engine = &self.replay.engine;
                 let work = Work::capture(checkpoint.clone(), self.replay.accounting, engine);
                 // A second checkpoint at one seq extends no outstanding chain in recovery's replay

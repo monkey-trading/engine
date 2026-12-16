@@ -1,7 +1,8 @@
 //! The TEE-hosted node around `engine-core`: the sequencer and public log, its archive in object storage,
 //! log replay, the client API with its TLS and limits, enclave attestation, delivered secrets, trusted time,
 //! custody, price feeds, and the operator's metrics and alert routing; `engine admin`, the operator's client;
-//! and `engine ct-watch`, the Certificate Transparency watcher.
+//! `engine ct-watch`, the Certificate Transparency watcher; and `engine watch`, which replays the log against
+//! the checkpoints the vault accepts.
 
 // `clippy.toml` confines the classical signing primitives to the hybrid signer in the crate's own
 // code; its tests sign as clients, operators and other enclaves do.
@@ -78,6 +79,7 @@ mod throttle;
 mod tls;
 mod trusted_time;
 mod verify;
+pub mod watch;
 mod withdrawals;
 pub use verify::{
     AnswerArgs, Bundles, Expected as ExpectedSigner, KDS_BASE_URL, Options as VerifyOptions, PqKeyArgs,

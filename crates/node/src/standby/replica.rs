@@ -16,10 +16,10 @@ use super::chain::{Chain, Step, rollback_of};
 use super::follow::{ReplicaRefused, follow, follow_until};
 use super::operator::Followed;
 use super::operator_key::OperatorKeys;
-use crate::config::NodeConfig;
 use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, offset_of};
 use crate::sequencer::ReplayedLog;
 use crate::sequencer::replay::LiveReplay;
+use crate::standby::deployment::Deployed;
 
 /// How long `follow_during` waits before following again after a stint the operator ended.
 const FOLLOW_PAUSE: Duration = Duration::from_millis(100);
@@ -120,7 +120,7 @@ impl Follower {
     ) -> anyhow::Result<Self> {
         let fresh = || {
             let mut replica = LiveReplay::new(domain, signers.clone());
-            keep.iter().for_each(|seq| replica.keep(*seq));
+            keep.iter().for_each(|seq| replica.keep_rooted(*seq));
             recording_from(replica, &records, None)
         };
         let (copy, ids) = ((dir, segment_commands, workers), (domain, enclave, signers.clone()));
@@ -156,6 +156,12 @@ impl Follower {
         &self.replica
     }
 
+    /// The replica, for a test that moves it as a long replay would.
+    #[cfg(test)]
+    pub(crate) fn replica_mut(&mut self) -> &mut LiveReplay {
+        &mut self.replica
+    }
+
     /// Records the replica's anchor work at its tip when the copy holds no checkpoint entry there (see
     /// `LiveReplay::capture_tip`).
     pub(crate) fn capture_tip(&mut self) {
@@ -174,10 +180,35 @@ impl Follower {
         Some(self.copied.operator_head()?.seq.saturating_sub(self.replica.last_seq()?))
     }
 
+    /// The seq of the head the operator's last signed heartbeat named, if it sent one.
+    pub(crate) fn operator_head_seq(&self) -> Option<u64> {
+        Some(self.copied.operator_head()?.seq)
+    }
+
     /// Whether the last stint repeated the copy's whole tail, or extended an empty copy: the operator's
     /// log holds the copy's history. A stint that only heard a heartbeat has not.
     pub(crate) fn confirmed(&self) -> bool {
         self.copied.confirmed()
+    }
+
+    /// Has the replica take the state root at `seq` as it passes it (see `LiveReplay::want_root`).
+    pub(crate) fn want_root(&mut self, seq: u64) -> bool {
+        self.replica.want_root(seq)
+    }
+
+    /// Keeps the command link held at `seq` now (see `LiveReplay::keep_link_present`).
+    pub(crate) fn keep_link_present(&mut self, seq: u64) {
+        self.replica.keep_link_present(seq);
+    }
+
+    /// Lets go of what was kept for `seq` (see `LiveReplay::release`).
+    pub(crate) fn release(&mut self, seq: u64) {
+        self.replica.release(seq);
+    }
+
+    /// Drops the root taken at `seq` (see `LiveReplay::forget_root`).
+    pub(crate) fn forget_root(&mut self, seq: u64) {
+        self.replica.forget_root(seq);
     }
 
     /// Keeps the posted head `(seq, link)` as one the replica holds (see `LiveReplay::pin`).
@@ -193,7 +224,7 @@ impl Follower {
     /// - as `follow` or `catch_up`; after `ReplicaRefused` the follower must be opened again
     pub(crate) async fn stint(
         &mut self,
-        cfg: &NodeConfig,
+        cfg: &impl Deployed,
         followed: &Followed,
         budget: Duration,
     ) -> anyhow::Result<Option<Offset>> {
@@ -222,7 +253,7 @@ impl Follower {
     /// connecting that `work`'s end cut short included.
     pub(crate) async fn follow_during<T>(
         &mut self,
-        cfg: &NodeConfig,
+        cfg: &impl Deployed,
         followed: &Followed,
         budget: Duration,
         work: impl Future<Output = T>,

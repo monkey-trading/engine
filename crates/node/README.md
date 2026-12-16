@@ -28,6 +28,7 @@ operator's signing tools.
 | `engine verify-response`, `engine verify-frames` | Check a saved signed answer, or a saved signed stream connection and its chain points, against the attested address and ML-DSA-65 key. |
 | `engine admin` | The operator's client. It signs administrative instructions with the operator's key and submits them over TLS pinned to the attested key, and it delivers secrets into the enclave. |
 | `engine ct-watch` | Watches Certificate Transparency logs for a certificate for the API's domain whose key no verified attestation names. It runs outside the enclave. |
+| `engine watch` | Follows the operator's log into its own copy, replays it, and pages when a checkpoint the vault accepted, or a head `LogHeads` holds, does not match the replay. It runs outside the enclave and holds no key. |
 
 `engine <command> --help` lists each command's options.
 
@@ -70,7 +71,7 @@ requests are signed and how a client verifies the server's signed answers.
 | Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | Deposits and the RPC quorum, checkpoint posting and reconciliation, on-chain log heads, the log check before withdrawals, exit proofs, the carried genesis at a move to a new vault, and the turn-seed relayer |
 | Operator rotation | `standby/`, `standby_key/`, `liveness/` | Following the operator in effect, standby keys, the liveness rule that promotes a standby, and fixing the fallback seed of a turn that no relay seeded |
 | Prices | `feeds/`, `benchmarks/` | Venue and market-data feeds, and the fetches behind dated benchmark rates |
-| Operations | `metrics/`, `monitor/`, `storage/`, `alerts/`, `episodes`, `throttle`, `admin/`, `ct_watch/` | Prometheus metrics, self-monitoring, disk alerts, alert routing, `engine admin` and `engine ct-watch` |
+| Operations | `metrics/`, `monitor/`, `storage/`, `alerts/`, `episodes`, `throttle`, `admin/`, `ct_watch/`, `watch/` | Prometheus metrics, self-monitoring, disk alerts, alert routing, `engine admin`, `engine ct-watch` and `engine watch` |
 
 Each module's own documentation describes how it works. The
 [runbooks](../../ops/runbooks/README.md) hold the operator's procedures, and

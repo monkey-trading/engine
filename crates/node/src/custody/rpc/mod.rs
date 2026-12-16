@@ -1,12 +1,11 @@
-//! The vault through an EVM JSON-RPC endpoint: the chain id and the vault's token, the head and
-//! the tagged block, block headers, deposit logs, and the vault's deposit count, each request
-//! under a deadline, and every method a standard one.
-//! Errors never carry the endpoint URL, which may hold an API key. TLS trusts only the root
-//! certificates compiled into this binary, never the host-supplied store, and config validation
-//! refuses plain HTTP off this machine, so the host cannot forge answers in transit.
+//! The vault through an EVM JSON-RPC endpoint: the chain id and the vault's token, the head and the tagged block, block
+//! headers, deposit logs, and the vault's deposit count, each request under a deadline, and every method a standard
+//! one. Errors never carry the endpoint URL, which may hold an API key. TLS trusts only the root certificates compiled
+//! into this binary, never the host-supplied store, and config validation refuses plain HTTP off this machine, so the
+//! host cannot forge answers in transit.
 //!
-//! The quorum reader compares these answers across independent providers before the watcher
-//! uses them. Configured provider independence remains an operator responsibility.
+//! The quorum reader compares these answers across independent providers before the watcher uses them. Configured
+//! provider independence remains an operator responsibility.
 
 use std::fmt;
 use std::future::IntoFuture;
@@ -28,8 +27,8 @@ use tracing::debug;
 use crate::config::{EvmCustodySection, FinalityTag, SecretUrl, redact};
 use crate::custody::chain::BlockLink;
 use crate::custody::evm::{
-    BlockRef, Finality, GovernanceRecord, HeadPost, PostedHead, StakingEvent, VaultDeposit, VaultIdentity, VaultReader,
-    VaultRecord,
+    BlockRef, Finality, GovernanceRecord, HeadPost, PostedCheckpoint, PostedHead, StakingEvent, VaultDeposit,
+    VaultIdentity, VaultReader, VaultRecord,
 };
 
 // The vault's ABI, as `contracts/src/Vault.sol` declares it.
@@ -68,6 +67,7 @@ sol! {
     function schedule() external view returns (address);
 }
 
+mod checkpoints;
 mod decode;
 mod heads;
 pub(super) use decode::decode_count;
@@ -196,9 +196,8 @@ impl VaultReader for VaultRpc {
         Ok(deposits)
     }
 
-    /// `depositCount()` executed in block `at`, which the endpoint must hold as canonical. A node
-    /// that does not have that block, holds it off its canonical chain, or has pruned its state,
-    /// errors.
+    /// `depositCount()` executed in block `at`, which the endpoint must hold as canonical. A node that does not have
+    /// that block, holds it off its canonical chain, or has pruned its state, errors.
     /// Error cases:
     /// - the call fails or times out, or the result does not decode (see `decode_count`)
     async fn deposit_count(&self, at: BlockRef) -> anyhow::Result<u64> {
@@ -358,6 +357,11 @@ impl VaultReader for VaultRpc {
     /// Every event the staking mirror reads over the range, in one log read (`staking`).
     async fn staking_events(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<StakingEvent>> {
         self.ranged_staking_events(from, to.number).await
+    }
+
+    /// Every `CheckpointPosted` event over the range, in one log read (`checkpoints`).
+    async fn checkpoints(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+        self.ranged_checkpoints(from, to.number).await
     }
 
     /// Every event the staking mirror reads, at each block by its hash (`staking`).

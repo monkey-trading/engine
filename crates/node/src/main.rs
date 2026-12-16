@@ -139,13 +139,11 @@ enum Cmd {
     /// Write a static JSON report of the fills a piece's legs drew from a published log, from its publication
     /// on, against the same legs' fills before it, with each fill's markout, clamped as the toxicity score clamps it, at 5 seconds, 1 hour and 1 day.
     FlowReport(FlowReportArgs),
-    /// Build the proofs an account, or the house, exits the vault with, or the receipt the root holds
-    /// at a vault deposit id, from a published log alone, against the root of its checkpoint at
-    /// `--seq`, which must be the vault's `latestSeq`. Prints
-    /// them as JSON with each vault call ABI-encoded, to send in the order listed, skipping a call
-    /// the vault refuses for the reason its description names. The log's commands must reproduce
-    /// that checkpoint's root; signatures are not checked, since the vault checks every proof against
-    /// the root it accepted.
+    /// Build the proofs an account, or the house, exits the vault with, or the receipt the root holds at a vault
+    /// deposit id, from a published log alone, against the root of its checkpoint at `--seq`, which must be the vault's
+    /// `latestSeq`. Prints them as JSON with each vault call ABI-encoded, to send in the order listed, skipping a call
+    /// the vault refuses for the reason its description names. The log's commands must reproduce that checkpoint's
+    /// root; signatures are not checked, since the vault checks every proof against the root it accepted.
     ExitProof {
         /// The published log, as `engine replay --log` takes it.
         #[arg(short, long)]
@@ -241,11 +239,9 @@ enum Cmd {
         /// The saved frames.
         #[arg(long)]
         frames: PathBuf,
-        /// Each line's arrival, frame or bare point, in milliseconds on one monotonic clock, one a line
-        /// as `--frames` has them: a frame not confirmed within the heartbeat interval and 2 s of its
-        /// arrival fails. Without
-        /// it, the frames count as arriving at once, and only their points and the 512-frame budget
-        /// are checked.
+        /// Each line's arrival, frame or bare point, in milliseconds on one monotonic clock, one a line as `--frames`
+        /// has them: a frame not confirmed within the heartbeat interval and 2 s of its arrival fails. Without it, the
+        /// frames count as arriving at once, and only their points and the 512-frame budget are checked.
         #[arg(long)]
         arrivals: Option<PathBuf>,
         /// The heartbeat interval of the server that sent the frames, in milliseconds; 5,000, the most a
@@ -261,6 +257,8 @@ enum Cmd {
     /// verified attestation of the node names, and alert on it. Run it outside the enclave, on a
     /// host independent of the node's.
     CtWatch(CtWatchArgs),
+    /// Follow the operator's log, replay it, and page when a checkpoint the vault accepted does not match it.
+    Watch(engine_node::watch::WatchArgs),
 }
 
 #[derive(Parser)]
@@ -461,6 +459,7 @@ fn main() -> anyhow::Result<()> {
         Cmd::CtWatch(args) => {
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(ct_watch::run(args))
         }
+        Cmd::Watch(args) => engine_node::watch::run_blocking(args),
     }
 }
 
