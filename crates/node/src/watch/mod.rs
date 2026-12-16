@@ -194,7 +194,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             deployment,
             &cfg.follow,
             (observed.signer, &signers),
-            (&posted, observed.head),
+            (&posted, observed.head.map(|(seq, _)| seq)),
         )
         .await?;
         let mut watcher = Self {

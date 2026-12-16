@@ -196,9 +196,9 @@ nothing the vault posts is being checked. Follow [Feed and custody failures](fee
 
 ### `watch_head_unchecked`
 
-Warning. The head `LogHeads` holds names a seq the copy has passed by more than the 65,536 commands whose links it
-retains, so its link cannot be compared. It comes after a long outage of the watcher, when the newest head is
-older than the window, and clears when the contract holds a newer head. Compare the head by hand with
+Warning. A poll read a head from `LogHeads` at a seq the copy had already passed by more than the 65,536 commands
+whose links it retains, so its link cannot be compared; the head the contract holds when the watcher starts is kept
+through the start's replay and compared. It clears when the contract holds a newer head. Compare the head by hand with
 `engine replay --log $OPERATOR` if it does not clear.
 
 ### `watch_evidence_failed`

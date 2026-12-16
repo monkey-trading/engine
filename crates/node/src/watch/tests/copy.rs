@@ -226,7 +226,7 @@ async fn the_posted_head_kept_at_the_start_is_compared_however_far_the_replay_go
     let mut checks = Checks::new(Duration::from_secs(60));
     let now = Instant::now();
     for (posted, verdict) in [(link, Verdict::Matches), (false_link, Verdict::Differs { held: Some(link) })] {
-        let mut follower = open_keeping(&operator, &crate::watch::following::kept_at_start(&[], Some((seq, posted))));
+        let mut follower = open_keeping(&operator, &crate::watch::following::kept_at_start(&[], Some(seq)));
         // A replay far past the head: the retained links are gone.
         follower.replica_mut().forget_retained();
         assert_eq!(checks.judge(Judged::Head(seq, posted), &mut follower, now), verdict);
