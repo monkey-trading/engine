@@ -57,9 +57,17 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     // Until the follower links the copy, an operator that handed its keys over answers
                     // from its log's last command: the successor may have no other member to ask.
                     if let Some((head, sealer)) =
-                        self.handed.and_then(|handed| handed.head).filter(|_| follower.is_none())
+                        self.handed.as_ref().and_then(|handed| handed.head).filter(|_| follower.is_none())
                     {
                         opened.copy().seed(head, sealer);
+                    }
+                    // The key this member handed over is its successor's, which it follows at once.
+                    if let Some(key) = self.handed.as_ref().and_then(|handed| handed.key.clone()) {
+                        match opened.seed_handed(&self.operator_keys, key).await {
+                            Ok(true) => info!("holding the operator key this member handed over"),
+                            Ok(false) => {}
+                            Err(e) => warn!("holding the operator key this member handed over failed: {e:#}"),
+                        }
                     }
                     // What a follower of this member checked before a restart holds again, as while the operator is down.
                     match opened.restore_held(&self.operator_keys).await {

@@ -12,10 +12,10 @@ use crate::test_support::dev_config;
 /// effect, or starting as the one a promotion of its own standby key made it.
 #[tokio::test]
 async fn after_a_confirmed_handover_or_a_replacement_the_incumbent_follows_again() {
-    let gave = Handed { generation: Some(3), reached: Some(1_000), head: None, to: None };
-    for end in [Ended::HandedOver(gave), Ended::Replaced(gave)] {
+    let gave = Handed { generation: Some(3), reached: Some(1_000), head: None, to: None, key: None };
+    for end in [Ended::HandedOver(gave.clone()), Ended::Replaced(gave.clone())] {
         let calls = RefCell::new(Vec::new());
-        let mut ends = [end, Ended::Stopped].into_iter();
+        let mut ends = [end.clone(), Ended::Stopped].into_iter();
         let wait = async |handed: Option<Handed>| {
             calls.borrow_mut().push(("follow", handed));
             Ok(Turn::Hold)
@@ -26,22 +26,22 @@ async fn after_a_confirmed_handover_or_a_replacement_the_incumbent_follows_again
         };
         run_turns(true, wait, serve).await.unwrap();
         // What the end gave away reaches the next wait and the run after it.
-        let after = Some(gave);
+        let after = Some(gave.clone());
         let calls = calls.into_inner();
-        assert_eq!(calls, [("follow", None), ("serve", None), ("follow", after), ("serve", after)], "{end:?}");
+        assert_eq!(calls, [("follow", None), ("serve", None), ("follow", after.clone()), ("serve", after)], "{end:?}");
     }
 }
 
 /// A node that is no member serves once, however its run ends, and never follows.
 #[tokio::test]
 async fn a_node_that_is_no_member_serves_once() {
-    let gave = Handed { generation: None, reached: None, head: None, to: None };
-    for end in [Ended::HandedOver(gave), Ended::Replaced(gave), Ended::Stopped] {
+    let gave = Handed { generation: None, reached: None, head: None, to: None, key: None };
+    for end in [Ended::HandedOver(gave.clone()), Ended::Replaced(gave), Ended::Stopped] {
         let served = RefCell::new(0);
         let wait = async |_: Option<Handed>| -> anyhow::Result<Turn> { panic!("a node that is no member followed") };
         let serve = async |_start: Option<Box<Start>>, _: Option<Handed>| {
             *served.borrow_mut() += 1;
-            Ok(end)
+            Ok(end.clone())
         };
         run_turns(false, wait, serve).await.unwrap();
         assert_eq!(served.into_inner(), 1, "{end:?}");
@@ -67,7 +67,7 @@ async fn metrics_answer_while_following_and_across_a_turn() {
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let scrape = async || client.get(&url).send().await.and_then(|answer| answer.error_for_status()).is_ok();
     let answered = RefCell::new(Vec::new());
-    let gave = Handed { generation: Some(1), reached: None, head: None, to: None };
+    let gave = Handed { generation: Some(1), reached: None, head: None, to: None, key: None };
     let mut ends = [Ended::HandedOver(gave), Ended::Stopped].into_iter();
     let wait = async |_: Option<Handed>| {
         let ok = scrape().await;
@@ -140,7 +140,7 @@ async fn process_tasks_run_while_following_and_across_a_turn() {
         .await;
     };
     let calls = RefCell::new(Vec::new());
-    let gave = Handed { generation: Some(1), reached: None, head: None, to: None };
+    let gave = Handed { generation: Some(1), reached: None, head: None, to: None, key: None };
     let mut ends = [Ended::HandedOver(gave), Ended::Stopped].into_iter();
     let wait = async |_: Option<Handed>| {
         ticking().await;

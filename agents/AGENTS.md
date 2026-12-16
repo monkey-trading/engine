@@ -697,8 +697,10 @@ an index: load only the rule whose hint matches the current action.
   `alpha_classical`, and a member under the key the operator's attestation binds once its enclave's checks
   of the quote, the vault's signer and the release's owner, the named candidate or the newest head's, pass,
   held for the vault's signer and signer epoch, read every stint, across its followers and its own turns
-  (`HeldKeys`), so a new origin presenting it under them is followed at once and its quote checked
-  behind, Warning `operator_quote_unverified` (`standby/operator_key.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
+  (`HeldKeys`), and seeded at a handover with the key the member handed over (`operator_key::seed`), so a new origin
+  presenting it under them is followed at once and its quote checked behind, Warning `operator_quote_unverified`,
+  which ends when a check takes the key there or the member follows another origin or stops following
+  (`standby/operator_key/episode.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
   (`standby/backfill.rs`: a cold start's backfill must replay as the takeover replays the copy before
   it is followed, and one that does not is set aside and backfilled from the operator alone, Critical
   `standby_backfill_refused`),

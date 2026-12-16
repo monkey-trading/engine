@@ -337,16 +337,20 @@ mod tests {
 
     #[tokio::test]
     async fn the_handover_tasks_outcome_is_the_nodes() {
-        let gave = Handed { generation: Some(4), reached: Some(1_000), head: None, to: None };
+        let gave = Handed { generation: Some(4), reached: Some(1_000), head: None, to: None, key: None };
         let mut confirmed = JoinSet::new();
         let bound = crate::handover::assigned::tests::skip(12, 1, 0x0b, [0x0b; 32], 21);
         confirmed.spawn(async move { anyhow::Ok(Some(bound)) });
-        let handed = handed_over(confirmed, gave).await.expect("a confirmed handover ends the node cleanly");
-        assert_eq!(handed, Handed { to: Some(bound), ..gave }, "what the node gave away lost the bound assignment");
+        let handed = handed_over(confirmed, gave.clone()).await.expect("a confirmed handover ends the node cleanly");
+        assert_eq!(
+            handed,
+            Handed { to: Some(bound), ..gave.clone() },
+            "what the node gave away lost the bound assignment"
+        );
 
         let mut unconfirmed = JoinSet::new();
         unconfirmed.spawn(async { Err(anyhow!("the handover was not confirmed")) });
-        let err = handed_over(unconfirmed, gave).await.unwrap_err();
+        let err = handed_over(unconfirmed, gave.clone()).await.unwrap_err();
         assert!(err.to_string().contains("not confirmed"), "{err:#}");
 
         let mut panicked = JoinSet::new();
@@ -356,7 +360,7 @@ mod tests {
             }
             anyhow::Ok(None)
         });
-        let err = handed_over(panicked, gave).await.unwrap_err();
+        let err = handed_over(panicked, gave.clone()).await.unwrap_err();
         assert!(err.to_string().contains("panicked"), "{err:#}");
 
         let err = handed_over(JoinSet::new(), gave).await.unwrap_err();

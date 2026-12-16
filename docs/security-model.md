@@ -2049,7 +2049,11 @@ pair holds while either half holds.
   safe because the bundle must name the vault's signer: a release's code binds only its own keys, so
   only an enclave that holds the signer's keys produces such a bundle. A member holds the key for the
   vault's signer and signer epoch it checked it under, since the signer's keys move together at a
-  handover, reads the epoch at every stint, and keeps the key across its own turns. At a new origin,
+  handover, reads the epoch at every stint, and keeps the key across its own turns. A member that hands
+  the signer's keys over then holds the ML-DSA key they carry, for that signer and the vault's signer
+  epoch it reads right after the handover while the vault's signer is still that enclave: its successor
+  holds those keys, and its handover already checked the successor's quote, so the member follows it at
+  once whether or not it held a key of that epoch before. At a new origin,
   as at each turn, it follows at once when the origin presents that key under the same signer and
   epoch, and checks the origin's quote in the background, under Warning `operator_quote_unverified`
   when that fails, so a turn waits on no vendor collateral. A new epoch, as a promotion or a

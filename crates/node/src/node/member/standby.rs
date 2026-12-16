@@ -303,6 +303,24 @@ impl Standby {
         crate::standby::operator_key::restore(held, &sealed, epoch, signer == self.address())
     }
 
+    /// Holds in `held` the ML-DSA-65 key this member handed over with the signer's keys, `key` for `enclave`, under the
+    /// vault's signer epoch at the latest block the custody quorum agrees on, while the vault's signer is still that
+    /// enclave: the successor holds those keys (`operator_key::seed`). Whether it did.
+    /// Error cases:
+    /// - the signer or the epoch cannot be read
+    pub(in crate::node::member) async fn seed_handed(
+        &self,
+        held: &crate::standby::HeldKeys,
+        (enclave, key): (AccountId, engine_wire::PqPublicKey),
+    ) -> anyhow::Result<bool> {
+        let (signer, epoch) = crate::standby::operator_key::signer_and_epoch(&self.chain, self.domain.vault).await?;
+        if signer != enclave {
+            return Ok(false);
+        }
+        crate::standby::operator_key::seed(held, enclave, epoch, key);
+        Ok(true)
+    }
+
     /// Restarts the member link and the liveness caller once either has ended or panicked, with
     /// `liveness_task_restarted`: the member never follows on without them.
     /// Error cases:

@@ -60,6 +60,16 @@ pub(crate) fn restore(keys: &HeldKeys, sealed: &SealedOperatorKey, epoch: u64, p
     Ok(true)
 }
 
+/// Holds in `keys`, in place of what they held, the ML-DSA-65 key this member handed over with the signer's keys, `key`
+/// for `enclave` in the vault's signer epoch `epoch`: the successor holds those keys, so a stint follows its origin at
+/// once, its quote checked in the background (`Attested::take`). No origin's quote was checked in this process, so the
+/// first origin that presents the key is checked behind.
+pub(crate) fn seed(keys: &HeldKeys, enclave: AccountId, epoch: u64, key: PqPublicKey) {
+    let mut keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    keys.leave(None);
+    keys.held = Some(Held { enclave, epoch, key, origin: String::new() });
+}
+
 /// The vault's signer and signer epoch at the latest block of `chain` a strict majority of the providers agrees on.
 /// Error cases:
 /// - the providers have no quorum, or a read fails

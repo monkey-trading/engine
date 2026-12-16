@@ -98,7 +98,7 @@ pub(super) async fn serve_node(
         };
         let keys = match taken {
             Some(store) => super::ready::keys(cfg, store)?,
-            None => keys::attested(cfg, start, metrics, handed.and_then(|handed| handed.reached)).await?,
+            None => keys::attested(cfg, start, metrics, handed.as_ref().and_then(|handed| handed.reached)).await?,
         };
         let keys::Keys { enclave: key, tls, store, attestor, attestation } = keys;
         // A takeover's first start under the new signer cuts the log to the vault's finalized
