@@ -205,6 +205,46 @@ contract ChallengeWindowTest is WithdrawalTest {
         _withdrawFrom(small, 1, 2e6, 10, capped);
     }
 
+    /// Over any run of withdrawals against a young checkpoint, spread over hours and past a day, each pays or is
+    /// refused as a model of the 24 hourly buckets says, and the room the store reports is the model's.
+    function testFuzz_theCapHoldsOverAnyRunOfPayments(uint256 seed) public {
+        uint256 count = 8;
+        uint256[] memory amounts = new uint256[](count);
+        for (uint256 i; i < count; ++i) {
+            amounts[i] = bound(uint256(keccak256(abi.encode(seed, "amount", i))), 1e6, 100_000e6);
+            _approvalLeaf(uint64(i), amounts[i]);
+        }
+        uint256 posted = block.timestamp;
+        _postTree(10);
+        vm.warp(posted + CHALLENGE_WINDOW);
+        uint256[24] memory hours_;
+        uint256[24] memory paid;
+        for (uint256 i; i < count; ++i) {
+            vm.warp(block.timestamp + uint256(keccak256(abi.encode(seed, "step", i))) % (6 hours));
+            uint256 hour = block.timestamp / 1 hours;
+            uint256 inWindow;
+            for (uint256 b; b < 24; ++b) {
+                if (hours_[b] + 24 > hour) inWindow += paid[b];
+            }
+            uint256 held = usdc.balanceOf(address(vault));
+            uint256 cap = (held + inWindow) * CAP_BPS / 10_000;
+            assertEq(store.youngCapRoom(), cap > inWindow ? cap - inWindow : 0, "the room is the model's");
+            bool young = block.timestamp < posted + YOUNG_FOR;
+            if (young && inWindow + amounts[i] > cap) {
+                vm.expectRevert(
+                    abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(10), posted + YOUNG_FOR)
+                );
+                _withdraw(uint64(i), amounts[i], 10, i);
+                continue;
+            }
+            _withdraw(uint64(i), amounts[i], 10, i);
+            if (young) {
+                if (hours_[hour % 24] != hour) (hours_[hour % 24], paid[hour % 24]) = (hour, 0);
+                paid[hour % 24] += amounts[i];
+            }
+        }
+    }
+
     function test_onlyTheVaultSpends() public {
         _approvalLeaf(0, 1e6);
         _postTree(10);
