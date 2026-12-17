@@ -1,0 +1,20 @@
+[package]
+name = "zkreplay-guest-risc0-loop"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A small RISC Zero guest whose cycle count its input sets, to measure RISC Zero's proving rate on the same
+# loop as `sp1-loop`.
+[workspace]
+
+[dependencies]
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std", "unstable"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

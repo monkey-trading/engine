@@ -1,0 +1,20 @@
+[package]
+name = "zkreplay-guest-sp1-loop"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A small SP1 guest whose cycle count its input sets, to measure SP1's proving rate and its compressed
+# proof's size on a machine where the step's 9.6 MB guest does not fit SP1's prover in memory.
+[workspace]
+
+[dependencies]
+sp1-zkvm = "=6.10.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

@@ -1,0 +1,11 @@
+CAPTURED order_open events=2 root_leaves=44 root_nodes=704 root_us=1633 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED order_add_all_markets events=2 root_leaves=44 root_nodes=684 root_us=826 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED limit_order events=1 root_leaves=40 root_nodes=635 root_us=713 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED cancel events=1 root_leaves=40 root_nodes=635 root_us=549 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED deposit events=1 root_leaves=41 root_nodes=635 root_us=718 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED withdrawal events=3 root_leaves=41 root_nodes=654 root_us=686 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED price_quiet events=0 root_leaves=37 root_nodes=605 root_us=574 keys=2 price_crossings=0 headroom_moves=0
+CAPTURED price_closeout events=36 root_leaves=141 root_nodes=1580 root_us=2857 keys=0 price_crossings=1 headroom_moves=0
+CAPTURED tick events=0 root_leaves=37 root_nodes=605 root_us=565 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED admin_benchmark_rates events=22 root_leaves=38 root_nodes=619 root_us=786 keys=0 price_crossings=0 headroom_moves=0
+CAPTURED rollover events=12 root_leaves=100005 root_nodes=614268 root_us=779006 keys=1891 price_crossings=0 headroom_moves=99996

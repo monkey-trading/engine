@@ -1,0 +1,13 @@
+gas_per_poseidon2_babybear_width16_unrolled: 42555
+gas_per_poseidon2_koalabear_width16_unrolled: 45665
+gas_per_poseidon2_babybear_width24_unrolled: 76606
+gas_per_babybear_ext4_mul: 1120
+gas_per_keccak_node: 245
+gas_per_poseidon2_babybear_width16: 150143
+gas_per_poseidon2_babybear_width16_assembly: 92767
+gas_per_poseidon2_koalabear_width16_assembly: 110448
+gas_per_sha256_node: 678
+runtime_bytes_Parts: 3019
+runtime_bytes_UnrolledBabybearWidth16: 22428
+runtime_bytes_UnrolledBabybearWidth24: 40606
+runtime_bytes_UnrolledKoalabearWidth16: 24352

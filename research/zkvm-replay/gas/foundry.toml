@@ -1,0 +1,12 @@
+# The gas of the operations a STARK verifier spends on the EVM (`test/Parts.t.sol`), on the solc and
+# EVM version the repository's contracts use.
+[profile.default]
+src = "test"
+test = "test"
+out = "out"
+cache_path = "cache"
+solc_version = "0.8.36"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+offline = true

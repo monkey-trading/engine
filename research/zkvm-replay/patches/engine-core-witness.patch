@@ -1,0 +1,59 @@
+--- a/crates/core/src/merkle/state/witness.rs
++++ b/crates/core/src/merkle/state/witness.rs
+@@ -0,0 +1,45 @@
++//! Research accessors for `research/zkvm-replay`, outside the engine's own build: the leaf writes a
++//! root takes, read out as keys and value hashes. A prover checks the leaves a command reads against
++//! the parent root with them, and writes the leaves it changes into the post-state root without the
++//! rest of the tree.
++
++use alloy_primitives::B256;
++
++use super::Touched;
++use crate::engine::Engine;
++use crate::fixed::Fixed;
++use crate::merkle::tree::TermsInput;
++use crate::merkle::{ExitTerms, exit_terms_hash, exit_terms_key};
++
++/// A leaf's key and value hash, `None` where the leaf is removed.
++pub type LeafWrite = (B256, Option<B256>);
++
++impl Engine {
++    /// Every leaf of the state, with the remaining state's leaf and the exit terms, as a first root
++    /// writes them. Clears the record of changes, as a root does.
++    pub fn witness_every_leaf(&mut self) -> Vec<LeafWrite> {
++        drop(self.take_touched());
++        let every = self.every_key();
++        self.witness_writes(&every)
++    }
++
++    /// The leaves a root would write now: those changed since the last root or call, every market,
++    /// the remaining state's leaf and the exit terms.
++    pub fn witness_changed_leaves(&mut self) -> Vec<LeafWrite> {
++        let touched = self.take_touched();
++        self.witness_writes(&touched)
++    }
++
++    fn witness_writes(&mut self, touched: &Touched) -> Vec<LeafWrite> {
++        let inputs = self.inputs(touched);
++        let mut writes: Vec<LeafWrite> = inputs.updates.iter().map(|update| (update.key, update.value_hash)).collect();
++        if let Some(TermsInput { frontier: (deposit_cursor, gaps, unheld, held_receipts), deposit_base }) = inputs.terms {
++            // The tree keeps these totals over every pending and held deposit leaf it holds.
++            let pending = self.pending_deposits.values().fold(Fixed::ZERO, |sum, deposit| sum + deposit.amount);
++            let held = self.held_deposits.values().fold(Fixed::ZERO, |sum, hold| sum + hold.deposit.amount);
++            let terms = ExitTerms { deposit_cursor, deposit_base, pending, held, unheld, held_receipts, gaps };
++            writes.push((exit_terms_key(), Some(exit_terms_hash(&terms))));
++        }
++        writes
++    }
++}
+--- a/crates/core/src/merkle/state.rs
++++ b/crates/core/src/merkle/state.rs
+@@ -17,6 +17,8 @@
+ mod globals;
+ mod leaves;
+ mod touched;
++// Research accessors (`research/zkvm-replay`).
++mod witness;
+ use crate::engine::{Engine, Markout};
+ use crate::merkle::tree::{LeafUpdate, StateTree, TermsInput};
+ use crate::merkle::{globals_key, json_hash};

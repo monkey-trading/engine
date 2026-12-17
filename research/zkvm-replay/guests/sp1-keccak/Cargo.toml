@@ -1,0 +1,29 @@
+[package]
+name = "zkreplay-guest-sp1-keccak"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# The SP1 guest with SP1's sha3 0.10 patch, which runs keccak-f on SP1's precompile: every keccak the
+# engine takes, its leaves and nodes and its EIP-712 hashes, goes through it.
+[workspace]
+
+[[bin]]
+name = "zkreplay-guest-sp1-keccak"
+path = "../sp1/src/main.rs"
+
+[dependencies]
+sp1-zkvm = "=6.10.0"
+zkreplay-step = { path = "../../step" }
+
+[patch.crates-io]
+# Tag patch-sha3-0.10.8-sp1-6.10.0-r1.
+sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", rev = "39cf27640573dd613006084e825a0e558bfe5f03" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

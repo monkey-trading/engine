@@ -1,0 +1,4 @@
+# Positions and resting orders in the launch books' captured state before the rollover (state.json).
+book accounts positions resting_orders
+a1k 1000 4523 8576
+a4k 4000 17947 32776
