@@ -66,11 +66,19 @@ impl ReplayedLog {
             admin_key == cfg.operator.address && pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
         };
         let turns = engine.daily_turns();
+        // The pairs still to take the key: each turn assigned and not yet in effect, and each election still to take
+        // effect.
+        let coming: Vec<_> = turns
+            .assigned
+            .values()
+            .map(|turn| (turn.admin_key, turn.admin_pq_key_id))
+            .chain(engine.awaited_election_pairs())
+            .collect();
         let turn_member = cfg.promoted_operator == Some(cfg.operator.address)
-            || turns.assigned.values().chain(&turns.in_effect).any(|turn| names(turn.admin_key, turn.admin_pq_key_id));
+            || turns.in_effect.iter().any(|turn| names(turn.admin_key, turn.admin_pq_key_id));
         let named_successor = (turn_member
             || engine.operator_bounds().rotation.is_some_and(|rotation| names(rotation.address, rotation.pq_key_id))
-            || engine.awaited_election_pairs().any(|(key, pq_key_id)| names(key, pq_key_id)))
+            || coming.iter().any(|&(key, pq_key_id)| names(key, pq_key_id)))
             && engine.operator().is_some_and(same_domain);
         // So does the key the finalised registry installed while rotation is off, before the log's
         // scan has passed the installation: the fallback for a failed operator boots under its config.
@@ -88,11 +96,14 @@ impl ReplayedLog {
         };
         // The exemptions above cover another address, never another ML-DSA-65 key: a config naming the recorded address
         // names its recorded key, and one naming a pending rotation's address names that rotation's, unless it names
-        // the other pair of the two.
+        // the other pair of the two, or the exact pair of a turn or an election still to take the key (`coming`), as
+        // from `V111` either may name the recorded address with another key. A turn in effect names the recorded pair,
+        // or one the log has since moved off, and a config naming no ML-DSA-65 key is refused below on a log past `V107`.
         let pending = engine.operator_bounds().rotation.map(|rotation| (rotation.address, rotation.pq_key_id));
+        let handed_pair = coming.contains(&(cfg.operator.address, cfg.operator.pq_key_id));
         let other_pq_key = |recorded: &Operator| {
             let config = (cfg.operator.address, cfg.operator.pq_key_id);
-            let named = config == (recorded.address, recorded.pq_key_id) || pending == Some(config);
+            let named = config == (recorded.address, recorded.pq_key_id) || pending == Some(config) || handed_pair;
             let recorded_key = recorded.address == config.0 && recorded.pq_key_id.is_some();
             let pending_key = pending.is_some_and(|(address, id)| address == config.0 && id.is_some());
             !named && (recorded_key || pending_key)
