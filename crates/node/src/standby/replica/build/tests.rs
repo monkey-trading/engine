@@ -16,6 +16,7 @@ use crate::tee::{EnclaveKey, SignerPair};
 use crate::test_support::capture_alerts;
 use crate::test_support::{SEGMENT_COMMANDS, log_entries, scratch_dir};
 
+mod checkpoint;
 mod checkpoint_mac;
 mod confirms;
 mod fetch;
@@ -210,37 +211,6 @@ async fn a_snapshot_a_replica_cannot_start_from_is_passed_over() {
     assert!(refused.is_none());
     let alert = alerts.try_recv().expect("the refusal is paged");
     assert!(alert["message"].contains("which the vault has not recorded"), "{alert:?}");
-}
-
-/// A snapshot whose embedded checkpoint names the copy's root but another recorded signer, which signed the
-/// snapshot and which its carried state names, is not taken: the copy holds another checkpoint at its offset,
-/// which the start finds, and the replica's build finds too should one reach it, each paged as Warning
-/// `snapshot_start_refused`, the build before the whole replay.
-#[tokio::test]
-async fn a_snapshot_of_another_signers_checkpoint_falls_back_to_a_whole_replay() {
-    let (dir, snapshots) = (scratch_dir("build-snapshot-signer"), scratch_dir("build-snapshot-signer-daily"));
-    write_log(&dir).await;
-    let other = Signing { key: Arc::new(EnclaveKey::generate()), domain: DOMAIN };
-    let resigned = |checkpoint: &mut Checkpoint, _: &mut serde_json::Value, carried: &mut Carried| {
-        let root: B256 = checkpoint.root.parse().unwrap();
-        checkpoint.signature = other.key.sign_checkpoint(DOMAIN.chain_id, &DOMAIN.vault.0, checkpoint.seq, &root.0);
-        checkpoint.signer = other.key.address_hex();
-        carried.checkpoint_signers.insert(AccountId(other.key.address()));
-    };
-    publish_altered(&dir, &snapshots, &other, |held| held / 2, resigned);
-    let listing = read_manifest(&snapshots).unwrap().pop().unwrap();
-    let signers: BTreeSet<AccountId> = [signer(), AccountId(other.key.address())].into();
-    let (_guard, mut alerts) = capture_alerts();
-    assert!(usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.is_none(), "the start passes it over");
-    let alert = alerts.try_recv().expect("the start's refusal is paged");
-    assert!(alert["message"].contains("'s checkpoint is signed by"), "{alert:?}");
-    let signed = crate::daily_snapshots::open_signed(&snapshots.join(&listing.file), DOMAIN, other.key.pair())
-        .expect("signed by its checkpoint's recorded signer");
-    let follower = open_under(&dir, Some(signed), signers);
-    assert_eq!(follower.replays(), 1, "the replica replayed the whole copy");
-    let alert = alerts.try_recv().expect("the refusal is paged");
-    assert_eq!(alert["alert"].as_str(), "snapshot_start_refused");
-    assert!(alert["message"].contains("the copy holds another entry at"), "{alert:?}");
 }
 
 /// A copy with a tail no accepted signer sealed, after the checkpoint a signed snapshot stands at, is cut back and its
