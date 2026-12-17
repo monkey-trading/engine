@@ -146,6 +146,7 @@ case_ pull_request "rust contracts release" contracts/test/fixtures/sub_account_
 case_ pull_request "rust image $node" config/dev.toml
 case_ pull_request "toxicity" scripts/dev-toxicity.sh
 case_ pull_request "sub_accounts" scripts/dev-sub-accounts.sh
+case_ pull_request "vault_deposits" scripts/dev-bond-escrow.sh
 case_ pull_request "rust sub_accounts" crates/node/src/api/access_tests/sub_accounts/standing.rs
 case_ pull_request "signed_api engine_build" scripts/dev-status-notice.sh
 case_ pull_request "venue_load" scripts/dev-venue-load.sh

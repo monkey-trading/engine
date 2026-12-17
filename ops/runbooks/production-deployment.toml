@@ -4,8 +4,9 @@
 # and the node refuses a different budget, epoch or cooldown than the contracts hold. Decided by the owner on
 # 2026-11-14 (#436), and for #1175 the operator schedule's heartbeat rule on 2026-11-21 and its other
 # values and the parameter vote's on 2026-11-22.
-# deploy-and-rollback.md uses them: "Deploy the contracts" and "Deploy the rotation contracts" for the
-# contracts' constructors, and steps 9 and 10 of "First deployment" for `init-emissions` and `init-staking`.
+# deploy-and-rollback.md uses them: "Deploy the contracts", "Deploy the rotation contracts" and "Deploy the bond
+# escrow" for the contracts' constructors, and steps 9 and 10 of "First deployment" for `init-emissions` and
+# `init-staking`.
 # A test (`tests/production_deployment.rs`) holds each value to the decision and the runbook's
 # commands to this file.
 #
@@ -135,6 +136,16 @@ maximum = 4
 [parameter_vote]
 normal_window = 259200 # 3 days
 fast_window = 3600 # 1 hour
+
+# `BondEscrow`'s constructor (deploy-and-rollback.md, "Deploy the bond escrow"), after the USDC token and the launch
+# vault: each kind of dispute's base bond, in USDC base units, and the share of an inconclusive challenge's bond that
+# it forfeits, in basis points. These are #1675's interim values, decided by the owner on 2026-12-16; they stand until
+# the watcher calibration study (#1683) sizes them, and cannot change once the escrow is deployed.
+[bond_escrow]
+availability_bond = 5000000000 # 5,000 USDC
+price_bond = 25000000000 # 25,000 USDC
+replay_bond = 25000000000 # 25,000 USDC
+inconclusive_forfeit_bps = 2000 # 20%
 
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
 # `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and

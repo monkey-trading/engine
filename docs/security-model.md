@@ -21,7 +21,7 @@ finding.
   [the seed relay](#the-seed-relay),
   [the log check before withdrawals](#the-log-check-before-withdrawals),
   [liveness and promotion](#liveness-and-promotion), [fault proofs](#fault-proofs),
-  [the log watcher](#the-log-watcher), [parameter votes](#parameter-votes)
+  [challenge bonds](#challenge-bonds), [the log watcher](#the-log-watcher), [parameter votes](#parameter-votes)
 - [Development settings](#development-settings)
 
 The operator runs the trading server, and signs its administrative instructions with the operator's
@@ -2912,6 +2912,37 @@ Known limits:
 - `FaultProof` slashes no self-bond: it only records the fault. From `V110` a self-bond is slashed only by a dispute
   contract of the vault the registry follows, which the launch vault names; the alpha's vault names none.
 - A fault proven before the log recorded the fault proof contract is credited and cuts nothing.
+
+## Challenge bonds
+
+The bond escrow holds the USDC bonds that challenges of a vault's checkpoints post. It takes a bond only from a
+dispute contract that the vault it was deployed for names in `isDisputeContract`, and any failure of that call, a
+vault not yet deployed among them, is a refusal. The dispute contract takes the bond from its challenger, which
+approves only that contract, and the escrow takes it from the dispute contract in full, refusing a token that moves
+any other amount, and records the challenger as its payer. Only the dispute contract that posted a bond settles it, and
+only once: a won challenge's bond is returned to its payer, a lost one is forfeited whole, and an inconclusive one
+forfeits its share, rounded up, and the rest is returned. The same dispute contract then pays the forfeit to the
+dispute's winners, never more than that bond forfeited, so one dispute's bond never pays another dispute's winners.
+Each return and payment is credited to its recipient, and anyone may pay a credit out, always to its recipient. The
+escrow has no owner and no reserve, and holds only bonds: a dispute's winners are paid from its losing bond and from
+the stake it slashes through the staking contract, which sends the MONKEY to the dispute's recipient directly.
+
+Each kind of dispute, availability, price and replay, has a base bond fixed at deployment. The bond in force is the
+base bond times a multiplier for that kind, shared by every challenger, which doubles after each lost or inconclusive
+challenge of the kind and halves after each 30 days without one. A challenger that keeps losing pays twice as much
+each time, whatever addresses it uses. A challenge posts the bond in force when it opens and keeps that amount.
+
+Known limits:
+
+- A challenger's approval of a dispute contract lets that contract take up to the approved amount, so a challenger
+  should approve only the bond it posts.
+- A bond whose dispute contract never settles it, and a forfeit that it never pays out, stay in the escrow: nothing
+  else can move them.
+- Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a loss. Raising it k
+  times costs at least the forfeits of k challenges at the doubling bond.
+- The escrow trusts each dispute contract its vault names to settle and pay by its own rules, including a contract the
+  timelock adds after deployment.
+- The multiplier stops doubling at 2^64, past any bond that can be paid.
 
 ## The log watcher
 
