@@ -77,12 +77,18 @@ fn string_numbers_that_are_not_plain_decimals_are_refused() {
         r#""6512\n""#,
         r#""""#,
         r#""abc""#,
+        r#"".5""#,
+        r#""5.""#,
+        r#""-.5""#,
+        r#""007""#,
+        r#""-""#,
+        r#"".""#,
         r#""+6512.25""#,
         r#""6512,25""#,
         r#"["6512.25"]"#,
     ];
     for text in bad {
-        for field in [r#""bp":6512.25"#, r#""bs":100"#] {
+        for field in [r#""bp":6512.25"#, r#""bs":100"#, r#""ap":6512.5"#, r#""as":160"#] {
             let case = FUTURES.replace(field, &format!("{}:{text}", field.split(':').next().unwrap()));
             let mut session = Session::new("wss://socket.massive.com/futures", "ms-key", &["ESZ6"]);
             assert!(matches!(session.read(&case), Err(Refusal::Message(_))), "accepted {case}");

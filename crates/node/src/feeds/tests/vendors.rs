@@ -36,7 +36,7 @@ pub fn serve_massive(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             let Some((mut ws, auth, path)) = accept_next(&listener).await else { continue };
-            let futures = path == "/futures";
+            let futures = path.starts_with("/futures");
             let prices = prices.clone();
             tokio::spawn(async move {
                 assert_eq!(serde_json::from_str::<Value>(&auth).unwrap(), json!({ "action": "auth", "params": KEY }));
@@ -61,7 +61,7 @@ pub fn serve_massive(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
                             Some(match channel {
                                 "C" => json!({ "ev": "C", "p": symbol.replace('-', "/"), "x": 44, "b": bid, "a": ask, "t": ts }),
                                 _ if futures => json!({ "ev": "Q", "sym": symbol, "bp": bid.to_string(), "bs": 10,
-                                    "bt": ts, "ap": ask.to_string(), "as": 12, "at": ts, "t": ts }),
+                                    "bt": ts, "ap": ask.to_string(), "as": "12", "at": ts, "t": ts }),
                                 _ => json!({ "ev": "Q", "sym": symbol, "bp": bid, "bs": 10, "ap": ask, "as": 12, "t": ts }),
                             })
                         })
