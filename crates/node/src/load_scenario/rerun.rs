@@ -21,7 +21,7 @@ pub(super) fn failed(run: &Run) -> Vec<String> {
 
 /// Whether `run` broke the tolerance over every window, and the storage's excuses leave too few windows
 /// to say whether the bar broke: it is run again, and fails only if its second run breaks the bar with
-/// enough windows measured.
+/// enough windows measured, or breaks a median in a window left to judge.
 pub(super) fn inconclusive(run: &Run) -> bool {
     assess(run).1
 }
