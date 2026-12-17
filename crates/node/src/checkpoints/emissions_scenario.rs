@@ -16,9 +16,8 @@ use alloy::primitives::{Address, U64, U256};
 use alloy::rpc::client::RpcClient;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolError, SolValue};
-use axum::Router;
-use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
+use axum::{Router, extract::connect_info::MockConnectInfo};
 use engine_core::Engine;
 use engine_core::auth::Operator;
 use engine_core::command::{AdminCommand, Command, OrderKind, OrderRequest};
@@ -113,12 +112,11 @@ async fn dev_scenario_emissions_share_fixed_budgets_halve_survive_restart_and_cl
     );
     assert_eq!(s.entitlements().await, [2 * quarter, 6 * quarter]);
 
-    // 4. A proof read now mints nothing until its checkpoint's challenge window has passed, and still claims after
-    // two later checkpoints post, relayed by another account; the same proof, and the newest one, then mint nothing.
+    // 4. A proof read now mints nothing inside its checkpoint's challenge window, and still claims after two later
+    // checkpoints post and the window, relayed by another account; it, and the newest proof, then mint nothing.
     let proof = s.just_posted_proof(ALICE).await;
     assert_eq!(s.refused_proof(&proof).await, ChallengeWindowOpen::SELECTOR);
-    s.later_checkpoint().await;
-    s.later_checkpoint().await;
+    (s.later_checkpoint().await, s.later_checkpoint().await);
     assert!(s.view(s.vault, latestSeqCall {}).await > proof.seq);
     s.past_window(proof.seq).await;
     assert_eq!(s.claim_proof(&proof).await, U256::from(2 * quarter));

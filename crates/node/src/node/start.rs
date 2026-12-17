@@ -29,8 +29,7 @@ use crate::config::{AuthMode, CustodyProvider, NodeConfig};
 use crate::limits::{ApiLimits, run_retain};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
-use crate::sequencer::turns::TurnSealing;
-use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands};
+use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands, turns::TurnSealing};
 use crate::tls::acme::{CertificateTask, Sealed};
 use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::Relay};
 
