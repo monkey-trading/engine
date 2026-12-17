@@ -115,11 +115,11 @@ it.
 Proofs ran on the CPU alone, one at a time, on the SEV-SNP test host: an AMD EPYC 8224P (24 cores,
 48 hardware threads), 93 GiB of memory and Ubuntu 26.04, with the trading server's staging guest
 running beside them (`host-snp.txt`, `proofs-snp-host.jsonl`, `analysis/proving.py`). The host's
-load average was 1.8 when the host was surveyed before any work; each run's one-minute load average at its start still
-holds the previous proof's threads. The SP1 runs set one worker of each kind and small buffers (see
-[Re-running](#re-running)), because SP1's defaults passed a 56,000 MiB cap on the order after 92
-seconds, and 2 core workers and 2 recursion prover workers did after 127. CPU time is the user and
-system time of every thread, the 48 hardware threads each counted as a core:
+load average was 1.8 when the host was surveyed before any work; each run's one-minute load average
+at its start still holds the previous proof's threads. The SP1 runs set one worker of each kind and
+small buffers (see [Re-running](#re-running)), because SP1's defaults passed a 56,000 MiB cap on the
+order after 92 seconds, and 2 core workers and 2 recursion prover workers did after 127. CPU time is
+the user and system time of every thread, the 48 hardware threads each counted as a core:
 
 | zkVM and proof | Program and input | Cycles | Wall time | CPU time | Peak memory | Proof |
 | --- | --- | --- | --- | --- | --- | --- |
