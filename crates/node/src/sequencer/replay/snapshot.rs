@@ -95,7 +95,9 @@ impl Replay {
             .or(parent);
         let recovery_anchor =
             parent.filter(|parent| parent.has_checkpoint).and_then(|parent| match &snapshot.context.base {
-                RecoveryBase::Checkpoint { checkpoint } if checkpoint.seq == parent.seq => Some(checkpoint.clone()),
+                RecoveryBase::Checkpoint { checkpoint } if checkpoint.seq == parent.seq => {
+                    Some(checkpoint.as_ref().clone())
+                }
                 _ => snapshot
                     .context
                     .work

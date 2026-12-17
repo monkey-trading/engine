@@ -49,7 +49,7 @@ fn the_replay_refuses_a_v3_field_that_differs_from_its_own() {
     seq.checkpoint().unwrap();
     seq.flush().unwrap();
     let entries = log_entries(&dir);
-    let mutations: [(&str, fn(&mut CheckpointV3)); 7] = [
+    let mutations: [Mutation; 7] = [
         ("prefix", |v3| v3.prefix = B256::repeat_byte(1)),
         ("stamp", |v3| v3.stamp += 1),
         ("inputs digest", |v3| v3.inputs = B256::repeat_byte(2)),
@@ -99,6 +99,9 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
 }
 
 // ── Helpers ──
+
+/// A v3 field's name and a change to it.
+type Mutation = (&'static str, fn(&mut CheckpointV3));
 
 /// A gated sequencer at the latest protocol on a fresh log in a scratch directory named for `name`, its genesis
 /// applied, trusted time set and an empty custody scan completed, with the queue its checkpoints go to.

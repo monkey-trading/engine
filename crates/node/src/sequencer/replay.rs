@@ -321,7 +321,10 @@ impl Replay {
         let recovery_base = match self.recovery_origin {
             None => Some(RecoveryBase::Ungated),
             Some(parent) if !parent.has_checkpoint => Some(RecoveryBase::Genesis),
-            Some(_) => self.recovery_anchor.clone().map(|checkpoint| RecoveryBase::Checkpoint { checkpoint }),
+            Some(_) => self
+                .recovery_anchor
+                .clone()
+                .map(|checkpoint| RecoveryBase::Checkpoint { checkpoint: Box::new(checkpoint) }),
         };
         let unsigned = if self.logs_events { self.approved.into() } else { Vec::new() };
         let unreleased = self

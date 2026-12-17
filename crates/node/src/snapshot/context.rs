@@ -19,7 +19,7 @@ use crate::snapshot::payouts::{Payouts, Restored};
 pub(crate) enum RecoveryBase {
     Ungated,
     Genesis,
-    Checkpoint { checkpoint: Checkpoint },
+    Checkpoint { checkpoint: Box<Checkpoint> },
 }
 
 /// Required values authenticated with the engine, including each checkpoint's original accounting.
@@ -79,7 +79,7 @@ impl RecoveryContext {
         self.base.validate(domain, signer)?;
         if let Some(work) = &self.base_work {
             ensure!(
-                matches!(&self.base, RecoveryBase::Checkpoint { checkpoint } if *checkpoint == work.checkpoint),
+                matches!(&self.base, RecoveryBase::Checkpoint { checkpoint } if **checkpoint == work.checkpoint),
                 "snapshot base accounting belongs to another checkpoint"
             );
         }

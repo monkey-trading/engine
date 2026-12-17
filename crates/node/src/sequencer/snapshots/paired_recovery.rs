@@ -363,7 +363,7 @@ fn candidate(
     };
     // The finalized witness can precede C; it is concrete signed context, not a digest surrogate.
     if let Some(RecoveryBase::Checkpoint { checkpoint }) = &replayed.recovery_base {
-        observe(&LogEntry::Checkpoint(checkpoint.clone()));
+        observe(&LogEntry::Checkpoint(checkpoint.as_ref().clone()));
     }
     let plan = plan(
         cfg,

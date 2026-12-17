@@ -225,7 +225,7 @@ impl ReplayedLog {
                 deferred: replayed.deferred.clone(),
                 checkpoint_signers: replayed.checkpoint_signers.clone(),
                 base: snapshot::RecoveryBase::Checkpoint {
-                    checkpoint: replayed.recovery_anchor_work.as_ref().unwrap().checkpoint.clone(),
+                    checkpoint: Box::new(replayed.recovery_anchor_work.as_ref().unwrap().checkpoint.clone()),
                 },
                 base_work: replayed.recovery_anchor_work.clone(),
                 work: replayed.recovery_work.clone(),

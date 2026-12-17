@@ -17,11 +17,11 @@ use crate::log::{Checkpoint, CheckpointParent};
 const POST_GAS_MARGIN_DIVISOR: u64 = 4;
 
 impl CheckpointRpc {
-    /// Relays exact work, retaining ownership across failed sends and public supersession.
+    /// Relays exact work, retaining ownership across failed sends and public supersession. A checkpoint the vault
+    /// refuses for good is marked superseded in its reservation and never sent again (`supersede`); the next
+    /// checkpoint, over its parent, takes its nonce.
     /// Error cases:
     /// - authorization, canonical progress, nonce ownership, durability, or RPC checks fail
-    /// A checkpoint the vault refuses for good is marked superseded in its reservation and never sent again
-    /// (`supersede`); the next checkpoint, over its parent, takes its nonce.
     pub(in crate::checkpoints::rpc) async fn post_reserved(&self, cp: &Checkpoint) -> anyhow::Result<()> {
         self.submissions()?.validate_checkpoint(cp)?;
         let _lock = self.submissions()?.lock()?;
