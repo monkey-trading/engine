@@ -62,8 +62,8 @@ approval, and an approval for one step does not cover the next.
   checkpoint, so anyone who verifies the launch log needs the alpha's whole log.
 - **Contracts.** `MonkeyToken`, `MonkeyMinter`, `Staking`, `OperatorRegistry`, the timelock,
   `SeedReceiver`, `SeedRelay` and `RegistryLens` are kept. The launch vault, with its exit verifier,
-  and new `LogHeads`, `OperatorSchedule`, `ParameterVote` and `FaultProof` contracts are deployed
-  for it. The alpha's contracts stay on chain. The console must show only the launch contracts.
+  and new `LogHeads`, `OperatorSchedule`, `ParameterVote`, `FaultProof` and `BondEscrow` contracts are
+  deployed for it. The alpha's contracts stay on chain. The console must show only the launch contracts.
   `Staking` takes reservations and slashes only from the dispute contracts of the vault the registry follows
   (`isDisputeContract`), so when batch B moves the registry to the launch vault, the alpha's vault, which names
   none, stops being asked and the launch vault's dispute contracts can slash. The launch vault must answer
@@ -74,7 +74,7 @@ approval, and an approval for one step does not cover the next.
 ## Variables for the move
 
 Set these beside the variables in [Reference](reference.md#variables). `$VAULT`, `$LOG_HEADS` and
-`$API` name the launch deployment from step 3 on.
+`$API` name the launch deployment from step 3 on, and so does `$USDC`, real USDC, which the launch vault holds.
 
 ```shell
 export ALPHA_VAULT=0x...       # the alpha's vault: [genesis.carry] vault in the launch configuration
@@ -86,6 +86,7 @@ export SCHEDULE=0x...          # the launch schedule: custody.evm.staking.regist
 export RECORD=0x...            # its governance record: cast call $SCHEDULE 'governanceRecord()(address)'
 export VOTE=0x...              # the launch ParameterVote: custody.evm.staking.registry.vote.contract
 export FAULT_PROOF=0x...       # the launch FaultProof: custody.evm.staking.registry.fault_proof.contract
+export BOND_ESCROW=0x...       # the launch BondEscrow, which holds challenge bonds for the launch vault's disputes
 export CANDIDATE=0x...         # the launch operator's candidate account
 export ADMIN_KEY=0x...         # the launch operator's admin key: operator.public_key's address
 export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
@@ -175,10 +176,11 @@ activated V90, no build older than V90 can read it.
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
 account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier; `LogHeads` for the launch vault; `OperatorSchedule` over the kept registry, the kept
-`SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule; and `FaultProof` for
-the launch vault. Plan the addresses with `cast compute-address`, and use the constructor values
-that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) and
-[Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) give. The
+`SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule; `FaultProof` for
+the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with `cast compute-address`,
+and use the constructor values that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts),
+[Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) and
+[Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) give. The
 launch vault's signer pair is a placeholder until step 11, and it must be the keyless `$PLACEHOLDER`
 and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) derives: from batch B until D runs
 in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's signer posts, and until
@@ -212,7 +214,16 @@ cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC
 ```
 
 The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any prints another value,
-deploy the launch vault again.
+deploy the launch vault again. Check that the bond escrow names the launch vault and real USDC, with the checks that
+[Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) lists:
+
+```shell
+cast call $BOND_ESCROW 'vault()(address)' --rpc-url $RPC
+cast call $BOND_ESCROW 'usdc()(address)' --rpc-url $RPC
+cast call $VAULT 'usdc()(address)' --rpc-url $RPC
+```
+
+The first command prints `$VAULT`, and the other two print the same token. If either differs, deploy the escrow again.
 
 **Changes the live system.** The owner approves each deployment.
 

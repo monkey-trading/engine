@@ -15,6 +15,7 @@ needs its own approval, and an approval for one step does not cover the next.
 - [Prepare a release](#prepare-a-release)
 - [Deploy the contracts](#deploy-the-contracts)
 - [Deploy the rotation contracts](#deploy-the-rotation-contracts)
+- [Deploy the bond escrow](#deploy-the-bond-escrow)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
 - [First deployment](#first-deployment)
 - [Upgrade to a new release](#upgrade-to-a-new-release)
@@ -802,6 +803,53 @@ names the parameter vote and the fault proof, the lens names the registry, every
 address that the release's configuration names, every check above prints what it should, and checks 2 to 5
 in [Variables and checks](seed-relay.md#variables-and-checks) pass. The relayer's checks there need
 a running trading server, so they wait for the first deployment.
+
+## Deploy the bond escrow
+
+Use this procedure for the launch vault only, in step 3 of
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts). The escrow holds the USDC bonds that challenges of
+the vault's checkpoints post, and pays each dispute's winners from the bond the dispute forfeits. It takes a bond only
+from a dispute contract that its vault names in `isDisputeContract(address)`. The alpha's vault names none, so an
+escrow over it would take nothing. **Changes the live system.** The owner must approve the deployment. The constructor
+values are in [production-deployment.toml](production-deployment.toml).
+
+The escrow has no owner and nothing can change it once it is deployed: its token, its vault, each kind of dispute's
+base bond, the share of its bond that an inconclusive challenge forfeits, the most its multiplier reaches and the time
+after which the multiplier halves are fixed. Each kind's bond in force is its base bond times a multiplier. A lost or
+inconclusive challenge sets the multiplier to twice the one its bond was posted at, unless the one in force is higher,
+and restarts the halving period; the multiplier halves after each halving period with no lost or inconclusive
+challenge. The dispute contracts read the bond in force from the escrow.
+
+Run the command from `contracts/` in a checkout of the release's commit, with `<deployer>` the keystore name of the
+account that deploys the launch contracts. The arguments are, in order: `$USDC`, the USDC token the launch vault holds;
+`$VAULT`, the launch vault; the `[bond_escrow]` values `availability_bond`, `price_bond` and `replay_bond`, in USDC
+base units; `inconclusive_forfeit_bps`; `max_multiple`; and `halving_period`, in seconds. The vault may be deployed
+after the escrow, at its planned address, because the escrow asks it about each bond only when the bond is posted.
+
+```shell
+forge create src/BondEscrow.sol:BondEscrow --rpc-url $RPC --account <deployer> --broadcast --constructor-args $USDC $VAULT 5000000000 25000000000 25000000000 2000 8 2592000
+```
+
+The constructor reverts with `ZeroAddress` when the token has no code or the vault is the zero address, with
+`InvalidMaxMultiple` for a cap that is not a power of two from 2 to 2^64, with `InvalidBond` for a base bond of zero or one whose largest
+multiple would not fit, with `InvalidForfeit` for a share of zero or above 10,000 basis points, and with
+`InvalidHalvingPeriod` for a period of zero. Set
+`BOND_ESCROW` to the address that the command prints, which must be the planned one, and check it:
+
+```shell
+cast call $BOND_ESCROW 'usdc()(address)' --rpc-url $RPC
+cast call $BOND_ESCROW 'vault()(address)' --rpc-url $RPC
+cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 0 --rpc-url $RPC
+cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 1 --rpc-url $RPC
+cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 2 --rpc-url $RPC
+cast call $BOND_ESCROW 'inconclusiveForfeitBps()(uint256)' --rpc-url $RPC
+cast call $BOND_ESCROW 'maxMultiple()(uint256)' --rpc-url $RPC
+cast call $BOND_ESCROW 'halvingPeriod()(uint256)' --rpc-url $RPC
+```
+
+The commands print `$USDC`, `$VAULT`, the availability, price and replay bonds, the forfeit share, the cap and the
+halving period of [production-deployment.toml](production-deployment.toml). **If the token or the vault differs, deploy the escrow
+again:** nothing refers to it until the launch vault's dispute contracts do.
 
 ## Move the registry to the first release
 

@@ -1036,8 +1036,19 @@ an index: load only the rule whose hint matches the current action.
   (`release`); anyone releases the reservations of a contract that no longer is one (`releaseLapsed`); a proven
   fault takes up to the member's locked self-bond from its bonded stake whatever is reserved, reservations shrinking
   in proportion (`slashBond`); `completeUnstake` pays only past the account's reservations
-  (`test/StakeSlashing.t.sol`, `test/StakeSlashingInvariant.t.sol`, the stand-ins `test/mocks/DisputeVaultStandIn.sol`
-  and `TestDispute.sol`). `src/InputRecords.sol`, which it and the registry inherit, counts and hashes the events the
+  (`test/StakeSlashing.t.sol`, `test/StakeSlashingInvariant.t.sol`, the stand-ins `test/mocks/DisputeVaultStandIn.sol`,
+  whose deployer may hand naming to a timelock, and `TestDispute.sol`). `src/BondEscrow.sol` (#1689), a launch contract
+  with no admin over one vault and its USDC, holds challenge bonds: only a dispute contract the vault names
+  (`isDisputeContract`, failing closed, read at each `post`) posts one, the kind's bond in force taken exactly from
+  that contract, which took it from its challenger, recorded as the payer; only that contract settles it once, `Won` returning it, `Lost` forfeiting it, `Inconclusive`
+  forfeiting `inconclusiveForfeitBps` rounded up and returning the rest, then pays the forfeit to the dispute's winners
+  (`pay`, never past that bond's forfeit); returns and payments are credits anyone pays out to their recipient
+  (`claim`); each kind's (availability, price, replay) bond is its base bond shifted by doublings that a lost or
+  inconclusive settlement sets to one more than its bond was posted at, unless already higher, up to the constructor's
+  `maxMultiple` (a power of two, at most 2^64), restarting the halving clock at every such settlement, and that fall by
+  one at each `halvingPeriod` since (owner, 2026-12-17, on #1689), so bonds open at once raise it once
+  (`test/BondEscrow.t.sol`, `BondEscrowMultiplier.t.sol`, `BondEscrowFuzz.t.sol`, `BondEscrowInvariant.t.sol`,
+  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it and the registry inherit, counts and hashes the events the
   engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
   `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
   `src/OperatorRegistry.sol`
@@ -1614,6 +1625,11 @@ an index: load only the rule whose hint matches the current action.
   read and `/v1/monkey` show the lower stake, the next close distributes on it, the contracts' counts and running
   hashes read back as `engine_core::inputs` builds them from their logs, `Staking`'s history gives the trader's weight
   before the slash, and the log replays;
+  `dev-bond-escrow.sh`, the bond escrow scenario on Anvil: the registry follows a stand-in vault naming a test dispute
+  contract and an escrow over it holds bonds at the interim values; a challenger's price and availability bonds go in,
+  the upheld price challenge gets its bond back and the struck member's self-bond slashed to the prover through
+  `Staking`, the lost availability bond pays the publisher's gas and the rest to the other winner and doubles the
+  availability bond, an unnamed contract is refused, and one the timelock adds afterwards posts;
   `dev-daily-rotation.sh`, the daily rotation scenario, from `V51`, on two Anvil chains with warped time:
   A, B and C delegate 50:30:20 and a close adopts them as a rotation set; eight days on, five turns are
   drawn from relayed seeds, and at each boundary the turn's key applies and the previous one's is
@@ -1861,15 +1877,17 @@ an index: load only the rule whose hint matches the current action.
   period, claim window and staleness, `Staking`'s epoch and cooldown, the liquidity floor and the opening
   day's start, and `OperatorSchedule`'s constructor, the owner's heartbeat rule of 2026-11-21 (140 s,
   40 s tolerance, three misses, a two-slot take window) with its switch budget, held-head blocks and
-  bounds, and `ParameterVote`'s windows, all decided on #1175, with a test that holds each to the decision
-  and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking` and rotation
-  contract deployments to the file.
+  bounds, and `ParameterVote`'s windows, all decided on #1175, and `BondEscrow`'s base bonds and inconclusive
+  forfeit, #1675's interim values, and its 8x cap and 30-day halving period, the owner's interim values on #1689, until
+  #1683 sizes them, with a test that holds each to the decision
+  and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
+  bond escrow deployments to the file.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests (and the node's
   production-build tests), the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2428,6 +2446,8 @@ Run from the repo root:
   on a fresh Anvil, a second election taking effect halfway through an epoch, whose close credits the
   outgoing and incoming candidates about half the share each, both in their histories and both claimed)
 - Stake slashing dev scenario: `./scripts/dev-stake-slashing.sh` (the same requirements; CI runs it in the vault
+  deposit job)
+- Bond escrow dev scenario: `./scripts/dev-bond-escrow.sh` (the same requirements, but no node; CI runs it in the vault
   deposit job)
 - Operator faults dev scenario: `./scripts/dev-operator-faults.sh` (the same requirements; a rolled-back
   member's two signed heads proven on the real `FaultProof`, a latching head and a pair with a forged ML-DSA half
