@@ -3,7 +3,7 @@
 //! at one price; a window that overlaps an open runs to the later end; and what the engine refuses.
 
 use engine_core::event::Event;
-use engine_core::pre_open::{PreOpen, RollbackRecord};
+use engine_core::pre_open::{PreOpen, PreOpenWindows, RollbackRecord};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 use engine_core::weekend::WeekendGap;
@@ -11,6 +11,7 @@ use engine_core::weekend::WeekendGap;
 use crate::common::close_spread::{rest, trade};
 use crate::common::events::{fills, only_fill};
 use crate::common::levels::{levels, open_with, set};
+use crate::common::portfolio::{pairs, params_with};
 use crate::common::pre_open::{
     ROLLBACK_MS, accepted, cancel, genesis, genesis_naming, pre_open_until, reopened_at, resume, rollback, tuesday,
 };
@@ -94,6 +95,25 @@ fn nothing_fills_or_is_marked_in_a_rollback_window_and_the_reopening_fills_at_on
 }
 
 #[test]
+fn a_window_no_command_falls_in_reopens_on_the_index_last_processed_before_it() {
+    // A half-second window after a rollback, inside BTC's second of quote freshness.
+    let windows = PreOpenWindows { rollback_ms: 500, ..crate::common::pre_open::windows() };
+    let (mut h, a, _) = genesis_naming(Some(windows));
+    h.advance_to(tuesday(10, 0));
+    h.price(BTC, "100000");
+    let checkpoint = h.log.len() as u64 - 1;
+    h.advance(100);
+    resume(&mut h, rollback(checkpoint, tuesday(10, 0), tuesday(10, 0)));
+    // The resumption ran alone and no command came in its window: the first command after it, a tick, finds BTC at
+    // the index it was last processed at, from the quotes before the rollback, and still reopens it there.
+    h.advance(600);
+    let events = h.cmd(engine_core::command::Command::Tick);
+    assert_eq!(reopened_at(&events, BTC), Some(f("100000")), "{events:?}");
+    assert_eq!(h.engine.markets()[&BTC].pre_open, None);
+    only_fill(&trade(&mut h, &a, BTC, Side::Buy, "0.1", "100000"));
+}
+
+#[test]
 fn a_rollback_window_that_overlaps_an_open_runs_to_the_later_end() {
     let (mut h, a, b) = genesis();
     h.advance_to(tuesday(10, 0));
@@ -142,23 +162,33 @@ fn an_open_whose_window_ends_after_a_rollback_window_reopens_at_the_open() {
 
 #[test]
 fn a_weekend_gap_starting_in_a_rollback_window_closes_nothing_out() {
-    let params = ProtocolParams { pre_open: Some(crate::common::pre_open::windows()), ..v54_params() };
-    let mut h = genesis_with(ProtocolVersion::LATEST, globex(vec![]), OIL_WEEKEND_BPS, 0, params);
-    let a = client(&mut h, 1, "100000");
-    h.price(OIL, "70");
-    // A's $1.96M long at the 1% band is under its 7.5% weekend margin, which closes it out when the gap starts.
-    only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
-    let close = chicago(2026, 10, 23, 16, 0);
-    h.advance_to(close - 10 * 60_000);
-    h.price(OIL, "70");
-    let checkpoint = h.log.len() as u64 - 1;
-    resume(&mut h, rollback(checkpoint, close - 20 * 60_000, close - 11 * 60_000));
-    // The gap starts in the window, where nothing fills: A keeps its long, and the gap's close-out has passed.
-    h.advance_to(close + 60_000);
-    let events = h.cmd(engine_core::command::Command::Tick);
-    assert!(fills(&events).is_empty() && !events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
-    assert_eq!(h.engine.accounts()[&a.account].positions[&OIL].qty, f("28000"));
-    assert!(matches!(h.engine.markets()[&OIL].weekend, Some(WeekendGap { closed_out: true, .. })));
+    let windows = Some(crate::common::pre_open::windows());
+    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
+    for params in [v54_params(), params_with(pairs(5_000))] {
+        let mut h = genesis_with(
+            ProtocolVersion::LATEST,
+            globex(vec![]),
+            OIL_WEEKEND_BPS,
+            0,
+            ProtocolParams { pre_open: windows, ..params },
+        );
+        let a = client(&mut h, 1, "100000");
+        h.price(OIL, "70");
+        // A's $1.96M long at the 1% band is under its 7.5% weekend margin, which closes it out when the gap starts.
+        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
+        let close = chicago(2026, 10, 23, 16, 0);
+        h.advance_to(close - 10 * 60_000);
+        h.price(OIL, "70");
+        let checkpoint = h.log.len() as u64 - 1;
+        resume(&mut h, rollback(checkpoint, close - 20 * 60_000, close - 11 * 60_000));
+        // The gap starts in the window, where nothing fills: A keeps its long, and the gap's close-out has passed.
+        h.advance_to(close + 60_000);
+        let events = h.cmd(engine_core::command::Command::Tick);
+        let closed = events.iter().any(|e| matches!(e, Event::CloseOut { .. }));
+        assert!(fills(&events).is_empty() && !closed, "{events:?}");
+        assert_eq!(h.engine.accounts()[&a.account].positions[&OIL].qty, f("28000"));
+        assert!(matches!(h.engine.markets()[&OIL].weekend, Some(WeekendGap { closed_out: true, .. })));
+    }
 }
 
 #[test]
