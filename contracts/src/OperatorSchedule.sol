@@ -7,6 +7,7 @@ import {LogHeads} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {SeedReceiver} from "./SeedReceiver.sol";
 import {SeedSchedule} from "./SeedSchedule.sol";
+import {StandbyCheck, StandbyVouch} from "./StandbyCheck.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title OperatorSchedule
@@ -35,8 +36,10 @@ import {Vault} from "./Vault.sol";
 /// anyone may `witness` each slot of `heartbeatInterval` seconds of block time. Once the
 /// `heartbeatMisses` slots before the current one are all marked, all after the slot of the signer
 /// epoch's latest head and of the signer change that started it, anyone may `promote`: the vault's
-/// signer moves at once, in a new epoch, to the vouched standby key of the next member in the turn's
-/// order that qualifies, and the promotion becomes the turn's assignment in a new generation.
+/// signer moves at once, in a new epoch, to the vouched standby key pair of the next member in the turn's
+/// order that qualifies, and the promotion becomes the turn's assignment in a new generation. A standby key
+/// is a pair, an address and an ML-DSA-65 key, whose blob its registration stores in the key store the vault's
+/// verifier reads, so a promotion only installs the pair.
 /// @notice A turn's member takes it with its first log head under its assignment, which `LogHeads`
 /// latches. Once `takeWindow` slots after the latest of the boundary's slot, the assignment's and the
 /// signer change's are all marked with no latch for it, anyone may `skip` the turn to the next member in
@@ -151,9 +154,11 @@ contract OperatorSchedule is SeedSchedule {
         uint64 generation;
     }
 
-    /// @notice A candidate's standby key, vouched for `release`, registered at `at`.
+    /// @notice A candidate's standby key pair, the address `key` and the ML-DSA-65 key whose PQ key id is
+    /// `pqKeyId`, vouched for `release`, registered at `at`.
     struct Standby {
         address key;
+        bytes32 pqKeyId;
         bytes32 release;
         uint64 at;
     }
@@ -187,8 +192,6 @@ contract OperatorSchedule is SeedSchedule {
     /// to either changes both.
     uint256 private constant STOP_MARGIN = 15;
 
-    bytes32 private constant VOUCH_DOMAIN = keccak256("engine.standby-vouch.v1");
-
     /// @notice The registry whose closes adopt sets and whose listing a drawn member needs.
     OperatorRegistry public immutable registry;
 
@@ -205,6 +208,9 @@ contract OperatorSchedule is SeedSchedule {
     /// @notice The record of the vote and fault proof contracts this schedule's nodes mirror, which this
     /// schedule creates at its deployment and the registry's timelock fills once.
     GovernanceRecord public immutable governanceRecord;
+
+    /// @notice The check of a standby key pair's registration (`registerStandby`), which this schedule deployed.
+    StandbyCheck public immutable standbyCheck;
 
     /// @notice The heartbeat rule in force, and the bounds the timelock changes it within, fixed at
     /// deployment.
@@ -237,7 +243,7 @@ contract OperatorSchedule is SeedSchedule {
     /// timelock installed in that turn before its take. Zero when no skip did.
     mapping(uint64 epoch => address candidate) public skippedHolder;
 
-    /// @notice Each candidate's standby key record; deleted when a promotion installs it.
+    /// @notice Each candidate's standby key pair record; deleted when a promotion installs it.
     mapping(address candidate => Standby) public standbyOf;
 
     /// @notice The candidate each standby key was first registered for; never cleared, so no key
@@ -312,7 +318,17 @@ contract OperatorSchedule is SeedSchedule {
         uint64 checkpointSeq,
         bytes32 checkpointRoot
     );
-    event StandbyRegistered(address indexed candidate, address indexed key, bytes32 indexed release, address voucher);
+    /// @notice `candidate` registered the standby key pair `key` and `pqPublicKey`, the ML-DSA-65 public key whose
+    /// PQ key id is `pqKeyId`, for `release`, vouched for by `voucher`. The public key is what a repoint of the vault's
+    /// verifier deploys into the replacement's key store, so a later promotion installs a pair whose blob it holds.
+    event StandbyRegistered(
+        address indexed candidate,
+        address indexed key,
+        bytes32 indexed release,
+        address voucher,
+        bytes32 pqKeyId,
+        bytes pqPublicKey
+    );
     event StandbyConsumed(address indexed candidate, address indexed key, uint64 signerEpoch);
 
     error UnauthorizedRegistry();
@@ -330,11 +346,18 @@ contract OperatorSchedule is SeedSchedule {
     error PromotionNotDue(uint64 dueAt);
     error NoQualifiedPosition(uint64 turn);
     error KeyHolderUnknown();
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.NotRegistered`).
     error NotRegistered();
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.InvalidStandbyKey`).
     error InvalidStandbyKey(address key);
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.VouchExpired`).
     error VouchExpired(uint64 expiry);
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.ReleaseNotApproved`).
     error ReleaseNotApproved(bytes32 release);
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.InvalidVouch`).
     error InvalidVouch(address voucher);
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.InvalidPqVouch`).
+    error InvalidPqVouch(address voucher);
     error InvalidTakeWindow();
     error SkipNotDue(uint64 dueAt);
 
@@ -378,6 +401,7 @@ contract OperatorSchedule is SeedSchedule {
         ) revert InvalidTakeWindow();
         takeWindow = takeWindow_;
         governanceRecord = new GovernanceRecord(registry_, logHeads_.vault());
+        standbyCheck = new StandbyCheck();
     }
 
     modifier onlyRegistry() {
@@ -545,7 +569,7 @@ contract OperatorSchedule is SeedSchedule {
         blockNumber = marks[slot].blockNumber;
     }
 
-    /// @notice Moves the vault's signer to the standby key of the next member in the turn's order,
+    /// @notice Moves the vault's signer to the standby key pair of the next member in the turn's order,
     /// once the operator has missed `heartbeatMisses` witnessed slots, or no member has taken the turn
     /// in `heartbeatMisses + 1` (see `promotionDueAt`): anyone may call. The member is
     /// the first after the current assignment's position, in `memberAt`'s order through the whole scan,
@@ -580,6 +604,7 @@ contract OperatorSchedule is SeedSchedule {
         (address holder,) = _keyHolder();
         (position, member, key) = _promotion(turn, named, holder);
         Assignment memory promoted = _promoted(vault, epoch, member, named.setId, key);
+        bytes32 pqKeyId = standbyOf[member.candidate].pqKeyId;
         _reassign(turn, named, position, promoted, standbyOf[member.candidate].release);
         delete standbyOf[member.candidate];
         emit StandbyConsumed(member.candidate, key, promoted.signerEpoch);
@@ -594,7 +619,7 @@ contract OperatorSchedule is SeedSchedule {
             promoted.checkpointSeq,
             promoted.checkpointRoot
         );
-        vault.promoteSigner(key);
+        vault.promoteSigner(key, pqKeyId);
     }
 
     /// @notice The earliest block time at which `promote`'s count could pass, from the heads, the
@@ -683,52 +708,42 @@ contract OperatorSchedule is SeedSchedule {
         (, dueAt) = _skipDue();
     }
 
-    /// @notice The digest a vouching key signs, with no message prefix, for `candidate`'s standby
-    /// `key` on `release`, bound to this chain, the vault, the registry and this schedule.
-    function vouchDigest(address candidate, address key, bytes32 release, uint64 nonce, uint64 expiry)
-        public
-        view
-        returns (bytes32)
-    {
-        return keccak256(
-            abi.encode(
-                VOUCH_DOMAIN,
-                block.chainid,
-                address(_vault()),
-                address(registry),
-                address(this),
-                candidate,
-                key,
-                release,
-                nonce,
-                expiry
-            )
-        );
+    /// @notice Registers the pair `key` and `pqPublicKey`, a 1,952-byte ML-DSA-65 public key, as the caller's standby
+    /// key pair for its current release, replacing and voiding any earlier one, and stores the key's blob in the key
+    /// store the vault's verifier reads, about 19.3M gas for a key not stored yet, so a promotion only installs the
+    /// pair. The caller is a registered candidate whose release the timelock approved; `key` was never registered and
+    /// never the vault's signer; until `expiry`, both halves of a vouching pair sign the vouch digest
+    /// (`StandbyCheck.vouchDigest`), which names the key's PQ key id and its blob halves' code hashes as the store
+    /// records them: `vouch`, ECDSA, by the vault's current signer or any candidate's standby key that is promotable
+    /// now, so the operator in effect cannot keep a candidate out, and `pqVouch`, ML-DSA-65, by that signer epoch's or
+    /// that standby key pair's ML-DSA-65 key (`StandbyCheck.check`).
+    function registerStandby(
+        address key,
+        bytes calldata pqPublicKey,
+        uint64 nonce,
+        uint64 expiry,
+        bytes calldata vouch,
+        bytes calldata pqVouch
+    ) external {
+        StandbyVouch memory vouched;
+        (vouched.candidate, vouched.key, vouched.nonce, vouched.expiry) = (msg.sender, key, nonce, expiry);
+        _register(vouched, pqPublicKey, vouch, pqVouch);
     }
 
-    /// @notice Registers `key` as the caller's standby key for its current release, replacing and
-    /// voiding any earlier one. The caller is a registered candidate whose release the timelock
-    /// approved; `key` was never registered and never the vault's signer; `vouch` signs
-    /// `vouchDigest` until `expiry`, by the vault's current signer or any candidate's standby key that
-    /// is promotable now, so the operator in effect cannot keep a candidate out.
-    function registerStandby(address key, uint64 nonce, uint64 expiry, bytes calldata vouch) external {
-        (address adminKey, bytes32 release) = _registered(msg.sender);
-        if (adminKey == address(0)) revert NotRegistered();
-        Vault vault = _vault();
-        if (key == address(0) || standbyHolder[key] != address(0) || vault.wasSigner(key)) {
-            revert InvalidStandbyKey(key);
-        }
-        if (expiry < block.timestamp) revert VouchExpired(expiry);
-        if (!_approved(msg.sender, release)) revert ReleaseNotApproved(release);
-        address voucher = logHeads.recover(vouchDigest(msg.sender, key, release, nonce, expiry), vouch);
-        if (
-            voucher == address(0)
-                || (voucher != vault.checkpointSigner() && promotable(standbyHolder[voucher]) != voucher)
-        ) revert InvalidVouch(voucher);
-        standbyOf[msg.sender] = Standby(key, release, uint64(block.timestamp));
-        standbyHolder[key] = msg.sender;
-        delete keyless[msg.sender];
-        emit StandbyRegistered(msg.sender, key, release, voucher);
+    /// @dev Records `vouched`'s standby key pair for its candidate once `standbyCheck` takes the registration, under
+    /// the candidate's release and the key's PQ key id it returns.
+    function _register(
+        StandbyVouch memory vouched,
+        bytes calldata pqPublicKey,
+        bytes calldata vouch,
+        bytes calldata pqVouch
+    ) private {
+        address voucher;
+        (vouched.pqKeyId, vouched.release, voucher) = standbyCheck.check(vouched, pqPublicKey, vouch, pqVouch);
+        standbyOf[vouched.candidate] = Standby(vouched.key, vouched.pqKeyId, vouched.release, uint64(block.timestamp));
+        standbyHolder[vouched.key] = vouched.candidate;
+        delete keyless[vouched.candidate];
+        emit StandbyRegistered(vouched.candidate, vouched.key, vouched.release, voucher, vouched.pqKeyId, pqPublicKey);
     }
 
     /// @notice `candidate`'s standby key while a promotion may install it, zero otherwise: the

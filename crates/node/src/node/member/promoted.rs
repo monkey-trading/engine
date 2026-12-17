@@ -200,7 +200,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         before: u64,
     ) -> anyhow::Result<Start> {
         let tip = follower.replica().last_seq().unwrap_or(0);
-        let signer = AccountId(store.keys().enclave_key()?.address());
+        let enclave = store.keys().enclave_key()?;
+        let signer = AccountId(enclave.address());
         // Before the start's reads open the member's certificate store, a restart's included.
         let tls_key_sha256 = Sha256::digest(store.keys().tls_key()?.subject_public_key_info()).into();
         crate::node::member::standby::certificate::promoted(self.cfg, &self.start, &tls_key_sha256);
@@ -210,7 +211,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             self.cfg,
             &self.start,
             &self.metrics,
-            signer,
+            (signer, enclave.pq_public_key()),
             candidate,
             follower.replica(),
             promotion,

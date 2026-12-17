@@ -37,8 +37,8 @@ import {PqVerifier} from "./PqVerifier.sol";
 /// signer epoch applies to the exit.
 /// @notice Each signer epoch's signer is a pair: the enclave's address and the PQ key id of its ML-DSA-65
 /// key, keccak256 of the public key. A checkpoint or withdrawal carries both signatures over its digest,
-/// ECDSA's checked first and then the ML-DSA one through `pqVerifier`. An epoch a promotion began holds no
-/// PQ key and checks ECDSA alone; one that holds a key never accepts ECDSA alone.
+/// ECDSA's checked first and then the ML-DSA one through `pqVerifier`. Every epoch holds a key, a promoted
+/// standby key's pair included, and none accepts ECDSA alone.
 /// @dev The attested signer authorizes checkpoints, withdrawals, and distribution claims; the
 /// deployment's multisig controls signer rotation and pauses through its timelock, and as the
 /// guardian may pause withdrawals for a week or retire the signer without the timelock's delay;
@@ -121,8 +121,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     uint64 public signerEpoch = 1;
     /// @notice Historical signer identity for replay; custody still requires the current signer.
     mapping(uint64 epoch => address signer) public signerAtEpoch;
-    /// @notice Each epoch's PQ key id, keccak256 of its signer's ML-DSA-65 public key; zero for an epoch a
-    /// promotion began, which checks ECDSA alone.
+    /// @notice Each epoch's PQ key id, keccak256 of its signer's ML-DSA-65 public key.
     mapping(uint64 epoch => bytes32 keyId) public signerPqAtEpoch;
     /// @notice The ML-DSA-65 verifier, which only the timelock repoints.
     PqVerifier public pqVerifier;
@@ -331,7 +330,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @param governance_ The deployment's timelock. It installs the signer (`setSigner`), which while
     /// rotation is on can only be the enclave the operator in effect registered; sets the release that
     /// holds the signer's key while rotation is off; and alone unpauses. The registry's schedule also
-    /// installs a signer, with no timelock, when it promotes a member's standby key (`promoteSigner`).
+    /// installs a signer, with no timelock, when it promotes a member's standby key pair (`promoteSigner`).
     /// @param guardian_ The deployment's multisig, which may also pause withdrawals and retire the
     /// signer at once.
     /// @param exitPeriod_ Seconds without a checkpoint before the exit may start; longer than the
@@ -402,18 +401,18 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         _install(signer, signerPq);
     }
 
-    /// @notice Installs `signer`, the standby key of the member the registry's schedule promotes, in
-    /// a new signer epoch, as `setSigner` does but with no timelock: only the schedule calls it, and
-    /// only for a vouched standby key. Refused once the exit has started and while the guardian has
-    /// retired the signer.
-    /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on. The epoch it
-    /// begins holds no PQ key and checks ECDSA alone, until standby keys carry their ML-DSA half (#1602).
-    function promoteSigner(address signer) external {
+    /// @notice Installs the pair `signer` and `signerPq`, the standby key pair of the member the registry's
+    /// schedule promotes, in a new signer epoch, as `setSigner` does but with no timelock: only the schedule
+    /// calls it, and only for a vouched standby key pair, whose blob the schedule stored at its registration.
+    /// Refused once the exit has started and while the guardian has retired the signer.
+    /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on.
+    function promoteSigner(address signer, bytes32 signerPq) external {
         if (msg.sender != address(registry.schedule())) revert UnauthorizedSchedule();
         if (exitStartedAt != 0) revert ExitActive();
         if (checkpointSigner == address(0)) revert NoSigner();
         if (signer == address(0)) revert ZeroAddress();
-        _install(signer, 0);
+        if (signerPq == 0) revert NoPqKey();
+        _install(signer, signerPq);
     }
 
     /// @dev Makes `signer` and `signerPq` the signer pair of the next epoch.
@@ -428,7 +427,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         emit SignerChanged(previous, signer, signerPq, signerEpoch);
     }
 
-    /// @notice The PQ key id of the signer epoch in force; zero for an epoch a promotion began.
+    /// @notice The PQ key id of the signer epoch in force.
     function checkpointSignerPq() external view returns (bytes32) {
         return signerPqAtEpoch[signerEpoch];
     }
@@ -674,14 +673,12 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         );
     }
 
-    /// @dev Reverts unless the epoch in force holds no PQ key or `pqSignature` is its key's over `digest`.
+    /// @dev Reverts unless `pqSignature` is the key's of the epoch in force over `digest`.
     /// A call that fails, returns other than one word, or returns another word, an address with no code
     /// included, is a refusal. The call takes all the gas left, so the only cap is the replaceable
     /// `PqVerifier`'s; a call starved by a relayer's low gas limit is a refusal too.
     function _requirePq(bytes32 digest, bytes calldata pqSignature) private view {
         bytes32 keyId = signerPqAtEpoch[signerEpoch];
-        // An epoch a promotion began checks ECDSA alone, until standby keys carry their ML-DSA half (#1602).
-        if (keyId == 0) return;
         PqVerifier verifier = pqVerifier;
         bytes4 magic = PqVerifier.verify.selector;
         bool valid;

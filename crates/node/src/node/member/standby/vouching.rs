@@ -55,21 +55,23 @@ impl Standby {
         None
     }
 
-    /// The registration `reply` makes for `request`, once its vouch recovers to its voucher and the
-    /// schedule takes that voucher at the latest agreed block.
+    /// The registration `reply` makes for `request`, once both halves of its vouch verify under the voucher's pair
+    /// and the schedule takes that pair as a voucher at the latest agreed block.
     /// Error cases:
-    /// - the vouch does not recover to its voucher, the schedule does not take the voucher, or the
+    /// - either half of the vouch is not its voucher's, the schedule does not take the voucher's pair, or the
     ///   read fails
     async fn usable(&self, request: &VouchRequest, reply: VouchReply) -> anyhow::Result<StandbyRegistration> {
         let registration = StandbyRegistration::new(&self.domain, request, &reply)?;
-        anyhow::ensure!(self.takes(registration.voucher).await?, "the schedule takes no vouch from {}", reply.voucher);
+        let voucher = (registration.voucher, registration.voucher_pq_key_id);
+        anyhow::ensure!(self.takes(voucher).await?, "the schedule takes no vouch from {}'s pair", reply.voucher);
         Ok(registration)
     }
 
-    /// Whether the schedule takes a vouch from `voucher` at the latest agreed block (`may_vouch`).
+    /// Whether the schedule takes a vouch from the pair `voucher`, an address and its ML-DSA-65 key's PQ key id, at
+    /// the latest agreed block (`may_vouch`).
     /// Error cases:
     /// - the read fails
-    pub(super) async fn takes(&self, voucher: AccountId) -> anyhow::Result<bool> {
+    pub(super) async fn takes(&self, voucher: (AccountId, alloy::primitives::B256)) -> anyhow::Result<bool> {
         let read: BoxFuture<'_, anyhow::Result<bool>> = Box::pin(async move {
             let block = self.chain.latest().await?;
             may_vouch(&block, &self.domain, voucher).await

@@ -14,8 +14,8 @@ import {MalformedPqVerifier, MockPqVerifier, pqSign, storePqVerifier} from "./mo
 /// only the heartbeat clock and the chain of heads: the release, the key holder and a promotion read the verified
 /// head, which a caller moves to the newest by submitting its posted signature. The ECDSA half signs the head bound to
 /// its ML-DSA half, so a relayer cannot pair a real head with another half: a forged half needs a forged ECDSA half
-/// too, which the tests sign as a forger of the ECDSA key alone would. An epoch a promotion began checks ECDSA alone
-/// (#1602).
+/// too, which the tests sign as a forger of the ECDSA key alone would. An epoch a promotion began holds the promoted
+/// standby key pair and checks heads under its ML-DSA-65 key as any other epoch does.
 contract LogHeadsPqTest is LivenessTest {
     bytes internal constant FORGED = "not an ML-DSA-65 signature";
 
@@ -273,26 +273,33 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(promoted.headLink, later.link);
     }
 
-    /// An epoch a promotion began holds no PQ key: every head is verified on ECDSA alone as it posts, so the release,
-    /// the key holder and the next promotion follow its newest head (#1602).
-    function test_aPromotedEpochVerifiesEveryHeadOnEcdsaAlone() public {
+    /// An epoch a promotion began holds the promoted standby key pair: the head that binds it verifies only under that
+    /// pair's ML-DSA-65 key, and an ordinary head with a forged half moves only the heartbeat, as in any epoch.
+    function test_aPromotedEpochChecksHeadsUnderTheStandbyPair() public {
         _beat();
         _lapse();
         (uint64 promotedTurn, uint16 position) = schedule.promote();
         assertEq(vault.signerEpoch(), 2);
-        assertEq(vault.checkpointSignerPq(), bytes32(0));
+        assertEq(vault.checkpointSignerPq(), keccak256(_standbyPq(vault.checkpointSigner())));
         LogHeads.HeadV2 memory first = _nextHead();
         assertEq(first.position, position);
-        logHeads.postV2(first, _signWith(first, _signerKey(), FORGED), FORGED);
+        bytes memory forged = _signWith(first, _signerKey(), FORGED);
+        vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+        logHeads.postV2(first, forged, FORGED);
+        bytes memory underTheOldKey = _pqSignAt(first, 1);
+        bytes memory bound = _signWith(first, _signerKey(), underTheOldKey);
+        vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+        logHeads.postV2(first, bound, underTheOldKey);
+        _post(first);
         assertTrue(logHeads.boundUnder(promotedTurn, position, 2));
         _assertVerified(first);
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory next = _nextHead();
-        logHeads.postV2(next, _signWith(next, _signerKey(), ""), "");
-        _assertVerified(next);
-        assertEq(logHeads.headRelease(2), next.release);
-        logHeads.verifyHead(2, "");
-        _assertVerified(next);
+        _postForged(next);
+        _assertVerified(first);
+        vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+        logHeads.verifyHead(2, FORGED);
+        _assertVerified(first);
     }
 
     /// A held head's signing time is bound by no rule, so a forger of the ECDSA key can date one far ahead. Posted
@@ -326,13 +333,14 @@ contract LogHeadsPqTest is LivenessTest {
     }
 
     /// A v1 head of an epoch a promotion began, posted once an installation has ended the turns while the promoted
-    /// key stays the vault's signer, is verified on ECDSA alone as it posts (#1602): the epoch's verified head, signed
-    /// at no time, so it names no fresh release.
-    function test_aV1HeadOfAPromotedEpochIsVerifiedAsItPosts() public {
+    /// key stays the vault's signer, verifies only under the promoted pair's ML-DSA-65 key: not as it posts, but once a
+    /// caller submits its posted half. Then it is the epoch's verified head, signed at no time, so it names no fresh
+    /// release.
+    function test_aV1HeadOfAPromotedEpochVerifiesUnderThePromotedPair() public {
         _beat();
         _lapse();
         schedule.promote();
-        assertEq(vault.checkpointSignerPq(), bytes32(0));
+        assertEq(vault.checkpointSignerPq(), keccak256(_standbyPq(vault.checkpointSigner())));
         _setRotation(false);
         vm.warp(schedule.turnsRunUntil() + 1);
         (address[] memory targets, bytes[] memory payloads) = _fallbackBatch(carol, 9, false);
@@ -340,8 +348,15 @@ contract LogHeadsPqTest is LivenessTest {
         vm.warp(block.timestamp + GOVERNANCE_DELAY);
         _executeBatch(targets, payloads, salt);
         assertEq(vault.signerEpoch(), 2, "the promoted key stays the signer");
-        _postV1(5, keccak256("the promoted key's v1 head"), 0, bytes32(0), false);
-        (uint64 seq, bytes32 link, uint64 signedAt,,) = logHeads.verifiedHeads(2);
+        (uint64 heldSeq, bytes32 heldLink,,,) = logHeads.verifiedHeads(2);
+        bytes32 posted = keccak256("the promoted key's v1 head");
+        _postV1(5, posted, 0, bytes32(0), true);
+        (uint64 seq, bytes32 link,,,) = logHeads.verifiedHeads(2);
+        assertEq(seq, heldSeq, "not verified as it posts");
+        assertEq(link, heldLink, "not verified as it posts");
+        logHeads.verifyHead(2, pqSign(vault.checkpointSignerPq(), _v1Digest(5, posted, 0, bytes32(0))));
+        uint64 signedAt;
+        (seq, link, signedAt,,) = logHeads.verifiedHeads(2);
         assertEq(seq, 5);
         assertEq(link, keccak256("the promoted key's v1 head"));
         assertEq(signedAt, 0);

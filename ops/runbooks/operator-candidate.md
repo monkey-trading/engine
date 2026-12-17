@@ -1274,12 +1274,21 @@ the certificate authority issues one.
 
 Use this procedure when `standby_unregistered` fires, and before the timelock turns rotation on.
 
-Your enclave seals a standby key for its release. It asks the operator in effect's API,
-`POST /v1/standby/vouch`, and then each member, to vouch for that key. The schedule takes the
-registration only from your candidate account, which the trading server does not hold. Once the key
-is vouched for, the trading server writes `standby-registration.json` in the sealing directory and
-pages `standby_unregistered` with the call. A promoted operator raises the alert too, for the
-replacement key that it seals, because the promotion consumed the last key.
+Your enclave seals a standby key for its release. A standby key is a pair: an address and an
+ML-DSA-65 key. The enclave asks the operator in effect's API, `POST /v1/standby/vouch`, and then each
+member, to vouch for that pair. The voucher signs with both halves of its own pair, over a digest
+that names your key's ML-DSA-65 key and the code hashes of that key's expanded blob, so the vouch
+registers no other pairing. The schedule takes the registration only from your candidate account,
+which the trading server does not hold. Once the key is vouched for, the trading server writes
+`standby-registration.json` in the sealing directory and pages `standby_unregistered` naming it. A
+promoted operator raises the alert too, for the replacement key that it seals, because the promotion
+consumed the last key.
+
+The registration stores the ML-DSA-65 key's blob in the key store that the vault's verifier reads,
+so a promotion only installs the pair. **Expanding and storing the blob takes about 19.3M gas, once
+per key; with the vouch's ML-DSA-65 check, about 1.6M, the call needs a gas limit of about 22M, and
+the candidate account must hold the gas for it.** At 0.02 gwei that is about 0.0005 ETH. A key the
+store already holds, as after a registration that reverted, costs only the check.
 
 **Send the registration before the vouch expires, 30 minutes after it was made.** The trading server
 asks for a new vouch 10 minutes before the expiry.
@@ -1290,25 +1299,22 @@ asks for a new vouch 10 minutes before the expiry.
 
    ```shell
    cast send $SCHEDULE "$(jq -r .calldata standby-registration.json)" \
-     --rpc-url $RPC --account <candidate>
+     --gas-limit 22000000 --rpc-url $RPC --account <candidate>
    ```
 
-   The same call, written out, is this:
+   The call is `registerStandby(address,bytes,uint64,uint64,bytes,bytes)`: the key's address, its
+   ML-DSA-65 public key, the vouch's nonce and expiry, and the vouch's ECDSA and ML-DSA-65 halves. The
+   file names the key's address in `key` and its ML-DSA-65 key's id in `pq_key_id`.
 
-   ```shell
-   cast send $SCHEDULE 'registerStandby(address,uint64,uint64,bytes)' \
-     <key> <nonce> <expiry> <vouch> --rpc-url $RPC --account <candidate>
-   ```
-
-   `<key>`, `<nonce>`, `<expiry>` and `<vouch>` are the values that the alert names.
-
-2. Confirm that the key is promotable:
+2. Confirm that the key is promotable, and that the schedule records its ML-DSA-65 key:
 
    ```shell
    cast call $SCHEDULE 'promotable(address)(address)' $CANDIDATE --rpc-url $RPC
+   cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' $CANDIDATE --rpc-url $RPC
    ```
 
-   The command prints the standby key's address.
+   The first command prints the standby key's address. The second prints it again, then the
+   `pq_key_id` the file names, the release and the registration's time.
 
 **How to tell it is resolved.** `standby_unregistered` resolves once the key is promotable. A key
 that the schedule never took is kept across restarts, and sealing a new key removes the file.

@@ -75,7 +75,7 @@ async fn a_stripped_or_swapped_half_refuses_the_replay_naming_its_entry() {
     }
 }
 
-/// An epoch whose PQ key id is zero, as a promotion begins, checks its entries' ECDSA halves alone, with or
+/// An epoch whose PQ key id the vault records as zero checks its entries' ECDSA halves alone, with or
 /// without an ML-DSA half, and takes the `--signer`'s key unchecked against the vault.
 #[tokio::test]
 async fn an_epoch_with_no_pq_key_checks_ecdsa_alone() {
@@ -116,7 +116,7 @@ async fn a_checkpoint_is_held_to_the_epoch_the_vault_recorded_it_under() {
     ];
     for (case, recorded, tamper, refusal) in cases {
         let mut fixture = Fixture::new(&format!("audit-pq-recorded-{case}"));
-        // The current key's address holds epoch 2, which a promotion began, and epoch 3, which installed its key.
+        // The current key's address holds epoch 2, recorded with no key, and epoch 3, which installed its key.
         fixture.chain.epochs.lock().unwrap().insert(3, fixture.signer());
         fixture.chain.pq_ids.lock().unwrap().extend([(2, [0; 32]), (3, key_id(&fixture.current))]);
         fixture.chain.at.lifecycle.as_mut().unwrap().signer_epoch = 3;
@@ -238,7 +238,7 @@ async fn each_daily_snapshot_is_held_to_its_checkpoints_epoch_pair() {
     }
 }
 
-/// A daily snapshot of a checkpoint in an epoch with no PQ key, as a promotion begins, is checked on its ECDSA half
+/// A daily snapshot of a checkpoint in an epoch the vault records no PQ key for is checked on its ECDSA half
 /// alone and counted so, its ECDSA half altered refusing the check; where its signer's address also holds a keyed
 /// epoch the vault recorded the checkpoint under, it is held to that epoch's key and counted verified.
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn a_snapshot_of_an_epoch_with_no_pq_key_is_checked_on_ecdsa_alone() {
     assert!(pq::check_snapshots(&fixture.chain, fixture.domain, &[promoted]).await.is_err(), "an altered ECDSA half");
 
     let mut mixed = Fixture::new("audit-pq-snapshots-mixed");
-    // The current key's address holds epoch 2, which a promotion began, and epoch 3, which installed its key and
+    // The current key's address holds epoch 2, recorded with no key, and epoch 3, which installed its key and
     // under which the vault took the checkpoint.
     mixed.chain.epochs.lock().unwrap().insert(3, mixed.signer());
     mixed.chain.pq_ids.lock().unwrap().extend([(2, [0; 32]), (3, key_id(&mixed.current))]);

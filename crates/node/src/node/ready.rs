@@ -156,7 +156,8 @@ impl Ready {
     }
 
     /// What a promoted member's start reads (#595), as `read` does for a handover, but at the vault's
-    /// latest block, which names `signer`, the promoted standby key, before the promotion is final:
+    /// latest block, which names `signer`, the promoted standby key, whose ML-DSA-65 key is `key`, before the
+    /// promotion is final:
     /// the checkpoint setup's parent is the vault's latest accepted checkpoint, which the promotion
     /// fixed and the replica holds, and `candidate`'s registered hostname is the one the certificate
     /// names.
@@ -169,7 +170,7 @@ impl Ready {
         cfg: &NodeConfig,
         start: &KeyStart,
         metrics: &Metrics,
-        signer: AccountId,
+        (signer, key): (AccountId, &engine_wire::PqPublicKey),
         candidate: AccountId,
         replica: &LiveReplay,
         promotion: crate::standby_key::chain::Promotion,
@@ -222,8 +223,8 @@ impl Ready {
             }
             None => None,
         };
-        // A promoted standby key's epoch holds no ML-DSA key: its heads check ECDSA alone (#1602).
-        let heads = crate::log_heads::setup::read_heads(cfg, (signer, None)).await?;
+        // The promotion installed the standby key pair: its epoch's heads check under the pair's ML-DSA-65 key.
+        let heads = crate::log_heads::setup::read_heads(cfg, (signer, Some(key))).await?;
         // The turn in effect the generation is carried into too, so the first command there is its `TurnTaken`.
         let generations = promotion.generations();
         let sample = sample.await.context("taking the trusted time sample the start stamps under")?;

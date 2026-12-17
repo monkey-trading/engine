@@ -8,12 +8,14 @@
 //! node starts from its copy under its standby key and fills an order within its start budget, printed,
 //! of the promotion and within `(heartbeatMisses + 1) x heartbeatInterval` plus that budget of A's
 //! last head; that it posts no checkpoint while the promotion is not final, finality held a block short, and
-//! that its first checkpoint, over the one the promotion fixed, lands once it is; that it vouches for its
-//! replacement standby key with the signer key it now holds; that it reissues A's
+//! that its first checkpoint, over the one the promotion fixed, lands once it is, under both halves of the standby pair
+//! the promotion installed; that it vouches for its replacement standby key pair with the signer pair it now holds, in a
+//! registration its candidate sends as written; that it reissues A's
 //! authorization under the promotion's epoch, which pays once while A's reverts; and that its log
 //! replays across the change of signer.
 
 mod nodes;
+mod registered;
 #[cfg(feature = "short-turns")]
 mod short_turns;
 mod third;
@@ -312,6 +314,7 @@ async fn run() -> anyhow::Result<()> {
     })
     .await?;
     println!("PASS: {} vouched for its replacement standby key with its own signer key", seats[p].name);
+    registered::send_written(&chain, &seats[p], schedule).await?;
 
     // A's authorization is reissued under the promotion's epoch: the reissue pays once, A's reverts.
     // The stream replays the log from its start, A's authorization first: the reissue follows it.
@@ -406,7 +409,8 @@ async fn adopt(chain: &mut Chain, seats: &[Seat], schedule: Address, signing: &E
         let delegate = delegateCall { candidate: seat.candidate, amount: monkey(stake) };
         chain.send(seat.candidate, chain.staking, delegate.abi_encode()).await;
         let release = B256::from(seat.release().id());
-        chain.register_standby(seat.candidate, release, Address::from(seat.standby.0), signing).await;
+        let pair = (Address::from(seat.standby.0), &seat.standby_pq);
+        chain.register_standby(seat.candidate, release, pair, signing).await;
     }
     chain.close_epoch_at(SET_CLOSE_SECS).await;
 }

@@ -144,10 +144,10 @@ impl Member {
 
     /// Its release's standby key, sealed in its sealing directory as its node seals it: the one its candidate
     /// registers.
-    pub(super) fn standby(&self) -> Address {
+    pub(super) fn standby(&self) -> (Address, engine_wire::PqPublicKey) {
         let sealer = Box::new(MockSealer { launch_digest: self.digest });
         let standby = crate::standby_key::StandbyKeys::open_or_seal(&self.keys, sealer, CONFIG_HASH).unwrap();
-        Address::from(standby.address().0)
+        (Address::from(standby.address().0), standby.pq_public_key().clone())
     }
 
     /// Seals its release's standby key, which signs its takes, and writes its admin key's admission of

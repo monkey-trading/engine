@@ -7,6 +7,7 @@ import {OperatorSchedule} from "../../src/OperatorSchedule.sol";
 import {SeedReceiver} from "../../src/SeedReceiver.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockArbSys} from "../mocks/MockArbSys.sol";
+import {pqSign, standInCodeHash} from "../mocks/MockPqVerifier.sol";
 import {RegistryTest} from "./RegistryTest.sol";
 
 /// @notice A registry and vault naming each other, with a schedule over a seed receiver the test
@@ -15,6 +16,12 @@ import {RegistryTest} from "./RegistryTest.sol";
 /// Every candidate the tests register also registers a standby key, vouched by the vault's signer, so
 /// closes adopt it.
 abstract contract ScheduleTest is RegistryTest {
+    /// @dev Both halves of a vouch: ECDSA over the vouch digest, and ML-DSA-65 as `encodingPqVerifier` takes it.
+    struct Vouch {
+        bytes signature;
+        bytes pqSignature;
+    }
+
     /// Mainnet's beacon genesis time.
     uint64 internal constant GENESIS = 1606824023;
     /// 2026-11-05.
@@ -114,9 +121,25 @@ abstract contract ScheduleTest is RegistryTest {
     /// @dev Registers `key` for `candidate` on its current release, vouched by `voucherKey`.
     function _registerStandby(address candidate, address key, uint256 voucherKey) internal {
         uint64 expiry = uint64(block.timestamp + 1 days);
-        bytes memory vouch = _vouch(voucherKey, candidate, key, registry.candidateOf(candidate).release, 1, expiry);
+        Vouch memory vouch = _vouch(voucherKey, candidate, key, registry.candidateOf(candidate).release, 1, expiry);
+        _sendStandby(candidate, key, 1, expiry, vouch);
+    }
+
+    /// @dev Sends `candidate`'s registration of the standby key pair `key` and `_standbyPq(key)` with `vouch`.
+    function _sendStandby(address candidate, address key, uint64 nonce, uint64 expiry, Vouch memory vouch) internal {
         vm.prank(candidate);
-        schedule.registerStandby(key, 1, expiry, vouch);
+        schedule.registerStandby(key, _standbyPq(key), nonce, expiry, vouch.signature, vouch.pqSignature);
+    }
+
+    /// @dev The stand-in ML-DSA-65 public key the tests pair with standby key `key`: 1,952 bytes, naming the key.
+    function _standbyPq(address key) internal pure returns (bytes memory) {
+        return bytes.concat(bytes32(uint256(uint160(key))), keccak256("stand-in ML-DSA-65 key"), new bytes(1888));
+    }
+
+    /// @dev The PQ key id the vault or the schedule holds for `voucher`: the vault's current signer epoch's, or that
+    /// of the ML-DSA-65 key the tests pair with a standby key.
+    function _pqKeyIdOf(address voucher) internal view returns (bytes32) {
+        return voucher == vault.checkpointSigner() ? vault.checkpointSignerPq() : keccak256(_standbyPq(voucher));
     }
 
     /// @dev A standby key no test has used, whose private key the tests hold.
@@ -126,29 +149,34 @@ abstract contract ScheduleTest is RegistryTest {
         privateKeyOf[key] = secret;
     }
 
-    /// @dev `voucherKey`'s vouch for `candidate`'s standby `key` on `release`, over the digest built by
-    /// hand as the vouching enclave builds it.
+    /// @dev `voucherKey`'s vouch for `candidate`'s standby key pair `key` and `_standbyPq(key)` on `release`, over the
+    /// digest built by hand as the vouching enclave builds it: its ECDSA half, and its ML-DSA-65 half under the
+    /// voucher's PQ key (`_pqKeyIdOf`).
     function _vouch(uint256 voucherKey, address candidate, address key, bytes32 release, uint64 nonce, uint64 expiry)
         internal
         view
-        returns (bytes memory)
+        returns (Vouch memory vouch)
     {
-        bytes32 digest = keccak256(
-            abi.encode(
-                keccak256("engine.standby-vouch.v1"),
-                block.chainid,
-                address(vault),
-                address(registry),
-                address(schedule),
-                candidate,
-                key,
-                release,
-                nonce,
-                expiry
-            )
-        );
+        bytes32 digest = _vouchDigest(candidate, key, release, nonce, expiry);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(voucherKey, digest);
-        return abi.encodePacked(r, s, v);
+        vouch.signature = abi.encodePacked(r, s, v);
+        vouch.pqSignature = pqSign(_pqKeyIdOf(vm.addr(voucherKey)), digest);
+    }
+
+    /// @dev The `engine.standby-vouch.v2` digest for `candidate`'s standby key pair `key` and `_standbyPq(key)` on
+    /// `release`, built by hand as the vouching enclave builds it, naming the stand-in key store's code hashes.
+    function _vouchDigest(address candidate, address key, bytes32 release, uint64 nonce, uint64 expiry)
+        internal
+        view
+        returns (bytes32)
+    {
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
+        bytes memory deployment = abi.encode(
+            keccak256("engine.standby-vouch.v2"), block.chainid, address(vault), address(registry), address(schedule)
+        );
+        bytes memory pair =
+            abi.encode(candidate, key, pqKeyId, standInCodeHash(pqKeyId, 0), standInCodeHash(pqKeyId, 1));
+        return keccak256(bytes.concat(deployment, pair, abi.encode(release, nonce, expiry)));
     }
 
     /// @dev The turn drawable now: the one whose boundary comes next.

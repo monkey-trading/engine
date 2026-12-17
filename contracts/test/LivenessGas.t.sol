@@ -64,10 +64,9 @@ contract LivenessGasTest is LivenessTest {
 
         address key = _freshStandbyKey();
         uint64 expiry = uint64(block.timestamp + 1 days);
-        bytes memory vouch = _vouch(_signerKey(), alice, key, registry.candidateOf(alice).release, 1, expiry);
+        Vouch memory vouch = _vouch(_signerKey(), alice, key, registry.candidateOf(alice).release, 1, expiry);
         _cool();
-        vm.prank(alice);
-        schedule.registerStandby(key, 1, expiry, vouch);
+        _sendStandby(alice, key, 1, expiry, vouch);
         uint256 registerGas = vm.lastCallGas().gasTotalUsed;
 
         console.log("live heartbeat, gas:", liveGas);
@@ -85,7 +84,11 @@ contract LivenessGasTest is LivenessTest {
         assertLt(heldGas - pqCalldata, 170_000);
         assertLt(witnessGas, 95_000);
         assertLt(promoteGas, 550_000);
-        assertLt(registerGas, 115_000);
+        // The registration under the stand-in verifier and key store: the record, the check's eligibility reads, the
+        // stand-in's stored key, the vouch's two halves and the ML-DSA-65 public key in the call and the event. The
+        // pinned verifier adds about 1.6M gas for the ML-DSA-65 half, and the key store about 19.3M for a key's blob
+        // it does not hold yet.
+        assertLt(registerGas, 205_000);
     }
 
     /// @dev `data`'s calldata gas, all nonzero bytes, once a probe shows `lastCallGas` meters it: a call carrying it

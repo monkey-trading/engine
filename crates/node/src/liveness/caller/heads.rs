@@ -43,7 +43,7 @@ type Post = (u64, StoredHead);
 /// What a check of a chain head found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Checked {
-    /// Its ML-DSA half is the signer's, or its epoch checks ECDSA alone (#1602): the caller records it as seen.
+    /// Its ML-DSA half is the signer's, or the vault records no ML-DSA key for its epoch: the caller records it as seen.
     Signed,
     /// Its ML-DSA half fails: the caller records nothing of it.
     Forged,

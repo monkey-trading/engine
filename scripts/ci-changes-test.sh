@@ -137,6 +137,8 @@ case_ pull_request "contracts" contracts/test/Vault.t.sol
 case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
 case_ pull_request "rust contracts log_heads engine_build" contracts/test/fixtures/hybrid.json
 case_ pull_request "rust contracts" contracts/test/fixtures/log-heads-hybrid.json
+case_ pull_request "rust contracts" contracts/test/fixtures/standby-vouch-hybrid.json
+case_ pull_request "rust contracts" contracts/test/fixtures/ml-dsa-65/keys.json
 case_ pull_request "vault_deposits production_secrets log_heads watch engine_build" scripts/dev-pq-stack.sh
 case_ pull_request "vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" scripts/dev-access-fixture.sh
 case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json

@@ -1,5 +1,5 @@
-//! `POST /v1/standby/vouch`: the operator's enclave vouches for a candidate's standby key
-//! (`standby_key::vouch::answer`), so the candidate can register it with the schedule. A refusal says
+//! `POST /v1/standby/vouch`: the operator's enclave vouches for a candidate's standby key pair with both halves of
+//! its own (`standby_key::vouch::answer`), so the candidate can register the pair with the schedule. A refusal says
 //! why; a node without the rule's chain access answers 404.
 
 use axum::Json;

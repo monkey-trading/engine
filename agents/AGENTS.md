@@ -307,7 +307,10 @@ an index: load only the rule whose hint matches the current action.
   `engine.hybrid.v1 ‖ digest`, the ML-DSA half base64 in `X-Engine-Signature-PQ`, and `verify_pq` and
   `verify_ecdsa` each half alone, for a protocol that checks the other apart or binds no ML-DSA key; a crate-private `PqVerifier` seam lets the property test show an
   always-true ML-DSA check cannot pass an invalid ECDSA half. The vectors carry FIPS 204's deterministic
-  ML-DSA signatures, a response's and each chain point's, re-derived by the test.
+  ML-DSA signatures, a response's and each chain point's, re-derived by the test. `pq_blob.rs` builds an
+  ML-DSA-65 key's expanded blob, the two halves the on-chain verifier reads, and their code hashes
+  (`code_hashes`), which the key store's on-chain expansion must reproduce (held to
+  `contracts/test/fixtures/ml-dsa-65/keys.json`) and a standby vouch names.
 - **crates/verify/** — `engine-verify`: SEV-SNP attestation verification against a list of release
   manifests (format 2), each of which must launch with Secure TSC (`guest_features`) and lists the CPU
   models it accepts, each with its own minimum TCB (`cpu.rs`: a report's CPUID, its VCEK's product
@@ -588,7 +591,7 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/recovery_scale/daily.rs` is its dev scenario), and the start from the newest usable daily snapshot
   and the log after it (`node/recovery/snapshot.rs`, `daily_snapshots/start.rs`, `Replay::replay_after` in
   `sequencer/replay/resumed.rs`: schema 4, signed on both halves by the pair the vault records for its checkpoint, its
-  signer and the PQ key id of the epoch it took it under, none taken in an epoch a promotion began, whose id is zero
+  signer and the PQ key id of the epoch it took it under, none taken in an epoch whose id the vault records as zero
   (`daily_snapshots/vault.rs`, `AcceptedRoots::signer_at`; the node's own pair under mock custody), at or before the vault's
   finalized checkpoint with the vault's root there, its checkpoint held by the local log; the three newest tried,
   Warning `snapshot_start_refused` for each refused, a whole replay with none, or once the chosen one's root or carried
@@ -888,9 +891,13 @@ an index: load only the rule whose hint matches the current action.
   `standby_key_unattested`, asking a link that did not answer again with its first status, `liveness/operator/attested.rs`,
   and which a task beside the member link quotes afresh 15 minutes before each turn boundary, never within 5 minutes
   of one, and a day before its collateral lapses, kept beside the seal as `standby-attestation.json` and served from
-  the link's first answer, `node/member/standby/attestation.rs`), has it vouched
-  by the operator's `POST /v1/standby/vouch` or a member and writes the registration for its candidate
-  to send (`node/member/standby.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
+  the link's first answer, `node/member/standby/attestation.rs`), has it vouched, from #1602 with both halves of the
+  voucher's pair over `engine.standby-vouch.v2`, which names the standby key's ML-DSA-65 key's id and the code hashes
+  of its blob that the voucher rebuilds from the attested key (`standby_key/vouch.rs`, `engine_wire::pq_blob`), the
+  member checking both halves and the voucher's pair on chain (`chain::may_vouch`), by the operator's
+  `POST /v1/standby/vouch` or a member, and writes the registration, a `registerStandby` call carrying the key's
+  ML-DSA-65 public key, for its candidate to send with gas for the key's blob (`node/member/standby.rs`,
+  `node/member/standby/registration.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
   TLS key, answering the CA's TLS-ALPN-01 validation on the API's listener while it follows, under an
   ACME account sealed with the standby keys (`node/member/standby/certificate.rs`), sets aside a copy whose tail an ended signer epoch's key
   sealed past that epoch's last posted head and rebuilds it from the operator in effect
@@ -985,10 +992,10 @@ an index: load only the rule whose hint matches the current action.
   where its imports resolve with no remapping, since a remapping enters every contract's metadata and
   would change the pinned sub-account code; `foundry.toml` compiles `src/pq/**`, those two and
   `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
-  the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
-  alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
-  `PqVerifier` (`setPqVerifier`, to a contract with code); `LogHeads` and `FaultProof` read
-  `vault.pqVerifier()` at each check, as the contracts to check ML-DSA next (#1602, #1603) are planned to, so
+  the pair and refuses a zero id, and so does `promoteSigner`, which installs a promoted standby key's pair, so
+  every epoch holds a key and none takes ECDSA alone; only the timelock repoints the vault's
+  `PqVerifier` (`setPqVerifier`, to a contract with code); `LogHeads`, `FaultProof`, the registry's
+  `RegistrationCheck` and the schedule's `StandbyCheck` read `vault.pqVerifier()` at each check, so
   one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
   malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
   and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
@@ -1107,8 +1114,8 @@ an index: load only the rule whose hint matches the current action.
   `headRelease` or is signed since `registryTurn` began while the verified head was not, which reverts unless
   it verifies; any other head moves only `heads` (the heartbeat clock and the parent chain), and
   `headRelease`, `keyHolder`, `freshRelease` and a promotion's head read `verifiedHeads`, which a caller moves to
-  the newest head by submitting its posted ML-DSA signature (`verifyHead`); an epoch a promotion began holds no
-  PQ key, so its every head is verified as it posts (#1602) (`test/LogHeadsPq.t.sol`); `test/LogHeadsHybridVector.t.sol`
+  the newest head by submitting its posted ML-DSA signature (`verifyHead`); an epoch a promotion began holds the
+  promoted standby key pair and checks its heads as any other (`test/LogHeadsPq.t.sol`); `test/LogHeadsHybridVector.t.sol`
   posts, verifies and proves `test/fixtures/log-heads-hybrid.json`, heads the node's hybrid signer signed
   (`crates/node/src/log_heads/tests/vector.rs` writes and checks it), through the pinned verifier, with their gas in
   `snapshots/LogHeads.json`. `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
@@ -1116,8 +1123,16 @@ an index: load only the rule whose hint matches the current action.
   new epoch with no timelock (`promote`, `Vault.promoteSigner`), keeps every assignment and its release
   revisions (`assignmentHeadOf` for the assignment with its revision count and latest at a cost that does not grow with
   them, and `revisionOf` for each revision), reports each set member's PQ key id in `RotationSetAdopted` without keeping
-  it (a turn's assignment names the address its set adopted), and registers standby keys from the candidate with a vouch from the vault's
-  signer or a promotable standby key, recovered by `LogHeads.recover` (`registerStandby`, `promotable`);
+  it (a turn's assignment names the address its set adopted), and registers standby key pairs from the candidate
+  (`registerStandby`, `promotable`, `standbyOf` with each pair's PQ key id): from #1602 `src/StandbyCheck.sol`, which
+  the schedule deploys and asks alone, apart from it for EIP-170, checks the candidate's eligibility, stores the
+  key's ML-DSA-65 blob in the vault verifier's key store (about 19.3M gas for a key not stored yet), and checks both
+  halves of a vouch from the vault's signer pair or a promotable standby key pair, ECDSA first, over
+  `engine.standby-vouch.v2` (`standbyVouchDigest`), naming the key's PQ key id and its blob halves' code hashes as the
+  store records them (`test/StandbyKeys.t.sol`, and `test/StandbyVouchHybridVector.t.sol`, which holds
+  `test/fixtures/standby-vouch-hybrid.json`, a vouch the node's hybrid signer made, to the digest, the store's
+  expansion and the pinned verifier; `crates/node/src/standby_key/tests/vector.rs` writes and checks it), and a
+  promotion installs the recorded pair (`Vault.promoteSigner(key, pqKeyId)`);
   `promotionDueAt` is the earliest time a promotion could pass. From #596 it skips a turn whose current
   assignment no head latched within `takeWindow` marked slots to the next member in its order, in a new
   generation with no signer change (`skip`, `skipDueAt`), and promotes past an incumbent that still beats
@@ -1138,7 +1153,7 @@ an index: load only the rule whose hint matches the current action.
   head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
   per head), requires the assignment to have held office under the epoch (`LogHeads.boundUnder`, of
   the schedule's log heads over the same vault), then both ML-DSA-65 halves against the epoch's PQ key
-  (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601; ECDSA alone in an epoch a promotion began, #1602,
+  (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601, a promoted epoch's standby pair included,
   `test/FaultProofPq.t.sol`), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names
   the member.
@@ -1625,9 +1640,10 @@ an index: load only the rule whose hint matches the current action.
   and a failed operator's fence before the promotion that moves the vault's signer to the next member's
   standby key; then the promotion on real nodes, the node binary's own start for A, B and C on a chain
   running on true time: A killed under load, the next member promoted, its first fill within its
-  start budget (printed), its first checkpoint once the promotion is final, its replacement standby key
-  vouched for by its own signer key, A's authorization reissued and paid once, and its log replayed
-  across the change of signer;
+  start budget (printed), its first checkpoint once the promotion is final, under both halves of the standby pair
+  the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
+  registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
+  and its log replayed across the change of signer;
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous

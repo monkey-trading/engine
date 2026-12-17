@@ -246,7 +246,7 @@ async fn authority<C: CheckpointChain>(chain: &C, start: Start, state: &Observat
 
 /// `connect` for `signer`, at the view `start` reads: a restart must not sign from a finalized parent
 /// while its own latest inclusion is pending. With its own PQ key id, `pq`, the vault's signer epoch must
-/// hold that id or none, as an epoch a promotion began does.
+/// hold that id or none.
 /// Error cases:
 /// - see `connect`; the vault's epoch holds another PQ key id (`Unregistered`), or it cannot be read
 async fn connect_with(
@@ -313,7 +313,7 @@ async fn connect_with(
 
 /// Refuses a start whose vault holds another PQ key id for its signer epoch than this enclave's `own`,
 /// as after the timelock installed this address under another key: the vault would refuse every checkpoint
-/// and withdrawal it signs. An epoch with none, as a promotion begins, checks ECDSA alone.
+/// and withdrawal it signs. An epoch the vault records no id for asks for none.
 /// Error cases:
 /// - the epoch's id cannot be read, as on a vault from before the signer pair
 /// - it is neither zero nor `own` (`Unregistered`)

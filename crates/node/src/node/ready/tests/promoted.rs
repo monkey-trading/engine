@@ -160,7 +160,9 @@ async fn a_promoted_start_checks_its_staking_config_against_the_contract() {
     let sample = std::future::ready(Err(anyhow::anyhow!("the start sampled time after its staking check failed")));
     let start = crate::node::KeyStart::default();
     let replica = follower.replica();
-    let read = Ready::read_promoted(&cfg, &start, &Metrics::new(), signer, signer, replica, promotion, sample).await;
+    let key = EnclaveKey::test_key();
+    let pair = (signer, key.pq_public_key());
+    let read = Ready::read_promoted(&cfg, &start, &Metrics::new(), pair, signer, replica, promotion, sample).await;
     let err = read.err().expect("a promoted start whose staking contract cannot be read read on");
     assert!(format!("{err:#}").contains("cannot read the staking contract"), "{err:#}");
 }
@@ -196,7 +198,17 @@ async fn a_promoted_start_publishes_the_generation_of_the_turn_it_carries_into()
     let sample = std::future::ready(Ok(sample_around(&crate::clock::SystemClock)));
     let start = crate::node::KeyStart::default();
     let metrics = Metrics::new();
-    let read = Ready::read_promoted(&cfg, &start, &metrics, signer, signer, follower.replica(), promotion, sample);
+    let key = EnclaveKey::test_key();
+    let read = Ready::read_promoted(
+        &cfg,
+        &start,
+        &metrics,
+        (signer, key.pq_public_key()),
+        signer,
+        follower.replica(),
+        promotion,
+        sample,
+    );
     let ready = read.await.expect("a promoted start with no chain to read");
     assert_eq!(ready.generations, BTreeMap::from([(20_400, 9), (20_401, 9)]));
 }

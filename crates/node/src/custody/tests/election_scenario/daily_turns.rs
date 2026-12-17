@@ -153,7 +153,8 @@ async fn scenario() {
     // A close adopts only members with a promotable standby key: each its own, which signs its log-check answers.
     let signer = keys.enclave_key().unwrap();
     for member in &members {
-        chain.register_standby(member.candidate, B256::from(member.release().id()), member.standby(), &signer).await;
+        let (key, pq) = member.standby();
+        chain.register_standby(member.candidate, B256::from(member.release().id()), (key, &pq), &signer).await;
     }
     chain.finalize().await;
     assert_eq!(chain.view(chain.vault, currentReleaseCall {}).await.0, members[0].release().id());

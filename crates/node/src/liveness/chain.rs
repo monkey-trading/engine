@@ -43,7 +43,9 @@ sol! {
         view
         returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
     function keyHolder(address adminKey) external view returns (address candidate);
-    function registerStandby(address key, uint64 nonce, uint64 expiry, bytes vouch) external;
+    function registerStandby(
+        address key, bytes pqPublicKey, uint64 nonce, uint64 expiry, bytes vouch, bytes pqVouch
+    ) external;
     function witness() external returns (bool marked);
     function promote() external returns (uint64 turn, uint16 position);
     function skip() external returns (uint64 turn, uint16 position);

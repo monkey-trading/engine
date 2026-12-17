@@ -184,7 +184,7 @@ cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
-cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id, zero for an epoch a promotion began
+cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id
 cast call $VAULT 'currentRelease()(bytes32)'      --rpc-url $RPC
 cast call $VAULT 'releaseGeneration()(uint64)'    --rpc-url $RPC
 cast call $VAULT 'withdrawalsPaused()(bool)'      --rpc-url $RPC
@@ -448,7 +448,13 @@ every key the vault checks then must already be in the replacement's store.
    `$NEW_PQ_KEY_STORE` for `$PQ_KEY_STORE`. The epoch's key id is
    `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`; its key is the `pq_public_key` of the
    attestation of the trading server that holds the vault's signer, and a pending `setSigner`'s is that of the
-   enclave it installs. A store that already holds a key changes nothing.
+   enclave it installs. A store that already holds a key changes nothing. Deploy too each candidate's promotable
+   standby key: a promotion installs it, and the replacement checks that epoch's checkpoints and withdrawals, and
+   that key's vouches, against its blob in `$NEW_PQ_KEY_STORE`. Its public key is the `pqPublicKey` of the
+   schedule's latest `StandbyRegistered` event for the candidate, and its id the `pqKeyId` that
+   `cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' <candidate> --rpc-url $RPC` prints
+   second, for each candidate `cast call $SCHEDULE 'promotable(address)(address)' <candidate> --rpc-url $RPC` names
+   a key for.
 
    **Changes the live system.** The owner must approve each transaction.
 
@@ -638,8 +644,8 @@ $ENGINE replay --log archive --custody-config <copy of the node config> --signer
 ```
 
 It prints, after the PQ cover, a line counting the ML-DSA halves that verify under the vault's keys, those
-under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch a
-promotion began, which holds no ML-DSA key, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
+under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch the
+vault records no ML-DSA key for, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
 signer epoch <epoch>: both halves verify under ML-DSA key id <id>`. A half that is missing or does not verify
 under its epoch's key fails the replay, naming its seq.
 

@@ -149,7 +149,8 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     for i in 0..3 {
         let delegate = delegateCall { candidate: members[i], amount: monkey(STAKES[i]) };
         chain.send(members[i], chain.staking, delegate.abi_encode()).await;
-        chain.register_standby(members[i], releases[i], Address::from(standbys[i].address()), &signing).await;
+        let pair = (Address::from(standbys[i].address()), standbys[i].pq_public_key());
+        chain.register_standby(members[i], releases[i], pair, &signing).await;
     }
     chain.fund(None, U256::from(FLOOR_UNITS)).await;
     node.wait("the house's capital to credit", |e| e.house_cash() >= engine_core::Fixed::from_int(1_000_000)).await;

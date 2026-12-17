@@ -1,7 +1,7 @@
 //! The check of the daily snapshots a replay in ranges went on from against the vault's signer epochs, whatever key
 //! the replay holds: a snapshot of the format that carries a hybrid signature must be signed by its checkpoint's
 //! signer under the PQ key id of an epoch that checkpoint may be signed under (`checkpoint_epochs`), the key it carries
-//! being that id's, or on ECDSA alone where such an epoch holds none, as a promotion begins. A snapshot of an earlier
+//! being that id's, or on ECDSA alone where the vault records no id for such an epoch. A snapshot of an earlier
 //! format is counted: the replay does not rest on its signature, which is ECDSA alone or none.
 
 use std::fmt;

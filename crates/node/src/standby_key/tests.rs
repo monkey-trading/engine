@@ -1,5 +1,5 @@
 //! The standby keys' tests, over a fake chain whose answers each test sets: the seal and its opening
-//! rule (`seal`), and the vouch (`vouch`).
+//! rule (`seal`), the vouch (`vouch`), and the hybrid vouch vector the contracts share (`vector`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -11,9 +11,10 @@ use engine_core::types::Millis;
 
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
-    assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointSignerCall, in_effect, promotableCall,
-    promotion_of, registryCall, releaseApprovedCall, revisionOfCall, revisionOfReturn, scheduleCall, signerAtEpochCall,
-    signerEpochCall, signers_from, standbyHolderCall, turnAtCall, turnAtReturn, turnOfCall,
+    assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointSignerCall, checkpointSignerPqCall,
+    in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall, revisionOfReturn,
+    scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall, standbyOfReturn,
+    turnAtCall, turnAtReturn, turnOfCall,
 };
 use super::*;
 use crate::liveness::chain::{rotationStateCall, rotationStateReturn};
@@ -22,6 +23,7 @@ use crate::test_support::scratch_dir;
 
 mod seal;
 mod standing;
+mod vector;
 mod vouch;
 
 const CHAIN_ID: u64 = 42161;
@@ -47,6 +49,8 @@ struct ChainState {
     /// The custody quorum is lost.
     down: bool,
     signer: Address,
+    /// The PQ key id of the vault's signer epoch in force.
+    signer_pq: B256,
     epoch: u64,
     /// Each registered candidate's release.
     releases: BTreeMap<Address, B256>,
@@ -56,6 +60,8 @@ struct ChainState {
     promotable: BTreeMap<Address, Address>,
     /// What `standbyHolder` answers, by key.
     holders: BTreeMap<Address, Address>,
+    /// The PQ key id of each candidate's standby key record, which `standbyOf` answers.
+    standby_pq: BTreeMap<Address, B256>,
     /// The turn in effect at `time`, and its latest assignment's member, position, reason and
     /// generation.
     turn: u64,
@@ -134,11 +140,13 @@ impl FakeChain {
             time: u64::try_from(NOW_MS / 1000).unwrap(),
             down: false,
             signer: Address::repeat_byte(0x51),
+            signer_pq: B256::repeat_byte(0x5b),
             epoch: 1,
             releases: BTreeMap::new(),
             approved: BTreeSet::new(),
             promotable: BTreeMap::new(),
             holders: BTreeMap::new(),
+            standby_pq: BTreeMap::new(),
             turn: 0,
             named: (Address::ZERO, 0, 0, 0),
             prior: 0,
@@ -167,11 +175,17 @@ impl FakeChain {
         });
     }
 
-    /// Lists `key` as `candidate`'s promotable standby key.
+    /// Lists `key` as `candidate`'s promotable standby key, its record naming no ML-DSA-65 key.
     fn list_promotable(&self, candidate: AccountId, key: AccountId) {
+        self.list_pair(candidate, key, B256::ZERO);
+    }
+
+    /// Lists `key` as `candidate`'s promotable standby key, paired with the ML-DSA-65 key whose PQ key id is `pq`.
+    fn list_pair(&self, candidate: AccountId, key: AccountId, pq: B256) {
         self.set(|chain| {
             chain.promotable.insert(address(candidate), address(key));
             chain.holders.insert(address(key), address(candidate));
+            chain.standby_pq.insert(address(candidate), pq);
         });
     }
 
@@ -261,6 +275,8 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         scheduleCall::abi_encode_returns(&SCHEDULE)
     } else if to == VAULT && is::<checkpointSignerCall>(data) {
         checkpointSignerCall::abi_encode_returns(&chain.signer)
+    } else if to == VAULT && is::<checkpointSignerPqCall>(data) {
+        checkpointSignerPqCall::abi_encode_returns(&chain.signer_pq)
     } else if to == VAULT && is::<signerEpochCall>(data) {
         signerEpochCall::abi_encode_returns(&chain.epoch)
     } else if to == REGISTRY && is::<candidateOfCall>(data) {
@@ -282,6 +298,14 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
     } else if to == SCHEDULE && is::<standbyHolderCall>(data) {
         let key = standbyHolderCall::abi_decode(data)?.key;
         standbyHolderCall::abi_encode_returns(&chain.holders.get(&key).copied().unwrap_or_default())
+    } else if to == SCHEDULE && is::<standbyOfCall>(data) {
+        let candidate = standbyOfCall::abi_decode(data)?.candidate;
+        standbyOfCall::abi_encode_returns(&standbyOfReturn {
+            key: chain.promotable.get(&candidate).copied().unwrap_or_default(),
+            pqKeyId: chain.standby_pq.get(&candidate).copied().unwrap_or_default(),
+            release: chain.releases.get(&candidate).copied().unwrap_or_default(),
+            at: 0,
+        })
     } else if to == SCHEDULE && is::<promotableCall>(data) {
         let candidate = promotableCall::abi_decode(data)?.candidate;
         promotableCall::abi_encode_returns(&chain.promotable.get(&candidate).copied().unwrap_or_default())

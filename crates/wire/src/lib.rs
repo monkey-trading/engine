@@ -43,6 +43,7 @@ pub use frames::{
     frame_digest_of_hash,
 };
 mod hybrid;
+pub mod pq_blob;
 pub use hybrid::{
     HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, decode_pq_signature, encode_pq_signature,
     pq_message, verify_ecdsa, verify_hybrid, verify_pq,

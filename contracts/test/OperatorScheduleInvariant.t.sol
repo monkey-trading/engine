@@ -7,11 +7,13 @@ import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {SeedReceiver} from "../src/SeedReceiver.sol";
+import {StandbyVouch} from "../src/StandbyCheck.sol";
 import {Staking} from "../src/Staking.sol";
 import {Vault} from "../src/Vault.sol";
 import {testPqKey} from "./helpers/RegistryTest.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockArbSys} from "./mocks/MockArbSys.sol";
+import {standInCodeHash} from "./mocks/MockPqVerifier.sol";
 
 /// @notice Random stake, undelegations, standby keys, closes, draws, relays, receiver swaps, release
 /// moves, approvals, eligibility and margin changes, rotation switches, installations, syncs, timelock
@@ -111,18 +113,27 @@ contract ScheduleHandler is Test {
         staking.undelegate(account, bound(amount, 1, delegation));
     }
 
-    /// @dev Registers a fresh standby key for an actor on its current release, vouched by the vault's
-    /// signer, as its node does after a release move.
+    /// @dev Registers a fresh standby key pair for an actor on its current release, vouched by the vault's
+    /// signer, as its node does after a release move. The vault's verifier accepts any ML-DSA-65 half.
     function registerStandby(uint256 actorSeed) external observed {
         address account = actors[actorSeed % actors.length];
         uint256 secret = uint256(keccak256(abi.encode("handler standby key", standbyKeys++)));
-        uint64 expiry = uint64(block.timestamp + 1 days);
-        bytes32 release = registry.candidateOf(account).release;
-        bytes32 digest = schedule.vouchDigest(account, vm.addr(secret), release, 1, expiry);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
+        bytes memory pq = bytes.concat(bytes32(secret), new bytes(1920));
+        bytes32 pqKeyId = keccak256(pq);
+        StandbyVouch memory vouched = StandbyVouch(
+            account,
+            vm.addr(secret),
+            pqKeyId,
+            standInCodeHash(pqKeyId, 0),
+            standInCodeHash(pqKeyId, 1),
+            registry.candidateOf(account).release,
+            1,
+            uint64(block.timestamp + 1 days)
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, schedule.standbyCheck().vouchDigest(vouched));
         vm.prank(account);
         // A key registered ends the account's run of carries with no key.
-        try schedule.registerStandby(vm.addr(secret), 1, expiry, abi.encodePacked(r, s, v)) {
+        try schedule.registerStandby(vouched.key, pq, 1, vouched.expiry, abi.encodePacked(r, s, v), "") {
             keylessIn[account] = 0;
         } catch {}
     }

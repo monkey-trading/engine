@@ -3,14 +3,15 @@ pragma solidity 0.8.36;
 
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
+import {StandbyVouch} from "../src/StandbyCheck.sol";
 import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {RegistryTest} from "./helpers/RegistryTest.sol";
-import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
+import {StandInKeyStore, TEST_PQ_KEY, pqSign, standInCodeHash, standInKeyStore} from "./mocks/MockPqVerifier.sol";
 
-/// Standby keys: registration vouched by the vault's signer or another member's promotable key,
-/// what voids a key, the keys that never register, the registry refusing them as enclaves, and a close
-/// leaving out a candidate without one.
+/// Standby keys: a pair registered with its blob, vouched by both halves of the vault's signer pair or another
+/// member's promotable pair, what voids a key, the keys that never register, the registry refusing them as enclaves,
+/// and a close leaving out a candidate without one.
 contract StandbyKeysTest is LivenessTest {
     address internal voter = makeAddr("voter");
 
@@ -22,13 +23,18 @@ contract StandbyKeysTest is LivenessTest {
         return privateKeyOf[vault.checkpointSigner()];
     }
 
-    function _register(address candidate, address key, uint64 nonce, uint64 expiry, bytes memory vouch) internal {
+    function _register(address candidate, address key, uint64 nonce, uint64 expiry, Vouch memory vouch) internal {
+        _sendStandby(candidate, key, nonce, expiry, vouch);
+    }
+
+    /// @dev `candidate`'s registration of `key` paired with the ML-DSA-65 key `pq`, with `vouch`, nonce 7.
+    function _registerPair(address candidate, address key, bytes memory pq, Vouch memory vouch) internal {
         vm.prank(candidate);
-        schedule.registerStandby(key, nonce, expiry, vouch);
+        schedule.registerStandby(key, pq, 7, _expiry(), vouch.signature, vouch.pqSignature);
     }
 
     /// @dev `voucher`'s vouch for `candidate`'s `key` on its current release, expiring in a day.
-    function _vouchFor(uint256 voucher, address candidate, address key) internal view returns (bytes memory) {
+    function _vouchFor(uint256 voucher, address candidate, address key) internal view returns (Vouch memory) {
         return
             _vouch(
                 voucher, candidate, key, registry.candidateOf(candidate).release, 7, uint64(block.timestamp + 1 days)
@@ -48,22 +54,25 @@ contract StandbyKeysTest is LivenessTest {
 
     function test_ACandidateRegistersAStandbyKeyTheSignerVouchesFor() public {
         _candidate(alice, 30_000e18, 1);
-        (address first,,) = schedule.standbyOf(alice);
+        (address first,,,) = schedule.standbyOf(alice);
         address key = _freshStandbyKey();
-        bytes memory vouch = _vouchFor(_signer(), alice, key);
+        Vouch memory vouch = _vouchFor(_signer(), alice, key);
         address signer = vault.checkpointSigner();
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.StandbyRegistered(alice, key, _release(1), signer);
+        emit OperatorSchedule.StandbyRegistered(alice, key, _release(1), signer, pqKeyId, _standbyPq(key));
         _register(alice, key, 7, _expiry(), vouch);
-        (address recorded, bytes32 release, uint64 at) = schedule.standbyOf(alice);
+        (address recorded, bytes32 recordedPq, bytes32 release, uint64 at) = schedule.standbyOf(alice);
         assertEq(recorded, key);
+        assertEq(recordedPq, pqKeyId);
+        assertTrue(standInKeyStore().stored(pqKeyId), "the registration stored the key's blob");
         assertEq(release, _release(1));
         assertEq(at, block.timestamp);
         assertEq(schedule.standbyHolder(key), alice);
         assertEq(schedule.promotable(alice), key);
         // The replaced key is void, and stays registered to alice so it never registers again.
         assertEq(schedule.standbyHolder(first), alice);
-        bytes memory again = _vouchFor(_signer(), alice, first);
+        Vouch memory again = _vouchFor(_signer(), alice, first);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidStandbyKey.selector, first));
         _register(alice, first, 7, _expiry(), again);
     }
@@ -71,28 +80,86 @@ contract StandbyKeysTest is LivenessTest {
     function test_TheVouchDigestBindsTheChainTheContractsAndTheRecord() public {
         _candidate(alice, 30_000e18, 1);
         address key = _freshStandbyKey();
-        bytes32 expected = keccak256(
-            abi.encode(
-                keccak256("engine.standby-vouch.v1"),
-                block.chainid,
-                address(vault),
-                address(registry),
-                address(schedule),
-                alice,
-                key,
-                _release(1),
-                uint64(7),
-                uint64(99)
-            )
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
+        StandbyVouch memory vouched = StandbyVouch(
+            alice, key, pqKeyId, standInCodeHash(pqKeyId, 0), standInCodeHash(pqKeyId, 1), _release(1), 7, 99
         );
-        assertEq(schedule.vouchDigest(alice, key, _release(1), 7, 99), expected);
+        bytes32 digest = schedule.standbyCheck().vouchDigest(vouched);
+        assertEq(digest, _vouchDigest(alice, key, _release(1), 7, 99));
+        // Each half of the pair it names moves it: another ML-DSA-65 key, or either code hash.
+        vouched.pqKeyId = keccak256("another ML-DSA-65 key");
+        assertNotEq(schedule.standbyCheck().vouchDigest(vouched), digest);
+        (vouched.pqKeyId, vouched.codeHash0) = (pqKeyId, keccak256("another half 0"));
+        assertNotEq(schedule.standbyCheck().vouchDigest(vouched), digest);
+        (vouched.codeHash0, vouched.codeHash1) = (standInCodeHash(pqKeyId, 0), keccak256("another half 1"));
+        assertNotEq(schedule.standbyCheck().vouchDigest(vouched), digest);
+    }
+
+    /// The vouch names the standby key's ML-DSA-65 key: its ECDSA half, paired with another ML-DSA-65 key, recovers
+    /// another voucher, and a key of another length is refused by the key store.
+    function test_AVouchPairsTheKeyWithItsOwnMlDsaKeyAlone() public {
+        _candidate(alice, 30_000e18, 1);
+        address key = _freshStandbyKey();
+        Vouch memory vouch = _vouchFor(_signer(), alice, key);
+        bytes memory other = _standbyPq(_freshStandbyKey());
+        vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
+        _registerPair(alice, key, other, vouch);
+        vm.expectRevert(StandInKeyStore.BadPublicKeyLength.selector);
+        _registerPair(alice, key, bytes.concat(_standbyPq(key), hex"00"), vouch);
+        _registerPair(alice, key, _standbyPq(key), vouch);
+        (, bytes32 recordedPq,,) = schedule.standbyOf(alice);
+        assertEq(recordedPq, keccak256(_standbyPq(key)));
+    }
+
+    /// The ML-DSA-65 half verifies under the voucher's own ML-DSA-65 key, after its ECDSA half: the vault's signer
+    /// epoch's key, or a promotable standby key pair's. A missing or altered half, or one under another key, is refused.
+    function test_AVouchsMlDsaHalfVerifiesUnderTheVouchersKey() public {
+        _candidate(alice, 30_000e18, 1);
+        _candidate(bob, 20_000e18, 2);
+        _checkPq();
+        address signer = vault.checkpointSigner();
+        address key = _freshStandbyKey();
+        Vouch memory vouch = _vouchFor(_signer(), alice, key);
+        bytes32 digest = _vouchDigest(alice, key, _release(1), 7, _expiry());
+        bytes[3] memory refused = [bytes(""), pqSign(keccak256("another key"), digest), pqSign(TEST_PQ_KEY, ~digest)];
+        for (uint256 i = 0; i < refused.length; ++i) {
+            vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidPqVouch.selector, signer));
+            _register(alice, key, 7, _expiry(), Vouch(vouch.signature, refused[i]));
+        }
+        _register(alice, key, 7, _expiry(), vouch);
+        assertEq(schedule.promotable(alice), key);
+
+        // Bob's promotable pair vouches with its own ML-DSA-65 key, never the vault signer's.
+        address bobs = schedule.promotable(bob);
+        address fresh = _freshStandbyKey();
+        RegistryTest._candidate(carol, 25_000e18, 3);
+        Vouch memory byBob = _vouchFor(privateKeyOf[bobs], carol, fresh);
+        bytes32 carolsDigest = _vouchDigest(carol, fresh, _release(3), 7, _expiry());
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidPqVouch.selector, bobs));
+        _register(carol, fresh, 7, _expiry(), Vouch(byBob.signature, pqSign(TEST_PQ_KEY, carolsDigest)));
+        _register(carol, fresh, 7, _expiry(), byBob);
+        assertEq(schedule.promotable(carol), fresh);
+    }
+
+    /// A vouch over code hashes other than the ones the key store records for the key is refused.
+    function test_AVouchOverOtherBlobCodeHashesIsRefused() public {
+        _candidate(alice, 30_000e18, 1);
+        address key = _freshStandbyKey();
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
+        StandbyVouch memory vouched = StandbyVouch(
+            alice, key, pqKeyId, keccak256("not half 0"), standInCodeHash(pqKeyId, 1), _release(1), 7, _expiry()
+        );
+        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(_signer(), schedule.standbyCheck().vouchDigest(vouched));
+        Vouch memory vouch = Vouch(abi.encodePacked(r, sig, v), "");
+        vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
+        _register(alice, key, 7, _expiry(), vouch);
     }
 
     function test_ASubstitutedKeyIsRefused() public {
         _candidate(alice, 30_000e18, 1);
         address vouched = _freshStandbyKey();
         address substitute = _freshStandbyKey();
-        bytes memory vouch = _vouchFor(_signer(), alice, vouched);
+        Vouch memory vouch = _vouchFor(_signer(), alice, vouched);
         vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
         _register(alice, substitute, 7, _expiry(), vouch);
         assertEq(schedule.standbyHolder(substitute), address(0));
@@ -102,7 +169,7 @@ contract StandbyKeysTest is LivenessTest {
         _candidate(alice, 30_000e18, 1);
         _candidate(bob, 20_000e18, 2);
         address key = _freshStandbyKey();
-        bytes memory vouch = _vouchFor(_signer(), alice, key);
+        Vouch memory vouch = _vouchFor(_signer(), alice, key);
         _register(alice, key, 7, _expiry(), vouch);
         // The same registration again, and by another candidate, finds the key taken.
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidStandbyKey.selector, key));
@@ -111,7 +178,7 @@ contract StandbyKeysTest is LivenessTest {
         _register(bob, key, 7, _expiry(), vouch);
         // Alice's vouch does not register a fresh key for bob, nor one under another nonce or expiry.
         address fresh = _freshStandbyKey();
-        bytes memory forAlice = _vouchFor(_signer(), alice, fresh);
+        Vouch memory forAlice = _vouchFor(_signer(), alice, fresh);
         vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
         _register(bob, fresh, 7, _expiry(), forAlice);
         vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
@@ -124,10 +191,10 @@ contract StandbyKeysTest is LivenessTest {
         _candidate(alice, 30_000e18, 1);
         address key = _freshStandbyKey();
         uint64 expiry = uint64(block.timestamp - 1);
-        bytes memory expired = _vouch(_signer(), alice, key, _release(1), 7, expiry);
+        Vouch memory expired = _vouch(_signer(), alice, key, _release(1), 7, expiry);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.VouchExpired.selector, expiry));
         _register(alice, key, 7, expiry, expired);
-        bytes memory lastSecond = _vouch(_signer(), alice, key, _release(1), 7, uint64(block.timestamp));
+        Vouch memory lastSecond = _vouch(_signer(), alice, key, _release(1), 7, uint64(block.timestamp));
         _register(alice, key, 7, uint64(block.timestamp), lastSecond);
         assertEq(schedule.promotable(alice), key);
     }
@@ -136,9 +203,9 @@ contract StandbyKeysTest is LivenessTest {
         _candidate(alice, 30_000e18, 1);
         address key = _freshStandbyKey();
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, address(0)));
-        _register(alice, key, 7, _expiry(), new bytes(65));
+        _register(alice, key, 7, _expiry(), Vouch(new bytes(65), ""));
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, address(0)));
-        _register(alice, key, 7, _expiry(), hex"1234");
+        _register(alice, key, 7, _expiry(), Vouch(hex"1234", ""));
     }
 
     /// The vault's signer drops alice's registration; bob's promotable standby key vouches for it.
@@ -147,9 +214,11 @@ contract StandbyKeysTest is LivenessTest {
         _candidate(bob, 20_000e18, 2);
         address bobs = schedule.promotable(bob);
         address key = _freshStandbyKey();
-        bytes memory vouch = _vouchFor(privateKeyOf[bobs], alice, key);
+        Vouch memory vouch = _vouchFor(privateKeyOf[bobs], alice, key);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.StandbyRegistered(alice, key, _release(1), bobs);
+        emit OperatorSchedule.StandbyRegistered(
+            alice, key, _release(1), bobs, keccak256(_standbyPq(key)), _standbyPq(key)
+        );
         _register(alice, key, 7, _expiry(), vouch);
         assertEq(schedule.promotable(alice), key);
     }
@@ -170,7 +239,7 @@ contract StandbyKeysTest is LivenessTest {
         address[3] memory voided = [replaced, moved, withdrawn];
         for (uint256 i = 0; i < 3; ++i) {
             address key = _freshStandbyKey();
-            bytes memory vouch = _vouchFor(privateKeyOf[voided[i]], dave, key);
+            Vouch memory vouch = _vouchFor(privateKeyOf[voided[i]], dave, key);
             vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, voided[i]));
             _register(dave, key, 7, _expiry(), vouch);
         }
@@ -194,7 +263,7 @@ contract StandbyKeysTest is LivenessTest {
         // longer the signer and vouches for nothing.
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (registry.operatorEnclave(), TEST_PQ_KEY)));
         key = _freshStandbyKey();
-        bytes memory vouch = _vouchFor(privateKeyOf[consumed], alice, key);
+        Vouch memory vouch = _vouchFor(privateKeyOf[consumed], alice, key);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, consumed));
         _register(alice, key, 7, _expiry(), vouch);
     }
@@ -209,7 +278,7 @@ contract StandbyKeysTest is LivenessTest {
         vm.prank(address(governance));
         registry.setReleaseApproval(alice, _digest(1), CONFIG, true);
         assertEq(schedule.promotable(alice), address(0));
-        (address recorded, bytes32 release,) = schedule.standbyOf(alice);
+        (address recorded,, bytes32 release,) = schedule.standbyOf(alice);
         assertEq(recorded, key, "the record stays, void");
         assertEq(release, _release(1));
         address fresh = _registerStandby(alice);
@@ -231,7 +300,7 @@ contract StandbyKeysTest is LivenessTest {
         address enclave = vault.checkpointSigner();
         address[3] memory refused = [alices, enclave, address(0)];
         for (uint256 i = 0; i < 3; ++i) {
-            bytes memory vouch = _vouchFor(_signer(), bob, refused[i]);
+            Vouch memory vouch = _vouchFor(_signer(), bob, refused[i]);
             vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidStandbyKey.selector, refused[i]));
             _register(bob, refused[i], 7, _expiry(), vouch);
         }
@@ -240,7 +309,7 @@ contract StandbyKeysTest is LivenessTest {
         address next = vm.addr(nextSecret);
         privateKeyOf[next] = nextSecret;
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (next, TEST_PQ_KEY)));
-        bytes memory late = _vouchFor(_signer(), bob, enclave);
+        Vouch memory late = _vouchFor(_signer(), bob, enclave);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidStandbyKey.selector, enclave));
         _register(bob, enclave, 7, _expiry(), late);
     }
@@ -282,7 +351,7 @@ contract StandbyKeysTest is LivenessTest {
 
     function test_AnUnregisteredOrUnapprovedCandidateCannotRegisterAKey() public {
         address key = _freshStandbyKey();
-        bytes memory vouch = _vouch(_signer(), dave, key, bytes32(0), 7, _expiry());
+        Vouch memory vouch = _vouch(_signer(), dave, key, bytes32(0), 7, _expiry());
         vm.expectRevert(OperatorSchedule.NotRegistered.selector);
         _register(dave, key, 7, _expiry(), vouch);
 

@@ -17,9 +17,11 @@
 # chain running on true time, the turn in effect drawn for A. A holds it, posting heads at the seqs B
 # and C confirm, takes a deposit, fills an order and authorizes a withdrawal, and is killed; the
 # callers promote the next member, whose node starts from its copy under its standby key, fills an
-# order within its start budget (printed), posts its first checkpoint once the promotion is final,
-# vouches for its replacement standby key with its own signer key, and reissues A's authorization, which pays once while A's reverts, and its log replays across the change
-# of signer. Together they take about thirty minutes.
+# order within its start budget (printed), posts its first checkpoint once the promotion is final, under both halves
+# of the standby key pair the promotion installed, vouches for its replacement standby key pair with its own signer
+# pair in a registration its candidate sends as written, storing the key's ML-DSA-65 blob, and reissues A's
+# authorization, which pays once while A's reverts, and its log replays across the change of signer. Together they
+# take about thirty minutes.
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

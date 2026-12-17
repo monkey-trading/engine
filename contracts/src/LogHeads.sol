@@ -51,8 +51,8 @@ function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32)
 /// stored hash (`verifyHead`), as before a promotion fixes the epoch's head. Release, key holder and
 /// promotion read only the verified head (`verifiedHeads`), so a head whose ML-DSA half fails is
 /// passed over and the last verified head stands. Off-chain checkers verify every head's ML-DSA half
-/// as its `HeadPosted` or `HeadPostedV2` log carries it. An epoch a promotion began holds no PQ key and checks ECDSA alone, so
-/// its every head is verified as it posts (#1602).
+/// as its `HeadPosted` or `HeadPostedV2` log carries it. Every signer epoch holds a PQ key, a promoted standby key's
+/// pair included.
 /// Trust: the same single accepted operator dependency as the vault's checkpoints — the attested
 /// enclave key the vault names. There is no admin: the vault reference is immutable, and a new
 /// vault deployment pairs with a new LogHeads.
@@ -217,8 +217,6 @@ contract LogHeads {
         _extend(epoch, seq, link, parentSeq, parentLink, false);
         heads[epoch] = Head(seq, link, 0, 0, uint64(block.timestamp));
         emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqHash), pqSignature);
-        // An epoch with no PQ key checks ECDSA alone, so its every head is verified as it posts (#1602).
-        if (vault.signerPqAtEpoch(epoch) == 0) _verified(epoch);
     }
 
     /// @notice Records a v2 heartbeat for the current signer epoch while a turn names the operator
@@ -263,8 +261,7 @@ contract LogHeads {
 
     /// @dev Makes `head`, `epoch`'s newest head, its verified head once its ML-DSA half verifies over
     /// `digest`, when it `binds` the epoch or latches, or anchors what `keyHolder` reads (`_anchors`);
-    /// leaves an ordinary head unverified. An epoch with no PQ key checks ECDSA alone, so its every head is
-    /// verified as it posts (#1602).
+    /// leaves an ordinary head unverified.
     function _verifyAnchor(
         OperatorSchedule schedule,
         uint64 epoch,
@@ -273,11 +270,8 @@ contract LogHeads {
         bytes32 digest,
         bytes calldata pqSignature
     ) private {
-        bytes32 keyId = vault.signerPqAtEpoch(epoch);
-        if (keyId != 0) {
-            if (!binds && !_anchors(schedule, epoch, head)) return;
-            _requirePq(keyId, digest, pqSignature);
-        }
+        if (!binds && !_anchors(schedule, epoch, head)) return;
+        _requirePq(vault.signerPqAtEpoch(epoch), digest, pqSignature);
         headRelease[epoch] = head.release;
         _verified(epoch);
     }
@@ -292,9 +286,7 @@ contract LogHeads {
     function verifyHead(uint64 epoch, bytes calldata pqSignature) external {
         PqCommitment storage commitment = pqCommitments[epoch];
         if (keccak256(pqSignature) != commitment.pqHash) revert PqSignatureNotPosted(epoch);
-        bytes32 keyId = vault.signerPqAtEpoch(epoch);
-        // An epoch with no PQ key checks ECDSA alone (#1602): its newest head verified as it posted.
-        if (keyId != 0) _requirePq(keyId, commitment.digest, pqSignature);
+        _requirePq(vault.signerPqAtEpoch(epoch), commitment.digest, pqSignature);
         _verified(epoch);
     }
 
@@ -364,12 +356,6 @@ contract LogHeads {
         if (ECDSA.recover(hybridHeadDigest(digest, pqHash), signature) != vault.checkpointSigner()) {
             revert InvalidSigner();
         }
-    }
-
-    /// @notice The address whose key signed `digest` with `signature`, with no message prefix; zero for a
-    /// malformed signature or one with a high `s`. The schedule checks standby vouches with it.
-    function recover(bytes32 digest, bytes calldata signature) external pure returns (address signer) {
-        (signer,,) = ECDSA.tryRecover(digest, signature);
     }
 
     /// @notice The candidate whose enclave holds the vault's signer epoch's keys while a turn of the registry's
