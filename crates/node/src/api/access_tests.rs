@@ -15,6 +15,7 @@ mod levels_scenario;
 mod margin_discount;
 mod portfolio_margin;
 mod pre_deposit;
+mod pre_open_scenario;
 mod pre_deposit_budgets;
 mod reissue;
 mod screening_reserve;

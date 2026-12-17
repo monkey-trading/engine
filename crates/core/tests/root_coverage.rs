@@ -15,9 +15,9 @@ use engine_core::Engine;
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
 
-/// The shapes of the record fields the root binds from `V91`, `V96`, `V99` and `V107`, which the states must hold and the check
-/// reach.
-const RECORDS: [&str; 18] = [
+/// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107` and `V112`, which the states must hold and
+/// the check reach.
+const RECORDS: [&str; 21] = [
     "pending_deposits/*/chain_ref",
     "held_deposits/*/deposit/chain_ref",
     "held_deposits/*/deposit/payer",
@@ -40,6 +40,10 @@ const RECORDS: [&str; 18] = [
     "binaries/windows/*/*/daily/missing_ms",
     "binaries/windows/*/*/weekly/missing_ms",
     "binaries/models/*/price_tick_bps",
+    // From `V112`, the last rollback the log resumed from and a market's pre-open window.
+    "rollback/checkpoint_root",
+    "rollback/to_ms",
+    "markets/*/pre_open/until",
 ];
 
 /// The shapes of the sub-account state the root binds from `V94`: each link to its owner and the factory.

@@ -7,15 +7,18 @@
 //! and a takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end
 //! state before it removes any file.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use engine_core::command::Sequenced;
+use engine_core::pre_open::Rollback;
 use engine_core::types::AccountId;
 use tracing::warn;
 
 use crate::checkpoints::Takeover;
-use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
+use crate::log::{LogEntry, MANIFEST, Offset, SegmentedLog, segment_seq, truncate_to_checkpoint};
 
 /// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
 /// Error cases:
@@ -31,6 +34,32 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     sync(dir)?;
     truncate_to_checkpoint(dir, to.seq, &to.root)?;
     unmark(dir)
+}
+
+/// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
+/// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
+/// drops no command. Read from the checkpoint's command on, as a takeover's cut is decided
+/// (`node::keys::cut_to_finalized_anchor`).
+/// Error cases:
+/// - the log cannot be read from the checkpoint's command on, holds no command at its seq while it holds commands
+///   after it, or the checkpoint's root is not a 32-byte hex root
+pub(crate) fn cut_rollback(dir: &Path, to: &Takeover) -> anyhow::Result<Option<Rollback>> {
+    let (mut from_ms, mut to_ms) = (None, None);
+    SegmentedLog::open_from(dir, Offset::start_of(to.seq), |entry| {
+        if let LogEntry::Command(command) = entry {
+            let Sequenced { seq, ts, .. } = command.sequenced;
+            match seq.cmp(&to.seq) {
+                Ordering::Equal => from_ms = Some(ts),
+                Ordering::Greater => to_ms = Some(ts),
+                Ordering::Less => {}
+            }
+        }
+        Ok(())
+    })?;
+    let Some(to_ms) = to_ms else { return Ok(None) };
+    let from_ms = from_ms.with_context(|| format!("the log holds commands after seq {} but none at it", to.seq))?;
+    let checkpoint_root = to.root.parse().with_context(|| format!("the vault's checkpoint root {}", to.root))?;
+    Ok(Some(Rollback { checkpoint_seq: to.seq, checkpoint_root, from_ms, to_ms }))
 }
 
 /// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal

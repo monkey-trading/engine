@@ -180,6 +180,8 @@ of its choosing. The bounds are:
   The operator can hold a stress floor of at most level 1, which lapses after 72 hours. The
   toxicity score's tiers change only after seven days' notice, and stay within 50% either side of
   their launch values.
+- The pre-open windows, the one after a rollback and the one ending at each opening of a market's
+  session, change only after seven days' notice, and each runs for no more than a day.
 - A signed benchmark rate moves from the rate already applied by at most 300 basis points for each
   calendar day between their dates, and a market that holds positions stays on its benchmark.
 - Once the log records the id of the operator's ML-DSA-65 key (FIPS 204), which is the keccak-256
@@ -931,6 +933,13 @@ Known limits:
 - **Signer changes.** Posted heads are kept per signer epoch, and a new signer epoch starts with no
   posted head. A standby's takeover, which drops the outgoing key's tail by design, is therefore not
   refused.
+- **Rollbacks.** A takeover's first start that cuts its log back to the vault's checkpoint and drops
+  instructions records the rollback, the checkpoint and the span of sequenced time dropped, as its
+  first instruction, before the catch-up its gap owes, and every market then reopens through its
+  30-minute pre-open window, in which nothing executes. The start learns what it dropped from the cut
+  itself, which no file keeps: a crash between the cut and that first instruction leaves the next
+  start nothing to cut, so it resumes without the record or the window. A promoted member resumes from
+  its copy without a cut to the vault's checkpoint, and records no rollback.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key
   signed and checks the newest head any of them holds, all at one block that the custody quorum

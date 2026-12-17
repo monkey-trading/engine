@@ -425,5 +425,6 @@ mod old_logs;
 pub(crate) mod operator;
 mod options;
 mod replay;
+mod rollback;
 mod rotation;
 mod toxicity;

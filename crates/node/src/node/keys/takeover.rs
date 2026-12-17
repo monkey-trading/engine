@@ -1,11 +1,9 @@
 //! A takeover's first start under the new signer: the log cut back to the vault's finalized checkpoint.
 
-use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{Context, bail};
-use engine_core::command::Sequenced;
+use anyhow::bail;
 use engine_core::pre_open::Rollback;
 use engine_core::types::AccountId;
 
@@ -51,35 +49,10 @@ pub(in crate::node) async fn cut_to_finalized_anchor(
     }
     let Some(anchor) = state.checkpoint else { return Ok(None) };
     let Some(to) = cut_due(dir, state.signer, anchor)? else { return Ok(None) };
-    let rollback = rollback_of(dir, &to)?;
+    let rollback = crate::standby::cut_rollback(dir, &to)?;
     // Behind the marker every open of a copy finishes from, published and removed for good.
     crate::standby::cut_marked(dir, &to)?;
     Ok(rollback)
-}
-
-/// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
-/// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
-/// drops no command. Read from the checkpoint's command on, as `cut_due` reads the log.
-/// Error cases:
-/// - the log cannot be read from the checkpoint's command on, holds no command at its seq while it holds commands
-///   after it, or the checkpoint's root is not a 32-byte hex root
-fn rollback_of(dir: &Path, to: &Takeover) -> anyhow::Result<Option<Rollback>> {
-    let (mut from_ms, mut to_ms) = (None, None);
-    SegmentedLog::open_from(dir, Offset::start_of(to.seq), |entry| {
-        if let LogEntry::Command(command) = entry {
-            let Sequenced { seq, ts, .. } = command.sequenced;
-            match seq.cmp(&to.seq) {
-                Ordering::Equal => from_ms = Some(ts),
-                Ordering::Greater => to_ms = Some(ts),
-                Ordering::Less => {}
-            }
-        }
-        Ok(())
-    })?;
-    let Some(to_ms) = to_ms else { return Ok(None) };
-    let from_ms = from_ms.with_context(|| format!("the log holds commands after seq {} but none at it", to.seq))?;
-    let checkpoint_root = to.root.parse().with_context(|| format!("the vault's checkpoint root {}", to.root))?;
-    Ok(Some(Rollback { checkpoint_seq: to.seq, checkpoint_root, from_ms, to_ms }))
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
@@ -208,6 +181,19 @@ mod tests {
         std::fs::remove_file(dir.join("00000000000000000000.jsonl")).unwrap();
         let due = cut_due(&dir, OURS, (3, root(3))).unwrap();
         assert_eq!(due.map(|to| (to.seq, to.root)), Some((3, root(3))), "the first segment is only in the archive");
+    }
+
+    /// The rollback a cut back to the vault's checkpoint makes names that checkpoint and the stamps from its command
+    /// to the last command the cut drops; a cut that drops no command makes none.
+    #[test]
+    fn a_cut_names_the_checkpoint_and_the_time_it_drops() {
+        let dir = log("takeover-rollback", &[(1, OUTGOING, 1), (3, OUTGOING, 3)]);
+        let to = Takeover { seq: 1, root: root(1), signer: OURS };
+        let rollback = crate::standby::cut_rollback(&dir, &to).unwrap();
+        let checkpoint_root = engine_core::eip712::B256::repeat_byte(1);
+        assert_eq!(rollback, Some(Rollback { checkpoint_seq: 1, checkpoint_root, from_ms: 1, to_ms: 3 }));
+        let to = Takeover { seq: 3, root: root(3), signer: OURS };
+        assert_eq!(crate::standby::cut_rollback(&dir, &to).unwrap(), None, "nothing follows the checkpoint");
     }
 
     // ── Helpers ──

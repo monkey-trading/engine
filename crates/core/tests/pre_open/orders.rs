@@ -1,8 +1,9 @@
 //! What a pre-open window takes: a market order waits on a resting-order slot and a cancel or cancel-all takes it off
 //! the book, a close-all, which closes now, refuses the market, a guaranteed stop is refused on a waiting order and
-//! the reopening fills one the price passes at its level.
+//! the reopening fills one the price passes at its level, and a split at the open scales a waiting order.
 
 use engine_core::command::{AdminCommand, OrderKind};
+use engine_core::corporate::{Adjustment, CorporateAction};
 use engine_core::event::{CancelReason, Event, Reject};
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::ProtocolParams;
@@ -15,11 +16,11 @@ use crate::common::events::{fills, only_fill, rejection};
 use crate::common::guaranteed::{SPEC_V102, TOTAL_CAP_BPS, funded_at};
 use crate::common::levels::{guaranteed, open_with, order_with};
 use crate::common::pre_open::{
-    ROLLBACK_MS, accepted, genesis_from, market_kind, reopened_at, resume, rollback, tuesday, windows,
+    ROLLBACK_MS, accepted, genesis, genesis_from, market_kind, reopened_at, resume, rollback, tuesday, windows,
 };
 use crate::common::toxicity::v54_params;
 use crate::common::weekend::OIL;
-use crate::common::{BTC, Client, f};
+use crate::common::{AAPL, BTC, Client, f, ny};
 
 #[test]
 fn a_waiting_market_order_uses_a_resting_order_slot() {
@@ -94,4 +95,29 @@ fn a_guaranteed_stop_is_refused_on_a_waiting_order_and_one_the_reopening_passes_
     assert_eq!(reopened_at(&events, BTC), Some(f("90000")));
     let fill = only_fill(&events);
     assert_eq!((fill.account, fill.index, fill.price), (a.account, f("90000"), f("95000")), "{events:?}");
+}
+
+#[test]
+fn a_split_at_the_open_scales_an_order_waiting_for_the_reopening() {
+    let (mut h, a, _) = genesis();
+    h.price(AAPL, "200");
+    // A 4-for-1 split around Wednesday 28 October's close, ex at Thursday's 09:30 open, with a week's notice.
+    let split = CorporateAction {
+        id: "split".into(),
+        market: AAPL,
+        previous_close: ny(2026, 10, 28, 16, 0),
+        ex_open: ny(2026, 10, 29, 9, 30),
+        adjustment: Adjustment::Split { new_units: 4, old_units: 1 },
+    };
+    let events = h.operate(AdminCommand::ScheduleCorporateAction(split));
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    h.advance_to(ny(2026, 10, 29, 9, 26));
+    h.cmd(engine_core::command::Command::Tick);
+    let waiting = accepted(&trade(&mut h, &a, AAPL, Side::Buy, "10", "200"))[0];
+    // At the open the split scales the waiting order to 40 shares, and the first price in the new units fills it.
+    h.advance_to(ny(2026, 10, 29, 9, 30));
+    let events = h.price(AAPL, "50");
+    assert_eq!(reopened_at(&events, AAPL), Some(f("50")), "{events:?}");
+    let fill = only_fill(&events);
+    assert_eq!((fill.order_id, fill.qty, fill.index), (waiting, f("40"), f("50")), "{events:?}");
 }

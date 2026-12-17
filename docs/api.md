@@ -637,7 +637,8 @@ specification and its state.
 | `guaranteed_stop` | Present only for a market that offers guaranteed stops: `premium_tenth_bps`, the premium in tenths of a basis point of the position's value at the stop's level; `min_distance_bps`, how far beyond the closing price a guaranteed stop must lie at stress level 0; `gap_budget_bps`, the gap the house assumes when it sizes its worst-case loss; and `cap_bps`, the share of the market's house cap that loss may reach. The distance widens by the market's stress level. A market that names them also has `max_distance_bps`, how far beyond the closing price a guaranteed stop may lie, and `stress_multiples`, the multiples of `min_distance_bps` at stress levels 1 and 2 as `level_1_bps` and `level_2_bps` in basis points of it (10000 is once). A market that names `premium_slope_milli` charges a premium that rises with distance: the rate is `premium_tenth_bps` for a stop at the minimum distance, plus that many milli-tenths of a basis point for each whole basis point (rounded up) beyond the minimum distance at the stress level the stop is set at, fixed when the stop is set or moved. The maximum distance widens with the stress level by the same multiple as the minimum. A market that names no multiples widens the distance by the stress table's size-spread multiple. |
 | `knock_out` | Present only for a knock-out market: its `direction`, `bull` or `bear`, and the `underlying` market whose price it follows, as described under [Knock-outs](#knock-outs). |
 | `option` | For an option series, the market it is on, `underlying`, its `kind` (`call` or `put`), its `strike` and its `expiry`. A series is never `open`, and its `mark` is the option's price from the underlying's price, the volatility surface set for its expiry and the time, not a venue quote; its `pricing` shows no venues. Absent for any other market. |
-| `open` | Whether the market's exchange is open now. |
+| `open` | Whether the market trades now: its exchange is open and it is in no pre-open window. |
+| `pre_open` | Present only while the market is in a pre-open window, or waits after one for its reopening price: `until`, when the window ends, in milliseconds since the epoch, as described below. |
 | `reduce_only` | Whether the market accepts only trades that reduce a position, by its own setting or because every market is reduce-only. |
 | `mark` | The market's last reference price, or `null` before its first. |
 | `fx_mark` | For a market quoted in another currency, the exchange rate its US dollar values use, and `null` otherwise. |
@@ -648,6 +649,16 @@ specification and its state.
 in any market and withdrawals must meet it, two hours before the gap. `close` is when the gap starts
 and an account below it is closed out in the market. `reopen` is when the market reopens and its
 normal margin applies again.
+
+`pre_open` names the pre-open window a market reopens through. A market enters one for the five minutes
+before each opening of its session, and for 30 minutes after the server resumes from a rollback, as the
+`rollback` of [Status notice](#status-notice) records. While it is in the window, `open` is `false`: the
+market takes orders, cancels and level changes, and nothing executes. A market order waits on the book,
+listed among the account's `orders` with `kind` `market`, and counts as a working order. From `until`, the
+market reopens at its first price, its reopening price, at which the waiting market orders and the
+working orders and levels that price reaches execute, in the order
+[the trading rules](trading-rules.md#pre-open-window-and-reopening) give. A market without a price at
+`until` keeps `pre_open` until its first price.
 
 `pricing` explains a market without a price. It is read from the quotes that the engine held at its
 last processed time, `as_of_ms`.
@@ -758,6 +769,17 @@ and reads the unsigned body for the cause.
 The notice is part of the engine's state, set and cleared by signed commands in the public log, so
 every server shows the same one. Its text is 1 to 280 characters of plain text, with no markup and
 no links. A bare domain name is allowed, so a client must not turn the text into links.
+
+Once the server has resumed from a rollback, the answer also holds `rollback`, the last one:
+
+| Field | Meaning |
+| --- | --- |
+| `checkpoint_seq`, `checkpoint_root` | The checkpoint the log was cut back to, by its sequence number and state root. The state the server resumed from is the state at that checkpoint. |
+| `from_ms`, `to_ms` | The span of trading time rolled back: from the checkpoint's time to the time of the last command the cut dropped. Every trade and request in it is undone, so an order cancelled in it may be working again. |
+| `resumed_at_ms` | When the server resumed, which started every market's 30-minute pre-open window. |
+
+A client compares its own record with its account read once `rollback` appears or changes. The
+`notice` frames of the stream carry the same body, `rollback` included.
 
 ### Benchmark rates
 
@@ -1129,7 +1151,7 @@ The most common rejection reasons are these:
 | --- | --- |
 | `access` | Screening refused the account, with the screening `reason`. |
 | `unknown_market` | No market has this id. |
-| `market_closed` | The market's exchange is closed. |
+| `market_closed` | The market's exchange is closed, or the market is in its pre-open window: there a market order waits, and a close-all entry or a pair or basket order's leg is rejected. |
 | `no_price`, `no_fx_price` | The market, or the currency market it converts through, has no price. |
 | `slippage` | The execution price was worse than `quoted` by more than the slippage limit. |
 | `insufficient_margin` | The trade would leave equity below the initial margin, which a trade that only reduces a position meets only when it raises that margin, as described under closing positions. |
@@ -1294,7 +1316,7 @@ A request or order marking a guaranteed stop can be refused with these reasons, 
 
 | Reason | Meaning |
 | --- | --- |
-| `guaranteed_stop_unavailable` | The market offers no guaranteed stops, the order is not a market order, no stop loss is named, a trailing stop is named with it, or the market is shut or has no price and the stop would be set or moved nearer, or the market has a maximum distance and is open with no price to measure it from. The rejection gives a `reason` text. |
+| `guaranteed_stop_unavailable` | The market offers no guaranteed stops, the order is not a market order, no stop loss is named, a trailing stop is named with it, or the market is shut or has no price and the stop would be set or moved nearer, or the market has a maximum distance and is open with no price to measure it from, or a market order naming one is placed while its market is in its pre-open window. The rejection gives a `reason` text. |
 | `guaranteed_stop_too_close` | The stop lies within the minimum distance, which widens with the market's stress level by the market's multiple for it. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
 | `guaranteed_stop_too_far` | The stop lies beyond the market's maximum distance. The rejection gives the `level`, the distance `max_distance_bps` and the closing price `reference`. |
 | `guaranteed_stop_cap` | The stop, or the fill that adds to a position that has one, would take the house's worst-case loss on guaranteed stops past the cap of the market or the total cap. The rejection gives the `scope`, `market` or `total`. |
