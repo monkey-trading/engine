@@ -39,6 +39,10 @@ pub const DEV_EXIT_SCHEDULE: (u64, u64, u64) = (2_592_000, 2_592_000, 2_592_000)
 /// The vault's last constructor argument, which its checkpoint store takes: the seconds a checkpoint's stamp may
 /// lie from the block's time, fifteen minutes, as at launch.
 pub const DEV_STAMP_TOLERANCE: u64 = 900;
+/// The checkpoint store's longest stamp tolerance, thirty days, for scenarios that move their chain and their nodes'
+/// clocks apart by days to reach elections, turns, votes and timelocks, as no live chain and trusted time do: their
+/// store takes a stamp that far from block time, as theirs is not the bound they test.
+pub const WARPED_STAMP_TOLERANCE: u64 = 30 * 86_400;
 
 /// Moves the Anvil chain at `chain` forward to `ms`, a scenario's sequenced time, rounded up to a whole second, and
 /// mines a block there, after which Anvil's blocks carry times from there on, as a live chain's follow the trusted
