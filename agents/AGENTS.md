@@ -1651,11 +1651,13 @@ an index: load only the rule whose hint matches the current action.
   naming the range, an overtaking head with a junk ML-DSA half freezes nothing and pages Critical
   `log_head_pq_invalid`, and a second copy on the same key posting an overtaking head with both halves, signed
   by the `mock_pq_sign` example (`crates/node/examples/mock_pq_sign.rs`), freezes sequencing;
-  `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil;
+  `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil, a claim refused inside its checkpoint's 10 s
+  challenge window and paid after it;
   `dev-minter-released.sh`, the minter's limit on released emissions on Anvil: a stand-in vault's root proving more
   MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
   pays, and the refused one pays once the periods that release it end;
-  `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil;
+  `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil, a distribution claim refused
+  inside its checkpoint's 10 s challenge window and paid after it;
   `dev-launch-values.sh`, the launch values scenario on Anvil: the vault, token, timelock and staking
   contract deploy from `ops/runbooks/production-deployment.toml`, and the node's `InitEmissions` and
   `InitStaking` checks read them back and accept those values and no other budget, epoch or cooldown;
@@ -1873,8 +1875,12 @@ an index: load only the rule whose hint matches the current action.
   stripped or swapped ML-DSA half refused,
   pre-log crash, unpaid redelivery, FIFO liquidity, a checkpoint stamped past the store's tolerance refused while the
   node's next waits and once it was sent, every stored field as the log holds it, the node's own checkpoint superseded
-  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, and guardian
-  pause and signer retirement scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
+  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, on a vault
+  with a 30 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
+  one past the cap refused until its checkpoint is no longer young and then paid, the payouts read's times checked
+  against the store (`withdrawal_scenario/window.rs`), and guardian
+  pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
+  which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts
