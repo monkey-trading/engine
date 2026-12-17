@@ -178,8 +178,11 @@ provider_keys() {
 # The keys that have reached the providers since the last call, one line per distinct key.
 keys_seen() {
   local letter
-  for letter in a b c; do [[ -f "$work/stand-ins/hits-$letter" ]] && sed 's#^/v2/##' "$work/stand-ins/hits-$letter"; done | sort -u
+  for letter in a b c; do
+    if [[ -f "$work/stand-ins/hits-$letter" ]]; then sed 's#^/v2/##' "$work/stand-ins/hits-$letter"; fi
+  done | sort -u
 }
+keys_seen_line() { keys_seen | tr '\n' ' '; }
 forget_keys_seen() { rm -f "$work"/stand-ins/hits-*; }
 
 step "Build the node"
@@ -349,7 +352,7 @@ deposit 1000
 wait_for pending_deposits 1
 access_attest "$trader_key"
 wait_for trader_balance 1000
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 " ]] || fail "providers saw $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 "
 wait_for_page FAKE-critical-v1 "secret_missing firing"
 
 step "The vendor whose key no bundle holds stays off, and nothing fell back to the environment"
@@ -369,7 +372,7 @@ launch
 wait_up
 deposit 100
 wait_for trader_balance 1100
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 " ]] || fail "providers saw $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 "
 wait_for_page FAKE-critical-v1 "secret_missing firing"
 status
 tool_said "sealed version 1, running version 1"
@@ -386,7 +389,7 @@ tool_said "sealed version 2, running version 1"
 forget_keys_seen
 deposit 10
 wait_for trader_balance 1110
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 " ]] || fail "what runs changed its keys: $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 "
 
 step "After a restart only the rotated key and webhook are used, with the old key revoked"
 stop_node
@@ -397,7 +400,7 @@ launch
 wait_up
 deposit 10
 wait_for trader_balance 1120
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v2 FAKE-rpc-b-v2 FAKE-rpc-c-v2 " ]] || fail "providers saw $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v2 FAKE-rpc-b-v2 FAKE-rpc-c-v2 "
 wait_for_page FAKE-warning-v2 "secrets_restart_required resolved"
 status
 tool_said "sealed version 2, running version 2"
@@ -431,7 +434,7 @@ provider_keys v3
 forget_keys_seen
 deposit 10
 wait_for trader_balance 1130
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v3 FAKE-rpc-b-v3 FAKE-rpc-c-v3 " ]] || fail "providers saw $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v3 FAKE-rpc-b-v3 FAKE-rpc-c-v3 "
 curl -sf "http://127.0.0.1:$metrics_port/metrics" >"$work/metrics.log" || fail "the metrics did not answer"
 stop_node
 
