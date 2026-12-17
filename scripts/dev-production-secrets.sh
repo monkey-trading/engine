@@ -178,7 +178,9 @@ provider_keys() {
 # The keys that have reached the providers since the last call, one line per distinct key.
 keys_seen() {
   local letter
-  for letter in a b c; do [[ -f "$work/stand-ins/hits-$letter" ]] && sed 's#^/v2/##' "$work/stand-ins/hits-$letter"; done | sort -u
+  for letter in a b c; do
+    if [[ -f "$work/stand-ins/hits-$letter" ]]; then sed 's#^/v2/##' "$work/stand-ins/hits-$letter"; fi
+  done | sort -u
 }
 keys_seen_line() { keys_seen | tr '\n' ' '; }
 forget_keys_seen() { rm -f "$work"/stand-ins/hits-*; }
@@ -387,7 +389,7 @@ tool_said "sealed version 2, running version 1"
 forget_keys_seen
 deposit 10
 wait_for trader_balance 1110
-[[ "$(keys_seen | tr '\n' ' ')" == "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 " ]] || fail "what runs changed its keys: $(keys_seen)"
+wait_for keys_seen_line "FAKE-rpc-a-v1 FAKE-rpc-b-v1 FAKE-rpc-c-v1 "
 
 step "After a restart only the rotated key and webhook are used, with the old key revoked"
 stop_node
