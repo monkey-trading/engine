@@ -274,7 +274,7 @@ pub(crate) async fn answer<C: StandbyChain>(
         request.candidate
     );
     ensure!(view.approved, "the timelock has not approved release {registered} for candidate {}", request.candidate);
-    let pq = standby.pq_key().context("an admitted standby key carries its ML-DSA-65 key")?;
+    let pq = standby.pq_key();
     let digest = request_digest(domain, request, &request_pair(request, pq));
     let (address, key, signed) = if let Some(signer) =
         voucher.signer.filter(|signer| AccountId(signer.address()) == view.signer)
