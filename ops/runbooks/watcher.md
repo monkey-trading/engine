@@ -156,9 +156,11 @@ is the one an availability challenge acts on: a checkpoint over commands nobody 
 ### `watch_checkpoint_mismatch`
 
 Critical. A checkpoint that the checkpoint store holds differs, in a field other than its root, from the
-checkpoint entry the watcher's copy holds at its seq. The fields name the `seq` and the `field`: the
-prefix, points root, stamp, inputs digest, epoch, assignment or seal link. The enclave signed a checkpoint
-that commits to something the published log does not, or the log was cut back and extended differently.
+checkpoint entry the watcher's copy holds at its seq, or the copy has read past that seq and the log holds no
+v3 checkpoint there. The fields name the `seq` and the `field`: the prefix, points root, stamp, inputs digest,
+epoch, assignment or seal link, or `entry` for a posting the log holds no checkpoint for. The enclave signed a
+checkpoint that commits to something the published log does not, or the log was cut back and extended
+differently.
 
 1. Check that the watcher is not the one that is wrong, as step 1 of `watch_root_mismatch` does.
 2. Read every field the store holds for the seq and compare the named one with the log's entry:

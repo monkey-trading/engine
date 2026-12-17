@@ -54,6 +54,8 @@ pub(crate) struct LiveReplay {
     rows: Option<Arc<RowsStore>>,
     /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took.
     rooted: rooted::Rooted,
+    /// The checkpoint of the daily snapshot the replica went on from, before which it read no entry.
+    resumed_at: Option<u64>,
 }
 
 impl LiveReplay {
@@ -77,6 +79,7 @@ impl LiveReplay {
             checked: None,
             rows: None,
             rooted: rooted::Rooted::default(),
+            resumed_at: None,
         }
     }
 
@@ -101,6 +104,9 @@ impl LiveReplay {
         live.retained.keeping = keep.iter().copied().collect();
         links.iter().skip(links.len().saturating_sub(RETAINED_LINKS)).for_each(|link| live.retained.command(*link));
         live.retained.checkpoint(&checkpoint);
+        // The snapshot's checkpoint, verified as the replay went on from it, is the first entry the replica holds.
+        live.record_entry_root(&checkpoint);
+        live.resumed_at = Some(checkpoint.seq);
         let engine = &live.replay.engine;
         let work = Work::capture(checkpoint.clone(), live.replay.accounting, engine);
         live.checkpoints.insert(checkpoint.seq, (work, engine.now()));
@@ -321,6 +327,16 @@ impl LiveReplay {
         self.retained.link_at(seq)
     }
 
+    /// Whether the replica read the log's entries at `seq` itself, a command after it included, so it holds every
+    /// checkpoint entry the log has there: `None` until it passes `seq`, and `Some(false)` for a seq before the
+    /// snapshot it went on from.
+    pub(crate) fn walked(&self, seq: u64) -> Option<bool> {
+        if self.resumed_at.is_some_and(|at| seq < at) {
+            return Some(false);
+        }
+        self.replay.engine.last_seq().is_some_and(|last| last > seq).then_some(true)
+    }
+
     /// Takes `signer`, a key the vault names that the replica's attested set predates, as attested
     /// from here on (see `Replay::admit`).
     pub(crate) fn admit(&mut self, signer: AccountId) {
@@ -430,7 +446,8 @@ impl LiveReplay {
 
     /// Sets the checkpoint gate's recovery facts as a recovery replay anchored at `parent` sets
     /// them: the anchor's work and stamp, and the outstanding checkpoints after it, those `signed_by`
-    /// signed when given, each extending the signed parent before it.
+    /// signed when given, each extending the signed parent before it, or superseding those after an
+    /// earlier one (`supersede_outstanding`).
     /// Error cases:
     /// - the anchor is not retained, or the outstanding chain breaks
     fn anchor(&mut self, parent: CheckpointParent, signed_by: Option<AccountId>) -> anyhow::Result<()> {
@@ -462,7 +479,10 @@ impl LiveReplay {
                 && signed_by.is_none_or(|signer| work.checkpoint.signer.parse::<AccountId>().ok() == Some(signer))
         });
         for (work, _) in outstanding {
-            ensure!(work.checkpoint.parent == Some(running), "outstanding checkpoint has a divergent signed parent");
+            if let Some(signed) = work.checkpoint.parent.filter(|signed| *signed != running) {
+                let signer = work.checkpoint.signer.parse()?;
+                super::checkpoint::supersede_outstanding(&mut replay.recovery_work, Some(parent), signed, signer)?;
+            }
             replay.recovery_work.push(work.clone());
             running = CheckpointParent {
                 has_checkpoint: true,

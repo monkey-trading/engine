@@ -326,7 +326,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @param claimWindow_ Seconds during which exit claims register.
     /// @param staleAfter_ Seconds without a checkpoint before deposits are refused, at most
     /// `exitPeriod_`.
-    /// @param stampTolerance_ Seconds a checkpoint's stamp may lie from the block's time, from 60 to 3,600
+    /// @param stampTolerance_ Seconds a checkpoint's stamp may lie from the block's time, from 60 to 2,592,000
     /// (`CheckpointStore.stampTolerance`).
     constructor(
         IERC20 usdc_,

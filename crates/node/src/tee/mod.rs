@@ -306,11 +306,10 @@ impl EnclaveKey {
     }
 
     /// Signs an atomic extension of the exact prior vault commitment with both halves, as a v2 vault's
-    /// `postCheckpoint` took them: ECDSA, then ML-DSA under its signer epoch's PQ key. Only a test writes v2
-    /// checkpoints now, as an earlier node did.
-    #[cfg(test)]
+    /// `postCheckpoint` takes them: ECDSA, then ML-DSA under its signer epoch's PQ key. Test-only: a node signs v3.
     /// Error cases:
     /// - AWS-LC fails to sign, as on a failure of its random source
+    #[cfg(test)]
     pub(crate) fn sign_checkpoint_v2(
         &self,
         chain_id: u64,

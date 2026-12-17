@@ -111,7 +111,7 @@ async fn stale_reverts(node: &Node) -> anyhow::Result<()> {
 /// latest seq. Returns its seq.
 /// Error cases:
 /// - none comes within `LOADED_WAIT`, or a read fails
-async fn wait_queued(node: &Node) -> anyhow::Result<u64> {
+pub(super) async fn wait_queued(node: &Node) -> anyhow::Result<u64> {
     timeout(LOADED_WAIT, async {
         loop {
             let latest = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
@@ -128,7 +128,7 @@ async fn wait_queued(node: &Node) -> anyhow::Result<u64> {
 /// Waits for the vault to take the node's checkpoint at `seq` or a later one.
 /// Error cases:
 /// - it does not within `LOADED_WAIT`, or a read fails
-async fn wait_posted(node: &Node, seq: u64) -> anyhow::Result<()> {
+pub(super) async fn wait_posted(node: &Node, seq: u64) -> anyhow::Result<()> {
     timeout(LOADED_WAIT, async {
         while node.chain.read(node.chain.vault, latestSeqCall {}).await? < seq {
             sleep(Duration::from_millis(100)).await;

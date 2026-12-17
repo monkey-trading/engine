@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use anyhow::ensure;
 use engine_core::eip712::B256;
+use serde::{Deserialize, Serialize};
 use sha3::{Digest, Keccak256};
 
 use crate::log::CheckpointParent;
@@ -48,6 +49,23 @@ pub(crate) struct Points {
     bytes: u64,
 }
 
+/// The points a recovery cache carries: every point from `from` on, or from the log's start when `None`, the last of
+/// them its own checkpoint's, so a start from the cache holds the points back to the checkpoint the vault had finalized
+/// when it was captured, and every parent a supersession can return the gate to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CarriedPoints {
+    pub from: Option<u64>,
+    pub points: Vec<(u64, B256)>,
+}
+
+impl CarriedPoints {
+    /// Whether the last point is `(seq, prefix)`: the cache's checkpoint and the prefix after it.
+    pub(crate) fn ends_at(&self, seq: u64, prefix: B256) -> bool {
+        self.points.last() == Some(&(seq, prefix))
+    }
+}
+
 impl Default for Points {
     /// A walk from the log's start (`from_start`).
     fn default() -> Self {
@@ -71,6 +89,22 @@ impl Points {
         let mut points = Self { floor: Some(seq), ..Self::from_start() };
         points.checkpoint(seq, prefix);
         points
+    }
+
+    /// A walk resumed from `carried`, whose last point is a checkpoint's, so the counter starts there.
+    pub(crate) fn resumed(carried: &CarriedPoints) -> Self {
+        Self { points: carried.points.iter().copied().collect(), floor: carried.from, ..Self::from_start() }
+    }
+
+    /// The points from `from` on, or from the log's start when `None`, while the walk holds them all.
+    pub(crate) fn carried(&self, from: Option<u64>) -> Option<CarriedPoints> {
+        let held = match (self.floor, from) {
+            (None, _) => true,
+            (Some(floor), Some(from)) => floor <= from,
+            (Some(_), None) => false,
+        };
+        let points = self.points.range(from.unwrap_or(0)..).map(|(seq, prefix)| (*seq, *prefix)).collect();
+        held.then_some(CarriedPoints { from, points })
     }
 
     /// Takes the command at `seq`, after which the prefix is `prefix`, whose prefix digest hashed `len` bytes.

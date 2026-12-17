@@ -67,16 +67,7 @@ impl Replay {
         {
             let signed = cp.parent.expect("the outstanding checkpoint names its parent");
             if signed != parent {
-                // A checkpoint over an earlier outstanding one, or over the anchor, supersedes those after its parent:
-                // the vault refused one of them for good, and the node signed the next over its parent.
-                let root = signed.root.to_string();
-                let earlier = self.recovery_origin == Some(signed)
-                    || self
-                        .recovery_work
-                        .iter()
-                        .any(|work| (work.checkpoint.seq, &work.checkpoint.root) == (signed.seq, &root));
-                ensure!(earlier, "outstanding checkpoint has a divergent signed parent");
-                self.recovery_work.retain(|work| work.checkpoint.seq <= signed.seq);
+                supersede_outstanding(&mut self.recovery_work, self.recovery_origin, signed, signer)?;
             }
             self.recovery_work.push(Work::capture(cp.clone(), self.accounting, &self.engine));
             self.recovery_parent =
@@ -121,10 +112,32 @@ impl Replay {
             ensure!(v3.epoch >= earlier, "checkpoint {seq} signs epoch {} after one of epoch {earlier}", v3.epoch);
         }
         self.last_v3_epoch = Some(v3.epoch);
-        let named = Assignment::of(&self.engine, v3.assignment.generation);
+        let named = Assignment::of(&self.engine, Some((v3.assignment.release, v3.assignment.generation)));
         if !v3.assignment.named_by(&self.engine) {
             bail!("checkpoint {seq} signs assignment {:?}, the log names {named:?}", v3.assignment);
         }
         Ok(())
     }
+}
+
+/// Takes an outstanding checkpoint `signer` signed over `signed`, which is not the last outstanding one: over the
+/// anchor `origin` or an earlier outstanding one in `work`, it supersedes those after its parent, which leave `work`,
+/// as the vault refused one of them for good and the node signed the next over its parent. Only the key that signed
+/// them supersedes them: another key's chain beside them breaks.
+/// Error cases:
+/// - `signed` is neither the anchor nor an outstanding checkpoint, or another key signed one it would supersede
+pub(super) fn supersede_outstanding(
+    work: &mut Vec<Work>,
+    origin: Option<crate::log::CheckpointParent>,
+    signed: crate::log::CheckpointParent,
+    signer: AccountId,
+) -> anyhow::Result<()> {
+    let root = signed.root.to_string();
+    let earlier = origin == Some(signed)
+        || work.iter().any(|work| (work.checkpoint.seq, &work.checkpoint.root) == (signed.seq, &root));
+    let superseded = work.iter().filter(|work| work.checkpoint.seq > signed.seq);
+    let own = superseded.into_iter().all(|work| work.checkpoint.signer.parse::<AccountId>().ok() == Some(signer));
+    ensure!(earlier && own, "outstanding checkpoint has a divergent signed parent");
+    work.retain(|work| work.checkpoint.seq <= signed.seq);
+    Ok(())
 }

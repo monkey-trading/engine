@@ -39,7 +39,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(vault.lastCheckpointAt(), block.timestamp);
     }
 
-    function testFuzz_theToleranceIsAMinuteToAnHour(uint64 tolerance) public {
+    function testFuzz_theToleranceIsAMinuteToThirtyDays(uint64 tolerance) public {
         if (tolerance < 60 || tolerance > 30 days) {
             vm.expectRevert(CheckpointStore.InvalidStampTolerance.selector);
             _deploy(tolerance);

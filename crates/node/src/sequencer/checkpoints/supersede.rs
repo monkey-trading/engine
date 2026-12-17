@@ -8,10 +8,11 @@ use crate::sequencer::Sequencer;
 impl Sequencer {
     /// Takes `superseded`, a checkpoint this node signed that the vault refuses for good, its reservation already
     /// marked so: it and every checkpoint signed past it leave the registry, which releases the hold on the next
-    /// paced checkpoint, and the gate's parent goes back to its parent, which the next checkpoint is signed over.
-    /// A checkpoint the gate has already moved behind changes nothing.
+    /// paced checkpoint, and the work a recovery cache carries, and the gate's parent goes back to its parent, which
+    /// the next checkpoint is signed over. A payout proved at one of them, whose root the vault never holds, is proved
+    /// again at the next checkpoint. A checkpoint the gate has already moved behind changes nothing.
     /// Error cases:
-    /// - the checkpoint work registry is poisoned
+    /// - the checkpoint work registry is poisoned, or the state root worker has stopped
     pub(in crate::sequencer) fn checkpoint_superseded(&mut self, superseded: &Checkpoint) -> anyhow::Result<()> {
         let Some(gate) = &mut self.gate else { return Ok(()) };
         let Some(parent) = superseded.parent else { return Ok(()) };
@@ -32,6 +33,16 @@ impl Sequencer {
             parent.seq
         );
         gate.parent = parent;
+        self.snapshot_work.retain(|work| work.checkpoint.seq < superseded.seq);
+        // Every proof the root worker owes lands first, so none at a dead checkpoint arrives after the reset.
+        self.settle_payout_proofs(Some(u64::MAX))?;
+        let gate = self.gate.as_mut().expect("the gate is checked above");
+        for (key, payout) in &mut gate.payouts {
+            if payout.proof.as_ref().is_some_and(|proof| proof.seq >= superseded.seq) {
+                payout.proof = None;
+                gate.unproved.insert(*key);
+            }
+        }
         Ok(())
     }
 }

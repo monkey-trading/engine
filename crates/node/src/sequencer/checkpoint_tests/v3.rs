@@ -83,12 +83,16 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
     let anchor = superseded.parent.unwrap();
     assert!(anchor.has_checkpoint, "a checkpoint over an earlier one");
     seq.checkpoint_superseded(&superseded).unwrap();
+    assert!(seq.snapshot_work.iter().all(|work| work.checkpoint.seq < superseded.seq), "a cache carries none past it");
     ticks(&mut seq, 3);
     seq.checkpoint().unwrap();
     seq.flush().unwrap();
     let entries = log_entries(&dir);
     let after: Vec<&Checkpoint> = v3_checkpoints(&entries).into_iter().filter(|cp| cp.seq > superseded.seq).collect();
     assert_eq!(after.first().unwrap().parent, Some(anchor), "signed over the superseded checkpoint's parent");
+    // A cache captured now carries the chain without the superseded checkpoint, which its context check takes.
+    let last = after.last().unwrap();
+    seq.recovery_context(seq.snapshot_base.clone().unwrap()).validate(last, last.domain.unwrap()).unwrap();
     replay(&entries).unwrap();
     drop(seq);
 
@@ -119,9 +123,10 @@ fn gated(name: &str) -> (std::path::PathBuf, Sequencer, mpsc::Receiver<crate::ch
     seq.activate_protocol().unwrap();
     seq.genesis(&dev_config().genesis).unwrap();
     seq.trust(trusted_now()).unwrap();
+    // The genesis's last checkpoint final, the base a cache rests on.
+    seq.checkpoint_status(seq.last_seq(), Some(crate::checkpoints::Health::Healthy)).unwrap();
     // The custody prefix a checkpoint captures needs a completed scan (`Work::can_capture`).
     seq.sequence(crate::test_support::empty_custody_frontier()).unwrap();
-    seq.checkpoint_status(seq.last_seq(), Some(crate::checkpoints::Health::Healthy)).unwrap();
     (dir, seq, queued)
 }
 

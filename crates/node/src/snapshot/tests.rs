@@ -410,6 +410,7 @@ pub(super) fn fixture(label: &str) -> (SnapshotSection, EnclaveKey, Snapshot) {
             base_work: None,
             work: Vec::new(),
             payouts: None,
+            points: None,
         },
     };
     (cfg, key, snapshot)

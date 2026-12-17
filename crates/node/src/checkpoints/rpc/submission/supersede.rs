@@ -8,13 +8,14 @@
 //! signed over the same parent, takes its nonce.
 
 use alloy::eips::BlockId;
-use alloy::primitives::Address;
-use alloy::rpc::types::Block;
+use alloy::primitives::{Address, B256, keccak256};
+use alloy::rpc::types::{Block, TransactionRequest};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 
 use crate::checkpoints::View;
 use crate::checkpoints::rpc::submission::Reservation;
+use crate::checkpoints::rpc::submission::posting::checkpoint_input;
 use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall, signerEpochCall};
 use crate::checkpoints::store::{self, stampToleranceCall};
 use crate::log::Checkpoint;
@@ -68,11 +69,110 @@ impl CheckpointRpc {
             return Ok(false);
         }
         let finalized = self.pinned_block(View::Finalized).await?;
-        let at = BlockId::hash_canonical(finalized.header.hash);
-        let accepted = hasCheckpointAtCall::abi_decode_returns(
-            &self.call(store::address(self.domain.vault), hasCheckpointAtCall { seq: cp.seq }.abi_encode(), at).await?,
-        )?;
-        Ok(!accepted && self.refuses(cp, &finalized).await?)
+        Ok(!self.stored_at(cp.seq, finalized.header.hash).await? && self.refuses(cp, &finalized).await?)
+    }
+
+    /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
+    /// parent, at a later seq. While nothing consumed the reserved nonce, `cp` takes it with every call that may still
+    /// consume it: `previous`'s reuse provenance and superseded calls, and its own call when it was sent. Once
+    /// finalized history shows one of those consumed it, the refused call, one of its superseded calls or a call in
+    /// its reuse provenance's prefix, each authenticated as the live reservation's are, `cp` takes the next nonce.
+    /// Error cases:
+    /// - `cp` does not supersede the refused checkpoint, or the nonce, consumer or authority checks fail
+    pub(super) async fn reserve_after_superseded(
+        &self,
+        cp: &Checkpoint,
+        previous: &Reservation,
+        latest_nonce: u64,
+    ) -> anyhow::Result<Reservation> {
+        let refused = &previous.checkpoint;
+        ensure!(
+            cp.seq > refused.seq && cp.parent == refused.parent,
+            "checkpoint {} is not signed over refused checkpoint {}'s parent",
+            cp.seq,
+            refused.seq
+        );
+        if latest_nonce == previous.nonce {
+            self.check_parent(cp, &self.checked_latest(cp).await?)?;
+            self.check_free_nonce(latest_nonce).await?;
+            let mut calls = previous.superseded_calls.clone();
+            if previous.transaction_hash.is_some() {
+                calls.push(keccak256(checkpoint_input(refused)?));
+            }
+            return self.submissions()?.reserve_with(cp.clone(), latest_nonce, previous.reused_through.clone(), calls);
+        }
+        ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
+        let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(previous).await?;
+        let decoded = self.decode_consumer(&tx)?;
+        if (decoded.seq, &decoded.root) == (refused.seq, &refused.root) {
+            self.authenticate_own_call(refused, anchor, final_nonce, consumed_block, &tx).await?;
+            ensure!(
+                !self.stored_at(refused.seq, anchor).await?,
+                "the vault took checkpoint {} it refuses",
+                refused.seq
+            );
+        } else if self.superseded_consumer(previous, &tx, anchor).await? {
+            self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
+        } else {
+            let obsolete =
+                previous.reused_through.as_ref().context("the reserved nonce was consumed by another call")?;
+            self.check_finalized_parent(cp, obsolete).await?;
+            let consumed = self.obsolete_call(&tx, obsolete)?;
+            self.authenticate_consumer(consumed, obsolete).await?;
+            self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
+        }
+        self.check_parent(cp, &self.checked_latest(cp).await?)?;
+        self.check_free_nonce(latest_nonce).await?;
+        self.submissions()?.reserve(cp.clone(), latest_nonce, None)
+    }
+
+    /// Moves `cp`, `reservation`'s live checkpoint, to `nonce`, the next, when finalized history shows one of the
+    /// superseded calls it keeps consumed the reserved one; `None` when it keeps none, or another call consumed it.
+    /// Error cases:
+    /// - the consumption is not final, or the parent, authority or nonce checks fail
+    pub(super) async fn after_superseded_consumer(
+        &self,
+        cp: &Checkpoint,
+        reservation: &Reservation,
+        nonce: u64,
+    ) -> anyhow::Result<Option<Reservation>> {
+        if reservation.superseded_calls.is_empty() {
+            return Ok(None);
+        }
+        let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(reservation).await?;
+        if !self.superseded_consumer(reservation, &tx, anchor).await? {
+            return Ok(None);
+        }
+        self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
+        self.reserve_after_revert(cp, nonce, anchor).await.map(Some)
+    }
+
+    /// Whether `tx`, the finalized consumer of `reservation`'s nonce at `anchor`, is one of the superseded calls it
+    /// keeps: a send of a checkpoint the vault refuses for good, which the store at the anchor lacks.
+    /// Error cases:
+    /// - it is such a call and the store holds its checkpoint, or a read fails
+    async fn superseded_consumer(
+        &self,
+        reservation: &Reservation,
+        tx: &TransactionRequest,
+        anchor: B256,
+    ) -> anyhow::Result<bool> {
+        let input = tx.input.unique_input()?.context("nonce consumer has no checkpoint calldata")?;
+        if !reservation.superseded_calls.contains(&keccak256(input)) {
+            return Ok(false);
+        }
+        let seq = self.decode_consumer(tx)?.seq;
+        ensure!(!self.stored_at(seq, anchor).await?, "the vault took superseded checkpoint {seq}");
+        Ok(true)
+    }
+
+    /// Whether the store at the block `anchor` holds a checkpoint at `seq`.
+    /// Error cases:
+    /// - the read fails
+    async fn stored_at(&self, seq: u64, anchor: B256) -> anyhow::Result<bool> {
+        let call = hasCheckpointAtCall { seq }.abi_encode();
+        let stored = self.call(store::address(self.domain.vault), call, BlockId::hash_canonical(anchor)).await?;
+        Ok(hasCheckpointAtCall::abi_decode_returns(&stored)?)
     }
 
     /// Whether `block` refuses `cp` for good: its time is past the stamp by more than the store's tolerance, or its

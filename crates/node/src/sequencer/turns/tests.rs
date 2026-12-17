@@ -7,6 +7,7 @@ use super::*;
 use engine_core::auth::Operator;
 use engine_core::eip712::B256;
 
+use crate::log::Assignment;
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::MockSealer;
@@ -45,6 +46,29 @@ fn a_continuing_holder_takes_its_turn_in_the_generation_it_holds() {
     assert_eq!(seq.engine.daily_turns().taken.map(|taken| taken.turn), Some(turn), "the turn was not taken");
     assert_eq!(store.generation(), HELD);
     assert_eq!(std::fs::read_dir(&keys_dir).unwrap().count(), 1, "the keys were sealed again");
+}
+
+/// A checkpoint's assignment names the release and generation the keys are sealed in, as a v2 log head does: a release
+/// the member moves to within its turn signs its own release and generation, though the turn's `TurnTaken` named the
+/// first release, and the replay takes it for the turn and position the log holds.
+#[test]
+fn a_checkpoint_names_the_release_and_generation_the_keys_are_sealed_in() {
+    let Holding { mut seq, turn, store, generations, .. } = holding("turn-assignment");
+    generations.send_replace(BTreeMap::from([(turn, HELD)]));
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    let taken = seq.engine.daily_turns().taken.expect("the turn was taken");
+    let at = seq.last_seq().unwrap();
+    let held = Assignment { turn, position: taken.position, release: B256::repeat_byte(0x55), generation: HELD };
+    assert_eq!(seq.checkpoint_v3(at, Default::default()).unwrap().assignment, held);
+    let (moved, later) = (B256::repeat_byte(0x66), HELD + 4);
+    let sealer = MockSealer { launch_digest: DIGEST };
+    let keys = KeyStore::create(&scratch_dir("turn-assignment-later"), &sealer, CONFIG, later, store.keys()).unwrap();
+    (seq.turn_release, seq.turn_sealing) =
+        (Some(moved), Some(TurnSealing::new(Arc::new(keys), generations.subscribe())));
+    let assignment = seq.checkpoint_v3(at, Default::default()).unwrap().assignment;
+    assert_eq!(assignment, Assignment { release: moved, generation: later, ..held });
+    assert!(assignment.named_by(&seq.engine), "the replay takes the moved release's assignment");
+    assert!(!Assignment { turn: turn + 1, ..assignment }.named_by(&seq.engine), "the replay refuses another turn");
 }
 
 /// A promoted start that continues its promotion into the same member's drawn turn publishes the

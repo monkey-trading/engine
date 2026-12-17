@@ -47,17 +47,19 @@ pub(super) enum Open {
 
 /// What the vault's checkpoint store keeps of a posted checkpoint, against the copy.
 enum Fields {
-    /// The store's record is not read yet.
+    /// The store's record is not read yet, or the copy has yet to read the log past the posting's seq.
     Unread,
     Match,
-    /// A field differs, as named.
-    Differ(String),
+    /// The named field differs, as the message says.
+    Differ(&'static str, String),
 }
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
-/// verified there, every field (`StoredCheckpoint::check`); with none, the cumulative prefix the replica holds there,
-/// where it holds one. A store that keeps nothing there, which a posting's own transaction never leaves, has nothing to
-/// compare.
+/// verified there, every field (`StoredCheckpoint::check`). With none, the prefix and stamp of the command the replica
+/// holds there and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs, as
+/// the log holds no v3 checkpoint there to sign its seal link, points root, epoch or assignment, and until then it waits.
+/// Before the snapshot the replica went on from, it compares what it holds. A store that keeps nothing there, which a
+/// posting's own transaction never leaves, has nothing to compare.
 fn fields(
     stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
     replica: &crate::sequencer::replay::LiveReplay,
@@ -68,15 +70,37 @@ fn fields(
         return Fields::Match;
     }
     if let Some(entry) = replica.verified_checkpoint(seq) {
-        return stored.check(entry).map_or_else(|e| Fields::Differ(format!("{e:#}")), |()| Fields::Match);
+        return match stored.check(entry) {
+            Ok(()) => Fields::Match,
+            Err(e) => {
+                let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
+                Fields::Differ(field, format!("{e:#}"))
+            }
+        };
     }
-    match replica.link_at(seq) {
-        Some(held) if held.link.0 != stored.prefix.0 => Fields::Differ(format!(
-            "checkpoint {seq}'s prefix is {} in the vault, and the copy holds {} there",
-            B256::from(stored.prefix.0),
-            held.link
-        )),
-        _ => Fields::Match,
+    if let Some(held) = replica.link_at(seq) {
+        let compared = [
+            ("prefix", held.link.to_string(), B256::from(stored.prefix.0).to_string()),
+            ("stamp", held.ts.to_string(), stored.stamp.to_string()),
+            ("inputs", B256::ZERO.to_string(), B256::from(stored.inputs.0).to_string()),
+        ];
+        if let Some((field, held, vault)) = compared.into_iter().find(|(_, held, vault)| held != vault) {
+            return Fields::Differ(
+                field,
+                format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
+            );
+        }
+    }
+    match replica.walked(seq) {
+        Some(true) => Fields::Differ(
+            "entry",
+            format!(
+                "the log holds no v3 checkpoint at seq {seq}, which the vault's posting names, so no seal link, \
+                 points root, epoch or assignment of the log's stands for it"
+            ),
+        ),
+        Some(false) => Fields::Match,
+        None => Fields::Unread,
     }
 }
 
@@ -132,9 +156,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                     .then(|| fields(self.stored.get(posting), follower.replica(), seq));
                 match (verdict, compared) {
                     (Verdict::Matches, Some(Fields::Unread)) => {}
-                    (Verdict::Matches, Some(Fields::Differ(why))) => {
+                    (Verdict::Matches, Some(Fields::Differ(field, why))) => {
                         error!(
-                            alert = "watch_checkpoint_mismatch", seq, posted_root = %root,
+                            alert = "watch_checkpoint_mismatch", seq, field, posted_root = %root,
                             "the vault stored a checkpoint whose fields differ from the copy's: {why}"
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));

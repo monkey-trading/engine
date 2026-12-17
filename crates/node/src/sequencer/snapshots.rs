@@ -345,9 +345,10 @@ impl Sequencer {
         Ok(())
     }
 
-    /// The recovery facts at the checkpoint just written: concrete outstanding work, accounting,
-    /// deferred withdrawals, and the finalized base. `snapshot_fields` adds the payouts owed.
+    /// The recovery facts at the checkpoint just written: outstanding work, accounting, deferred withdrawals, the
+    /// finalized base and the points from it, any parent a supersession returns to. `snapshot_fields` adds payouts.
     pub(super) fn recovery_context(&self, base: snapshot::RecoveryBase) -> RecoveryContext {
+        let points = base.parent().and_then(|parent| self.points.carried(parent.has_checkpoint.then_some(parent.seq)));
         RecoveryContext {
             commands: self.next_seq,
             command_prefix: self.command_prefix,
@@ -360,6 +361,7 @@ impl Sequencer {
             base_work: self.snapshot_anchor_work.clone(),
             work: self.snapshot_work.clone(),
             payouts: None,
+            points,
         }
     }
 

@@ -813,7 +813,9 @@ an index: load only the rule whose hint matches the current action.
   `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, a checkpoint the vault took under
   the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
   checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
-  entry's `v3` fields, the epoch and the assignment, zero while no turn runs; `log/points.rs`: the prefix points and
+  entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
+  sealed in, zero while no turn runs; `log/points.rs`: the prefix points, which a recovery cache carries from its
+  finalized base, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
   assignment, and with `--custody-config` against the store's stored fields (`sequencer/replay/checkpoint.rs`), a
   checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the
@@ -1827,8 +1829,10 @@ an index: load only the rule whose hint matches the current action.
   copy, the attested ML-DSA key the same throughout);
   `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal, on both halves of each signature with an altered,
   stripped or swapped ML-DSA half refused,
-  pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
-  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
+  pre-log crash, unpaid redelivery, FIFO liquidity, a checkpoint stamped past the store's tolerance refused while the
+  node's next waits and once it was sent, every stored field as the log holds it, the node's own checkpoint superseded
+  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, and guardian
+  pause and signer retirement scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts

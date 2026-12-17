@@ -541,9 +541,9 @@ formed: a 65-byte signature with an Ethereum recovery id, both scalars in range 
 signer that is not zero, the log's deployment once the replay knows it, and logged events. It
 checks a seal's signature in full only at the first and last instruction of each run. A run is the
 longest stretch of consecutive instructions in one checkpoint interval whose seals name
-the same signer and deployment. A run ends at a checkpoint, at a seal that names another signer or
-deployment, at an instruction with no seal, and at the end of the log, so a run never spans a change
-of the signer its seals name. The run's last seal signs a digest that chains every instruction,
+the same signer, deployment and epoch, in the same format. A run ends at a checkpoint, at a seal that
+names another signer, deployment or epoch or is of the other format, at an instruction with no seal, and
+at the end of the log, so a run never spans a change of the signer its seals name. The run's last seal signs a digest that chains every instruction,
 stamp and event set since the checkpoint, so when it verifies, its signer chained exactly those
 instructions in that order, barring a keccak-256 collision. An instruction altered, inserted,
 dropped or reordered after it was sealed therefore fails the replay at a seal of its run or of the
@@ -1223,8 +1223,10 @@ vault, the sequence number, the state root and the parent's sequence number and 
 - the stamp, in milliseconds, of its last command;
 - a digest of the input counters its state consumed, zero while the engine counts none;
 - the vault signer epoch it was signed under;
-- the assignment it was signed under: the taken turn, its position, release and generation while that
-  turn is the one in effect, and zeros otherwise;
+- the assignment it was signed under: the taken turn and its position while that turn is the one in
+  effect, with the release and generation the enclave's keys are sealed in, as a log head binds them, and
+  zeros otherwise. A replay checks the turn and position; the release and generation are the schedule's
+  to hold;
 - the command seal chain's link at its last command.
 
 The vault's checkpoint store refuses a checkpoint whose stamp is more than its tolerance, 15 minutes at
@@ -3011,9 +3013,10 @@ seal chain before the copy takes it. It replays each entry before the copy takes
 strict-majority quorum, and compares each posted root with the root its replay reaches at that seq, and each
 posted head with the copy's cumulative command prefix there. It also compares every field the checkpoint
 store holds for a posted checkpoint with the copy's checkpoint entry at that sequence number, and pages
-Critical `watch_checkpoint_mismatch`, naming the sequence number and the field, where they differ. It pages
-Critical `watch_root_mismatch` and `watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a posting names commands the
-copy cannot get. A posted head it does not hold whose ML-DSA half does not verify under the vault signer's key
+Critical `watch_checkpoint_mismatch`, naming the sequence number and the field, where they differ, or where
+the copy has read past that sequence number and the log holds no v3 checkpoint there. It pages Critical
+`watch_root_mismatch` and `watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a
+posting names commands the copy cannot get. A posted head it does not hold whose ML-DSA half does not verify under the vault signer's key
 pages Critical `watch_head_forged` instead, as the enclave's ECDSA key signed it alone. It keeps every signed head
 the stream carried.
 

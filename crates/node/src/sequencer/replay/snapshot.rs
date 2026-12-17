@@ -163,6 +163,11 @@ impl Replay {
         // The base's prefix is authenticated with the snapshot: with no command after it, a member's
         // status at the base's seq still has a prefix to match.
         let base = (checkpoint.seq, engine_core::eip712::B256::from(context.command_prefix));
+        // The points from the finalized base the cache carries, checked with its context; a cache an earlier release
+        // wrote holds them from its checkpoint alone.
+        let points = context.points.as_ref().filter(|points| points.ends_at(base.0, base.1));
+        let points =
+            points.map_or_else(|| crate::log::Points::from_checkpoint(base.0, base.1), crate::log::Points::resumed);
         let mut replay = Self {
             legacy_deposits: BTreeMap::new(),
             legacy_approvals: crate::sequencer::legacy::Approvals::default(),
@@ -198,7 +203,7 @@ impl Replay {
             origin,
             requires_checkpoint_gate,
             partial: true,
-            points: crate::log::Points::from_checkpoint(base.0, base.1),
+            points,
             ..Self::default()
         };
         replay.prefix_ring.record(base.0, base.1);

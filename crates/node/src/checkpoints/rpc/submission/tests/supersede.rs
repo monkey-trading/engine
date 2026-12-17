@@ -1,6 +1,7 @@
 //! A checkpoint the vault refuses for good: superseded in its reservation, never sent again, across a restart too,
 //! and its nonce taken by the next checkpoint over its parent, whether the refused one was never sent or its own
-//! send reverted.
+//! send reverted, and whichever call that may consume the nonce, its own, its reuse provenance's or a superseded
+//! one's, does.
 
 use super::*;
 use crate::checkpoints::Superseded;
@@ -79,6 +80,64 @@ async fn a_checkpoint_of_a_past_epoch_is_superseded() {
     let error = chain.post(&checkpoint(10)).await.unwrap_err();
     assert!(error.is::<Superseded>(), "{error:#}");
     assert!(server.state.lock().unwrap().sent.is_empty());
+}
+
+/// A checkpoint that reused a finalized predecessor's free nonce and was then superseded keeps that provenance: when the
+/// predecessor's dropped send resurfaces and consumes the nonce, the next checkpoint over the same parent takes the next.
+#[tokio::test]
+async fn a_superseded_reuse_moves_on_when_its_predecessors_send_consumes_the_nonce() {
+    let dir = scratch_dir("submission-superseded-reused");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir);
+    let first = checkpoint(10);
+    chain.post(&first).await.unwrap();
+    {
+        // A relay finalized the first checkpoint and the node's own send was dropped.
+        let mut state = server.state.lock().unwrap();
+        (state.latest, state.finalized, state.known, state.pending_nonce) =
+            (Some(first.clone()), Some(first.clone()), false, 7);
+        state.accepted.insert(first.seq, (first.clone(), 1));
+    }
+    let over = CheckpointParent { has_checkpoint: true, seq: first.seq, root: first.root.parse().unwrap() };
+    let stale = signed(11, over, (CHAIN_TIME - STAMP_TOLERANCE - 1) * 1000, 1);
+    assert!(chain.post(&stale).await.unwrap_err().is::<Superseded>());
+    assert_eq!(read_record(&dir)["reused_through"], serde_json::to_value(&first).unwrap());
+    {
+        let mut state = server.state.lock().unwrap();
+        (state.consumer, state.latest_nonce, state.pending_nonce) = (Some(state.sent[0].clone()), 8, 8);
+    }
+    chain.post(&signed(12, over, CHAIN_TIME * 1000, 1)).await.unwrap();
+    let sent = server.state.lock().unwrap().sent.clone();
+    assert_eq!((sent.len(), sent[1]["nonce"].as_str()), (2, Some("0x8")), "the next takes the next nonce");
+}
+
+/// A sent checkpoint superseded while its send was dropped hands its nonce on with its own call: when that send
+/// resurfaces and consumes the nonce, reverting, the checkpoint holding it moves to the next nonce.
+#[tokio::test]
+async fn a_superseded_send_that_resurfaces_moves_the_holder_of_its_nonce_on() {
+    let dir = scratch_dir("submission-superseded-resurfaced");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir);
+    let sent = checkpoint(10);
+    chain.post(&sent).await.unwrap();
+    {
+        // Block time passed the stamp and the send was dropped.
+        let mut state = server.state.lock().unwrap();
+        (state.time, state.known, state.pending_nonce) = (CHAIN_TIME + STAMP_TOLERANCE + 1, false, 7);
+    }
+    assert!(chain.post(&sent).await.unwrap_err().is::<Superseded>());
+    let next = signed(11, CheckpointParent::default(), (CHAIN_TIME + STAMP_TOLERANCE + 1) * 1000, 1);
+    chain.post(&next).await.unwrap();
+    assert_eq!(read_record(&dir)["superseded_calls"].as_array().map(Vec::len), Some(1), "it keeps the sent call");
+    {
+        let mut state = server.state.lock().unwrap();
+        (state.consumer, state.latest_nonce, state.pending_nonce) = (Some(state.sent[0].clone()), 8, 8);
+    }
+    chain.post(&next).await.unwrap();
+    let sends = server.state.lock().unwrap().sent.clone();
+    assert_eq!(sends.iter().map(|tx| tx["nonce"].as_str().unwrap()).collect::<Vec<_>>(), ["0x7", "0x7", "0x8"]);
 }
 
 // ── Helpers ──

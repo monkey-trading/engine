@@ -285,7 +285,17 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
    - **Pending work at the relayer that is not the trading server's, or a nonce that another
      transaction has used.** Posting pauses until you act. Follow step 4 of
      [`checkpoint_backlog`](#checkpoint_backlog).
-   - **A revert with `InvalidPqSignature`.** The vault refused the checkpoint's ML-DSA half. A post whose
+   - **A revert with `StampOutOfBounds`, `StampBeforeParent` or `EpochNotCurrent`.** The checkpoint store
+     refused the checkpoint's stamp or epoch. `StampOutOfBounds` names the stamp, in milliseconds, and the
+     block's time, in seconds: the stamp lies more than `stampTolerance()` seconds from it. A stamp behind block
+     time follows a post held back that long, as by an unfunded relayer or a stalled endpoint, and once the
+     finalized block is past the stamp by more than the tolerance, the trading server supersedes the checkpoint
+     with Warning `checkpoint_superseded` and signs the next over its parent, so fix what held the post and wait
+     for that. A stamp ahead of block time means the chain's clock or the trading server's trusted time is wrong:
+     compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
+     follows a signer change: the trading server supersedes the checkpoint the same way once the change is final.
+     `StampBeforeParent` should not occur, as each checkpoint's stamp is its last command's: tell the owner.
+   - **A revert with `InvalidPqSignature`.** The checkpoint store refused the checkpoint's ML-DSA half. A post whose
      gas limit is too low for the ML-DSA check, about 1.6 million gas of it, reverts with the same error;
      the trading server's own posts take their estimate and a quarter more. Otherwise, in this order:
      - If `checkpointSignerPq()` is not the attested key's id, the vault holds another key: install the

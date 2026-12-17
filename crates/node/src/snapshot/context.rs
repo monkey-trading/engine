@@ -42,6 +42,11 @@ pub(crate) struct RecoveryContext {
     /// shows; absent while the engine holds none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payouts: Option<Payouts>,
+    /// The prefix points from the finalized base on, the last the checkpoint's, which a v3 checkpoint over any
+    /// outstanding parent needs; absent for an ungated log, and in a cache an earlier release wrote, whose start
+    /// holds them from the checkpoint alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<crate::log::points::CarriedPoints>,
 }
 
 impl RecoveryBase {
@@ -117,6 +122,12 @@ impl RecoveryContext {
             self.deferred.iter().all(|(seq, _, _, _)| *seq <= checkpoint.seq),
             "snapshot approval extends beyond engine state"
         );
+        if let Some(points) = &self.points {
+            let base = self.base.parent().filter(|parent| parent.has_checkpoint).map(|parent| parent.seq);
+            ensure!(points.from == base, "snapshot points start other than at its finalized base");
+            let prefix = engine_core::eip712::B256::from(self.command_prefix);
+            ensure!(points.ends_at(checkpoint.seq, prefix), "snapshot points end other than at its checkpoint");
+        }
         Ok(())
     }
 

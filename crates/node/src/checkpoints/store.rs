@@ -124,6 +124,22 @@ pub(crate) fn decoded(call: &postCheckpointCall, domain: crate::log::CheckpointD
     }
 }
 
+/// A field the store keeps of a checkpoint that differs from the log's, named, with both values in its message.
+#[derive(Debug)]
+pub(crate) struct Differs {
+    pub field: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for Differs {
+    /// The message, naming the field and both values.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Differs {}
+
 impl StoredCheckpoint {
     /// What the store keeps at a seq it took no checkpoint at: every field zero.
     #[cfg(test)]
@@ -148,7 +164,7 @@ impl StoredCheckpoint {
 
     /// Checks that this record, the store's at `cp`'s seq, holds every field `cp` signs and its signer.
     /// Error cases:
-    /// - the store holds no checkpoint there, or a field differs, naming it and both values
+    /// - the store holds no checkpoint there, or a field differs (`Differs`, naming it and both values)
     pub(crate) fn check(&self, cp: &Checkpoint) -> anyhow::Result<()> {
         let seq = cp.seq;
         ensure!(self.signer != Address::ZERO, "the checkpoint store holds no checkpoint at seq {seq}");
@@ -171,7 +187,10 @@ impl StoredCheckpoint {
             ("signer", format!("{signer}"), format!("{}", AccountId(self.signer.0.0))),
         ];
         for (field, logged, stored) in fields {
-            ensure!(logged == stored, "checkpoint {seq}'s {field} is {logged} in the log and {stored} in the vault");
+            if logged != stored {
+                let message = format!("checkpoint {seq}'s {field} is {logged} in the log and {stored} in the vault");
+                return Err(Differs { field, message }.into());
+            }
         }
         Ok(())
     }

@@ -40,30 +40,34 @@ impl CheckpointRpc {
             Some(previous) if previous.checkpoint == *cp => {
                 if latest_nonce > previous.nonce {
                     ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
-                    match previous.reused_through.as_ref() {
-                        Some(obsolete) => {
-                            self.check_finalized_parent(cp, obsolete).await?;
-                            let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(&previous).await?;
-                            let decoded = self.decode_consumer(&tx)?;
-                            // The reservation's own exact call can be the consumer whatever its
-                            // reuse provenance: a send in flight when the guardian retires the
-                            // signer reverts against the retired signer, consuming the nonce
-                            // without committing the checkpoint.
-                            let own = decoded.seq == cp.seq && decoded.root == cp.root;
-                            if own {
-                                self.authenticate_own_call(cp, anchor, final_nonce, consumed_block, &tx).await?;
-                                self.reserve_after_revert(cp, latest_nonce, anchor).await?
-                            } else {
-                                let consumed = self.obsolete_call(&tx, obsolete)?;
-                                self.authenticate_consumer(consumed, obsolete).await?;
-                                self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
-                                self.reserve_after_progress(cp, latest_nonce, None).await?
+                    if let Some(moved) = self.after_superseded_consumer(cp, &previous, latest_nonce).await? {
+                        moved
+                    } else {
+                        match previous.reused_through.as_ref() {
+                            Some(obsolete) => {
+                                self.check_finalized_parent(cp, obsolete).await?;
+                                let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(&previous).await?;
+                                let decoded = self.decode_consumer(&tx)?;
+                                // The reservation's own exact call can be the consumer whatever its
+                                // reuse provenance: a send in flight when the guardian retires the
+                                // signer reverts against the retired signer, consuming the nonce
+                                // without committing the checkpoint.
+                                let own = decoded.seq == cp.seq && decoded.root == cp.root;
+                                if own {
+                                    self.authenticate_own_call(cp, anchor, final_nonce, consumed_block, &tx).await?;
+                                    self.reserve_after_revert(cp, latest_nonce, anchor).await?
+                                } else {
+                                    let consumed = self.obsolete_call(&tx, obsolete)?;
+                                    self.authenticate_consumer(consumed, obsolete).await?;
+                                    self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
+                                    self.reserve_after_progress(cp, latest_nonce, None).await?
+                                }
                             }
+                            None => self
+                                .recover_reverted_send(cp, &previous, latest_nonce)
+                                .await
+                                .context("reserved nonce is consumed; await canonical checkpoint reconciliation")?,
                         }
-                        None => self
-                            .recover_reverted_send(cp, &previous, latest_nonce)
-                            .await
-                            .context("reserved nonce is consumed; await canonical checkpoint reconciliation")?,
                     }
                 } else {
                     ensure!(latest_nonce == previous.nonce, behind_reservation(latest_nonce, previous.nonce));
@@ -119,7 +123,7 @@ impl CheckpointRpc {
     /// Verifies the endpoint deployment and independently configured checkpoint authority.
     /// Error cases:
     /// - the endpoint, checkpoint, or actual vault signer differs
-    async fn checked_latest(&self, cp: &Checkpoint) -> anyhow::Result<VaultState> {
+    pub(super) async fn checked_latest(&self, cp: &Checkpoint) -> anyhow::Result<VaultState> {
         let state = self.state(View::Latest).await?;
         ensure!(
             state.signer == cp.signer.parse::<engine_core::types::AccountId>()?,
@@ -131,7 +135,7 @@ impl CheckpointRpc {
     /// Requires the exact signed predecessor before relaying a successor.
     /// Error cases:
     /// - canonical progress differs from the signed parent
-    fn check_parent(&self, cp: &Checkpoint, state: &VaultState) -> anyhow::Result<()> {
+    pub(super) fn check_parent(&self, cp: &Checkpoint, state: &VaultState) -> anyhow::Result<()> {
         let expected = state
             .checkpoint
             .as_ref()
@@ -147,7 +151,7 @@ impl CheckpointRpc {
     /// Checks actual finalized coverage; journal provenance never substitutes for this read.
     /// Error cases:
     /// - finality lags, the authority/parent differs, or coverage conflicts
-    async fn check_finalized_parent(&self, cp: &Checkpoint, obsolete: &Checkpoint) -> anyhow::Result<()> {
+    pub(super) async fn check_finalized_parent(&self, cp: &Checkpoint, obsolete: &Checkpoint) -> anyhow::Result<()> {
         let state = self.state(View::Finalized).await?;
         ensure!(
             state.signer == cp.signer.parse::<engine_core::types::AccountId>()?,
@@ -165,7 +169,7 @@ impl CheckpointRpc {
     /// Refuses allocation around unidentified pending transactions or a moving account nonce.
     /// Error cases:
     /// - nonce reads changed, pending work exists, or the account is exhausted
-    async fn check_free_nonce(&self, nonce: u64) -> anyhow::Result<()> {
+    pub(super) async fn check_free_nonce(&self, nonce: u64) -> anyhow::Result<()> {
         let latest = self.relayer_nonce(BlockNumberOrTag::Latest).await?;
         let pending = self.relayer_nonce(BlockNumberOrTag::Pending).await?;
         ensure!(latest == nonce, "relayer nonce changed during reconciliation");
@@ -219,46 +223,18 @@ impl CheckpointRpc {
         self.reserve_after_revert(cp, nonce, anchor).await
     }
 
-    /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
-    /// parent, at a later seq, and takes the nonce `previous` reserved while nothing consumed it, or the next once
-    /// finalized history shows the refused checkpoint's own call consumed it, the store lacking it there.
-    /// Error cases:
-    /// - `cp` does not supersede the refused checkpoint, or the nonce, consumer or authority checks fail
-    async fn reserve_after_superseded(
-        &self,
-        cp: &Checkpoint,
-        previous: &Reservation,
-        latest_nonce: u64,
-    ) -> anyhow::Result<Reservation> {
-        let refused = &previous.checkpoint;
-        ensure!(
-            cp.seq > refused.seq && cp.parent == refused.parent,
-            "checkpoint {} is not signed over refused checkpoint {}'s parent",
-            cp.seq,
-            refused.seq
-        );
-        if latest_nonce != previous.nonce {
-            ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
-            let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(previous).await?;
-            self.authenticate_own_call(refused, anchor, final_nonce, consumed_block, &tx).await?;
-            let store = crate::checkpoints::store::address(self.domain.vault);
-            let call = hasCheckpointAtCall { seq: refused.seq }.abi_encode();
-            let at = BlockId::hash_canonical(anchor);
-            let accepted = hasCheckpointAtCall::abi_decode_returns(&self.call(store, call, at).await?)?;
-            ensure!(!accepted, "the vault took checkpoint {} it was held to refuse", refused.seq);
-        }
-        self.check_parent(cp, &self.checked_latest(cp).await?)?;
-        self.check_free_nonce(latest_nonce).await?;
-        self.submissions()?.reserve(cp.clone(), latest_nonce, None)
-    }
-
     /// Moves a checkpoint to the next nonce once its own send consumed the reserved one without
     /// committing it, as a send in flight when the guardian retires the signer does: whatever the
     /// reservation's reuse provenance, the caller has proved finalized history holds this exact
     /// call as the nonce's consumer, and the vault at that block must still lack the checkpoint.
     /// Error cases:
     /// - the checkpoint was accepted, or the parent, authority or nonce checks fail
-    async fn reserve_after_revert(&self, cp: &Checkpoint, nonce: u64, anchor: B256) -> anyhow::Result<Reservation> {
+    pub(super) async fn reserve_after_revert(
+        &self,
+        cp: &Checkpoint,
+        nonce: u64,
+        anchor: B256,
+    ) -> anyhow::Result<Reservation> {
         let store = crate::checkpoints::store::address(self.domain.vault);
         let call = hasCheckpointAtCall { seq: cp.seq }.abi_encode();
         let accepted =
