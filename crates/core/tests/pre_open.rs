@@ -40,7 +40,7 @@ fn orders_in_the_window_before_an_open_wait_and_fill_at_the_reopening_price() {
     let events = h.cmd(Command::Tick);
     assert_eq!(pre_open_until(&events, OIL), Some(tuesday(17, 0)), "{events:?}");
     let market = &h.engine.markets()[&OIL];
-    assert_eq!((market.pre_open, market.open), (Some(PreOpen { until: tuesday(17, 0) }), false));
+    assert_eq!((market.pre_open, market.open), (Some(PreOpen { from: tuesday(16, 55), until: tuesday(17, 0) }), false));
 
     // Market orders wait, each resting as an order of its own kind: B's sell, quoted at the last price, and A's
     // reduce-only sell. Nothing fills.

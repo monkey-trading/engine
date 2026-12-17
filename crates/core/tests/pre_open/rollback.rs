@@ -5,7 +5,7 @@
 use engine_core::command::OrderKind;
 use engine_core::event::{Event, Reject};
 use engine_core::params::ProtocolParams;
-use engine_core::pre_open::{PreOpen, PreOpenWindows, RollbackRecord};
+use engine_core::pre_open::{PreOpenWindows, RollbackRecord};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 use engine_core::weekend::WeekendGap;
@@ -43,7 +43,7 @@ fn a_rollback_is_recorded_and_runs_every_market_into_its_window() {
     let until = h.ts + ROLLBACK_MS;
     for market in [BTC, ETH, AAPL, OIL, GOLD, USDJPY, NIKKEI] {
         assert_eq!(pre_open_until(&events, market), Some(until), "market {market}: {events:?}");
-        assert_eq!(h.engine.markets()[&market].pre_open, Some(PreOpen { until }));
+        assert_eq!(h.engine.markets()[&market].pre_open.map(|window| window.until), Some(until));
         assert!(!h.engine.markets()[&market].open, "market {market} reads as shut in its window");
     }
     assert!(events.contains(&Event::MarketClosed { market: BTC }), "{events:?}");
@@ -279,6 +279,63 @@ fn a_level_an_order_after_the_closes_brings_within_reach_fills_before_the_next_o
     let accounts: Vec<_> = filled.iter().map(|(account, _)| *account).collect();
     assert_eq!(accounts, [y.account, second.account, first.account, x.account], "{events:?}");
     assert_eq!((filled[0].1, filled[3].1), (y_buy, x_buy));
+}
+
+#[test]
+fn a_level_a_close_takes_out_of_reach_fires_once_a_later_fill_brings_it_back() {
+    let (mut h, _, _) = genesis();
+    let a = client(&mut h, 3, "20000000");
+    h.price(BTC, "101000");
+    only_fill(&trade(&mut h, &a, BTC, Side::Buy, "100", "101000"));
+    let (checkpoint, now) = (h.log.len() as u64 - 1, h.ts);
+    resume(&mut h, rollback(checkpoint, now - 1_000, now));
+    // In the window A sells 80 reduce-only, sets a stop loss at 99,975, then buys 80 back.
+    let [sell] = accepted(&reduce(&mut h, &a, BTC, Side::Sell, "80", "101000"))[..] else { panic!("one order") };
+    assert!(!set(&mut h, &a, BTC, levels(None, Some("99975"))).is_empty());
+    let [buy] = accepted(&trade(&mut h, &a, BTC, Side::Buy, "80", "101000"))[..] else { panic!("one order") };
+    // At 100,000 a close of 100 pays over 2.5bp, reaching the stop. The sell, first in sequence, leaves 20, whose close
+    // does not reach it, so the stop waits; the buy takes the position back to 100, and the stop then fires.
+    h.advance_to(now + ROLLBACK_MS);
+    let events = h.price(BTC, "100000");
+    let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.order_id, fill.qty)).collect();
+    assert_eq!(filled.len(), 3, "{events:?}");
+    assert_eq!((filled[0], filled[1], filled[2].1), ((sell, f("80")), (buy, f("80")), f("100")), "{events:?}");
+    assert_eq!(h.engine.accounts()[&a.account].positions.get(&BTC), None);
+}
+
+#[test]
+fn a_second_resumption_keeps_the_window_the_first_opened_over_a_weekend_gap_start() {
+    let windows = Some(crate::common::pre_open::windows());
+    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
+    for params in [v54_params(), params_with(pairs(5_000))] {
+        let mut h = genesis_with(
+            ProtocolVersion::LATEST,
+            globex(vec![]),
+            OIL_WEEKEND_BPS,
+            0,
+            ProtocolParams { pre_open: windows, ..params },
+        );
+        let a = client(&mut h, 1, "100000");
+        h.advance_to(chicago(2026, 10, 22, 10, 0));
+        h.price(OIL, "70");
+        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
+        let close = chicago(2026, 10, 23, 16, 0);
+        h.advance_to(close - 15 * 60_000);
+        h.price(OIL, "70");
+        // A first resumption at 15:50 opens a window to 16:20; a second, at 16:10 from a checkpoint after it, keeps
+        // that window, which covers the gap's start at 16:00: nothing closes out there.
+        let checkpoint = h.log.len() as u64 - 1;
+        h.advance_to(close - 10 * 60_000);
+        resume(&mut h, rollback(checkpoint, close - 15 * 60_000, close - 11 * 60_000));
+        let checkpoint = h.log.len() as u64 - 1;
+        h.advance_to(close + 10 * 60_000);
+        resume(&mut h, rollback(checkpoint, close - 10 * 60_000, close + 5 * 60_000));
+        assert_eq!(h.engine.markets()[&OIL].pre_open.map(|window| window.from), Some(close - 10 * 60_000));
+        h.advance_to(close + 11 * 60_000);
+        let events = h.cmd(engine_core::command::Command::Tick);
+        assert!(!events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
+        assert_eq!(h.engine.accounts()[&a.account].positions[&OIL].qty, f("28000"));
+    }
 }
 
 #[test]

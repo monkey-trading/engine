@@ -17,7 +17,7 @@ use serde_json::Value;
 
 /// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107` and `V112`, which the states must hold and
 /// the check reach.
-const RECORDS: [&str; 21] = [
+const RECORDS: [&str; 22] = [
     "pending_deposits/*/chain_ref",
     "held_deposits/*/deposit/chain_ref",
     "held_deposits/*/deposit/payer",
@@ -43,6 +43,7 @@ const RECORDS: [&str; 21] = [
     // From `V112`, the last rollback the log resumed from and a market's pre-open window.
     "rollback/checkpoint_root",
     "rollback/to_ms",
+    "markets/*/pre_open/from",
     "markets/*/pre_open/until",
 ];
 

@@ -63,7 +63,7 @@ fn session_open(h: &mut Harness) {
     let open = next_open(h, AAPL);
     h.advance_to(open - 4 * 60_000);
     settle(h);
-    assert_eq!(h.engine.markets()[&AAPL].pre_open, Some(PreOpen { until: open }));
+    assert_eq!(h.engine.markets()[&AAPL].pre_open.map(|window| window.until), Some(open));
     let client = client(h);
     let events = trade(h, &client, AAPL, Side::Buy, "1", &price.to_string());
     let waiting = accepted(&events);
@@ -109,7 +109,7 @@ fn resume(h: &mut Harness) -> Millis {
     let events = h.cmd(Command::ResumeAfterRollback(resumed.clone()));
     assert!(events.contains(&Event::RolledBack(resumed)), "{events:?}");
     let until = h.ts + WINDOWS.rollback_ms;
-    assert_eq!(h.engine.markets()[&BTC].pre_open, Some(PreOpen { until }));
+    assert_eq!(h.engine.markets()[&BTC].pre_open, Some(PreOpen { from: h.ts, until }));
     until
 }
 

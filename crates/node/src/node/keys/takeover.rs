@@ -136,6 +136,20 @@ mod tests {
         );
     }
 
+    /// The rollback an earlier cut kept beside the log is what a start's cut returns when it cuts nothing itself, so
+    /// the start records it.
+    #[tokio::test]
+    async fn a_start_that_cuts_nothing_returns_the_rollback_an_earlier_cut_kept() {
+        let dir = log("takeover-kept", &[(1, OUTGOING, 1)]);
+        let checkpoint_root = engine_core::eip712::B256::repeat_byte(1);
+        let kept = engine_core::pre_open::Rollback { checkpoint_seq: 1, checkpoint_root, from_ms: 1, to_ms: 9 };
+        crate::standby::mark_rollback(&dir, kept.clone()).unwrap();
+        let mut cfg = dev_config();
+        (cfg.node.log_dir, cfg.tee.sealing) = (dir.clone(), None);
+        let key = Arc::new(EnclaveKey::test_key());
+        assert_eq!(cut_to_finalized_anchor(&cfg, &key).await.unwrap(), Some(kept));
+    }
+
     /// An ordinary restart, whose last checkpoint is its own key's, reads the log's newest segments
     /// alone: a segment before them that no longer reads, which a whole read refuses, cuts nothing.
     #[test]

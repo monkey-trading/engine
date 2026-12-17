@@ -243,9 +243,9 @@ an index: load only the rule whose hint matches the current action.
   the market reads shut until it has an index (`Engine::open_reopenings`), then reopens at that one price
   (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders and the
   levels the price reaches together in sequence order (an order's id, the order id a level took when last set,
-  `PositionLevels::sequence`), then any level a stress move brought within reach, then every other waiting and
-  triggered order by order id, a waiting market order filling whatever its quote, then its close-outs; no weekend
-  close-out in a window; the windows moved only by notice or vote (`pre_open/bounds.rs`); `tests/pre_open.rs` and
+  `PositionLevels::sequence`), then every other waiting and triggered order by order id, the levels counted again
+  after each fill that moves the stress level and once after the last order, a waiting market order filling
+  whatever its quote, then its close-outs; no weekend close-out at a boundary a window covers (`PreOpen::from`); the windows moved only by notice or vote (`pre_open/bounds.rs`); `tests/pre_open.rs` and
   `tests/pre_open/`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
   holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'

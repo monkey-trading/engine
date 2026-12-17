@@ -50,7 +50,9 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
     // buy waits, a resting order of its own kind.
     wait_until(&node, WTI_OPEN - SESSION_MS).await;
     let wti = listed(&node, WTI).await;
-    assert_eq!((&wti["open"], &wti["pre_open"]), (&json!(false), &json!({ "until": WTI_OPEN })), "{wti}");
+    let entered = wti["pre_open"]["from"].as_i64().unwrap();
+    assert!((WTI_OPEN - SESSION_MS..WTI_OPEN).contains(&entered), "{wti}");
+    assert_eq!((&wti["open"], &wti["pre_open"]["until"]), (&json!(false), &json!(WTI_OPEN)), "{wti}");
     wait_until(&node, WTI_OPEN - 120_000).await;
     let events = accepted(order(&node, &b, WTI, Side::Buy, "50", market("70"), none()).await);
     assert!(fills_in(&events).is_empty(), "{events}");
@@ -76,7 +78,7 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
     price(&node, US500, "6000").await;
     let stop = order_id(&accepted(order(&node, &a, US500, Side::Sell, "10", stop_at("5990"), none()).await));
     wait_until(&node, US500_OPEN - 60_000).await;
-    assert_eq!(listed(&node, US500).await["pre_open"], json!({ "until": US500_OPEN }));
+    assert_eq!(listed(&node, US500).await["pre_open"]["until"], json!(US500_OPEN));
     let waiting = order_id(&accepted(order(&node, &b, US500, Side::Buy, "5", market("6000"), none()).await));
     wait_until(&node, US500_OPEN).await;
     let events = price(&node, US500, "5980").await;
@@ -105,7 +107,7 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
         "resumed_at_ms": resumed,
     });
     assert_eq!(notice["rollback"], record, "{notice}");
-    assert_eq!(listed(&node, BTC).await["pre_open"], json!({ "until": resumed + ROLLBACK_MS }));
+    assert_eq!(listed(&node, BTC).await["pre_open"], json!({ "from": resumed, "until": resumed + ROLLBACK_MS }));
     assert!(read(&node, &a).await["orders"].get(back.to_string()).is_some(), "the cancel was rolled back");
 
     // 7. In the window BTC trades through the limit and nothing fills or is marked; A cancels the limit again and

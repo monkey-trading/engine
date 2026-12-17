@@ -638,7 +638,7 @@ specification and its state.
 | `knock_out` | Present only for a knock-out market: its `direction`, `bull` or `bear`, and the `underlying` market whose price it follows, as described under [Knock-outs](#knock-outs). |
 | `option` | For an option series, the market it is on, `underlying`, its `kind` (`call` or `put`), its `strike` and its `expiry`. A series is never `open`, and its `mark` is the option's price from the underlying's price, the volatility surface set for its expiry and the time, not a venue quote; its `pricing` shows no venues. Absent for any other market. |
 | `open` | Whether the market trades now: its exchange is open, it is in no pre-open window, and it has taken its reopening price after one. |
-| `pre_open` | Present only while the market is in a pre-open window, or waits after one for its reopening price: `until`, when the window ends, in milliseconds since the epoch, as described below. |
+| `pre_open` | Present only while the market is in a pre-open window, or waits after one for its reopening price: `from`, when the market entered the window, and `until`, when the window ends, in milliseconds since the epoch, as described below. Windows that overlap keep the first one's `from`. |
 | `reduce_only` | Whether the market accepts only trades that reduce a position, by its own setting or because every market is reduce-only. |
 | `mark` | The market's last reference price, or `null` before its first. |
 | `fx_mark` | For a market quoted in another currency, the exchange rate its US dollar values use, and `null` otherwise. |

@@ -87,8 +87,14 @@ impl Engine {
                         self.fill_at_reopening(order_id, account, mid, events);
                     }
                     None => {
-                        closes.fired.insert(account);
-                        self.check_attached_levels(account, market, events);
+                        // A level fires once its turn finds it reached: one the closes before it took out of reach
+                        // stays for a later round, should a later fill bring it back.
+                        let nav = self.house_nav();
+                        self.refresh_stress(market, nav, events);
+                        if self.reached_level(account, market).is_some() {
+                            closes.fired.insert(account);
+                            self.check_attached_levels(account, market, events);
+                        }
                     }
                 }
                 if self.stress_moved(market, level, events) {
@@ -166,7 +172,7 @@ impl Engine {
 }
 
 /// A reopening's closes: the reduce-only orders it has yet to fill, and the accounts whose levels it has fired, each
-/// once: a level its close leaves set waits for the next price, as on any price.
+/// once, reached at their turn: a level whose close a refusal leaves set waits for the next price, as on any price.
 struct Closes {
     orders: BTreeSet<(OrderId, AccountId)>,
     fired: BTreeSet<AccountId>,

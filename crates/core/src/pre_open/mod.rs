@@ -48,11 +48,13 @@ pub struct PreOpenWindows {
     pub session_ms: Millis,
 }
 
-/// A market's pre-open window: nothing fills in the market until its reopening, the first stamp from `until`
-/// at which it is in its session and has an index.
+/// A market's pre-open window: nothing fills in the market from `from`, the sequenced time it entered the window,
+/// until its reopening, the first stamp from `until` at which it is in its session and has an index. A window that
+/// another extends keeps its `from`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreOpen {
+    pub from: Millis,
     pub until: Millis,
 }
 
@@ -125,12 +127,11 @@ impl Engine {
     }
 
     /// From `V112`, whether `market` was in a pre-open window at `at`, a boundary the command walks to at or before the
-    /// sequenced time: in one now, unless the last resumption after a rollback opened it after `at`, which then fell
-    /// in the span rolled back or before it. A session's window never covers its own close, so at a weekend gap's
-    /// start only a rollback's can.
+    /// sequenced time: in one now that it entered by `at`. One a resumption after a rollback opened after `at`, which
+    /// then fell in the span rolled back or before it, does not cover `at`. A market still waiting for its reopening
+    /// price at its close is in its window then.
     pub(crate) fn in_window_at(&self, market: MarketId, at: Millis) -> bool {
-        let resumed_after = self.rollback.as_ref().is_some_and(|rollback| rollback.resumed_at_ms > at);
-        self.markets[&market].pre_open.is_some() && !resumed_after
+        self.markets[&market].pre_open.is_some_and(|window| window.from <= at)
     }
 
     /// From `V112`, whether `market` is in its session past its pre-open window's end, waiting for the index it reopens
@@ -192,14 +193,15 @@ impl Engine {
         }
     }
 
-    /// Runs `market`'s pre-open window to at least `until`, emitting the window's end when it moves: windows
-    /// that overlap run to the later end.
+    /// Runs `market`'s pre-open window to at least `until`, from the sequenced time if it is in none, emitting the
+    /// window's end when it moves: windows that overlap run to the later end, from the first one's start.
     pub(crate) fn extend_pre_open(&mut self, market: MarketId, until: Millis, events: &mut Vec<Event>) {
         let held = self.markets[&market].pre_open;
         if held.is_some_and(|window| window.until >= until) {
             return;
         }
-        self.markets.get_mut(&market).expect("listed").pre_open = Some(PreOpen { until });
+        let from = held.map_or(self.now, |window| window.from);
+        self.markets.get_mut(&market).expect("listed").pre_open = Some(PreOpen { from, until });
         events.push(Event::MarketPreOpen { market, until });
     }
 }
