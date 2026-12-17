@@ -87,9 +87,12 @@ price passes closes at its level. They execute in this order:
 
 1. Guaranteed stops the price passes.
 2. Reduce-only orders, and the take profits and stop losses the price reaches, together in the order
-   they were placed or last set. A take profit or stop loss that an earlier execution's change of
-   stress level brings within reach takes its place in that order among those still to execute.
+   they were placed or last set.
 3. Every other order, in the order it was placed.
+
+When an execution changes the market's stress level, the take profits and stop losses it brings
+within reach execute before the next order, in step 2's order. Any that the executions bring within
+reach otherwise execute after the last order, as after the orders any price triggers.
 
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be
 executed is cancelled. Accounts below their close-out level are then closed out at the same price.

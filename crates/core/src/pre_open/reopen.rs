@@ -38,51 +38,72 @@ impl Engine {
 
     /// Reopens `market` at the index it trades at now, its one reopening price, ending its pre-open window: fills
     /// its closes first, the waiting and triggered reduce-only orders and the levels the price reaches, together in
-    /// sequence order (an order's id, a level's `PositionLevels::sequence`), the levels counted again whenever a
-    /// close moves the stress level, so one it brings within reach takes its place among the closes left, then
-    /// every other waiting and triggered order in order id order. Its guaranteed stops have fired before, as on
-    /// every price, and its close-outs run after, at the same price.
+    /// sequence order (an order's id, a level's `PositionLevels::sequence`), then every other waiting and triggered
+    /// order in order id order. The levels are counted again whenever a fill moves the stress level, so one it brings
+    /// within reach takes its place among the closes left before the next order, and once more after the last
+    /// order, as a price fires levels after its orders. Its guaranteed stops have fired before, as on every price,
+    /// and its close-outs run after, at the same price.
     pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Vec<Event>) {
         let Some(mid) = self.trigger_mid(market) else { return };
         self.markets.get_mut(&market).expect("listed").pre_open = None;
         events.push(Event::MarketReopened { market, index: mid });
         let (reducing, rest): (Vec<_>, Vec<_>) =
             self.reopening_orders(market, mid).into_iter().partition(|(_, _, reduce_only)| *reduce_only);
-        let mut orders: BTreeSet<(OrderId, AccountId)> =
-            reducing.into_iter().map(|(order_id, account, _)| (order_id, account)).collect();
-        // Each level fires at most once here: one its close leaves set waits for the next price, as on any price.
-        let mut fired: BTreeSet<AccountId> = BTreeSet::new();
+        let mut closes = Closes {
+            orders: reducing.into_iter().map(|(order_id, account, _)| (order_id, account)).collect(),
+            fired: BTreeSet::new(),
+        };
+        self.fill_closes(market, mid, &mut closes, events);
+        for (order_id, account, _) in rest {
+            let level = self.markets[&market].stress.level;
+            self.fill_at_reopening(order_id, account, mid, events);
+            if self.stress_moved(market, level, events) {
+                self.fill_closes(market, mid, &mut closes, events);
+            }
+        }
+        self.fill_closes(market, mid, &mut closes, events);
+    }
+
+    /// Fills `closes` in sequence order: its reduce-only orders left and the levels the price reaches that it has not
+    /// fired, counted again whenever a fill moves the stress level.
+    fn fill_closes(&mut self, market: MarketId, mid: Fixed, closes: &mut Closes, events: &mut Vec<Event>) {
         'round: loop {
             // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
-            let mut closes: Vec<(OrderId, Option<OrderId>, AccountId)> =
-                orders.iter().map(|(order_id, account)| (*order_id, Some(*order_id), *account)).collect();
-            let reached =
-                self.reached_levels(market, events).into_iter().filter(|(_, account)| !fired.contains(account));
-            closes.extend(reached.map(|(at, account)| (at, None, account)));
-            closes.sort_unstable();
+            let mut due: Vec<(OrderId, Option<OrderId>, AccountId)> =
+                closes.orders.iter().map(|(order_id, account)| (*order_id, Some(*order_id), *account)).collect();
+            let reached = self.reached_levels(market, events);
+            due.extend(
+                reached
+                    .into_iter()
+                    .filter(|(_, account)| !closes.fired.contains(account))
+                    .map(|(at, account)| (at, None, account)),
+            );
+            due.sort_unstable();
             let level = self.markets[&market].stress.level;
-            for (_, order, account) in closes {
+            for (_, order, account) in due {
                 match order {
                     Some(order_id) => {
-                        orders.remove(&(order_id, account));
+                        closes.orders.remove(&(order_id, account));
                         self.fill_at_reopening(order_id, account, mid, events);
                     }
                     None => {
-                        fired.insert(account);
+                        closes.fired.insert(account);
                         self.check_attached_levels(account, market, events);
                     }
                 }
-                let nav = self.house_nav();
-                self.refresh_stress(market, nav, events);
-                if self.markets[&market].stress.level != level {
+                if self.stress_moved(market, level, events) {
                     continue 'round;
                 }
             }
-            break;
+            return;
         }
-        for (order_id, account, _) in rest {
-            self.fill_at_reopening(order_id, account, mid, events);
-        }
+    }
+
+    /// Brings `market`'s stress level to its inputs after a fill, and whether that moved it from `level`.
+    fn stress_moved(&mut self, market: MarketId, level: usize, events: &mut Vec<Event>) -> bool {
+        let nav = self.house_nav();
+        self.refresh_stress(market, nav, events);
+        self.markets[&market].stress.level != level
     }
 
     /// The orders a reopening of `market` at index `mid` fills, in order id order, each with whether it is
@@ -142,4 +163,11 @@ impl Engine {
             Err(_) => events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable }),
         }
     }
+}
+
+/// A reopening's closes: the reduce-only orders it has yet to fill, and the accounts whose levels it has fired, each
+/// once: a level its close leaves set waits for the next price, as on any price.
+struct Closes {
+    orders: BTreeSet<(OrderId, AccountId)>,
+    fired: BTreeSet<AccountId>,
 }

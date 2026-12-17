@@ -18,10 +18,10 @@
 //!   index, it takes that index as its one reopening price (`reopen`); until then it reads as shut. Its guaranteed
 //!   stops the price passes fill at their levels first, as on any price, then the waiting and triggered reduce-only
 //!   orders and the levels the price reaches, together in sequence order (an order's id, a level's
-//!   `PositionLevels::sequence`), a level a close's move of the stress level brings within reach taking its place
-//!   among those left, then every other waiting and triggered order in order id order. Each fill pays the spread
-//!   of the stress level in force; house caps and margin apply to each in that order, and the market's close-outs
-//!   then run at the same price.
+//!   `PositionLevels::sequence`), then every other waiting and triggered order in order id order. A level a fill's
+//!   move of the stress level brings within reach fills before the next order, among the closes left, and the
+//!   levels are counted once more after the last order. Each fill pays the spread of the stress level in force;
+//!   house caps and margin apply to each in that order, and the market's close-outs then run at the same price.
 
 mod bounds;
 mod reopen;
@@ -93,9 +93,9 @@ impl Engine {
     /// From `V112`, brings `market`'s pre-open window to the sequenced time, given whether its session has it
     /// open (`scheduled`), and returns whether it reads as open: in its session and in no window, or opened for
     /// its reopening once its window ended (`Engine::open_reopenings`). A market shut now that opens within the
-    /// session window enters one ending at the open; one in its session that read as shut, was in no window and
-    /// has been marked before enters one that has already ended, so it reopens through it. A market listed afresh,
-    /// never marked, opens as it always has.
+    /// session window enters one ending at the open, marked or not; one in its session that read as shut, was in no
+    /// window and has been marked before enters one that has already ended, so it reopens through it. A market
+    /// listed afresh and never marked, found in its session, opens as it always has.
     pub(crate) fn refresh_pre_open(&mut self, market: MarketId, scheduled: bool, events: &mut Vec<Event>) -> bool {
         let state = &self.markets[&market];
         let (now, was_open) = (self.now, state.open);
@@ -122,6 +122,15 @@ impl Engine {
             self.extend_pre_open(market, until, events);
         }
         scheduled && until.is_none_or(|until| now >= until && was_open)
+    }
+
+    /// From `V112`, whether `market` was in a pre-open window at `at`, a boundary the command walks to at or before the
+    /// sequenced time: in one now, unless the last resumption after a rollback opened it after `at`, which then fell
+    /// in the span rolled back or before it. A session's window never covers its own close, so at a weekend gap's
+    /// start only a rollback's can.
+    pub(crate) fn in_window_at(&self, market: MarketId, at: Millis) -> bool {
+        let resumed_after = self.rollback.as_ref().is_some_and(|rollback| rollback.resumed_at_ms > at);
+        self.markets[&market].pre_open.is_some() && !resumed_after
     }
 
     /// From `V112`, whether `market` is in its session past its pre-open window's end, waiting for the index it reopens

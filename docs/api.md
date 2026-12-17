@@ -899,7 +899,9 @@ the same pricing and checks an order runs. `reduce_only` is optional and false b
 applies only to a buy in a knock-out market, where it is the level the order would name, as described under
 [Knock-outs](#knock-outs). Screening and an order's take profit and stop loss are not part of it. The answer is read off the server's copy of the
 account, like the account read, and is limited by the client's request rate like every read. It answers
-404 for an account that has never been credited, and 400 for a malformed address or parameter.
+404 for an account that has never been credited, and 400 for a malformed address or parameter. In a
+market's pre-open window, which prices nothing, it answers `market_closed`, while the order route takes
+the market order to wait for the reopening.
 
 ```json
 {"seq": 4211, "account": "0x…", "market": 1, "side": "sell", "qty": "10", "reduce_only": true,

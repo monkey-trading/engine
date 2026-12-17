@@ -221,6 +221,67 @@ fn a_weekend_close_out_a_catch_up_owes_runs_though_the_market_reopens_through_a_
 }
 
 #[test]
+fn a_weekend_close_out_owed_from_before_a_resumption_runs_though_the_resumption_opened_a_window() {
+    let windows = Some(crate::common::pre_open::windows());
+    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
+    for params in [v54_params(), params_with(pairs(5_000))] {
+        let mut h = genesis_with(
+            ProtocolVersion::LATEST,
+            globex(vec![]),
+            OIL_WEEKEND_BPS,
+            0,
+            ProtocolParams { pre_open: windows, ..params },
+        );
+        let a = client(&mut h, 1, "100000");
+        // A's $1.96M long at the 1% band, opened on Thursday, is under its 7.5% weekend margin.
+        h.advance_to(chicago(2026, 10, 22, 10, 0));
+        h.price(OIL, "70");
+        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
+        let close = chicago(2026, 10, 23, 16, 0);
+        h.advance_to(close - 10 * 60_000);
+        h.price(OIL, "70");
+        let checkpoint = h.log.len() as u64 - 1;
+        // The node resumes ten minutes after the gap's start, from the checkpoint before it: the gap's close-out, which
+        // no command has walked, runs at the next command though oil is in the resumption's window.
+        h.advance_to(close + 10 * 60_000);
+        resume(&mut h, rollback(checkpoint, close - 10 * 60_000, close + 5 * 60_000));
+        h.advance_to(close + 11 * 60_000);
+        let events = h.cmd(engine_core::command::Command::Tick);
+        assert!(events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
+        assert_eq!(h.engine.accounts()[&a.account].positions.get(&OIL), None);
+    }
+}
+
+#[test]
+fn a_level_an_order_after_the_closes_brings_within_reach_fills_before_the_next_order() {
+    // House NAV of 100m and a 50% BTC cap, and level 1 at 80% use, which doubles a close's band and floors it at 5bp.
+    let (mut h, _, _) = genesis();
+    let (c, d, x) = (client(&mut h, 3, "10000000"), client(&mut h, 4, "10000000"), client(&mut h, 5, "10000000"));
+    let y = client(&mut h, 6, "10000000");
+    let (first, second) = if c.account < d.account { (c, d) } else { (d, c) };
+    h.price(BTC, "101000");
+    only_fill(&trade(&mut h, &x, BTC, Side::Sell, "105", "101000"));
+    only_fill(&trade(&mut h, &first, BTC, Side::Buy, "210", "101000"));
+    only_fill(&trade(&mut h, &second, BTC, Side::Buy, "210", "101000"));
+    let (checkpoint, now) = (h.log.len() as u64 - 1, h.ts);
+    resume(&mut h, rollback(checkpoint, now - 1_000, now));
+    // In the window the later account sets its stop loss first; Y's buy and then X's, neither reduce-only, wait.
+    assert!(!set(&mut h, &second, BTC, levels(None, Some("99930"))).is_empty());
+    assert!(!set(&mut h, &first, BTC, levels(None, Some("99930"))).is_empty());
+    let [y_buy] = accepted(&trade(&mut h, &y, BTC, Side::Buy, "105", "101000"))[..] else { panic!("one order") };
+    let [x_buy] = accepted(&trade(&mut h, &x, BTC, Side::Buy, "1", "101000"))[..] else { panic!("one order") };
+    // At 100,000 Y's buy takes the house to 84% of its cap, level 1, where both stops are within reach: they fill
+    // in the order they were set before X's buy, which was placed after Y's.
+    h.advance_to(now + ROLLBACK_MS);
+    let events = h.price(BTC, "100000");
+    assert!(events.contains(&Event::StressChanged { market: BTC, level: 1 }), "{events:?}");
+    let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.account, fill.order_id)).collect();
+    let accounts: Vec<_> = filled.iter().map(|(account, _)| *account).collect();
+    assert_eq!(accounts, [y.account, second.account, first.account, x.account], "{events:?}");
+    assert_eq!((filled[0].1, filled[3].1), (y_buy, x_buy));
+}
+
+#[test]
 fn a_level_a_close_brings_within_reach_fills_in_sequence_order_among_the_closes_left() {
     // House NAV of 100m and a 50% BTC cap, and level 1 at 80% use, which doubles a close's band and floors it at 5bp.
     let (mut h, _, _) = genesis();

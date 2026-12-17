@@ -316,11 +316,11 @@ impl Engine {
             .filter_map(|id| {
                 let fill = match ctx {
                     CloseoutContext::Price { .. } => self.tradeable_index(*id)?,
-                    CloseoutContext::Weekend { closing, .. } => {
+                    CloseoutContext::Weekend { at, closing, .. } => {
                         let market = self.markets.get(id).filter(|_| closing.contains(id))?;
                         let unconvertible =
                             market.spec.quote_currency.fx_market().is_some() && market.fx_mark.is_none();
-                        if market.corporate_action_blocked || unconvertible || market.pre_open.is_some() {
+                        if market.corporate_action_blocked || unconvertible || self.in_window_at(*id, at) {
                             return None;
                         }
                         (market.mark?, market.fx_mark)
