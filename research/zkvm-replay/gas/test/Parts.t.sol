@@ -112,4 +112,68 @@ contract Parts {
         emit log_named_uint("gas_per_poseidon2_babybear_width16", (start - gasleft()) / reps);
         require(s[0] < P, "kept");
     }
+
+    /// The same permutation's operations in assembly, as a verifier tuned for gas would run them: the state
+    /// in scratch memory, no bounds checks. `degree` is the S-box's (7 over BabyBear, 3 over KoalaBear) and
+    /// `partialRounds` the number of partial rounds (13 and 20), at width 16 with 8 full rounds.
+    function poseidon2Assembly(uint256 p, uint256 degree, uint256 partialRounds) internal pure returns (uint256 out) {
+        assembly {
+            let s := mload(0x40)
+            for { let i := 0 } lt(i, 16) { i := add(i, 1) } { mstore(add(s, mul(i, 32)), add(i, 1)) }
+            function sbox(x, q, d) -> y {
+                let x2 := mulmod(x, x, q)
+                y := mulmod(x2, x, q)
+                if eq(d, 7) {
+                    y := mulmod(mulmod(y, y, q), x, q)
+                }
+            }
+            for { let round := 0 } lt(round, 8) { round := add(round, 1) } {
+                let sum := 0
+                for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
+                    let at := add(s, mul(i, 32))
+                    let x := sbox(addmod(mload(at), add(round, i), p), p, degree)
+                    mstore(at, x)
+                    sum := addmod(sum, x, p)
+                }
+                for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
+                    let at := add(s, mul(i, 32))
+                    let x := mload(at)
+                    mstore(at, addmod(addmod(x, x, p), sum, p))
+                }
+            }
+            for { let round := 0 } lt(round, partialRounds) { round := add(round, 1) } {
+                mstore(s, sbox(addmod(mload(s), round, p), p, degree))
+                let sum := 0
+                for { let i := 0 } lt(i, 16) { i := add(i, 1) } { sum := addmod(sum, mload(add(s, mul(i, 32))), p) }
+                for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
+                    let at := add(s, mul(i, 32))
+                    mstore(at, addmod(mulmod(mload(at), add(i, 2), p), sum, p))
+                }
+            }
+            out := mload(s)
+        }
+    }
+
+    function test_poseidon2_babybear_width16_assembly() public {
+        uint256 reps = 50;
+        uint256 out;
+        uint256 start = gasleft();
+        for (uint256 r = 0; r < reps; r++) {
+            out ^= poseidon2Assembly(P, 7, 13);
+        }
+        emit log_named_uint("gas_per_poseidon2_babybear_width16_assembly", (start - gasleft()) / reps);
+        require(out < P, "kept");
+    }
+
+    function test_poseidon2_koalabear_width16_assembly() public {
+        uint256 koalaBear = 2130706433; // 2^31 - 2^24 + 1
+        uint256 reps = 50;
+        uint256 out;
+        uint256 start = gasleft();
+        for (uint256 r = 0; r < reps; r++) {
+            out ^= poseidon2Assembly(koalaBear, 3, 20);
+        }
+        emit log_named_uint("gas_per_poseidon2_koalabear_width16_assembly", (start - gasleft()) / reps);
+        require(out < koalaBear, "kept");
+    }
 }

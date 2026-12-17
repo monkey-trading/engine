@@ -13,12 +13,13 @@
 //! `zkreplay-witness <capture dir> <out dir> [variant ...]` writes `<out>/<case>.<variant>.bin` and
 //! appends a line per witness to `<out>/witnesses.jsonl`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use zkreplay_step::trie::{Hash, Node};
 use zkreplay_step::{NoTracker, Witness};
@@ -57,15 +58,19 @@ fn addresses(value: &Value, into: &mut BTreeSet<String>) {
     }
 }
 
-/// The accounts whose entries differ between `pre` and `post`.
-fn changed_accounts(pre: &Map<String, Value>, post: &Map<String, Value>, maps: &[String]) -> BTreeSet<String> {
+/// The accounts whose entries differ between `pre` and the encoding `post`, whose entries are decoded
+/// one at a time so a large book is never held twice.
+fn changed_accounts(pre: &Map<String, Value>, post: &[u8], maps: &[String]) -> BTreeSet<String> {
+    type Raw = BTreeMap<String, Box<RawValue>>;
+    let post: Raw = serde_json::from_slice(post).expect("the post-state encodes as an object");
     let mut changed = BTreeSet::new();
     let empty = Map::new();
     for field in maps {
         let before = pre.get(field).and_then(Value::as_object).unwrap_or(&empty);
-        let after = post.get(field).and_then(Value::as_object).unwrap_or(&empty);
+        let after: Raw = post.get(field).map_or_else(Raw::new, |raw| serde_json::from_str(raw.get()).expect("a map"));
+        let decoded = |key: &str| after.get(key).map(|raw| serde_json::from_str::<Value>(raw.get()).expect("an entry"));
         for key in before.keys().chain(after.keys()) {
-            if before.get(key) != after.get(key) {
+            if before.get(key) != decoded(key).as_ref() {
                 changed.insert(key.to_lowercase());
             }
         }
@@ -95,7 +100,17 @@ fn holders(state: &Map<String, Value>, markets: &BTreeSet<String>) -> BTreeSet<S
 /// without each market's resting orders and binary holders, which no leaf holds and the step rebuilds
 /// from the accounts (`Engine::rebuild_resting`).
 fn prune(state: &Map<String, Value>, maps: &[String], keep: Option<&BTreeSet<String>>) -> Map<String, Value> {
-    let mut out = state.clone();
+    // Each account map is copied with only the accounts kept, so a large book is not copied whole.
+    let kept = |field: &String, value: &Value| match (keep, value) {
+        (Some(keep), Value::Object(map)) if maps.contains(field) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| keep.contains(&key.to_lowercase()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        ),
+        _ => value.clone(),
+    };
+    let mut out: Map<String, Value> = state.iter().map(|(field, value)| (field.clone(), kept(field, value))).collect();
     if let Some(Value::Object(markets)) = out.get_mut("markets") {
         for market in markets.values_mut().filter_map(Value::as_object_mut) {
             for field in ["resting", "binary_holders"] {
@@ -108,11 +123,6 @@ fn prune(state: &Map<String, Value>, maps: &[String], keep: Option<&BTreeSet<Str
         }
     }
     let Some(keep) = keep else { return out };
-    for field in maps {
-        if let Some(Value::Object(map)) = out.get_mut(field) {
-            map.retain(|key, _| keep.contains(&key.to_lowercase()));
-        }
-    }
     for field in ["credited_refs", "staking_refs"] {
         if let Some(Value::Array(refs)) = out.get_mut(field) {
             refs.retain(|r| r.as_str().is_some_and(|r| keep.iter().any(|a| r.to_lowercase().contains(a.as_str()))));
@@ -170,19 +180,25 @@ fn main() {
         leaves.sort();
         let full = Node::build(&leaves);
         assert_eq!(full.hash(), pre_root, "{case}: the encoding's leaves give the captured parent root");
+        let state_leaves = leaves.len();
+        drop(leaves);
         engine.apply(&sequenced).expect("applies");
-        let mut after = full.clone();
-        for (key, value) in engine.witness_changed_leaves() {
-            after.write(&key.0, value.map(|v| v.0)).expect("a full tree holds every path");
+        let writes = engine.witness_changed_leaves();
+        let mut after = full.part(&sorted_keys(&writes));
+        for (key, value) in writes {
+            after.write(&key.0, value.map(|v| v.0)).expect("the part holds every written path");
         }
         assert_eq!(after.hash(), post_root, "{case}: the full tree's writes give the captured post-state root");
+        drop(after);
 
-        let pre: Value = serde_json::from_slice(&state_bytes).expect("json");
-        let post = serde_json::to_value(&engine).expect("encodes");
+        let post = serde_json::to_vec(&engine).expect("encodes");
         drop(engine);
-        let (pre, post) = (pre.as_object().expect("an object"), post.as_object().expect("an object"));
+        let pre: Value = serde_json::from_slice(&state_bytes).expect("json");
+        drop(state_bytes);
+        let pre = pre.as_object().expect("an object");
         let maps = account_maps(pre);
-        let mut named = changed_accounts(pre, post, &maps);
+        let mut named = changed_accounts(pre, &post, &maps);
+        drop(post);
         addresses(&serde_json::from_slice::<Value>(&command).expect("json"), &mut named);
         let total_accounts = pre.get("accounts").and_then(Value::as_object).map_or(0, Map::len);
 
@@ -245,7 +261,7 @@ fn main() {
                 "accounts": keep.as_ref().map_or(total_accounts, BTreeSet::len), "total_accounts": total_accounts,
                 "engine_bytes": given.len(), "witness_bytes": bytes.len(),
                 "trie_leaves": trie_leaves, "trie_nodes": trie_nodes, "trie_hashes": trie_hashes,
-                "state_leaves": leaves.len(), "events": result.1,
+                "state_leaves": state_leaves, "events": result.1,
             });
             println!("{line}");
             let mut log =
