@@ -1,6 +1,7 @@
 //! A promotion's `verifyHead` is a call of the caller's account like any other: read before the account's send lock,
 //! which the member's fallback fixer shares, and sent under it, so no other send of the account comes between it and
-//! the promotion, and its failures raise `liveness_caller_unfunded` or `liveness_caller_send_failed`.
+//! the promotion, and its failures raise `liveness_caller_unfunded` or `liveness_caller_send_failed`. A `verifyHead`
+//! the chain refuses lets the promotion go at once; one whose send fails holds it for a heartbeat interval.
 
 use std::sync::Arc;
 
@@ -130,4 +131,34 @@ async fn a_failed_verify_head_send_pages_the_send_episode() {
     tokio::time::sleep(POLLS).await;
     task.abort();
     assert_eq!(named(&router.take(), "liveness_caller_send_failed"), (0, 1));
+}
+
+/// A `verifyHead` the chain's estimate refuses, as for a half that does not verify, leaves the verified head standing:
+/// the promotion goes at once.
+#[tokio::test(start_paused = true)]
+async fn a_refused_verify_head_lets_the_promotion_go_at_once() {
+    let caller = caller();
+    let sent = caller.sending.clone();
+    sent.refuses.lock().unwrap().push((LOG_HEADS, verifyHeadCall::SELECTOR));
+    let task = tokio::spawn(caller.run());
+    tokio::time::sleep(POLLS).await;
+    task.abort();
+    assert_eq!(sent_calls(&sent).first(), Some(&"promote"), "the promotion goes at the first poll");
+}
+
+/// A `verifyHead` whose send fails holds the promotion until the failures have lasted a heartbeat interval of chain
+/// time.
+#[tokio::test(start_paused = true)]
+async fn a_failed_verify_head_send_holds_the_promotion_for_a_heartbeat_interval() {
+    let caller = caller();
+    let chain = caller.chain.clone();
+    let sent = caller.sending.clone();
+    sent.fails.lock().unwrap().push((LOG_HEADS, verifyHeadCall::SELECTOR, "nonce too low"));
+    let task = tokio::spawn(caller.run());
+    tokio::time::sleep(POLLS * 2).await;
+    assert!(sent_calls(&sent).is_empty(), "the promotion waits while the send fails");
+    chain.set(|state| state.time += state.interval);
+    tokio::time::sleep(POLLS).await;
+    task.abort();
+    assert!(sent_calls(&sent).contains(&"promote"), "and goes a heartbeat interval after the first failure");
 }

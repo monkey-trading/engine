@@ -25,6 +25,8 @@ mod verify_head;
 type SentCall = (Address, Vec<u8>);
 /// The calls to an address whose data starts with a selector, and the message they fail with.
 type Failing = (Address, [u8; 4], &'static str);
+/// The calls to an address whose data starts with a selector.
+type Selected = (Address, [u8; 4]);
 
 /// The calls sent, and what the endpoint answers.
 #[derive(Clone, Default)]
@@ -40,6 +42,8 @@ struct Sent {
     down: Arc<Mutex<bool>>,
     /// Calls to an address whose data starts with a selector fail, with the message.
     fails: Arc<Mutex<Vec<Failing>>>,
+    /// Estimates of the calls to an address whose data starts with a selector refused: the chain would refuse them.
+    refuses: Arc<Mutex<Vec<Selected>>>,
     /// The balance reads asked for, one a chain read.
     balance_reads: Arc<Mutex<u32>>,
 }
@@ -60,7 +64,8 @@ impl Sending for Sent {
         if *self.unowned.lock().unwrap() {
             return Err(KeyHolderRefused.into());
         }
-        if *self.refused.lock().unwrap() {
+        let refuses = self.refuses.lock().unwrap().iter().any(|(at, selector)| *at == to && data.starts_with(selector));
+        if *self.refused.lock().unwrap() || refuses {
             return Ok(None);
         }
         self.calls.lock().unwrap().push((to, data));
