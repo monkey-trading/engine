@@ -8,9 +8,10 @@ cycles of an SP1 proof come from the step's execution (`exec-a100k.jsonl`, the `
 witness); a RISC Zero proof reports its own, `user_cycles` and `total_cycles`, which includes the padding of
 each segment to a power of two. The CPU time is the user and system time of every thread of the prover.
 
-Where a zkVM proved two steps of different sizes, its CPU time is taken as a line in the cycles through the
-two (fixed + per_cycle x cycles), which carries the prover's fixed cost, and each command's CPU time is the
-line's value at its cycles. The line through two points is an estimate: the README says so wherever it uses it.
+Where a zkVM proved at two or more distinct cycle counts, its CPU time is taken as a line in the cycles
+through the smallest and the largest count (fixed + per_cycle x cycles; runs at one count are averaged), and
+each command's CPU time is the line's value at its cycles, whether or not they lie between the two. The line
+is an estimate: the README says so wherever it uses it, and outside the two points it is an extrapolation.
 """
 
 import json
@@ -46,8 +47,25 @@ def command_of(witness):
     return os.path.basename(witness).removesuffix(".pruned.bin")
 
 
-def finished(runs):
-    return [r for r in runs if r.get("exit") == 0 and not r.get("stopped_by_cap") and not r.get("stopped_by_timeout")]
+def finished(run):
+    """Whether the proof ran to the end: it exited 0 and neither the cap nor the time limit stopped it."""
+    return run.get("exit") == 0 and not run.get("stopped_by_cap") and not run.get("stopped_by_timeout")
+
+
+def average(by_cycles):
+    """The points of finished runs: (cycles, CPU seconds, wall seconds), one per distinct cycle count, the mean
+    of the runs at it, smallest first. `by_cycles` maps cycles to the (CPU, wall) seconds of each run."""
+    return sorted((n, sum(c for c, _ in rs) / len(rs), sum(w for _, w in rs) / len(rs)) for n, rs in by_cycles.items())
+
+
+def fit(points):
+    """The line CPU seconds = fixed + per x cycles through the smallest and the largest point, and the mean
+    hardware threads busy; None unless there are two distinct cycle counts."""
+    if len(points) < 2:
+        return None
+    (n1, c1, w1), (n2, c2, w2) = points[0], points[-1]
+    per = (c2 - c1) / (n2 - n1)
+    return {"fixed": c1 - per * n1, "per": per, "busy": (c1 + c2) / (w1 + w2), "low": n1, "high": n2}
 
 
 def main():
@@ -56,7 +74,7 @@ def main():
     cycles = step_cycles(results)
     print("| Run | Cycles | Padded cycles | Wall time | CPU time | Cores busy | Peak memory | Load at start | Proof |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    points = {"sp1-keccak": [], "risc0": []}
+    points = {"sp1-keccak": {}, "risc0": {}}  # cycles -> the CPU and wall seconds of each finished run at them
     for run in runs:
         zkvm = "sp1-keccak" if run["run"].startswith("sp1") else "risc0"
         command = command_of(run["witness"]) if "witness" in run else None
@@ -67,16 +85,19 @@ def main():
         else:
             n, padded = run.get("user_cycles", 0), run.get("total_cycles", 0)
         cpu = run["user_s"] + run["sys_s"]
-        status = "stopped by the memory cap" if run.get("stopped_by_cap") else (
-            "stopped by the time limit" if run.get("stopped_by_timeout") else "")
+        status = "" if finished(run) else (
+            "stopped by the memory cap" if run.get("stopped_by_cap") else (
+                "stopped by the time limit" if run.get("stopped_by_timeout") else f"failed, exit {run.get('exit')}"))
         size = run.get("proof_bytes") or run.get("seal_bytes") or 0
         print(f"| {run['run']} | {n / 1e6:.1f}M | {padded / 1e6:.1f}M | {run['wall_s'] / 3600:.2f} h | {cpu / 3600:.1f} h | "
-              f"{cpu / run['wall_s']:.1f} | {run['peak_footprint_mib']:,} MiB | {run['load_average_at_start']} | "
+              f"{cpu / max(run['wall_s'], 1e-9):.1f} | {run['peak_footprint_mib']:,} MiB | {run['load_average_at_start']} | "
               f"{status or f'{size:,} bytes'} |")
         usable = command in {c for c, _ in cycles} or (zkvm == "risc0" and "loop" in run["run"])
         if not status and usable:
-            points[zkvm].append((padded if zkvm == "risc0" else n, cpu, run["wall_s"]))
+            points[zkvm].setdefault(padded if zkvm == "risc0" else n, []).append((cpu, run["wall_s"]))
     print()
+    # Runs of one step repeat its cycles; each distinct cycle count is one point, the mean of its runs.
+    points = {z: average(by) for z, by in points.items()}
     for zkvm, pts in points.items():
         for n, cpu, wall in pts:
             print(f"{zkvm}: {n / 1e6:.1f}M cycles, {n / cpu:.0f} cycles per CPU-second, {cpu / n * 1e6 / 3600:.2f} CPU-hours "
@@ -85,13 +106,13 @@ def main():
     print("| Command | zkVM | Cycles | CPU-hours, estimated | Hours on the host, estimated | Hours on 64 cores, estimated |")
     print("| --- | --- | --- | --- | --- | --- |")
     for zkvm, pts in points.items():
-        if len(pts) < 2:
+        line = fit(pts)
+        if line is None:
+            print(f"<!-- {zkvm}: fewer than two distinct cycle counts proved, so no line -->")
             continue
-        (n1, c1, w1), (n2, c2, w2) = sorted(pts)[:2]
-        per = (c2 - c1) / (n2 - n1)
-        fixed = c1 - per * n1
-        busy = (c1 + c2) / (w1 + w2)
-        print(f"<!-- {zkvm}: CPU seconds = {fixed:.0f} + {per * 1e6:.1f} a million cycles; {busy:.1f} cores busy -->")
+        fixed, per, busy, n1, n2 = line["fixed"], line["per"], line["busy"], line["low"], line["high"]
+        print(f"<!-- {zkvm}: CPU seconds = {fixed:.0f} + {per * 1e6:.1f} a million cycles, through {n1 / 1e6:.1f}M and "
+              f"{n2 / 1e6:.1f}M cycles; {busy:.1f} cores busy -->")
         for (command, z), (n, padded) in sorted(cycles.items(), key=lambda kv: kv[1][0]):
             if z != zkvm:
                 continue
