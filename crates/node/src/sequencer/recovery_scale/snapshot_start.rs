@@ -107,7 +107,11 @@ fn dev_scenario_snapshot_start() {
             .expect("the newest snapshot is usable");
         assert_eq!(start.snapshot.offset, at, "the start takes the newest snapshot");
         let mut read = 0;
-        let trust = (Some(DOMAIN), Some(signer), None);
+        // Anchored at the snapshot's checkpoint, as a start is at the vault's finalized one at or past it.
+        let anchor = &start.snapshot.checkpoint;
+        let parent =
+            crate::log::CheckpointParent { has_checkpoint: true, seq: anchor.seq, root: anchor.root.parse().unwrap() };
+        let trust = (Some(DOMAIN), Some(signer), Some(parent));
         let workers = ReplayWorkers::available();
         let observe = |_: &LogEntry| read += 1;
         let started = std::time::Instant::now();

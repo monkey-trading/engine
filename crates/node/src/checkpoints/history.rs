@@ -100,8 +100,9 @@ pub(crate) async fn accepted_history(
 }
 
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
-/// as its parent, superseding the links after it, which only the key that signed all of them does, as the vault
-/// refused one of them for good and the node signed the next over its parent. Another key's chain beside them breaks.
+/// as its parent, superseding the links after it, which only the key that signed all of them does, at a later seq than
+/// any of them, as the vault refused one of them for good and the node signed the next over its parent. Another key's
+/// chain beside them, or a checkpoint repeated, breaks.
 pub(crate) struct SignedChain {
     links: Vec<(CheckpointParent, Option<AccountId>)>,
 }
@@ -135,11 +136,13 @@ impl SignedChain {
         Ok(())
     }
 
-    /// The link `checkpoint` names as its parent, when every link after it is its signer's.
+    /// The link `checkpoint` names as its parent, when every link after it is its signer's, at an earlier seq.
     fn at(&self, checkpoint: &Checkpoint) -> Option<usize> {
         let (parent, signer) = (checkpoint.parent?, checkpoint.signer.parse::<AccountId>().ok()?);
         let at = self.links.iter().rposition(|(link, _)| *link == parent)?;
-        self.links[at + 1..].iter().all(|(_, by)| *by == Some(signer)).then_some(at)
+        let superseded = &self.links[at + 1..];
+        let later = superseded.last().is_none_or(|(tip, _)| checkpoint.seq > tip.seq);
+        (later && superseded.iter().all(|(_, by)| *by == Some(signer))).then_some(at)
     }
 }
 
@@ -177,6 +180,7 @@ mod tests {
         assert_eq!(chain.tip(), link(5), "4 superseded 3, and 5 extends 4");
         assert!(!chain.extends(&checkpoint(6, 3, 7)), "3 left the chain");
         assert!(!chain.extends(&checkpoint(6, 2, 8)), "another key supersedes none of the first's links");
+        assert!(!chain.extends(&checkpoint(5, 4, 7)), "a checkpoint repeated supersedes nothing");
         assert!(chain.take(&checkpoint(6, 9, 7)).is_err(), "a parent the chain never held");
         chain.take(&checkpoint(6, 1, 7)).unwrap();
         assert_eq!(chain.tip(), link(6), "back to the start");

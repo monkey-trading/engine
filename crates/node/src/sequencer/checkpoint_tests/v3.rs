@@ -80,6 +80,7 @@ fn a_ranged_audit_from_the_logs_start_checks_v3_prefixes() {
     seq.flush().unwrap();
     drop(seq);
     let (snapshots, signer) = (scratch_dir("checkpoint-v3-ranged-none"), key_account(&EnclaveKey::test_key()));
+    std::fs::create_dir_all(&snapshots).unwrap();
     let last = last_checkpoint(&dir);
     let ranged = |dir: &std::path::Path| {
         let checks = (crate::log::SealChecks::RunEnds, &crate::sequencer::Identities::new());

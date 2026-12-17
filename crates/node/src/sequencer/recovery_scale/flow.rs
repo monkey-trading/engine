@@ -200,13 +200,29 @@ impl Node {
         let (published, manifest) = watch::channel(Manifest::default());
         let (sealing, stream) = pairing.map_or((None, broadcast::channel(16).0), |p| (Some(p.sealing), p.stream));
         let paired = sealing.is_some();
-        let cfg = config(dir, clock.clone(), sink, published, sealing);
+        // Anchored where the replay was, as a node's with a vault at the vault's finalized checkpoint: a start from a
+        // snapshot or a replica holds no prefix points from the log's start, which a checkpoint over none would need.
+        // A paired start keeps the scenario's own reports, its cache carrying the points from its base.
+        let anchor = log.replayed.recovery_anchor_work.as_ref().map(|work| &work.checkpoint).filter(|_| !paired);
+        let parent = anchor.map(|cp| crate::log::CheckpointParent {
+            has_checkpoint: true,
+            seq: cp.seq,
+            root: cp.root.parse().unwrap(),
+        });
+        let cfg = SequencerConfig {
+            checkpoint_parent: parent.unwrap_or_default(),
+            ..config(dir, clock.clone(), sink, published, sealing)
+        };
         if paired {
             log.validate_recovery(&cfg, AccountId(key.address()))?;
         }
         let mut seq = Sequencer::recover_from(log, cfg, key, stream, mpsc::unbounded_channel().0)?;
         if paired {
             seq.track_stats(stats());
+        }
+        // The poster's first report: the anchor final, with the collateral reconciled.
+        if let Some(anchor) = parent {
+            seq.checkpoint_status(Some(anchor.seq), Some(Health::Healthy))?;
         }
         Ok(Node { seq, clock, queued, manifest, checkpoint: None, pending: 0 })
     }
