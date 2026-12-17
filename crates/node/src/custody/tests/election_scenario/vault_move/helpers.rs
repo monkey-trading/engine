@@ -65,6 +65,7 @@ pub(super) async fn settled_checkpoint(node: &Node, chain: &Chain) -> u64 {
 /// a checkpoint the minter's vault accepted, returning what `account` received.
 pub(super) async fn claim_monkey(chain: &Chain, node: &Node, account: Address, entitled: TokenUnits) -> U256 {
     let proof = posted_entitlement(node, AccountId(account.into()), entitled).await;
+    crate::test_support::past_window(&chain.provider, AccountId(chain.vault.into()), proof.seq).await;
     // The claim lands in a block no earlier than the engine's time, so the minter has released what it allocated.
     let now = u64::try_from(node.clock.now_ms() / 1000).unwrap();
     if chain.latest_timestamp().await < now {

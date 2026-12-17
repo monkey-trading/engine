@@ -249,7 +249,7 @@ async fn a_retirement_seen_before_the_first_finalized_checkpoint_reaches_the_seq
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1)));
+    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1), Default::default()));
     let Request::CheckpointStatus { posted: None, health: None, lifecycle: Some(evidence), .. } =
         status_rx.recv().await.unwrap()
     else {
@@ -282,7 +282,7 @@ async fn a_retirement_with_an_older_finalized_checkpoint_reaches_the_sequencer()
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1)));
+    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1), Default::default()));
     let Request::CheckpointStatus { posted: None, health: None, lifecycle: Some(evidence), .. } =
         status_rx.recv().await.unwrap()
     else {
@@ -336,7 +336,7 @@ async fn one_status(poster: Poster<Chain>, work: Work) -> Request {
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1)));
+    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(1), Default::default()));
     let status = status_rx.recv().await.unwrap();
     task.abort();
     status

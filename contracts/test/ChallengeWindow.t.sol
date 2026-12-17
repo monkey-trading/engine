@@ -66,6 +66,19 @@ contract ChallengeWindowTest is WithdrawalTest {
         assertEq(usdc.balanceOf(staker), 50e6);
     }
 
+    /// A claim the vault would never pay is refused for that reason first, not for a window that waiting ends.
+    function test_aRetiredSignerOrAnEndedEpochIsNamedBeforeTheWindow() public {
+        _distributionLeaf(50e6);
+        _postTree(10);
+        vm.prank(multisig);
+        vault.retireSigner();
+        vm.expectRevert(Vault.NoSigner.selector);
+        vault.claimRoot(10);
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY), TEST_PQ_KEY)));
+        vm.expectRevert(Vault.InvalidSignerEpoch.selector);
+        vault.claimRoot(10);
+    }
+
     function test_anOlderCheckpointPastItsWindowPaysWhileANewerIsInsideItsOwn() public {
         uint256 first = _approvalLeaf(0, 1e6);
         uint256 second = _approvalLeaf(1, 1e6);

@@ -58,9 +58,15 @@ async fn next_checkpoint(node: &Node) {
     node.checkpoint().await;
 }
 
-/// Tells the sequencer the vault's latest checkpoint is the one at `seq`, as the poster does.
+/// Tells the sequencer the vault's latest checkpoint is the one at `seq`, whose challenge window ends at
+/// `window_end(seq)`, as the poster does.
 async fn vault_accepts(node: &Node, seq: u64) {
-    report_latest(node, LatestCheckpoint { seq, claimable: true }).await;
+    report_latest(node, LatestCheckpoint { seq, claimable: true, payable_from: Some(window_end(seq)) }).await;
+}
+
+/// The end of the challenge window `vault_accepts` reports for the checkpoint at `seq`.
+fn window_end(seq: u64) -> u64 {
+    1_800_003_600 + seq
 }
 
 /// Tells the sequencer the vault's latest checkpoint, as the poster does.
@@ -109,6 +115,7 @@ async fn a_lagging_vault_gets_the_proof_at_its_accepted_checkpoint_and_a_caught_
         (body["accepted_seq"].as_u64(), body["newest_seq"].as_u64(), body["claimable"].as_bool()),
         (Some(accepted), Some(newest), Some(true)),
     );
+    assert_eq!(body["payable_from"].as_u64(), Some(window_end(accepted)), "the vault pays it once the window ends");
 
     // The vault catches up: the newest checkpoint's proof is the accepted one.
     vault_accepts(&node, newest).await;
@@ -117,6 +124,7 @@ async fn a_lagging_vault_gets_the_proof_at_its_accepted_checkpoint_and_a_caught_
     assert_eq!(proof.seq, newest);
     assert!(proof.verify(logged_root(&node.entries(), newest)));
     assert_eq!((body["accepted_seq"].as_u64(), body["claimable"].as_bool()), (Some(newest), Some(true)));
+    assert_eq!(body["payable_from"].as_u64(), Some(window_end(newest)));
 }
 
 #[tokio::test]
@@ -205,7 +213,7 @@ async fn a_change_of_signer_ends_what_is_claimable_until_the_next_one_records_a_
     let newest = *checkpoints(&node).last().unwrap();
 
     // The signer that recorded the vault's latest is replaced or retired.
-    report_latest(&node, LatestCheckpoint { seq: accepted, claimable: false }).await;
+    report_latest(&node, LatestCheckpoint { seq: accepted, claimable: false, payable_from: None }).await;
     let (_, body) = node.get(&route(trader)).await;
     assert_eq!(proof_of(&body).seq, newest, "the old epoch's root is no longer served");
     assert_eq!((body["accepted_seq"].clone(), body["claimable"].clone()), (Value::Null, json!(false)));

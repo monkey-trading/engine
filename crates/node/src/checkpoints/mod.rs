@@ -21,7 +21,10 @@ mod rpc;
 pub(crate) mod setup;
 pub(crate) mod signature;
 pub(crate) mod store;
+mod times;
 pub(crate) use rpc::{CheckpointRpc, Superseded, Takeover};
+pub use times::CheckpointTimes;
+pub(crate) use times::{TIMES_PER_READ, TimesRegistry};
 mod chain;
 pub(crate) use chain::{Assigned, CheckpointChain, CurrentRelease, HandoverSource, RegistryOperator, ScheduledTurn};
 
@@ -170,6 +173,9 @@ pub struct LatestCheckpoint {
     /// Whether a claim can prove against it: the signer that recorded it is still in force, neither
     /// replaced nor retired.
     pub claimable: bool,
+    /// When its challenge window ends, from which a claim proven against it pays, while it is claimable; none
+    /// from an adapter with no checkpoint store.
+    pub payable_from: Option<u64>,
 }
 
 /// Latest inclusion is progress; only final custody-policy state authorizes signature release.
@@ -298,10 +304,11 @@ impl<R: CheckpointChain> Poster<R> {
         tx: mpsc::Sender<Request>,
         recovery: Vec<Work>,
     ) -> anyhow::Result<()> {
-        self.run_with_approvals(rx, tx, recovery, Default::default()).await
+        self.run_with_approvals(rx, tx, recovery, Default::default(), Default::default()).await
     }
 
-    /// Polls bounded pages of replay-registered approvals while extending the checkpoint chain.
+    /// Polls bounded pages of replay-registered approvals while extending the checkpoint chain, and reads the
+    /// times of the checkpoints `times` names at each finalized observation.
     /// Error cases:
     /// - the sequencer disappears, registry is poisoned, or two observations in a row conflict
     pub async fn run_with_approvals(
@@ -310,6 +317,7 @@ impl<R: CheckpointChain> Poster<R> {
         tx: mpsc::Sender<Request>,
         recovery: Vec<Work>,
         approvals: ApprovalRegistry,
+        times: TimesRegistry,
     ) -> anyhow::Result<()> {
         let mut approval_cursor = None;
         let mut queued = VecDeque::from(recovery);
@@ -399,6 +407,7 @@ impl<R: CheckpointChain> Poster<R> {
                             .sweep(evidence, &approvals, approval_cursor, posted, health, &tx)
                             .instrument(span.clone())
                             .await?;
+                        self.read_times(evidence, &times, &tx).instrument(span.clone()).await?;
                     }
                     if let Some(posted) = posted {
                         let confirmed = known.iter().find(|work| work.checkpoint.seq == posted).map(|work| (*work).clone());

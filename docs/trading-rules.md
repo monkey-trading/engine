@@ -580,8 +580,16 @@ part. Once a checkpoint that the vault has accepted includes the approval, the e
 authorisation for it. Anyone can submit that authorisation to the vault within 24 hours. An
 authorisation that expires unpaid is signed again when its account asks.
 
-If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. After 14
-days without a checkpoint, anyone can start the vault's exit against the last checkpoint. Each
+The vault pays a withdrawal, a USDC distribution or a MONKEY claim only once the checkpoint it is proven
+against was posted 60 minutes ago, its challenge window, so that a false checkpoint can be stopped first.
+Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a tenth of
+the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a day old, and is
+then paid whatever its size; if its authorisation expires first, the account asks for it to be signed
+again. The account's payouts read gives both times for each authorisation.
+
+If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
+latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's exit
+against that checkpoint. Each
 account then has 30 days to register the amount that the checkpoint shows it is owed, including its
 equity at the checkpoint's prices and any unpaid withdrawals. The vault then pays every claim in
 proportion to the USDC it holds. `engine exit-proof` builds an account's claim from the public log,

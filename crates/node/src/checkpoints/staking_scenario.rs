@@ -67,6 +67,7 @@ sol! {
     function latestRoot() external view returns (bytes32);
     function distributionsPaid() external view returns (uint256);
     error NothingToClaim(uint256 entitled, uint256 claimed);
+    error ChallengeWindowOpen(uint64 seq, uint256 payableFrom);
 }
 
 #[tokio::test]
@@ -126,14 +127,17 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     assert_eq!(replayed.engine.staking(), s.staking_state().await.as_ref());
     assert_eq!(replayed.engine.staked_balances(), &s.staked_balances().await);
 
-    // 4. Each staker reads a proof, two later checkpoints post, and the proof still pays its USDC,
-    //    relayed by another account; the same proof, and the newest one, then pay nothing, and the
-    //    vault's balance plus what it paid still equals the ledger.
+    // 4. Each staker reads a proof, which the vault refuses until its checkpoint's challenge window has passed;
+    //    two later checkpoints post, and the proof still pays its USDC, relayed by another account; the same
+    //    proof, and the newest one, then pay nothing, and the vault's balance plus what it paid still equals the
+    //    ledger.
     for (staker, units) in [(s.stakers[0], 139_980_000u64), (s.stakers[1], 419_940_000)] {
-        let proof = s.posted_distribution_proof(staker).await;
+        let proof = s.just_posted_distribution_proof(staker).await;
+        assert_eq!(s.refused_distribution_proof(&proof).await, ChallengeWindowOpen::SELECTOR);
         s.later_checkpoint().await;
         s.later_checkpoint().await;
         assert!(s.view(s.vault, latestSeqCall {}).await > proof.seq);
+        s.past_window(proof.seq).await;
         assert_eq!(s.claim_distribution_proof(&proof).await, U256::from(units));
         assert_eq!(s.refused_distribution_proof(&proof).await, NothingToClaim::SELECTOR);
         assert_eq!(s.refused_distribution_claim(staker).await, NothingToClaim::SELECTOR);

@@ -63,6 +63,10 @@ pub(super) struct Gate {
     pub signing: Option<tokio::sync::watch::Sender<bool>>,
     /// Signed checkpoints whose post waits for their batch's sync (`After`), each owed a queue slot.
     pub deferred_posts: usize,
+    /// The times of the checkpoints unpaid authorizations name, as the worker read them (`payouts::times`).
+    pub times: std::collections::BTreeMap<u64, crate::checkpoints::CheckpointTimes>,
+    /// The checkpoints whose times the worker is asked to read: those named and not yet read.
+    pub times_wanted: Option<crate::checkpoints::TimesRegistry>,
 }
 
 /// Why signing is withheld. Each is its own alert episode, keyed by the cause alone: the sequence
@@ -141,6 +145,8 @@ impl Gate {
             withheld: Default::default(),
             signing: None,
             deferred_posts: 0,
+            times: Default::default(),
+            times_wanted: None,
         }
     }
 

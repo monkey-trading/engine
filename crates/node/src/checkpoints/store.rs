@@ -48,6 +48,11 @@ sol! {
     function checkpointAt(uint64 seq) external view returns (StoredCheckpoint memory);
     function checkpointStore() external view returns (address);
     function stampTolerance() external view returns (uint64);
+    function challengeWindow() external view returns (uint64);
+    function youngCapBps() external view returns (uint16);
+    function youngFor() external view returns (uint64);
+    function payableFrom(uint64 seq) external view returns (uint256);
+    function uncappedFrom(uint64 seq) external view returns (uint256);
 }
 
 /// The checkpoint store of the vault at `vault`: its CREATE address at nonce 2.

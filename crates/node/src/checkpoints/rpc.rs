@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::checkpoints::{
-    AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, CurrentRelease, HandoverSource, LifecycleEvidence,
-    Observation, RegistryOperator, ScheduledTurn, VaultState, View,
+    AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, CheckpointTimes, CurrentRelease, HandoverSource,
+    LifecycleEvidence, Observation, RegistryOperator, ScheduledTurn, VaultState, View,
 };
 use crate::config::{CheckpointSection, FinalityTag, redact};
 use crate::custody::BalanceQuorum;
@@ -31,6 +31,7 @@ mod observation;
 mod schedule;
 mod submission;
 mod takeover;
+mod times;
 use crate::checkpoints::rpc::submission::SubmissionStore;
 pub(crate) use submission::Superseded;
 
@@ -89,18 +90,8 @@ sol! {
         string handoverEndpoint;
     }
     function candidateOf(address candidate) external view returns (CandidateReturn memory);
-    function parameters()
-        external
-        view
-        returns (
-            uint64 epochLength,
-            uint64 finalityMargin,
-            uint16 eligibilityBps,
-            uint16 quorumBps,
-            uint16 maxCandidates,
-            uint256 minSelfBond,
-            uint64 livenessTimeout
-        );
+    function parameters() external view returns (uint64 epochLength, uint64 finalityMargin, uint16 eligibilityBps,
+        uint16 quorumBps, uint16 maxCandidates, uint256 minSelfBond, uint64 livenessTimeout);
 }
 
 pub(crate) struct CheckpointRpc {
@@ -327,6 +318,14 @@ impl CheckpointChain for CheckpointRpc {
 
     async fn claims_open(&self, at: &Observation, seq: u64) -> anyhow::Result<bool> {
         self.read_claims_open(at, seq).await
+    }
+
+    async fn checkpoint_times(&self, at: &LifecycleEvidence, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
+        self.read_checkpoint_times(at, seqs).await
+    }
+
+    async fn payable_from(&self, at: &Observation, seq: u64) -> anyhow::Result<Option<u64>> {
+        self.read_payable_from(at, seq).await.map(Some)
     }
 
     async fn epoch_signers(

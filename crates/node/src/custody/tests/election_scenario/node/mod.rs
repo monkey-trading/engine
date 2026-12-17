@@ -212,6 +212,7 @@ impl Node {
         // A posting node's poster reports each approval's claim to its sequencer, which releases payouts
         // on it, as a node's does (`checkpoints::setup`).
         let approvals = crate::checkpoints::ApprovalRegistry::default();
+        let times = crate::checkpoints::TimesRegistry::default();
         let checkpoint_parent = match &poster {
             Some(poster) => match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
                 Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },
@@ -237,6 +238,7 @@ impl Node {
             turn_release: seat.map(|seat| seat.release),
             log_check: seat.and(store.clone()).map(|store| LogCheckSetup { store, due }),
             approval_registry: post_checkpoints.then(|| approvals.clone()),
+            times_registry: post_checkpoints.then(|| times.clone()),
             governance: setup::governance(chain),
             fault_proof: setup::fault_proof(chain),
             governance_record: None,
@@ -324,7 +326,7 @@ impl Node {
                 }
             });
             let poster = poster.expect("a posting node builds its poster");
-            (tokio::spawn(poster.run_with_approvals(work_rx, status_tx, recovery, approvals)), status)
+            (tokio::spawn(poster.run_with_approvals(work_rx, status_tx, recovery, approvals, times)), status)
         });
         let api_cfg = {
             let mut api = dev_config().api;

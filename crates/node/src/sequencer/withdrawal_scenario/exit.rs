@@ -23,10 +23,12 @@ use crate::sequencer::withdrawal_scenario::exit_wallet::{accepted_root, register
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::Node;
 use crate::sequencer::withdrawal_scenario::rpc::{balanceOfCall, latestSeqCall};
-use crate::test_support::{DEV_EXIT_SCHEDULE, DEV_STAMP_TOLERANCE, LOADED_WAIT};
+use crate::test_support::{DEV_EXIT_SCHEDULE, DEV_STAMP_TOLERANCE, LOADED_WAIT, checkpoint_terms};
 
 sol! {
     function exitStartedAt() external view returns (uint64);
+    function exitSeq() external view returns (uint64);
+    function latestPastWindow() external view returns (bool found, uint64 seq, bytes32 root, uint64 since);
     function exitClaims(address account) external view returns (uint256);
     function refundDeposit(uint256 id) external;
     function releaseHouseRemainder(address to) external;
@@ -57,7 +59,7 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
         });
         Ok(())
     };
-    let mut node = Node::start_with("exit-against-root", DEV_STAMP_TOLERANCE, staking).await?;
+    let mut node = Node::start_with("exit-against-root", checkpoint_terms(DEV_STAMP_TOLERANCE), staking).await?;
     let trader = User::new(1)?;
     let late = User::new(2)?;
     let holder = User::new(3)?;
@@ -119,8 +121,13 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
 
     node.chain.refuses(start.clone()).await?;
     warp(&node, DEV_EXIT_SCHEDULE.0).await?;
+    // The exit takes the latest checkpoint whose challenge window has passed, the one the vault took last.
+    let store = crate::checkpoints::store::address(engine_core::types::AccountId(node.chain.vault.into()));
+    let past = node.chain.read(store, latestPastWindowCall {}).await?;
+    ensure!(past.found && past.seq == posted, "the latest checkpoint past its window is {}, not {posted}", past.seq);
     node.chain.send(node.chain.payer, node.chain.vault, start.clone()).await?;
     ensure!(node.chain.read(node.chain.vault, exitStartedAtCall {}).await? != 0, "the exit did not start");
+    ensure!(node.chain.read(node.chain.vault, exitSeqCall {}).await? == posted, "the exit froze another checkpoint");
     node.chain.send(node.chain.relayer, node.chain.vault, register.clone()).await?;
     let owner = trader.address();
     ensure!(

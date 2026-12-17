@@ -345,6 +345,7 @@ pub(super) async fn claim(chain: &Chain, node: &Node, account: Address, entitled
     let relayer = chain.accounts[1];
     let before = chain.view(chain.usdc, balanceOfCall { account }).await;
     let proof = posted_proof(node, AccountId(account.into()), entitled).await;
+    crate::test_support::past_window(&chain.provider, AccountId(chain.vault.into()), proof.seq).await;
     let call = claimDistributionCall {
         account,
         entitled: U256::from(proof.entitled.0),

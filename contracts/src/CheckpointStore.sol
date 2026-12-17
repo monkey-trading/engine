@@ -286,12 +286,14 @@ contract CheckpointStore {
 
     /// @notice The root a claim proves against (`Vault.claimRoot`): checkpoint `seq`'s, once its challenge window
     /// has passed, while the signer epoch it was signed under is still the vault's and its signer not retired.
-    /// @dev Reverts `UnknownCheckpoint` if it was never posted, `ChallengeWindowOpen` inside its window,
-    /// `InvalidSignerEpoch` once its epoch has ended and `NoSigner` while the guardian has retired the signer.
+    /// @dev Reverts, in this order, `UnknownCheckpoint` if it was never posted, `InvalidSignerEpoch` once its epoch
+    /// has ended, `NoSigner` while the guardian has retired the signer, and `ChallengeWindowOpen` inside its window:
+    /// a refusal no wait ends before one that waiting does.
     function claimRoot(uint64 seq) external view returns (bytes32) {
-        Stored storage record = _payable(seq);
+        Stored storage record = _known(seq);
         if (record.epoch != vault.signerEpoch()) revert InvalidSignerEpoch();
         if (vault.checkpointSigner() == address(0)) revert NoSigner();
+        _requirePastWindow(seq, record);
         return record.root;
     }
 
@@ -321,7 +323,8 @@ contract CheckpointStore {
     /// `ChallengeWindowOpen` inside its window, and `YoungCheckpointCapReached` past the cap (`_takeYoungCap`).
     function spend(uint64 seq, uint256 amount) external returns (bytes32) {
         if (msg.sender != address(vault)) revert NotVault();
-        Stored storage record = _payable(seq);
+        Stored storage record = _known(seq);
+        _requirePastWindow(seq, record);
         _takeYoungCap(seq, record, amount);
         return record.root;
     }
@@ -356,9 +359,8 @@ contract CheckpointStore {
         if (record.signer == address(0)) revert UnknownCheckpoint();
     }
 
-    /// @dev The record of checkpoint `seq`, reverting as `_known` does and `ChallengeWindowOpen` inside its window.
-    function _payable(uint64 seq) private view returns (Stored storage record) {
-        record = _known(seq);
+    /// @dev Reverts `ChallengeWindowOpen` while checkpoint `seq`, of record `record`, is inside its window.
+    function _requirePastWindow(uint64 seq, Stored storage record) private view {
         uint256 payableFrom_ = uint256(record.postedAt) + challengeWindow;
         if (block.timestamp < payableFrom_) revert ChallengeWindowOpen(seq, payableFrom_);
     }

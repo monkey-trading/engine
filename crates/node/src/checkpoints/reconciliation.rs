@@ -82,15 +82,23 @@ impl<R: CheckpointChain> Poster<R> {
         Ok((posted, health))
     }
 
-    /// The vault's latest included checkpoint and whether a claim can prove against it, read at one
-    /// block; `None` when it has none or cannot be read.
+    /// The vault's latest included checkpoint, whether a claim can prove against it, and when its challenge
+    /// window ends, read at one block; `None` when it has none or cannot be read.
     pub(super) async fn vault_checkpoint(&self) -> Option<LatestCheckpoint> {
         let read = async {
             let at = self.chain.observe(View::Latest, &[]).await?;
             at.validate(&[])?;
             let Some(seq) = at.state.checkpoint.as_ref().map(|(seq, _)| *seq) else { return Ok(None) };
             let claimable = self.chain.claims_open(&at, seq).await?;
-            anyhow::Ok(Some(LatestCheckpoint { seq, claimable }))
+            // The time is the answer's to name, not a condition of the claim: a store that cannot give it leaves it unnamed.
+            let payable_from = match claimable {
+                true => self.chain.payable_from(&at, seq).await.unwrap_or_else(|error| {
+                    debug!("checkpoint {seq}'s challenge window could not be read: {error:#}");
+                    None
+                }),
+                false => None,
+            };
+            anyhow::Ok(Some(LatestCheckpoint { seq, claimable, payable_from }))
         };
         read.await.unwrap_or_else(|error| {
             debug!("the vault's latest checkpoint could not be read: {error:#}");

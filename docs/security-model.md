@@ -11,6 +11,7 @@ finding.
   [price feeds](#price-feeds)
 - **The log and custody:** [the published log](#the-published-log), [deposits](#deposits),
   [withdrawals and the exit](#withdrawals-and-the-exit),
+  [the challenge window and the cap](#the-challenge-window-and-the-cap),
   [the vault's governance](#the-vaults-governance),
   [MONKEY staking and distributions](#monkey-staking-and-distributions),
   [the move to a new vault](#the-move-to-a-new-vault)
@@ -1277,7 +1278,9 @@ The vault pays a withdrawal only when all of these hold:
 - the current signer authorized it, in the current signer epoch;
 - its account nonce has not been used;
 - it is presented within 24 hours of signing;
-- a proof shows that its approval is included in an accepted root.
+- a proof shows that its approval is included in an accepted root;
+- that root's checkpoint is past its challenge window, and, while the checkpoint is younger than a day, the
+  payment fits the cap, as [the challenge window and the cap](#the-challenge-window-and-the-cap) describes.
 
 A withdrawal signature never settles its approval. Finalized evidence that the custody nonce was
 used settles it, and replay clears an approval on that evidence only with an independently trusted
@@ -1298,9 +1301,10 @@ against canonical receipts, and resume once a checkpoint with proven coverage re
 chain read never lifts a pause or erases a proved divergence. A trading server with real attestation
 and EVM custody requires `[checkpoints]`, which provides this protection.
 
-If no checkpoint has been posted for the exit period, which is 14 days at launch, anyone can start
-the permanent exit against the last posted root. The exit ends signed withdrawals, checkpoints and
-distribution claims, and registers claims proven against that root during the claim window. It adds
+Once the latest checkpoint past its challenge window was posted an exit period ago, which is 14 days at
+launch, anyone can start the permanent exit against that checkpoint's root. A checkpoint still inside its
+window neither becomes the exit's root nor holds the exit off. The exit ends signed withdrawals, checkpoints,
+deposits and distribution claims, and registers claims proven against that root during the claim window. It adds
 a deposit's unfinalised principal to a claim only where the vault's own record of the deposit
 matches the credit that the root commits for it, with the same payer, amount and beneficiary. The
 exit refunds to its payer each deposit that the root holds as pending, or does not hold. It also
@@ -1319,6 +1323,53 @@ Known limits:
   payout reverts, the exit's included. Neither the operator nor the timelock can work around it, as
   the token cannot be changed once the vault is deployed. The exact-transfer check is deliberate: it
   stops a fee from being paid out of other clients' funds.
+
+## The challenge window and the cap
+
+A watcher that finds a false checkpoint has time to have it stopped before anything it proves is paid. A
+withdrawal, a distribution claim or a MONKEY claim proven against a checkpoint pays only once the checkpoint's
+challenge window, counted from the block time it was posted at, has passed: 60 minutes at launch. Before that the vault refuses it with
+`ChallengeWindowOpen`, naming when the window ends, and the claim root `MonkeyMinter` reads refuses the same way.
+
+Withdrawals and distribution claims against checkpoints younger than a day count against one cap, a tenth of the
+vault's USDC per rolling 24 hours at launch. The 24 hours are kept in hourly buckets, so a payment leaves the cap in
+the 25th hour after the hour it was made in. The cap is a share of what the vault would hold had nothing been paid
+against young checkpoints in those 24 hours: its USDC now plus those payments. That is its USDC at the period's start,
+but for what deposits brought in since, which raise the cap, and what payments against older checkpoints took out,
+which lower it. A payment past the cap reverts with `YoungCheckpointCapReached`, naming the time its checkpoint is a
+day old; from then nothing caps what the checkpoint proves. A payment the vault's USDC cannot cover fails at its
+transfer whatever the cap. The window, the cap's share and the day are constructor values the checkpoint store holds
+to bounds, a window of a second to 12 hours, a share of one basis point to the whole and a day longer than the window
+and at most 7 days, and nothing changes them after deployment.
+
+The exit takes the latest checkpoint whose window has passed, and its period counts from that checkpoint's posting, so
+a root nobody could still challenge is never the exit's.
+
+The trading server signs authorizations as before, once their checkpoint is final, and its payouts read names, for
+each authorization, when its checkpoint's window ends and when the checkpoint is a day old.
+
+Known limits:
+
+- The window adds its length to every withdrawal and claim. While a daily turn of two or more members is in effect, it
+  adds to the wait for [the log check](#the-log-check-before-withdrawals).
+- A large honest withdrawal can wait a day. Anyone with capital can fill the cap with withdrawals of their own against
+  young checkpoints, and every other payment against a young checkpoint then waits until its checkpoint is a day old,
+  never longer. An authorization lasts 24 hours from its signing, which follows its checkpoint's finality, so it can
+  expire before its checkpoint is a day old; its account then asks for it to be signed again, and the new
+  authorization proves against the same checkpoint, by then not capped.
+- The window protects only if a watcher's proof or challenge is included within it. Arbitrum's sequencer can leave a
+  watcher's transaction out, and forced inclusion through Ethereum takes about a day, longer than the window, so a
+  sequencer that censors watchers defeats the window.
+- The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
+  every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
+  minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
+- The vault names no dispute contract yet, so nothing holds payments against a challenged checkpoint: within the
+  window, the guardian's pause and its retirement of the signer are what stop a false checkpoint from paying. A hold
+  that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest of that
+  day, and a hold that ends later releases everything the checkpoint proves at once. The challenge bonds' holding cost
+  assumes a dispute ends within about a day; one that ends 21.5 to 23.5 hours after the posting leaves half an hour to
+  two and a half hours of capped payments under a day of 24 hours, and the day may be set at deployment to up to 7 days
+  to outlast a longer one.
 
 ## Sub-accounts
 

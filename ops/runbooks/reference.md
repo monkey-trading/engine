@@ -179,9 +179,10 @@ from the monitoring network.
 ## Read the vault and the registry
 
 These calls read the contracts' state at the latest block. `$STORE` is the vault's checkpoint store, which
-`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt` and
-`claimRoot`, and the store holds the rest: `checkpointAt`, `checkpointRoots`, `hasCheckpointAt`,
-`checkpointSignerAt`, `checkpointEpochAt` and the `CheckpointPosted` event.
+`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt`,
+`claimRoot` and, once the exit has started, `exitSeq`, and the store holds the rest: `checkpointAt`,
+`checkpointRoots`, `hasCheckpointAt`, `checkpointSignerAt`, `checkpointEpochAt`, the `CheckpointPosted` event, and
+the challenge window and the cap on payments against young checkpoints.
 
 ```shell
 cast call $VAULT 'checkpointStore()(address)'     --rpc-url $RPC   # the contract that holds the checkpoints
@@ -189,6 +190,10 @@ cast call $VAULT 'latestSeq()(uint64)'            --rpc-url $RPC   # sequence nu
 cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
 cast call $STORE 'checkpointAt(uint64)((bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,address,uint64,uint16,uint64,uint64,uint64,uint64))' <seq> --rpc-url $RPC   # every field stored for a seq (root, prefix, inputs, seal link, points, release, signer, epoch, position, stamp, turn, generation, posted at)
+cast call $STORE 'payableFrom(uint64)(uint256)' <seq> --rpc-url $RPC   # when a checkpoint's challenge window ends
+cast call $STORE 'uncappedFrom(uint64)(uint256)' <seq> --rpc-url $RPC  # when it stops being young, so uncapped
+cast call $STORE 'youngCapRoom()(uint256)'        --rpc-url $RPC   # USDC payments against young checkpoints may still take
+cast call $STORE 'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC   # the checkpoint an exit would take, and its posting
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
 cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id

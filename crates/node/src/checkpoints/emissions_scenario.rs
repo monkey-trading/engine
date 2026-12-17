@@ -63,6 +63,7 @@ sol! {
     error NothingToClaim(uint256 entitled, uint256 claimed);
     error InvalidSignerEpoch();
     error NoSigner();
+    error ChallengeWindowOpen(uint64 seq, uint256 payableFrom);
 }
 
 #[tokio::test]
@@ -112,12 +113,14 @@ async fn dev_scenario_emissions_share_fixed_budgets_halve_survive_restart_and_cl
     );
     assert_eq!(s.entitlements().await, [2 * quarter, 6 * quarter]);
 
-    // 4. A proof read now still claims after two later checkpoints post, relayed by another account;
-    // the same proof, and the newest one, then mint nothing.
-    let proof = s.posted_proof(ALICE).await;
+    // 4. A proof read now mints nothing until its checkpoint's challenge window has passed, and still claims after
+    // two later checkpoints post, relayed by another account; the same proof, and the newest one, then mint nothing.
+    let proof = s.just_posted_proof(ALICE).await;
+    assert_eq!(s.refused_proof(&proof).await, ChallengeWindowOpen::SELECTOR);
     s.later_checkpoint().await;
     s.later_checkpoint().await;
     assert!(s.view(s.vault, latestSeqCall {}).await > proof.seq);
+    s.past_window(proof.seq).await;
     assert_eq!(s.claim_proof(&proof).await, U256::from(2 * quarter));
     assert_eq!(s.refused_proof(&proof).await, NothingToClaim::SELECTOR);
     assert_eq!(s.refused_claim(ALICE).await, NothingToClaim::SELECTOR);

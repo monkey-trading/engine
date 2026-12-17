@@ -177,7 +177,7 @@ activated V90, no build older than V90 can read it.
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
 account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier and its checkpoint store,
-with the stamp tolerance of 900 seconds as its last argument; `LogHeads` for the launch vault; `OperatorSchedule`
+with the checkpoint store's terms as its last argument; `LogHeads` for the launch vault; `OperatorSchedule`
 over the kept registry, the kept `SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule;
 `FaultProof` for the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with
 `cast compute-address`, and use the constructor values that
@@ -190,18 +190,28 @@ in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
 
-The launch vault takes the stamp tolerance, 900 seconds, as its last constructor argument, and deploys its
+The launch vault takes the checkpoint store's terms as its last constructor argument, the tuple
+`(900,3600,1000,86400)` from `[vault]` in [production-deployment.toml](production-deployment.toml): the stamp
+tolerance of 900 seconds, the challenge window of 3,600 seconds, the cap of 1,000 basis points of the vault's
+USDC on payments against young checkpoints, and the 86,400 seconds a checkpoint stays young. It deploys its
 checkpoint store at its CREATE nonce 2. Check that the store is where the node will look, which is the
-address the vault names:
+address the vault names, and that it holds the terms:
 
 ```shell
+STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
 cast compute-address $VAULT --nonce 2
-cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC
-cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) 'stampTolerance()(uint64)' --rpc-url $RPC
+echo $STORE
+cast call $STORE 'stampTolerance()(uint64)' --rpc-url $RPC
+cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
+cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
+cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
 ```
 
-The first two print the same address, and the third prints 900. The launch log's first release writes
-checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the store.
+The first two print the same address, and the rest print 900, 3600, 1000 and 86400. The launch log's first
+release writes checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
+store. From the launch, a withdrawal or claim pays once its checkpoint's window has passed, and withdrawals and
+distribution claims against checkpoints younger than a day share the cap; nothing changes the terms after
+deployment.
 
 Check the pairing that `setCustody` requires:
 

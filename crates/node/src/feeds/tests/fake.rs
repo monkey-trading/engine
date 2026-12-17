@@ -195,7 +195,7 @@ pub fn fake_sequencer() -> (mpsc::Sender<Request>, mpsc::Receiver<Request>) {
                             return;
                         }
                     }
-                    Some(Request::CheckpointStatus { .. } | Request::CheckpointSuperseded { .. }) => {
+                    Some(Request::CheckpointStatus { .. } | Request::CheckpointTimes(_) | Request::CheckpointSuperseded { .. }) => {
                         unreachable!("no checkpoint worker in this test")
                     }
                     Some(Request::WatchBenchmarkSchedule(_)) => unreachable!("only the API watches benchmark schedules"),

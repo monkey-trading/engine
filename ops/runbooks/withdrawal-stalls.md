@@ -72,6 +72,7 @@ Use this procedure first, whenever a withdrawal seems stuck.
 | `custody_deposits_stalled`, `custody_finality_stalled`, `custody_head_stale` or `custody_rpc_quorum_lost` | Reads of the chain are failing or lagging. | [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers) |
 | Clients receive `payout_unavailable` | New withdrawals are refused while the gate is paused. | The row for the alert that is open. |
 | The account's payouts read names a `check` | The approval is waiting for a log check. | [The log check before withdrawals](#the-log-check-before-withdrawals) |
+| The vault refuses the account's withdrawal with `ChallengeWindowOpen` or `YoungCheckpointCapReached` | A normal wait: its checkpoint's challenge window has not passed, or payments against young checkpoints have taken their cap. | [How long a withdrawal takes](#how-long-a-withdrawal-takes) |
 | `log_check_pending` | No member has verified the checkpoint that the operator's log check names. | [The log check before withdrawals](#the-log-check-before-withdrawals) |
 
 ## The vault is paused or has no signer
@@ -435,8 +436,16 @@ in both cases the trading server stops itself.
    server also waits until a check has verified the log through the approval, which usually happens
    while the covering checkpoint is on its way, as
    [The log check before withdrawals](#the-log-check-before-withdrawals) describes.
-4. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
-   new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs.
+4. The vault pays an authorisation once the challenge window of the checkpoint it proves against has
+   passed, 60 minutes after the checkpoint was posted at launch, and before then refuses it with
+   `ChallengeWindowOpen`. While that checkpoint is younger than a day, the payment counts against a
+   cap shared with distribution claims, a tenth of the vault's USDC per rolling 24 hours at launch;
+   past it, the vault refuses it with `YoungCheckpointCapReached` until the checkpoint is a day old.
+   The account's payouts read gives both times, `payable_from` and `uncapped_from`.
+5. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
+   new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs. A
+   withdrawal that waited out the cap can expire before its checkpoint is a day old; the new
+   authorisation proves against the same checkpoint and then pays.
 
 ### How long a withdrawal takes
 
@@ -446,6 +455,14 @@ finality and `checkpoint_every = 1000` found that an approval is authorised 13 t
 it is made. The wait has not been measured on Arbitrum One, where the time until a block's batch is
 posted comes on top. Measure the wait on the launch deployment, and replace these figures with
 the measurement.
+
+The challenge window adds 60 minutes to that wait, counted from the checkpoint's posting, and a
+withdrawal past the cap on payments against young checkpoints waits until its checkpoint is a day old.
+To see whether the cap binds now, read the USDC that payments against young checkpoints may still take:
+
+```shell
+cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) 'youngCapRoom()(uint256)' --rpc-url $RPC
+```
 
 A withdrawal that is still within that wait is not a stall. Tell the account how long the wait is,
 and check again afterwards.

@@ -33,7 +33,9 @@ pub(crate) fn refusing_sequencer(answer_syncs: bool, refusals: usize) -> mpsc::S
                     let _ = reply.send(engine.last_seq());
                 }
                 Request::Sync(_) => {}
-                Request::CheckpointStatus { .. } | Request::CheckpointSuperseded { .. } => {
+                Request::CheckpointStatus { .. }
+                | Request::CheckpointTimes(_)
+                | Request::CheckpointSuperseded { .. } => {
                     unreachable!("no checkpoint worker in this test")
                 }
                 Request::WatchBenchmarkSchedule(_) => unreachable!("only the API watches benchmark schedules"),

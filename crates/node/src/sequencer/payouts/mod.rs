@@ -24,10 +24,11 @@ use tracing::{debug, info};
 use crate::checkpoints::{APPROVAL_PAGE_SIZE, ApprovalId, LifecycleEvidence};
 use crate::log::LogEntry;
 use crate::sequencer::checkpoints::Gate;
-use crate::sequencer::{AccountPayouts, CheckWait, PayoutView, Reissue, ReissueScreening, Sequencer, SignedWithdrawal};
+use crate::sequencer::{CheckWait, Reissue, ReissueScreening, Sequencer, SignedWithdrawal};
 use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 mod backlog;
+mod times;
 pub(super) use crate::sequencer::payouts::backlog::Backlog;
 
 /// A signature is delivery progress; the contract's used nonce is the payment authority.
@@ -380,33 +381,6 @@ impl Sequencer {
         Reissue::Queued
     }
 
-    /// Reads an account's unpaid payouts after nonce `after`, oldest first, at most `limit`: a range
-    /// scan of the gate's map that costs no log, disk or custody read.
-    pub(super) fn account_payouts(&self, account: AccountId, after: Option<u64>, limit: usize) -> AccountPayouts {
-        let seq = self.engine.last_seq();
-        let Some(gate) = &self.gate else {
-            return AccountPayouts { seq, loaded: false, payouts: Vec::new(), next: None };
-        };
-        let first = after.map_or(0, |after| after.saturating_add(1));
-        let mut held = gate.payouts.range((account, first)..=(account, u64::MAX));
-        let payouts = held
-            .by_ref()
-            .take(limit)
-            .map(|(&(_, nonce), payout)| {
-                let usable_until = self.usable_until(gate, payout.released);
-                PayoutView {
-                    nonce,
-                    amount: payout.approval.amount,
-                    withdrawal: payout.latest.clone(),
-                    check: usable_until.is_none().then(|| self.log_check_wait(payout.approval.approved_seq)).flatten(),
-                    usable_until,
-                }
-            })
-            .collect::<Vec<_>>();
-        let next = held.next().and(payouts.last().map(|last| last.nonce));
-        AccountPayouts { seq, loaded: gate.backlog.is_empty(), payouts, next }
-    }
-
     /// How many unpaid approvals' next signatures wait for the installation that ends the turns.
     pub(super) fn awaiting_installation(&self) -> usize {
         let Some(gate) = &self.gate else { return 0 };
@@ -425,7 +399,7 @@ impl Sequencer {
 
     /// When an authorization released as `released` stops being usable (`usable`), while it is; a reissue
     /// of it is refused until then.
-    fn usable_until(&self, gate: &Gate, released: Option<(u64, u64)>) -> Option<u64> {
+    pub(super) fn usable_until(&self, gate: &Gate, released: Option<(u64, u64)>) -> Option<u64> {
         let now = u64::try_from(self.last_ts / 1_000).unwrap_or_default();
         released
             .filter(|&(epoch, expires_at)| {

@@ -117,8 +117,10 @@ at a different price, the same close-out rule applies at the new price.
 Deposits and withdrawals are made in USDC through the vault. Before an account's first deposit is
 credited or its first order is accepted, the account must sign an eligibility declaration.
 Withdrawals join a public first-in, first-out queue. The vault pays each withdrawal once the enclave
-has signed an authorisation for it. If the enclave stops posting checkpoints for 14 days, anyone can
-start the vault's exit. The exit pays each account what the last checkpoint shows it is owed.
+has signed an authorisation for it and the checkpoint it is proven against is past its 60-minute
+challenge window; withdrawals against checkpoints younger than a day share a cap, past which they wait
+for the day. If the enclave stops posting checkpoints for 14 days, anyone can start the vault's exit.
+The exit pays each account what the latest checkpoint past its window shows it is owed.
 
 MONKEY is a token minted against the vault's checkpoints. Every ten minutes, a fixed amount of MONKEY is distributed
 among the traders who realised a loss in that period, in proportion to the size of their losses.
@@ -302,7 +304,8 @@ cargo run -p engine-node -- replay --log https://<bucket's public URL>/log/<chai
   --seq <latestSeq> --state-root <latestRoot>
 ```
 
-`engine exit-proof` takes the same `--log`, `--seq` and `--state-root`.
+`engine exit-proof` takes the same `--log`, `--seq` and `--state-root`, naming the exit's checkpoint: the
+vault's `exitSeq` once the exit has started, or before it the checkpoint store's `latestPastWindow()`.
 
 **The vault's checkpoints.** A checkpoint is only as good as the log behind it. `engine watch` is a
 process that anyone can run, outside any enclave and with no key, that follows the operator's log into

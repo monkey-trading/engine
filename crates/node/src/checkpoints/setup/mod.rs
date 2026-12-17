@@ -8,7 +8,8 @@ use engine_core::types::AccountId;
 use tokio::sync::mpsc;
 
 use crate::checkpoints::{
-    ApprovalRegistry, CheckpointChain, CheckpointRpc, Observation, Poster, RegistryOperator, RelayerGas, View, Work,
+    ApprovalRegistry, CheckpointChain, CheckpointRpc, Observation, Poster, RegistryOperator, RelayerGas, TimesRegistry,
+    View, Work,
 };
 use crate::config::{EvmCustodySection, FinalityTag, NodeConfig};
 use crate::custody::BalanceQuorum;
@@ -33,6 +34,8 @@ pub(crate) struct Setup {
     pub tx: mpsc::Sender<Work>,
     pub rx: mpsc::Receiver<Work>,
     pub approvals: ApprovalRegistry,
+    /// The checkpoints whose times the sequencer asks the worker to read, shared by both.
+    pub times: TimesRegistry,
     pub observation: Observation,
     pub parent: crate::log::CheckpointParent,
     pub posted_seq: Option<u64>,
@@ -315,6 +318,7 @@ async fn connect_with(
         posted_seq,
         parent,
         approvals: Default::default(),
+        times: Default::default(),
         observation: state,
         registry_operator,
     }))

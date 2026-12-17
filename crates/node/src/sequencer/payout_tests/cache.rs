@@ -322,6 +322,7 @@ impl Node {
             clock: self.clock.clone(),
             checkpoints: Some(work.clone()),
             approval_registry: Some(Default::default()),
+            times_registry: None,
             checkpoint_parent: parent(cp),
             ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
         };

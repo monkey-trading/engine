@@ -297,6 +297,7 @@ impl Node {
             access_policy: Some(access::policy()),
             checkpoints: Some(work),
             approval_registry: Some(Default::default()),
+            times_registry: None,
             ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
         };
         let key = Arc::new(EnclaveKey::test_key());

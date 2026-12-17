@@ -351,6 +351,7 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         checkpoint_registry: None,
         checkpoint_stalled_after: Duration::from_secs(30 * 60),
         approval_registry: None,
+        times_registry: None,
         checkpoint_parent: Default::default(),
         // A fresh vault's first signer epoch.
         signer_epoch: 1,

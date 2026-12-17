@@ -26,7 +26,8 @@ const TOLERANCE: u64 = 60;
 /// - the refused checkpoint is posted, its successor is not signed over its parent or does not post, the node pages
 ///   no `checkpoint_superseded`, or a restart does not post on
 pub(super) async fn a_refused_checkpoint_is_superseded() -> anyhow::Result<()> {
-    let mut node = Node::start_with("supersession", TOLERANCE, |_| Ok(())).await?;
+    let mut node =
+        Node::start_with("supersession", crate::test_support::checkpoint_terms(TOLERANCE), |_| Ok(())).await?;
     wait_posted(&node, 1).await?;
     let relayer = node.chain.relayer;
     let funded: Value = node.chain.request("eth_getBalance", json!([relayer, "latest"])).await?;

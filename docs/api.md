@@ -1601,7 +1601,13 @@ A withdrawal goes through three stages:
 3. The enclave signs an authorisation for each approval. On a server with real custody, it does so
    once the vault has accepted a checkpoint that covers the approval and the chain has finalised it.
 
-The account then submits the authorisation to the vault's `withdraw` function to be paid.
+The account then submits the authorisation to the vault's `withdraw` function to be paid, once the
+challenge window of the checkpoint it proves against has passed: 60 minutes after the checkpoint was
+posted at launch. Withdrawals and distribution claims against checkpoints younger than a day share a cap,
+a tenth of the vault's USDC per rolling 24 hours at launch, and a payment past it waits until its
+checkpoint is a day old. The vault refuses an early payment with `ChallengeWindowOpen(seq, payableFrom)`
+and one past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`, each naming the time from which
+it pays, and the payouts route gives both times for each authorisation.
 
 ### Requesting a withdrawal
 
@@ -1645,7 +1651,18 @@ which the client must follow.
 with a default of 50.
 
 Each payout holds `nonce`, `amount` and `withdrawal`, the latest signed authorisation, or `null`
-until one is signed. A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
+until one is signed, with two times in Unix seconds, each `null` until the authorisation is signed and the
+server has read its checkpoint's times from the vault's checkpoint store:
+
+- `payable_from`: when the challenge window of the checkpoint the authorisation proves against ends.
+  The vault pays it from then.
+- `uncapped_from`: when that checkpoint is a day old. Until then the payment counts against the cap on
+  payments against young checkpoints, and a payment past the cap waits until this time.
+
+An authorisation can expire before its checkpoint is a day old. Its account then asks for a new one,
+which proves against the same checkpoint.
+
+A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
 `vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object
 holds the `signer`, its `signer_epoch`, `issued_at` and `expires_at` in Unix seconds, and the
 `checkpoint_seq`, `checkpoint_root` and `siblings` that prove the approval against an accepted
@@ -1740,15 +1757,18 @@ Both answers have the same form.
 | `siblings` | The sibling hashes from the root down to the account's leaf. |
 | `accepted_seq` | The latest checkpoint the server has seen the vault record under the signer in force, or `null`. |
 | `newest_seq`, `newest_entitled` | The newest checkpoint, and the amount it holds. |
-| `claimable` | Whether the vault can accept the proof now. |
+| `claimable` | Whether the proof is at `accepted_seq`, so the vault accepts it from `payable_from`. |
+| `payable_from` | When `accepted_seq`'s challenge window ends, in Unix seconds, while `claimable` is true; otherwise `null`. |
 
 The vault pays a distribution, and `MonkeyMinter` mints an emission against the vault's checkpoint,
 for the amount that a proof holds less what each has already paid or minted the account; the minter
 counts what it minted across every vault it has followed. The minter also refuses, with
 `PastReleased`, a claim that would take the MONKEY it has minted past what the emission schedule has
-released by the block's time. When `claimable` is
-true, the proof is at `accepted_seq`, and its `entitled` can be below `newest_entitled`; a later
-claim pays the rest. When `claimable` is false, the proof is at the newest checkpoint, which the
+released by the block's time. Both refuse a claim with `ChallengeWindowOpen` until its checkpoint's
+challenge window has passed, and the vault refuses a distribution claim past the cap on payments against
+young checkpoints with `YoungCheckpointCapReached`, as it does a withdrawal. When `claimable` is
+true, the proof is at `accepted_seq`, the vault accepts it from `payable_from`, and its `entitled` can be
+below `newest_entitled`; a later claim pays the rest. When `claimable` is false, the proof is at the newest checkpoint, which the
 vault has not recorded yet, so the client asks again later rather than keeping the proof. The server
 keeps proofs for the 128 accounts that asked most recently, from their first request. An account
 gets 404 until the first checkpoint after it was allocated a share.
@@ -1756,7 +1776,7 @@ gets 404 until the first checkpoint after it was allocated a share.
 ### The exit
 
 If the enclave stops posting checkpoints for long enough, anyone can start the vault's exit, which
-pays each account what the last posted checkpoint shows it is owed.
+pays each account what the latest checkpoint past its challenge window shows it is owed.
 `GET /v1/accounts/{address}/exit` returns every proof the account needs for the exit, against the
 state root of the latest checkpoint:
 
@@ -1786,7 +1806,9 @@ A sub-account's claim is registered and paid like any account's, to the sub-acco
 Anyone may then call the sub-account factory's `deploy(owner, index)`, which puts the owner's clone at
 that address, and the clone's `sweep(token)`, which pays its whole balance of the token to the owner.
 
-The proofs serve the exit once the vault's latest checkpoint is the proof's `seq`. The route answers
+The proofs serve the exit when it takes the proof's `seq`: the latest checkpoint whose challenge window
+has passed when the exit starts, which the checkpoint store's `latestPastWindow()` gives before it and the
+vault's `exitSeq()` after. The route answers
 for any address, with `account` set to `null` for an account that the checkpoint does not hold, and
 answers 404 before the first checkpoint. `engine exit-proof` builds the same proofs from the
 published log after the server has gone.

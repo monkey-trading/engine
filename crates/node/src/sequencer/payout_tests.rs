@@ -344,6 +344,7 @@ impl Node {
             clock: clock.clone(),
             checkpoints: Some(work.clone()),
             approval_registry: Some(Default::default()),
+            times_registry: Some(Default::default()),
             ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
         };
         let mut seq =
@@ -431,6 +432,7 @@ impl Node {
             clock: self.clock.clone(),
             checkpoints: Some(self.work.clone()),
             approval_registry: Some(Default::default()),
+            times_registry: Some(Default::default()),
             ..sequencer_config(&self.dir, watch::channel(Manifest::default()).0)
         }
     }
@@ -446,3 +448,4 @@ mod read;
 mod reissue;
 mod restart_bound;
 mod supersede;
+mod times;

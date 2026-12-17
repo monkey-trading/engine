@@ -98,9 +98,9 @@ pub enum ExitSubject {
     Deposit(u64),
 }
 
-/// Applies the log at `path`'s commands through its checkpoint at `seq`, which must be the vault's
-/// `latestSeq`, and builds `subject`'s exit bundle against that checkpoint's root. Every approval the
-/// account holds is included; one the vault's `usedNonces` already marks paid is refused there.
+/// Applies the log at `path`'s commands through its checkpoint at `seq`, which must be the exit's, the latest
+/// checkpoint past its challenge window, and builds `subject`'s exit bundle against that checkpoint's root.
+/// Every approval the account holds is included; one the vault's `usedNonces` already marks paid is refused there.
 /// Error cases:
 /// - the log cannot be read, or holds no checkpoint at `seq` whose root its commands reproduce (see
 ///   `engine_at_checkpoint`)

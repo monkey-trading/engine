@@ -31,10 +31,19 @@ min_delay = 259200 # 3 days
 exit_period = 1209600 # 14 days without a checkpoint before anyone may start the exit
 claim_window = 2592000 # 30 days for exit claims to register
 stale_after = 86400 # 1 day without a checkpoint before deposits are refused
-# The vault's last constructor argument, which it passes to the `CheckpointStore` it deploys: the seconds
-# a checkpoint's stamp may lie from the block's time, either way. The constructor takes 60 to 2,592,000 (30 days).
-# Decided by the owner on 2026-12-16.
+# The vault's last constructor argument, a tuple it passes to the `CheckpointStore` it deploys, in this order.
+# `stamp_tolerance`: the seconds a checkpoint's stamp may lie from the block's time, either way; the store takes
+# 60 to 2,592,000 (30 days). Decided by the owner on 2026-12-16.
 stamp_tolerance = 900 # 15 minutes
+# `challenge_window`, `young_cap_bps` and `young_for`: nothing proven against a checkpoint pays until the window from
+# its posting has passed, and withdrawals and distribution claims against checkpoints younger than `young_for` take at
+# most `young_cap_bps` of the vault's USDC per rolling 24 hours, a payment past it waiting until its checkpoint is
+# `young_for` old. The store takes a window of 1 to 43,200 seconds (12 hours), a share of 1 to 10,000 bps, and a
+# `young_for` longer than the window and at most 604,800 (7 days); the vault takes an exit period longer than the
+# window. The owner's interim values of 2026-12-07 (#1668), which the watcher calibration (#1683) keeps.
+challenge_window = 3600 # 60 minutes
+young_cap_bps = 1000 # 10% of the vault's USDC per rolling 24 hours
+young_for = 86400 # 1 day
 
 # The `MonkeyMinter` constructor, which deploys the MONKEY token: the timelock, `period_budget`, and
 # `start` in seconds since the Unix epoch. The minter never mints more, in total, than the schedule from

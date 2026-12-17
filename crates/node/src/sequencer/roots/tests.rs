@@ -146,6 +146,7 @@ impl Node {
         SequencerConfig {
             clock: clock.clone(),
             approval_registry: gate.as_ref().map(|_| Default::default()),
+            times_registry: None,
             checkpoints: gate,
             checkpoint_every: u64::MAX,
             ..sequencer_config(dir, watch::channel(Manifest::default()).0)

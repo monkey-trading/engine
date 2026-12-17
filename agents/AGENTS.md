@@ -828,7 +828,10 @@ an index: load only the rule whose hint matches the current action.
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
-  `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
+  `pq_signature` and the vault's `pqSignature` (#1600), the payouts read's `payable_from` and `uncapped_from` for each
+  authorization and the claim answers' `payable_from`, from the store's times of the checkpoint each proves against,
+  which the worker reads at its finalized blocks for the checkpoints the gate names (`checkpoints/times.rs`,
+  `sequencer/payouts/times.rs`), a start refused, as `signer_unregistered`, under a vault whose
   signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
   with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
   `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, a checkpoint the vault took under
@@ -1017,7 +1020,16 @@ an index: load only the rule whose hint matches the current action.
   attestation-verified enclave signer, each as `engine.checkpoint.v3`: the root and the log's command prefix, the
   last command's stamp, which it holds within its tolerance of block time, the epoch, the assignment, the seal link
   and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`);
-  the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. Withdrawals require its current signer and
+  the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. From #1688 the store also holds
+  the challenge window and the cap, constructor terms within bounds (`CheckpointStore.Terms`: a window of 1 s to 12 h,
+  a share of 1 to 10,000 bps of the vault's USDC, a young age past the window and at most 7 days; production's 60
+  minutes, 10% and a day): `withdraw`, `claimDistribution` and `claimRoot` (so `MonkeyMinter`) refuse a checkpoint
+  inside its window with `ChallengeWindowOpen`, and the store's `spend`, which only the vault calls, holds withdrawals
+  and distribution claims against young checkpoints together to the share of the vault's USDC now plus what they took
+  in the rolling 24 hourly buckets, `YoungCheckpointCapReached` past it naming when the checkpoint is no longer young;
+  `startExit` freezes `latestPastWindow()`, the latest checkpoint whose window has passed (`exitSeq`), its period
+  counting from that posting, every registration and refund proving against it, and deposits stop once the exit has
+  started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). Withdrawals require its current signer and
   epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
   (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
@@ -2579,7 +2591,8 @@ Run from the repo root:
   time or Unix ms> --leg <market>:<buy|sell|long|short> [--leg ...] [--window-hours 168] [--out <file>]` writes the report
   to `--out`, which must not exist yet, or standard output; `--archive-config` puts a trimmed directory's segments back first
 - Exit proofs from a published log: `cargo run -p engine-node -- exit-proof --log <path> --seq
-  <the vault's latestSeq> --account <address>` (or `--house`, or `--deposit <id>`), printing the proofs and each vault
+  <the exit's checkpoint: the vault's exitSeq, or before the exit the store's latestPastWindow> --account <address>`
+  (or `--house`, or `--deposit <id>`), printing the proofs and each vault
   call ABI-encoded; the log's commands must reproduce that checkpoint's root; with a log's URL in an archive's bucket
   for `--log`, `--state-root <the vault's latestRoot>` reads it from the bucket alone
 - Sign and submit an admin command as the operator: `cargo run -p engine-node -- admin --pin <the

@@ -233,6 +233,18 @@ needs its own approval, and an approval for one step does not cover the next.
   since the store keeps every field the enclave signs (1,836,162 gas against 1,811,321 for a cold hybrid post in
   `contracts/snapshots/Vault.json`), so measure a post's gas with `cast receipt` on the first posts and set
   `checkpoints.relayer_gas.min_balance` to match.
+- **The release that brings in the challenge window changes the vault's constructor and when the vault pays.** The
+  vault's last constructor argument becomes the checkpoint store's terms, and the store refuses a withdrawal or claim
+  proven against a checkpoint inside its window and caps withdrawals and distribution claims against young
+  checkpoints. Deploy the node release and such a vault together: a node of this release reads each payout's times
+  from the store's `payableFrom` and `uncappedFrom`, which a store from before it lacks, so against an earlier vault
+  its payouts read gives `null` times and its claim answers no `payable_from`, and it signs as before. The launch
+  vault deploys with the window and the cap, and staging redeploys its vaults. A rollback to the release before
+  keeps the vault, whose window and cap stay in force; that release's payouts read names no times. Every withdrawal
+  waits the window, and one past the cap up to a day. A post costs about 44,560 gas more, as the store indexes each
+  posting for the exit's search (1,880,722 gas for a cold hybrid post), and a withdrawal against a young checkpoint
+  about 82,700 more, as it reads the cap's 24 hourly buckets (1,846,757 for a cold hybrid one), both in
+  `contracts/snapshots/Vault.json`: set `checkpoints.relayer_gas.min_balance` from the first posts' receipts.
 - **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
   and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
   or give the ML-DSA-65 key id, and `Elected`, `OperatorInstalled` and `RotationSetAdopted` carry it, so a node of
@@ -501,9 +513,11 @@ again before the registry records it.**
 
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
    an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
-   registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; and the
-   `[vault]` values `exit_period`, `claim_window`, `stale_after` and `stamp_tolerance`, the last
-   argument. **The placeholders must be an address whose private key nobody holds and a key id that
+   registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; the
+   `[vault]` values `exit_period`, `claim_window` and `stale_after`; and, as the last argument, the
+   checkpoint store's terms, the tuple of the `[vault]` values `stamp_tolerance`,
+   `challenge_window`, `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for
+   `forge create`. **The placeholders must be an address whose private key nobody holds and a key id that
    no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
    one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
    themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the
@@ -520,12 +534,20 @@ again before the registry records it.**
    `cast compute-address $VAULT --nonce 2` gives its address, and
    `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store records every
    checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
-   stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. The
+   stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. A withdrawal,
+   a distribution claim or a MONKEY claim proven against a checkpoint pays only once
+   `challenge_window` seconds have passed since its posting, 3,600 at launch; withdrawals and
+   distribution claims against checkpoints younger than `young_for` seconds, 86,400 at launch, take
+   at most `young_cap_bps` of the vault's USDC per rolling 24 hours, 1,000 at launch; and the exit
+   takes the latest checkpoint whose window has passed. The
    constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when `$PQ_VERIFIER` has
    no code, and with `InvalidGovernance` when the timelock has no code or no delay. It reverts with
    `InvalidExitSchedule` when the exit period is no longer than the delay, when the claim window or
-   the staleness limit is zero, or when the staleness limit is longer than the exit period, and with
-   `InvalidStampTolerance` when the stamp tolerance is under 60 seconds or over 2,592,000 (30 days).
+   the staleness limit is zero, when the staleness limit is longer than the exit period, or when the
+   exit period is no longer than the challenge window, with `InvalidStampTolerance` when the stamp
+   tolerance is under 60 seconds or over 2,592,000 (30 days), and with `InvalidChallengeTerms` when
+   the window is under 1 second or over 43,200 (12 hours), the share is 0 or over 10,000, or
+   `young_for` is not longer than the window or is over 604,800 (7 days).
    A new vault starts empty. No balance, accepted root or used nonce carries over from another
    vault, and the trading server reads the new vault's signer epoch and reconciles against it before
    it releases any withdrawal authorisation.

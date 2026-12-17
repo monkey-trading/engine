@@ -89,7 +89,13 @@ async fn recovered_claims_retire_without_trusted_time_or_healthy_reconciliation(
         let task = tokio::spawn(recovered.run(rx));
         let (work_tx, work_rx) = mpsc::channel(2);
         work_tx.send(work).await.unwrap();
-        let worker = tokio::spawn(poster.run_with_approvals(work_rx, tx.clone(), Vec::new(), registry.clone()));
+        let worker = tokio::spawn(poster.run_with_approvals(
+            work_rx,
+            tx.clone(),
+            Vec::new(),
+            registry.clone(),
+            Default::default(),
+        ));
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let pending = registry.lock().unwrap().contains_key(&(TRADER, 1));

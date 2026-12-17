@@ -18,6 +18,7 @@ use tokio::time::sleep;
 use crate::checkpoints::emissions_scenario::{Scenario, claimEmissionsCall, latestRootCall, latestSeqCall, monkeyCall};
 use crate::checkpoints::minter_schedule::MinterPredatesCap;
 use crate::checkpoints::scenario::{deploy, send};
+use crate::checkpoints::store::payableFromCall;
 use crate::config::{CustodySection, FinalityTag, NodeConfig};
 use crate::test_support::ANVIL_CONFIG;
 
@@ -100,8 +101,20 @@ impl Scenario {
     }
 
     /// `account`'s proof from the API against the root the vault holds, once the worker's next read
-    /// of the vault has told the node it holds it.
+    /// of the vault has told the node it holds it and its challenge window has passed.
     pub(super) async fn posted_proof(&self, account: AccountId) -> EntitlementProof {
+        let proof = self.just_posted_proof(account).await;
+        self.past_window(proof.seq).await;
+        proof
+    }
+
+    /// Waits until the challenge window of the vault's checkpoint `seq` has passed.
+    pub(super) async fn past_window(&self, seq: u64) {
+        crate::test_support::past_window(&self.provider, AccountId(self.vault.into()), seq).await;
+    }
+
+    /// `posted_proof` as soon as the node holds it, inside its checkpoint's challenge window.
+    pub(super) async fn just_posted_proof(&self, account: AccountId) -> EntitlementProof {
         self.checkpoint_posted().await;
         let latest = self.view(self.vault, latestSeqCall {}).await;
         let body = crate::test_support::wait_for("the node to read the vault's latest checkpoint", async {
@@ -115,8 +128,12 @@ impl Scenario {
             }
         })
         .await;
-        let proof = serde_json::from_value::<crate::sequencer::ClaimAnswer<EntitlementProof>>(body).unwrap().proof;
+        let answer = serde_json::from_value::<crate::sequencer::ClaimAnswer<EntitlementProof>>(body).unwrap();
+        let proof = answer.proof;
         assert_eq!(proof.root, self.view(self.vault, latestRootCall {}).await, "the proof is for the posted root");
+        let store = crate::checkpoints::store::address(AccountId(self.vault.into()));
+        let payable_from = self.view(store, payableFromCall { seq: proof.seq }).await;
+        assert_eq!(answer.payable_from, Some(payable_from.to()), "the answer names when its window ends");
         proof
     }
 

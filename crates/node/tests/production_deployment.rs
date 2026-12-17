@@ -45,6 +45,9 @@ struct Vault {
     claim_window: u64,
     stale_after: u64,
     stamp_tolerance: u64,
+    challenge_window: u64,
+    young_cap_bps: u64,
+    young_for: u64,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +212,8 @@ fn every_value_is_the_owners_decision_on_436() {
     assert_eq!((timelock.min_delay, vault.exit_period), (3 * DAY, 14 * DAY));
     assert_eq!((staking.epoch, staking.cooldown), (DAY, 28 * DAY));
     assert_eq!((init_staking.liquidity_floor, vault.stamp_tolerance), (Fixed::from_int(30_500_000), 15 * 60));
+    // The challenge window and the cap on payments against young checkpoints, the owner's interim values (#1668).
+    assert_eq!((vault.challenge_window, vault.young_cap_bps, vault.young_for), (60 * 60, 1_000, DAY));
 }
 
 #[test]
@@ -308,6 +313,13 @@ fn the_contracts_accept_the_values() {
     assert!(timelock.min_delay > 0 && vault.exit_period > timelock.min_delay);
     assert!(vault.claim_window > 0 && vault.stale_after > 0 && vault.stale_after <= vault.exit_period);
     assert!((60..=30 * DAY).contains(&vault.stamp_tolerance), "the checkpoint store takes a minute to 30 days");
+    assert!((1..=12 * 60 * 60).contains(&vault.challenge_window), "the store takes a window of a second to 12 hours");
+    assert!((1..=10_000).contains(&vault.young_cap_bps), "the store takes a share of 1 to 10,000 bps");
+    assert!(
+        vault.young_for > vault.challenge_window && vault.young_for <= 7 * DAY,
+        "young past the window, a week at most"
+    );
+    assert!(vault.exit_period > vault.challenge_window, "the vault takes an exit period past the window");
     // The budget the engine accepts, whose token cap `2 x PERIODS_PER_HALVING x budget` fits a u128 and
     // gives the budget back, as the node's check reads it from the minter.
     assert!((1..=MAX_PERIOD_BUDGET).contains(&minter.period_budget.0));
