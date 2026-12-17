@@ -12,9 +12,9 @@ use anyhow::Context;
 use engine_core::command::{Command, Sequenced};
 use engine_core::pre_open::Rollback;
 
-use super::sync;
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, Offset, SegmentedLog};
+use crate::standby::cut::sync;
 
 /// The file beside the copy holding a rollback its log has yet to record.
 const RECORD: &str = "rollback.json";

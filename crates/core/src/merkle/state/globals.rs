@@ -109,6 +109,9 @@ pub(super) struct Globals<'a> {
     /// From `V112`; omitted until a log resumes from a rollback, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     rollback: &'a Option<RollbackRecord>,
+    /// From `V112`; omitted until the version brings the sessions up, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sessions_at: &'a Option<Millis>,
 }
 
 impl Engine {
@@ -181,6 +184,7 @@ impl Engine {
             // Each sub-account has a leaf of its own (`merkle::sub_account_key`).
             sub_accounts: _,
             rollback,
+            sessions_at,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -240,6 +244,7 @@ impl Engine {
             options,
             binaries,
             rollback,
+            sessions_at,
         }
     }
 }

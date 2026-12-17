@@ -264,7 +264,7 @@ pub(super) async fn serve_node(
             seq.wait_for_benchmarks()
                 .inspect_err(|e| error!(alert = "benchmark_sync_prerequisites_missing", "refusing to serve: {e:#}"))?;
         }
-        super::required::queue(cfg, &mut seq, minter_schedule, clock.as_ref(), rollback).await?;
+        crate::node::required::queue(cfg, &mut seq, minter_schedule, clock.as_ref(), rollback).await?;
         history.catch_up_to(seq.last_seq());
         anyhow::Ok(Box::new((
             (key, tls, store, attestor, attestation),

@@ -75,12 +75,12 @@ impl Engine {
             due.extend(
                 reached
                     .into_iter()
-                    .filter(|(_, account)| !closes.fired.contains(account))
+                    .filter(|level| !closes.fired.contains(level))
                     .map(|(at, account)| (at, None, account)),
             );
             due.sort_unstable();
             let level = self.markets[&market].stress.level;
-            for (_, order, account) in due {
+            for (at, order, account) in due {
                 match order {
                     Some(order_id) => {
                         closes.orders.remove(&(order_id, account));
@@ -92,7 +92,7 @@ impl Engine {
                         let nav = self.house_nav();
                         self.refresh_stress(market, nav, events);
                         if self.reached_level(account, market).is_some() {
-                            closes.fired.insert(account);
+                            closes.fired.insert((at, account));
                             self.check_attached_levels(account, market, events);
                         }
                     }
@@ -171,9 +171,10 @@ impl Engine {
     }
 }
 
-/// A reopening's closes: the reduce-only orders it has yet to fill, and the accounts whose levels it has fired, each
-/// once, reached at their turn: a level whose close a refusal leaves set waits for the next price, as on any price.
+/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
+/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
+/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
 struct Closes {
     orders: BTreeSet<(OrderId, AccountId)>,
-    fired: BTreeSet<AccountId>,
+    fired: BTreeSet<(OrderId, AccountId)>,
 }

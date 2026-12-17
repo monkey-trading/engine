@@ -128,10 +128,16 @@ impl MarketState {
 
 impl Engine {
     /// Refreshes every market's session, so opens and closes fire even without price traffic.
+    /// From `V112` a closure since every session was last brought up reads as shut first, so the market reopens
+    /// through a window (`Engine::enter_crossed_closures`), and the time is kept (`Engine::sessions_at`).
     pub(crate) fn refresh_all_sessions(&mut self, events: &mut Vec<Event>) {
+        self.enter_crossed_closures(events);
         let ids: Vec<MarketId> = self.markets.keys().copied().collect();
         for market_id in ids {
             self.refresh_session(market_id, events);
+        }
+        if self.protocol_version >= ProtocolVersion::V112 {
+            self.sessions_at = Some(self.now);
         }
     }
 
@@ -225,9 +231,7 @@ impl Engine {
     /// none of them predates the closure. From `V33`, a gap longer than the market's freshness window
     /// checks for a closure only within that window after `last_now` and at `now`: later, every quote
     /// held from before the gap is stale and cannot price, at `now` or at a catch-up boundary between.
-    pub(super) fn drop_quotes_across_closures(&mut self, last_now: Millis, events: &mut Vec<Event>) {
-        // From `V112` a closure no command read starts the market's reopening through a window (`pre_open`).
-        self.enter_crossed_closures(last_now, events);
+    pub(super) fn drop_quotes_across_closures(&mut self, last_now: Millis) {
         let now = self.now;
         let bounded = self.protocol_version >= ProtocolVersion::V33;
         let ids: Vec<MarketId> = self

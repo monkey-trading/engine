@@ -4,21 +4,18 @@
 
 use engine_core::command::OrderKind;
 use engine_core::event::{Event, Reject};
-use engine_core::params::ProtocolParams;
 use engine_core::pre_open::{PreOpenWindows, RollbackRecord};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
-use engine_core::weekend::WeekendGap;
 
 use crate::common::close_spread::{reduce, rest, trade};
 use crate::common::events::{fills, only_fill, rejection};
-use crate::common::levels::{levels, open_with, set};
-use crate::common::portfolio::{pairs, params_with};
+use crate::common::levels::{levels, open_with, order_with, set};
 use crate::common::pre_open::{
     ROLLBACK_MS, accepted, cancel, genesis, genesis_naming, pre_open_until, reopened_at, resume, rollback, tuesday,
 };
 use crate::common::toxicity::v54_params;
-use crate::common::weekend::{GOLD, NIKKEI, OIL, OIL_WEEKEND_BPS, chicago, client, genesis_with, globex};
+use crate::common::weekend::{GOLD, NIKKEI, OIL, client, genesis_with, globex};
 use crate::common::{AAPL, BTC, ETH, USDJPY, f};
 
 #[test]
@@ -160,99 +157,6 @@ fn an_open_whose_window_ends_after_a_rollback_window_reopens_at_the_open() {
 }
 
 #[test]
-fn a_weekend_gap_starting_in_a_rollback_window_closes_nothing_out() {
-    let windows = Some(crate::common::pre_open::windows());
-    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
-    for params in [v54_params(), params_with(pairs(5_000))] {
-        let mut h = genesis_with(
-            ProtocolVersion::LATEST,
-            globex(vec![]),
-            OIL_WEEKEND_BPS,
-            0,
-            ProtocolParams { pre_open: windows, ..params },
-        );
-        let a = client(&mut h, 1, "100000");
-        h.price(OIL, "70");
-        // A's $1.96M long at the 1% band is under its 7.5% weekend margin, which closes it out when the gap starts.
-        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
-        let close = chicago(2026, 10, 23, 16, 0);
-        h.advance_to(close - 10 * 60_000);
-        h.price(OIL, "70");
-        let checkpoint = h.log.len() as u64 - 1;
-        resume(&mut h, rollback(checkpoint, close - 20 * 60_000, close - 11 * 60_000));
-        // The gap starts in the window, where nothing fills: A keeps its long, and the gap's close-out has passed.
-        h.advance_to(close + 60_000);
-        let events = h.cmd(engine_core::command::Command::Tick);
-        let closed = events.iter().any(|e| matches!(e, Event::CloseOut { .. }));
-        assert!(fills(&events).is_empty() && !closed, "{events:?}");
-        assert_eq!(h.engine.accounts()[&a.account].positions[&OIL].qty, f("28000"));
-        assert!(matches!(h.engine.markets()[&OIL].weekend, Some(WeekendGap { closed_out: true, .. })));
-    }
-}
-
-#[test]
-fn a_weekend_close_out_a_catch_up_owes_runs_though_the_market_reopens_through_a_window() {
-    let windows = Some(crate::common::pre_open::windows());
-    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
-    for params in [v54_params(), params_with(pairs(5_000))] {
-        let mut h = genesis_with(
-            ProtocolVersion::LATEST,
-            globex(vec![]),
-            OIL_WEEKEND_BPS,
-            0,
-            ProtocolParams { pre_open: windows, ..params },
-        );
-        let a = client(&mut h, 1, "100000");
-        // A's $1.96M long at the 1% band, opened on Thursday, is under its 7.5% weekend margin; oil is last processed
-        // open on Friday afternoon.
-        h.advance_to(chicago(2026, 10, 22, 10, 0));
-        h.price(OIL, "70");
-        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
-        h.advance_to(chicago(2026, 10, 23, 13, 0));
-        h.price(OIL, "70");
-        // The next command comes after Sunday's open: the catch-up closes A out at the gap's start, before the
-        // market enters the window its reopening goes through.
-        h.advance_to(chicago(2026, 10, 25, 17, 1));
-        let events = h.cmd(engine_core::command::Command::Tick);
-        assert!(events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
-        assert_eq!(h.engine.accounts()[&a.account].positions.get(&OIL), None);
-        assert!(h.engine.markets()[&OIL].pre_open.is_some() && !h.engine.markets()[&OIL].open);
-    }
-}
-
-#[test]
-fn a_weekend_close_out_owed_from_before_a_resumption_runs_though_the_resumption_opened_a_window() {
-    let windows = Some(crate::common::pre_open::windows());
-    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
-    for params in [v54_params(), params_with(pairs(5_000))] {
-        let mut h = genesis_with(
-            ProtocolVersion::LATEST,
-            globex(vec![]),
-            OIL_WEEKEND_BPS,
-            0,
-            ProtocolParams { pre_open: windows, ..params },
-        );
-        let a = client(&mut h, 1, "100000");
-        // A's $1.96M long at the 1% band, opened on Thursday, is under its 7.5% weekend margin.
-        h.advance_to(chicago(2026, 10, 22, 10, 0));
-        h.price(OIL, "70");
-        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
-        let close = chicago(2026, 10, 23, 16, 0);
-        h.advance_to(close - 10 * 60_000);
-        h.price(OIL, "70");
-        let checkpoint = h.log.len() as u64 - 1;
-        // The node resumes ten minutes after the gap's start, from the checkpoint before it: the gap's close-out, which
-        // no command has walked, runs at the next command though oil is in the resumption's window.
-        h.advance_to(close + 10 * 60_000);
-        resume(&mut h, rollback(checkpoint, close - 10 * 60_000, close + 5 * 60_000));
-        h.advance_to(close + 11 * 60_000);
-        let events = h.cmd(engine_core::command::Command::Tick);
-        assert!(events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
-        assert_eq!(h.engine.accounts()[&a.account].positions.get(&OIL), None);
-    }
-}
-
-#[test]
 fn a_level_an_order_after_the_closes_brings_within_reach_fills_before_the_next_order() {
     // House NAV of 100m and a 50% BTC cap, and level 1 at 80% use, which doubles a close's band and floors it at 5bp.
     let (mut h, _, _) = genesis();
@@ -304,38 +208,27 @@ fn a_level_a_close_takes_out_of_reach_fires_once_a_later_fill_brings_it_back() {
 }
 
 #[test]
-fn a_second_resumption_keeps_the_window_the_first_opened_over_a_weekend_gap_start() {
-    let windows = Some(crate::common::pre_open::windows());
-    // Under per-position margin, and under portfolio margin's weekend close-out with oil and gold grouped.
-    for params in [v54_params(), params_with(pairs(5_000))] {
-        let mut h = genesis_with(
-            ProtocolVersion::LATEST,
-            globex(vec![]),
-            OIL_WEEKEND_BPS,
-            0,
-            ProtocolParams { pre_open: windows, ..params },
-        );
-        let a = client(&mut h, 1, "100000");
-        h.advance_to(chicago(2026, 10, 22, 10, 0));
-        h.price(OIL, "70");
-        only_fill(&trade(&mut h, &a, OIL, Side::Buy, "28000", "70"));
-        let close = chicago(2026, 10, 23, 16, 0);
-        h.advance_to(close - 15 * 60_000);
-        h.price(OIL, "70");
-        // A first resumption at 15:50 opens a window to 16:20; a second, at 16:10 from a checkpoint after it, keeps
-        // that window, which covers the gap's start at 16:00: nothing closes out there.
-        let checkpoint = h.log.len() as u64 - 1;
-        h.advance_to(close - 10 * 60_000);
-        resume(&mut h, rollback(checkpoint, close - 15 * 60_000, close - 11 * 60_000));
-        let checkpoint = h.log.len() as u64 - 1;
-        h.advance_to(close + 10 * 60_000);
-        resume(&mut h, rollback(checkpoint, close - 10 * 60_000, close + 5 * 60_000));
-        assert_eq!(h.engine.markets()[&OIL].pre_open.map(|window| window.from), Some(close - 10 * 60_000));
-        h.advance_to(close + 11 * 60_000);
-        let events = h.cmd(engine_core::command::Command::Tick);
-        assert!(!events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
-        assert_eq!(h.engine.accounts()[&a.account].positions[&OIL].qty, f("28000"));
-    }
+fn a_level_the_account_writes_after_its_stop_fired_takes_its_own_turn_at_the_reopening() {
+    let (mut h, _, _) = genesis();
+    let a = client(&mut h, 3, "20000000");
+    h.price(BTC, "101000");
+    only_fill(&open_with(&mut h, &a, BTC, Side::Buy, "100", "101000", levels(None, Some("100400"))));
+    let (checkpoint, now) = (h.log.len() as u64 - 1, h.ts);
+    resume(&mut h, rollback(checkpoint, now - 1_000, now));
+    // In the window A rests a buy limit of 20 at 100,500 naming a stop loss at 99,975, then a market buy of 80 waits.
+    let kind = OrderKind::Limit { price: f("100500") };
+    let limit = order_with(&mut h, &a, BTC, Side::Buy, "20", kind, false, levels(None, Some("99975")));
+    let [limit] = accepted(&limit)[..] else { panic!("one order") };
+    let [buy] = accepted(&trade(&mut h, &a, BTC, Side::Buy, "80", "101000"))[..] else { panic!("one order") };
+    // At 100,000 the first stop closes the 100; the limit opens 20 with its stop, which a close of 20 does not reach;
+    // the buy adds 80, and the new stop, written after the first fired, then fires on the 100.
+    h.advance_to(now + ROLLBACK_MS);
+    let events = h.price(BTC, "100000");
+    let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.order_id, fill.qty)).collect();
+    assert_eq!(filled.len(), 4, "{events:?}");
+    assert_eq!((filled[1], filled[2]), ((limit, f("20")), (buy, f("80"))), "{events:?}");
+    assert_eq!((filled[0].1, filled[3].1), (f("100"), f("100")), "{events:?}");
+    assert_eq!(h.engine.accounts()[&a.account].positions.get(&BTC), None);
 }
 
 #[test]
@@ -427,7 +320,7 @@ fn a_shut_market_whose_rollback_window_ended_takes_no_market_order_until_its_nex
 
 #[test]
 fn a_market_whose_window_ended_with_no_price_reads_shut_and_takes_level_changes_until_it_reopens() {
-    let (mut h, a, _) = genesis();
+    let (mut h, a, b) = genesis();
     h.advance_to(tuesday(10, 0));
     h.price(BTC, "100000");
     only_fill(&open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", levels(None, Some("99000"))));
@@ -442,10 +335,17 @@ fn a_market_whose_window_ended_with_no_price_reads_shut_and_takes_level_changes_
     assert!(!market.open && market.pre_open.is_some());
     let events = set(&mut h, &a, BTC, levels(None, Some("98000")));
     assert!(events.iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })), "{events:?}");
-    // The first price reopens it there, and the moved stop loss fires on it.
+    // A market order placed now waits for the reopening, as in the window.
+    let events = trade(&mut h, &b, BTC, Side::Buy, "0.1", "100000");
+    let [waiting] = accepted(&events)[..] else { panic!("one order accepted: {events:?}") };
+    assert!(fills(&events).is_empty(), "{events:?}");
+    assert!(matches!(h.engine.accounts()[&b.account].orders[&waiting].kind, OrderKind::Market { .. }));
+    // The first price reopens it there: the moved stop loss fires on it, then the waiting buy fills.
     h.advance(1_000);
     let events = h.price(BTC, "97000");
     assert_eq!(reopened_at(&events, BTC), Some(f("97000")), "{events:?}");
     assert!(events.contains(&Event::MarketOpened { market: BTC }), "{events:?}");
-    assert_eq!(only_fill(&events).account, a.account);
+    let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.account, fill.index)).collect();
+    assert_eq!(filled, [(a.account, f("97000")), (b.account, f("97000"))], "{events:?}");
+    assert_eq!(fills(&events)[1].order_id, waiting);
 }

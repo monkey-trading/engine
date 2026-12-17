@@ -23,19 +23,18 @@
 //!   levels are counted once more after the last order. Each fill pays the spread of the stress level in force;
 //!   house caps and margin apply to each in that order, and the market's close-outs then run at the same price.
 
-mod bounds;
-mod reopen;
-mod rollback;
-
-pub(crate) use bounds::spend_pre_open_notice;
-pub use rollback::{Rollback, RollbackRecord};
-
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
+
+mod bounds;
+pub(crate) use bounds::spend_pre_open_notice;
+mod reopen;
+mod rollback;
+pub use rollback::{Rollback, RollbackRecord};
 
 /// The longest either window may run: a day.
 pub const MAX_PRE_OPEN_WINDOW_MS: Millis = 24 * 60 * 60 * 1000;
@@ -167,23 +166,25 @@ impl Engine {
         }
     }
 
-    /// From `V112`, reads as shut each marked market that its session shut and opened again since the command before,
-    /// at `last_now`, with no command reading it shut, so that once the command's boundaries have run, a weekend
-    /// gap's close-out included, refreshing its session puts it into a pre-open window that has ended
-    /// (`Engine::refresh_pre_open`): every reopening after a closure goes through one, observed or not. A derived
-    /// mark takes no window, as at an observed open.
-    pub(crate) fn enter_crossed_closures(&mut self, last_now: Millis, events: &mut Vec<Event>) {
+    /// From `V112`, reads as shut each marked market that its session shut and opened again since every session was
+    /// last brought up (`Engine::sessions_at`), with no refresh reading it shut, so that refreshing its session now
+    /// puts it into a pre-open window that has ended (`Engine::refresh_pre_open`): every reopening after a closure goes
+    /// through one, observed or not. Called as the sessions are refreshed, at a command's time or at a boundary it
+    /// walks to, so a boundary before the closure finds the market as it was. A derived mark takes no window, as at an
+    /// observed open.
+    pub(crate) fn enter_crossed_closures(&mut self, events: &mut Vec<Event>) {
+        let now = self.now;
+        let Some(since) = self.sessions_at.filter(|since| *since < now) else { return };
         if self.pre_open_windows().is_none() {
             return;
         }
-        let now = self.now;
         let crossed: Vec<MarketId> = self
             .markets
             .iter()
             .filter(|(_, market)| market.open && market.pre_open.is_none() && market.mark.is_some())
             .filter(|(_, market)| !market.spec.derived_mark() && !market.corporate_action_blocked)
             .filter(|(_, market)| {
-                market.spec.schedule.is_open(now) && !market.spec.schedule.open_throughout(last_now, now)
+                market.spec.schedule.is_open(now) && !market.spec.schedule.open_throughout(since, now)
             })
             .map(|(id, _)| *id)
             .collect();

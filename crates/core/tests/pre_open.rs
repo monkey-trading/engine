@@ -2,7 +2,8 @@
 //! the window five minutes before it opens, takes orders in it and fills none, and at the open takes its first index
 //! as its one reopening price, at which it fills the orders waiting and those the price triggers in their fixed
 //! order before its close-outs run. The window after a rollback is in `pre_open/rollback.rs`, what the window
-//! takes in `pre_open/orders.rs`, and the windows' notice in `pre_open/bounds.rs`.
+//! takes in `pre_open/orders.rs`, the weekend gap's close-out beside the windows in `pre_open/weekend.rs`, and the
+//! windows' notice in `pre_open/bounds.rs`.
 
 mod common;
 
@@ -12,6 +13,8 @@ mod bounds;
 mod orders;
 #[path = "pre_open/rollback.rs"]
 mod rollback;
+#[path = "pre_open/weekend.rs"]
+mod weekend;
 
 use common::close_spread::{reduce, rest, trade};
 use common::events::{fills, only_fill, rejection};

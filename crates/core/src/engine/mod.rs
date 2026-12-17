@@ -244,6 +244,9 @@ pub struct Engine {
     /// From `V112`, the last rollback the log resumed from (`pre_open`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) rollback: Option<RollbackRecord>,
+    /// From `V112`, the sequenced time every market's session was last brought up to (`refresh_all_sessions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sessions_at: Option<Millis>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,7 +337,7 @@ impl Engine {
         // drops before anything this command does: catch-up at an intermediate boundary, a close-out
         // check, or an early outcome for a rejected batch or activation must never act on it.
         if self.protocol_version >= ProtocolVersion::V21 {
-            self.drop_quotes_across_closures(last_now, &mut events);
+            self.drop_quotes_across_closures(last_now);
         }
         // From `V19`, a period the sequenced time has passed is final before anything this command
         // does, so every effect of the command, market processing and rollovers included, belongs to

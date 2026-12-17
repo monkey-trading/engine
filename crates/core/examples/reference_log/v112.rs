@@ -1,6 +1,7 @@
 //! The session's `V112` part: the pre-open window. A vote activates the version and another names the launch
 //! windows. AAPL enters its window five minutes before its next open, a market order placed in it waits, and the
-//! open's first price reopens AAPL and fills it at that price. The node then resumes from a log cut back to its last
+//! open's first price reopens AAPL and fills it at that price; the position then takes a stop loss, whose levels leaf
+//! holds its place in sequence. The node then resumes from a log cut back to its last
 //! checkpoint: the rollback is recorded and every market enters its window, in which a BTC price that reaches a
 //! resting limit and the session's trailing stops fills nothing, a market order waits and the limit is cancelled, and
 //! the window's end reopens BTC at one price. The session holds binaries again, as the `V111` part's does, and resumes from a second rollback before
@@ -17,6 +18,7 @@ use engine_core::types::{MarketId, Millis, Side};
 
 use crate::common::close_spread::{rest, trade};
 use crate::common::events::{fills, only_fill};
+use crate::common::levels::{levels, set};
 use crate::common::{AAPL, BTC, Client, Harness};
 use crate::v81::{applied, mark, scheduled};
 use crate::v109::settle;
@@ -73,6 +75,11 @@ fn session_open(h: &mut Harness) {
     assert!(events.contains(&Event::MarketReopened { market: AAPL, index: price }), "{events:?}");
     let fill = only_fill(&events);
     assert_eq!((fill.account, fill.order_id, fill.index), (client.account, waiting, price), "{events:?}");
+    // The position takes a stop loss under `V112`, so the levels leaf holds its place in sequence to the end.
+    let stop = price.mul_bps(5_000).to_string();
+    let events = set(h, &client, AAPL, levels(None, Some(&stop)));
+    assert!(events.iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })), "{events:?}");
+    assert!(h.engine.accounts()[&client.account].levels[&AAPL].sequence.is_some());
 }
 
 /// The node resumes from its last checkpoint: nothing fills or is marked in the window, a market order waits and a
