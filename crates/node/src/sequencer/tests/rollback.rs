@@ -9,11 +9,14 @@ use super::*;
 const START: Millis = 1_792_530_000_000;
 const DAY: Millis = 86_400_000;
 
-/// A sequencer on a test clock over a new log in `dir`, its genesis run under `version`, trusted at the clock.
-fn start(dir: &Path, clock: &Arc<TestClock>, version: ProtocolVersion) -> Sequencer {
+/// A sequencer on a test clock over a new log in `dir`, its genesis run under the newest version its operator
+/// activates, the dev operator's pair or, with `hybrid` unset, its ECDSA key alone, trusted at the clock.
+fn start(dir: &Path, clock: &Arc<TestClock>, hybrid: bool) -> Sequencer {
+    let dev = dev_config().operator().unwrap();
     let cfg = SequencerConfig {
         clock: clock.clone(),
         genesis: genesis_commands(&dev_config().genesis),
+        operator: engine_core::auth::Operator { pq_key_id: dev.pq_key_id.filter(|_| hybrid), ..dev },
         ..sequencer_config(dir, watch::channel(Manifest::default()).0)
     };
     let mut seq = Sequencer::recover(
@@ -23,7 +26,7 @@ fn start(dir: &Path, clock: &Arc<TestClock>, version: ProtocolVersion) -> Sequen
         mpsc::unbounded_channel().0,
     )
     .unwrap();
-    seq.activate_protocol_at(version).unwrap();
+    seq.activate_protocol().unwrap();
     seq.genesis(&dev_config().genesis).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq
@@ -38,11 +41,13 @@ fn rollback(checkpoint_seq: u64, from_ms: Millis) -> Rollback {
 fn a_resumption_after_a_rollback_is_sequenced_alone_before_the_catch_up_its_gap_owes() {
     let dir = scratch_dir("seq-rollback-resume");
     let clock = Arc::new(TestClock::at(START));
-    let mut seq = start(&dir, &clock, ProtocolVersion::LATEST);
+    let mut seq = start(&dir, &clock, true);
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
     let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
     // Two days on, with rollovers due: the resumption is the next command, and no catch-up tick comes before it.
     clock.advance(Duration::from_millis(2 * DAY as u64));
     seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.flush().unwrap();
     let before = commands(&log_entries(&dir)).len();
     seq.resume_after_rollback(rollback(checkpoint, from)).unwrap();
     let logged = commands(&log_entries(&dir));
@@ -58,10 +63,14 @@ fn a_resumption_after_a_rollback_is_sequenced_alone_before_the_catch_up_its_gap_
 fn under_a_version_that_records_no_rollback_a_resumption_logs_nothing() {
     let dir = scratch_dir("seq-rollback-before");
     let clock = Arc::new(TestClock::at(START));
-    let mut seq = start(&dir, &clock, ProtocolVersion::V111);
+    let mut seq = start(&dir, &clock, false);
+    assert!(seq.engine.protocol_version() < ProtocolVersion::V112);
     let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
-    let before = commands(&log_entries(&dir)).len();
+    seq.flush().unwrap();
+    let before = commands(&log_entries(&dir));
     seq.resume_after_rollback(rollback(checkpoint, from)).unwrap();
-    assert_eq!(commands(&log_entries(&dir)).len(), before);
+    seq.flush().unwrap();
+    let after = commands(&log_entries(&dir));
+    assert_eq!(after[before.len()..], [], "{:?}", &after[before.len()..]);
     assert!(seq.engine.rollback().is_none());
 }
