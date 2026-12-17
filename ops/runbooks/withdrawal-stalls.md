@@ -444,8 +444,9 @@ in both cases the trading server stops itself.
    The account's payouts read gives both times, `payable_from` and `uncapped_from`.
 5. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
    new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs. A
-   withdrawal that waited out the cap can expire before its checkpoint is a day old; the new
-   authorisation proves against the same checkpoint and then pays.
+   withdrawal that waited out the cap has only the minutes between its checkpoint becoming a day old
+   and its authorisation's expiry; the reissued authorisation proves against the same checkpoint and
+   pays with no cap.
 
 ### How long a withdrawal takes
 

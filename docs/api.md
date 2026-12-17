@@ -1659,8 +1659,9 @@ server has read its checkpoint's times from the vault's checkpoint store:
 - `uncapped_from`: when that checkpoint is a day old. Until then the payment counts against the cap on
   payments against young checkpoints, and a payment past the cap waits until this time.
 
-An authorisation can expire before its checkpoint is a day old. Its account then asks for a new one,
-which proves against the same checkpoint.
+An authorisation lasts 24 hours from its signing, which follows its checkpoint's finality by minutes, so
+one that waits out the cap has those minutes to be paid once its checkpoint is a day old. Once it
+expires, its account asks for a new one, which proves against the same checkpoint and is not capped.
 
 A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
 `vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object

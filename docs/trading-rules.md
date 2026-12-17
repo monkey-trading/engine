@@ -584,8 +584,9 @@ The vault pays a withdrawal, a USDC distribution or a MONKEY claim only once the
 against was posted 60 minutes ago, its challenge window, so that a false checkpoint can be stopped first.
 Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a tenth of
 the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a day old, and is
-then paid whatever its size; if its authorisation expires first, the account asks for it to be signed
-again. The account's payouts read gives both times for each authorisation.
+then paid whatever its size. Its authorisation expires minutes after that, since it was signed once its
+checkpoint was final; once it has, the account asks for it to be signed again. The account's payouts read
+gives both times for each authorisation.
 
 If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
 latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's exit

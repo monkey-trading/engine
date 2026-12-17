@@ -1328,8 +1328,9 @@ Known limits:
 
 A watcher that finds a false checkpoint has time to have it stopped before anything it proves is paid. A
 withdrawal, a distribution claim or a MONKEY claim proven against a checkpoint pays only once the checkpoint's
-challenge window, counted from the block time it was posted at, has passed: 60 minutes at launch. Before that the vault refuses it with
-`ChallengeWindowOpen`, naming when the window ends, and the claim root `MonkeyMinter` reads refuses the same way.
+challenge window, counted from the block time it was posted at, has passed: 60 minutes at launch. Before that the
+vault refuses it with `ChallengeWindowOpen`, naming when the window ends, and the claim root `MonkeyMinter` reads
+refuses the same way.
 
 Withdrawals and distribution claims against checkpoints younger than a day count against one cap, a tenth of the
 vault's USDC per rolling 24 hours at launch. The 24 hours are kept in hourly buckets, so a payment leaves the cap in
@@ -1354,9 +1355,10 @@ Known limits:
   adds to the wait for [the log check](#the-log-check-before-withdrawals).
 - A large honest withdrawal can wait a day. Anyone with capital can fill the cap with withdrawals of their own against
   young checkpoints, and every other payment against a young checkpoint then waits until its checkpoint is a day old,
-  never longer. An authorization lasts 24 hours from its signing, which follows its checkpoint's finality, so it can
-  expire before its checkpoint is a day old; its account then asks for it to be signed again, and the new
-  authorization proves against the same checkpoint, by then not capped.
+  never longer. An authorization lasts 24 hours from its signing, which follows its checkpoint's finality by minutes,
+  so a payment past the cap has only those minutes between its checkpoint becoming a day old and its authorization's
+  expiry. Once it expires, its account asks for it to be signed again, and the new authorization proves against the
+  same checkpoint, by then not capped.
 - The window protects only if a watcher's proof or challenge is included within it. Arbitrum's sequencer can leave a
   watcher's transaction out, and forced inclusion through Ethereum takes about a day, longer than the window, so a
   sequencer that censors watchers defeats the window.
