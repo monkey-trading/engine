@@ -207,7 +207,7 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" \
-  "$governance" "$trader" 2592000 2592000 2592000)"
+  "$governance" "$trader" 2592000 2592000 2592000 900)"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
 # development values, not approved production parameters.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \

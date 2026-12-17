@@ -19,6 +19,7 @@ mod receipts;
 mod relayer_gas;
 
 mod collateral;
+mod supersede;
 mod torn;
 
 /// Corrupts a hex signature without the fixed-byte no-op case.
@@ -50,6 +51,8 @@ pub(super) struct Chain {
     exit: Arc<Mutex<bool>>,
     /// The relayer's balance as the custody providers agree on it; `None` where none is watched.
     relayer_balance: Arc<Mutex<Option<alloy::primitives::U256>>>,
+    /// The seq of a checkpoint the vault refuses for good, whose post reports it superseded.
+    refuses: Arc<Mutex<Option<u64>>>,
 }
 
 impl Chain {
@@ -73,6 +76,7 @@ impl CheckpointChain for Chain {
         Ok(self.through.lock().unwrap()[usize::try_from(count - 1)?])
     }
     async fn post(&self, cp: &Checkpoint) -> anyhow::Result<()> {
+        anyhow::ensure!(*self.refuses.lock().unwrap() != Some(cp.seq), crate::checkpoints::Superseded(cp.clone()));
         let mut fails = self.fails.lock().unwrap();
         if *fails > 0 {
             *fails -= 1;
@@ -281,6 +285,7 @@ async fn a_provisional_then_orphaned_approval_never_releases_a_signature() {
         through: Arc::new(Mutex::new(vec![work.liabilities])),
         exit: Arc::new(Mutex::new(false)),
         relayer_balance: Arc::new(Mutex::new(None)),
+        refuses: Arc::new(Mutex::new(None)),
     };
     let poster = Poster {
         registry: None,
@@ -342,6 +347,7 @@ pub(super) fn checkpoint(key: &EnclaveKey, seq: u64, root: [u8; 32]) -> Checkpoi
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }
 }
 
@@ -372,6 +378,7 @@ pub(super) fn poster() -> (Poster<Chain>, Work, EnclaveKey) {
         through: Arc::new(Mutex::new(vec![work.liabilities])),
         exit: Arc::new(Mutex::new(false)),
         relayer_balance: Arc::new(Mutex::new(None)),
+        refuses: Arc::new(Mutex::new(None)),
     };
     (
         Poster {

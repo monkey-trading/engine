@@ -59,6 +59,7 @@ fn log_with_checkpoint(label: &str, at: u64) -> (std::path::PathBuf, B256, B256,
                 domain: Some(DOMAIN),
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             };
             entries.push(LogEntry::Checkpoint(signed.clone()));
             checkpoint = Some(signed);

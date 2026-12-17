@@ -419,6 +419,7 @@ fn checkpoint(seq: u64) -> LogEntry {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     })
 }
 

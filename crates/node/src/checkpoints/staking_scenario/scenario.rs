@@ -26,7 +26,10 @@ use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use super::{CHECKPOINT_EVERY, COOLDOWN_MS, COOLDOWN_SECS, DEV_PERIOD_BUDGET, EPOCH_MS, FLOOR, NOW, monkeyCall};
+use super::{
+    CHECKPOINT_EVERY, COOLDOWN_MS, COOLDOWN_SECS, DEV_PERIOD_BUDGET, EPOCH_MS, FLOOR, NOW, TIMELOCK_DELAY_SECS,
+    monkeyCall,
+};
 use crate::api::{ApiState, MAX_BACKFILLS, router};
 use crate::checkpoints::scenario::{Anvil, deploy, send};
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, Poster, View};
@@ -84,12 +87,14 @@ pub(super) struct Node {
 
 impl Scenario {
     /// Starts Anvil, deploys a mock USDC, the vault with its MONKEY token, and the staking
-    /// contract, and starts the node with the staking config in its genesis.
+    /// contract, and starts the node with the staking config in its genesis, on the chain's clock once the
+    /// timelock's delay has passed.
     pub(super) async fn start() -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let genesis = (NOW / 1000) as u64 - TIMELOCK_DELAY_SECS;
         let anvil = Anvil(
             Process::new("anvil")
-                .args(["--port", &port.to_string(), "--silent"])
+                .args(["--port", &port.to_string(), "--silent", "--timestamp", &genesis.to_string()])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -108,7 +113,7 @@ impl Scenario {
         let usdc = deploy(&provider, accounts[0], "MockUSDC.sol/MockUSDC.json", &[]).await;
         // Constructor arguments: `abi_encode` on a tuple with dynamic members prefixes an offset,
         // so the timelock's arrays are assembled as the head and tails it expects.
-        let mut governance_args = U256::from(172_800).to_be_bytes::<32>().to_vec();
+        let mut governance_args = U256::from(TIMELOCK_DELAY_SECS).to_be_bytes::<32>().to_vec();
         governance_args.extend_from_slice(&U256::from(0x80).to_be_bytes::<32>());
         governance_args.extend_from_slice(&U256::from(0xC0).to_be_bytes::<32>());
         governance_args.extend_from_slice(Address::ZERO.into_word().as_slice());
@@ -118,21 +123,19 @@ impl Scenario {
         }
         let governance =
             deploy(&provider, accounts[0], "TimelockController.sol/TimelockController.json", &governance_args).await;
-        let (exit_period, claim_window, stale_after) = crate::test_support::DEV_EXIT_SCHEDULE;
+        let (exit, tolerance) = (crate::test_support::DEV_EXIT_SCHEDULE, crate::test_support::DEV_STAMP_TOLERANCE);
         let (signer_pq, pq_verifier) =
             crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
         let signer = Address::from(key.address());
-        let args =
-            (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit_period, claim_window, stale_after)
-                .abi_encode_params();
+        let args = (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit.0, exit.1, exit.2, tolerance);
 
-        let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
+        let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.
         let schedule = (governance, U256::from(DEV_PERIOD_BUDGET), U256::from(NOW / 1000)).abi_encode();
         let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await;
         // The timelock names the vault for the minter, past its two-day delay, before anything is staked.
         let set_vault = setVaultCall { next: vault }.abi_encode();
-        let (delay, salt) = (U256::from(172_800), B256::ZERO);
+        let (delay, salt) = (U256::from(TIMELOCK_DELAY_SECS), B256::ZERO);
         let schedule = scheduleCall {
             target: minter,
             value: U256::ZERO,

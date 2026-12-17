@@ -20,11 +20,14 @@ pages: it proves nothing on chain and starts no challenge.
 
 ## What it checks
 
-- **Every checkpoint the vault accepts.** The watcher reads the vault's `CheckpointPosted` events
+- **Every checkpoint the vault accepts.** The watcher reads the checkpoint store's `CheckpointPosted` events
   through three or more independent RPC providers, as a strict-majority quorum, and compares each
   posted root with the root its own replay reaches at that seq. A seq that the log holds a checkpoint
   entry for gives the entry's root, which the replay has already checked against its state. For a seq
   that the log holds no checkpoint entry for, the replay takes the state root as it passes the seq.
+  It also reads every field the store holds for that checkpoint, and compares each with the log's
+  checkpoint entry at the seq: the command prefix, the root over the prefix points, the stamp, the inputs
+  digest, the epoch, the assignment and the seal link.
 - **Every log head `LogHeads` holds.** The posted head's cumulative command prefix must be the one
   the copy holds after the command at its seq. A signed head that the operator's stream carries is
   checked the same way, and every one is kept in `<data_dir>/evidence/heads.jsonl`.
@@ -62,7 +65,7 @@ is replayed before the copy takes it. An operator whose log stops extending the 
 - **Time to start.** Every start replays the whole copy before it follows, and a watcher with an empty
   data directory first fetches the archive's completed segments. At 6,300 commands a second, a month
   of launch flow takes about ten hours to replay. Keep the data directory across restarts, so that a
-  restart fetches only what the operator has added since, and walks the vault's `CheckpointPosted`
+  restart fetches only what the operator has added since, and walks the checkpoint store's `CheckpointPosted`
   events from the block its progress file `<data_dir>/state.json` names rather than from
   `custody.evm.start_block`.
 - **No secrets** except the alert webhooks' URLs and any API keys in the providers' URLs, which the
@@ -133,10 +136,11 @@ no checkpoint at that seq.
 2. Read the vault's accepted checkpoint and compare it with the log's:
 
    ```shell
-   cast call $VAULT 'checkpointRoots(uint64)(bytes32)' $SEQ --rpc-url $RPC
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   cast call $STORE 'checkpointRoots(uint64)(bytes32)' $SEQ --rpc-url $RPC
    ```
 
-   If the vault's root differs from the root in the log's checkpoint entry at that seq, the signer
+   If the store's root differs from the root in the log's checkpoint entry at that seq, the signer
    posted a checkpoint the log does not support: the operator's key or enclave may be compromised.
 3. **Treat it as an attack until shown otherwise.** Follow [Incident response](incident-response.md):
    the guardian can pause withdrawals (`pauseWithdrawals`) and retire the signer (`retireSigner`).
@@ -148,6 +152,29 @@ A watcher that starts after the operator has stopped, with nothing kept, reads t
 holds. A checkpoint a thief posts extends the vault's latest, so the commands it sits over are past every tail the
 operator's own checkpoints name, and such a watcher raises `watch_log_missing` for it, not this alert. That page
 is the one an availability challenge acts on: a checkpoint over commands nobody serves.
+
+### `watch_checkpoint_mismatch`
+
+Critical. A checkpoint that the checkpoint store holds differs, in a field other than its root, from the
+checkpoint entry the watcher's copy holds at its seq, or the copy has read past that seq and the log holds no
+v3 checkpoint there for one posted in the vault's current signer epoch. One an ended epoch's key posted with
+no entry, as a promotion leaves the outgoing key's last checkpoint, is logged at warning level and pages
+nothing. The fields name the `seq` and the `field`: the prefix, points root, stamp, inputs digest,
+epoch, assignment or seal link, or `entry` for a posting the log holds no checkpoint for. The enclave signed a
+checkpoint that commits to something the published log does not, or the log was cut back and extended
+differently.
+
+1. Check that the watcher is not the one that is wrong, as step 1 of `watch_root_mismatch` does.
+2. Read every field the store holds for the seq and compare the named one with the log's entry:
+
+   ```shell
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   cast call $STORE 'checkpointAt(uint64)(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,address,uint64,uint16,uint64,uint64,uint64,uint64)' $SEQ --rpc-url $RPC
+   ```
+
+   The values print in the order root, prefix, inputs, seal link, points, release, signer, epoch,
+   position, stamp, turn, generation and the time the store recorded the post.
+3. Treat a difference as `watch_root_mismatch` does, with the same steps.
 
 ### `watch_head_mismatch`
 

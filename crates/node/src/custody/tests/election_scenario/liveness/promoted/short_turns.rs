@@ -236,7 +236,8 @@ async fn run() -> anyhow::Result<()> {
     println!("PASS: {} serves from its copy under its standby key, and its admin key signs", seats[p].name);
     until("the promoted member's first checkpoint", Duration::from_secs(120), &mut seats, async || {
         let seq = chain.view(vault, latestSeqCall {}).await;
-        let by = chain.view(vault, checkpointSignerAtCall { seq }).await;
+        let store = crate::checkpoints::store::address(AccountId(vault.into()));
+        let by = chain.view(store, checkpointSignerAtCall { seq }).await;
         (AccountId(by.into()) == signer).then_some(seq)
     })
     .await?;

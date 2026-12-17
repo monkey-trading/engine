@@ -144,9 +144,9 @@ fn rollover_parts() {
         let (link_us, link) = time(|| encoded.link(B256::ZERO).expect("links"));
         let key = EnclaveKey::test_key();
         let (seal_us, seal) =
-            time(|| key.seal_command(CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) }, link));
+            time(|| key.seal_command_v2(CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) }, seq, 1, link));
         encoded.seal = Some(&seal);
-        let (digest_us, _) = time(|| encoded.digest().expect("digests"));
+        let (digest_us, _) = time(|| encoded.identity().expect("digests"));
         let (line_us, line) = time(|| encoded.line().expect("a line"));
         let (segment_us, _) = time(|| Sha256::digest(&line));
         let entry_us = encode_us + link_us + seal_us + digest_us + line_us + segment_us;

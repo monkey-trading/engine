@@ -54,6 +54,10 @@ impl WatchChain for Scripted {
         Ok([signer()].into())
     }
 
+    async fn stored(&self, _: BlockRef, _: u64) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        Ok(crate::checkpoints::store::StoredCheckpoint::absent())
+    }
+
     async fn head_verdict(
         &self,
         _at: BlockRef,
@@ -102,6 +106,7 @@ pub(super) fn watcher<'a>(
     let carried = state.load().unwrap().map(|kept| kept.open).unwrap_or_default();
     Watcher {
         cfg,
+        stored: Default::default(),
         scan: Scan::after(settled),
         checks: Checks::new(cfg.log_grace),
         following: Following::over(follower, deployment, cfg.follow.clone()),
@@ -160,6 +165,7 @@ async fn a_false_checkpoint_pages_every_poll_and_does_not_hold_the_walk_and_a_re
     for _ in 0..2 {
         let at = first.chain.observe().await.unwrap().at;
         first.scan.read(&first.chain, at, 1_000).await.unwrap();
+        first.read_stored(&observed).await;
         first.judge(&observed).unwrap();
     }
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
@@ -181,6 +187,7 @@ async fn a_false_checkpoint_pages_every_poll_and_does_not_hold_the_walk_and_a_re
         Scripted { observed, verdict: None, asked: Default::default(), events },
         kept.settled_through,
     );
+    restarted.read_stored(&observed).await;
     restarted.judge(&observed).unwrap();
     let again = alerts.try_recv().expect("the restarted watcher pages the same checkpoint");
     assert_eq!(again["alert"], "watch_root_mismatch");
@@ -219,8 +226,10 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_dropped_once
 
     // The vault's latest is judged before the walk has read its block, and again once it has: block 30, past the
     // finalized block, where a reorganisation can still undo it.
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     assert_eq!(paged.len(), 2, "paged at each poll: {paged:?}");
@@ -230,6 +239,7 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_dropped_once
     watcher.chain.events.clear();
     observed.latest = Some(held[0]);
     watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "the undone posting is not paged again");
     assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
@@ -268,8 +278,10 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once
     );
 
     // Judged as the vault's latest before the walk reads its block, then read at a block that is final.
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     let kept = StateFile::in_dir(&dir).load().unwrap().expect("the progress is saved");
     assert_eq!((kept.settled_through, kept.open), (40, vec![(false_seq, FALSE_ROOT)]), "carried to a restart");
@@ -278,6 +290,7 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once
     observed.latest = Some(held[0]);
     watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
     while alerts.try_recv().is_ok() {}
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     let paged = alerts.try_recv().expect("the posting is still paged");
     assert_eq!(paged["alert"], "watch_root_mismatch");
@@ -316,9 +329,11 @@ async fn a_latest_posting_past_the_last_block_of_a_pass_is_held_until_a_pass_rea
 
     // A pass that set out, polls ago, to read through block 20 ends; the posting, in block 40, is paged as the latest.
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     // A later checkpoint replaces it as the latest before any pass reaches block 40: it is still paged.
     observed.latest = Some(held[0]);
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     assert_eq!(paged.len(), 2, "paged at both polls: {paged:?}");
@@ -327,6 +342,7 @@ async fn a_latest_posting_past_the_last_block_of_a_pass_is_held_until_a_pass_rea
 
     // The next pass reads block 40 and finds it.
     watcher.scan.read(&watcher.chain, block(45), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert_eq!(alerts.try_recv().expect("paged again")["alert"], "watch_root_mismatch");
     assert!(resolved.try_recv().is_err());
@@ -408,11 +424,13 @@ async fn a_latest_only_posting_is_dropped_by_a_pass_that_reaches_the_block_it_wa
         0,
     );
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert_eq!(alerts.try_recv().expect("paged as the latest")["alert"], "watch_root_mismatch");
     // A pass through block 30, the block it was seen in, does not show it, and it is no longer the latest.
     observed.latest = Some(held[0]);
     watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "not paged again");
     assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");

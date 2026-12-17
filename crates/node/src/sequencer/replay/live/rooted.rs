@@ -15,6 +15,9 @@ pub(super) struct Rooted {
     /// The root of the first checkpoint entry the replica verified at each seq, which it keeps for good: a posting
     /// judged long after the entry left the replica's window still finds it.
     pub(super) entries: BTreeMap<u64, B256>,
+    /// The same entries, those that are v3, without their signatures: what a watcher compares the vault's stored
+    /// fields with.
+    pub(super) checkpoints: BTreeMap<u64, crate::log::Checkpoint>,
 }
 
 impl LiveReplay {
@@ -46,6 +49,11 @@ impl LiveReplay {
     pub(super) fn record_entry_root(&mut self, checkpoint: &crate::log::Checkpoint) {
         if let Ok(root) = checkpoint.root.parse() {
             self.rooted.entries.entry(checkpoint.seq).or_insert(root);
+            if checkpoint.v3.is_some() {
+                let unsigned =
+                    crate::log::Checkpoint { signature: String::new(), pq_signature: None, ..checkpoint.clone() };
+                self.rooted.checkpoints.entry(checkpoint.seq).or_insert(unsigned);
+            }
         }
     }
 
@@ -77,6 +85,11 @@ impl LiveReplay {
     pub(crate) fn root_at(&self, seq: u64) -> Option<B256> {
         let entry = self.rooted.entries.get(&seq).copied();
         entry.or_else(|| self.rooted.taken.get(&seq).copied())
+    }
+
+    /// The first v3 checkpoint entry the replica verified at `seq`, without its signatures.
+    pub(crate) fn verified_checkpoint(&self, seq: u64) -> Option<&crate::log::Checkpoint> {
+        self.rooted.checkpoints.get(&seq)
     }
 
     /// Drops the root taken at `seq`, once judged.

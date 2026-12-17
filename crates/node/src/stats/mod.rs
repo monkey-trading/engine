@@ -243,11 +243,16 @@ impl Stats {
     }
 
     /// A job that encodes the replay state the worker folds at the checkpoint after the command at `seq`, the
-    /// last entry staged, and the end its encoding arrives on; `None` when no worker runs.
-    pub(crate) fn carry_job(&self, seq: u64) -> Option<(background::Job, Receiver<background::Encoded>)> {
+    /// last entry staged, with `points`, the sequencer's from the vault's finalized checkpoint, and the end its encoding
+    /// arrives on; `None` when no worker runs.
+    pub(crate) fn carry_job(
+        &self,
+        seq: u64,
+        points: Option<crate::log::points::CarriedPoints>,
+    ) -> Option<(background::Job, Receiver<background::Encoded>)> {
         self.lock().background.as_ref()?;
         let (reply, encoded) = sync_channel(1);
-        Some((background::Job::Carry { seq, reply }, encoded))
+        Some((background::Job::Carry { seq, points, reply }, encoded))
     }
 
     /// A job that encodes the worker's copy at the command at `seq`, stamped `ts`, the last one

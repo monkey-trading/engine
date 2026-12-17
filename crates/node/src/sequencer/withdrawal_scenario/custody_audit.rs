@@ -11,8 +11,8 @@ use crate::sequencer::withdrawal_scenario::node::Node;
 use crate::sequencer::withdrawal_scenario::rpc::latestSeqCall;
 
 /// Audits the stopped `node`'s log as `engine replay --custody-config <its config> --signer --pq-key` does: the
-/// report names the log's newest v2 checkpoint, whose halves verify under the node's ML-DSA key id; a copy whose checkpoint the vault took last
-/// lacks its ML-DSA half is refused, naming its seq.
+/// report names the log's newest checkpoint over a parent, v2 or v3, whose halves verify under the node's ML-DSA key
+/// id; a copy whose checkpoint the vault took last lacks its ML-DSA half is refused, naming its seq.
 /// Error cases:
 /// - the audit fails, or reports otherwise
 pub(super) async fn check(node: &Node) -> anyhow::Result<()> {
@@ -25,7 +25,7 @@ pub(super) async fn check(node: &Node) -> anyhow::Result<()> {
             _ => None,
         })
         .max()
-        .context("the log holds a v2 checkpoint")?;
+        .context("the log holds a checkpoint over a parent")?;
     let stripped = node.dir.join("log-stripped");
     crate::test_support::copy_dir(&log, &stripped);
     crate::test_support::strip_checkpoint_pq(&stripped, posted);

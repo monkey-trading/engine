@@ -120,6 +120,20 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
         Ok(BlockRef { number, hash: header.hash })
     }
 
+    /// What the vault's checkpoint store keeps at `seq`, at the agreed block `at`.
+    /// Error cases:
+    /// - the providers have no quorum on the block or the read
+    pub(crate) async fn stored(
+        &self,
+        at: BlockRef,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        use crate::checkpoints::store::{self, checkpointAtCall};
+        let block = QuorumBlock::at(&self.quorum, at).await?;
+        let store = store::address(AccountId(self.vault.0.0));
+        call(&block, "watch_stored_checkpoint", store, checkpointAtCall { seq }).await
+    }
+
     /// The verdict on `head`, signer epoch `epoch`'s newest posted head at the agreed block `at`, under `key`, the
     /// ML-DSA key held for the epoch's signer (`log_heads::pq::verdict`): whether its ML-DSA half verifies.
     /// Error cases:

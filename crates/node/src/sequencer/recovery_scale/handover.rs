@@ -226,7 +226,10 @@ pub(super) fn start_from_replica(
     key: Arc<EnclaveKey>,
 ) -> (Node, Duration) {
     let started = Instant::now();
-    let log = follower.into_log(None, AccountId(key.address()), None).expect("the replica finishes as a log");
+    // Anchored at the copy's last checkpoint, as a member's start is at the vault's finalized one.
+    let last = crate::log::last_checkpoint(dir).expect("the copy reads").expect("the copy holds a checkpoint");
+    let anchor = crate::log::CheckpointParent { has_checkpoint: true, seq: last.seq, root: last.root.parse().unwrap() };
+    let log = follower.into_log(Some(anchor), AccountId(key.address()), None).expect("the replica finishes as a log");
     let mut node = Node::recovered(log, dir, key, None).expect("the member's node starts from its replica");
     node.seq.track_stats(stats);
     node.first_command().expect("the member's first command");

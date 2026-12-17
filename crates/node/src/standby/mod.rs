@@ -59,7 +59,9 @@ mod replica;
 pub(crate) use replica::{Expect, Follower};
 
 use crate::config::{CustodyProvider, NodeConfig, StandbySection};
-use crate::log::{CheckpointDomain, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, SegmentedLog};
+use crate::log::{
+    CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, SegmentedLog,
+};
 use crate::node::member::turn::COMING_UP;
 use crate::telemetry::Telemetry;
 
@@ -412,21 +414,21 @@ async fn finalize(
 }
 
 /// The latest published checkpoint the outgoing key signed that extends the vault's latest root:
-/// the anchor checkpoint itself, then the newest later copy checkpoint whose signed parent is
-/// the running tip. Every skipped or foreign-signed checkpoint between them breaks the chain, so
-/// the result is the deepest unbroken continuation. The copy is read from the anchor's seq on, so
-/// its segments before the one holding the anchor need not be on this host.
+/// the anchor checkpoint itself, then the newest later copy checkpoint whose signed parent is the
+/// running tip, or an earlier link the key's checkpoint supersedes back to (`SignedChain`). A foreign-
+/// signed checkpoint, or one over no link, extends nothing, so the result is the deepest unbroken
+/// continuation. The copy is read from the anchor's seq on, so its segments before the one holding the
+/// anchor need not be on this host.
 /// Error cases:
 /// - the copy cannot be read from the anchor's seq, or holds no checkpoint at the anchor
 fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
-    let mut tip: Option<(u64, String)> = None;
-    let mut found_anchor = false;
+    let mut chain: Option<crate::checkpoints::history::SignedChain> = None;
     SegmentedLog::open_from(dir, crate::log::Offset::start_of(takeover.seq), |entry| {
         if let LogEntry::Checkpoint(checkpoint) = &entry {
             let root = checkpoint.root.to_lowercase();
             // The signer as replay reads it: a copy may spell an address in either case.
             let by_takeover_signer = checkpoint.signer.parse::<AccountId>().ok() == Some(takeover.signer);
-            match &tip {
+            match &mut chain {
                 None if checkpoint.seq == takeover.seq && root == takeover.root.to_lowercase() => {
                     if !by_takeover_signer {
                         bail!(
@@ -436,25 +438,19 @@ fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Resu
                             takeover.signer
                         );
                     }
-                    found_anchor = true;
-                    tip = Some((checkpoint.seq, root));
+                    let anchor = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: root.parse()? };
+                    chain = Some(crate::checkpoints::history::SignedChain::new(anchor));
                 }
-                Some((seq, parent_root)) if by_takeover_signer => {
-                    if let Some(parent) = &checkpoint.parent
-                        && parent.has_checkpoint
-                        && parent.seq == *seq
-                        && format!("0x{}", hex::encode(parent.root.0)) == *parent_root
-                    {
-                        tip = Some((checkpoint.seq, root));
-                    }
-                }
+                Some(chain) if by_takeover_signer && chain.extends(checkpoint) => chain.take(checkpoint)?,
                 _ => {}
             }
         }
         Ok(())
     })?;
-    ensure!(found_anchor, "the copy holds no checkpoint at the vault's latest seq {}", takeover.seq);
-    Ok(tip.expect("the anchor set the tip"))
+    let tip = chain
+        .with_context(|| format!("the copy holds no checkpoint at the vault's latest seq {}", takeover.seq))?
+        .tip();
+    Ok((tip.seq, format!("0x{}", hex::encode(tip.root.0))))
 }
 
 /// Catches the copy open in `writer`, with its chain `copied`, up from `operator`'s archive, its bucket first, when the

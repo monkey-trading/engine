@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// The guardian, the deployment's multisig acting without the timelock's delay, may pause
 /// withdrawals for a week and retire the signer, and nothing else.
@@ -16,7 +18,16 @@ contract GuardianTest is WithdrawalTest {
         assertEq(vault.guardian(), multisig);
         vm.expectRevert(Vault.ZeroAddress.selector);
         new Vault(
-            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, address(0), 7 days, 3 days, 1 days
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            address(0),
+            7 days,
+            3 days,
+            1 days,
+            STAMP_TOLERANCE
         );
     }
 
@@ -155,7 +166,7 @@ contract GuardianTest is WithdrawalTest {
 
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
         vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
         this.post(11, bytes32(uint256(11)), KEY);
         vm.prank(multisig);
         vm.expectRevert(Vault.NoSigner.selector);
@@ -185,7 +196,7 @@ contract GuardianTest is WithdrawalTest {
         vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1), "");
         assertEq(usdc.balanceOf(trader), 10e6);
         _post(vault, 11, bytes32(uint256(11)), KEY + 1);
-        assertEq(vault.checkpointEpochAt(11), 2);
+        assertEq(vault.checkpointStore().checkpointEpochAt(11), 2);
     }
 
     function test_RetirementOutlastsAPauseThatEnds() public {

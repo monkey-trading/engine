@@ -178,12 +178,17 @@ from the monitoring network.
 
 ## Read the vault and the registry
 
-These calls read the contracts' state at the latest block:
+These calls read the contracts' state at the latest block. `$STORE` is the vault's checkpoint store, which
+`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt` and
+`claimRoot`, and the store holds the rest: `checkpointAt`, `checkpointRoots`, `hasCheckpointAt`,
+`checkpointSignerAt`, `checkpointEpochAt` and the `CheckpointPosted` event.
 
 ```shell
+cast call $VAULT 'checkpointStore()(address)'     --rpc-url $RPC   # the contract that holds the checkpoints
 cast call $VAULT 'latestSeq()(uint64)'            --rpc-url $RPC   # sequence number of the last posted checkpoint
 cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
+cast call $STORE 'checkpointAt(uint64)((bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,address,uint64,uint16,uint64,uint64,uint64,uint64))' <seq> --rpc-url $RPC   # every field stored for a seq (root, prefix, inputs, seal link, points, release, signer, epoch, position, stamp, turn, generation, posted at)
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
 cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id
@@ -529,20 +534,23 @@ every key the vault checks then must already be in the replacement's store.
    each key of step 4 as step 3 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) checks it,
    against `$NEW_PQ_KEY_STORE`.
 
-   Last, run the replacement on the next checkpoint the trading server signs for the vault: the one whose parent seq
-   and root are the vault's `latestSeq()` and `latestRoot()`, which `postCheckpoint` takes next, and in a stall the
-   one the trading server is failing to post. The public archive holds completed segments only, so it may not hold
-   that checkpoint yet. Read it from the trading server's stream, which reads the log from storage, the segment it
-   is still writing included: connect a WebSocket client to `$API/v1/stream?from=<latestSeq()>`, and take the
-   checkpoint message with that parent, whose fields
-   [the API reference's stream section](../../docs/api.md#the-stream) gives. With its seq, root, whether it has a
-   parent, and the parent's seq and root as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false),
-   `$PARENT_SEQ` and `$PARENT_ROOT`, and its ML-DSA signature, the message's `pq_signature` in base64, as
-   `$PQ_BASE64`:
+   Last, run the replacement on the next checkpoint the trading server signs for the vault: the one whose
+   parent seq and root are the vault's `latestSeq()` and `latestRoot()`, which the checkpoint store's
+   `postCheckpoint` takes next, and in a stall the one the trading server is failing to post. The public
+   archive holds completed segments only, so it may not hold that checkpoint yet. Read it from the trading
+   server's stream, which reads the log from storage, the segment it is still writing included: connect a
+   WebSocket client to `$API/v1/stream?from=<latestSeq()>`, and take the checkpoint message with that parent,
+   whose fields [the API reference's stream section](../../docs/api.md#the-stream) gives. Write its signed
+   fields as the store's `Checkpoint` tuple in `$CHECKPOINT`: `(seq,root,true,parent seq,parent root,prefix,
+   stamp,inputs,epoch,turn,position,release,generation,seal_link,points)`, from the message's `seq`, `root`,
+   `parent` and `v3` object, with `false` and zeros for a checkpoint with no parent. Its ML-DSA signature, the
+   message's `pq_signature` in base64, is `$PQ_BASE64`. The store builds the `engine.checkpoint.v3` digest the
+   enclave signed:
 
    ```shell
    PQ_SIGNATURE=0x$(base64 -d <<< "$PQ_BASE64" | xxd -p | tr -d '\n')
-   DIGEST=$(cast keccak $(cast concat-hex $(cast from-utf8 engine.checkpoint.v2) $(printf '%016x' $(cast chain-id --rpc-url $RPC)) $VAULT $(printf '%016x' $SEQ) $ROOT $HAS_PARENT $(printf '%016x' $PARENT_SEQ) $PARENT_ROOT))
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   DIGEST=$(cast call $STORE 'checkpointDigest((uint64,bytes32,bool,uint64,bytes32,bytes32,uint64,bytes32,uint64,uint64,uint16,bytes32,uint64,bytes32,bytes32))(bytes32)' "$CHECKPOINT" --rpc-url $RPC)
    KEY_ID=$(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC)
    BAD=${PQ_SIGNATURE:0:200}$(printf '%02x' $(( 0x${PQ_SIGNATURE:200:2} ^ 1 )))${PQ_SIGNATURE:202}
    cast call $PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $KEY_ID $DIGEST $PQ_SIGNATURE --rpc-url $RPC

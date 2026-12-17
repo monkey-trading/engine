@@ -2,9 +2,11 @@
 pragma solidity 0.8.36;
 
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The timelock's powers: access and delay, signer rotation, independent pauses and release approvals.
 contract GovernanceTestCases is WithdrawalTest {
@@ -19,7 +21,8 @@ contract GovernanceTestCases is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         vm.expectRevert(Vault.InvalidGovernance.selector);
         new Vault(
@@ -31,12 +34,24 @@ contract GovernanceTestCases is WithdrawalTest {
             multisig,
             7 days,
             3 days,
-            1 days
+            1 days,
+            STAMP_TOLERANCE
         );
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
         vm.expectRevert(Vault.InvalidGovernance.selector);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), zeroDelay, multisig, 7 days, 3 days, 1 days);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            zeroDelay,
+            multisig,
+            7 days,
+            3 days,
+            1 days,
+            STAMP_TOLERANCE
+        );
     }
 
     function test_OnlyTimelockCanSetSignerOrPausesEvenForMultisigProposer() public {
@@ -108,44 +123,36 @@ contract GovernanceTestCases is WithdrawalTest {
     }
 
     function test_RotationChangesCheckpointAuthorityAndPreservesTheExactParentFence() public {
+        CheckpointStore store = vault.checkpointStore();
         _post(vault, 10, bytes32(uint256(10)), KEY);
         address firstSigner = vm.addr(KEY);
-        assertEq(vault.checkpointSignerAt(10), firstSigner);
-        assertEq(vault.checkpointEpochAt(10), 1);
+        assertEq(store.checkpointSignerAt(10), firstSigner);
+        assertEq(store.checkpointEpochAt(10), 1);
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1), TEST_PQ_KEY)));
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                uint64(11),
-                bytes32(uint256(11)),
-                true,
-                uint64(10),
-                bytes32(uint256(10))
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, bytes32(uint256(10)), abi.encodePacked(r, s, v), "");
-        assertFalse(vault.hasCheckpointAt(11));
-        assertEq(vault.checkpointSignerAt(11), address(0));
-        assertEq(vault.checkpointEpochAt(11), 0);
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, 11, bytes32(uint256(11)));
+        bytes memory retired = signCheckpoint(address(vault), checkpoint, KEY);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(checkpoint, retired, "");
+        assertFalse(store.hasCheckpointAt(11));
+        assertEq(store.checkpointSignerAt(11), address(0));
+        assertEq(store.checkpointEpochAt(11), 0);
         _post(vault, 11, bytes32(uint256(11)), KEY + 1);
-        assertEq(vault.checkpointRoots(10), bytes32(uint256(10)));
-        assertEq(vault.checkpointRoots(11), bytes32(uint256(11)));
+        assertEq(vault.checkpointStore().checkpointRoots(10), bytes32(uint256(10)));
+        assertEq(vault.checkpointStore().checkpointRoots(11), bytes32(uint256(11)));
         assertEq(vault.latestSeq(), 11);
-        assertEq(vault.checkpointSignerAt(10), firstSigner);
-        assertEq(vault.checkpointEpochAt(10), 1);
-        assertEq(vault.checkpointSignerAt(11), vm.addr(KEY + 1));
-        assertEq(vault.checkpointEpochAt(11), 2);
+        assertEq(vault.checkpointStore().checkpointSignerAt(10), firstSigner);
+        assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
+        assertEq(vault.checkpointStore().checkpointSignerAt(11), vm.addr(KEY + 1));
+        assertEq(vault.checkpointStore().checkpointEpochAt(11), 2);
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 2), TEST_PQ_KEY)));
-        assertEq(vault.checkpointSignerAt(10), firstSigner);
-        assertEq(vault.checkpointEpochAt(10), 1);
-        assertEq(vault.checkpointSignerAt(11), vm.addr(KEY + 1));
-        assertEq(vault.checkpointEpochAt(11), 2);
-        vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(12, bytes32(uint256(12)), false, 0, bytes32(0), "", "");
+        assertEq(vault.checkpointStore().checkpointSignerAt(10), firstSigner);
+        assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
+        assertEq(vault.checkpointStore().checkpointSignerAt(11), vm.addr(KEY + 1));
+        assertEq(vault.checkpointStore().checkpointEpochAt(11), 2);
+        checkpoint = nextCheckpoint(vault, 12, bytes32(uint256(12)));
+        (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (false, 0, bytes32(0));
+        vm.expectRevert(CheckpointStore.CheckpointParentMismatch.selector);
+        store.postCheckpoint(checkpoint, "", "");
     }
 
     function test_ReusingSignerStillIncrementsEpochAndZeroSignerIsRejected() public {

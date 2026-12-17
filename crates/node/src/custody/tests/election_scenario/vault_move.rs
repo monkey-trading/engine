@@ -44,7 +44,7 @@ use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
 use crate::sequencer::replay_path;
 use crate::tee::EnclaveKey;
-use crate::test_support::{DEV_EXIT_SCHEDULE, scratch_dir};
+use crate::test_support::{DEV_EXIT_SCHEDULE, WARPED_STAMP_TOLERANCE, scratch_dir};
 use helpers::{claim_monkey, close_period, settled_checkpoint};
 
 sol! {
@@ -171,7 +171,8 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
     let (signer_pq, pq_verifier) =
         crate::checkpoints::scenario::deploy_pq(&chain.provider, guardian, launch.pq_public_key()).await;
     let pair = (signer, signer_pq, pq_verifier);
-    let args = (chain.usdc, pair.0, pair.1, pair.2, chain.governance, guardian, exit_period, claim_window, stale_after)
+    let (usdc, governance, tolerance) = (chain.usdc, chain.governance, WARPED_STAMP_TOLERANCE);
+    let args = (usdc, pair.0, pair.1, pair.2, governance, guardian, exit_period, claim_window, stale_after, tolerance)
         .abi_encode_params();
     let vault = deploy(&chain.provider, guardian, "Vault.sol/Vault.json", &args).await;
     chain.vault = vault;

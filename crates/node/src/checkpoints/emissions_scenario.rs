@@ -12,7 +12,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, U64, U256};
+use alloy::primitives::{Address, U64, U256};
 use alloy::rpc::client::RpcClient;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolError, SolValue};
@@ -206,12 +206,13 @@ struct Node {
 }
 
 impl Scenario {
-    /// Starts Anvil, deploys a mock USDC, the vault, and the minter following it, and starts the node.
+    /// Starts Anvil with its clock at the scenario's, deploys a mock USDC, the vault, and the minter following it,
+    /// and starts the node.
     async fn start() -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let anvil = Anvil(
             Process::new("anvil")
-                .args(["--port", &port.to_string(), "--silent"])
+                .args(["--port", &port.to_string(), "--silent", "--timestamp", &(NOW / 1000).to_string()])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -236,7 +237,8 @@ impl Scenario {
         )
         .await;
         let (signer_pq, pq_verifier) = deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
-        let args = vault_args(usdc, (Address::from(key.address()), signer_pq, pq_verifier), governance, accounts[0]);
+        let args =
+            funding::vault_args(usdc, (Address::from(key.address()), signer_pq, pq_verifier), governance, accounts[0]);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.
@@ -377,10 +379,15 @@ impl Scenario {
         self.node.as_ref().expect("the node is running")
     }
 
-    /// Moves the clock to `ts`, and trusted time with it.
+    /// Moves the clock to `ts`, and trusted time and the chain's clock with it, once a running node's checkpoints are
+    /// posted: the store takes none stamped more than its tolerance before the block's time.
     async fn advance_to(&self, ts: Millis) {
+        if self.node.is_some() {
+            self.checkpoint_posted().await;
+        }
         let by = u64::try_from(ts - self.clock.now_ms()).expect("time only moves forward");
         self.clock.advance(Duration::from_millis(by));
+        crate::test_support::follow_clock(&self.provider, ts).await;
         if let Some(node) = &self.node {
             node.state.tx.send(Request::TimeSample(sample_around(self.clock.as_ref()))).await.unwrap();
         }
@@ -489,10 +496,4 @@ impl Scenario {
 /// Alice's and Bob's entitlements in base units.
 fn entitlements(engine: &Engine) -> [u128; 2] {
     [ALICE, BOB].map(|account| engine.entitlement(account).0)
-}
-
-/// The Vault's constructor arguments: token, signer pair, `PqVerifier`, governance, guardian, and a thirty-day exit.
-fn vault_args(usdc: Address, signer: (Address, B256, Address), governance: Address, guardian: Address) -> Vec<u8> {
-    let ((signer, signer_pq, pq_verifier), schedule) = (signer, crate::test_support::DEV_EXIT_SCHEDULE);
-    (usdc, signer, signer_pq, pq_verifier, governance, guardian, schedule.0, schedule.1, schedule.2).abi_encode_params()
 }

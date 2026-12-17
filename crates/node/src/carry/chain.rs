@@ -16,7 +16,7 @@ sol! {
     function checkpointSigner() external view returns (address);
     function hasCheckpoint() external view returns (bool);
     function latestSeq() external view returns (uint64);
-    function checkpointRoots(uint64 seq) external view returns (bytes32);
+    function latestRoot() external view returns (bytes32);
     function vault() external view returns (address);
     function registry() external view returns (address);
     function monkey() external view returns (address);
@@ -92,10 +92,11 @@ pub(crate) async fn read<R: VaultReader + Sync>(
         let seq =
             latestSeqCall::abi_decode_returns(&call("carry_source_seq", source, latestSeqCall {}.abi_encode()).await?)
                 .context("the source vault's latestSeq")?;
-        let root = checkpointRootsCall::abi_decode_returns(
-            &call("carry_source_root", source, checkpointRootsCall { seq }.abi_encode()).await?,
+        // The latest root, which a vault reads from its checkpoint store and an earlier vault held itself.
+        let root = latestRootCall::abi_decode_returns(
+            &call("carry_source_root", source, latestRootCall {}.abi_encode()).await?,
         )
-        .context("the source vault's checkpointRoots")?;
+        .context("the source vault's latestRoot")?;
         Some((seq, root))
     } else {
         None

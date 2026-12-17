@@ -50,5 +50,6 @@ fn checkpoint(seq: u64, byte: u8, parent: Option<&Checkpoint>) -> Checkpoint {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     }
 }

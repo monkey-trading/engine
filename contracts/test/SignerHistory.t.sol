@@ -2,16 +2,18 @@
 pragma solidity 0.8.36;
 
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
+import {nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// Reissues across repeated rotations, including epochs with no checkpoint and reused signer addresses.
 contract SignerHistoryTest is WithdrawalTest {
     function test_OldRootReissueHasSignerHistoryWithoutAnEpochTwoCheckpoint() public {
         Vault.Withdrawal memory approval = _approval(7, 10e6);
         _postApproval(approval);
-        bytes32 approvalRoot = vault.checkpointRoots(10);
+        bytes32 approvalRoot = vault.checkpointStore().checkpointRoots(10);
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1), TEST_PQ_KEY)));
 
         bytes memory rotation = _readyRotation(vm.addr(KEY + 2), bytes32("epoch three"));
@@ -19,7 +21,7 @@ contract SignerHistoryTest is WithdrawalTest {
         bytes memory epochTwoSignature = _sign(vault, epochTwo, KEY + 1);
         assertEq(epochTwo.signerEpoch, 2);
         assertEq(vault.latestSeq(), 10);
-        assertEq(vault.checkpointEpochAt(10), 1);
+        assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
         assertFalse(vault.usedNonces(trader, 7));
 
         governance.execute(address(vault), 0, rotation, bytes32(0), bytes32("epoch three"));
@@ -31,7 +33,7 @@ contract SignerHistoryTest is WithdrawalTest {
         assertEq(vault.signerAtEpoch(4), address(0));
         assertEq(vault.signerAtEpoch(type(uint64).max), address(0));
         assertEq(ECDSA.recover(vault.withdrawalDigest(epochTwo), epochTwoSignature), vault.signerAtEpoch(2));
-        assertTrue(vault.signerAtEpoch(2) != vault.checkpointSignerAt(10));
+        assertTrue(vault.signerAtEpoch(2) != vault.checkpointStore().checkpointSignerAt(10));
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
         vault.withdraw(epochTwo, 10, new bytes32[](0), epochTwoSignature, "");
 
@@ -41,11 +43,11 @@ contract SignerHistoryTest is WithdrawalTest {
         vault.withdraw(current, 10, new bytes32[](0), retiredKey, "");
         _rejectRetiredCheckpoints(approvalRoot);
         _post(vault, 11, bytes32(uint256(11)), KEY + 2);
-        assertEq(vault.checkpointEpochAt(10), 1);
-        assertEq(vault.checkpointEpochAt(11), 3);
-        assertEq(vault.checkpointSignerAt(10), vm.addr(KEY));
+        assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
+        assertEq(vault.checkpointStore().checkpointEpochAt(11), 3);
+        assertEq(vault.checkpointStore().checkpointSignerAt(10), vm.addr(KEY));
         assertEq(vault.signerAtEpoch(2), vm.addr(KEY + 1));
-        assertEq(vault.checkpointRoots(10), approvalRoot);
+        assertEq(vault.checkpointStore().checkpointRoots(10), approvalRoot);
 
         uint256 before = usdc.balanceOf(address(vault));
         bytes memory signature = _sign(vault, current, KEY + 2);
@@ -65,7 +67,7 @@ contract SignerHistoryTest is WithdrawalTest {
     function test_ReusedSignerDoesNotReviveOldEpochAndHistorySurvivesFurtherRotations() public {
         Vault.Withdrawal memory approval = _approval(9, 25e6);
         _postApproval(approval);
-        bytes32 root = vault.checkpointRoots(10);
+        bytes32 root = vault.checkpointStore().checkpointRoots(10);
         bytes memory rotation = _readyRotation(vm.addr(KEY), bytes32("same signer"));
         Vault.Withdrawal memory epochOne = _approval(9, 25e6);
         bytes memory old = _sign(vault, epochOne, KEY);
@@ -96,8 +98,8 @@ contract SignerHistoryTest is WithdrawalTest {
         }
         assertEq(vault.signerAtEpoch(0), address(0));
         assertEq(vault.signerAtEpoch(6), address(0));
-        assertEq(vault.checkpointRoots(10), root);
-        assertEq(vault.checkpointEpochAt(10), 1);
+        assertEq(vault.checkpointStore().checkpointRoots(10), root);
+        assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
         assertEq(vault.latestSeq(), 10);
         current = _approval(9, 25e6);
         bytes memory reissued = _sign(vault, current, KEY);
@@ -136,26 +138,16 @@ contract SignerHistoryTest is WithdrawalTest {
     }
 
     function _rejectRetiredCheckpoints(bytes32 parentRoot) private {
+        CheckpointStore store = vault.checkpointStore();
         for (uint256 key = KEY; key <= KEY + 1; ++key) {
-            bytes32 digest = keccak256(
-                abi.encodePacked(
-                    "engine.checkpoint.v2",
-                    uint64(block.chainid),
-                    address(vault),
-                    uint64(11),
-                    bytes32(uint256(11)),
-                    true,
-                    uint64(10),
-                    parentRoot
-                )
-            );
-            (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-            bytes memory signature = abi.encodePacked(r, s, v);
-            vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-            vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, parentRoot, signature, "");
+            CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, 11, bytes32(uint256(11)));
+            assertEq(checkpoint.parentRoot, parentRoot);
+            bytes memory signature = signCheckpoint(address(vault), checkpoint, key);
+            vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+            store.postCheckpoint(checkpoint, signature, "");
         }
-        assertFalse(vault.hasCheckpointAt(11));
-        assertEq(vault.checkpointSignerAt(11), address(0));
-        assertEq(vault.checkpointEpochAt(11), 0);
+        assertFalse(store.hasCheckpointAt(11));
+        assertEq(store.checkpointSignerAt(11), address(0));
+        assertEq(store.checkpointEpochAt(11), 0);
     }
 }

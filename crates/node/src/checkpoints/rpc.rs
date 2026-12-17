@@ -32,6 +32,7 @@ mod schedule;
 mod submission;
 mod takeover;
 use crate::checkpoints::rpc::submission::SubmissionStore;
+pub(crate) use submission::Superseded;
 
 sol! {
     function checkpointSigner() external view returns (address);
@@ -55,7 +56,6 @@ sol! {
     function usdc() external view returns (address);
     function balanceOf(address account) external view returns (uint256);
     function exitStartedAt() external view returns (uint64);
-    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature, bytes pqSignature) external;
     function currentRelease() external view returns (bytes32);
     function releaseGeneration() external view returns (uint64);
     function syncedRelease() external view returns (bytes32);
@@ -297,7 +297,13 @@ impl CheckpointRpc {
 
 impl CheckpointChain for CheckpointRpc {
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {
-        Ok(self.submissions()?.read()?.map(|reservation| reservation.checkpoint))
+        // A superseded reservation holds no live work: the vault refuses its checkpoint for good, a recovery's
+        // outstanding work leaves it once a checkpoint over its parent follows, and its nonce passes on as posting does.
+        Ok(self
+            .submissions()?
+            .read()?
+            .filter(|reservation| !reservation.superseded)
+            .map(|reservation| reservation.checkpoint))
     }
 
     /// Reads checkpoint state and collateral from one pinned canonical block.
@@ -472,6 +478,14 @@ impl CheckpointChain for CheckpointRpc {
         ensure!(at.view == View::Finalized, "the registered hostname requires a finalized observation");
         let evidence = at.lifecycle.as_ref().context("the registered hostname requires a pinned observation")?;
         self.hostname_at(BlockId::hash_canonical(evidence.block_hash), Some(Address::from(candidate.0))).await
+    }
+
+    async fn stored_checkpoint(
+        &self,
+        at: &Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        self.read_stored_checkpoint(at, seq).await
     }
 
     /// Relays at a durable explicit nonce; only later canonical state reads confirm inclusion.

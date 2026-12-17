@@ -321,6 +321,7 @@ fn job(offset: Offset, ts: Millis) -> Job {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let engine = Encoding::Encoded(serde_json::to_string(&engine).unwrap());
     let carried = Encoding::Encoded(serde_json::to_string(&Carried::default()).unwrap());

@@ -13,7 +13,14 @@
 //! `reused_through`; an obsolete call that later consumes it must be proven, from finalized
 //! transactions, to be that prefix's own vault call before the successor moves on. A reverted send
 //! moves to the next nonce once finalized history shows its own call consumed the reserved one and
-//! the vault at that block lacks the checkpoint.
+//! the vault at that block lacks the checkpoint. A checkpoint the vault refuses for good, its stamp
+//! past the store's tolerance or its signer epoch past, as finalized block time and epoch show it, is
+//! marked `superseded` in its reservation before the sequencer hears of it: it is never posted again,
+//! a restart's worker drops it again on reading the mark, and the next checkpoint, signed over the same
+//! parent, takes its nonce, or the next one once finalized history shows its own reverted call consumed it. A
+//! checkpoint that takes a superseded one's nonce keeps its reuse provenance, and, by the keccak-256 of its calldata,
+//! the superseded call itself, which a send whose answer was lost may have sent (`superseded_calls`), so whichever of
+//! them later consumes the nonce, the holder moves on once finalized history shows it did.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -32,9 +39,13 @@ use crate::log::{Checkpoint, CheckpointDomain};
 /// The most bytes a reservation file holds: two checkpoints, each with its ML-DSA half of 4,412 base64
 /// characters, and the rest.
 const RECORD_LIMIT: u64 = 16 * 1024;
+/// The most superseded calls a reservation keeps; the newest are kept.
+const MAX_SUPERSEDED_CALLS: usize = 16;
 
 mod posting;
 mod progress;
+mod supersede;
+pub(crate) use supersede::Superseded;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +58,14 @@ pub(super) struct Reservation {
     pub transaction_hash: Option<B256>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused_through: Option<Checkpoint>,
+    /// The vault refuses `checkpoint` for good: it is never posted again, and the next checkpoint, over its parent,
+    /// takes this reservation's nonce.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
+    /// The keccak-256 of the calldata of each superseded checkpoint that held this nonce before `checkpoint` took it,
+    /// newest last: a call that may have been sent, and may still consume the nonce, reverting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub superseded_calls: Vec<B256>,
 }
 
 pub(super) struct SubmissionStore {
@@ -172,6 +191,7 @@ impl SubmissionStore {
             "checkpoint submission deployment/relayer mismatch"
         );
         ensure!(reservation.nonce < u64::MAX, "reserved relayer nonce is exhausted");
+        ensure!(reservation.superseded_calls.len() <= MAX_SUPERSEDED_CALLS, "too many superseded calls");
         for checkpoint in std::iter::once(&reservation.checkpoint).chain(reservation.reused_through.iter()) {
             ensure!(checkpoint.parent.is_some(), "legacy checkpoint cannot reserve a v2 submission");
             signature::verify_domain(checkpoint, self.domain)?;
@@ -216,6 +236,20 @@ impl SubmissionStore {
         nonce: u64,
         reused_through: Option<Checkpoint>,
     ) -> anyhow::Result<Reservation> {
+        self.reserve_with(checkpoint, nonce, reused_through, Vec::new())
+    }
+
+    /// `reserve`, keeping `superseded_calls`, the newest `MAX_SUPERSEDED_CALLS` of them.
+    /// Error cases:
+    /// - as `reserve`
+    pub fn reserve_with(
+        &self,
+        checkpoint: Checkpoint,
+        nonce: u64,
+        reused_through: Option<Checkpoint>,
+        mut superseded_calls: Vec<B256>,
+    ) -> anyhow::Result<Reservation> {
+        superseded_calls.drain(..superseded_calls.len().saturating_sub(MAX_SUPERSEDED_CALLS));
         let reservation = Reservation {
             version: 1,
             domain: self.domain,
@@ -224,6 +258,8 @@ impl SubmissionStore {
             nonce,
             transaction_hash: None,
             reused_through,
+            superseded: false,
+            superseded_calls,
         };
         self.store(&reservation)?;
         Ok(reservation)

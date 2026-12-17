@@ -336,6 +336,7 @@ fn parented_checkpoint(
         parent: Some(parent),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }));
     CheckpointParent { has_checkpoint: true, seq, root: root.into() }
 }

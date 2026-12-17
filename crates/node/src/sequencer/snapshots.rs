@@ -136,8 +136,8 @@ impl Sequencer {
             Some(daily) if genesis && daily.due(ts) => {}
             _ => return Ok(()),
         }
-        // The replay state at the checkpoint comes from the stats worker's fold, behind the checkpoint's entry.
-        let carried = self.marks.stats().and_then(|stats| stats.carry_job(seq));
+        let points = self.gate.as_ref().and_then(|gate| self.points.carried(gate.finalized));
+        let carried = self.marks.stats().and_then(|stats| stats.carry_job(seq, points));
         let encoded = match carried {
             Some(carried) => self.encoding(seq).map(|engine| (engine, carried)),
             None => Err(anyhow::anyhow!("no stats worker folds the replay state")),
@@ -300,7 +300,7 @@ impl Sequencer {
             let seq = snapshot.checkpoint.seq;
             let (engine, job) = self.encoding(seq)?;
             // The replay state at the checkpoint, from the stats worker's fold, which has folded its entry.
-            let carry = self.marks.stats().and_then(|stats| stats.carry_job(seq));
+            let carry = self.marks.stats().and_then(|stats| stats.carry_job(seq, None));
             let (carry, carried) = carry.map(|(job, carried)| (job, Encoding::Pending(carried))).unzip();
             slot.submit(crate::snapshot::sealing::Capture {
                 snapshot,
@@ -345,9 +345,10 @@ impl Sequencer {
         Ok(())
     }
 
-    /// The recovery facts at the checkpoint just written: concrete outstanding work, accounting,
-    /// deferred withdrawals, and the finalized base. `snapshot_fields` adds the payouts owed.
+    /// The recovery facts at the checkpoint just written: outstanding work, accounting, deferred withdrawals, the
+    /// finalized base and the points from it, any parent a supersession returns to. `snapshot_fields` adds payouts.
     pub(super) fn recovery_context(&self, base: snapshot::RecoveryBase) -> RecoveryContext {
+        let points = base.parent().and_then(|p| self.points.carried(p.has_checkpoint.then_some(p.seq)));
         RecoveryContext {
             commands: self.next_seq,
             command_prefix: self.command_prefix,
@@ -360,6 +361,7 @@ impl Sequencer {
             base_work: self.snapshot_anchor_work.clone(),
             work: self.snapshot_work.clone(),
             payouts: None,
+            points,
         }
     }
 

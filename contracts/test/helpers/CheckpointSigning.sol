@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.36;
+
+import {CheckpointStore} from "../../src/CheckpointStore.sol";
+import {Vault} from "../../src/Vault.sol";
+import {VM} from "../mocks/MockPqVerifier.sol";
+
+// The stamp tolerance the vault tests deploy with: production's 15 minutes.
+uint64 constant STAMP_TOLERANCE = 15 minutes;
+
+/// @notice The `engine.checkpoint.v3` checkpoint at `seq` with `root` that extends `vault`'s latest: stamped at
+/// the block's time in milliseconds, under the signer epoch in force, with a turn assignment and log digests of
+/// its own, all nonzero, so a field the digest left out would show.
+function nextCheckpoint(Vault vault, uint64 seq, bytes32 root) view returns (CheckpointStore.Checkpoint memory c) {
+    CheckpointStore store = vault.checkpointStore();
+    (c.seq, c.root) = (seq, root);
+    (c.hasParent, c.parentSeq, c.parentRoot) = (store.hasCheckpoint(), store.latestSeq(), store.latestRoot());
+    c.prefix = keccak256(abi.encode("prefix", seq));
+    c.stamp = uint64(block.timestamp * 1000);
+    c.inputs = keccak256(abi.encode("inputs", seq));
+    c.epoch = vault.signerEpoch();
+    (c.turn, c.position, c.release, c.generation) = (seq / 2 + 1, uint16(seq % 3), keccak256(abi.encode("release")), 7);
+    c.sealLink = keccak256(abi.encode("seal link", seq));
+    c.points = keccak256(abi.encode("points", seq));
+}
+
+/// @notice What `c`'s digest for the vault at `vault` hashes, packed field by field as the node signs it: 323 bytes.
+function checkpointPreimage(address vault, CheckpointStore.Checkpoint memory c) view returns (bytes memory) {
+    return bytes.concat(
+        abi.encodePacked(
+            "engine.checkpoint.v3",
+            uint64(block.chainid),
+            vault,
+            c.seq,
+            c.root,
+            c.hasParent,
+            c.parentSeq,
+            c.parentRoot,
+            c.prefix
+        ),
+        abi.encodePacked(c.stamp, c.inputs, c.epoch, c.turn, c.position, c.release, c.generation, c.sealLink, c.points)
+    );
+}
+
+/// @notice The digest of `c` for the vault at `vault`.
+function checkpointDigestOf(address vault, CheckpointStore.Checkpoint memory c) view returns (bytes32) {
+    return keccak256(checkpointPreimage(vault, c));
+}
+
+/// @notice `key`'s ECDSA signature over `c`'s digest for the vault at `vault`.
+function signCheckpoint(address vault, CheckpointStore.Checkpoint memory c, uint256 key) view returns (bytes memory) {
+    (uint8 v, bytes32 r, bytes32 s) = VM.sign(key, checkpointDigestOf(vault, c));
+    return abi.encodePacked(r, s, v);
+}
+
+/// @notice Posts `nextCheckpoint(vault, seq, root)` to `vault`'s store, signed by `key`, with no ML-DSA half: for a
+/// vault whose verifier accepts every one.
+function postNextCheckpoint(Vault vault, uint64 seq, bytes32 root, uint256 key) {
+    CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, seq, root);
+    vault.checkpointStore().postCheckpoint(c, signCheckpoint(address(vault), c, key), "");
+}

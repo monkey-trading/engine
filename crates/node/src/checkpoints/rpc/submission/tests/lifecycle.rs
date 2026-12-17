@@ -362,11 +362,12 @@ async fn new_signer_reuses_publicly_obsolete_reservation_with_the_same_nonce_fen
         seq: 11,
         root: format!("0x{}", "22".repeat(32)),
         signer: new.address_hex(),
-        signature: new.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, 11, &[0x22; 32], parent).unwrap().ecdsa,
+        signature: new.sign_checkpoint_v3(domain(), 11, &[0x22; 32], parent, &rotated_v3()).unwrap().ecdsa,
         parent: Some(parent),
         domain: Some(domain()),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: Some(rotated_v3()),
     };
     chain.post(&successor).await.unwrap();
     let record = read_record(&dir);
@@ -432,7 +433,7 @@ async fn a_pre_rotation_consumer_of_a_reused_nonce_is_authenticated_by_its_accep
 
 // ── Helpers ──
 
-/// A v2 checkpoint after `previous`, signed by `key`.
+/// A v3 checkpoint after `previous`, signed by `key` in the vault's second epoch.
 fn signed_successor(key: &EnclaveKey, previous: &Checkpoint, seq: u64) -> Checkpoint {
     let parent = CheckpointParent { has_checkpoint: true, seq: previous.seq, root: previous.root.parse().unwrap() };
     let root = [seq as u8; 32];
@@ -440,12 +441,18 @@ fn signed_successor(key: &EnclaveKey, previous: &Checkpoint, seq: u64) -> Checkp
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &root, parent).unwrap().ecdsa,
+        signature: key.sign_checkpoint_v3(domain(), seq, &root, parent, &rotated_v3()).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain()),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: Some(rotated_v3()),
     }
+}
+
+/// The fixture's v3 fields as a signer the rotation installed signs them: in the vault's second epoch.
+fn rotated_v3() -> crate::log::CheckpointV3 {
+    crate::log::CheckpointV3 { epoch: 2, ..crate::checkpoints::rpc::submission::tests::v3() }
 }
 
 fn rotated_rpc(url: &str, dir: &Path, signer: AccountId) -> CheckpointRpc {

@@ -109,7 +109,7 @@ impl RegistryOperator {
 
 /// Chain access, kept separate from the authorized enclave signer lifecycle.
 pub(crate) trait CheckpointChain: Send + Sync {
-    /// Reads the authenticated crash-recovery reservation without persisted mutation.
+    /// Reads the authenticated crash-recovery reservation without persisted mutation, none for a superseded one.
     /// Error cases:
     /// - the existing submission record is malformed or unauthorized
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {
@@ -218,6 +218,19 @@ pub(crate) trait CheckpointChain: Send + Sync {
     async fn checkpoint_epochs(&self, at: &Observation, sequences: &[u64]) -> anyhow::Result<Vec<u64>> {
         let _ = (at, sequences);
         anyhow::bail!("this checkpoint chain reads no checkpoint epochs")
+    }
+
+    /// What the checkpoint store keeps at `seq`, at the already pinned finalized block: every field, all zero, with no
+    /// signer, for a seq it took no checkpoint at.
+    /// Error cases:
+    /// - the observation is not finalized and pinned, the read fails, or the chain reads no checkpoint store
+    async fn stored_checkpoint(
+        &self,
+        at: &Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        let _ = (at, seq);
+        anyhow::bail!("this checkpoint chain reads no checkpoint store")
     }
 
     /// Relays a signed checkpoint. Receipt loss is safe: the next state read detects the post.

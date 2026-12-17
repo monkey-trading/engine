@@ -61,6 +61,7 @@ fn each_range_starts_from_the_checkpoint_and_state_the_one_before_ends_in() {
             domain: None,
             pq_signature: None,
             deferred_withdrawals: false,
+            v3: None,
         };
         Boundary { checkpoint, state: [state; 32], carried: None }
     };
@@ -96,6 +97,7 @@ fn a_failed_range_from_a_snapshot_the_range_before_does_not_end_at_blames_the_sn
             domain: None,
             pq_signature: None,
             deferred_withdrawals: false,
+            v3: None,
         },
         state: [state; 32],
         carried: None,
@@ -147,6 +149,7 @@ fn a_ranges_custody_activation_lists_the_first_ranges_ledger() {
             domain: None,
             pq_signature: None,
             deferred_withdrawals: false,
+            v3: None,
         },
         state: [1; 32],
         carried: None,

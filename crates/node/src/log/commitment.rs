@@ -1,4 +1,7 @@
-//! Commitments bind a derived history head to the exact authenticated command/event prefix.
+//! Commitments bind a derived history head to the exact authenticated command/event prefix. A command sealed in
+//! the v2 seal format hashes into the prefix in 64 KiB chunks (`engine.log.command.v2`), so a contract can rehash
+//! an entry larger than a transaction with the SHA-256 precompile, one chunk a call; an older command hashes whole
+//! (`engine.log.command.v1`).
 
 use anyhow::Context;
 use engine_core::eip712::B256;
@@ -9,15 +12,34 @@ use std::io::{self, Write};
 
 use crate::log::CommandEntry;
 
+/// The bytes of a v2 command's canonical encoding each SHA-256 call of its digest takes: 64 KiB.
+pub(crate) const COMMAND_CHUNK: usize = 65_536;
+
+/// A command's identity in the cumulative command prefix and the length of the canonical bytes it hashes,
+/// which the prefix points count (`checkpoints::points`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Identity {
+    pub digest: [u8; 32],
+    pub len: u64,
+}
+
 /// Commits to the canonical typed command, its complete logged event vector and its seal, the seal
 /// spelt as its writer spells it (`CommandSeal::respelt`): every copy of one history commits alike,
-/// and the writer's own entries commit to the bytes it wrote.
+/// and the writer's own entries commit to the bytes it wrote. A command with a v2 seal hashes in chunks.
 /// Error cases:
 /// - canonical command encoding fails, or the seal's signature is not 65 bytes of hex
 pub(crate) fn command_digest(command: &CommandEntry) -> anyhow::Result<[u8; 32]> {
+    Ok(command_identity(command)?.digest)
+}
+
+/// `command_digest`, with the length of the bytes it hashed.
+/// Error cases:
+/// - as `command_digest`
+pub(crate) fn command_identity(command: &CommandEntry) -> anyhow::Result<Identity> {
+    let chunked = command.seal.as_ref().is_some_and(|seal| seal.is_v2());
     match command.seal.as_ref().map(|seal| seal.respelt()).transpose()?.flatten() {
-        Some(seal) => digest_of(&CommandEntry { seal: Some(seal), ..command.clone() }),
-        None => digest_of(command),
+        Some(seal) => identity_of(&CommandEntry { seal: Some(seal), ..command.clone() }, chunked),
+        None => identity_of(command, chunked),
     }
 }
 
@@ -28,23 +50,56 @@ pub(crate) fn same_command(a: &CommandEntry, b: &CommandEntry) -> bool {
 }
 
 /// The command identity over `entry`, a command entry as it serializes, whose canonical bytes stream
-/// into the hash.
+/// into the hash: whole under `engine.log.command.v1`, or, `chunked`, as v2 chains them: the first
+/// `COMMAND_CHUNK` bytes hashed after `engine.log.command.v2`, and each later chunk after the hash before it.
 /// Error cases:
 /// - canonical command encoding fails
-pub(crate) fn digest_of(entry: &impl Serialize) -> anyhow::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    hash.update(b"engine.log.command.v1");
-    serde_json::to_writer(HashWriter(&mut hash), entry).context("encoding authenticated command identity")?;
-    Ok(hash.finalize().into())
+pub(crate) fn identity_of(entry: &impl Serialize, chunked: bool) -> anyhow::Result<Identity> {
+    let mut writer = HashWriter::new(chunked);
+    serde_json::to_writer(&mut writer, entry).context("encoding authenticated command identity")?;
+    Ok(Identity { digest: writer.hash.finalize().into(), len: writer.len })
 }
 
-/// Feeds serde's canonical bytes directly into the existing SHA-256 implementation.
-struct HashWriter<'a>(&'a mut Sha256);
+/// Feeds serde's canonical bytes directly into SHA-256, chaining a fresh hash every `COMMAND_CHUNK` bytes when
+/// chunked.
+struct HashWriter {
+    hash: Sha256,
+    chunked: bool,
+    /// The bytes written so far, and those in the open chunk.
+    len: u64,
+    in_chunk: usize,
+}
 
-impl Write for HashWriter<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
+impl HashWriter {
+    /// A writer over nothing yet, its first hash begun with the domain.
+    fn new(chunked: bool) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(if chunked { &b"engine.log.command.v2"[..] } else { &b"engine.log.command.v1"[..] });
+        Self { hash, chunked, len: 0, in_chunk: 0 }
+    }
+}
+
+impl Write for HashWriter {
+    /// Hashes `bytes`, chaining past each full chunk.
+    fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
+        let written = bytes.len();
+        self.len += written as u64;
+        if !self.chunked {
+            self.hash.update(bytes);
+            return Ok(written);
+        }
+        while !bytes.is_empty() {
+            if self.in_chunk == COMMAND_CHUNK {
+                let previous: [u8; 32] = std::mem::take(&mut self.hash).finalize().into();
+                self.hash.update(previous);
+                self.in_chunk = 0;
+            }
+            let take = bytes.len().min(COMMAND_CHUNK - self.in_chunk);
+            self.hash.update(&bytes[..take]);
+            self.in_chunk += take;
+            bytes = &bytes[take..];
+        }
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -185,5 +240,52 @@ mod tests {
         assert_ne!(respelt, command(1), "the copy spells the seal as its writer does");
         assert!(same_command(&respelt, &command(1)), "a respelt seal makes another command");
         assert!(!same_command(&command(2), &command(1)), "another command is the same");
+    }
+
+    /// A command with a v2 seal hashes as `engine.log.command.v2` chains its 64 KiB chunks: one hash for an
+    /// entry of exactly one chunk, two from one byte more, three past two chunks; a v1 seal of the same command
+    /// hashes whole under v1's tag, and each identity counts every byte of the entry.
+    #[test]
+    fn a_v2_command_hashes_in_chained_chunks() {
+        let key = crate::tee::EnclaveKey::test_key();
+        let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+        let entry = |reason: String, v2: bool| {
+            let mut command = CommandEntry {
+                seal: None,
+                sequenced: Sequenced { seq: 9, ts: 0, cmd: Command::Tick },
+                events: Some(vec![Event::AdminRejected { reason }]),
+            };
+            let link = B256::from([9; 32]);
+            command.seal =
+                Some(if v2 { key.seal_command_v2(domain, 9, 1, link) } else { key.seal_command(domain, link) });
+            command
+        };
+        let chained = |bytes: &[u8]| {
+            let mut chunks = bytes.chunks(COMMAND_CHUNK);
+            let mut hash: [u8; 32] = Sha256::new()
+                .chain_update(b"engine.log.command.v2")
+                .chain_update(chunks.next().unwrap())
+                .finalize()
+                .into();
+            for chunk in chunks {
+                hash = Sha256::new().chain_update(hash).chain_update(chunk).finalize().into();
+            }
+            hash
+        };
+        let base = serde_json::to_vec(&entry(String::new(), true)).unwrap().len();
+        for (extra, hashes) in [(0, 1), (1, 2), (COMMAND_CHUNK + 1, 3)] {
+            let command = entry("x".repeat(COMMAND_CHUNK - base + extra), true);
+            let bytes = serde_json::to_vec(&command).unwrap();
+            assert_eq!(bytes.len(), COMMAND_CHUNK + extra);
+            assert_eq!(bytes.chunks(COMMAND_CHUNK).count(), hashes);
+            let identity = command_identity(&command).unwrap();
+            assert_eq!(identity, Identity { digest: chained(&bytes), len: bytes.len() as u64 });
+            assert_eq!(command_digest(&command).unwrap(), identity.digest);
+        }
+        let v1 = entry("x".repeat(3 * COMMAND_CHUNK), false);
+        let bytes = serde_json::to_vec(&v1).unwrap();
+        let whole: [u8; 32] =
+            Sha256::new().chain_update(b"engine.log.command.v1").chain_update(&bytes).finalize().into();
+        assert_eq!(command_identity(&v1).unwrap(), Identity { digest: whole, len: bytes.len() as u64 });
     }
 }

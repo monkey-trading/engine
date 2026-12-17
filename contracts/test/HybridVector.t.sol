@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {IPqKeyStore, PqVerifier} from "../src/PqVerifier.sol";
 import {Vault} from "../src/Vault.sol";
 import {MlDsa65Harness} from "./helpers/MlDsa65Harness.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {STAMP_TOLERANCE, checkpointPreimage} from "./helpers/CheckpointSigning.sol";
 
-/// `test/fixtures/hybrid.json` is the vector the node's hybrid signer and this vault share: the first checkpoint
-/// at `test/fixtures/withdrawal.json`'s root and that file's withdrawal, each signed with both halves by the
-/// pair it names (`crates/node/src/tee/vault_vector_tests.rs` writes and checks it). This posts and pays them
-/// through the vault, the pinned ML-DSA-65 verifier and the key store, refuses either half altered or swapped,
-/// and records the gas of each from a cold start in `snapshots/Vault.json`.
+/// `test/fixtures/hybrid.json` is the vector the node's hybrid signer and this vault share: the first
+/// `engine.checkpoint.v3` checkpoint at `test/fixtures/withdrawal.json`'s root and that file's withdrawal, each signed
+/// with both halves by the pair it names (`crates/node/src/tee/vault_vector_tests.rs` writes and checks it). This
+/// posts the checkpoint through the vault's store and pays the withdrawal through the vault, both through the
+/// pinned ML-DSA-65 verifier and the key store, refuses either half altered or swapped, and records the gas of
+/// each from a cold start in `snapshots/Vault.json`.
 contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
     struct Signed {
         bytes32 digest;
@@ -22,6 +25,7 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
     MockUSDC internal usdc;
     PqVerifier internal pq;
     Vault internal target;
+    CheckpointStore internal checkpoints;
     string internal vector;
     string internal withdrawalVector;
 
@@ -38,72 +42,67 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         assertEq(keyId, vm.parseJsonBytes32(vector, ".pqKeyId"), "the key id is keccak256 of the key");
         address signer = vm.parseJsonAddress(vector, ".signer");
         address at = vm.parseJsonAddress(vector, ".vault");
-        Vault template =
-            new Vault(usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
-        vm.etch(at, address(template).code);
+        // The constructor runs at the vector's address, so the vault's immutables and its store's agree, and from
+        // the nonce a deployed contract starts at, so the store sits at the vault's CREATE nonce 2.
+        vm.setNonce(at, 1);
+        deployCodeTo(
+            "Vault.sol:Vault",
+            abi.encode(
+                usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER, STAMP_TOLERANCE
+            ),
+            at
+        );
         target = Vault(at);
-        // Etching runtime code omits constructor storage; seed the pair, its epoch and the verifier by governance.
-        vm.startPrank(address(governance));
-        target.setSigner(signer, keyId);
-        target.setPqVerifier(pq);
-        vm.stopPrank();
+        checkpoints = target.checkpointStore();
+        assertEq(address(checkpoints), vm.computeCreateAddress(at, 2));
+        assertEq(address(checkpoints.vault()), at);
         assertEq(target.signerEpoch(), 1);
         assertEq(target.checkpointSignerPq(), keyId);
     }
 
     function test_aHybridCheckpointPostsOnlyWithBothHalves() public {
-        Signed memory checkpoint = signed(".checkpoint");
-        (uint64 seq, bytes32 root) = checkpointFields();
-        assertEq(
-            keccak256(
-                abi.encodePacked(
-                    "engine.checkpoint.v2",
-                    uint64(block.chainid),
-                    address(target),
-                    seq,
-                    root,
-                    false,
-                    uint64(0),
-                    bytes32(0)
-                )
-            ),
-            checkpoint.digest,
-            "the vault's digest is the node's"
-        );
+        Signed memory signedCheckpoint = signed(".checkpoint");
+        CheckpointStore.Checkpoint memory checkpoint = checkpointFields();
+        bytes memory preimage = checkpointPreimage(address(target), checkpoint);
+        assertEq(preimage.length, 323);
+        assertEq(keccak256(preimage), signedCheckpoint.digest, "the packed fields are the node's digest");
+        assertEq(checkpoints.checkpointDigest(checkpoint), signedCheckpoint.digest, "the store's digest is the node's");
         Signed memory other = signed(".withdrawal");
-        bytes[3] memory refused = [flipped(checkpoint.pqSignature), bytes(""), other.pqSignature];
+        bytes[3] memory refused = [flipped(signedCheckpoint.pqSignature), bytes(""), other.pqSignature];
         for (uint256 i = 0; i < refused.length; i++) {
-            vm.expectRevert(Vault.InvalidPqSignature.selector);
-            target.postCheckpoint(seq, root, false, 0, 0, checkpoint.signature, refused[i]);
+            vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
+            checkpoints.postCheckpoint(checkpoint, signedCheckpoint.signature, refused[i]);
         }
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        target.postCheckpoint(seq, root, false, 0, 0, other.signature, checkpoint.pqSignature);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        checkpoints.postCheckpoint(checkpoint, other.signature, signedCheckpoint.pqSignature);
 
         coolStack();
         uint256 before = gasleft();
-        target.postCheckpoint(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
+        checkpoints.postCheckpoint(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
         vm.snapshotValue("Vault", "postCheckpointHybridCold", before - gasleft());
-        assertEq(target.latestSeq(), seq);
-        assertEq(target.checkpointRoots(seq), root);
+        assertEq(target.latestSeq(), checkpoint.seq);
+        assertEq(checkpoints.checkpointRoots(checkpoint.seq), checkpoint.root);
+        assertEq(checkpoints.checkpointAt(checkpoint.seq).sealLink, checkpoint.sealLink);
     }
 
-    /// @notice A relayer's gas limit too low for the ML-DSA check starves it, and the vault refuses the checkpoint
+    /// @notice A relayer's gas limit too low for the ML-DSA check starves it, and the store refuses the checkpoint
     ///         as it refuses a bad signature, recording nothing; the same checkpoint posts with enough gas.
     function test_aStarvedVerificationIsRefused() public {
-        Signed memory checkpoint = signed(".checkpoint");
-        (uint64 seq, bytes32 root) = checkpointFields();
+        Signed memory signedCheckpoint = signed(".checkpoint");
+        CheckpointStore.Checkpoint memory checkpoint = checkpointFields();
         coolStack();
-        vm.expectRevert(Vault.InvalidPqSignature.selector);
-        target.postCheckpoint{gas: 1_000_000}(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
+        vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
+        checkpoints.postCheckpoint{gas: 1_000_000}(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
         assertFalse(target.hasCheckpoint());
-        target.postCheckpoint(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
-        assertEq(target.latestSeq(), seq);
+        checkpoints.postCheckpoint(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
+        assertEq(target.latestSeq(), checkpoint.seq);
     }
 
     function test_aHybridWithdrawalPaysOnlyWithBothHalves() public {
         Signed memory checkpoint = signed(".checkpoint");
-        (uint64 seq, bytes32 root) = checkpointFields();
-        target.postCheckpoint(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
+        CheckpointStore.Checkpoint memory fields = checkpointFields();
+        uint64 seq = fields.seq;
+        checkpoints.postCheckpoint(fields, checkpoint.signature, checkpoint.pqSignature);
         Vault.Withdrawal memory withdrawal = withdrawalFields();
         bytes32[] memory siblings = abi.decode(vm.parseJson(withdrawalVector, ".siblings"), (bytes32[]));
         Signed memory paid = signed(".withdrawal");
@@ -135,11 +134,28 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         });
     }
 
-    function checkpointFields() internal view returns (uint64 seq, bytes32 root) {
-        seq = uint64(vm.parseJsonUint(vector, ".checkpoint.seq"));
-        root = vm.parseJsonBytes32(vector, ".checkpoint.root");
-        assertEq(root, vm.parseJsonBytes32(withdrawalVector, ".root"));
-        assertFalse(vm.parseJsonBool(vector, ".checkpoint.hasParent"));
+    /// @notice The vector's checkpoint: the first, at `withdrawal.json`'s root, stamped at the block's time and
+    ///         signed under the first epoch.
+    function checkpointFields() internal view returns (CheckpointStore.Checkpoint memory c) {
+        c.seq = uint64(vm.parseJsonUint(vector, ".checkpoint.seq"));
+        c.root = vm.parseJsonBytes32(vector, ".checkpoint.root");
+        c.hasParent = vm.parseJsonBool(vector, ".checkpoint.hasParent");
+        c.parentSeq = uint64(vm.parseJsonUint(vector, ".checkpoint.parentSeq"));
+        c.parentRoot = vm.parseJsonBytes32(vector, ".checkpoint.parentRoot");
+        c.prefix = vm.parseJsonBytes32(vector, ".checkpoint.prefix");
+        c.stamp = uint64(vm.parseJsonUint(vector, ".checkpoint.stamp"));
+        c.inputs = vm.parseJsonBytes32(vector, ".checkpoint.inputs");
+        c.epoch = uint64(vm.parseJsonUint(vector, ".checkpoint.epoch"));
+        c.turn = uint64(vm.parseJsonUint(vector, ".checkpoint.turn"));
+        c.position = uint16(vm.parseJsonUint(vector, ".checkpoint.position"));
+        c.release = vm.parseJsonBytes32(vector, ".checkpoint.release");
+        c.generation = uint64(vm.parseJsonUint(vector, ".checkpoint.generation"));
+        c.sealLink = vm.parseJsonBytes32(vector, ".checkpoint.sealLink");
+        c.points = vm.parseJsonBytes32(vector, ".checkpoint.points");
+        assertEq(c.root, vm.parseJsonBytes32(withdrawalVector, ".root"));
+        assertFalse(c.hasParent);
+        assertEq(uint256(c.stamp), block.timestamp * 1000, "stamped at the block's time");
+        assertEq(c.epoch, 1);
     }
 
     function withdrawalFields() internal view returns (Vault.Withdrawal memory) {
@@ -163,6 +179,7 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
     function coolStack() internal {
         (address half0, address half1) = keyStore.halves(target.checkpointSignerPq());
         vm.cool(address(target));
+        vm.cool(address(checkpoints));
         vm.cool(address(pq));
         vm.cool(address(keyStore));
         vm.cool(address(verifier));

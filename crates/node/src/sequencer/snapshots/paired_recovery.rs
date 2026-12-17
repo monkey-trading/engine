@@ -28,7 +28,7 @@ use crate::snapshot::{self, RecoveryBase, head};
 /// on, and the last of them is the anchor.
 struct AnchorChain {
     anchor: CheckpointParent,
-    tip: CheckpointParent,
+    chain: crate::checkpoints::history::SignedChain,
 }
 
 impl Sequencer {
@@ -157,23 +157,20 @@ impl AnchorChain {
     /// - the base's root is not a hash
     fn new(base: &Checkpoint, anchor: Option<CheckpointParent>) -> Result<Option<Self>> {
         let anchor = anchor.filter(|anchor| anchor.has_checkpoint && anchor.seq >= base.seq && base.parent.is_some());
-        anchor.map(|anchor| Ok(Self { anchor, tip: link(base)? })).transpose()
+        anchor
+            .map(|anchor| Ok(Self { anchor, chain: crate::checkpoints::history::SignedChain::new(link(base)?) }))
+            .transpose()
     }
 
     /// Takes the suffix's next entry.
     /// Error cases:
-    /// - a signed checkpoint up to the anchor names another parent, or its root is not a hash
+    /// - a signed checkpoint up to the anchor extends no link of the chain (`SignedChain::take`)
     fn take(&mut self, entry: &LogEntry) -> Result<()> {
         if let LogEntry::Checkpoint(checkpoint) = entry
             && checkpoint.parent.is_some()
             && checkpoint.seq <= self.anchor.seq
         {
-            ensure!(
-                checkpoint.parent == Some(self.tip),
-                "checkpoint at seq {} breaks the signed parent chain",
-                checkpoint.seq
-            );
-            self.tip = link(checkpoint)?;
+            self.chain.take(checkpoint)?;
         }
         Ok(())
     }
@@ -182,7 +179,7 @@ impl AnchorChain {
     /// Error cases:
     /// - the suffix's chain does not end at the anchor
     fn finish(self) -> Result<()> {
-        ensure!(self.tip == self.anchor, "signed parent chain does not end at the finalized vault anchor");
+        ensure!(self.chain.tip() == self.anchor, "signed parent chain does not end at the finalized vault anchor");
         Ok(())
     }
 }
@@ -363,7 +360,7 @@ fn candidate(
     };
     // The finalized witness can precede C; it is concrete signed context, not a digest surrogate.
     if let Some(RecoveryBase::Checkpoint { checkpoint }) = &replayed.recovery_base {
-        observe(&LogEntry::Checkpoint(checkpoint.clone()));
+        observe(&LogEntry::Checkpoint(checkpoint.as_ref().clone()));
     }
     let plan = plan(
         cfg,

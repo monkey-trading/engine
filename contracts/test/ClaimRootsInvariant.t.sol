@@ -10,6 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @dev Posts checkpoints whose cumulative amounts only grow, claims at any recorded one, emissions
 /// through a minter that follows the vault, and changes the signer. A claim the vault should refuse is
@@ -62,23 +63,7 @@ contract ClaimRootsHandler is GovernanceTest {
         seqs.push(seq);
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(seq);
         bytes32 root = TreeBuilder.root(keys, values);
-        bool hasParent = vault.hasCheckpoint();
-        uint64 parentSeq = vault.latestSeq();
-        bytes32 parentRoot = vault.latestRoot();
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(vault, seq, root, signerKey);
     }
 
     /// @dev Claims at a recorded checkpoint, whichever signer's it is, relayed by anyone.
@@ -96,7 +81,7 @@ contract ClaimRootsHandler is GovernanceTest {
         uint256 supplyBefore = monkey.totalSupply();
 
         bool refused = true;
-        if (vault.checkpointEpochAt(seq) != vault.signerEpoch()) {
+        if (vault.checkpointStore().checkpointEpochAt(seq) != vault.signerEpoch()) {
             vm.expectRevert(Vault.InvalidSignerEpoch.selector);
         } else if (retired) {
             vm.expectRevert(Vault.NoSigner.selector);
@@ -179,7 +164,8 @@ contract ClaimRootsInvariantTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));

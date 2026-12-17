@@ -41,6 +41,11 @@ impl TurnSealing {
         Self { store, generations, waiting: None, failed: None }
     }
 
+    /// The generation the keys are sealed in now, which a v3 checkpoint's assignment names.
+    pub(crate) fn generation(&self) -> u64 {
+        self.store.generation()
+    }
+
     /// Whether the keys are sealed in the generation the finalised schedule holds for `turn`, once
     /// it is known, sealing them there first when it is another: the schedule gives a fresh
     /// generation to a holder returning after a turn no one took, and a restart opens only that one.

@@ -180,8 +180,7 @@ pub(super) async fn serve_node(
         ) = *opened;
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         let vault: AccountId = cfg.custody.vault.parse().context("custody.vault")?;
-        let client_auth = cfg.client_auth()?;
-        let operator = cfg.operator()?;
+        let (client_auth, operator) = (cfg.client_auth()?, cfg.operator()?);
         let registry_operator = checkpoint_setup.as_ref().and_then(|setup| setup.registry_operator);
         let access = cfg.access.as_ref().map(crate::access::AccessClient::new).transpose()?.map(Arc::new);
         let (stream_tx, _) = broadcast::channel(CHANNEL_CAPACITY);
@@ -207,6 +206,7 @@ pub(super) async fn serve_node(
             checkpoint_stalled_after: cfg.custody.evm.as_ref().map_or(Duration::MAX, |evm| evm.finality_stalled_after),
             approval_registry: checkpoint_setup.as_ref().map(|setup| setup.approvals.clone()),
             checkpoint_parent: checkpoint_setup.as_ref().map(|setup| setup.parent).unwrap_or_default(),
+            signer_epoch: checkpoint_setup.as_ref().map_or(0, crate::checkpoints::setup::Setup::signer_epoch),
             checkpoints: checkpoint_setup.as_ref().map(|setup| setup.tx.clone()),
             chain_id: cfg.custody.chain_id,
             vault,

@@ -79,6 +79,7 @@ impl Fold {
             pq_keys: replay.origin.cover().keys().iter().map(|(signer, key)| (*signer, key.to_base64())).collect(),
             pq_candidates: replay.origin.cover().candidates().iter().map(|(by, key)| (*by, key.to_base64())).collect(),
             mac_before: replay.origin.mac_before(),
+            points: None,
         };
         let (links, approved, access) = (replay.recent.clone(), replay.approved.clone(), replay.access_alerts.clone());
         let after_mac = matches!(replay.origin.tail(), crate::sequencer::origin::tail::Tail::Mac { .. });

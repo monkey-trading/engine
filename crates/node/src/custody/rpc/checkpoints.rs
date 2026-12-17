@@ -1,4 +1,4 @@
-//! The vault's checkpoint log read: every `CheckpointPosted` event over a block range.
+//! The vault's checkpoint log read: every `CheckpointPosted` event its checkpoint store emitted over a block range.
 
 use alloy::rpc::types::{Filter, Log};
 use alloy::sol;
@@ -8,20 +8,21 @@ use anyhow::{Context, ensure};
 use crate::custody::evm::PostedCheckpoint;
 use crate::custody::rpc::VaultRpc;
 
-// As `contracts/src/Vault.sol` declares it.
+// As `contracts/src/CheckpointStore.sol` declares it.
 sol! {
     event CheckpointPosted(uint64 indexed seq, bytes32 root, bytes signature);
 }
 
 impl VaultRpc {
-    /// Every `CheckpointPosted` event of the vault over blocks `from..=to`, in one log read, in chain order.
+    /// Every `CheckpointPosted` event of the vault's checkpoint store over blocks `from..=to`, in one log read, in chain
+    /// order.
     /// Error cases:
     /// - the range is empty, or the request fails or times out
     /// - a log is removed, lacks its position, does not decode, or lies outside the range
     pub(super) async fn ranged_checkpoints(&self, from: u64, to: u64) -> anyhow::Result<Vec<PostedCheckpoint>> {
         ensure!(from <= to, "checkpoint range is empty");
         let filter = Filter::new()
-            .address(self.vault)
+            .address(crate::checkpoints::store::address(engine_core::types::AccountId(self.vault.0.0)))
             .event_signature(CheckpointPosted::SIGNATURE_HASH)
             .from_block(from)
             .to_block(to);

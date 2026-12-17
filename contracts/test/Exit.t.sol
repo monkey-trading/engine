@@ -3,11 +3,13 @@ pragma solidity 0.8.36;
 
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The exit against the last posted root: when it may start, what it stops, and how claims,
 /// refunds and the house remainder are paid. Roots are trees `test/helpers/TreeBuilder.sol` builds.
@@ -21,17 +23,68 @@ contract ExitTestCases is ExitTest {
     function testRefusesAnExitScheduleThatCouldTripBeforeGovernanceOrNeverRefuseDeposits() public {
         uint64 delay = uint64(GOVERNANCE_DELAY);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, delay, WINDOW, STALE);
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, 0, STALE);
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, 0);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            delay,
+            WINDOW,
+            STALE,
+            STAMP_TOLERANCE
+        );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
-            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, PERIOD + 1
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            PERIOD,
+            0,
+            STALE,
+            STAMP_TOLERANCE
+        );
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            PERIOD,
+            WINDOW,
+            0,
+            STAMP_TOLERANCE
+        );
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            PERIOD,
+            WINDOW,
+            PERIOD + 1,
+            STAMP_TOLERANCE
         );
         new Vault(
-            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, delay + 1, WINDOW, delay + 1
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            delay + 1,
+            WINDOW,
+            delay + 1,
+            STAMP_TOLERANCE
         );
     }
 
@@ -74,9 +127,11 @@ contract ExitTestCases is ExitTest {
         _post();
         _startExit(ExitVerifier.ExitTerms(1, 0, 0, 0, 0, 0, new uint64[](0)));
 
-        bytes32 latest = vault.latestRoot();
-        vm.expectRevert(Vault.ExitActive.selector);
-        vault.postCheckpoint(seq + 1, bytes32(uint256(1)), true, seq, latest, "", "");
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, seq + 1, bytes32(uint256(1)));
+        bytes memory signature = signCheckpoint(address(vault), checkpoint, KEY);
+        vm.expectRevert(CheckpointStore.ExitActive.selector);
+        store.postCheckpoint(checkpoint, signature, "");
         Vault.Withdrawal memory withdrawal = Vault.Withdrawal(alice, 1e6, 1, 1, 1, 0, 86400);
         vm.expectRevert(Vault.ExitActive.selector);
         vault.withdraw(withdrawal, seq, new bytes32[](0), "", "");

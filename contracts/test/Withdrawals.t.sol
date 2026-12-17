@@ -9,6 +9,7 @@ import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {FeeOnTransferToken} from "./mocks/FeeOnTransferToken.sol";
 import {WithdrawalToken} from "./mocks/WithdrawalToken.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// Signed withdrawals: replay, time and epoch boundaries, signature tampering, fee tokens, failure
 /// rollback and reentrancy.
@@ -171,7 +172,8 @@ contract WithdrawalsTest is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
 
         bytes memory wrongVault = _sign(other, withdrawal, KEY);
@@ -213,7 +215,8 @@ contract WithdrawalsTest is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
 
         token.mint(address(target), 100e6);
@@ -240,7 +243,8 @@ contract WithdrawalsTest is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
 
         token.mint(address(target), 100e6);
@@ -269,7 +273,8 @@ contract WithdrawalsTest is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
 
         token.mint(address(target), 100e6);

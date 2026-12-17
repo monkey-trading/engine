@@ -409,6 +409,7 @@ async fn reserved_signature_missing_from_recovered_log_refuses_before_history_mu
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     };
     let poster = poster(
         ReservedChain {

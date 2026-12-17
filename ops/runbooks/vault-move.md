@@ -61,9 +61,10 @@ approval, and an approval for one step does not cover the next.
 - **The alpha's log stays published for good.** The launch log's audit starts from the alpha's final
   checkpoint, so anyone who verifies the launch log needs the alpha's whole log.
 - **Contracts.** `MonkeyToken`, `MonkeyMinter`, `Staking`, `OperatorRegistry`, the timelock,
-  `SeedReceiver`, `SeedRelay` and `RegistryLens` are kept. The launch vault, with its exit verifier,
-  and new `LogHeads`, `OperatorSchedule`, `ParameterVote`, `FaultProof` and `BondEscrow` contracts are
-  deployed for it. The alpha's contracts stay on chain. The console must show only the launch contracts.
+  `SeedReceiver`, `SeedRelay` and `RegistryLens` are kept. The launch vault, with its exit verifier and
+  checkpoint store, and new `LogHeads`, `OperatorSchedule`, `ParameterVote`, `FaultProof` and `BondEscrow`
+  contracts are deployed for it. The alpha's contracts stay on chain. The console must show only the launch
+  contracts.
   `Staking` takes reservations and slashes only from the dispute contracts of the vault the registry follows
   (`isDisputeContract`), so when batch B moves the registry to the launch vault, the alpha's vault, which names
   none, stops being asked and the launch vault's dispute contracts can slash. The launch vault must answer
@@ -175,10 +176,12 @@ activated V90, no build older than V90 can read it.
 
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
-account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier; `LogHeads` for the launch vault; `OperatorSchedule` over the kept registry, the kept
-`SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule; `FaultProof` for
-the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with `cast compute-address`,
-and use the constructor values that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts),
+account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier and its checkpoint store,
+with the stamp tolerance of 900 seconds as its last argument; `LogHeads` for the launch vault; `OperatorSchedule`
+over the kept registry, the kept `SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule;
+`FaultProof` for the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with
+`cast compute-address`, and use the constructor values that
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts),
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) and
 [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) give. The
 launch vault's signer pair is a placeholder until step 11, and it must be the keyless `$PLACEHOLDER`
@@ -186,6 +189,19 @@ and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-
 in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's signer posts, and until
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
+
+The launch vault takes the stamp tolerance, 900 seconds, as its last constructor argument, and deploys its
+checkpoint store at its CREATE nonce 2. Check that the store is where the node will look, which is the
+address the vault names:
+
+```shell
+cast compute-address $VAULT --nonce 2
+cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC
+cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) 'stampTolerance()(uint64)' --rpc-url $RPC
+```
+
+The first two print the same address, and the third prints 900. The launch log's first release writes
+checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the store.
 
 Check the pairing that `setCustody` requires:
 

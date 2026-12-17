@@ -256,6 +256,7 @@ fn ticks<'k>(
                 domain: Some(DOMAIN),
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             };
             link = checkpoint_link(&checkpoint).unwrap();
             entries.push(LogEntry::Checkpoint(checkpoint));

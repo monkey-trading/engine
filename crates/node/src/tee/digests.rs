@@ -1,6 +1,6 @@
 //! The digests the enclave key signs: withdrawal authorizations, checkpoint roots with and
-//! without their exact parent, and the on-chain log heads with the parent head they extend.
-//! Each mirrors its contract's packed encoding byte-for-byte.
+//! without their exact parent, a v3 checkpoint with what it commits to beyond them, and the on-chain
+//! log heads with the parent head they extend. Each mirrors its contract's packed encoding byte-for-byte.
 
 use engine_core::Fixed;
 use engine_core::types::AccountId;
@@ -41,6 +41,39 @@ pub(crate) fn checkpoint_digest_v2(
     h.update([u8::from(parent.has_checkpoint)]);
     h.update(parent.seq.to_be_bytes());
     h.update(parent.root.0);
+    h.finalize().into()
+}
+
+/// V3 binds, beside v2's fields, what the checkpoint commits to of the log behind it (`log::CheckpointV3`), in
+/// `CheckpointStore.checkpointDigest`'s packed order: the prefix, the stamp, the inputs digest, the signer epoch,
+/// the assignment's turn, position, release and generation, the seal link and the points root.
+pub(crate) fn checkpoint_digest_v3(
+    chain_id: u64,
+    vault: &[u8; 20],
+    seq: u64,
+    root: &[u8; 32],
+    parent: crate::log::CheckpointParent,
+    v3: &crate::log::CheckpointV3,
+) -> [u8; 32] {
+    let mut h = Keccak256::new();
+    h.update(b"engine.checkpoint.v3");
+    h.update(chain_id.to_be_bytes());
+    h.update(vault);
+    h.update(seq.to_be_bytes());
+    h.update(root);
+    h.update([u8::from(parent.has_checkpoint)]);
+    h.update(parent.seq.to_be_bytes());
+    h.update(parent.root.0);
+    h.update(v3.prefix.0);
+    h.update(v3.stamp.to_be_bytes());
+    h.update(v3.inputs.0);
+    h.update(v3.epoch.to_be_bytes());
+    h.update(v3.assignment.turn.to_be_bytes());
+    h.update(v3.assignment.position.to_be_bytes());
+    h.update(v3.assignment.release.0);
+    h.update(v3.assignment.generation.to_be_bytes());
+    h.update(v3.seal_link.0);
+    h.update(v3.points.0);
     h.finalize().into()
 }
 

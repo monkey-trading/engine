@@ -1,6 +1,7 @@
 use super::*;
 
-use std::fs;
+use std::fs::{self, File};
+use std::path::PathBuf;
 
 use engine_core::command::{Command, Sequenced};
 use engine_core::types::AccountId;
@@ -26,7 +27,7 @@ fn every_verdict_is_the_seals_own_check_taken_ahead() {
     let (mut failed, mut sealed_commands) = (0, 0u64);
     for (seq, seal, link) in seals_with_links(&entries, B256::default()) {
         let taken = ahead.verify(seq, &seal, link);
-        assert_eq!(verdict(&taken), verdict(&seal.verify(link)), "seq {seq}");
+        assert_eq!(verdict(&taken), verdict(&seal.verify(seq, link)), "seq {seq}");
         failed += usize::from(taken.is_err());
         sealed_commands += 1;
     }
@@ -46,10 +47,10 @@ fn a_seal_or_link_the_reader_did_not_find_is_checked_in_place() {
     let mut seals = seals_with_links(&entries, B256::default()).into_iter();
     let (seq, seal, _) = seals.next().unwrap();
     let elsewhere = B256::from([9; 32]);
-    assert_eq!(verdict(&ahead.verify(seq, &seal, elsewhere)), verdict(&seal.verify(elsewhere)));
+    assert_eq!(verdict(&ahead.verify(seq, &seal, elsewhere)), verdict(&seal.verify(seq, elsewhere)));
     let (seq, _, link) = seals.next().unwrap();
     let foreign = EnclaveKey::generate().seal_command(DOMAIN, link);
-    assert_eq!(verdict(&ahead.verify(seq, &foreign, link)), verdict(&foreign.verify(link)));
+    assert_eq!(verdict(&ahead.verify(seq, &foreign, link)), verdict(&foreign.verify(seq, link)));
     let (seq, seal, link) = seals.next().unwrap();
     ahead.verify(seq, &seal, link).unwrap();
     assert_eq!((ahead.ahead, ahead.in_place), (1, 2));
@@ -175,7 +176,7 @@ fn a_repeated_seq_takes_the_verdict_on_its_own_seal() {
         .enumerate()
         .filter(|(_, (seq, seal, link))| {
             let taken = ahead.verify(*seq, seal, *link);
-            assert_eq!(verdict(&taken), verdict(&seal.verify(*link)), "seq {seq}");
+            assert_eq!(verdict(&taken), verdict(&seal.verify(*seq, *link)), "seq {seq}");
             taken.is_err()
         })
         .map(|(index, _)| index)
@@ -198,7 +199,7 @@ fn reads_that_part_stop_the_checks_ahead() {
     let (seq, seal, link) = &seals[0];
     ahead.verify(*seq, seal, *link).unwrap();
     for (seq, seal, link) in &seals[2..] {
-        assert_eq!(verdict(&ahead.verify(*seq, seal, *link)), verdict(&seal.verify(*link)), "seq {seq}");
+        assert_eq!(verdict(&ahead.verify(*seq, seal, *link)), verdict(&seal.verify(*seq, *link)), "seq {seq}");
     }
     assert!(ahead.live.is_none(), "the reader and the workers are stopped");
     assert_eq!((ahead.ahead, ahead.in_place), (1, 18));
@@ -383,6 +384,7 @@ fn sealed(key: &EnclaveKey, seqs: std::ops::Range<u64>, every: u64) -> Vec<LogEn
                 domain: Some(DOMAIN),
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             };
             link = checkpoint_link(&checkpoint).unwrap();
             entries.push(LogEntry::Checkpoint(checkpoint));

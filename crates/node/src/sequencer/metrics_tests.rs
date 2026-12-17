@@ -390,6 +390,7 @@ fn checkpoint(seq: u64, root: String) -> LogEntry {
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     })
 }
 

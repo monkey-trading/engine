@@ -16,8 +16,8 @@ use crate::tee::EnclaveKey;
 use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config};
 
 /// A cache captured at a checkpoint restores each outstanding checkpoint's work with the accounting
-/// it was signed with, under a freshly supplied finalized anchor, and a cache missing that work
-/// is refused.
+/// it was signed with, and the prefix points from its finalized base, under a freshly supplied finalized anchor, and a
+/// cache missing that work is refused.
 #[test]
 fn cache_restores_each_outstanding_checkpoint_with_its_original_accounting() {
     let dir = scratch_dir("snapshot-concrete-work");
@@ -78,6 +78,9 @@ fn cache_restores_each_outstanding_checkpoint_with_its_original_accounting() {
     let captured = seq.snapshot_payload(expected[1].checkpoint.clone(), seq.progress.clone(), context, offset).unwrap();
     seq.flush().unwrap();
     let (accounting, command_prefix) = (seq.accounting, seq.command_prefix);
+    // The points of a checkpoint over the finalized base, as one signed after both outstanding ones were superseded.
+    let (cached_seq, prefix) = (expected[1].checkpoint.seq, engine_core::eip712::B256::from(command_prefix));
+    let over_base = seq.points.of(parent, cached_seq, prefix, |_| None).unwrap();
     drop(seq);
     assert_eq!(expected[1].liabilities - expected[0].liabilities, Fixed::from_int(13));
     assert_eq!(expected[1].deposits, expected[0].deposits + 1);
@@ -88,6 +91,8 @@ fn cache_restores_each_outstanding_checkpoint_with_its_original_accounting() {
         Replay::from_snapshot(engine, cached, domain, Some(AccountId(key.address())), Some(parent)).unwrap().finish();
     assert_eq!(replayed.accounting, accounting);
     assert_eq!(replayed.command_prefix, command_prefix);
+    let restored = replayed.points.of(parent, cached_seq, prefix, |_| None);
+    assert_eq!(restored.unwrap(), over_base, "the cache carries the points from its finalized base");
     assert_eq!(replayed.recovery_anchor_work.as_ref().unwrap().checkpoint.seq, base);
     let actual = &replayed.recovery_work;
     assert_eq!(actual.len(), expected.len());
@@ -134,6 +139,7 @@ fn cache_context_requires_work_and_all_accounting_fields() {
         parent: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let snapshot = Snapshot {
         schema: 2,
@@ -157,6 +163,7 @@ fn cache_context_requires_work_and_all_accounting_fields() {
             base_work: None,
             work: Vec::new(),
             payouts: None,
+            points: None,
         },
     };
     let value = serde_json::to_value(snapshot).unwrap();
@@ -224,11 +231,12 @@ impl ReplayedLog {
                 deferred: replayed.deferred.clone(),
                 checkpoint_signers: replayed.checkpoint_signers.clone(),
                 base: snapshot::RecoveryBase::Checkpoint {
-                    checkpoint: replayed.recovery_anchor_work.as_ref().unwrap().checkpoint.clone(),
+                    checkpoint: Box::new(replayed.recovery_anchor_work.as_ref().unwrap().checkpoint.clone()),
                 },
                 base_work: replayed.recovery_anchor_work.clone(),
                 work: replayed.recovery_work.clone(),
                 payouts: None,
+                points: None,
             },
         };
         snapshot::write(cache, &payload, &key).unwrap();

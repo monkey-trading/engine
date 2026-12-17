@@ -111,6 +111,7 @@ fn pending(
                 domain: Some(domain),
                 pq_signature: None,
                 deferred_withdrawals: true,
+                v3: None,
             }))
             .unwrap();
     }

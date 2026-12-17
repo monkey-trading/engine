@@ -31,6 +31,10 @@ min_delay = 259200 # 3 days
 exit_period = 1209600 # 14 days without a checkpoint before anyone may start the exit
 claim_window = 2592000 # 30 days for exit claims to register
 stale_after = 86400 # 1 day without a checkpoint before deposits are refused
+# The vault's last constructor argument, which it passes to the `CheckpointStore` it deploys: the seconds
+# a checkpoint's stamp may lie from the block's time, either way. The constructor takes 60 to 2,592,000 (30 days).
+# Decided by the owner on 2026-12-16.
+stamp_tolerance = 900 # 15 minutes
 
 # The `MonkeyMinter` constructor, which deploys the MONKEY token: the timelock, `period_budget`, and
 # `start` in seconds since the Unix epoch. The minter never mints more, in total, than the schedule from

@@ -8,6 +8,8 @@ import {TimelockController} from "@openzeppelin-contracts/governance/TimelockCon
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 
 /// USDC distribution claims against posted checkpoint roots, as the engine's staking dev scenario
 /// also exercises end to end.
@@ -33,7 +35,8 @@ contract DistributionsTest is Test {
             proposers[0],
             365 days,
             30 days,
-            365 days
+            365 days,
+            STAMP_TOLERANCE
         );
     }
 
@@ -240,19 +243,8 @@ contract DistributionsTest is Test {
     }
 
     function post(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot) private {
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, seq, root);
+        (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (hasParent, parentSeq, parentRoot);
+        vault.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(vault), checkpoint, KEY), "");
     }
 }

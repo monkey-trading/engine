@@ -64,6 +64,7 @@ sol! {
     function totalWithdrawn() external view returns (uint256);
     function latestSeq() external view returns (uint64);
     function latestRoot() external view returns (bytes32);
+    function hasCheckpointAt(uint64 seq) external view returns (bool);
     function usedNonces(address account, uint64 nonce) external view returns (bool);
     function withdrawalsPaused() external view returns (bool);
     function pauseWithdrawals() external;
@@ -71,7 +72,6 @@ sol! {
     function signerEpoch() external view returns (uint64);
     function setSigner(address signer, bytes32 signerPq) external;
     function checkpointSignerPq() external view returns (bytes32);
-    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature, bytes pqSignature) external;
     function setPauses(bool depositsPaused, bool withdrawalsPaused) external;
     function setCurrentRelease(bytes launchDigest, bytes32 configHash) external;
     function currentRelease() external view returns (bytes32);
@@ -142,10 +142,19 @@ impl Drop for Chain {
 }
 
 impl Chain {
-    /// Starts an isolated chain mined once a second and deploys token, actual OZ timelock and Vault.
+    /// Starts an isolated chain mined once a second and deploys token, actual OZ timelock and Vault, whose checkpoint
+    /// store holds stamps to the development tolerance of block time.
     /// Error cases:
     /// - Anvil, compiled artifacts, RPC, or a deployment is unavailable
     pub async fn start(dir: &Path) -> anyhow::Result<Self> {
+        Self::start_with(dir, crate::test_support::DEV_STAMP_TOLERANCE).await
+    }
+
+    /// `start`, the vault's checkpoint store holding stamps to `tolerance` seconds of block time: a scenario that
+    /// warps the chain's clock days past its nodes' gives one as long as its warps.
+    /// Error cases:
+    /// - as `start`
+    pub async fn start_with(dir: &Path, tolerance: u64) -> anyhow::Result<Self> {
         let port = free_port()?;
         let mut anvil = ChildProcess::spawn(
             "anvil",
@@ -218,7 +227,8 @@ impl Chain {
         let signer_pq = chain.store_key(key.pq_public_key()).await?;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
-        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2);
+        let vault =
+            (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2, tolerance);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,

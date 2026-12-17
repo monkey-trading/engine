@@ -553,7 +553,8 @@ an index: load only the rule whose hint matches the current action.
   root, turn takings, approvals in payout order with their latest authorizations and deferred approvals, each
   signer's last `pq` seal and ML-DSA key, and whether a `mac` is the entry right before the checkpoint, which a start
   from the snapshot then requires there), which the stats worker folds beside its copy (`sequencer/replay/fold.rs`,
-  seeded from the replay a start ends with), and the history
+  seeded from the replay a start ends with), with the prefix points from the vault's finalized checkpoint, which the
+  sequencer holds and the fold's digest leaves out, and the history
   anchors (`daily_snapshots/history.rs`: the dashboard record at the checkpoint, and the marks cache's chain anchors, as
   the marks task's frozen copy of the cache at the checkpoint holds them, with a Merkle-Patricia root over the copy's
   rows, read back under the key that wrote them, `history/marks/store/frozen/`); each signed on both halves of the
@@ -805,19 +806,29 @@ an index: load only the rule whose hint matches the current action.
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
-  and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault takes and each
+  and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
   `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
   signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
   with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
   `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, a checkpoint the vault took under
   the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
-  checkpoint's verdict (`replay_audit/pq.rs`), at most one signed checkpoint on its way to
+  checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
+  entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
+  sealed in, zero while no turn runs; `log/points.rs`: the prefix points, which a recovery cache carries from its
+  finalized base, and
+  their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
+  assignment, and with `--custody-config` against the store's stored fields (`sequencer/replay/checkpoint.rs`), a
+  checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the
+  worker dropping it and every one signed past it under Warning `checkpoint_superseded`, the next signed over the
+  same parent (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
   finality at a time (`sequencer/checkpoints/hold_back.rs`), with strict signature replay and startup checks
   against the vault's finalized commitment before history writes, plus authenticated withdrawal
   authorization replay, bounded finalized claim polling, immutable signer-epoch history independent
   of approval-root history, command-origin seals checked before writable recovery
-  (`log/command_seal.rs`, `sequencer/origin.rs`), a copy of another node's log (a handover's, a
+  (`log/command_seal.rs`: seal v2, `engine.command-origin.seal.v2`, which also signs the seq and the vault signer
+  epoch; `log/commitment.rs`: a v2-sealed command hashes into the prefix in 64 KiB chunks under
+  `engine.log.command.v2`; `sequencer/origin.rs`), a copy of another node's log (a handover's, a
   replica's, a takeover's) refused when a command a checkpoint covers carries no seal by an accepted
   signer (every epoch the vault recorded, the enclave `[standby]` names with rotation off, and for a
   replica the followed enclave, the keys named since finality and admitted keys;
@@ -955,7 +966,7 @@ an index: load only the rule whose hint matches the current action.
   reads, tree head signatures checked, no consistency proofs), and raises `unattested_certificate`
   for a certificate for the API domain whose key no verified attestation names, through the same
   alert routing. `engine watch` (`watch/`) is another, outside the enclave and holding no key: it reads the
-  vault's `CheckpointPosted` events and the LogHeads contract's head through the custody quorum
+  checkpoint store's `CheckpointPosted` events and the LogHeads contract's head through the custody quorum
   (`custody/watch_reader.rs`, `VaultReader::checkpoints`), follows the operator in effect's signed stream
   and archive into a copy as a standby does (`standby::Follower` and `standby::backfill`, which take their
   deployment from `standby/deployment.rs`'s `Deployed`, not from a node config), with no operator serving reads the
@@ -963,7 +974,8 @@ an index: load only the rule whose hint matches the current action.
   trailing copy up (`watch/bucket.rs`, `archive::read_through_from`), and judges each posted
   root against the replay at its seq (`watch/check.rs`: a checkpoint entry's root, or the root the replica
   takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
-  Critical `watch_root_mismatch` and `watch_head_mismatch`, Warning `watch_log_missing`, Critical `watch_head_forged`
+  Critical `watch_root_mismatch` and `watch_head_mismatch`, and each other field the store holds against the
+  copy's checkpoint entry, Critical `watch_checkpoint_mismatch` naming the seq and the field, Warning `watch_log_missing`, Critical `watch_head_forged`
   for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
   heads kept in `evidence/heads.jsonl` and the walk's progress in `state.json` (`watch/state.rs`); it proves
   and submits nothing (`ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
@@ -980,8 +992,12 @@ an index: load only the rule whose hint matches the current action.
   fuzz, and invariant tests, with mock tokens and a contract wallet in `test/mocks/`.
   Dependencies (forge-std, OpenZeppelin) come from the Soldeer registry, pinned with checksums in
   `soldeer.lock` and installed into the gitignored `dependencies/`; there are no git submodules.
-  The vault stores increasing state checkpoints whose signed parents match its latest commitment,
-  authorized by its attestation-verified enclave signer. Withdrawals require its current signer and
+  The vault's `CheckpointStore` (`src/CheckpointStore.sol`, deployed by the constructor at its CREATE nonce 2)
+  stores increasing state checkpoints whose signed parents match its latest commitment, authorized by the vault's
+  attestation-verified enclave signer, each as `engine.checkpoint.v3`: the root and the log's command prefix, the
+  last command's stamp, which it holds within its tolerance of block time, the epoch, the assignment, the seal link
+  and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`);
+  the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. Withdrawals require its current signer and
   epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
   (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
@@ -1006,7 +1022,8 @@ an index: load only the rule whose hint matches the current action.
   prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas, which the
   contracts job holds the tests to (`FORGE_SNAPSHOT_CHECK`).
   The constructor takes the token, the signer pair, its `PqVerifier`, an existing OpenZeppelin timelock
-  with a nonzero delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
+  with a nonzero delay, the guardian, the exit timings below and the stamp tolerance (60 s to 30 days, 900 in
+  production); `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,
   MONKEY's only minter for good, takes the timelock, the engine's initial MONKEY emission period
   budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys, and the emission schedule's start in seconds:
@@ -1813,8 +1830,10 @@ an index: load only the rule whose hint matches the current action.
   copy, the attested ML-DSA key the same throughout);
   `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal, on both halves of each signature with an altered,
   stripped or swapped ML-DSA half refused,
-  pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
-  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
+  pre-log crash, unpaid redelivery, FIFO liquidity, a checkpoint stamped past the store's tolerance refused while the
+  node's next waits and once it was sent, every stored field as the log holds it, the node's own checkpoint superseded
+  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, and guardian
+  pause and signer retirement scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts

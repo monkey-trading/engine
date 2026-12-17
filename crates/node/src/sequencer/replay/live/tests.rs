@@ -170,7 +170,8 @@ async fn a_replica_takes_a_key_the_vault_named_after_its_build_only_once_it_admi
 /// A promoted start retires what the outgoing key signed past the vault's latest checkpoint: the
 /// anchor's work stays for reconciliation, no outstanding checkpoint of another key is resumed, and the
 /// next checkpoint extends the anchor; a restart resumes the promoted key's own outstanding ones, whose
-/// chain starts at the anchor and would break any other start's.
+/// chain starts at the anchor and would break any other start's; one key's checkpoint over the anchor
+/// supersedes that key's own outstanding ones.
 #[test]
 fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
     let (outgoing, promoted) = (signer(), AccountId(EnclaveKey::generate().address()));
@@ -185,6 +186,7 @@ fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
             domain: None,
             pq_signature: None,
             deferred_withdrawals: true,
+            v3: None,
         },
         liabilities: engine_core::Fixed::ZERO,
         deposits: 0,
@@ -213,6 +215,13 @@ fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
     fresh.checkpoints.insert(20, (work(20, outgoing, 10), 0));
     fresh.anchor(parent(10), Some(promoted)).unwrap();
     assert!(seqs(&fresh).is_empty(), "a first start resumes nothing the outgoing key signed");
+    // One key's checkpoint over the anchor supersedes that key's outstanding one after it, which the vault refused.
+    let mut superseding = LiveReplay::new(DOMAIN, [outgoing].into());
+    for (seq, after) in [(10, 5), (20, 10), (30, 10), (40, 30)] {
+        superseding.checkpoints.insert(seq, (work(seq, outgoing, after), 0));
+    }
+    superseding.anchor(parent(10), None).unwrap();
+    assert_eq!(seqs(&superseding), vec![30, 40], "the superseded checkpoint is not resumed");
 }
 
 /// A copy holding every command through the vault's checkpoint but not its entry, as a promotion

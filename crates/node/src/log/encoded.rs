@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 
 use crate::log::CommandSeal;
 use crate::log::command_seal::link_of;
-use crate::log::commitment::digest_of;
+use crate::log::commitment::{Identity, identity_of};
 
 /// A command entry whose events are already encoded. It serializes as `CommandEntry` does with its
 /// events present.
@@ -47,11 +47,12 @@ impl<'a> EncodedCommand<'a> {
         link_of(previous, &(self.sequenced, self.events))
     }
 
-    /// The command's identity in the cumulative command prefix: `command_digest`'s.
+    /// The command's identity in the cumulative command prefix, with the length of the bytes it hashes:
+    /// `command_identity`'s.
     /// Error cases:
     /// - the command cannot be encoded
-    pub(crate) fn digest(&self) -> anyhow::Result<[u8; 32]> {
-        digest_of(self)
+    pub(crate) fn identity(&self) -> anyhow::Result<Identity> {
+        identity_of(self, self.seal.is_some_and(|seal| seal.is_v2()))
     }
 
     /// The command's log line, with its newline: what `LogWriter::append` writes for the entry.

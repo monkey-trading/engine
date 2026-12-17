@@ -1,4 +1,6 @@
-//! Domain-separated command-origin evidence, independent of custody authorizations.
+//! Domain-separated command-origin evidence, independent of custody authorizations. A seal in
+//! `engine.command-origin.seal.v2` also signs its command's seq and the vault signer epoch it was signed under,
+//! so a seal names one place in one epoch's history; a v1 seal signs the link alone.
 
 use std::io::{self, Write};
 
@@ -17,6 +19,10 @@ pub struct CommandSeal {
     pub domain: CheckpointDomain,
     pub signer: AccountId,
     pub signature: String,
+    /// The vault signer epoch a v2 seal was signed under, zero with no vault; absent from a v1 seal, which
+    /// signs no seq or epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<u64>,
 }
 
 /// Links the typed command and complete event vector, excluding the seal.
@@ -76,6 +82,19 @@ pub(crate) fn seal_digest(domain: CheckpointDomain, link: B256) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// The digest a v2 seal signs: `seal_digest`'s fields with the command's `seq` and the signer `epoch` between
+/// the deployment and the link.
+pub(crate) fn seal_digest_v2(domain: CheckpointDomain, seq: u64, epoch: u64, link: B256) -> [u8; 32] {
+    let mut hash = Keccak256::new();
+    hash.update(b"engine.command-origin.seal.v2");
+    hash.update(domain.chain_id.to_be_bytes());
+    hash.update(domain.vault.0);
+    hash.update(seq.to_be_bytes());
+    hash.update(epoch.to_be_bytes());
+    hash.update(link.0);
+    hash.finalize().into()
+}
+
 impl CommandSeal {
     /// This seal spelt as its writer spells it, when it is spelt otherwise: the signature as the 65
     /// bytes it parses to, `0x`-prefixed lower-case hex (`EnclaveKey::sign_digest`). `None` when it
@@ -93,12 +112,26 @@ impl CommandSeal {
         Ok(Some(Self { signature: format!("0x{}", hex::encode(signature)), ..self.clone() }))
     }
 
-    /// Verifies cryptographic origin; recovery separately pins the authorized signer.
+    /// The digest this seal signs for the command at `seq` whose link is `link`: v2's, which binds the seq and
+    /// the epoch, when it names an epoch, and v1's otherwise.
+    pub(crate) fn digest(&self, seq: u64, link: B256) -> [u8; 32] {
+        match self.epoch {
+            Some(epoch) => seal_digest_v2(self.domain, seq, epoch, link),
+            None => seal_digest(self.domain, link),
+        }
+    }
+
+    /// Whether this is a v2 seal, whose command hashes into the prefix in chunks (`commitment::command_digest`).
+    pub(crate) fn is_v2(&self) -> bool {
+        self.epoch.is_some()
+    }
+
+    /// Verifies cryptographic origin for the command at `seq`; recovery separately pins the authorized signer.
     /// Error cases:
-    /// - the signer or signature is invalid for this link and deployment
-    pub(crate) fn verify(&self, link: B256) -> anyhow::Result<()> {
+    /// - the signer or signature is invalid for this seq, link and deployment
+    pub(crate) fn verify(&self, seq: u64, link: B256) -> anyhow::Result<()> {
         let signature: Signature = self.signature.parse().context("command origin signature")?;
-        ensure!(signs(self.domain, self.signer, &signature, link), "invalid command origin signature");
+        ensure!(signs(self.signer, &signature, self.digest(seq, link)), "invalid command origin signature");
         Ok(())
     }
 
@@ -114,9 +147,10 @@ impl CommandSeal {
     }
 }
 
-/// Whether `signer`, not zero, signed `link` in `domain` with `signature`: `CommandSeal::verify`'s check.
-pub(crate) fn signs(domain: CheckpointDomain, signer: AccountId, signature: &Signature, link: B256) -> bool {
-    signer.0 != [0; 20] && eip712::recover(&B256::from(seal_digest(domain, link)), signature) == Some(signer)
+/// Whether `signer`, not zero, signed `digest`, a seal's (`CommandSeal::digest`), with `signature`:
+/// `CommandSeal::verify`'s check.
+pub(crate) fn signs(signer: AccountId, signature: &Signature, digest: [u8; 32]) -> bool {
+    signer.0 != [0; 20] && eip712::recover(&B256::from(digest), signature) == Some(signer)
 }
 
 #[cfg(test)]
@@ -141,24 +175,24 @@ mod tests {
         let mut entry = command(0);
         let link = command_link(previous, &entry).unwrap();
         let seal = key.seal_command(domain, link);
-        seal.verify(link).unwrap();
+        seal.verify(0, link).unwrap();
         entry.seal = Some(seal.clone());
         assert_eq!(command_link(previous, &entry).unwrap(), link);
         entry.sequenced.ts += 1;
-        assert!(seal.verify(command_link(previous, &entry).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &entry).unwrap()).is_err());
         entry = command(0);
         entry.events = None;
-        assert!(seal.verify(command_link(previous, &entry).unwrap()).is_err());
-        assert!(seal.verify(command_link(B256::from([1; 32]), &command(0)).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &entry).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(B256::from([1; 32]), &command(0)).unwrap()).is_err());
         let mut changed = seal.clone();
         changed.domain.chain_id += 1;
-        assert!(changed.verify(link).is_err());
+        assert!(changed.verify(0, link).is_err());
         changed = seal.clone();
         changed.domain.vault.0[0] ^= 1;
-        assert!(changed.verify(link).is_err());
+        assert!(changed.verify(0, link).is_err());
         changed = seal;
         changed.signer = AccountId([1; 20]);
-        assert!(changed.verify(link).is_err());
+        assert!(changed.verify(0, link).is_err());
     }
 
     #[test]
@@ -170,15 +204,15 @@ mod tests {
         let seal = key.seal_command(domain, command_link(previous, &entry).unwrap());
         let mut changed = entry.clone();
         changed.sequenced.seq += 1;
-        assert!(seal.verify(command_link(previous, &changed).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &changed).unwrap()).is_err());
         changed = entry.clone();
         changed.sequenced.cmd = Command::Admin(engine_core::command::AdminCommand::ActivateProtocol {
             version: engine_core::protocol::ProtocolVersion::V2,
         });
-        assert!(seal.verify(command_link(previous, &changed).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &changed).unwrap()).is_err());
         changed = entry;
         changed.events = Some(vec![engine_core::event::Event::AdminApplied]);
-        assert!(seal.verify(command_link(previous, &changed).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &changed).unwrap()).is_err());
         let mut ordered = command(0);
         ordered.events = Some(vec![
             engine_core::event::Event::AdminApplied,
@@ -186,7 +220,7 @@ mod tests {
         ]);
         let seal = key.seal_command(domain, command_link(previous, &ordered).unwrap());
         ordered.events.as_mut().unwrap().reverse();
-        assert!(seal.verify(command_link(previous, &ordered).unwrap()).is_err());
+        assert!(seal.verify(0, command_link(previous, &ordered).unwrap()).is_err());
     }
 
     #[test]
@@ -211,5 +245,32 @@ mod tests {
         let (withdrawal, _) = crate::withdrawals::tests::vector();
         let typed = crate::withdrawals::digest(&withdrawal).unwrap();
         assert_ne!(eip712::recover(&typed, &signature), Some(AccountId(key.address())));
+    }
+
+    /// A v2 seal signs its command's seq and epoch beside the link, under its own domain tag: another seq,
+    /// epoch or link fails, and a v1 seal of the same link verifies under no seq or epoch of v2's.
+    #[test]
+    fn a_v2_seal_binds_its_seq_and_epoch() {
+        let key = EnclaveKey::test_key();
+        let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([7; 20]) };
+        let link = command_link(B256::from([0; 32]), &command(5)).unwrap();
+        let seal = key.seal_command_v2(domain, 5, 3, link);
+        assert_eq!(seal.epoch, Some(3));
+        assert!(seal.is_v2());
+        seal.verify(5, link).unwrap();
+        assert!(seal.verify(6, link).is_err(), "another seq");
+        assert!(seal.verify(5, B256::from([1; 32])).is_err(), "another link");
+        let mut epoch = seal.clone();
+        epoch.epoch = Some(4);
+        assert!(epoch.verify(5, link).is_err(), "another epoch");
+        let mut v1 = seal.clone();
+        v1.epoch = None;
+        assert!(v1.verify(5, link).is_err(), "a v2 signature read as v1's");
+        let v1 = key.seal_command(domain, link);
+        assert!(!v1.is_v2());
+        v1.verify(5, link).unwrap();
+        v1.verify(6, link).unwrap();
+        assert_ne!(seal_digest(domain, link), seal_digest_v2(domain, 5, 3, link));
+        assert!(serde_json::to_string(&v1).unwrap().find("epoch").is_none(), "a v1 seal names no epoch");
     }
 }

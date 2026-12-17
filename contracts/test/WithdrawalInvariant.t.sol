@@ -154,8 +154,10 @@ contract WithdrawalHandler is WithdrawalTest {
         for (uint256 i; i < claims.length; ++i) {
             Claim storage item = claims[i];
             assertEq(vault.usedNonces(item.withdrawal.account, item.withdrawal.nonce), item.paid);
-            assertTrue(vault.hasCheckpointAt(item.checkpointSeq));
-            assertEq(vault.checkpointRoots(item.checkpointSeq), _root(item.withdrawal, new bytes32[](0)));
+            assertTrue(vault.checkpointStore().hasCheckpointAt(item.checkpointSeq));
+            assertEq(
+                vault.checkpointStore().checkpointRoots(item.checkpointSeq), _root(item.withdrawal, new bytes32[](0))
+            );
             if (item.paid) paidSum += item.withdrawal.amount;
         }
         assertEq(paidSum, paid);

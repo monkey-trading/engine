@@ -35,13 +35,13 @@ pub use readers::{marks_reader, stats};
 pub use rewrite::{
     cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, missign_seal, plant_signer_entry,
     plant_signer_entry_before, plant_signer_entry_before_entry, replace_before_checkpoint, replace_last_seal,
-    resign_checkpoint, respell_first_seal, rewrite_command, rewrite_last_checkpoint_signer, strip_checkpoint_pq,
-    strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key, swap_seals_for_signer_entries,
-    unprefixed, upper_case, upper_case_seal,
+    resign_checkpoint, respell_first_seal, rewrite_checkpoint, rewrite_command, rewrite_last_checkpoint_signer,
+    strip_checkpoint_pq, strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key,
+    swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;
-pub use waits::{DEV_EXIT_SCHEDULE, LOADED_WAIT, assert_a_dropped_read_keeps_its_permit, keep_time_fresh, wait_for};
+pub use waits::*;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -352,6 +352,8 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         checkpoint_stalled_after: Duration::from_secs(30 * 60),
         approval_registry: None,
         checkpoint_parent: Default::default(),
+        // A fresh vault's first signer epoch.
+        signer_epoch: 1,
         checkpoints: None,
         history_sealing: None,
         daily_snapshots: None,

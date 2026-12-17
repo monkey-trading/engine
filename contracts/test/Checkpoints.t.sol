@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 contract CheckpointsTest is GovernanceTest {
     Vault private vault;
+    CheckpointStore private store;
     uint256 private constant KEY = 0x1234;
 
     function setUp() public {
+        vm.warp(1_800_000_000);
         governance = _deployGovernance();
         vault = new Vault(
             IERC20(address(1)),
@@ -20,61 +24,76 @@ contract CheckpointsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
+        store = vault.checkpointStore();
     }
 
     function testFuzzOnlyIncreasingSignedCheckpoints(uint64 seq, bytes32 root) public {
-        vault.postCheckpoint(seq, root, false, 0, 0, sign(vault, seq, root, false, 0, 0, KEY), "");
+        CheckpointStore.Checkpoint memory first = checkpoint(seq, root, false, 0, 0);
+        store.postCheckpoint(first, sign(vault, first, KEY), "");
         assertEq(vault.latestSeq(), seq);
         assertEq(vault.latestRoot(), root);
-        bytes memory same = sign(vault, seq, root, true, seq, root, KEY);
-        vm.expectRevert(Vault.CheckpointNotExtended.selector);
-        vault.postCheckpoint(seq, root, true, seq, root, same, "");
+        CheckpointStore.Checkpoint memory same = checkpoint(seq, root, true, seq, root);
+        bytes memory sameSignature = sign(vault, same, KEY);
+        vm.expectRevert(CheckpointStore.CheckpointNotExtended.selector);
+        store.postCheckpoint(same, sameSignature, "");
         if (seq > 0) {
-            bytes memory lower = sign(vault, seq - 1, root, true, seq, root, KEY);
-            vm.expectRevert(Vault.CheckpointNotExtended.selector);
-            vault.postCheckpoint(seq - 1, root, true, seq, root, lower, "");
+            CheckpointStore.Checkpoint memory lower = checkpoint(seq - 1, root, true, seq, root);
+            bytes memory lowerSignature = sign(vault, lower, KEY);
+            vm.expectRevert(CheckpointStore.CheckpointNotExtended.selector);
+            store.postCheckpoint(lower, lowerSignature, "");
         }
         if (seq < type(uint64).max) {
-            vault.postCheckpoint(seq + 1, root, true, seq, root, sign(vault, seq + 1, root, true, seq, root, KEY), "");
+            CheckpointStore.Checkpoint memory next = checkpoint(seq + 1, root, true, seq, root);
+            store.postCheckpoint(next, sign(vault, next, KEY), "");
+            assertEq(vault.latestSeq(), seq + 1);
         }
     }
 
     function testSameKeyDivergentPublishersCannotBothExtendOneParent() public {
         bytes32 root = bytes32(uint256(7));
-        vault.postCheckpoint(5, root, false, 0, 0, sign(vault, 5, root, false, 0, 0, KEY), "");
-        bytes memory left = sign(vault, 10, bytes32(uint256(10)), true, 5, root, KEY);
-        bytes memory right = sign(vault, 11, bytes32(uint256(11)), true, 5, root, KEY);
-        vault.postCheckpoint(10, bytes32(uint256(10)), true, 5, root, left, "");
-        vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(11, bytes32(uint256(11)), true, 5, root, right, "");
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, bytes32(uint256(10)), right, "");
+        CheckpointStore.Checkpoint memory parent = checkpoint(5, root, false, 0, 0);
+        store.postCheckpoint(parent, sign(vault, parent, KEY), "");
+        CheckpointStore.Checkpoint memory left = checkpoint(10, bytes32(uint256(10)), true, 5, root);
+        CheckpointStore.Checkpoint memory right = checkpoint(11, bytes32(uint256(11)), true, 5, root);
+        bytes memory rightSignature = sign(vault, right, KEY);
+        store.postCheckpoint(left, sign(vault, left, KEY), "");
+        vm.expectRevert(CheckpointStore.CheckpointParentMismatch.selector);
+        store.postCheckpoint(right, rightSignature, "");
+        (right.parentSeq, right.parentRoot) = (10, bytes32(uint256(10)));
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(right, rightSignature, "");
         assertEq(vault.latestSeq(), 10);
         assertEq(vault.latestRoot(), bytes32(uint256(10)));
     }
 
     function testRefusesForgedSignerAndModifiedRootOrSeq() public {
-        bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY);
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(3, bytes32(uint256(7)), false, 0, 0, signature, "");
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(8)), false, 0, 0, signature, "");
-        bytes memory forged = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY + 1);
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, forged, "");
+        CheckpointStore.Checkpoint memory signed = checkpoint(2, bytes32(uint256(7)), false, 0, 0);
+        bytes memory signature = sign(vault, signed, KEY);
+        CheckpointStore.Checkpoint memory moved = checkpoint(3, bytes32(uint256(7)), false, 0, 0);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(moved, signature, "");
+        CheckpointStore.Checkpoint memory altered = checkpoint(2, bytes32(uint256(8)), false, 0, 0);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(altered, signature, "");
+        bytes memory forged = sign(vault, signed, KEY + 1);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(signed, forged, "");
         assertFalse(vault.hasCheckpoint());
     }
 
     function testRefusesNoncanonicalEmptyParent() public {
-        bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 1, 0, KEY);
-        vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 1, 0, signature, "");
+        CheckpointStore.Checkpoint memory orphan = checkpoint(2, bytes32(uint256(7)), false, 1, 0);
+        bytes memory signature = sign(vault, orphan, KEY);
+        vm.expectRevert(CheckpointStore.CheckpointParentMismatch.selector);
+        store.postCheckpoint(orphan, signature, "");
     }
 
     function testRefusesAnotherVaultOrChain() public {
-        bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY);
+        CheckpointStore.Checkpoint memory signed = checkpoint(2, bytes32(uint256(7)), false, 0, 0);
+        bytes memory signature = sign(vault, signed, KEY);
         Vault other = new Vault(
             IERC20(address(1)),
             vm.addr(KEY),
@@ -84,14 +103,16 @@ contract CheckpointsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
+        CheckpointStore otherStore = other.checkpointStore();
 
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        other.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature, "");
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        otherStore.postCheckpoint(signed, signature, "");
         vm.chainId(block.chainid + 1);
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature, "");
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(signed, signature, "");
     }
 
     function testRefusesZeroSignerAndUnsupportedChain() public {
@@ -105,7 +126,8 @@ contract CheckpointsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         vm.chainId(uint256(type(uint64).max) + 1);
         vm.expectRevert(Vault.UnsupportedChain.selector);
@@ -118,37 +140,28 @@ contract CheckpointsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
     }
 
     function testRejectsMissingSignature() public {
+        CheckpointStore.Checkpoint memory unsigned = checkpoint(0, bytes32(0), false, 0, 0);
         vm.expectRevert();
-        vault.postCheckpoint(0, bytes32(0), false, 0, 0, "", "");
+        store.postCheckpoint(unsigned, "", "");
     }
 
-    function sign(
-        Vault target,
-        uint64 seq,
-        bytes32 root,
-        bool hasParent,
-        uint64 parentSeq,
-        bytes32 parentRoot,
-        uint256 key
-    ) private view returns (bytes memory) {
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(target),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        return abi.encodePacked(r, s, v);
+    /// @dev The checkpoint at `seq` with `root` now, naming the parent given.
+    function checkpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot)
+        private
+        view
+        returns (CheckpointStore.Checkpoint memory c)
+    {
+        c = nextCheckpoint(vault, seq, root);
+        (c.hasParent, c.parentSeq, c.parentRoot) = (hasParent, parentSeq, parentRoot);
+    }
+
+    function sign(Vault target, CheckpointStore.Checkpoint memory c, uint256 key) private view returns (bytes memory) {
+        return signCheckpoint(address(target), c, key);
     }
 }

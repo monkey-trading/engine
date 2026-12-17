@@ -1,13 +1,13 @@
 //! Reservation transitions require actual vault progress, never transaction hashes or nonces alone.
 
 use alloy::eips::{BlockId, BlockNumberOrTag};
-use alloy::primitives::{Address, B256, U64};
+use alloy::primitives::{B256, U64};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 
 use crate::checkpoints::rpc::submission::Reservation;
-use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall, postCheckpointCall};
+use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall};
 use crate::checkpoints::{CheckpointChain, VaultState, View};
 use crate::log::{Checkpoint, CheckpointParent};
 
@@ -17,12 +17,19 @@ use crate::log::{Checkpoint, CheckpointParent};
 const POST_GAS_MARGIN_DIVISOR: u64 = 4;
 
 impl CheckpointRpc {
-    /// Relays exact work, retaining ownership across failed sends and public supersession.
+    /// Relays exact work, retaining ownership across failed sends and public supersession. A checkpoint the vault
+    /// refuses for good is marked superseded in its reservation and never sent again (`supersede`); the next
+    /// checkpoint, over its parent, takes its nonce.
     /// Error cases:
     /// - authorization, canonical progress, nonce ownership, durability, or RPC checks fail
     pub(in crate::checkpoints::rpc) async fn post_reserved(&self, cp: &Checkpoint) -> anyhow::Result<()> {
         self.submissions()?.validate_checkpoint(cp)?;
         let _lock = self.submissions()?.lock()?;
+        if let Some(previous) = self.submissions()?.read()?.filter(|previous| previous.superseded)
+            && previous.checkpoint == *cp
+        {
+            return Err(super::Superseded(previous.checkpoint).into());
+        }
         let latest = self.checked_latest(cp).await?;
         if latest.checkpoint == Some((cp.seq, cp.root.clone())) {
             return Ok(());
@@ -33,36 +40,41 @@ impl CheckpointRpc {
             Some(previous) if previous.checkpoint == *cp => {
                 if latest_nonce > previous.nonce {
                     ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
-                    match previous.reused_through.as_ref() {
-                        Some(obsolete) => {
-                            self.check_finalized_parent(cp, obsolete).await?;
-                            let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(&previous).await?;
-                            let decoded = self.decode_consumer(&tx)?;
-                            // The reservation's own exact call can be the consumer whatever its
-                            // reuse provenance: a send in flight when the guardian retires the
-                            // signer reverts against the retired signer, consuming the nonce
-                            // without committing the checkpoint.
-                            let own = decoded.seq == cp.seq && decoded.root == cp.root;
-                            if own {
-                                self.authenticate_own_call(cp, anchor, final_nonce, consumed_block, &tx).await?;
-                                self.reserve_after_revert(cp, latest_nonce, anchor).await?
-                            } else {
-                                let consumed = self.obsolete_call(&tx, obsolete)?;
-                                self.authenticate_consumer(consumed, obsolete).await?;
-                                self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
-                                self.reserve_after_progress(cp, latest_nonce, None).await?
+                    if let Some(moved) = self.after_superseded_consumer(cp, &previous, latest_nonce).await? {
+                        moved
+                    } else {
+                        match previous.reused_through.as_ref() {
+                            Some(obsolete) => {
+                                self.check_finalized_parent(cp, obsolete).await?;
+                                let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(&previous).await?;
+                                let decoded = self.decode_consumer(&tx)?;
+                                // The reservation's own exact call can be the consumer whatever its
+                                // reuse provenance: a send in flight when the guardian retires the
+                                // signer reverts against the retired signer, consuming the nonce
+                                // without committing the checkpoint.
+                                let own = decoded.seq == cp.seq && decoded.root == cp.root;
+                                if own {
+                                    self.authenticate_own_call(cp, anchor, final_nonce, consumed_block, &tx).await?;
+                                    self.reserve_after_revert(cp, latest_nonce, anchor).await?
+                                } else {
+                                    let consumed = self.obsolete_call(&tx, obsolete)?;
+                                    self.authenticate_consumer(consumed, obsolete).await?;
+                                    self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
+                                    self.reserve_after_progress(cp, latest_nonce, None).await?
+                                }
                             }
+                            None => self
+                                .recover_reverted_send(cp, &previous, latest_nonce)
+                                .await
+                                .context("reserved nonce is consumed; await canonical checkpoint reconciliation")?,
                         }
-                        None => self
-                            .recover_reverted_send(cp, &previous, latest_nonce)
-                            .await
-                            .context("reserved nonce is consumed; await canonical checkpoint reconciliation")?,
                     }
                 } else {
                     ensure!(latest_nonce == previous.nonce, behind_reservation(latest_nonce, previous.nonce));
                     previous
                 }
             }
+            Some(previous) if previous.superseded => self.reserve_after_superseded(cp, &previous, latest_nonce).await?,
             Some(previous) => {
                 ensure!(cp.seq > previous.checkpoint.seq, "checkpoint differs from its nonce reservation");
                 // Neither public latest inclusion nor an account nonce proves obsolescence.
@@ -83,7 +95,7 @@ impl CheckpointRpc {
             }
         };
         let tx = TransactionRequest::default()
-            .to(Address::from(self.domain.vault.0))
+            .to(crate::checkpoints::store::address(self.domain.vault))
             .from(self.relayer)
             .nonce(reservation.nonce)
             .input(checkpoint_input(cp)?.into());
@@ -96,6 +108,7 @@ impl CheckpointRpc {
                 return Ok(());
             }
         }
+        self.supersede_if_refused(&mut reservation).await?;
         // A preceding sync failure must not turn a merely visible reservation into a send.
         self.submissions()?.sync()?;
         let estimate: U64 = self.deadline(self.client.request("eth_estimateGas", (tx.clone(),))).await?;
@@ -110,7 +123,7 @@ impl CheckpointRpc {
     /// Verifies the endpoint deployment and independently configured checkpoint authority.
     /// Error cases:
     /// - the endpoint, checkpoint, or actual vault signer differs
-    async fn checked_latest(&self, cp: &Checkpoint) -> anyhow::Result<VaultState> {
+    pub(super) async fn checked_latest(&self, cp: &Checkpoint) -> anyhow::Result<VaultState> {
         let state = self.state(View::Latest).await?;
         ensure!(
             state.signer == cp.signer.parse::<engine_core::types::AccountId>()?,
@@ -122,7 +135,7 @@ impl CheckpointRpc {
     /// Requires the exact signed predecessor before relaying a successor.
     /// Error cases:
     /// - canonical progress differs from the signed parent
-    fn check_parent(&self, cp: &Checkpoint, state: &VaultState) -> anyhow::Result<()> {
+    pub(super) fn check_parent(&self, cp: &Checkpoint, state: &VaultState) -> anyhow::Result<()> {
         let expected = state
             .checkpoint
             .as_ref()
@@ -138,7 +151,7 @@ impl CheckpointRpc {
     /// Checks actual finalized coverage; journal provenance never substitutes for this read.
     /// Error cases:
     /// - finality lags, the authority/parent differs, or coverage conflicts
-    async fn check_finalized_parent(&self, cp: &Checkpoint, obsolete: &Checkpoint) -> anyhow::Result<()> {
+    pub(super) async fn check_finalized_parent(&self, cp: &Checkpoint, obsolete: &Checkpoint) -> anyhow::Result<()> {
         let state = self.state(View::Finalized).await?;
         ensure!(
             state.signer == cp.signer.parse::<engine_core::types::AccountId>()?,
@@ -156,7 +169,7 @@ impl CheckpointRpc {
     /// Refuses allocation around unidentified pending transactions or a moving account nonce.
     /// Error cases:
     /// - nonce reads changed, pending work exists, or the account is exhausted
-    async fn check_free_nonce(&self, nonce: u64) -> anyhow::Result<()> {
+    pub(super) async fn check_free_nonce(&self, nonce: u64) -> anyhow::Result<()> {
         let latest = self.relayer_nonce(BlockNumberOrTag::Latest).await?;
         let pending = self.relayer_nonce(BlockNumberOrTag::Pending).await?;
         ensure!(latest == nonce, "relayer nonce changed during reconciliation");
@@ -216,11 +229,16 @@ impl CheckpointRpc {
     /// call as the nonce's consumer, and the vault at that block must still lack the checkpoint.
     /// Error cases:
     /// - the checkpoint was accepted, or the parent, authority or nonce checks fail
-    async fn reserve_after_revert(&self, cp: &Checkpoint, nonce: u64, anchor: B256) -> anyhow::Result<Reservation> {
-        let vault = Address::from(self.domain.vault.0);
+    pub(super) async fn reserve_after_revert(
+        &self,
+        cp: &Checkpoint,
+        nonce: u64,
+        anchor: B256,
+    ) -> anyhow::Result<Reservation> {
+        let store = crate::checkpoints::store::address(self.domain.vault);
         let call = hasCheckpointAtCall { seq: cp.seq }.abi_encode();
         let accepted =
-            hasCheckpointAtCall::abi_decode_returns(&self.call(vault, call, BlockId::hash_canonical(anchor)).await?)?;
+            hasCheckpointAtCall::abi_decode_returns(&self.call(store, call, BlockId::hash_canonical(anchor)).await?)?;
         ensure!(!accepted, "the reserved checkpoint is accepted; await its canonical inclusion");
         self.check_parent(cp, &self.checked_latest(cp).await?)?;
         self.check_free_nonce(nonce).await?;
@@ -237,26 +255,11 @@ fn behind_reservation(chain_nonce: u64, reserved_nonce: u64) -> String {
     format!("relayer nonce {chain_nonce} is behind its reservation at {reserved_nonce}")
 }
 
-/// Encodes the exact enclave-authorized vault call, with the ML-DSA half as its bytes, or none for a
-/// checkpoint that carries none, which only a signer epoch with no PQ key takes.
+/// Encodes the exact enclave-authorized call to the vault's checkpoint store (`store::post_call`).
 /// Error cases:
-/// - a parent, root, or either signature is absent or malformed
+/// - `cp` is not a v3 checkpoint, or a root or either signature is malformed
 pub(super) fn checkpoint_input(cp: &Checkpoint) -> anyhow::Result<Vec<u8>> {
-    let parent = cp.parent.context("legacy checkpoint cannot be posted to a v2 vault")?;
-    let pq_signature = match &cp.pq_signature {
-        Some(pq) => engine_wire::decode_pq_signature(pq).context("checkpoint's ML-DSA signature is malformed")?,
-        None => Vec::new(),
-    };
-    Ok(postCheckpointCall {
-        seq: cp.seq,
-        root: cp.root.parse()?,
-        hasParent: parent.has_checkpoint,
-        parentSeq: parent.seq,
-        parentRoot: parent.root.0.into(),
-        signature: cp.signature.parse()?,
-        pqSignature: pq_signature.into(),
-    }
-    .abi_encode())
+    Ok(crate::checkpoints::store::post_call(cp)?.abi_encode())
 }
 
 /// Compares all transaction fields that identify one reserved checkpoint send.

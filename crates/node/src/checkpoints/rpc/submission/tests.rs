@@ -21,6 +21,9 @@ use crate::test_support::scratch_dir;
 mod fakes;
 mod lifecycle;
 mod nonce_progress;
+mod signing;
+pub(super) use signing::{sign_v3, v3};
+mod supersede;
 use crate::checkpoints::rpc::submission::tests::fakes::Server;
 
 /// A post's call carries the ECDSA half as `signature` and the ML-DSA half's bytes as `pqSignature`, which read
@@ -29,8 +32,8 @@ use crate::checkpoints::rpc::submission::tests::fakes::Server;
 fn a_posts_call_carries_both_halves_and_reads_back_as_its_checkpoint() {
     use alloy::sol_types::SolCall;
 
-    use crate::checkpoints::rpc::postCheckpointCall;
     use crate::checkpoints::rpc::submission::posting::checkpoint_input;
+    use crate::checkpoints::store::postCheckpointCall;
     let cp = checkpoint(10);
     let call = postCheckpointCall::abi_decode(&checkpoint_input(&cp).unwrap()).unwrap();
     assert_eq!(call.pqSignature.len(), engine_wire::PQ_SIGNATURE_BYTES);
@@ -431,7 +434,7 @@ fn domain() -> CheckpointDomain {
     CheckpointDomain { chain_id: 31337, vault: AccountId([1; 20]) }
 }
 
-/// Signs one exact v2 checkpoint, both halves, under the fixture's retained authority: once a seq, as a log
+/// Signs one exact v3 checkpoint, both halves, under the fixture's retained authority: once a seq, as a log
 /// holds it, since the ML-DSA half is hedged and a second signing gives other bytes.
 fn checkpoint(seq: u64) -> Checkpoint {
     static SIGNED: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<u64, Checkpoint>>> =
@@ -440,8 +443,7 @@ fn checkpoint(seq: u64) -> Checkpoint {
     let checkpoint = signed.entry(seq).or_insert_with(|| {
         let key = EnclaveKey::test_key();
         let parent = CheckpointParent::default();
-        let (signature, pq_signature) =
-            key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &[0x11; 32], parent).unwrap().fields();
+        let (signature, pq_signature) = sign_v3(&key, seq, &[0x11; 32], parent).unwrap().fields();
         Checkpoint {
             parent: Some(parent),
             seq,
@@ -451,6 +453,7 @@ fn checkpoint(seq: u64) -> Checkpoint {
             domain: Some(domain()),
             pq_signature,
             deferred_withdrawals: true,
+            v3: Some(v3()),
         }
     });
     checkpoint.clone()

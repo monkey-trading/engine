@@ -43,6 +43,11 @@ pub(crate) trait WatchChain {
     /// - the providers have no quorum on a read
     async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>>;
 
+    /// What the vault's checkpoint store keeps at `seq`, at the agreed block `at`.
+    /// Error cases:
+    /// - the providers have no quorum on the read
+    async fn stored(&self, at: BlockRef, seq: u64) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint>;
+
     /// Whether the ML-DSA half of `head`, signer epoch `epoch`'s newest posted head at `at`, verifies under `key`.
     /// Error cases:
     /// - a read fails, or the half cannot be checked (see `WatchReader::head_verdict`)
@@ -79,6 +84,11 @@ impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
     /// See `WatchReader::signers`.
     async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
         WatchReader::signers(self, at, epoch).await
+    }
+
+    /// See `WatchReader::stored`.
+    async fn stored(&self, at: BlockRef, seq: u64) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        WatchReader::stored(self, at, seq).await
     }
 
     /// See `WatchReader::head_verdict`.

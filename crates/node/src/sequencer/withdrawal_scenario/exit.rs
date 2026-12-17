@@ -23,7 +23,7 @@ use crate::sequencer::withdrawal_scenario::exit_wallet::{accepted_root, register
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::Node;
 use crate::sequencer::withdrawal_scenario::rpc::{balanceOfCall, latestSeqCall};
-use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT};
+use crate::test_support::{DEV_EXIT_SCHEDULE, DEV_STAMP_TOLERANCE, LOADED_WAIT};
 
 sol! {
     function exitStartedAt() external view returns (uint64);
@@ -57,7 +57,7 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
         });
         Ok(())
     };
-    let mut node = Node::start_with("exit-against-root", staking).await?;
+    let mut node = Node::start_with("exit-against-root", DEV_STAMP_TOLERANCE, staking).await?;
     let trader = User::new(1)?;
     let late = User::new(2)?;
     let holder = User::new(3)?;

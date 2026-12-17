@@ -9,11 +9,10 @@
 //! every seal in place. The reader, the workers and the replay share only channels and a stop flag.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::BufReader;
+use std::fs;
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -26,8 +25,7 @@ use serde::Deserialize;
 use tracing::{info, warn};
 
 use crate::log::command_seal::{checkpoint_link, command_link};
-use crate::log::segments::list_segments;
-use crate::log::{CommandSeal, LogEntry, PqSeal, Stop, parse_line, read_lines};
+use crate::log::{CommandSeal, LogEntry, PqSeal, Stop};
 
 /// How many commands the reader may pass that the replay has not reached.
 const AHEAD: usize = 1024;
@@ -99,7 +97,7 @@ struct Job {
 /// What a worker checks: a command's seal over its link, or a `pq` seal under its signer's key.
 #[derive(PartialEq)]
 enum Subject {
-    Command { seal: CommandSeal, link: B256 },
+    Command { seq: u64, seal: CommandSeal, link: B256 },
     Pq { seal: PqSeal, key: PqPublicKey },
 }
 
@@ -241,7 +239,7 @@ impl SealsAhead {
         }
     }
 
-    /// `seal.verify(link)` for the command at `seq`: the workers' verdict when they checked this seal
+    /// `seal.verify(seq, link)` for the command at `seq`: the workers' verdict when they checked this seal
     /// over this link, waited for while they may still give it, and otherwise checked in place.
     /// Error cases:
     /// - as `CommandSeal::verify`
@@ -262,7 +260,7 @@ impl SealsAhead {
             Ahead::InPlace => {}
         }
         self.in_place += 1;
-        seal.verify(link)
+        seal.verify(seq, link)
     }
 
     /// `seal.verify(key)`: the workers' verdict when they checked this seal under this key, waited for while
@@ -312,7 +310,9 @@ impl Live {
         let Some(job) = found.job else { return Ahead::InPlace };
         let Some(verdict) = self.verdict(job) else { return Ahead::InPlace };
         match (verdict.subject, verdict.result) {
-            (Subject::Command { seal: checked, link: over }, Some(result)) if checked == *seal && over == link => {
+            (Subject::Command { seq: at, seal: checked, link: over }, Some(result))
+                if at == seq && checked == *seal && over == link =>
+            {
                 Ahead::Verdict(result)
             }
             _ => Ahead::InPlace,
@@ -406,7 +406,8 @@ fn read(
                 link = link.and_then(|link| command_link(link, &command).ok());
                 let job = match (command.seal, link) {
                     (Some(seal), Some(link)) => {
-                        jobs.send(Job { id: jobs_sent, subject: Subject::Command { seal, link } }).map_err(|_| Stop)?;
+                        jobs.send(Job { id: jobs_sent, subject: Subject::Command { seq, seal, link } })
+                            .map_err(|_| Stop)?;
                         jobs_sent += 1;
                         Some(jobs_sent - 1)
                     }
@@ -451,7 +452,7 @@ fn check(jobs: &Mutex<Receiver<Job>>, verdicts: &Sender<Verdict>) {
         let job = jobs.lock().expect("no worker panics while it takes a job").recv();
         let Ok(Job { id, subject }) = job else { return };
         let result = panic::catch_unwind(AssertUnwindSafe(|| match &subject {
-            Subject::Command { seal, link } => seal.verify(*link),
+            Subject::Command { seq, seal, link } => seal.verify(*seq, *link),
             Subject::Pq { seal, key } => seal.verify(key),
         }))
         .ok();
@@ -461,39 +462,8 @@ fn check(jobs: &Mutex<Receiver<Job>>, verdicts: &Sender<Verdict>) {
     }
 }
 
-/// Hands `visit` each entry of the log at `path` in order, until `stop` is set: from the segment
-/// holding `from` in a segment directory, or the whole of a single file. A segment that is not a
-/// regular file, such as a pipe, whose open could wait for a writer that never comes, ends the read.
-/// Error cases:
-/// - a file cannot be listed, opened or read, is not a regular file, or holds a line that is no entry
-/// - `visit` fails, or `stop` is set (`Stop`)
-fn each_entry(
-    path: &Path,
-    from: u64,
-    stop: &AtomicBool,
-    mut visit: impl FnMut(LogEntry) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    let files: Vec<PathBuf> = if path.is_dir() {
-        let segments = list_segments(path)?;
-        let first = segments.iter().rposition(|(first_seq, _)| *first_seq <= from).unwrap_or(0);
-        segments.into_iter().skip(first).map(|(_, file)| file).collect()
-    } else {
-        vec![path.to_owned()]
-    };
-    for file in files {
-        anyhow::ensure!(!stop.load(Ordering::Relaxed), Stop);
-        anyhow::ensure!(fs::metadata(&file)?.is_file(), "{} is not a regular file", file.display());
-        read_lines(BufReader::new(File::open(file)?), |n, line| {
-            anyhow::ensure!(!stop.load(Ordering::Relaxed), Stop);
-            match parse_line(n, line)? {
-                Some(entry) => visit(entry),
-                None => Ok(()),
-            }
-        })?;
-    }
-    Ok(())
-}
-
+mod entries;
+use entries::each_entry;
 mod learned;
 #[cfg(test)]
 mod tests;

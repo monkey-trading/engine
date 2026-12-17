@@ -100,6 +100,7 @@ fn recovering_a_completed_archive_waits_for_a_command_before_appending_a_checkpo
         domain: Some(CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) }),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }))
     .unwrap();
     log.append(&LogEntry::Command(CommandEntry {
@@ -160,9 +161,9 @@ fn gated_checkpoints_sign_both_halves_over_the_previous_queued_root_and_coalesce
             assert_eq!(parent, Default::default());
         }
         crate::checkpoints::signature::verify_domain(&cp, cp.domain.unwrap()).unwrap();
-        // The vault takes it only with the ML-DSA half too.
-        let (domain, root) = (cp.domain.unwrap(), cp.root.parse::<engine_core::eip712::B256>().unwrap());
-        let digest = crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent);
+        // The checkpoint store takes it only as v3, with the ML-DSA half too.
+        assert!(cp.v3.is_some(), "a gated checkpoint is v3");
+        let digest = crate::checkpoints::signature::digest_of(&cp, cp.domain.unwrap()).unwrap();
         let signer = EnclaveKey::test_key().signer();
         engine_wire::verify_hybrid(&signer, &digest, &cp.signature, cp.pq_signature.as_deref()).expect("both halves");
         prior = Some(cp);
@@ -365,3 +366,5 @@ mod backlog_alert;
 mod slow_poster;
 
 mod reorg;
+
+mod v3;

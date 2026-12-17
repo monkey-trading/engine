@@ -380,6 +380,7 @@ fn checkpoint(seq: u64) -> LogEntry {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     })
 }
 
@@ -402,6 +403,7 @@ async fn a_checkpoint_signed_by_a_predecessor_enclave_extends_the_copy_and_admit
         domain: Some(DOMAIN),
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     });
     extend(&mut copied, checkpoint);
 
@@ -427,6 +429,7 @@ async fn a_checkpoint_whose_signature_recovers_to_another_enclave_is_refused() {
         domain: Some(DOMAIN),
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     });
     let head = copied.head().unwrap();
     let at = offset_of(Some(head), &entry).unwrap();
@@ -456,6 +459,7 @@ async fn a_checkpoint_whose_root_is_spelt_otherwise_is_refused() {
             domain: Some(DOMAIN),
             pq_signature: None,
             deferred_withdrawals: false,
+            v3: None,
         });
         let refused = copied.check(offset_of(Some(head), &entry).unwrap(), &entry).unwrap_err();
         assert!(refused.evidence.contains("is not spelt as replay reads it"), "{case}: {}", refused.evidence);

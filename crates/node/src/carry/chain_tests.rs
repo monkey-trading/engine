@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 
 use super::boot::{Expected, check_kept, hold, unmet};
 use super::chain::{
-    self, MoveContracts, checkpointRootsCall, checkpointSignerCall, hasCheckpointCall, latestSeqCall, monkeyCall,
+    self, MoveContracts, checkpointSignerCall, hasCheckpointCall, latestRootCall, latestSeqCall, monkeyCall,
     operatorInEffectCall, operatorInEffectReturn, registryCall, rotationSwitchCall, stakingCall, vaultCall,
 };
 use super::*;
@@ -59,7 +59,7 @@ impl Chain {
             (SOURCE, s) if s == checkpointSignerCall::SELECTOR => address(Address::ZERO),
             (SOURCE, s) if s == hasCheckpointCall::SELECTOR => hasCheckpointCall::abi_encode_returns(&true).into(),
             (SOURCE, s) if s == latestSeqCall::SELECTOR => latestSeqCall::abi_encode_returns(&70).into(),
-            (SOURCE, s) if s == checkpointRootsCall::SELECTOR => checkpointRootsCall::abi_encode_returns(&ROOT).into(),
+            (SOURCE, s) if s == latestRootCall::SELECTOR => latestRootCall::abi_encode_returns(&ROOT).into(),
             (SOURCE, s) if s == registryCall::SELECTOR => address(REGISTRY),
             (REGISTRY, s) if s == vaultCall::SELECTOR => address(self.vault),
             (REGISTRY, s) if s == rotationSwitchCall::SELECTOR => rotationSwitchCall::abi_encode_returns(&false).into(),

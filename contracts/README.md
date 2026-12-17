@@ -4,18 +4,22 @@ The Solidity contracts that hold the collateral, mint MONKEY, pay stakers and ch
 as a Foundry project.
 
 The vault on Arbitrum One holds every account's collateral as USDC. The engine keeps the trading
-balances and the withdrawal queue. The vault accepts deposits, stores the checkpoints that the
-enclave signs, and pays each withdrawal that the enclave approves, once the approval is proven
-against an accepted checkpoint. The enclave signs each checkpoint and withdrawal with both of its
-keys, ECDSA and ML-DSA-65, and the vault accepts it only when both signatures are its signer's. If no checkpoint is posted for the exit period, anyone can start
-the vault's exit, which pays each account what the last checkpoint shows it is owed. The vault is
-not upgradeable. None of the contracts has been deployed to a public network yet.
+balances and the withdrawal queue. The vault accepts deposits and pays each withdrawal that the
+enclave approves, once the approval is proven against a checkpoint that the vault's checkpoint store
+has accepted. The store accepts a checkpoint that the enclave signs only when it extends the last
+one, was signed under the vault's current signer epoch, and is stamped within a set tolerance of the
+block's time. The enclave signs each checkpoint and withdrawal with both of its keys, ECDSA and
+ML-DSA-65, and each is accepted only when both signatures are the vault's signer's. If no checkpoint
+is posted for the exit period, anyone can start the vault's exit, which pays each account what the
+last checkpoint shows it is owed. The vault is not upgradeable. None of the contracts has been
+deployed to a public network yet.
 
 ## Contracts
 
 | Contract | Where it runs | Purpose |
 | --- | --- | --- |
-| `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, records the enclave's signed checkpoints, pays withdrawals and USDC distribution claims proven against them, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's id, a promoted standby key's included, and every checkpoint and withdrawal carries both signatures. |
+| `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, pays withdrawals and USDC distribution claims proven against the checkpoints its `CheckpointStore` records, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's id, a promoted standby key's included, and every checkpoint and withdrawal carries both signatures. |
+| `CheckpointStore` | Arbitrum, deployed by `Vault` | Records the checkpoints the enclave signs for the vault, and keeps each one for good with its signer and the time it was posted. Beside the state root, a checkpoint commits to the log behind it: the command prefix, the stamp of the command at its seq, the signer epoch and turn assignment it was signed under, and the command seal chain's link. It is accepted only if it extends the latest checkpoint and names it as its parent, names the vault's current signer epoch, and has a stamp no earlier than its parent's and within the tolerance set at deployment of the block's time, 15 minutes in production. The vault deploys it at its second contract-creation nonce, where the trading server finds it. |
 | `PqVerifier` | Arbitrum | Checks the ML-DSA-65 half of the enclave's signatures, over `engine.hybrid.v1` and the digest, through the pinned verifier under a fixed gas cap, the only one on the check, reading the key's blob from `PqKeyStore` by its id. The timelock points the vault at another `PqVerifier` if this one fails. |
 | `PqKeyStore` | Arbitrum | Expands an ML-DSA-65 public key on chain into the blob the verifier reads, and stores it as contract code under the key's id, keccak-256 of the key, for anyone. A blob is only ever its key's expansion. |
 | `ZKNOX_dilithium65` | Arbitrum, vendored | ZKNox's ML-DSA-65 verifier (ZKNoxHQ/ETHDILITHIUM `mldsa-65` at `4c370bb`), with the Keccak-f[1600] helper it binds by code hash. It is unaudited, so the vault requires its ECDSA check as well. |
@@ -102,7 +106,7 @@ released by each time, that the engine and the contracts must agree on, and the 
 | `src/pq/` | The vendored ML-DSA-65 verifier and helper, unchanged from their upstream commits with their licences, and `PqKeyStore` |
 | `sstore2/`, `InterfaceVerifier/` | The verifier's two vendored dependencies, where its import paths find them without a remapping, which would change every contract's code |
 | `test/` | A test file per contract or area, with unit, fuzz and invariant tests |
-| `test/helpers/` | Shared test bases and a builder for state trees |
+| `test/helpers/` | Shared test bases, a builder for state trees and a signer of checkpoints |
 | `test/mocks/` | Stand-in tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose claim roots anyone sets and a minter deployed before the emission start, for the tests and scenarios |
 | `test/fixtures/` | The withdrawal and hybrid signature vectors shared with the engine, the ML-DSA-65 vectors the verifier is held to, and recorded mainnet and Sepolia data for the seed relay |
 | `test/pq/` | The verifier's gas probe and the scripts that measured it on Anvil and Arbitrum |

@@ -3,13 +3,13 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use engine_core::{Fixed, protocol::ProtocolVersion, types::AccountId};
+use engine_core::{Fixed, types::AccountId};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
-use crate::checkpoints::{LifecycleEvidence, Work};
+use crate::checkpoints::Work;
 use crate::log::{Checkpoint, LogEntry};
-use crate::sequencer::{Sequencer, SignedWithdrawal, legacy};
+use crate::sequencer::{Sequencer, SignedWithdrawal};
 
 /// A recovered approval: its identity, event index, and latest logged `(signer epoch, expiry)`.
 pub(super) type BacklogEntry = ((AccountId, u64), usize, Option<SignedWithdrawal>);
@@ -316,7 +316,7 @@ impl Sequencer {
             return Ok(());
         }
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
-        let (signature, pq_signature) = self.checkpoint_signatures(seq, &root)?;
+        let sign::Signed { signature, pq_signature, v3 } = self.checkpoint_signatures(seq, &root)?;
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,
@@ -326,8 +326,10 @@ impl Sequencer {
             signer: self.key.address_hex(),
             domain: Some(crate::log::CheckpointDomain { chain_id: self.chain_id, vault: self.vault }),
             deferred_withdrawals: self.gate.is_some(),
+            v3,
         };
         let offset = self.record(LogEntry::Checkpoint(cp.clone()))?;
+        self.points.checkpoint(seq, self.command_prefix.into());
         self.house.checkpointed(offset, &cp);
         if self.roots.detached() {
             self.roots.releases.push((seq, root.into()));
@@ -376,118 +378,6 @@ impl Sequencer {
             .try_send(work)
             .map_err(|_| anyhow::anyhow!("checkpoint {seq}: checkpoint worker unavailable or queue full"))
     }
-
-    /// Applies one custody observation: whether the vault halts withdrawal claims, which every
-    /// release below then respects, the collateral verdict, and the releases `lifecycle` proves.
-    /// Without `lifecycle`, the last halt finding stands, as a failed observation leaves the verdict.
-    /// Error cases:
-    /// - as `checkpoint_status` and `release_payouts`
-    pub(super) fn custody_status(
-        &mut self,
-        posted: Option<u64>,
-        health: Option<crate::checkpoints::Health>,
-        lifecycle: Option<LifecycleEvidence>,
-    ) -> anyhow::Result<()> {
-        if let (Some(gate), Some(evidence)) = (&mut self.gate, &lifecycle) {
-            gate.halted = evidence.halts_withdrawals();
-            gate.retired = evidence.signer_retired();
-        }
-        self.checkpoint_status(posted, health)?;
-        match lifecycle {
-            Some(evidence) => self.release_payouts(&evidence),
-            None => Ok(()),
-        }
-    }
-
-    /// Releases only approvals covered by the confirmed prefix, and only after reconciliation.
-    /// A `None` verdict — an observation that failed — leaves the gate's verdict unchanged, so an
-    /// RPC error cannot erase a proved divergence. An `Unproven` verdict pauses a healthy gate, and
-    /// leaves every other verdict (a startup hold, a pending catch-up, a divergence) as it was.
-    /// Error cases:
-    /// - the log cannot be written
-    pub(super) fn checkpoint_status(
-        &mut self,
-        posted: Option<u64>,
-        health: Option<crate::checkpoints::Health>,
-    ) -> anyhow::Result<()> {
-        let Some(gate) = &mut self.gate else { return Ok(()) };
-        if let Some(posted) = posted {
-            gate.note_final(posted);
-        }
-        use crate::checkpoints::Health;
-        match health {
-            None | Some(Health::Unvalidated) => {}
-            Some(Health::Unproven) => {
-                if gate.health == Some(Health::Healthy) {
-                    gate.health = health;
-                }
-            }
-            Some(_) => gate.health = health,
-        }
-        if let (Some(_), Some(posted)) = (health.filter(|health| *health != Health::Unvalidated), posted) {
-            self.metrics.withdrawals_verdict_seq.set(i64::try_from(posted).unwrap_or(i64::MAX));
-        }
-        self.metrics.withdrawals_paused.set(i64::from(!gate.admits_withdrawals()));
-        if health != Some(crate::checkpoints::Health::Healthy) {
-            return Ok(());
-        }
-        // A checkpoint withheld for unvalidated collateral, as a promoted start's first is until its
-        // poster's first report, is attempted again once collateral reconciles, not at the cadence.
-        let retry = gate.withheld.contains(&Withheld::Collateral);
-        if let Some(work) = self.snapshot_work.iter().find(|work| Some(work.checkpoint.seq) == posted) {
-            self.snapshot_base =
-                Some(crate::snapshot::RecoveryBase::Checkpoint { checkpoint: work.checkpoint.clone() });
-            self.snapshot_anchor_work = Some(work.clone());
-            self.snapshot_work.retain(|work| Some(work.checkpoint.seq) > posted);
-        }
-        if gate.halted {
-            return self.retry_withheld(retry);
-        }
-        let needs_authorization = ProtocolVersion::LATEST.supports_deposit_finality()
-            && gate.pending.iter().any(|(_, account, _, nonce)| {
-                self.legacy_approvals.contains(*account, *nonce)
-                    && !self.legacy_authorizations.contains_key(&(*account, *nonce))
-            });
-        let authorized = if needs_authorization {
-            Some(self.legacy_approvals.authorize(
-                &self.engine,
-                &self.legacy_deposits,
-                &legacy::FinalityProof::default(),
-            )?)
-        } else {
-            None
-        };
-        if !self.log.takes_non_command() {
-            return self.retry_withheld(retry);
-        }
-        let pending = std::mem::take(&mut gate.pending);
-        for (seq, account, amount, nonce) in pending {
-            let release_seq = self.withdrawal_release_seq(account, nonce, seq, authorized.as_ref())?;
-            if release_seq.is_none_or(|required| posted.is_none_or(|posted| posted < required)) {
-                if release_seq.is_none() {
-                    error!(alert = "legacy_withdrawal_unproven", %account, nonce,
-                        "inherited withdrawal lacks canonical finality proof");
-                }
-                self.gate.as_mut().expect("checkpoint gate exists").pending.push((seq, account, amount, nonce));
-                continue;
-            }
-            let signature = self.key.sign_withdrawal(self.chain_id, &self.vault.0, account, amount, nonce);
-            self.record(LogEntry::Withdrawal(SignedWithdrawal {
-                account,
-                amount,
-                nonce,
-                chain_id: self.chain_id,
-                vault: self.vault,
-                signature,
-                pq_signature: None,
-                approved_seq: Some(seq),
-                authorization: None,
-            }))?;
-            self.legacy_approvals.signed(account, amount, nonce);
-            self.legacy_authorizations.remove(&(account, nonce));
-        }
-        self.retry_withheld(retry)
-    }
 }
 
 mod handover;
@@ -495,6 +385,8 @@ pub(crate) use handover::HandoverGate;
 mod hold_back;
 pub(super) mod publish;
 mod sign;
+mod status;
+mod supersede;
 
 #[cfg(test)]
 mod accounting_tests;

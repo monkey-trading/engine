@@ -44,6 +44,9 @@ const DEV_PERIOD_BUDGET: u128 = 1_000_000_000_000_000_000_000;
 const EPOCH_MS: Millis = 30 * 60_000;
 /// The unstake cooldown, a day.
 const COOLDOWN_MS: Millis = 86_400_000;
+/// The timelock's delay, two days, which the minter's `setVault` waits out before anything is staked. Anvil's genesis
+/// is that long before `NOW`, so the chain's clock reaches the scenario's as the wait ends.
+const TIMELOCK_DELAY_SECS: u64 = 172_800;
 const COOLDOWN_SECS: u64 = (COOLDOWN_MS / 1000) as u64;
 /// The house liquidity floor, backed by a canonical 10m USDC Vault deposit.
 const FLOOR: Fixed = Fixed::from_int(10_000_000);
@@ -103,14 +106,17 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     }
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter));
     assert_eq!(s.staked(s.stakers[1]).await, TokenUnits(3 * quarter));
-    // The mirror completes its scan past both stakes, and past the epochs ahead.
+    // The mirror completes its scan past both stakes.
     s.mirror_progress().await;
 
-    // 3. A restart across the epoch boundary, and the first tick closes epoch 0: the 559.92 USDC
-    //    above the floor pays the stakers 25/75, and house cash falls by the allocated total.
+    // 3. A restart across the epoch boundary, the mirror's scan past it, and the first tick closes epoch 0:
+    //    the 559.92 USDC above the floor pays the stakers 25/75, and house cash falls by the allocated total. The
+    //    node's checkpoints post before it stops, as the chain's clock then moves past their stamps' tolerance.
+    s.checkpoint_posted().await;
     s.stop().await;
     s.advance_to(NOW + EPOCH_MS).await;
     s.start_node().await;
+    s.mirror_progress().await;
     let events = s.submit(Command::Tick).await;
     assert_eq!(s.distribution(s.stakers[0]).await, UsdcUnits(139_980_000), "{events:?}");
     assert_eq!(s.distribution(s.stakers[1]).await, UsdcUnits(419_940_000), "{events:?}");
@@ -134,8 +140,22 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     }
     assert_eq!(s.usdc_balance(s.vault).await + s.view(s.vault, distributionsPaidCall {}).await, s.liabilities());
 
-    // 5. Unstaking waits out the cooldown: the stake only leaves the engine's snapshot once the
-    //    UnstakeCompleted event mirrors.
+    // 5. Epoch 1: the house loses more than it earns, so NAV ends below the floor and nothing is
+    //    distributed.
+    s.losses(&[(s.stakers[0], "1")], "100000", "99600").await;
+    // A winning short sells high and buys back low; the house pays the 900 win, less the 40.18 its
+    // spreads pay and the 10% profit fee on the 859.82 it realises.
+    s.wins(&[(s.stakers[1], "1")], "100900", "100000").await;
+    assert!(s.house_nav().await < FLOOR);
+    let events = s.next_epoch().await;
+    assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { epoch: 1, allocated, .. }
+        if *allocated == UsdcUnits(0))));
+    assert_eq!(s.distribution(s.stakers[0]).await, UsdcUnits(139_980_000));
+    assert_eq!(s.distribution(s.stakers[1]).await, UsdcUnits(419_940_000));
+
+    // 6. Unstaking waits out the cooldown: the stake only leaves the engine's snapshot once the
+    //    UnstakeCompleted event mirrors. The cooldown takes the chain's clock a day past the scenario's, past the
+    //    checkpoint store's tolerance of the node's stamps, so it comes last.
     let unstaking = quarter / 2;
     s.send_tx(
         Address::from(s.stakers[0].0),
@@ -150,19 +170,6 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter), "the stake persists through the cooldown");
     s.mirror_unstake(receipt, s.stakers[0], TokenUnits(unstaking)).await;
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter / 2));
-
-    // 6. Epoch 1: the house loses more than it earns, so NAV ends below the floor and nothing is
-    //    distributed.
-    s.losses(&[(s.stakers[0], "1")], "100000", "99600").await;
-    // A winning short sells high and buys back low; the house pays the 900 win, less the 40.18 its
-    // spreads pay and the 10% profit fee on the 859.82 it realises.
-    s.wins(&[(s.stakers[1], "1")], "100900", "100000").await;
-    assert!(s.house_nav().await < FLOOR);
-    let events = s.next_epoch().await;
-    assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { epoch: 1, allocated, .. }
-        if *allocated == UsdcUnits(0))));
-    assert_eq!(s.distribution(s.stakers[0]).await, UsdcUnits(139_980_000));
-    assert_eq!(s.distribution(s.stakers[1]).await, UsdcUnits(419_940_000));
     s.stop().await;
 }
 
@@ -197,19 +204,26 @@ impl Scenario {
         self.finalize_funding(&receipt).await;
     }
 
-    /// Moves the clock to `ts`, and trusted time with it.
+    /// Moves the clock to `ts`, and trusted time and the chain's clock with it, once a running node's checkpoints are
+    /// posted: the store takes none stamped more than its tolerance before the block's time.
     async fn advance_to(&self, ts: Millis) {
+        if self.node.is_some() {
+            self.checkpoint_posted().await;
+        }
         let by = u64::try_from(ts - self.clock.now_ms()).expect("time only moves forward");
         self.clock.advance(std::time::Duration::from_millis(by));
+        crate::test_support::follow_clock(&self.provider, ts).await;
         if let Some(node) = &self.node {
             node.state.tx.send(Request::TimeSample(sample_around(self.clock.as_ref()))).await.unwrap();
         }
     }
 
-    /// Ticks at the end of the open epoch, closing it, and returns the tick's events.
+    /// Ticks at the end of the open epoch, once the mirror's scan has passed it, closing it, and returns the tick's
+    /// events.
     async fn next_epoch(&self) -> Vec<Event> {
         let open = self.staking_state().await.expect("initialised").epoch;
         self.advance_to(self.genesis.staking.expect("the genesis stakes").epoch_end(open)).await;
+        self.mirror_progress().await;
         self.submit(Command::Tick).await
     }
 

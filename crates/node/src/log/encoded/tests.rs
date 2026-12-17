@@ -7,7 +7,8 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::log::command_seal::command_link;
-use crate::log::{CheckpointDomain, CommandEntry, LogEntry, Manifest, Offset, SegmentedLog, command_digest};
+use crate::log::commitment::command_identity;
+use crate::log::{CheckpointDomain, CommandEntry, LogEntry, Manifest, Offset, SegmentedLog};
 use crate::tee::EnclaveKey;
 use crate::test_support::events::every_event;
 use crate::test_support::scratch_dir;
@@ -52,6 +53,8 @@ fn a_command_of_every_event_encodes_as_its_typed_entry_sealed_and_unsealed() {
             let raw = encode_events(entry.events.as_deref().unwrap()).unwrap();
             assert_same(&entry, &EncodedCommand::of(&entry, &raw), previous);
             entry.seal = Some(key.seal_command(domain, command_link(previous, &entry).unwrap()));
+            assert_same(&entry, &EncodedCommand::of(&entry, &raw), previous);
+            entry.seal = Some(key.seal_command_v2(domain, 41, 2, command_link(previous, &entry).unwrap()));
             assert_same(&entry, &EncodedCommand::of(&entry, &raw), previous);
         }
     }
@@ -114,5 +117,5 @@ fn assert_same(entry: &CommandEntry, encoded: &EncodedCommand<'_>, previous: B25
     let seq = entry.sequenced.seq;
     assert_eq!(encoded.line().unwrap(), line, "line at seq {seq}");
     assert_eq!(encoded.link(previous).unwrap(), command_link(previous, entry).unwrap(), "link at seq {seq}");
-    assert_eq!(encoded.digest().unwrap(), command_digest(entry).unwrap(), "digest at seq {seq}");
+    assert_eq!(encoded.identity().unwrap(), command_identity(entry).unwrap(), "identity at seq {seq}");
 }

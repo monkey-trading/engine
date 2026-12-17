@@ -5,6 +5,7 @@ import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// `test/fixtures/withdrawal.json` is the vector the Rust signer and this vault share: the exact domain
 /// and type, the approval leaf's key and value, four ordered siblings, the accepted root, the hashes,
@@ -37,8 +38,11 @@ contract WithdrawalVectorTest is WithdrawalTest {
         bytes32 root = vm.parseJsonBytes32(fixture, ".root");
         assertEq(_root(withdrawal, siblings), root);
         address signer = vm.parseJsonAddress(fixture, ".signer");
-        {
-            Vault template = new Vault(
+        // The constructor runs at the vector's address, so the vault's immutables and its store's agree.
+        vm.setNonce(verifier, 1);
+        deployCodeTo(
+            "Vault.sol:Vault",
+            abi.encode(
                 usdc,
                 signer,
                 TEST_PQ_KEY,
@@ -47,17 +51,12 @@ contract WithdrawalVectorTest is WithdrawalTest {
                 multisig,
                 EXIT_PERIOD,
                 CLAIM_WINDOW,
-                STALE_AFTER
-            );
-
-            vm.etch(verifier, address(template).code);
-        }
+                STALE_AFTER,
+                STAMP_TOLERANCE
+            ),
+            verifier
+        );
         Vault target = Vault(verifier);
-        // Etching runtime code omits constructor storage; seed the signer, its epoch and the verifier by governance.
-        vm.startPrank(address(governance));
-        target.setSigner(signer, TEST_PQ_KEY);
-        target.setPqVerifier(acceptingPqVerifier());
-        vm.stopPrank();
         assertEq(target.signerEpoch(), withdrawal.signerEpoch);
         bytes32 digest = vm.parseJsonBytes32(fixture, ".digest");
         assertEq(target.withdrawalDigest(withdrawal), digest);

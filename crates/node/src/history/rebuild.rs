@@ -89,6 +89,7 @@ mod tests {
                 parent: None,
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             }),
             LogEntry::Command(CommandEntry {
                 seal: None,

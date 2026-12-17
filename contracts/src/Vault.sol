@@ -9,6 +9,7 @@ import {EIP712} from "@openzeppelin-contracts/utils/cryptography/EIP712.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
+import {CheckpointStore} from "./CheckpointStore.sol";
 import {ExitVerifier, HELD_DEPOSIT_LEAF, PENDING_DEPOSIT_LEAF} from "./ExitVerifier.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {PqVerifier} from "./PqVerifier.sol";
@@ -20,6 +21,9 @@ import {PqVerifier} from "./PqVerifier.sol";
 /// the engine accepts no contract signatures. A contract wallet funds a key that signs for it
 /// through `depositFor`; a balance credited to a contract account can be recovered only through
 /// the exit (#48).
+/// @notice Checkpoints: the vault's `CheckpointStore`, which it deploys, records the enclave's signed
+/// checkpoints against the vault's signer, signer epoch and exit; the vault reads every root it pays,
+/// claims and exits against from there.
 /// @notice MONKEY emissions are minted by `MonkeyMinter`, against the roots `claimRoot` gives it.
 /// @notice Distributions: each epoch the engine sets aside house NAV above the liquidity floor for
 /// stakers; the vault pays an account the USDC its cumulative distribution, proven against a recorded
@@ -154,18 +158,6 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     uint256 public withdrawalsPausedUntil;
     /// @notice Guardian pauses so far.
     uint256 public guardianPauses;
-    bool public hasCheckpoint;
-    uint64 public latestSeq;
-    bytes32 public latestRoot;
-    /// @notice Every accepted root, kept for good: a claim may prove against an older one, so an
-    /// approval still unpaid after later checkpoints remove or change its leaf stays payable, while a
-    /// root the parent fence refused never becomes claimable. Nothing evicts them, since nothing on
-    /// chain can tell that every approval in a root is paid; each checkpoint adds a bounded few words.
-    mapping(uint64 seq => bytes32 root) public checkpointRoots;
-    mapping(uint64 seq => bool accepted) public hasCheckpointAt;
-    /// @notice The signer and epoch that accepted checkpoint `seq`, unchanged by later rotations.
-    mapping(uint64 seq => address signer) public checkpointSignerAt;
-    mapping(uint64 seq => uint64 epoch) public checkpointEpochAt;
     /// @notice Whether an account's approval nonce is used: paid, or registered in the exit. It
     /// survives every signer change, so an account and nonce pay once across checkpoints, reissues
     /// and signer epochs.
@@ -180,9 +172,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice The checker of the leaves the exit pays against, which also records, for this vault
     /// alone, each registered account's equity and the credits counted into it.
     ExitVerifier public immutable exitVerifier;
-    /// @notice When the latest checkpoint was posted, or, before the first, when the vault was
-    /// deployed.
-    uint64 public lastCheckpointAt;
+    /// @notice The record of every checkpoint this vault accepts, which alone takes them; deployed with
+    /// the vault, at its CREATE nonce 2.
+    CheckpointStore public immutable checkpointStore;
     /// @notice Each deposit's payer and amount, by id, for the exit's refunds.
     mapping(uint256 id => DepositRecord record) public depositRecords;
     /// @notice Each trader deposit's beneficiary, by id, the zero address for the house's, which the
@@ -230,7 +222,6 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// timelock may release.
     uint256 public houseRemainder;
 
-    event CheckpointPosted(uint64 indexed seq, bytes32 root, bytes signature);
     /// @notice The approval's full identity, for the node's reconciliation.
     event WithdrawalPaid(address indexed account, uint256 amount, uint64 indexed nonce, uint64 approvedSeq);
     event SignerChanged(address indexed previousSigner, address indexed signer, bytes32 signerPq, uint64 signerEpoch);
@@ -281,11 +272,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     error ZeroAddress();
     error InvalidAmount(uint256 amount);
-    error CheckpointNotExtended();
-    error InvalidCheckpointSigner();
     error InvalidPqSignature();
     error NoPqKey();
-    error CheckpointParentMismatch();
     error UnsupportedChain();
     error InvalidGovernance();
     error UnauthorizedGovernance();
@@ -338,6 +326,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @param claimWindow_ Seconds during which exit claims register.
     /// @param staleAfter_ Seconds without a checkpoint before deposits are refused, at most
     /// `exitPeriod_`.
+    /// @param stampTolerance_ Seconds a checkpoint's stamp may lie from the block's time, from 60 to 2,592,000
+    /// (`CheckpointStore.stampTolerance`).
     constructor(
         IERC20 usdc_,
         address checkpointSigner_,
@@ -347,7 +337,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         address guardian_,
         uint64 exitPeriod_,
         uint64 claimWindow_,
-        uint64 staleAfter_
+        uint64 staleAfter_,
+        uint64 stampTolerance_
     ) EIP712("EngineWithdrawal", "1") {
         if (address(usdc_) == address(0) || checkpointSigner_ == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
@@ -373,7 +364,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         claimWindow = claimWindow_;
         staleAfter = staleAfter_;
         exitVerifier = new ExitVerifier();
-        lastCheckpointAt = uint64(block.timestamp);
+        // Second, at CREATE nonce 2, where the node finds it.
+        checkpointStore = new CheckpointStore(stampTolerance_);
     }
 
     modifier onlyGovernance() {
@@ -572,48 +564,25 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         return block.timestamp < withdrawalsPausedUntil;
     }
 
-    /// @notice Anyone may relay an enclave checkpoint. Only increasing seqs with the exact signed parent can
-    /// commit, fencing concurrent instances and log rollback. A successful receipt must precede withdrawal signing.
-    /// @param signature The signer's ECDSA signature over the checkpoint's digest.
-    /// @param pqSignature Its ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, read only in an epoch with a
-    /// PQ key.
-    function postCheckpoint(
-        uint64 seq,
-        bytes32 root,
-        bool hasParent,
-        uint64 parentSeq,
-        bytes32 parentRoot,
-        bytes calldata signature,
-        bytes calldata pqSignature
-    ) external {
-        if (exitStartedAt != 0) revert ExitActive();
-        if (hasCheckpoint && seq <= latestSeq) revert CheckpointNotExtended();
-        if (hasParent != hasCheckpoint || parentSeq != latestSeq || parentRoot != latestRoot) {
-            revert CheckpointParentMismatch();
-        }
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(this),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        if (ECDSA.recover(digest, signature) != checkpointSigner) revert InvalidCheckpointSigner();
-        _requirePq(digest, pqSignature);
-        hasCheckpoint = true;
-        latestSeq = seq;
-        latestRoot = root;
-        checkpointRoots[seq] = root;
-        hasCheckpointAt[seq] = true;
-        checkpointSignerAt[seq] = checkpointSigner;
-        checkpointEpochAt[seq] = signerEpoch;
-        lastCheckpointAt = uint64(block.timestamp);
-        emit CheckpointPosted(seq, root, signature);
+    /// @notice Whether a checkpoint has been posted (`CheckpointStore.hasCheckpoint`).
+    function hasCheckpoint() public view returns (bool) {
+        return checkpointStore.hasCheckpoint();
+    }
+
+    /// @notice The latest checkpoint's seq, zero before the first (`CheckpointStore.latestSeq`).
+    function latestSeq() public view returns (uint64) {
+        return checkpointStore.latestSeq();
+    }
+
+    /// @notice The latest checkpoint's root, zero before the first (`CheckpointStore.latestRoot`).
+    function latestRoot() public view returns (bytes32) {
+        return checkpointStore.latestRoot();
+    }
+
+    /// @notice When the latest checkpoint was posted, or, before the first, when the vault was deployed
+    /// (`CheckpointStore.lastCheckpointAt`).
+    function lastCheckpointAt() public view returns (uint64) {
+        return checkpointStore.lastCheckpointAt();
     }
 
     /// @notice Pays a signed approval included in an accepted checkpoint, once per account and nonce.
@@ -625,7 +594,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// after `issuedAt`, which may not be in the future, and must be after the block's time.
     /// `checkpointSeq` must be accepted and at least `approvedSeq`. The nonce is spent before the
     /// transfer, and an inexact transfer reverts both. `signature` and `pqSignature` are the signer's
-    /// over `withdrawalDigest`, as `postCheckpoint` takes them.
+    /// over `withdrawalDigest`, as `CheckpointStore.postCheckpoint` takes them.
     function withdraw(
         Withdrawal calldata withdrawal,
         uint64 checkpointSeq,
@@ -644,8 +613,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
             uint256(withdrawal.expiresAt) != uint256(withdrawal.issuedAt) + WITHDRAWAL_LIFETIME
                 || withdrawal.issuedAt > block.timestamp || withdrawal.expiresAt <= block.timestamp
         ) revert InvalidWithdrawalTime();
-        if (!hasCheckpointAt[checkpointSeq] || checkpointSeq < withdrawal.approvedSeq) revert UnknownCheckpoint();
-        if (!_verifyApproval(withdrawal, checkpointRoots[checkpointSeq], siblings)) revert InvalidApprovalProof();
+        if (checkpointSeq < withdrawal.approvedSeq) revert UnknownCheckpoint();
+        (bytes32 root,) = checkpointStore.rootAt(checkpointSeq);
+        if (!_verifyApproval(withdrawal, root, siblings)) revert InvalidApprovalProof();
         bytes32 digest = withdrawalDigest(withdrawal);
         if (ECDSA.recover(digest, signature) != checkpointSigner) revert InvalidWithdrawalSigner();
         _requirePq(digest, pqSignature);
@@ -757,16 +727,16 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// checkpoint `seq`'s, once the vault has recorded it, in the signer epoch still in force. A rotation
     /// or a guardian's retirement ends the claims on every earlier root, and the next signer's first
     /// checkpoint proves at least as much. Reverts `UnknownCheckpoint`, `InvalidSignerEpoch` or `NoSigner`.
-    function claimRoot(uint64 seq) public view returns (bytes32) {
-        if (!hasCheckpointAt[seq]) revert UnknownCheckpoint();
-        if (checkpointEpochAt[seq] != signerEpoch) revert InvalidSignerEpoch();
+    function claimRoot(uint64 seq) public view returns (bytes32 root) {
+        uint64 epoch;
+        (root, epoch) = checkpointStore.rootAt(seq);
+        if (epoch != signerEpoch) revert InvalidSignerEpoch();
         if (checkpointSigner == address(0)) revert NoSigner();
-        return checkpointRoots[seq];
     }
 
     /// @notice Whether no checkpoint has been posted for `staleAfter`, so deposits are refused.
     function checkpointsStale() public view returns (bool) {
-        return block.timestamp >= uint256(lastCheckpointAt) + staleAfter;
+        return block.timestamp >= uint256(lastCheckpointAt()) + staleAfter;
     }
 
     /// @notice Starts the exit against the latest posted root, once no checkpoint has been posted for
@@ -776,14 +746,16 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// engine was still applying leaves, at most 64.
     function startExit(ExitVerifier.ExitTerms calldata terms, bytes32[] calldata siblings) external {
         if (exitStartedAt != 0) revert ExitActive();
-        uint256 dueAt = uint256(lastCheckpointAt) + exitPeriod;
+        uint256 dueAt = uint256(lastCheckpointAt()) + exitPeriod;
         if (block.timestamp < dueAt) revert ExitNotDue(dueAt);
         uint64 cursor;
         uint256 pending;
         uint256 held;
         uint256 unheld;
-        if (hasCheckpoint) {
-            if (!exitVerifier.provesTerms(latestRoot, terms, siblings)) revert InvalidExitProof();
+        bool posted = hasCheckpoint();
+        bytes32 root = latestRoot();
+        if (posted) {
+            if (!exitVerifier.provesTerms(root, terms, siblings)) revert InvalidExitProof();
             // A root never holds more deposits than the vault received; were it to, refund none past it.
             cursor = terms.depositCursor < depositCount ? terms.depositCursor : uint64(depositCount);
             pending = _usdcCeil(terms.pending);
@@ -794,14 +766,14 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
             // the pools.
             unheld = _usdcCeil(terms.unheld);
         }
-        if (hasCheckpoint && terms.depositBase > cursor) revert InvalidExitProof();
+        if (posted && terms.depositBase > cursor) revert InvalidExitProof();
         uint256 refunds = totalRefundable - (cursor == 0 ? 0 : refundableThrough[cursor - 1]);
         uint256 named;
         // The span the exit attributes runs from the finalised frontier to the cursor: below the
         // frontier every deposit is settled, and attributes settled deposits no term names.
         uint256 below = (cursor == 0 ? 0 : refundableThrough[cursor - 1])
             - (terms.depositBase == 0 ? 0 : refundableThrough[terms.depositBase - 1]);
-        if (hasCheckpoint) named = _markRefundableGaps(cursor, terms.gaps);
+        if (posted) named = _markRefundableGaps(cursor, terms.gaps);
         // Every refundable deposit below the cursor is one the root holds for a trader, a named
         // gap, or an unnamed one: attribute them and reserve the greater of the engine's estimate
         // and the canonical remainder, so no unnamed deposit's principal reaches the pools.
@@ -811,7 +783,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         exitDepositCursor = cursor;
         exitRefundReserve = refunds + pending + named + _unnamedReserve();
         exitHeldReserve = held;
-        emit ExitStarted(latestSeq, latestRoot, cursor, exitRefundReserve, held);
+        emit ExitStarted(latestSeq(), root, cursor, exitRefundReserve, held);
     }
 
     /// @notice Registers `account`'s equity at the exit root's marks, less its unfinalised principal,
@@ -824,7 +796,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         ExitVerifier.MarketState[] calldata markets
     ) external {
         _requireClaimWindow();
-        _addExitClaim(account, exitVerifier.accountClaim(latestRoot, account, state, positions, markets));
+        _addExitClaim(account, exitVerifier.accountClaim(latestRoot(), account, state, positions, markets));
     }
 
     /// @notice Adds to the registered `account`'s claim the principal of its unfinalised `credits`
@@ -832,7 +804,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// them; a credit only ever adds to its own account. See `ExitVerifier.creditClaim`.
     function registerExitCredits(address account, ExitVerifier.ReceiptLeaf[] calldata credits) external {
         _requireClaimWindow();
-        _addExitClaim(account, exitVerifier.creditClaim(latestRoot, account, credits));
+        _addExitClaim(account, exitVerifier.creditClaim(latestRoot(), account, credits));
     }
 
     /// @notice Registers an approval the exit root holds and the vault has not paid, whose amount the
@@ -840,7 +812,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     function registerExitWithdrawal(ExitVerifier.Approval calldata approval, bytes32[] calldata siblings) external {
         _requireClaimWindow();
         if (usedNonces[approval.account][approval.nonce]) revert WithdrawalAlreadyPaid();
-        if (!exitVerifier.provesApproval(latestRoot, approval, siblings)) revert InvalidApprovalProof();
+        if (!exitVerifier.provesApproval(latestRoot(), approval, siblings)) revert InvalidApprovalProof();
         usedNonces[approval.account][approval.nonce] = true;
         _addExitClaim(approval.account, approval.amount);
     }
@@ -850,7 +822,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     function registerExitQueued(ExitVerifier.QueuedWithdrawal calldata queued, bytes32[] calldata siblings) external {
         _requireClaimWindow();
         if (exitQueuedRegistered[queued.requestedSeq]) revert AlreadyRegistered();
-        if (!exitVerifier.provesQueued(latestRoot, queued, siblings)) revert InvalidExitProof();
+        if (!exitVerifier.provesQueued(latestRoot(), queued, siblings)) revert InvalidExitProof();
         exitQueuedRegistered[queued.requestedSeq] = true;
         // The queue holds whole base units; a fraction would round down.
         _addExitClaim(queued.account, queued.remaining > 0 ? uint256(int256(queued.remaining) / USDC_UNIT) : 0);
@@ -861,7 +833,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     function registerExitDistribution(address account, uint256 entitled, bytes32[] calldata siblings) external {
         _requireClaimWindow();
         if (exitDistributionRegistered[account]) revert AlreadyRegistered();
-        if (!exitVerifier.provesDistribution(latestRoot, account, entitled, siblings)) {
+        if (!exitVerifier.provesDistribution(latestRoot(), account, entitled, siblings)) {
             revert InvalidEntitlementProof();
         }
         exitDistributionRegistered[account] = true;
@@ -911,7 +883,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     function refundReceipt(ExitVerifier.ReceiptLeaf calldata leaf, uint8 kind) external nonReentrant {
         if (exitStartedAt == 0) revert ExitNotStarted();
         uint64 id = leaf.depositId;
-        (bool proven, bool matched) = exitVerifier.provesReceipt(latestRoot, leaf, kind);
+        (bool proven, bool matched) = exitVerifier.provesReceipt(latestRoot(), leaf, kind);
         if (!proven) revert InvalidExitProof();
         if (!matched) {
             _requireClaimWindow();
@@ -1066,7 +1038,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     function _requireClaimWindow() private view {
         if (exitStartedAt == 0) revert ExitNotStarted();
         if (block.timestamp >= uint256(exitStartedAt) + claimWindow) revert ClaimWindowClosed();
-        if (!hasCheckpoint) revert NoCheckpoint();
+        if (!hasCheckpoint()) revert NoCheckpoint();
     }
 
     /// @dev Adds `amount` to `account`'s exit claim.

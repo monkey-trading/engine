@@ -13,8 +13,8 @@ use engine_core::types::AccountId;
 use crate::exit::account_calls;
 use crate::sequencer::withdrawal_scenario::rpc::Chain;
 
-// The verifier's reads, and the vault calls whose arguments they take, as
-// `contracts/src/ExitVerifier.sol` and `contracts/src/Vault.sol` declare them.
+// The verifier's reads, the vault calls whose arguments they take and the checkpoint store's root read, as
+// `contracts/src/ExitVerifier.sol`, `contracts/src/Vault.sol` and `contracts/src/CheckpointStore.sol` declare them.
 sol! {
     struct AccountState {
         int128 balance;
@@ -72,7 +72,7 @@ sol! {
 ///   distribution or a pending deposit), or a call's data does not decode
 pub(super) async fn wallet_check(chain: &Chain, account: AccountId, proof: &ExitProof) -> anyhow::Result<U256> {
     let root = proof.root;
-    let accepted = chain.read(chain.vault, checkpointRootsCall { seq: proof.seq }).await?;
+    let accepted = accepted_root(chain, proof.seq).await?;
     ensure!(accepted == root, "the vault holds root {accepted} at seq {}, the proof names {root}", proof.seq);
     let verifier = chain.read(chain.vault, exitVerifierCall {}).await?;
     let mut registered = None;
@@ -127,9 +127,10 @@ pub(super) async fn registered_claim(chain: &Chain, account: Address) -> anyhow:
     read(chain, verifier, exitClaimedCall { account }).await
 }
 
-/// The root the vault accepted at `seq`, or zero for none.
+/// The root the vault accepted at `seq`, which its checkpoint store keeps, or zero for none.
 /// Error cases:
 /// - the read fails
 pub(super) async fn accepted_root(chain: &Chain, seq: u64) -> anyhow::Result<B256> {
-    chain.read(chain.vault, checkpointRootsCall { seq }).await
+    let store = crate::checkpoints::store::address(AccountId(chain.vault.into()));
+    chain.read(store, checkpointRootsCall { seq }).await
 }

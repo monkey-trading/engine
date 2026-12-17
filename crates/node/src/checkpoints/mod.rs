@@ -9,7 +9,7 @@
 //! (`setup`).
 
 pub(crate) mod accounting;
-mod history;
+pub(crate) mod history;
 pub(crate) mod minter_schedule;
 pub(crate) use history::accepted_history;
 mod lifecycle;
@@ -20,7 +20,8 @@ pub(crate) use relayer_gas::RelayerGas;
 mod rpc;
 pub(crate) mod setup;
 pub(crate) mod signature;
-pub(crate) use rpc::{CheckpointRpc, Takeover};
+pub(crate) mod store;
+pub(crate) use rpc::{CheckpointRpc, Superseded, Takeover};
 mod chain;
 pub(crate) use chain::{Assigned, CheckpointChain, CurrentRelease, HandoverSource, RegistryOperator, ScheduledTurn};
 
@@ -312,6 +313,7 @@ impl<R: CheckpointChain> Poster<R> {
     ) -> anyhow::Result<()> {
         let mut approval_cursor = None;
         let mut queued = VecDeque::from(recovery);
+        let mut dead = supersede::Dead::default();
         let mut latest = None;
         let mut uncredited = None;
         // A conflict from one observation, not yet repeated by a fresh one.
@@ -322,6 +324,7 @@ impl<R: CheckpointChain> Poster<R> {
         loop {
             tokio::select! {
                 work = rx.recv(), if queued.len() < 64 => match work {
+                    Some(work) if dead.takes(&work) => {}
                     Some(work) => queued.push_back(work),
                     None => return Ok(()),
                 },
@@ -344,6 +347,7 @@ impl<R: CheckpointChain> Poster<R> {
                         finalized_seq = tracing::field::Empty);
                     let page = approval_page(&approvals, approval_cursor)?;
                     let result = self.reconcile_lifecycle(work, &known, &page, &mut uncredited).instrument(span.clone()).await;
+                    let mut superseded = None;
                     // One read can be torn, its fields answered from either side of a block the endpoint
                     // is still mining, so only a conflict a fresh observation repeats stops the worker.
                     let (posted, health, lifecycle) = match result {
@@ -362,6 +366,10 @@ impl<R: CheckpointChain> Poster<R> {
                         Err(error) if unconfirmed && error.is::<Conflict>() => {
                             span.in_scope(|| error!(alert = "checkpoint_conflict", "refusing to continue: {error:#}"));
                             return Err(error);
+                        }
+                        Err(error) if error.is::<Superseded>() => {
+                            superseded = error.downcast::<Superseded>().ok().map(|superseded| superseded.0);
+                            (None, None, None)
                         }
                         Err(error) if self.chain.exit_started().await.unwrap_or(false) => {
                             span.in_scope(|| error!(alert = "vault_exit_started", "no checkpoint can follow the vault's exit: {error:#}"));
@@ -401,6 +409,9 @@ impl<R: CheckpointChain> Poster<R> {
                                 .retain(|seq, _| *seq >= posted);
                         }
                     }
+                    if let Some(superseded) = superseded {
+                        self.supersede(&superseded, &mut queued, &mut dead, &tx).instrument(span).await?;
+                    }
                 }
             }
         }
@@ -408,6 +419,7 @@ impl<R: CheckpointChain> Poster<R> {
 }
 
 mod reconciliation;
+mod supersede;
 mod sweep;
 use sweep::approval_page;
 

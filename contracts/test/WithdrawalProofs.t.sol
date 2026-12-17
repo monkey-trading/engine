@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 /// Approval proofs: retained roots, fork parents the fence refuses, and proof and signature tampering.
@@ -26,7 +28,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
         for (uint64 seq = 11; seq <= 42; ++seq) {
             _post(vault, seq, bytes32(uint256(seq)), KEY);
         }
-        assertEq(vault.checkpointRoots(10), rightfulRoot);
+        assertEq(vault.checkpointStore().checkpointRoots(10), rightfulRoot);
         vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
         assertEq(usdc.balanceOf(trader), 10e6);
     }
@@ -35,24 +37,13 @@ contract WithdrawalProofsTest is WithdrawalTest {
         _post(vault, 5, bytes32(uint256(5)), KEY);
         Vault.Withdrawal memory withdrawal = _approval(0, 10e6);
         bytes32 forkRoot = _root(withdrawal, new bytes32[](0));
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                uint64(11),
-                forkRoot,
-                true,
-                uint64(5),
-                bytes32(uint256(5))
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        bytes memory staleParent = abi.encodePacked(r, s, v);
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory fork = nextCheckpoint(vault, 11, forkRoot);
+        bytes memory staleParent = signCheckpoint(address(vault), fork, KEY);
         _post(vault, 10, bytes32(uint256(10)), KEY);
-        vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(11, forkRoot, true, 5, bytes32(uint256(5)), staleParent, "");
-        assertFalse(vault.hasCheckpointAt(11));
+        vm.expectRevert(CheckpointStore.CheckpointParentMismatch.selector);
+        store.postCheckpoint(fork, staleParent, "");
+        assertFalse(store.hasCheckpointAt(11));
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.UnknownCheckpoint.selector);
         vault.withdraw(withdrawal, 11, new bytes32[](0), signature, "");
@@ -63,8 +54,8 @@ contract WithdrawalProofsTest is WithdrawalTest {
 
     function test_UnacceptedSequenceCannotAliasAnAcceptedZeroRoot() public {
         _post(vault, 0, bytes32(0), KEY);
-        assertTrue(vault.hasCheckpointAt(0));
-        assertFalse(vault.hasCheckpointAt(1));
+        assertTrue(vault.checkpointStore().hasCheckpointAt(0));
+        assertFalse(vault.checkpointStore().hasCheckpointAt(1));
         Vault.Withdrawal memory withdrawal = _approval(0, 1);
         withdrawal.approvedSeq = 0;
         bytes memory signature = _sign(vault, withdrawal, KEY);

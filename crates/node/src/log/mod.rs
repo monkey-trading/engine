@@ -17,7 +17,7 @@ pub(crate) mod command_seal;
 pub use command_seal::CommandSeal;
 mod checked;
 mod commitment;
-pub(crate) use commitment::{PrefixRing, command_digest, extend_command_prefix, same_command};
+pub(crate) use commitment::{PrefixRing, command_digest, command_identity, extend_command_prefix, same_command};
 mod encoded;
 pub(crate) use encoded::{EncodedCommand, encode_events};
 pub(crate) mod journal;
@@ -58,6 +58,10 @@ mod scan;
 pub(crate) use scan::{try_uncommanded, uncommanded};
 mod span;
 pub use segments::{LogWriter, MANIFEST, Manifest, SegmentInfo, SegmentedLog};
+pub(crate) mod points;
+pub(crate) use points::Points;
+mod v3;
+pub use v3::{Assignment, CheckpointV3};
 
 use std::fmt;
 use std::fs::File;
@@ -124,6 +128,10 @@ pub struct Checkpoint {
     /// Withdrawal signatures follow only after custody confirms this commitment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deferred_withdrawals: bool,
+    /// A v3 checkpoint's fields beyond v2's, which its signatures cover (`engine.checkpoint.v3`); absent from a
+    /// v1 or v2 checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v3: Option<CheckpointV3>,
 }
 
 /// The exact prior vault commitment covered by a v2 checkpoint signature.

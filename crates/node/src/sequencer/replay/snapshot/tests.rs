@@ -116,6 +116,7 @@ fn from_cache(entries: &[LogEntry], at: usize, carried: Option<Carried>, name: &
             base_work: None,
             work: Vec::new(),
             payouts: Some(Payouts { owed: unsigned(&replay), roots: Default::default() }),
+            points: None,
         },
         pair: None,
         carried,

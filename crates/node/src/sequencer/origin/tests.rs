@@ -83,6 +83,7 @@ fn a_historical_staking_seal_needs_its_own_authorized_checkpoint_signer() {
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     origin.checkpoint(&checkpoint, domain, true).unwrap();
     origin.require_recovery(domain, current_signer).unwrap();
@@ -111,6 +112,7 @@ fn a_copy_refuses_a_missing_or_foreign_seal_once_a_checkpoint_covers_it() {
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     for (case, key) in [("no seal", None), ("a foreign seal", Some(&foreign))] {
         let mut origin = Origin::copy(domain, accepted.clone());

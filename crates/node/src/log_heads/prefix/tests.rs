@@ -288,6 +288,7 @@ fn sealed_log(label: &str, commands: u64, checkpoints: &[u64]) -> (std::path::Pa
                 domain: Some(DOMAIN),
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             };
             link = crate::log::command_seal::checkpoint_link(&checkpoint).unwrap();
             entries.push(LogEntry::Checkpoint(checkpoint));

@@ -33,6 +33,7 @@ fn only_an_independently_authorized_checkpoint_covers_a_legacy_tick() {
             domain: Some(domain),
             pq_signature: None,
             deferred_withdrawals: false,
+            v3: None,
         };
         let result = replay.apply(&LogEntry::Checkpoint(checkpoint));
         assert_eq!(result.is_ok(), trusted_checkpoint);
@@ -61,6 +62,7 @@ fn a_parent_refusal_cannot_clear_uncovered_command_origin() {
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     };
     assert!(replay.apply(&LogEntry::Checkpoint(checkpoint)).is_err());
     assert!(replay.origin.require_recovery(domain, AccountId(key.address())).is_err());

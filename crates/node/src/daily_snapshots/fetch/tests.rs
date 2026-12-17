@@ -198,6 +198,7 @@ fn publish(dir: &Path, seq: u64, ts: engine_core::types::Millis) -> Listed {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let engine = Encoding::Encoded(serde_json::to_string(&engine).unwrap());
     let offset = Offset { seq, index: 1 };

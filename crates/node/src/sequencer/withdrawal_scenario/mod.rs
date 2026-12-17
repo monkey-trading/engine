@@ -13,8 +13,10 @@ mod keys;
 pub(crate) mod node;
 pub(crate) mod rpc;
 pub(crate) mod services;
+mod stamps;
 mod standby;
 mod sub_accounts;
+mod supersession;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -88,6 +90,7 @@ async fn dev_scenario_signed_withdrawals_and_fifo() -> anyhow::Result<()> {
     timeout(Duration::from_secs(900), async {
         flows::payments_and_crashes().await?;
         flows::shortfall_and_fifo().await?;
+        supersession::a_refused_checkpoint_is_superseded().await?;
         guardian::pause_and_retirement().await
     })
     .await

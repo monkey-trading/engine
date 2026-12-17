@@ -9,6 +9,7 @@ import {Vault} from "../src/Vault.sol";
 import {MlDsa65Harness} from "./helpers/MlDsa65Harness.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// @notice Stands in for the schedule the vector's heads bind: turn 20765 names `CANDIDATE` at position 0 in
 ///         generation 9 on release 0x…72, under a 60 s heartbeat with a 30 s tolerance, from a boundary before the
@@ -103,8 +104,18 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         bytes32 keyId = keyStore.deploy(vm.parseJsonBytes(vector, ".pqPublicKey"));
         assertEq(keyId, vm.parseJsonBytes32(vector, ".pqKeyId"), "the key id is keccak256 of the key");
         address signer = vm.parseJsonAddress(vector, ".signer");
-        Vault template =
-            new Vault(new MockUSDC(), signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault template = new Vault(
+            new MockUSDC(),
+            signer,
+            keyId,
+            pq,
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER,
+            STAMP_TOLERANCE
+        );
         vm.etch(vm.parseJsonAddress(vector, ".vault"), address(template).code);
         target = Vault(vm.parseJsonAddress(vector, ".vault"));
         schedule = new VectorSchedule();

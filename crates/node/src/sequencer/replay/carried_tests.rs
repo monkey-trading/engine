@@ -181,6 +181,32 @@ async fn a_replay_from_a_snapshot_keeps_an_open_access_failure() {
     }
 }
 
+/// A snapshot's carried points from an earlier checkpoint reach the replay that goes on from it, which then holds the
+/// points of a checkpoint over that earlier one, as after a supersession; the digest two folds compare leaves them out.
+#[tokio::test]
+async fn a_resumed_replay_holds_the_points_its_snapshot_carries() {
+    let dir = scratch_dir("carried-points");
+    crate::sequencer::fixture_tests::write_funded_log(&dir, 4);
+    let entries = log_entries(&dir);
+    let starts = snapshot_starts(&entries);
+    let (LogEntry::Checkpoint(base), at) = (&entries[starts[0]], starts[1]) else { panic!("no checkpoint") };
+    let mut whole = Replay::copy(DOMAIN, [signer()].into());
+    entries[..=at].iter().for_each(|entry| whole.apply(entry).unwrap());
+    let plain = whole.carried().unwrap();
+    let carried = Carried { points: whole.points.carried(Some(base.seq)), ..plain.clone() };
+    assert!(carried.points.is_some());
+    assert_eq!(digest(&carried), digest(&plain), "the digest leaves the points out");
+    let parent = crate::log::CheckpointParent { has_checkpoint: true, seq: base.seq, root: base.root.parse().unwrap() };
+    let (next, prefix) = (whole.engine.last_seq().unwrap() + 1, plain.command_prefix);
+    let points = |carried: Carried| {
+        let DailySnapshot { offset, checkpoint, engine, .. } = snapshot_at(&entries, at, Some(carried.clone()), None);
+        let replay = Replay::copy(DOMAIN, [signer()].into()).resume(engine, carried, checkpoint, offset).unwrap();
+        replay.points.of(parent, next, prefix, |_| None)
+    };
+    assert_eq!(points(carried).unwrap(), whole.points.of(parent, next, prefix, |_| None).unwrap());
+    assert!(points(plain).is_err(), "from its own checkpoint alone, the earlier one's point is not held");
+}
+
 /// A recovery anchored at the vault's finalized checkpoint goes on from a snapshot as a whole one ends: anchored at
 /// the snapshot's checkpoint or at a later one, it ends with the anchor's work, the custody work after the anchor and
 /// the anchor's time that a whole replay gives; anchored before the snapshot's checkpoint, whose custody work the

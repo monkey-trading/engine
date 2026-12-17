@@ -188,6 +188,7 @@ async fn old_funded_anchor(name: &str) -> (NodeConfig, CheckpointParent) {
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     };
     // The current writer prevents this publication; the low-level fixture preserves the older writer's behavior.
     let mut writer = SegmentedLog::open(&cfg.node.log_dir, |_| Ok(()))

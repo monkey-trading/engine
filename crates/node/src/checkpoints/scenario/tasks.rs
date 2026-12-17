@@ -138,3 +138,31 @@ pub(super) async fn local_rpc(url: &str, method: &str, params: serde_json::Value
     assert!(response.get("error").is_none(), "{response}");
     response.get("result").unwrap().clone()
 }
+
+/// A v3 checkpoint's fields stamped at the chain's latest block time, or at its parent's stamp in `vault`'s store
+/// where that is later, as the node that signed the parent stamps by its own clock, in the vault's first epoch, its
+/// other commitments arbitrary: one only its parent's finality keeps from the chain.
+pub(super) async fn v3_after(
+    provider: &alloy::rpc::client::RpcClient,
+    vault: Address,
+    parent: u64,
+) -> crate::log::CheckpointV3 {
+    use alloy::sol_types::SolCall;
+
+    use crate::checkpoints::store::{self, checkpointAtCall};
+    let latest: alloy::rpc::types::Block = provider.request("eth_getBlockByNumber", ("latest", false)).await.unwrap();
+    let call = alloy::rpc::types::TransactionRequest::default()
+        .to(store::address(engine_core::types::AccountId(vault.into())))
+        .input(checkpointAtCall { seq: parent }.abi_encode().into());
+    let stored: alloy::primitives::Bytes = provider.request("eth_call", (call, "latest")).await.unwrap();
+    let parent_stamp = checkpointAtCall::abi_decode_returns(&stored).unwrap().stamp;
+    crate::log::CheckpointV3 {
+        prefix: engine_core::eip712::B256::repeat_byte(0x91),
+        stamp: (latest.header.timestamp * 1000).max(parent_stamp),
+        inputs: engine_core::eip712::B256::ZERO,
+        epoch: 1,
+        assignment: Default::default(),
+        seal_link: engine_core::eip712::B256::repeat_byte(0x92),
+        points: engine_core::eip712::B256::repeat_byte(0x93),
+    }
+}

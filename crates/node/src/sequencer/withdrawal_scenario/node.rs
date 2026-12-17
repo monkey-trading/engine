@@ -126,14 +126,16 @@ impl Node {
     /// Error cases:
     /// - setup, node startup, or the API/genesis deadline fails
     pub async fn start(name: &str) -> anyhow::Result<Self> {
-        Self::start_with(name, |_| Ok(())).await
+        Self::start_with(name, crate::test_support::DEV_STAMP_TOLERANCE, |_| Ok(())).await
     }
 
-    /// `start` with `edit` applied to the node's config before it boots.
+    /// `start` on a vault whose checkpoint store holds stamps to `tolerance` seconds of block time, with `edit`
+    /// applied to the node's config before it boots.
     /// Error cases:
     /// - as `start`, or `edit` fails
     pub async fn start_with(
         name: &str,
+        tolerance: u64,
         edit: impl FnOnce(&mut serde_json::Value) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let root = std::env::var_os("SCENARIO_LOG_DIR")
@@ -143,7 +145,7 @@ impl Node {
         std::fs::create_dir_all(&dir)?;
         let config = dir.join("node.toml");
         ensure!(!config.exists(), "scenario needs a fresh artifact directory: {}", dir.display());
-        let chain = Chain::start(&dir).await?;
+        let chain = Chain::start_with(&dir, tolerance).await?;
         let domain = engine_core::eip712::domain(31337, engine_core::types::AccountId(chain.vault.into()));
         let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
         let api_port = free_port()?;

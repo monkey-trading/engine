@@ -20,7 +20,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, bail, ensure};
-use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use engine_wire::{PqPublicKey, Signer};
 use tracing::debug;
@@ -366,13 +365,12 @@ fn signed(cp: &Checkpoint) -> (&str, Option<&str>) {
     (cp.signature.as_str(), cp.pq_signature.as_deref())
 }
 
-/// The vault digest a v2 checkpoint's halves sign, in `domain`.
+/// The vault digest a v2 or v3 checkpoint's halves sign, in `domain` (`signature::digest_of`).
 /// Error cases:
-/// - the root is malformed
+/// - the root is malformed, or the checkpoint names no parent
 fn checkpoint_digest(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<[u8; 32]> {
-    let root: B256 = cp.root.parse().context("checkpoint root")?;
-    let parent = cp.parent.context("a v2 checkpoint names its parent")?;
-    Ok(crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent))
+    cp.parent.context("a v2 checkpoint names its parent")?;
+    crate::checkpoints::signature::digest_of(cp, domain)
 }
 
 /// What `keep` gives for each entry of the log at `path`, in log order: from a directory's segments several at once,
@@ -380,7 +378,10 @@ fn checkpoint_digest(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Resul
 /// order stops the scan.
 /// Error cases:
 /// - the log cannot be read, or `keep` refuses an entry
-fn scan<T: Send>(path: &Path, keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync) -> anyhow::Result<Vec<T>> {
+pub(super) fn scan<T: Send>(
+    path: &Path,
+    keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync,
+) -> anyhow::Result<Vec<T>> {
     if path.is_dir() {
         let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         return log::try_uncommanded(path, jobs, keep);

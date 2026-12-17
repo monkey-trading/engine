@@ -34,6 +34,7 @@ fn legacy_proof_includes_checkpoint_deferred_and_last_unsigned_approval_tuples()
         parent: Some(parent),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }));
     let deferred_only = replay(&commands).unwrap();
     assert!(deferred_only.unsigned.is_empty());
@@ -250,6 +251,7 @@ fn defer(engine: &mut Engine, entries: &mut Vec<LogEntry>) {
         parent: Some(parent),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }));
 }
 

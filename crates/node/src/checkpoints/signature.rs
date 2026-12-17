@@ -7,7 +7,7 @@ use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
 
 use crate::log::{Checkpoint, CheckpointDomain};
-use crate::tee::{checkpoint_digest, checkpoint_digest_v2};
+use crate::tee::{checkpoint_digest, checkpoint_digest_v2, checkpoint_digest_v3};
 
 /// Verifies the root signature and its deployment against the log's protocol domain.
 /// Error cases:
@@ -58,28 +58,35 @@ pub(crate) fn verify_with_domain(
 /// - a root, signer, signature, or domain is malformed or inconsistent
 pub(crate) fn verify_domain(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<()> {
     ensure!(cp.domain.is_none_or(|value| value == domain), "checkpoint domain mismatch");
-    let root: B256 = cp.root.parse().context("checkpoint root")?;
     let signer: AccountId = cp.signer.parse().context("checkpoint signer")?;
     let signature: Signature = cp.signature.parse().context("checkpoint signature is missing or malformed")?;
-    let digest = if let Some(parent) = cp.parent {
-        ensure!(
-            if parent.has_checkpoint {
-                parent.seq < cp.seq
-            } else {
-                parent.seq == 0 && parent.root == B256::from([0; 32])
-            },
-            "invalid checkpoint parent"
-        );
-        checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent)
-    } else {
-        checkpoint_digest(domain.chain_id, &domain.vault.0, cp.seq, &root.0)
-    };
+    let digest = digest_of(cp, domain)?;
     ensure!(
         signer.0 != [0; 20] && eip712::recover(&B256::from(digest), &signature) == Some(signer),
         "invalid checkpoint signature at seq {}",
         cp.seq
     );
     Ok(())
+}
+
+/// The digest `cp`'s signatures sign in `domain`, by the version its fields name: v3's with its v3 fields, v2's with
+/// a parent alone, v1's with neither.
+/// Error cases:
+/// - the root is malformed, the parent is not before the checkpoint, or a v3 checkpoint names no parent
+pub(crate) fn digest_of(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<[u8; 32]> {
+    let root: B256 = cp.root.parse().context("checkpoint root")?;
+    let Some(parent) = cp.parent else {
+        ensure!(cp.v3.is_none(), "a v3 checkpoint at seq {} names no parent", cp.seq);
+        return Ok(checkpoint_digest(domain.chain_id, &domain.vault.0, cp.seq, &root.0));
+    };
+    ensure!(
+        if parent.has_checkpoint { parent.seq < cp.seq } else { parent.seq == 0 && parent.root == B256::ZERO },
+        "invalid checkpoint parent"
+    );
+    Ok(match &cp.v3 {
+        Some(v3) => checkpoint_digest_v3(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent, v3),
+        None => checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent),
+    })
 }
 
 /// Authenticates completion evidence against independently supplied authority and deployment.

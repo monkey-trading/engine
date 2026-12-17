@@ -40,6 +40,13 @@ pub(crate) struct Setup {
     pub registry_operator: Option<RegistryOperator>,
 }
 
+impl Setup {
+    /// The vault signer epoch this key holds, as the setup's observation read it; zero with none read.
+    pub(crate) fn signer_epoch(&self) -> u64 {
+        self.observation.lifecycle.as_ref().map_or(0, |evidence| evidence.signer_epoch)
+    }
+}
+
 impl std::fmt::Display for Unregistered {
     /// Names the vault's signer, and both PQ key ids when they differ.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -249,6 +256,7 @@ async fn authority<C: CheckpointChain>(chain: &C, start: Start, state: &Observat
 /// hold that id or none.
 /// Error cases:
 /// - see `connect`; the vault's epoch holds another PQ key id (`Unregistered`), or it cannot be read
+/// - the vault's checkpoint store is not at its CREATE nonce 2, as on a vault from before checkpoint v3
 async fn connect_with(
     cfg: &NodeConfig,
     (signer, pq): (AccountId, Option<[u8; 32]>),
@@ -275,6 +283,7 @@ async fn connect_with(
     if let Some(own) = pq {
         check_pq_key(&chain, &finalized, signer, own).await?;
     }
+    chain.check_store(&finalized).await?;
     chain.authenticate_reservation(&finalized, start == Start::Promoted).await?;
     let registry_operator = chain.registry_operator_at(&finalized).await?;
     let parent = match &state.state.checkpoint {

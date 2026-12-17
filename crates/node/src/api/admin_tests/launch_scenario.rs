@@ -20,6 +20,7 @@ use tokio::time::sleep;
 use super::launch_values::send;
 use super::*;
 use crate::checkpoints::scenario::{Anvil, deploy};
+use crate::checkpoints::store::{checkpointStoreCall, stampToleranceCall};
 use crate::config::CustodySection;
 use crate::custody::StakingTerms;
 
@@ -105,6 +106,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
         int("vault", "exit_period"),
         int("vault", "claim_window"),
         int("vault", "stale_after"),
+        int("vault", "stamp_tolerance"),
     )
         .abi_encode_params();
     let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &vault_args).await;
@@ -145,6 +147,9 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     assert_eq!(read(call(vault, exitPeriodCall {}.abi_encode()).await), U256::from(14 * 86_400));
     assert_eq!(read(call(vault, claimWindowCall {}.abi_encode()).await), U256::from(30 * 86_400));
     assert_eq!(read(call(vault, staleAfterCall {}.abi_encode()).await), U256::from(86_400));
+    let store =
+        checkpointStoreCall::abi_decode_returns(&call(vault, checkpointStoreCall {}.abi_encode()).await).unwrap();
+    assert_eq!(read(call(store, stampToleranceCall {}.abi_encode()).await), U256::from(15 * 60));
     assert_eq!(read(call(governance, getMinDelayCall {}.abi_encode()).await), U256::from(3 * 86_400));
     assert_eq!(read(call(staking, epochCall {}.abi_encode()).await), U256::from(86_400));
     assert_eq!(read(call(staking, cooldownCall {}.abi_encode()).await), U256::from(28 * 86_400));
