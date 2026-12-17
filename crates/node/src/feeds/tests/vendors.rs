@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, timeout};
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
 use crate::clock::now_ms;
 use crate::feeds::tests::fake::{Conn, WAIT, next_text};
@@ -29,11 +30,13 @@ pub const KEY: &str = "test-key-0123456789abcdef01234567";
 const EVERY: Duration = Duration::from_millis(20);
 
 /// Serves Massive: answers the authentication, reads the subscription, then streams `C` events
-/// for `C.` symbols and `Q` events for `Q.` symbols.
+/// for `C.` symbols and `Q` events for `Q.` symbols, in the shape of the feed the connection's path
+/// names: a futures quote's prices as JSON strings with its bid and ask times, as Massive sends them.
 pub fn serve_massive(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            let Some((mut ws, auth)) = accept_next(&listener).await else { continue };
+            let Some((mut ws, auth, path)) = accept_next(&listener).await else { continue };
+            let futures = path == "/futures";
             let prices = prices.clone();
             tokio::spawn(async move {
                 assert_eq!(serde_json::from_str::<Value>(&auth).unwrap(), json!({ "action": "auth", "params": KEY }));
@@ -57,6 +60,8 @@ pub fn serve_massive(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
                             let (bid, ask) = (number(bid), number(ask));
                             Some(match channel {
                                 "C" => json!({ "ev": "C", "p": symbol.replace('-', "/"), "x": 44, "b": bid, "a": ask, "t": ts }),
+                                _ if futures => json!({ "ev": "Q", "sym": symbol, "bp": bid.to_string(), "bs": 10,
+                                    "bt": ts, "ap": ask.to_string(), "as": 12, "at": ts, "t": ts }),
                                 _ => json!({ "ev": "Q", "sym": symbol, "bp": bid, "bs": 10, "ap": ask, "as": 12, "t": ts }),
                             })
                         })
@@ -75,7 +80,7 @@ pub fn serve_massive(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
 pub fn serve_tradermade(listener: TcpListener, prices: Prices) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            let Some((mut ws, login)) = accept_next(&listener).await else { continue };
+            let Some((mut ws, login, _)) = accept_next(&listener).await else { continue };
             let prices = prices.clone();
             tokio::spawn(async move {
                 let login: Value = serde_json::from_str(&login).unwrap();
@@ -113,13 +118,21 @@ pub fn serve_tradermade(listener: TcpListener, prices: Prices) -> JoinHandle<()>
 }
 
 /// The next WebSocket connection, however long it takes, and the first message the feed sends on
-/// it; none if the handshake or that message fails.
-async fn accept_next(listener: &TcpListener) -> Option<(Conn, String)> {
+/// it, with the path the feed connected to; none if the handshake or that message fails.
+// The handshake callback's `Err` is tungstenite's `ErrorResponse`, which the callback trait fixes.
+#[expect(clippy::result_large_err)]
+async fn accept_next(listener: &TcpListener) -> Option<(Conn, String, String)> {
     let (tcp, _) = listener.accept().await.ok()?;
-    let mut ws = accept_async(tcp).await.ok()?;
+    let mut path = String::new();
+    let mut ws = accept_hdr_async(tcp, |request: &Request, response: Response| {
+        path = request.uri().path().to_owned();
+        Ok(response)
+    })
+    .await
+    .ok()?;
     loop {
         match timeout(WAIT, ws.next()).await.ok()??.ok()? {
-            Message::Text(text) => return Some((ws, text.as_str().to_owned())),
+            Message::Text(text) => return Some((ws, text.as_str().to_owned(), path)),
             Message::Ping(_) => {}
             _ => return None,
         }
