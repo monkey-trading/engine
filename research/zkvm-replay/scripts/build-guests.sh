@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the SP1 and RISC Zero guests with each zkVM's pinned toolchain, as `sp1-build` 6.10.0 and
-# `risc0-build` 3.1.0 build a guest: the same target, linker addresses and flags, without rustup.
+# `risc0-build` 3.2.0 build a guest: the same target, linker addresses and flags, without rustup.
 #   build-guests.sh <toolchains dir, holding sp1/ and r0/> <target dir> [sp1|sp1-keccak|sp1-loop|risc0|risc0-loop]
 # Each ELF lands at <target dir>/<guest>/<target triple>/release/zkreplay-guest-<guest>. `sp1-keccak` is
 # the SP1 guest with SP1's sha3 patch, which runs keccak on its precompile; `sp1-loop` and `risc0-loop`

@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [dependencies]
-risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std", "unstable"] }
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["std", "unstable"] }
 
 [profile.release]
 opt-level = 3
