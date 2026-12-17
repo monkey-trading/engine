@@ -211,6 +211,7 @@ mod tests {
                     domain: None,
                     pq_signature: None,
                     deferred_withdrawals: false,
+                    v3: None,
                 };
                 writer.append(&LogEntry::Checkpoint(checkpoint)).unwrap();
             }
