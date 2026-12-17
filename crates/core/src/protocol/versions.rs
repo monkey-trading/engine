@@ -649,4 +649,12 @@ pub enum ProtocolVersion {
     /// set named for its member, and the operator in effect follows the pair. A set naming one id twice, or a zero
     /// id, is refused. Before it a mirror's id is set aside, and V108 refuses a handover to another address alone.
     V111,
+    /// The pre-open window (`pre_open`): a market reopens through it after a rollback, for the parameters' rollback
+    /// window from the node's `ResumeAfterRollback`, which the engine records for clients, and before every open
+    /// of its session, for the session window ending at the open. In the window orders, cancels and level changes are
+    /// taken and nothing fills: a market order waits. At its end the market takes one reopening price, its index then
+    /// or at the first stamp after it with one, and fills the orders waiting and the orders and levels that price
+    /// triggers at it, reduce-only orders and triggered closes first, then the rest, each in sequence order, before
+    /// its close-outs run.
+    V112,
 }

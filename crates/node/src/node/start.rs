@@ -105,9 +105,11 @@ pub(super) async fn serve_node(
         // anchor: checkpoints the outgoing key signed but the vault never accepted are published
         // history the standby kept, but once this key is the vault's signer those signatures are
         // unpostable, and writable recovery admits only what the vault accepted. A replica ends at the
-        // checkpoint its predecessor signed with this key, and its start reads no log.
+        // checkpoint its predecessor signed with this key, and its start reads no log. A cut that drops
+        // commands is a rollback, which the start records before any other command.
+        let mut rollback = None;
         if replica.is_none() {
-            keys::cut_to_finalized_anchor(cfg, &key).await?;
+            rollback = keys::cut_to_finalized_anchor(cfg, &key).await?;
         }
 
         // The relay fetches in the background, so the API serves the attestation while it is pending.
@@ -133,7 +135,7 @@ pub(super) async fn serve_node(
         // The takeover cut runs once the vault names this key: a promoted node's first start began
         // while the outgoing signer was still installed, and only now is the unposted tail cut.
         if replica.is_none() {
-            keys::cut_to_finalized_anchor(cfg, &key).await?;
+            rollback = keys::cut_to_finalized_anchor(cfg, &key).await?.or(rollback);
         }
         // The marks cache opens before recovery, which seeds it through the sink as it verifies the log.
         let marks_failed = |e: &anyhow::Error| error!(alert = "marks_cache_failed", "refusing to serve: {e:#}");
@@ -162,7 +164,7 @@ pub(super) async fn serve_node(
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log, history_plan, log_heads_setup, liveness, anchor, stats),
-            (ready, warm, minter_schedule, staking_terms, governance_record),
+            (ready, warm, minter_schedule, staking_terms, governance_record, rollback),
         ))))
     })
     .await?;
@@ -176,7 +178,7 @@ pub(super) async fn serve_node(
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log, history_plan, log_heads_setup, liveness, anchor, stats),
-            (ready, warm, minter_schedule, staking_terms, governance_record),
+            (ready, warm, minter_schedule, staking_terms, governance_record, rollback),
         ) = *opened;
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         let vault: AccountId = cfg.custody.vault.parse().context("custody.vault")?;
@@ -262,14 +264,7 @@ pub(super) async fn serve_node(
             seq.wait_for_benchmarks()
                 .inspect_err(|e| error!(alert = "benchmark_sync_prerequisites_missing", "refusing to serve: {e:#}"))?;
         }
-        // Protocol activation and genesis wait, like any command, for a stamp trusted time admits;
-        // with no sample yet, they are queued. Parameters an older log set take the config's toxicity
-        // notional weighting first, which the latest version needs.
-        let weighting = cfg.genesis.params.toxicity.notional.context("genesis.params.toxicity.notional")?;
-        seq.carry_toxicity_notional(weighting)
-            .and_then(|()| seq.activate_protocol())
-            .inspect_err(|e| error!(alert = "protocol_activation_failed", "refusing to serve: {e:#}"))?;
-        crate::carry::boot::genesis(cfg, &mut seq, minter_schedule, clock.as_ref()).await?;
+        super::required::queue(cfg, &mut seq, minter_schedule, clock.as_ref(), rollback).await?;
         history.catch_up_to(seq.last_seq());
         anyhow::Ok(Box::new((
             (key, tls, store, attestor, attestation),

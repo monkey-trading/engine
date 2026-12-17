@@ -12,6 +12,7 @@ use crate::fixed::Rounding;
 use crate::futures::FuturesState;
 use crate::levels::TrailPeaks;
 use crate::market::MarketSpec;
+use crate::pre_open::PreOpen;
 use crate::price::{Index, SourceQuote};
 use crate::protocol::ProtocolVersion;
 use crate::stress::StressState;
@@ -79,6 +80,10 @@ pub struct MarketState {
     /// the resting orders. Left out of the encoding while empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub binary_holders: std::collections::BTreeSet<crate::types::AccountId>,
+    /// From `V112`, the market's pre-open window, until its reopening (`pre_open`). Left out of the encoding while
+    /// it is in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_open: Option<PreOpen>,
 }
 
 impl MarketState {
@@ -105,6 +110,7 @@ impl MarketState {
             binary_yes_paid: Fixed::ZERO,
             binary_no_paid: Fixed::ZERO,
             binary_holders: std::collections::BTreeSet::new(),
+            pre_open: None,
         }
     }
 
@@ -184,11 +190,18 @@ impl Engine {
 
     /// Updates a market's open flag from its schedule, emitting the transition. Before `V17` an
     /// open cleared the market's move window; from `V17` the window survives the halt, so prices
-    /// observed within it before the halt still count after the reopening.
+    /// observed within it before the halt still count after the reopening. From `V112` a market reads
+    /// as shut while its pre-open window runs (`Engine::refresh_pre_open`).
     pub(crate) fn refresh_session(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
         let now = self.now;
         let Some(market) = self.markets.get(&market_id) else { return };
-        let open = !market.spec.derived_mark() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
+        let scheduled =
+            !market.spec.derived_mark() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
+        let open = match self.protocol_version >= ProtocolVersion::V112 {
+            true => self.refresh_pre_open(market_id, scheduled, events),
+            false => scheduled,
+        };
+        let market = &self.markets[&market_id];
         if open == market.open {
             return;
         }

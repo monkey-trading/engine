@@ -153,6 +153,7 @@ fn stress_notice(params: &engine_core::params::ProtocolParams, effective_at: i64
         score_tiers: None,
         options: None,
         binaries: None,
+        pre_open: None,
     })
 }
 

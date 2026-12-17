@@ -209,6 +209,7 @@ fn params(stress_levels: Vec<StressLevel>) -> ProtocolParams {
         guaranteed_stop_total_cap_bps: 0,
         options: None,
         binaries: None,
+        pre_open: None,
     }
 }
 

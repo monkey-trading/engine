@@ -170,7 +170,11 @@ impl Engine {
                     OrderKind::Stop { price } => {
                         scale(price, old, new, stop).ok().map(|price| (OrderKind::Stop { price }, price))
                     }
-                    OrderKind::Market { .. } => unreachable!("only limit and stop orders rest"),
+                    // From `V112` a market order waiting for its market's reopening rests: its quote scales as a
+                    // limit's price does, so its slippage bound reads the same distance in the new units.
+                    OrderKind::Market { quoted, max_slippage_bps } => scale(quoted, old, new, limit)
+                        .ok()
+                        .map(|quoted| (OrderKind::Market { quoted, max_slippage_bps }, quoted)),
                 };
                 // A resting quantity was within the input bound, so its product with a `u32` fits.
                 let qty = scale_quantity(order.qty, new, old)?.0;

@@ -309,7 +309,7 @@ impl Engine {
 
     /// The price and FX index each position of `acct` that may close in `ctx` fills at: the live index
     /// of a market that can trade now on a price move; at a weekend gap's start the mark of a closing
-    /// market that is marked, convertible and not blocked by a failed split.
+    /// market that is marked, convertible, not blocked by a failed split and, from `V112`, in no pre-open window.
     fn closable(&self, acct: &Account, ctx: CloseoutContext<'_>) -> BTreeMap<MarketId, (Fixed, Option<Fixed>)> {
         acct.positions
             .keys()
@@ -320,7 +320,7 @@ impl Engine {
                         let market = self.markets.get(id).filter(|_| closing.contains(id))?;
                         let unconvertible =
                             market.spec.quote_currency.fx_market().is_some() && market.fx_mark.is_none();
-                        if market.corporate_action_blocked || unconvertible {
+                        if market.corporate_action_blocked || unconvertible || market.pre_open.is_some() {
                             return None;
                         }
                         (market.mark?, market.fx_mark)

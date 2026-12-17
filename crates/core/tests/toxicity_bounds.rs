@@ -36,6 +36,7 @@ fn notice(score_tiers: Vec<ScoreTier>, effective_at: i64) -> AdminCommand {
         portfolio_grid: None,
         options: None,
         binaries: None,
+        pre_open: None,
         effective_at,
         profit_fee_curve: None,
         volume_tiers: None,

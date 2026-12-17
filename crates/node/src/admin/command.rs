@@ -68,6 +68,7 @@ impl AdminAction {
                 corporate_bounds_from,
                 portfolio_grid,
                 series,
+                pre_open_from,
                 effective_at,
             } => {
                 let stress = stress_from.map(|file| read_params(&file).map(|params| StressSettings::of(&params)));
@@ -83,6 +84,9 @@ impl AdminAction {
                 let binaries = series.binaries_from.map(|file| {
                     read_params(&file)?.binaries.with_context(|| format!("{} names no [binaries]", file.display()))
                 });
+                let pre_open = pre_open_from.map(|file| {
+                    read_params(&file)?.pre_open.with_context(|| format!("{} names no [pre_open]", file.display()))
+                });
                 AdminCommand::AnnounceParams(ParamsNotice {
                     profit_fee_bps,
                     closeout_level_bps,
@@ -95,6 +99,7 @@ impl AdminAction {
                     portfolio_grid: grid.transpose()?,
                     options: options.transpose()?,
                     binaries: binaries.transpose()?.map(Box::new),
+                    pre_open: pre_open.transpose()?,
                     effective_at: effective_at.timestamp_millis(),
                 })
             }

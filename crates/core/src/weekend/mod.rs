@@ -285,8 +285,8 @@ impl Engine {
     /// The position in `closing` to close next, with the account's equity and its margin requirement
     /// with the weekend margins that apply at `at`, both at its marks, or `None` when the equity
     /// meets the requirement, read at the tier discount `discount_bps` (`gap_margin`), or no position in `closing` can be valued: one in a market never marked,
-    /// with no FX mark to convert at, or blocked by a failed split. The rule before `V81`, and from it
-    /// while no grid applies.
+    /// with no FX mark to convert at, blocked by a failed split, or from `V112` in a pre-open window, where
+    /// nothing fills. The rule before `V81`, and from it while no grid applies.
     pub(crate) fn next_weekend_closeout(
         &self,
         account: AccountId,
@@ -308,7 +308,7 @@ impl Engine {
                 let market = &self.markets[id];
                 let currency = market.spec.quote_currency;
                 let unconvertible = currency.fx_market().is_some() && market.fx_mark.is_none();
-                if market.corporate_action_blocked || unconvertible {
+                if market.corporate_action_blocked || unconvertible || market.pre_open.is_some() {
                     return None;
                 }
                 let pnl = currency.to_usd(

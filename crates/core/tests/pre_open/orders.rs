@@ -1,0 +1,97 @@
+//! What a pre-open window takes: a market order waits on a resting-order slot and a cancel or cancel-all takes it off
+//! the book, a close-all, which closes now, refuses the market, a guaranteed stop is refused on a waiting order and
+//! the reopening fills one the price passes at its level.
+
+use engine_core::command::{AdminCommand, OrderKind};
+use engine_core::event::{CancelReason, Event, Reject};
+use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
+use engine_core::params::ProtocolParams;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::types::Side;
+
+use crate::common::batch::{cancel_all, close_all, closes};
+use crate::common::close_spread::{reduce, rest, trade};
+use crate::common::events::{fills, only_fill, rejection};
+use crate::common::guaranteed::{SPEC_V102, TOTAL_CAP_BPS, funded_at};
+use crate::common::levels::{guaranteed, open_with, order_with};
+use crate::common::pre_open::{
+    ROLLBACK_MS, accepted, genesis_from, market_kind, reopened_at, resume, rollback, tuesday, windows,
+};
+use crate::common::toxicity::v54_params;
+use crate::common::weekend::OIL;
+use crate::common::{BTC, Client, f};
+
+#[test]
+fn a_waiting_market_order_uses_a_resting_order_slot() {
+    let (mut h, a, _) = genesis_from(ProtocolParams { max_resting_orders: 2, ..v54_params() });
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    accepted(&rest(&mut h, &a, OIL, Side::Buy, "100", OrderKind::Limit { price: f("65") }));
+    h.advance_to(tuesday(16, 56));
+    let waiting = trade(&mut h, &a, OIL, Side::Buy, "100", "70");
+    assert_eq!(accepted(&waiting).len(), 1, "{waiting:?}");
+    assert_eq!(rejection(&trade(&mut h, &a, OIL, Side::Buy, "100", "70")), &Reject::TooManyOrders { max: 2 });
+    // A reduce-only order uses one too, as it rests until the reopening.
+    assert_eq!(rejection(&reduce(&mut h, &a, OIL, Side::Sell, "100", "70")), &Reject::TooManyOrders { max: 2 });
+}
+
+#[test]
+fn a_cancel_all_in_the_window_takes_waiting_orders_off_the_book() {
+    let (mut h, a, _) = genesis_from(v54_params());
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    h.advance_to(tuesday(16, 57));
+    let waiting = accepted(&trade(&mut h, &a, OIL, Side::Buy, "100", "70"))[0];
+    let signer = Client { expires_at: h.ts + 60_000, ..Client::new(1) };
+    let events = h.cmd(cancel_all(&signer, a.account, h.engine.next_request_nonce(a.account)));
+    let cancelled = Event::OrderCancelled { account: a.account, order_id: waiting, reason: CancelReason::Client };
+    assert!(events.contains(&cancelled), "{events:?}");
+    h.advance_to(tuesday(17, 0));
+    let events = h.price(OIL, "68");
+    assert_eq!(reopened_at(&events, OIL), Some(f("68")));
+    assert!(fills(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_close_all_refuses_a_market_in_its_window_and_a_reduce_only_order_waits() {
+    let (mut h, a, _) = genesis_from(v54_params());
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    only_fill(&trade(&mut h, &a, OIL, Side::Buy, "100", "70"));
+    h.advance_to(tuesday(16, 57));
+    let signer = Client { expires_at: h.ts + 60_000, ..Client::new(1) };
+    let nonce = h.engine.next_request_nonce(a.account);
+    let events = h.cmd(close_all(&h, &signer, a.account, nonce, closes(&[OIL], "70"), None));
+    assert_eq!(rejection(&events), &Reject::MarketClosed, "a close-all closes now: {events:?}");
+    let close = accepted(&reduce(&mut h, &a, OIL, Side::Sell, "100", "70"))[0];
+    h.advance_to(tuesday(17, 0));
+    assert_eq!(only_fill(&h.price(OIL, "68")).order_id, close);
+    assert!(h.engine.accounts()[&a.account].positions.is_empty());
+}
+
+#[test]
+fn a_guaranteed_stop_is_refused_on_a_waiting_order_and_one_the_reopening_passes_fills_at_its_level() {
+    let (mut h, a, _) = funded_at(ProtocolVersion::LATEST, SPEC_V102, TOTAL_CAP_BPS);
+    // The windows, by notice as after launch.
+    let due = h.ts + NOTICE_MS;
+    let notice = ParamsNotice { pre_open: Some(windows()), effective_at: due, ..ParamsNotice::default() };
+    assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
+    h.advance_to(due);
+    let params = ProtocolParams { pre_open: Some(windows()), ..h.engine.params().unwrap().clone() };
+    assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    h.price(BTC, "100000");
+    only_fill(&open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", guaranteed("95000")));
+    let checkpoint = h.log.len() as u64 - 1;
+    let now = h.ts;
+    resume(&mut h, rollback(checkpoint, now, now));
+    let end = now + ROLLBACK_MS;
+    // A market order naming a guaranteed stop is refused while BTC cannot trade.
+    let events = order_with(&mut h, &a, BTC, Side::Buy, "0.1", market_kind("100000"), false, guaranteed("95000"));
+    assert!(matches!(rejection(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");
+    // BTC reopens at 90,000, through A's stop: it fills at its level, 95,000.
+    h.advance_to(end);
+    let events = h.price(BTC, "90000");
+    assert_eq!(reopened_at(&events, BTC), Some(f("90000")));
+    let fill = only_fill(&events);
+    assert_eq!((fill.account, fill.index, fill.price), (a.account, f("90000"), f("95000")), "{events:?}");
+}

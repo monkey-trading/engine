@@ -14,6 +14,7 @@ use crate::levels::TrailPeaks;
 use crate::market::{MarketSpec, QuoteCurrency};
 use crate::merkle::keccak;
 use crate::merkle::leaf::{json_hash, typed};
+use crate::pre_open::PreOpen;
 use crate::price::{Index, SourceQuote};
 use crate::types::Millis;
 use crate::weekend::WeekendGap;
@@ -32,7 +33,7 @@ pub struct MarketLeaf {
     pub client_cost: Fixed,
     /// keccak-256 of the JSON encoding of the market's spec, venue quotes, open and reduce-only
     /// flags, stress state, from `V12` the index it was last processed at, from `V21` any roll
-    /// state, and from `V60` any weekend gap.
+    /// state, from `V60` any weekend gap, and from `V112` any pre-open window.
     pub state_hash: B256,
 }
 
@@ -68,6 +69,9 @@ struct MarketRest<'a> {
     binary_yes_paid: Fixed,
     #[serde(skip_serializing_if = "Fixed::is_zero")]
     binary_no_paid: Fixed,
+    /// Left out while `None`, as it is for every market before `V112`, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pre_open: &'a Option<PreOpen>,
 }
 
 impl MarketLeaf {
@@ -96,6 +100,7 @@ impl MarketLeaf {
             binary_no_paid,
             // The accounts the account leaves hold it, as the resting orders the order leaves do.
             binary_holders: _,
+            pre_open,
         } = market;
         let rest = MarketRest {
             spec,
@@ -112,6 +117,7 @@ impl MarketLeaf {
             guaranteed_notional: *guaranteed_notional,
             binary_yes_paid: *binary_yes_paid,
             binary_no_paid: *binary_no_paid,
+            pre_open,
         };
         MarketLeaf {
             mark: *mark,

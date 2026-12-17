@@ -39,7 +39,7 @@ impl Engine {
     /// Fills one resting order if `mid` has reached its trigger. A limit the spread keeps out of
     /// reach stays resting; any other failure cancels it, and from `V40` a reversal the market's
     /// close-spread ceiling refuses fills its closing slice before the cancel.
-    pub(super) fn trigger_order(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Vec<Event>) {
+    pub(crate) fn trigger_order(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Vec<Event>) {
         let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
             return;
         };
@@ -48,8 +48,8 @@ impl Engine {
             (OrderKind::Limit { price }, Side::Sell) => (mid >= price, PriceGuard::Limit(price)),
             (OrderKind::Stop { price }, Side::Buy) => (mid >= price, PriceGuard::None),
             (OrderKind::Stop { price }, Side::Sell) => (mid <= price, PriceGuard::None),
-            // `place_order` fills market orders immediately; they never rest.
-            (OrderKind::Market { .. }, _) => unreachable!("market orders never rest"),
+            // A market order rests only while it waits for its market's reopening, which fills it (`pre_open`).
+            (OrderKind::Market { .. }, _) => unreachable!("a waiting market order never triggers"),
         };
         if !triggered {
             return;

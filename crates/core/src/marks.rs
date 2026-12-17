@@ -130,9 +130,10 @@ impl Engine {
     /// processes each market whose index differs from the one it was last processed at, as when it
     /// opens, a quote ages out, its FX market gains or loses a price, or its listing or the
     /// parameters change, and `priced`, whose quotes a price command has just stored or whose
-    /// listing others convert at, whenever it has an index, as a price update does. From `V21`,
-    /// markets priced from futures roll first where a roll is due. Its cost per command grows with
-    /// the listed markets, which only operator commands add.
+    /// listing others convert at, whenever it has an index, as a price update does, and from `V112`
+    /// a market whose pre-open window has ended, at its reopening. From `V21`, markets priced from
+    /// futures roll first where a roll is due. Its cost per command grows with the listed markets,
+    /// which only operator commands add.
     pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Vec<Event>) {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {
@@ -146,7 +147,7 @@ impl Engine {
                 if self.markets[&market_id].processed_index != index {
                     // Taken for change only when it moves, so the state root rehashes those alone.
                     self.markets.get_mut(&market_id).expect("listed above").processed_index = index;
-                } else if !priced.contains(&market_id) {
+                } else if !priced.contains(&market_id) && !self.reopens(market_id) {
                     return None;
                 }
                 index.map(|index| (market_id, index))
@@ -240,6 +241,11 @@ impl Engine {
             }
         }
         for (id, _) in &marked {
+            // From `V112` a market whose pre-open window has ended reopens at its index (`pre_open`).
+            if self.reopens(*id) {
+                self.reopen(*id, events);
+                continue;
+            }
             let guarded =
                 self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero();
             if guarded && !guarantees_first {

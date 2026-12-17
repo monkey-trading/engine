@@ -41,14 +41,28 @@ impl Engine {
     ///   quantity at most the position; from `V79` each market holding levels uses a slot
     /// - levels `Engine::check_named_levels` refuses
     pub(super) fn validate_order(&self, req: &OrderRequest) -> Result<(), Reject> {
-        let invalid = |reason: &str| Err(Reject::InvalidOrder { reason: reason.into() });
         let (price, rests) = match req.kind {
             OrderKind::Market { quoted, .. } => (quoted, false),
             OrderKind::Limit { price } | OrderKind::Stop { price } => (price, true),
         };
-        let (_, market, acct) = self.orderable(req.account, req.market, req.qty, Some(price))?;
+        self.orderable(req.account, req.market, req.qty, Some(price))?;
         self.check_named_levels(req)?;
-        if rests && self.protocol_version >= ProtocolVersion::V14 {
+        if rests { self.check_rests(req) } else { Ok(()) }
+    }
+
+    /// From `V14`, checks an order that rests as a resting order is checked: its account has a free slot and,
+    /// unless it can only reduce, it meets the market's minimum notional at its own price, or at the price it
+    /// quotes for a market order waiting for its market's reopening (`pre_open`).
+    /// Error cases:
+    /// - as `Engine::validate_order` for a limit or stop order from `V14`
+    pub(crate) fn check_rests(&self, req: &OrderRequest) -> Result<(), Reject> {
+        let invalid = |reason: &str| Err(Reject::InvalidOrder { reason: reason.into() });
+        let price = match req.kind {
+            OrderKind::Market { quoted, .. } => quoted,
+            OrderKind::Limit { price } | OrderKind::Stop { price } => price,
+        };
+        let (_, market, acct) = self.orderable(req.account, req.market, req.qty, Some(price))?;
+        if self.protocol_version >= ProtocolVersion::V14 {
             self.check_order_slot(req.account)?;
             // A reduce-only order never adds risk, as a reducing fill pays no minimum; from `V15`
             // neither does an order that can only reduce the account's position in this market. A

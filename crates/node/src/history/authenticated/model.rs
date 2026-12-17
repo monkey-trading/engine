@@ -337,6 +337,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::BenchmarkRateUndated { .. }
         | Event::MarketOpened { .. }
         | Event::MarketClosed { .. }
+        | Event::MarketPreOpen { .. }
+        | Event::MarketReopened { .. }
         | Event::MarketRolled { .. }
         | Event::StressChanged { .. }
         | Event::HouseLossChanged { .. }
@@ -358,6 +360,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::TurnRefused { .. }
         | Event::TurnTaken { .. }
         | Event::TurnTakenRejected { .. }
+        | Event::RolledBack(_)
+        | Event::RollbackRefused { .. }
         | Event::ProposalScheduled { .. }
         | Event::RestrictionApplied { .. }
         | Event::ProposalRefused { .. }

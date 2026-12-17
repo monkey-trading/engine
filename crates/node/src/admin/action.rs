@@ -99,6 +99,9 @@ pub enum AdminAction {
         portfolio_grid: Option<PathBuf>,
         #[command(flatten)]
         series: option_surface::SeriesNotices,
+        /// From V112, a TOML parameters file whose `[pre_open]` windows a later `set-params` applies.
+        #[arg(long)]
+        pre_open_from: Option<PathBuf>,
         /// When the new values may apply from, in RFC 3339 (`2027-01-01T00:00:00Z`).
         #[arg(long)]
         effective_at: DateTime<Utc>,

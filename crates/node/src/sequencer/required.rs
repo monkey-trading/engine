@@ -26,6 +26,8 @@ pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
 mod hybrid;
 use hybrid::BEFORE_HYBRID;
+mod rollback;
+pub(super) use rollback::runs_alone;
 pub(crate) use hybrid::latest_for;
 
 impl Sequencer {
@@ -366,7 +368,7 @@ impl Sequencer {
             let mut stamped = false;
             let mut cmds = cmds.into_iter();
             while let Some(cmd) = cmds.next() {
-                let activation = cmd.is_dated_rate_activation();
+                let activation = cmd.is_dated_rate_activation() || runs_alone(&cmd);
                 if self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts) && !activation {
                     self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
                     self.required.extend(queued);

@@ -41,6 +41,7 @@ mod turn_keys;
 pub use keys::{KeyStart, parse_launch_digest};
 mod preflight;
 pub(crate) mod recovery;
+mod required;
 #[cfg(test)]
 use recovery::read_log_and_history_authorities;
 mod registration;

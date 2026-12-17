@@ -242,6 +242,7 @@ fn a_close_out_level_raised_over_a_discount_caps_it_where_it_is_read_and_lowerin
             portfolio_grid: None,
             options: None,
             binaries: None,
+            pre_open: None,
             effective_at: due,
         };
         assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));

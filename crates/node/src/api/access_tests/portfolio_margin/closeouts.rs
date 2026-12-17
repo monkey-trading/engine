@@ -243,6 +243,7 @@ async fn dev_scenario_close_outs_read_the_portfolio_requirement() {
             portfolio_grid: Some(grid),
             options: None,
             binaries: None,
+            pre_open: None,
             effective_at: at,
             score_tiers: None,
         })

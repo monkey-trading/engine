@@ -207,6 +207,7 @@ fn notice(
         portfolio_grid: None,
         options: None,
         binaries: None,
+        pre_open: None,
         effective_at,
         score_tiers: None,
     })

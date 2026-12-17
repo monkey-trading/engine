@@ -152,6 +152,7 @@ fn bounds_notice(corporate_bounds: CorporateBounds, effective_at: Millis) -> Adm
         portfolio_grid: None,
         options: None,
         binaries: None,
+        pre_open: None,
         effective_at,
     })
 }
@@ -421,6 +422,7 @@ fn v76s_state_and_notice_fields_encode_by_name_and_only_when_set() {
         portfolio_grid: None,
         options: None,
         binaries: None,
+        pre_open: None,
         effective_at: 7,
     };
     assert_eq!(encode(&notice(None, None)), r#"{"effective_at":7}"#);

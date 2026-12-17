@@ -43,6 +43,8 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::BenchmarkRateUndated { .. }
             | Event::MarketOpened { .. }
             | Event::MarketClosed { .. }
+            | Event::MarketPreOpen { .. }
+            | Event::MarketReopened { .. }
             | Event::MarketRolled { .. }
             | Event::StressChanged { .. }
             | Event::HouseLossChanged { .. }
@@ -83,6 +85,8 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::TurnRefused { .. }
             | Event::TurnTaken { .. }
             | Event::TurnTakenRejected { .. }
+            | Event::RolledBack(_)
+            | Event::RollbackRefused { .. }
             | Event::ProposalScheduled { .. }
             | Event::RestrictionApplied { .. }
             | Event::ProposalRefused { .. }

@@ -20,6 +20,7 @@ use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
 use crate::merkle::state::is_zero;
 use crate::notice::Notice;
+use crate::pre_open::RollbackRecord;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
 use crate::options::Surfaces;
@@ -105,6 +106,9 @@ pub(super) struct Globals<'a> {
     /// From `V107`; omitted until binaries hold state, so earlier roots stand.
     #[serde(skip_serializing_if = "BinaryBook::is_default")]
     binaries: &'a BinaryBook,
+    /// From `V112`; omitted until a log resumes from a rollback, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollback: &'a Option<RollbackRecord>,
 }
 
 impl Engine {
@@ -176,6 +180,7 @@ impl Engine {
             sub_account_factory,
             // Each sub-account has a leaf of its own (`merkle::sub_account_key`).
             sub_accounts: _,
+            rollback,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -234,6 +239,7 @@ impl Engine {
             sub_account_factory,
             options,
             binaries,
+            rollback,
         }
     }
 }

@@ -1,9 +1,12 @@
 //! A takeover's first start under the new signer: the log cut back to the vault's finalized checkpoint.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
+use engine_core::command::Sequenced;
+use engine_core::pre_open::Rollback;
 use engine_core::types::AccountId;
 
 use crate::checkpoints::Takeover;
@@ -16,10 +19,15 @@ use crate::tee::EnclaveKey;
 /// the vault's latest; their signatures are unpostable now, and writable recovery admits only
 /// what the vault accepted, so the unposted tail goes before recovery opens the log. The cut runs
 /// behind a `takeover.json` marker (`standby::cut_marked`), and a cut a crash interrupted is finished at
-/// the next start before anything reads the log.
+/// the next start before anything reads the log. Returns the rollback a cut that dropped commands made, which
+/// the start records before any other command (`Sequencer::resume_after_rollback`); a cut a crash interrupted
+/// and the next start finished returns none, so that start resumes with no record and no pre-open window.
 /// Error cases:
 /// - a promotion's record names this key, the chain or log cannot be read, or the cut cannot complete
-pub(in crate::node) async fn cut_to_finalized_anchor(cfg: &NodeConfig, key: &Arc<EnclaveKey>) -> anyhow::Result<()> {
+pub(in crate::node) async fn cut_to_finalized_anchor(
+    cfg: &NodeConfig,
+    key: &Arc<EnclaveKey>,
+) -> anyhow::Result<Option<Rollback>> {
     use crate::checkpoints::{CheckpointChain, View};
     // A promoted member's copy keeps every command the promotion fixed: it resumes from the copy
     // (`member::promoted`), and no start cuts it back to the anchor.
@@ -36,17 +44,42 @@ pub(in crate::node) async fn cut_to_finalized_anchor(cfg: &NodeConfig, key: &Arc
     // A cut a crash interrupted is finished before anything reads the log, whether or not what it left
     // opens: the marker every open of a copy acts on never outlives its cut to cut a grown log again.
     crate::standby::finish_cut(dir)?;
-    let Some(chain) = crate::handover::vault_reader(cfg)? else { return Ok(()) };
+    let Some(chain) = crate::handover::vault_reader(cfg)? else { return Ok(None) };
     let state = chain.state(View::Finalized).await?;
     if state.signer != AccountId(key.address()) {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(anchor) = state.checkpoint else { return Ok(()) };
-    if let Some(to) = cut_due(dir, state.signer, anchor)? {
-        // Behind the marker every open of a copy finishes from, published and removed for good.
-        crate::standby::cut_marked(dir, &to)?;
-    }
-    Ok(())
+    let Some(anchor) = state.checkpoint else { return Ok(None) };
+    let Some(to) = cut_due(dir, state.signer, anchor)? else { return Ok(None) };
+    let rollback = rollback_of(dir, &to)?;
+    // Behind the marker every open of a copy finishes from, published and removed for good.
+    crate::standby::cut_marked(dir, &to)?;
+    Ok(rollback)
+}
+
+/// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
+/// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
+/// drops no command. Read from the checkpoint's command on, as `cut_due` reads the log.
+/// Error cases:
+/// - the log cannot be read from the checkpoint's command on, holds no command at its seq while it holds commands
+///   after it, or the checkpoint's root is not a 32-byte hex root
+fn rollback_of(dir: &Path, to: &Takeover) -> anyhow::Result<Option<Rollback>> {
+    let (mut from_ms, mut to_ms) = (None, None);
+    SegmentedLog::open_from(dir, Offset::start_of(to.seq), |entry| {
+        if let LogEntry::Command(command) = entry {
+            let Sequenced { seq, ts, .. } = command.sequenced;
+            match seq.cmp(&to.seq) {
+                Ordering::Equal => from_ms = Some(ts),
+                Ordering::Greater => to_ms = Some(ts),
+                Ordering::Less => {}
+            }
+        }
+        Ok(())
+    })?;
+    let Some(to_ms) = to_ms else { return Ok(None) };
+    let from_ms = from_ms.with_context(|| format!("the log holds commands after seq {} but none at it", to.seq))?;
+    let checkpoint_root = to.root.parse().with_context(|| format!("the vault's checkpoint root {}", to.root))?;
+    Ok(Some(Rollback { checkpoint_seq: to.seq, checkpoint_root, from_ms, to_ms }))
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under

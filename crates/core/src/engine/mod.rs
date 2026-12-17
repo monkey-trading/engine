@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod alone;
 mod house;
 mod margin;
 mod reads;
@@ -48,6 +49,7 @@ use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
 use crate::options::Surfaces;
+use crate::pre_open::RollbackRecord;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::session_keys::AccountSessionKeys;
@@ -239,6 +241,9 @@ pub struct Engine {
     /// From `V94`, each sub-account's owner and index, by the sub-account's address (`sub_accounts`).
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub(crate) sub_accounts: TrackedMap<AccountId, SubAccount>,
+    /// From `V112`, the last rollback the log resumed from (`pre_open`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rollback: Option<RollbackRecord>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -342,12 +347,8 @@ impl Engine {
         if !staking_activation && !notes_behind {
             self.finalise_staking(&mut events);
         }
-        // From `V51` a turn is taken before anything else in it: no market, rollover or corporate
-        // catch-up runs in its command, so a benchmark hold can admit it ahead of the snapshot.
-        if let Command::TurnTaken { turn, release } = &sequenced.cmd
-            && self.protocol_version >= ProtocolVersion::V51
-        {
-            self.take_turn(*turn, *release, &mut events);
+        // From `V51` a turn taken, and from `V112` a resumption after a rollback, apply alone (`alone`).
+        if self.apply_alone(&sequenced.cmd, &mut events) {
             return Ok(events);
         }
         let corporate = self.protocol_version >= ProtocolVersion::V23;
