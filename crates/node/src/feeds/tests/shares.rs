@@ -210,11 +210,19 @@ fn spawn_alpaca(
         api_key_env: None,
         api_key_secret: None,
         oauth: None,
-        key_pair: None,
+        key_pair: Some(toml::from_str("key_id_env = 'ALPACA_KEY_ID'\nsecret_key_env = 'ALPACA_SECRET_KEY'").unwrap()),
         warm: None,
         symbols: vec![VenueSymbol { market: AAPL, symbol: "AAPL".into(), contract: None }],
     };
-    tokio::spawn(venue::run(conn, stand_in.credentials(), timing, tls.client.clone(), tx))
+    // The stand-in's key pair reaches the feed through the variables the connection names.
+    let env = |var: &str| match var {
+        "ALPACA_KEY_ID" => Some(KEY_ID.to_owned()),
+        "ALPACA_SECRET_KEY" => Some(SECRET_KEY.to_owned()),
+        _ => None,
+    };
+    let (key_id, secret_key) = conn.key_pair.as_ref().unwrap().from_env(env).unwrap().expect("variables named");
+    let credentials = Credentials::KeyPair { key_id, secret_key };
+    tokio::spawn(venue::run(conn, credentials, timing, tls.client.clone(), tx))
 }
 
 /// Starts a loopback Massive stocks feed quoting `prices`, behind TLS from `tls`, and its feed into

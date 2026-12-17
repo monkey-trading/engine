@@ -110,10 +110,10 @@ server refuses to resume a log whose genesis differs from the configuration's. I
 `engine admin` signs with the operator's key from a Ledger with `--ledger`, or else from `--key-file`, the file
 that `OPERATOR_KEY_FILE` names, or `OPERATOR_KEY`. When the configuration names `operator.pq_public_key`, it also
 signs with the operator's ML-DSA-65 key, from the passphrase-encrypted file that `--pq-key-file` or
-`OPERATOR_PQ_KEY_FILE` names and `engine admin pq-keygen` writes. In a development build, a webhook URL or a
-vendor's API key may come from the environment variable that the configuration names with `url_env`
-or `api_key_env`. A production build refuses both and takes those values only as secrets delivered
-into the enclave. The one exception is a standby, which runs outside any enclave.
+`OPERATOR_PQ_KEY_FILE` names and `engine admin pq-keygen` writes. In a development build, a webhook URL, a
+vendor's API key or Alpaca's key ID and secret key may come from the environment variables that the
+configuration names with `url_env`, `api_key_env`, or `key_pair`'s `key_id_env` and `secret_key_env`. A
+production build refuses them and takes those values only as secrets delivered into the enclave. The one exception is a standby, which runs outside any enclave.
 
 The crate has three features. A `production` build refuses a simulated enclave, custody or price
 feed, an API without an ACME certificate, a genesis market that fewer venues quote than it requires,

@@ -323,7 +323,8 @@ Alpaca.
 Markets 40 to 59, the US shares, are priced from Massive's stocks feed and from Alpaca's
 consolidated feed, `/v2/sip`, which carries the quotes of every US exchange on Alpaca's Algo Trader
 Plus plan. An Alpaca connection logs in with the API key ID and the secret key, which are the
-delivered secrets that its `key_pair` names. Without both secrets, the connection stays off under
+delivered secrets that its `key_pair` names (a development build may name
+environment variables instead). Without both secrets, the connection stays off under
 `secret_missing`, and the shares have Massive as their only source, which is no price at
 `min_sources = 2`. Alpaca's errors are logged by their code and Alpaca's meaning for the code, such
 as `error 402: auth failed`. Alpaca's own text is not logged.

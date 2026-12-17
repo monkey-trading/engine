@@ -65,3 +65,16 @@ async fn a_key_pair_connection_is_withheld_until_both_its_secrets_are_delivered(
     assert_eq!((key_id.expose(), secret_key.expose()), ("FAKE-key-id", "FAKE-secret-key"));
     assert!(!format!("{credentials:?}").contains("FAKE"), "{credentials:?}");
 }
+
+#[tokio::test]
+async fn an_unset_key_pair_variable_fails_the_connection_naming_the_variable_only() {
+    let mut connection = config("startup-key-pair-env").feeds.venues.as_ref().unwrap().connections[0].clone();
+    connection.api_key_secret = None;
+    let pair = "key_id_env = 'ENGINE_TEST_UNSET_ALPACA_KEY_ID'\nsecret_key_env = 'ENGINE_TEST_UNSET_ALPACA_SECRET'";
+    connection.key_pair = Some(toml::from_str(pair).unwrap());
+    let delivered = Delivered::default();
+    assert!(!delivered.withholds(&connection), "no secret is named, so nothing is awaited");
+    let err = delivered.credentials(&connection, &tls_config().unwrap(), Duration::from_secs(1)).unwrap_err();
+    let err = format!("{err:#}");
+    assert!(err.contains("ENGINE_TEST_UNSET_ALPACA_KEY_ID is not set"), "{err}");
+}

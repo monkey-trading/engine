@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use engine_core::auth::Operator;
 use futures_util::future::BoxFuture;
 use rustls::ClientConfig;
@@ -108,7 +108,8 @@ impl Delivered {
 
     /// What `connection` authenticates with: a client of its token endpoint, over TLS with `tls` and
     /// bounded by `timeout`, with the delivered OAuth secrets it names, or the delivered key ID and
-    /// secret key it names, or its API key, or nothing.
+    /// secret key it names, or the key ID and secret key from the variables it names, or its API key,
+    /// or nothing.
     /// Error cases:
     /// - a named OAuth or key pair secret is not delivered (see `withholds`), or the token endpoint's
     ///   client cannot be built
@@ -123,7 +124,12 @@ impl Delivered {
             self.values.get(name).map(ApiKey::delivered).with_context(|| format!("secret {name} is not delivered"))
         };
         if let Some(pair) = &connection.key_pair {
-            let (key_id, secret_key) = (delivered(&pair.key_id_secret)?, delivered(&pair.secret_key_secret)?);
+            let (key_id, secret_key) =
+                match (pair.from_env(|var| std::env::var(var).ok())?, &pair.key_id_secret, &pair.secret_key_secret) {
+                    (Some(read), ..) => read,
+                    (None, Some(id), Some(secret)) => (delivered(id)?, delivered(secret)?),
+                    (None, ..) => bail!("key_pair names neither variables nor delivered secrets"),
+                };
             return Ok(Credentials::KeyPair { key_id, secret_key });
         }
         let Some(oauth) = &connection.oauth else {
