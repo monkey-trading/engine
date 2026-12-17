@@ -27,8 +27,8 @@ pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 mod hybrid;
 use hybrid::BEFORE_HYBRID;
 mod rollback;
-pub(super) use rollback::runs_alone;
 pub(crate) use hybrid::latest_for;
+pub(super) use rollback::runs_alone;
 
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it

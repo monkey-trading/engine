@@ -32,7 +32,13 @@ pub fn genesis() -> (Harness, Client, Client) {
 
 /// `genesis`, its parameters naming `windows`.
 pub fn genesis_naming(windows: Option<PreOpenWindows>) -> (Harness, Client, Client) {
-    let mut h = genesis_with(ProtocolVersion::LATEST, globex(vec![]), 0, 0, ProtocolParams { pre_open: windows, ..v54_params() });
+    let mut h = genesis_with(
+        ProtocolVersion::LATEST,
+        globex(vec![]),
+        0,
+        0,
+        ProtocolParams { pre_open: windows, ..v54_params() },
+    );
     let (a, b) = (client(&mut h, 1, "100000"), client(&mut h, 2, "100000"));
     (h, a, b)
 }

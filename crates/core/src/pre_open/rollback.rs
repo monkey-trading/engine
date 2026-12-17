@@ -47,7 +47,8 @@ impl Engine {
             return events.push(Event::RollbackRefused { reason });
         }
         let Rollback { checkpoint_seq, checkpoint_root, from_ms, to_ms } = *rollback;
-        self.rollback = Some(RollbackRecord { checkpoint_seq, checkpoint_root, from_ms, to_ms, resumed_at_ms: self.now });
+        self.rollback =
+            Some(RollbackRecord { checkpoint_seq, checkpoint_root, from_ms, to_ms, resumed_at_ms: self.now });
         events.push(Event::RolledBack(rollback.clone()));
         let Some(windows) = self.pre_open_windows() else { return };
         let until = self.now.saturating_add(windows.rollback_ms);

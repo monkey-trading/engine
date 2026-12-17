@@ -938,8 +938,10 @@ Known limits:
   first instruction, before the catch-up its gap owes, and every market then reopens through its
   30-minute pre-open window, in which nothing executes. The start learns what it dropped from the cut
   itself, which no file keeps: a crash between the cut and that first instruction leaves the next
-  start nothing to cut, so it resumes without the record or the window. A promoted member resumes from
-  its copy without a cut to the vault's checkpoint, and records no rollback.
+  start nothing to cut, so it resumes without the record or the window. The record covers that start's
+  own cut alone: the unsigned tail a standby drops when it takes over, before it exits for that start,
+  is in neither the span nor, when the start then cuts nothing, any record. A promoted member resumes
+  from its copy without a cut to the vault's checkpoint, and records no rollback.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key
   signed and checks the newest head any of them holds, all at one block that the custody quorum

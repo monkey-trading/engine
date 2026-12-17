@@ -216,7 +216,8 @@ fn stop_at(price: &str) -> OrderKind {
 
 /// The order id the one `order_accepted` in `events` names.
 fn order_id(events: &Value) -> u64 {
-    let accepted: Vec<_> = events.as_array().unwrap().iter().filter(|event| event["type"] == "order_accepted").collect();
+    let accepted: Vec<_> =
+        events.as_array().unwrap().iter().filter(|event| event["type"] == "order_accepted").collect();
     let [event] = accepted[..] else { panic!("one order accepted: {events}") };
     event["order_id"].as_u64().unwrap()
 }
@@ -230,4 +231,3 @@ fn fills_in(events: &Value) -> Vec<&Value> {
 fn fills_of(events: &[Event]) -> Vec<&Fill> {
     events.iter().filter_map(|event| if let Event::Fill(fill) = event { Some(fill) } else { None }).collect()
 }
-

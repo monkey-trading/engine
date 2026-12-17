@@ -44,18 +44,19 @@ at the reference price less a spread.
 
 In a fast-moving market, the execution price of a market order may be worse than the price you were
 quoted. A market order is rejected if its execution price would be worse than the quoted price by
-more than your maximum slippage, except one placed in a market's pre-open window, which executes at the
-reopening price. You may set your own maximum slippage, but it cannot exceed the
-market's limit. That limit is 25 bps on crypto, 5 bps on FX, 10 bps on indices and commodities, and
-15 bps on shares.
+more than your maximum slippage, except one placed in a market's pre-open window, which executes at
+the reopening price. You may set your own maximum slippage, but it cannot exceed the market's limit.
+That limit is 25 bps on crypto, 5 bps on FX, 10 bps on indices and commodities, and 15 bps on
+shares.
 
 A limit order is executed once its execution price, including the spread, reaches its limit or
 better. A stop order is executed at the prevailing price once the reference price reaches its stop.
 While a market is closed, its working orders wait, and the market's reopening price triggers them as
 any other price does, as [Pre-open window and reopening](#pre-open-window-and-reopening) describes. A
-stop order then executes at that price even if it has gapped. A limit order executes only if that price reaches its limit or better, and otherwise keeps
-waiting. If a triggered order cannot be executed for any reason other than its
-price, for example because the account has insufficient margin, the order is cancelled.
+stop order then executes at that price even if it has gapped. A limit order executes only if that
+price reaches its limit or better, and otherwise keeps waiting. If a triggered order cannot be
+executed for any reason other than its price, for example because the account has insufficient
+margin, the order is cancelled.
 
 Any order can be marked reduce-only, in which case it can only reduce an existing position. An order
 that opens or increases a position in a share must be worth at least $10.
@@ -510,11 +511,10 @@ Margins do not change with the time of day or week. No market charges a higher m
 during a weekend or holiday closure. No limit on new positions or withdrawals applies ahead of a
 closure, and no position is closed out because its market is about to close.
 
-A price can move while its market is closed. When the market reopens, its reopening price may leave an
-account below its close-out level, or with a loss larger than its balance. The account is then
+A price can move while its market is closed. When the market reopens, its reopening price may leave
+an account below its close-out level, or with a loss larger than its balance. The account is then
 closed out at that price, as described above, and the house bears any loss beyond the account's
-balance. The house manages this risk through its spreads and its exposure
-limits.
+balance. The house manages this risk through its spreads and its exposure limits.
 
 The engine can apply a weekend margin, which is a higher margin over a market's closures of 40 hours
 or more. No market carries one. A weekend margin can be added to a market only after seven days'

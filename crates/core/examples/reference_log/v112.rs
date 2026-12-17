@@ -119,7 +119,10 @@ fn next_open(h: &Harness, market: MarketId) -> Millis {
     let schedule = &h.engine.markets()[&market].spec.schedule;
     let minute = 60_000;
     let first = (h.ts / minute + 10) * minute;
-    (first..).step_by(minute as usize).find(|at| !schedule.is_open(at - minute) && schedule.is_open(*at)).expect("an open")
+    (first..)
+        .step_by(minute as usize)
+        .find(|at| !schedule.is_open(at - minute) && schedule.is_open(*at))
+        .expect("an open")
 }
 
 /// The `V109` part's client, its requests expiring a minute on.

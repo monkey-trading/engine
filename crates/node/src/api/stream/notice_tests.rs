@@ -1,5 +1,6 @@
 //! `GET /v1/notice` and the signed stream's `notice` frames against a real sequencer on the latest
-//! protocol: the notice at the start of a connection, again on each change, and nothing between.
+//! protocol: the notice at the start of a connection, again on each change, and nothing between, and
+//! from `V112` the last rollback the log resumed from beside it.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -116,6 +117,17 @@ async fn the_notice_is_served_and_streamed_in_signed_frames_at_the_start_and_on_
     let mut verifier =
         FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     assert_eq!(next_notice(&mut late, &mut verifier).await["notice"]["text"], text);
+
+    // A resumption after a rollback reaches both the read and a frame, beside the notice in force.
+    let checkpoint_seq = node.next_seq().await - 1;
+    let checkpoint_root = engine_core::eip712::B256::repeat_byte(0x12);
+    let rollback = engine_core::pre_open::Rollback { checkpoint_seq, checkpoint_root, from_ms: 1, to_ms: 2 };
+    let events = node.submit(Command::ResumeAfterRollback(rollback)).await;
+    assert!(events.iter().any(|event| matches!(event, engine_core::event::Event::RolledBack(_))), "{events:?}");
+    let resumed = next_notice(&mut late, &mut verifier).await;
+    assert_eq!(resumed["notice"]["text"], text);
+    assert_eq!(resumed["rollback"]["checkpoint_seq"], checkpoint_seq);
+    assert_eq!(get(addr, "/v1/notice").await.1["rollback"]["checkpoint_root"], checkpoint_root.to_string());
 }
 
 #[tokio::test(flavor = "multi_thread")]

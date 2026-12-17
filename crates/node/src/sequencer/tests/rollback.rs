@@ -16,9 +16,13 @@ fn start(dir: &Path, clock: &Arc<TestClock>, version: ProtocolVersion) -> Sequen
         genesis: genesis_commands(&dev_config().genesis),
         ..sequencer_config(dir, watch::channel(Manifest::default()).0)
     };
-    let mut seq =
-        Sequencer::recover(cfg, Arc::new(EnclaveKey::test_key()), broadcast::channel(16).0, mpsc::unbounded_channel().0)
-            .unwrap();
+    let mut seq = Sequencer::recover(
+        cfg,
+        Arc::new(EnclaveKey::test_key()),
+        broadcast::channel(16).0,
+        mpsc::unbounded_channel().0,
+    )
+    .unwrap();
     seq.activate_protocol_at(version).unwrap();
     seq.genesis(&dev_config().genesis).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();

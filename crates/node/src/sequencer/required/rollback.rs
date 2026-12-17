@@ -24,7 +24,10 @@ impl Sequencer {
             info!(checkpoint, from_ms, to_ms, "resuming after a rollback under a version that records none");
             return Ok(());
         }
-        info!(checkpoint, from_ms, to_ms, "resuming after a rollback: every market reopens through its pre-open window");
+        info!(
+            checkpoint,
+            from_ms, to_ms, "resuming after a rollback: every market reopens through its pre-open window"
+        );
         self.sequence_required("the resumption after a rollback", vec![Command::ResumeAfterRollback(rollback)])
     }
 }

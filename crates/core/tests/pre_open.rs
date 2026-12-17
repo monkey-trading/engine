@@ -15,10 +15,10 @@ mod rollback;
 
 use common::close_spread::{reduce, rest, trade};
 use common::events::{fills, only_fill, rejection};
+use common::f;
 use common::levels::{levels, open_with};
 use common::pre_open::{accepted, genesis, genesis_naming, pre_open_until, reopened_at, tuesday};
 use common::weekend::{OIL, client};
-use common::f;
 use engine_core::command::{Command, OrderKind};
 use engine_core::event::{CancelReason, Event, Reject};
 use engine_core::pre_open::PreOpen;
@@ -136,7 +136,8 @@ fn close_outs_run_at_the_reopening_price_once_its_fills_are_done() {
     let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.account, fill.liquidation, fill.index)).collect();
     assert_eq!(filled, [(b.account, false, f("66.5")), (a.account, true, f("66.5"))], "{events:?}");
     assert_eq!(fills(&events)[0].order_id, b_buy);
-    let close_out = events.iter().position(|event| matches!(event, Event::CloseOut { account, .. } if *account == a.account));
+    let close_out =
+        events.iter().position(|event| matches!(event, Event::CloseOut { account, .. } if *account == a.account));
     let reopened = events.iter().position(|event| matches!(event, Event::MarketReopened { .. }));
     assert!(reopened < close_out, "{events:?}");
 }
