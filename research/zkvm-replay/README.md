@@ -46,37 +46,39 @@ shows.
 ### Cycles per command at 100,000 accounts
 
 One command of each kind a checkpoint interval holds, on the launch book at 100,000 accounts, with
-its pruned witness (`exec-a100k.jsonl`). The cycles were measured with an earlier form of the step,
-which took each subtree off the witness's paths by its hash alone. The step as committed takes each
-by its two children's hashes (see
+its pruned witness (`exec-a100k.jsonl`). These counts are the committed step's: it takes each subtree
+off a witness's paths by its two children's hashes (see
 [What stops a witness leaving out a member](#what-stops-a-witness-leaving-out-a-member)), which adds
-a keccak a subtree to each of the two roots and 32 bytes a subtree to the witness, 17 to 57 KB here.
-The columns "with the subtree check" add that cost at the cycles each witness's parent root took a
-node; every later estimate starts from them:
+a keccak a subtree to each of the two roots and 32 bytes a subtree to the witness. They were measured
+on `engine-core` at commit `3d2fdb356`, protocol version V111, for the SEV-SNP host's proofs; the
+1,000- and 4,000-account books and the mass events below were measured on `d5cd3f64a`, V109, with the
+earlier step, which with the engine's later versions costs about 1 to 6 million SP1 and 20 to 60 million
+RISC Zero cycles less a command:
 
-| Command | Events | Witness | SP1, keccak on its syscall | of which the transition | SP1 with the subtree check, estimated | RISC Zero, keccak in software | RISC Zero with the subtree check, estimated | RISC Zero segments of 2^20 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Market order opening a position | 2 | 126 KB | 23.3M | 3.5M | 24.6M | 89.2M | 111.5M | 93 |
-| Market order adding to an account in every market | 2 | 182 KB | 30.3M | 3.9M | 33.8M | 156.9M | 219.9M | 161 |
-| Limit order that rests | 1 | 123 KB | 22.9M | 3.4M | 24.1M | 86.8M | 108.0M | 90 |
-| Cancel | 1 | 122 KB | 21.2M | 1.8M | 22.4M | 81.2M | 102.4M | 85 |
-| Deposit | 1 | 124 KB | 21.4M | 1.8M | 22.6M | 82.5M | 104.8M | 86 |
-| Withdrawal | 3 | 123 KB | 22.8M | 3.2M | 24.0M | 87.0M | 109.1M | 91 |
-| Price that moves nothing | 0 | 121 KB | 19.7M | 0.5M | 20.8M | 74.2M | 94.3M | 77 |
-| Price closing out an account in every market | 36 | 180 KB | 84.2M | 57.1M | 87.6M | 341.7M | 404.2M | 357 |
-| Signed admin command (benchmark rates) | 22 | 128 KB | 41.6M | 22.4M | 42.7M | 110.5M | 130.2M | 114 |
-| Tick with nothing due | 0 | 119 KB | 19.6M | 0.5M | 20.6M | 73.1M | 92.4M | 76 |
+| Command | Events | Witness | SP1, keccak on its syscall | of which the transition | RISC Zero, keccak in software | RISC Zero segments of 2^20 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Market order opening a position | 2 | 146 KB | 25.4M | 3.4M | 110.9M | 114 |
+| Market order adding to an account in every market | 2 | 239 KB | 36.0M | 3.8M | 217.4M | 221 |
+| Limit order that rests | 1 | 142 KB | 24.8M | 3.4M | 107.6M | 111 |
+| Cancel | 1 | 142 KB | 23.2M | 1.7M | 102.1M | 105 |
+| Deposit | 1 | 144 KB | 23.4M | 1.8M | 104.5M | 108 |
+| Withdrawal | 3 | 144 KB | 24.8M | 3.2M | 108.8M | 112 |
+| Price that moves nothing | 0 | 139 KB | 21.5M | 0.4M | 94.0M | 97 |
+| Price closing out an account in every market | 36 | 237 KB | 86.1M | 53.3M | 370.1M | 386 |
+| Signed admin command (benchmark rates) | 22 | 146 KB | 43.2M | 22.2M | 129.8M | 133 |
+| Tick with nothing due | 0 | 137 KB | 21.3M | 0.4M | 92.0M | 95 |
 
-A step that gives one or two accounts costs 19 to 20 million SP1 cycles before the command does
-anything (26 to 27 million for an account holding every market): decoding the engine's JSON for the
+A step that gives one or two accounts costs 20 to 22 million SP1 cycles before the command does
+anything (32 to 33 million for an account holding every market): decoding the engine's JSON for the
 state outside the accounts (7.0M), re-encoding and checking each leaf given (4.8M), writing the
-leaves every root writes and those the command changes (4.6M), and the two roots (1.5M). The
-transition itself is 0.5M for a quiet price, 1.8M to 3.9M for a signed request with its secp256k1
-recovery, 22.4M for the signed admin command with its ECDSA and ML-DSA-65 checks, and 57M to close
-out an account holding every market. The same commands at 1,000 accounts cost about 1 million cycles
-less in SP1 and 9 million less in RISC Zero, whose software keccak makes the paths' seven extra
-levels cost more. SP1's keccak syscall halves a typical step: a cancel at 1,000 accounts is 38.4M
-cycles with keccak in software and 20.3M on the syscall (`exec-sp1.jsonl`).
+leaves every root writes and those the command changes (4.7M), and the two roots (3.2M). The
+transition itself is 0.4M for a quiet price, 1.7M to 3.8M for a signed request with its secp256k1
+recovery, 22.2M for the signed admin command with its ECDSA and ML-DSA-65 checks, and 53M to close
+out an account holding every market. On the earlier step, the same commands at 1,000 accounts cost
+about 1 million cycles less in SP1 and 9 million less in RISC Zero than at 100,000, whose software
+keccak makes the paths' seven extra levels cost more. SP1's keccak syscall halves a typical step: a
+cancel at 1,000 accounts is 38.4M cycles with keccak in software and 20.3M on the syscall
+(`exec-sp1.jsonl`).
 
 A checkpoint interval at launch flow, about 100,000 commands over about 19 minutes at the 87
 commands a second `ops/runbooks/sev-snp-host.md` projects, is about three quarters prices and a
@@ -388,7 +390,7 @@ The one patch adds a module of accessors that read out the leaf writes a root co
 keys and value hashes; it changes no transition and no root, and only the step calls it. The
 precompiles each zkVM offers for what the engine hashes and checks:
 
-| Operation in the engine | SP1 6.10.0 | RISC Zero 3.1.0 | Used here |
+| Operation in the engine | SP1 6.10.0 | RISC Zero 3.2.0 | Used here |
 | --- | --- | --- | --- |
 | keccak-256 (state tree, EIP-712, events) | keccak-f syscall, through SP1's patch of `sha3` 0.10 | keccak circuit (`sys_keccak`), proved apart and joined as an assumption | SP1's, which halves a typical step |
 | SHA-256 (the command prefix) | SHA-256 extend and compress syscalls, through SP1's patch of `sha2` | SHA-256 accelerator, through RISC Zero's patch of `sha2` | not needed by the step as built |
@@ -444,7 +446,7 @@ searching the Fiat-Shamir transcript for a lucky set of queries gains Grover's s
 the known bound for such arguments in the quantum random oracle model (Chiesa, Manohar and Spooner,
 2019) loses up to half the bits of query soundness, the same factor symmetric keys lose.
 
-| | SP1 6.10.0 compressed | RISC Zero 3.1.0 succinct |
+| | SP1 6.10.0 compressed | RISC Zero 3.2.0 succinct |
 | --- | --- | --- |
 | Hash | Poseidon2 over KoalaBear, width 16 | Poseidon2 over BabyBear, width 24 |
 | Commitment | basefold over multilinear polynomials, rate 1/4 | FRI, rate 1/4, folding by 16 |
@@ -466,7 +468,7 @@ release. From each project's GitHub security advisories:
 
 | zkVM | Published | Severity | What a prover could do | Fixed in |
 | --- | --- | --- | --- | --- |
-| RISC Zero | 2026-12-15 | Critical | forge composite, succinct and Groth16 receipts for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0; **3.1.0, the version measured here, is affected** |
+| RISC Zero | 2026-12-15 | Critical | forge composite, succinct and Groth16 receipts for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0, the version measured here; 3.1.0 is affected |
 | RISC Zero | 2026-11-11 | Critical | have the Groth16 verifier accept a chosen invalid claim (GHSA-g6qg-9j8p-7j87) | |
 | RISC Zero | 2025-10-01 | Critical | break guest memory safety through `sys_read` (GHSA-jqq4-c7wq-36h7) | |
 | RISC Zero | 2025-06-18 | Critical | an under-constrained zkVM circuit (GHSA-g3qg-6746-3mg9) | |
@@ -603,8 +605,9 @@ The study's guest is the step a dispute's last move proves (`step/`):
 
 One patch, `patches/engine-core-witness.patch`, exposes the leaf writes a root takes as keys and
 value hashes, which engine-core keeps private to the crate. `scripts/prepare-core.sh` copies the
-source and applies the patch under `build/`. Everything here was measured on commit `d5cd3f64a`,
-whose latest protocol version is V109.
+source and applies the patch under `build/`. The 1,000- and 4,000-account books and the mass events were
+measured on commit `d5cd3f64a`, whose latest protocol version is V109, and the 100,000-account books, the
+proofs and the cycles they prove on commit `3d2fdb356`, whose latest is V111.
 
 ### Witnesses
 
@@ -631,10 +634,12 @@ The guests run in each zkVM's executor (`hosts/`, `scripts/execute.sh`), which r
 each phase of the step. The SP1 guest is measured on SP1's patch of the `sha3` crate, which runs
 every keccak-f permutation the engine takes on SP1's syscall (`guests/sp1-keccak`), and for four
 commands without it (`guests/sp1`). Proofs run on the CPU only, one at a time, under a watchdog
-(`scripts/capped.sh`) that stops a run whose memory, the physical footprint on macOS
-(`scripts/footprint.py`), passes a cap. Where the step did not fit the cap, a small guest that runs
-a loop for as many rounds as its input says (`guests/sp1-loop`, `guests/risc0-loop`) measures each
-prover's rate and the size of its final proof, which is the same for every program.
+(`scripts/measure.py`) that stops a run whose memory, the physical footprint on macOS and the resident
+set on Linux (`scripts/footprint.py`), passes a cap, or whose time passes a limit, and records the wall
+time, the CPU time of every thread, the peak memory and the load average. The laptop's runs of the
+original study used `scripts/capped.sh`, which records the peak alone. A small guest that runs a loop for
+as many rounds as its input says (`guests/sp1-loop`, `guests/risc0-loop`) measures each prover's size
+of final proof, which is the same for every program, and where a step did not fit the cap, its rate.
 
 ### Verification gas
 
@@ -679,10 +684,10 @@ permutation and absorbs 64 bytes of opened values in one, plus calldata and an e
 
 ## Re-running
 
-You need macOS on Apple silicon (`fetch-toolchains.sh` pins the zkVMs' toolchains and `protoc` for
-it alone; other platforms need their own archives and checksums), a Rust toolchain, Python 3, and
-Foundry for the gas parts. The guest toolchains and `protoc` download at pinned tags, each checked
-against its SHA-256:
+You need macOS on Apple silicon or Linux on x86_64 (`fetch-toolchains.sh` pins the zkVMs' toolchains
+and `protoc` for those two and stops on any other platform, which needs its own archives and
+checksums), a Rust toolchain, a C compiler, Python 3, and Foundry for the gas parts. The guest
+toolchains and `protoc` download at pinned tags, each checked against its SHA-256:
 
 ```shell
 research/zkvm-replay/scripts/fetch-toolchains.sh <toolchains dir>
@@ -691,8 +696,8 @@ research/zkvm-replay/scripts/build-guests.sh <toolchains dir> <target dir>
 
 Build the hosts in release, SP1's with `PROTOC=<toolchains dir>/protoc/bin/protoc`. On a Mac without
 Xcode's Metal compiler, build RISC Zero's with `PATH=research/zkvm-replay/scripts/no-metal:$PATH`.
-That stand-in compiles empty Metal kernels, which RISC Zero 3.1.0 never loads, since it proves on
-the CPU on macOS.
+That stand-in compiles empty Metal kernels, which RISC Zero never loads when it proves on the CPU on
+macOS. Linux needs neither.
 
 ```shell
 (cd research/zkvm-replay/hosts/sp1 && CARGO_TARGET_DIR=<target dir>/host-sp1 cargo build --release --locked)
@@ -700,8 +705,9 @@ the CPU on macOS.
 ```
 
 Capture the commands, build the witnesses and execute them. A 100,000-account book's capture takes
-about 3 GB of disk, and building its pruned witnesses peaked at 11 GB of memory, because the
-rollover's pruned witness holds nearly every account:
+about 3 GB of disk. Building all its witnesses, the full ones included, took 31 minutes on the SEV-SNP
+host and peaked at 8 GB of memory (11 GB for the pruned ones on a laptop), because the rollover's
+pruned witness holds nearly every account:
 
 ```shell
 cd research/zkvm-replay
@@ -731,16 +737,30 @@ python -I analysis/mass.py <results>        # the mass events
 python -I analysis/cycles.py <results> > <results>/cycles.csv
 ```
 
-Prove one witness from the witness root under a memory cap in MiB. For a loop guest, the witness is
-eight bytes, the rounds as a little-endian integer:
+Prove one witness from the witness root with `scripts/measure.py`, which runs the host program under a
+memory cap in MiB and appends one JSON line to a results file: the wall time, the CPU time of every
+thread, the peak memory, the load average and the proof's size and cycles (`MEASURE_TIMEOUT_S` stops a
+run after that many seconds). For a loop guest, the witness is eight bytes, the rounds as a
+little-endian integer. SP1's prover starts several workers with buffers that together passed 57 GB on
+the 100,000-account order at its defaults, so the SP1 runs here set one worker of each kind and small
+buffers; `results/proofs.jsonl` records each run's settings:
 
 ```shell
-scripts/capped.sh 8000 <target dir>/host-sp1/release/zkreplay-host-sp1 prove \
+export SP1_WORKER_NUM_CORE_WORKERS=1 SP1_WORKER_CORE_BUFFER_SIZE=1 SP1_WORKER_NUM_SPLICING_WORKERS=1 \
+  SP1_WORKER_SPLICING_BUFFER_SIZE=1 SP1_WORKER_NUM_DEFERRED_WORKERS=1 SP1_WORKER_NUM_SETUP_WORKERS=1 \
+  SP1_WORKER_SETUP_BUFFER_SIZE=1 SP1_WORKER_NUM_PREPARE_REDUCE_WORKERS=1 SP1_WORKER_PREPARE_REDUCE_BUFFER_SIZE=1 \
+  SP1_WORKER_NUM_RECURSION_EXECUTOR_WORKERS=1 SP1_WORKER_RECURSION_EXECUTOR_BUFFER_SIZE=1 \
+  SP1_WORKER_NUM_RECURSION_PROVER_WORKERS=1 SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE=1 \
+  SP1_WORKER_NUMBER_OF_GAS_EXECUTORS=1 ELEMENT_THRESHOLD=67108864 TRACE_CHUNK_SLOTS=2 \
+  MINIMAL_TRACE_CHUNK_THRESHOLD=4194304 GAS_TRACE_CHUNK_SLOTS=1 GAS_TRACE_CHUNK_THRESHOLD=16777216
+python -I scripts/measure.py sp1-order-a100k 56000 <results>/proofs.jsonl \
+  <target dir>/host-sp1/release/zkreplay-host-sp1 prove \
   <target dir>/sp1-keccak/riscv64im-succinct-zkvm-elf/release/zkreplay-guest-sp1-keccak \
   a100k/order_open.pruned.bin compressed <proof>
-scripts/capped.sh 8000 <target dir>/host-risc0/release/zkreplay-host-risc0 prove \
+python -I scripts/measure.py risc0-order-a100k 56000 <results>/proofs.jsonl \
+  <target dir>/host-risc0/release/zkreplay-host-risc0 prove \
   <target dir>/risc0/riscv32im-risc0-zkvm-elf/release/zkreplay-guest-risc0 \
-  a100k/order_open.pruned.bin succinct poseidon2 18 <receipt>
+  a100k/order_open.pruned.bin succinct poseidon2 20 <receipt>
 ```
 
 Measure the gas parts with `forge test -vv` in `gas/`, after `python -I gas/unrolled.py >
