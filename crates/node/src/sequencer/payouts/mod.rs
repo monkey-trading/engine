@@ -100,6 +100,7 @@ impl Sequencer {
                 .context("immutable approval lacks its validated event order")?;
             let mut payout = Payout::new(approval, index);
             payout.recovered = true;
+            gate.times_stale |= latest.is_some();
             if let Some(latest) = latest {
                 payout.authorize(latest);
             }
@@ -244,6 +245,7 @@ impl Sequencer {
             if observed.claimed {
                 gate.schedule.retire(payout.order);
                 gate.payouts.remove(&key);
+                gate.times_stale = true;
                 // A recovered approval can be paid before a held checkpoint would have proved it.
                 gate.unproved.remove(&key);
                 if let Some(registry) = &gate.approvals {
@@ -314,6 +316,7 @@ impl Sequencer {
             gate.schedule.selected(order);
         }
         let batch = releases.len();
+        self.gate.as_mut().expect("checkpoint gate exists").times_stale |= batch > 0;
         for (key, approval, authorization) in releases {
             let withdrawal = self.signed_payout(approval, authorization)?;
             self.record(LogEntry::Withdrawal(withdrawal.clone()))?;

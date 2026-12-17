@@ -18,6 +18,7 @@ impl Gate {
     /// Error cases:
     /// - the times registry is poisoned
     fn sync_times(&mut self) -> anyhow::Result<()> {
+        self.times_stale = false;
         let named: BTreeSet<u64> = self.payouts.values().filter_map(Payout::checkpoint_seq).collect();
         self.times.retain(|seq, _| named.contains(seq));
         let Some(wanted) = &self.times_wanted else { return Ok(()) };
@@ -40,13 +41,14 @@ impl Payout {
 }
 
 impl Sequencer {
-    /// Asks the worker for the times of the checkpoints unpaid authorizations name that it has not read.
+    /// Asks the worker for the times of the checkpoints unpaid authorizations name that it has not read, once a
+    /// payout's authorization changed or a payout left, so an observation that changed nothing scans no payout.
     /// Error cases:
     /// - the times registry is poisoned
     pub(in crate::sequencer) fn sync_payout_times(&mut self) -> anyhow::Result<()> {
         match &mut self.gate {
-            Some(gate) => gate.sync_times(),
-            None => Ok(()),
+            Some(gate) if gate.times_stale => gate.sync_times(),
+            _ => Ok(()),
         }
     }
 
