@@ -1,0 +1,18 @@
+Thu Dec 17 16:33:28 UTC 2026
+Linux test-host 7.0.0-44-generic #44-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov  6 02:38:04 UTC 2026 x86_64 GNU/Linux
+48
+               total        used        free      shared  buff/cache   available
+Mem:              93          19          13           0          77          74
+Swap:              7           0           7
+Model name:                              AMD EPYC 8224P 24-Core Processor
+Thread(s) per core:                      2
+Core(s) per socket:                      24
+Socket(s):                               1
+CPU(s) scaling MHz:                      55%
+CPU max MHz:                             3009.3821
+CPU min MHz:                             1500.0000
+L3 cache:                                64 MiB (4 instances)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-47
+ 16:33:28 up 10 days, 21:50,  3 users,  load average: 10.72, 4.60, 3.81
+cpu MHz		: 1500.000
