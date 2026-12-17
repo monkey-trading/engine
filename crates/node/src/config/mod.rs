@@ -47,6 +47,8 @@ pub(crate) use custody::check_providers;
 pub use custody::{EvmCustodySection, FaultProofCustodySection, FinalityTag, RpcProviderSection, VoteCustodySection};
 mod feeds;
 pub use feeds::*;
+mod key_pair;
+pub use key_pair::KeyPairSection;
 mod genesis;
 pub use genesis::{Benchmark, Genesis, KnockOutListings};
 mod knock_outs;
@@ -467,6 +469,8 @@ mod api_tests;
 mod custody_tests;
 #[cfg(test)]
 mod feeds_tests;
+#[cfg(test)]
+mod key_pair_tests;
 #[cfg(test)]
 mod marks_tests;
 #[cfg(test)]

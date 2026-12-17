@@ -450,8 +450,9 @@ impl NodeConfig {
     /// environment is the measured kernel command line, so such a field could never be set, and a
     /// host that could set one would choose the secret.
     /// Error cases:
-    /// - `production` is set and `alerts.critical.url_env`, `alerts.warning.url_env`, or a vendor
-    ///   connection's `api_key_env` is set
+    /// - `production` is set and `alerts.critical.url_env`, `alerts.warning.url_env`, a vendor
+    ///   connection's `api_key_env`, or an Alpaca connection's `key_pair.key_id_env` or
+    ///   `key_pair.secret_key_env` is set
     fn refuse_environment_secrets(&self, production: bool) -> anyhow::Result<()> {
         let routes =
             [("alerts.critical.url_env", &self.alerts.critical), ("alerts.warning.url_env", &self.alerts.warning)];
@@ -460,14 +461,8 @@ impl NodeConfig {
             .filter(|(_, route)| route.as_ref().is_some_and(|route| route.url_env.is_some()))
             .map(|(field, _)| field.to_owned())
             .collect();
-        fields.extend(
-            self.feeds
-                .venues
-                .iter()
-                .flat_map(|venues| &venues.connections)
-                .filter(|connection| connection.api_key_env.is_some())
-                .map(|connection| format!("{} api_key_env", connection.venue.name())),
-        );
+        let connections = self.feeds.venues.iter().flat_map(|venues| &venues.connections);
+        fields.extend(connections.flat_map(|connection| connection.environment_fields()));
         if production && !fields.is_empty() {
             bail!(
                 "a production build reads secrets only from a delivered bundle, not the environment: {}",

@@ -1302,9 +1302,10 @@ an index: load only the rule whose hint matches the current action.
   LogHeads contract, the operators to follow and their ML-DSA key id, and alert routing.
   A field reads a delivered secret by name, never its value: `{name}` in a URL's path or query,
   `api_key_secret`, a CME connection's `oauth.client_id_secret` and `oauth.client_secret_secret` (none in the production template), an
-  Alpaca connection's `key_pair.key_id_secret` and `key_pair.secret_key_secret`, or
-  `url_secret`, with `[tee.sealing.secrets]` to receive them; a `production` build
-  refuses `api_key_env` and `url_env`, but for `run --standby`, which no enclave runs.
+  Alpaca connection's `key_pair.key_id_secret` and `key_pair.secret_key_secret` (in a development build the
+  variables `key_pair.key_id_env` and `key_pair.secret_key_env` name them instead, both or neither, never beside the
+  secrets), or `url_secret`, with `[tee.sealing.secrets]` to receive them; a `production` build
+  refuses `api_key_env`, `key_id_env`, `secret_key_env` and `url_env`, but for `run --standby`, which no enclave runs.
   `test-keys.toml` lists the keys whose private keys the repo publishes for development (the dev
   configs' operator key, explicit published mock enclave signer, shared access-source test
   authority, and Anvil's default accounts); a node whose TEE is not the mock refuses them

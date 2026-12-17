@@ -12,7 +12,7 @@ use engine_core::types::MarketId;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::http::Uri;
 
-use crate::config::{SecretName, SecretValue};
+use crate::config::{KeyPairSection, SecretName, SecretValue};
 use crate::feeds::check_cme_symbol;
 
 /// Massive's real-time WebSocket endpoints, one per asset class, by path.
@@ -158,18 +158,6 @@ pub struct OAuthSection {
     pub client_secret_secret: SecretName,
 }
 
-/// An API key ID and its secret key, each a delivered secret: a production build reads no
-/// credential from the environment, and until both are delivered the connection stays off, under
-/// `secret_missing`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KeyPairSection {
-    /// The delivered secret holding the API key ID.
-    pub key_id_secret: SecretName,
-    /// The delivered secret holding the API secret key.
-    pub secret_key_secret: SecretName,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VenueSymbol {
@@ -306,6 +294,8 @@ impl VenueConnection {
         });
         let key_pair = self.key_pair.iter().flat_map(|pair| {
             [("key_pair.key_id_secret", &pair.key_id_secret), ("key_pair.secret_key_secret", &pair.secret_key_secret)]
+                .into_iter()
+                .filter_map(|(field, name)| name.as_ref().map(|name| (field, name)))
         });
         api_key.chain(oauth).chain(key_pair)
     }
@@ -336,7 +326,8 @@ impl VenuesSection {
     /// - an API key missing for a vendor or given for a public venue
     /// - an OAuth login missing for CME or given for another venue, or its token URL not `https://`
     ///   on the venue's own domain
-    /// - a key pair missing for Alpaca or given for another venue, or an Alpaca URL other than its
+    /// - a key pair missing for Alpaca or given for another venue, half named or named as both environment
+    ///   variables and delivered secrets, or an Alpaca URL other than its
     ///   consolidated `/v2/sip` feed
     /// - a CME symbol that does not name, as `<product>:<YYYYMM>`, the contract it quotes
     /// - a symbol, or a market and contract, listed twice on one connection, or a URL listed twice
@@ -361,6 +352,9 @@ impl VenuesSection {
                 conn.key_pair.is_some() == conn.venue.needs_key_pair(),
                 "{name} key_pair must be set exactly for alpaca"
             );
+            if let Some(pair) = &conn.key_pair {
+                pair.validate(name)?;
+            }
             conn.validate_endpoint()?;
             // A venue's alerts name the connection by its URL, so no two of its connections share one.
             ensure!(endpoints.insert((conn.venue, conn.url.as_str())), "{name} lists url {} twice", conn.url);

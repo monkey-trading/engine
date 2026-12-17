@@ -6,6 +6,7 @@ use super::*;
 use chrono::DateTime;
 use engine_core::futures::FuturesContract;
 
+use super::key_pair_tests::{ENV_PAIR, with_alpaca_pair};
 use crate::test_support::DEV_CONFIG as DEV;
 
 /// The vendor connections that quote the dev genesis' FX, index, commodity, and share markets, as a
@@ -320,7 +321,7 @@ fn alpaca_settings_that_would_fail_or_could_be_forged_are_refused() {
         ("coinbase key_pair must be set exactly for alpaca", |c| c[0].key_pair = c[2].key_pair.clone()),
         ("alpaca api_key_env must be set exactly for a vendor", |c| c[2].api_key_env = Some("ALPACA_KEY".into())),
         ("alpaca api_key_env must be set exactly for a vendor", |c| {
-            c[2].api_key_secret = c[2].key_pair.as_ref().map(|pair| pair.key_id_secret.clone())
+            c[2].api_key_secret = c[2].key_pair.as_ref().and_then(|pair| pair.key_id_secret.clone())
         }),
         // A single exchange's feed, a delayed one, an ATS's, and Alpaca's own overnight prices are
         // not the consolidated quote.
@@ -348,14 +349,18 @@ fn alpaca_settings_that_would_fail_or_could_be_forged_are_refused() {
     }
 }
 
-// Runs in the production lane too, which filters on `production_build`: no build reads Alpaca's
-// key ID or secret key from a value in the file or the environment, only from a delivered bundle.
+// Runs in the production lane too, which filters on `production_build`: a production build reads
+// Alpaca's key ID and secret key only from a delivered bundle, and no build takes them as values.
 #[test]
 fn a_production_build_reads_alpaca_credentials_only_as_delivered_secrets() {
-    let cfg = with_alpaca();
-    cfg.refuse_environment_secrets_at_load(true).unwrap();
+    with_alpaca().refuse_environment_secrets_at_load(true).unwrap();
+    let cfg = with_alpaca_pair(ENV_PAIR);
+    cfg.refuse_environment_secrets_at_load(false).unwrap();
+    let err = cfg.refuse_environment_secrets_at_load(true).unwrap_err().to_string();
+    assert!(err.contains("alpaca key_pair.key_id_env") && err.contains("alpaca key_pair.secret_key_env"), "{err}");
+    assert!(!err.contains("ALPACA_KEY_ID"), "the variable's name is not the point: {err}");
     let base = "key_id_secret = 'a'\nsecret_key_secret = 'b'";
-    for (field, value) in [("key_id_env", "'ALPACA_KEY_ID'"), ("key_id", "'AK123'"), ("secret_key", "'secret'")] {
+    for (field, value) in [("key_id", "'AK123'"), ("secret_key", "'secret'")] {
         let err = toml::from_str::<KeyPairSection>(&format!("{base}\n{field} = {value}")).unwrap_err().to_string();
         assert!(err.contains(&format!("unknown field `{field}`")), "{field}: {err}");
     }
@@ -363,9 +368,13 @@ fn a_production_build_reads_alpaca_credentials_only_as_delivered_secrets() {
 
 // ── Helpers ──
 
+pub(super) fn conn_with_secrets() -> KeyPairSection {
+    toml::from_str("key_id_secret = 'a'\nsecret_key_secret = 'b'").unwrap()
+}
+
 /// The committed dev config taking delivered secrets, with an Alpaca connection after its crypto
 /// venues that quotes Apple and Microsoft.
-fn with_alpaca() -> NodeConfig {
+pub(super) fn with_alpaca() -> NodeConfig {
     with_connection(
         r#"
 [[feeds.venues.connections]]
@@ -433,7 +442,7 @@ fn a_connection_that_carries_a_key_warms_only_when_its_config_says_so() {
     );
     assert!(conn.keyed() && !conn.warms(), "an OAuth login");
     conn.oauth = None;
-    conn.key_pair = Some(toml::from_str("key_id_secret = 'a'\nsecret_key_secret = 'b'").unwrap());
+    conn.key_pair = Some(conn_with_secrets());
     assert!(conn.keyed() && !conn.warms(), "a key pair");
     conn.warm = Some(true);
     assert!(conn.warms(), "warm = true warms a keyed connection");

@@ -79,7 +79,7 @@ fn the_share_markets_are_quoted_by_massive_and_alpacas_consolidated_feed() {
     assert_eq!(alpaca.url, "wss://stream.data.alpaca.markets/v2/sip");
     let pair = alpaca.key_pair.as_ref().expect("Alpaca's key pair");
     assert_eq!(
-        (pair.key_id_secret.to_string(), pair.secret_key_secret.to_string()),
+        (pair.key_id_secret.as_ref().unwrap().to_string(), pair.secret_key_secret.as_ref().unwrap().to_string()),
         ("alpaca_key_id".into(), "alpaca_secret_key".into())
     );
     let stocks = venues.connections.iter().find(|conn| conn.url == "wss://socket.massive.com/stocks").expect("stocks");

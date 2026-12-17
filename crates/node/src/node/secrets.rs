@@ -99,16 +99,29 @@ impl Delivered {
     /// `connection`'s API key: the delivered one it names, or the variable it names.
     /// Error cases:
     /// - a named variable is unset or empty
+    #[cfg(test)]
     pub(crate) fn api_key(&self, connection: &VenueConnection) -> anyhow::Result<Option<ApiKey>> {
+        self.api_key_with(connection, |var| std::env::var(var).ok())
+    }
+
+    /// `api_key`, with variables looked up through `env`.
+    /// Error cases:
+    /// - see `api_key`
+    fn api_key_with(
+        &self,
+        connection: &VenueConnection,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Option<ApiKey>> {
         match &connection.api_key_secret {
             Some(name) => Ok(self.values.get(name).map(ApiKey::delivered)),
-            None => connection.api_key(|var| std::env::var(var).ok()),
+            None => connection.api_key(env),
         }
     }
 
     /// What `connection` authenticates with: a client of its token endpoint, over TLS with `tls` and
     /// bounded by `timeout`, with the delivered OAuth secrets it names, or the delivered key ID and
-    /// secret key it names, or its API key, or nothing.
+    /// secret key it names, or the key ID and secret key from the variables it names, or its API key,
+    /// or nothing.
     /// Error cases:
     /// - a named OAuth or key pair secret is not delivered (see `withholds`), or the token endpoint's
     ///   client cannot be built
@@ -119,15 +132,34 @@ impl Delivered {
         tls: &ClientConfig,
         timeout: Duration,
     ) -> anyhow::Result<Credentials> {
+        self.credentials_with(connection, tls, timeout, |var| std::env::var(var).ok())
+    }
+
+    /// `credentials`, with variables looked up through `env`.
+    /// Error cases:
+    /// - see `credentials`
+    pub(crate) fn credentials_with(
+        &self,
+        connection: &VenueConnection,
+        tls: &ClientConfig,
+        timeout: Duration,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Credentials> {
         let delivered = |name: &SecretName| {
             self.values.get(name).map(ApiKey::delivered).with_context(|| format!("secret {name} is not delivered"))
         };
         if let Some(pair) = &connection.key_pair {
-            let (key_id, secret_key) = (delivered(&pair.key_id_secret)?, delivered(&pair.secret_key_secret)?);
+            let (key_id, secret_key) = match (&pair.key_id_secret, &pair.secret_key_secret) {
+                (Some(id), Some(secret)) => (delivered(id)?, delivered(secret)?),
+                // A load checks that a pair not naming secrets names both variables.
+                _ => pair
+                    .from_env(env)?
+                    .with_context(|| format!("{} key_pair names no source", connection.venue.name()))?,
+            };
             return Ok(Credentials::KeyPair { key_id, secret_key });
         }
         let Some(oauth) = &connection.oauth else {
-            return Ok(self.api_key(connection)?.map_or(Credentials::Public, Credentials::ApiKey));
+            return Ok(self.api_key_with(connection, env)?.map_or(Credentials::Public, Credentials::ApiKey));
         };
         let (id, secret) = (delivered(&oauth.client_id_secret)?, delivered(&oauth.client_secret_secret)?);
         Ok(Credentials::OAuth(OAuthClient::new(&oauth.token_url, id, secret, tls, timeout)?))
