@@ -1,15 +1,16 @@
 //! Daily snapshots for a log no node published them for, written at the checkpoints its replay passes:
 //! for the tests and the bench of a replay in ranges.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use engine_core::Engine;
-use engine_core::types::Millis;
+use engine_core::types::{AccountId, Millis};
 
 use crate::daily_snapshots::{Job, Signing, publish_now};
-use crate::log::{self, Checkpoint, LogEntry, SegmentedLog};
+use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry, SegmentedLog};
 use crate::sequencer::replay::Replay;
 use crate::snapshot::sealing::Encoding;
+use crate::tee::EnclaveKey;
 
 /// Replays the log directory at `path` whole from `base`'s state, and at each checkpoint at which `due`,
 /// given the checkpoint and its sequenced time, says one is due, publishes the engine there into `out` as a
@@ -57,6 +58,29 @@ pub(in crate::sequencer) fn snapshot_log_under(
     });
     replay.settled(read)?;
     Ok(published)
+}
+
+/// A funded log the test sequencer writes into `run`'s `log`, the test key signing and sealing it in `domain`, and the
+/// daily snapshots of it published into `run`'s `snapshots` at its checkpoints counted from 1 in `at`
+/// (`snapshot_funded_log`): the log's directory and the snapshots'.
+pub(crate) fn funded_log_with_snapshots(run: &Path, domain: CheckpointDomain, at: &[usize]) -> (PathBuf, PathBuf) {
+    let (log, snapshots) = (run.join("log"), run.join("snapshots"));
+    crate::sequencer::fixture_tests::write_funded_log(&log, 4);
+    snapshot_funded_log(&log, &snapshots, domain, at);
+    (log, snapshots)
+}
+
+/// Publishes into `snapshots` the daily snapshots of the log in `log`, which the test key signs and seals in `domain`,
+/// at its checkpoints counted from 1 in `at`, each carrying the replay state there.
+pub(crate) fn snapshot_funded_log(log: &Path, snapshots: &Path, domain: CheckpointDomain, at: &[usize]) {
+    let trusting = Replay::with_trust(Some(domain), Some(AccountId(EnclaveKey::test_key().address())));
+    let mut seen = 0;
+    let published = snapshot_log_under(trusting, Engine::default(), log, (snapshots, &Signing::for_tests()), |_, _| {
+        seen += 1;
+        at.contains(&seen)
+    })
+    .expect("the snapshots publish");
+    assert_eq!(published, at.len());
 }
 
 /// Rewrites the daily snapshot at `file` in the format before the one that carries the replay state, which

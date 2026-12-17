@@ -116,11 +116,16 @@ pub struct Coverage {
     pub after: u64,
     /// Whether every seal verified under a key the replay expected; otherwise the cover is unchecked.
     pub checked: bool,
+    /// Whether a replay in ranges gave it, which checks each range's seals apart and the cover across them not at all.
+    pub in_ranges: bool,
 }
 
 impl std::fmt::Display for Coverage {
-    /// "PQ-covered through seq N; M commands after it", or that the cover is unchecked.
+    /// "PQ-covered through seq N; M commands after it", or that the cover is unchecked, as a replay in ranges leaves it.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.in_ranges {
+            return f.write_str("PQ cover unchecked: a replay in ranges checks each range's seals apart");
+        }
         if !self.checked {
             return f.write_str("PQ cover unchecked: no expected ML-DSA key for the log's signers");
         }
@@ -259,6 +264,12 @@ impl Cover {
         Ok(())
     }
 
+    /// Whether the replay computed the cumulative prefix after the command at `seq` it holds, which a seal over it
+    /// names: a range of an audit from a snapshot that carries no replay state computes none.
+    pub(crate) fn prefix_known(&self, seq: u64) -> bool {
+        self.held.iter().any(|held| held.command.seq == seq && held.known_prefix)
+    }
+
     /// Records the cumulative prefix after the last command taken, which the replay computes after it.
     pub(crate) fn prefix(&mut self, prefix: B256) {
         if let Some(held) = self.held.back_mut() {
@@ -394,7 +405,7 @@ impl Cover {
     pub(crate) fn coverage(&self) -> Coverage {
         let required = !self.expected.is_empty();
         let checked = required && self.unchecked == 0 && self.sealed_by.keys().all(|signer| self.requires(signer));
-        Coverage { through: self.sealed.map(|sealed| sealed.seq), after: self.after, checked }
+        Coverage { through: self.sealed.map(|sealed| sealed.seq), after: self.after, checked, in_ranges: false }
     }
 
     /// The last seal `signer` wrote in the log, for its next seal's `previous`.

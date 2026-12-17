@@ -141,7 +141,7 @@ pub(super) fn stitch(
     if let Trust::Custody { parent, .. } = trust {
         ensure!(!parent.has_checkpoint || anchored, "public log is shorter than or omits the finalized vault anchor");
     }
-    let coverage = crate::sequencer::Coverage { checked: false, ..last.origin.coverage() };
+    let coverage = crate::sequencer::Coverage { checked: false, in_ranges: true, ..last.origin.coverage() };
     Ok(Audited {
         coverage,
         commands,

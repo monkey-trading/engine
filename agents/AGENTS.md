@@ -587,7 +587,10 @@ an index: load only the rule whose hint matches the current action.
   `--custody-config` none starts after the vault's finalized checkpoint, whose checkpoints to ask the vault about come
   from a scan of the log's segments, one per core at a time, that parses only what are not commands (`log/scan.rs`),
   and each schema-4 snapshot a range went on from checked against the vault's epoch pairs for its checkpoint, whatever
-  key `--signer` names, as the log's ML-DSA halves are (`replay_audit/pq/snapshots.rs`);
+  key `--signer` names, as the log's ML-DSA halves are (`replay_audit/pq/snapshots.rs`); each range checks its seals
+  as `--every-seal` says and holds them to the ML-DSA keys `--pq-key` and the attestations name, a snapshot's replay
+  state refused for carrying another key for such a signer, and only the last range requires its signers' runs
+  covered by their seals, the cover across ranges unchecked;
   `sequencer/recovery_scale/daily.rs` is its dev scenario), and the start from the newest usable daily snapshot
   and the log after it (`node/recovery/snapshot.rs`, `daily_snapshots/start.rs`, `Replay::replay_after` in
   `sequencer/replay/resumed.rs`: schema 4, signed on both halves by the pair the vault records for its checkpoint, its
@@ -2047,7 +2050,8 @@ Run from the repo root:
   the first and last of each run; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
   `TMPDIR` through the node and the bucket it redirects to, `--jobs` ranges at once (one per two physical cores,
-  `default_jobs`)
+  `default_jobs`), each range's seals checked and held to the keys as a whole replay's, with `--every-seal` on its own
+  `--replay-workers` threads
 - History retention dev scenario: `./scripts/dev-history-retention.sh` (needs only Cargo; a node with `[snapshots]`
   and a ten-minute `history.retention` takes deposits for six retentions on a test clock while two recovery caches
   pin its recent versions; once its first events expire the authenticated index's file stops growing while the log

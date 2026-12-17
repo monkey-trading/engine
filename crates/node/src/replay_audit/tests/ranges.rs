@@ -31,7 +31,10 @@ fn withdrawals_that_name_what_came_before_their_range_replay_as_the_whole_log_do
     let pinned = Trust::Pinned { domain: Some(ranged.domain), signer: Some(signer) };
     let whole = crate::sequencer::replay_path_with_trust(&ranged.dir, Some(ranged.domain), Some(signer), seals())
         .expect("the whole log replays under its signer");
-    agree(Audited::from(whole), replay_ranges(&ranged.dir, &ranged.snapshots, pinned, jobs()).expect("in ranges"));
+    agree(
+        Audited::from(whole),
+        replay_ranges(&ranged.dir, &ranged.snapshots, pinned, unkeyed(), jobs()).expect("in ranges"),
+    );
 
     let (parent, authorities) = ranged.history();
     let whole = crate::sequencer::replay_path_with_authorities(
@@ -44,7 +47,7 @@ fn withdrawals_that_name_what_came_before_their_range_replay_as_the_whole_log_do
     )
     .expect("the whole log replays under the vault's history");
     let custody = Trust::Custody { domain: ranged.domain, signer, parent, authorities };
-    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, jobs()).expect("in ranges");
+    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, unkeyed(), jobs()).expect("in ranges");
     let files: Vec<PathBuf> =
         crate::daily_snapshots::list(&ranged.snapshots).unwrap().into_iter().map(|(_, file)| file).collect();
     assert_eq!(in_ranges.snapshots, files, "the snapshot the range went on from");
@@ -61,7 +64,8 @@ fn a_payout_naming_a_checkpoint_no_earlier_range_holds_is_refused() {
         .err()
         .expect("the whole replay refuses it");
     let trust = Trust::Pinned { domain: Some(ranged.domain), signer: Some(signer) };
-    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, trust, jobs()).err().expect("refused in ranges");
+    let in_ranges =
+        replay_ranges(&ranged.dir, &ranged.snapshots, trust, unkeyed(), jobs()).err().expect("refused in ranges");
     for error in [whole, in_ranges] {
         assert!(format!("{error:#}").contains("typed payout checkpoint is absent from the preceding log"), "{error:#}");
     }
@@ -81,7 +85,10 @@ fn a_snapshot_whose_state_fails_its_checkpoints_root_is_named() {
     let account = snapshot["engine"]["accounts"].as_object_mut().unwrap().values_mut().next().unwrap();
     account["balance"] = serde_json::json!("1");
     std::fs::write(&file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let error = format!("{:#}", replay_ranges(&ranged.dir, &ranged.snapshots, trust(), jobs()).err().expect("refused"));
+    let error = format!(
+        "{:#}",
+        replay_ranges(&ranged.dir, &ranged.snapshots, trust(), unkeyed(), jobs()).err().expect("refused")
+    );
     assert!(error.contains(&format!("daily snapshot {}'s state does not match the root", file.display())), "{error}");
     assert!(error.contains(&format!("daily snapshot {} does not match the log", file.display())), "{error}");
     assert!(error.contains(&format!("state root mismatch at seq {}", offset.seq)), "{error}");
@@ -105,7 +112,7 @@ fn a_snapshot_after_the_finalized_checkpoint_starts_no_range() {
     )
     .expect("the whole log replays under the vault's history");
     let custody = Trust::Custody { domain: ranged.domain, signer, parent, authorities };
-    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, jobs()).expect("in one range");
+    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, unkeyed(), jobs()).expect("in one range");
     assert_eq!((in_ranges.ranges, in_ranges.skipped.len()), (1, 0), "the snapshot starts no range");
     assert!(in_ranges.snapshots.is_empty(), "nor is listed for the audit's signature check");
     same(Audited::from(whole), in_ranges);
@@ -258,6 +265,12 @@ fn jobs() -> NonZeroUsize {
 /// Run-end seal checks, as a replay in ranges checks them.
 fn seals() -> SealChecks {
     SealChecks::RunEnds
+}
+
+/// Run-end seal checks under no identity, as these replays in ranges and whole replays check them.
+fn unkeyed() -> (SealChecks, &'static crate::sequencer::Identities) {
+    static NONE: crate::sequencer::Identities = crate::sequencer::Identities::new();
+    (seals(), &NONE)
 }
 
 /// Requires the whole replay and the replay in ranges, in two ranges, to agree on what an audit reports.

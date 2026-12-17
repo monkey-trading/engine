@@ -150,8 +150,9 @@ impl Origin {
     }
 
     /// Takes a `pq` seal, its signature checked under the key the cover expects: ahead of the replay or in place,
-    /// or, at run ends, its signer's last seal only, once the replay ends (`settle_cover`), since that one covers
-    /// every command before it.
+    /// or, at run ends, its signer's last seal only, once the replay ends (`settle_cover`), since through its prefix
+    /// that one covers every command before it, or at the next checkpoint when the replay does not compute the
+    /// prefix (`checkpoint`).
     /// Error cases:
     /// - the seal does not stand where the replay is, or does not verify (`Cover::seal`)
     pub(crate) fn pq(&mut self, seal: &PqSeal) -> anyhow::Result<()> {
@@ -160,12 +161,13 @@ impl Origin {
         if self.copy && self.first_untrusted.is_some() {
             return Ok(());
         }
+        let prefixed = self.cover.prefix_known(seal.seq);
         let verified = self.cover.key_for(seal).map(|key| {
             let verified = match &mut self.seals {
                 Seals::Every(Some(ahead)) => ahead.verify_pq(seal, &key),
                 Seals::Every(None) => seal.verify(&key),
                 Seals::RunEnds(runs) => {
-                    runs.defer_pq(seal, key.clone());
+                    runs.defer_pq(seal, key.clone(), prefixed);
                     Ok(())
                 }
             };
@@ -337,9 +339,10 @@ impl Origin {
     }
 
     /// Advances only after every existing checkpoint authority and parent check passed, ending the run
-    /// before it (`end_run`), since the chain restarts here.
+    /// before it (`end_run`), and, at run ends, checking the `pq` seals whose prefix the replay did not compute
+    /// (`Runs::verify_unprefixed_pq`), since the chain restarts here.
     /// Error cases:
-    /// - the run before it does not verify (`end_run`)
+    /// - the run before it does not verify (`end_run`), or such a `pq` seal does not
     /// - the checkpoint root is malformed, or its authenticated deployment conflicts
     /// - in a copy, it covers a command sealed by no accepted signer
     pub(crate) fn checkpoint(
@@ -349,6 +352,9 @@ impl Origin {
         authenticated: bool,
     ) -> anyhow::Result<()> {
         self.seals.end_run()?;
+        if let Seals::RunEnds(runs) = &mut self.seals {
+            runs.verify_unprefixed_pq()?;
+        }
         self.cover.checkpoint()?;
         // The tail is still the entry before the checkpoint's (`ended_with`).
         self.mac_before = matches!(self.tail, tail::Tail::Mac { .. });

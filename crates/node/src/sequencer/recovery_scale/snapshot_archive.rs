@@ -26,6 +26,7 @@ use crate::daily_snapshots::{
 };
 use crate::log::SealChecks;
 use crate::metrics::Metrics;
+use crate::sequencer::Identities;
 use crate::sequencer::recovery_scale::flow::{Flow, Node};
 use crate::sequencer::recovery_scale::orders::Traders;
 use crate::sequencer::recovery_scale::restart::DOMAIN;
@@ -134,8 +135,15 @@ fn dev_scenario_snapshot_archive() {
     let whole = Audited::from(replay_path_from(base.engine(), &log, signer, SealChecks::RunEnds).expect("whole"));
     let trust = || Trust::Pinned { domain: None, signer: Some(signer) };
     let jobs = NonZeroUsize::new(2).unwrap();
-    let in_ranges =
-        replay_ranges_from(&|| base.engine(), &log, local.path(), trust(), jobs).expect("the log replays in ranges");
+    let in_ranges = replay_ranges_from(
+        &|| base.engine(),
+        &log,
+        local.path(),
+        trust(),
+        (SealChecks::RunEnds, &Identities::new()),
+        jobs,
+    )
+    .expect("the log replays in ranges");
     assert_eq!(in_ranges.ranges, listed.len() + 1, "a range from each snapshot");
     assert_eq!((whole.commands, whole.checkpoints), (in_ranges.commands, in_ranges.checkpoints));
     let state = |audited: &Audited| serde_json::to_vec(&audited.engine).expect("the engine encodes");

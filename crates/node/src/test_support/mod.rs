@@ -33,7 +33,7 @@ pub use operator::{
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
-    cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, plant_signer_entry,
+    cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, missign_seal, plant_signer_entry,
     plant_signer_entry_before, plant_signer_entry_before_entry, replace_before_checkpoint, replace_last_seal,
     resign_checkpoint, respell_first_seal, rewrite_command, rewrite_last_checkpoint_signer, strip_checkpoint_pq,
     strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key, swap_seals_for_signer_entries,

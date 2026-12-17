@@ -17,6 +17,7 @@ mod attested;
 mod fixture;
 mod pq;
 mod ranges;
+mod ranges_keys;
 mod snapshot_history;
 use fixture::{Fixture, accepted, append_command, checkpoint, checkpoint_parent, seal_modes, write_file};
 

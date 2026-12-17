@@ -31,9 +31,11 @@ pub(super) enum Seals {
 #[derive(Default)]
 pub(super) struct Runs {
     open: Option<Run>,
-    /// Each signer's last `pq` seal and the key it verifies under, checked in full once the replay ends: it covers
-    /// every command before it, so the seals before it add nothing to check.
-    last_pq: BTreeMap<AccountId, (PqSeal, PqPublicKey)>,
+    /// Each signer's last `pq` seal, the key it verifies under and whether the replay checked its prefix, checked in
+    /// full once the replay ends: through its prefix it covers every command before it, so the seals before it add
+    /// nothing to check. One whose prefix the replay does not compute covers only the commands since the last
+    /// checkpoint, through its link, so it is checked at the next checkpoint (`verify_unprefixed_pq`).
+    last_pq: BTreeMap<AccountId, (PqSeal, PqPublicKey, bool)>,
     /// How many seals were checked in full: each run's first, and its last when it is another.
     #[cfg(test)]
     checked: u64,
@@ -152,16 +154,29 @@ impl Runs {
         })
     }
 
-    /// Keeps `seal`, to verify under `key`, as its signer's last.
-    pub(super) fn defer_pq(&mut self, seal: &PqSeal, key: PqPublicKey) {
-        self.last_pq.insert(seal.signer, (seal.clone(), key));
+    /// Keeps `seal`, to verify under `key`, as its signer's last, `prefixed` when the replay checked its prefix.
+    pub(super) fn defer_pq(&mut self, seal: &PqSeal, key: PqPublicKey, prefixed: bool) {
+        self.last_pq.insert(seal.signer, (seal.clone(), key, prefixed));
     }
 
     /// Verifies each signer's last `pq` seal in full.
     /// Error cases:
     /// - one does not verify under its key
     pub(super) fn verify_deferred_pq(&mut self) -> anyhow::Result<()> {
-        std::mem::take(&mut self.last_pq).values().try_for_each(|(seal, key)| seal.verify(key))
+        std::mem::take(&mut self.last_pq).values().try_for_each(|(seal, key, _)| seal.verify(key))
+    }
+
+    /// Verifies in full, at a checkpoint, where the link restarts, each signer's last `pq` seal whose prefix the replay
+    /// did not check, as a range of an audit from a snapshot that carries no replay state does not.
+    /// Error cases:
+    /// - one does not verify under its key
+    pub(super) fn verify_unprefixed_pq(&mut self) -> anyhow::Result<()> {
+        let unprefixed: Vec<AccountId> =
+            self.last_pq.iter().filter(|(_, (_, _, prefixed))| !prefixed).map(|(signer, _)| *signer).collect();
+        unprefixed
+            .iter()
+            .filter_map(|signer| self.last_pq.remove(signer))
+            .try_for_each(|(seal, key, _)| seal.verify(&key))
     }
 
     /// Discards the open run unchecked: a fault before it is the one the replay reports.

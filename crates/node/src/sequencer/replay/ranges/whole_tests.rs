@@ -10,9 +10,9 @@ use engine_core::types::AccountId;
 use crate::daily_snapshots::{self, Signing};
 use crate::log::{CheckpointDomain, SealChecks};
 use crate::sequencer::replay::Replay;
-use crate::sequencer::replay::ranges::fixture::{snapshot_log_under, without_carried};
+use crate::sequencer::replay::ranges::fixture::{funded_log_with_snapshots, snapshot_log_under, without_carried};
 use crate::sequencer::replay::ranges::{Trust, replay_ranges};
-use crate::sequencer::replay::{Audited, replay_path_with_trust};
+use crate::sequencer::replay::{Audited, Expected, Identities, replay_path_expecting, replay_path_with_trust};
 use crate::tee::EnclaveKey;
 use crate::test_support::scratch_dir;
 
@@ -27,19 +27,7 @@ struct Logged {
 
 impl Logged {
     fn new(name: &str, at: &[usize]) -> Self {
-        let run = scratch_dir(name);
-        let (log, snapshots) = (run.join("log"), run.join("snapshots"));
-        crate::sequencer::fixture_tests::write_funded_log(&log, 4);
-        let signing = Signing::for_tests();
-        let mut seen = 0;
-        let trusting = Replay::with_trust(Some(DOMAIN), Some(AccountId(EnclaveKey::test_key().address())));
-        let published =
-            snapshot_log_under(trusting, engine_core::Engine::default(), &log, (&snapshots, &signing), |_, _| {
-                seen += 1;
-                at.contains(&seen)
-            })
-            .expect("the snapshots publish");
-        assert_eq!(published, at.len());
+        let (log, snapshots) = funded_log_with_snapshots(&scratch_dir(name), DOMAIN, at);
         Self { log, snapshots }
     }
 
@@ -48,9 +36,15 @@ impl Logged {
     }
 
     fn ranges(&self) -> anyhow::Result<Audited> {
+        self.ranges_expecting(&Identities::new())
+    }
+
+    /// `ranges`, holding the log's seals to `identities`' keys.
+    fn ranges_expecting(&self, identities: &Identities) -> anyhow::Result<Audited> {
         let signer = AccountId(EnclaveKey::test_key().address());
         let trust = Trust::Pinned { domain: Some(DOMAIN), signer: Some(signer) };
-        replay_ranges(&self.log, &self.snapshots, trust, NonZeroUsize::new(2).unwrap())
+        let checks = (SealChecks::RunEnds, identities);
+        replay_ranges(&self.log, &self.snapshots, trust, checks, NonZeroUsize::new(2).unwrap())
     }
 
     fn whole(&self) -> Audited {
@@ -130,7 +124,8 @@ async fn a_directory_of_both_formats_splits_at_the_snapshots_that_carry_the_repl
 /// A log whose first part a release from before the seals wrote and whose rest its successor sealed: the snapshots
 /// of the first part carry no seals and encode their replay state as that release did, with no field for them, those
 /// of the rest carry each signer's last seal and ML-DSA key, and every boundary of a replay in ranges agrees with the
-/// log's fold.
+/// log's fold. Under the signer's key, the ranges before its first seal leave their runs to it, as the whole replay
+/// does.
 #[tokio::test]
 async fn snapshots_before_and_after_the_seals_split_the_log_as_one_history() {
     use engine_core::command::Command;
@@ -170,4 +165,9 @@ async fn snapshots_before_and_after_the_seals_split_the_log_as_one_history() {
     let in_ranges = logged.ranges().expect("every boundary agrees with the log's fold");
     assert!(in_ranges.ranges > 2 && in_ranges.skipped.is_empty(), "{} ranges", in_ranges.ranges);
     agree(&logged.whole(), &in_ranges);
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let keyed = Identities::from([(signer, Expected::Key(EnclaveKey::test_key().pq_public_key().clone()))]);
+    let whole = replay_path_expecting(&logged.log, Some(DOMAIN), Some(signer), SealChecks::RunEnds, &keyed);
+    let in_ranges = logged.ranges_expecting(&keyed).expect("every range's seals verify under the signer's key");
+    agree(&whole.expect("the whole log's seals verify under the signer's key").into(), &in_ranges);
 }

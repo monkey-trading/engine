@@ -6,9 +6,11 @@
 //! applies that checkpoint first, which computes the snapshot's root over every key and compares it with
 //! the checkpoint's (a fault naming the snapshot when they differ), checks its signature as any checkpoint's,
 //! and restarts the seal chain there; then it replays strictly, as a whole-log replay does, through the
-//! checkpoint where the next range starts. The pass over the ranges then requires each to start from the
-//! checkpoint the one before ended at and from the state it ended in, compared by the SHA-256 of the whole
-//! state's encoding, which binds what the root leaves out too. A range from a snapshot that failed is
+//! checkpoint where the next range starts, its seals checked as the caller says under the ML-DSA keys it names,
+//! which the replay state a snapshot carries must meet (`Cover::resume`); only the range that ends the log requires
+//! its signers' runs covered, so the cover across ranges is unchecked. The pass over the ranges then requires each
+//! to start from the checkpoint the one before ended at and from the state it ended in, compared by the SHA-256 of
+//! the whole state's encoding, which binds what the root leaves out too. A range from a snapshot that failed is
 //! compared the same way before its own fault is reported, so a snapshot that differs from the state the
 //! log reaches is blamed, not the fault it led its range to. So the ranges tile the log as one history, as
 //! a whole-log replay applies it, and a snapshot's root check only fails a bad snapshot before its range
@@ -45,10 +47,11 @@ use engine_core::{Engine, Fixed};
 
 use crate::checkpoints::SignerHistory;
 use crate::daily_snapshots;
+use crate::log::SealChecks;
 use crate::log::{self, Checkpoint, CheckpointDomain, CheckpointParent, LogEntry, Offset, SegmentedLog, Stop};
 pub use crate::sequencer::replay::ranges::stitch::Audited;
 use crate::sequencer::replay::roots::RootMismatch;
-use crate::sequencer::replay::{Replay, Replayed};
+use crate::sequencer::replay::{Identities, Replay, Replayed};
 
 /// What a range's replay leaves to the pass over the ranges: entries that name what came before it.
 #[derive(Debug, Default)]
@@ -128,11 +131,12 @@ impl std::fmt::Display for FromSnapshot {
 }
 
 impl Trust {
-    /// A replay with this trust, its seals checked at the end of each run and its roots ahead.
+    /// A replay with this trust, expecting each of `identities`' ML-DSA keys (`Replay::expecting`), its roots computed
+    /// ahead.
     /// Error cases:
     /// - the custody trust's signer history is invalid (`Replay::set_authorities`)
-    fn replay(&self) -> anyhow::Result<Replay> {
-        let mut replay = match self {
+    fn replay(&self, identities: &Identities) -> anyhow::Result<Replay> {
+        let replay = match self {
             Trust::Pinned { domain, signer } => Replay::with_trust(*domain, *signer),
             Trust::Attested { domain, attested } => Replay::with_attested(*domain, attested.clone()),
             Trust::Custody { domain, signer, parent, authorities } => {
@@ -141,7 +145,7 @@ impl Trust {
                 replay
             }
         };
-        replay.check_run_ends();
+        let mut replay = replay.expecting(identities);
         replay.check_roots_ahead();
         Ok(replay)
     }
@@ -185,7 +189,8 @@ pub fn default_jobs() -> NonZeroUsize {
 }
 
 /// `engine replay --snapshots`: replays the log directory at `path` in ranges, from the daily snapshots in
-/// `snapshots`, `jobs` at once, under one pinned signer or none, as `replay_path_with_trust` replays a whole log.
+/// `snapshots`, `jobs` at once, under one pinned signer or none, its seals checked as `checks` says and held to the
+/// ML-DSA keys it names, as `replay_path_expecting` replays a whole log.
 /// Error cases:
 /// - as `replay_ranges`
 pub fn replay_ranges_with_trust(
@@ -193,13 +198,14 @@ pub fn replay_ranges_with_trust(
     snapshots: &Path,
     domain: Option<CheckpointDomain>,
     signer: Option<AccountId>,
+    checks: (SealChecks, &Identities),
     jobs: NonZeroUsize,
 ) -> anyhow::Result<Audited> {
-    replay_ranges(path, snapshots, Trust::Pinned { domain, signer }, jobs)
+    replay_ranges(path, snapshots, Trust::Pinned { domain, signer }, checks, jobs)
 }
 
 /// `replay_ranges_with_trust` under the independently attested signers, one per signer epoch, as
-/// `replay_path_with_attested` replays a whole log.
+/// `replay_path_with_attested_expecting` replays a whole log.
 /// Error cases:
 /// - as `replay_ranges`
 pub fn replay_ranges_with_attested(
@@ -207,15 +213,16 @@ pub fn replay_ranges_with_attested(
     snapshots: &Path,
     domain: Option<CheckpointDomain>,
     attested: BTreeSet<AccountId>,
+    checks: (SealChecks, &Identities),
     jobs: NonZeroUsize,
 ) -> anyhow::Result<Audited> {
-    replay_ranges(path, snapshots, Trust::Attested { domain, attested }, jobs)
+    replay_ranges(path, snapshots, Trust::Attested { domain, attested }, checks, jobs)
 }
 
-/// Replays the log directory at `path` in ranges at once, `jobs` at a time, split at the checkpoints of
-/// the daily snapshots in `snapshots` that the log holds, as the module says, under `trust`. A fault
-/// fails the replay as a whole-log replay would fail it: the earliest range's, or the pass's at an entry
-/// before any later range's.
+/// Replays the log directory at `path` in ranges at once, `jobs` at a time, split at the checkpoints of the daily
+/// snapshots in `snapshots` that the log holds, as the module says, under `trust`, each range's seals checked as
+/// `checks` says and held to the ML-DSA keys it names. A fault fails the replay as a whole-log replay would fail it:
+/// the earliest range's, or the pass's at an entry before any later range's.
 /// Error cases:
 /// - `path` is not a log directory, its last checkpoint cannot be read (`log::last_checkpoint`), or
 ///   `snapshots` cannot be listed
@@ -225,9 +232,10 @@ pub(crate) fn replay_ranges(
     path: &Path,
     snapshots: &Path,
     trust: Trust,
+    checks: (SealChecks, &Identities),
     jobs: NonZeroUsize,
 ) -> anyhow::Result<Audited> {
-    replay_ranges_from(&Engine::default, path, snapshots, trust, jobs)
+    replay_ranges_from(&Engine::default, path, snapshots, trust, checks, jobs)
 }
 
 /// `replay_ranges` of a log whose first range starts from `base`'s engine, where a whole log's starts from
@@ -240,6 +248,7 @@ pub(crate) fn replay_ranges_from(
     path: &Path,
     snapshots: &Path,
     trust: Trust,
+    checks: (SealChecks, &Identities),
     jobs: NonZeroUsize,
 ) -> anyhow::Result<Audited> {
     ensure!(path.is_dir(), "{} is not a log directory: a replay in ranges reads a segmented log", path.display());
@@ -277,7 +286,7 @@ pub(crate) fn replay_ranges_from(
         .zip(ends)
         .map(|(start, end)| Range { start, end, whole })
         .collect();
-    let results = run(&ranges, jobs, |range, last| replay_range(path, (range, last), &trust, base));
+    let results = run(&ranges, jobs, |range, last| replay_range(path, (range, last), &trust, checks, base));
     let replayed = Audited { skipped, ..stitch::stitch(results, ranges.len(), &trust, whole)? };
     ensure!(replayed.commands > 0, "{} holds no command", path.display());
     ensure!(replayed.checkpoints > 0, "{} holds no checkpoint, so nothing in it is verified", path.display());
@@ -335,23 +344,26 @@ fn run<R: Sync, T: Send>(
     ordered
 }
 
-/// Replays `range` of the log at `path` under `trust`, `last` when it ends the log: from its snapshot's
-/// checkpoint, applied first over the snapshot's state, or from the log's start, over `base`'s engine,
-/// through the checkpoint at its end, as the module says. A range from a snapshot that fails once the
-/// snapshot has loaded carries `FromSnapshot` in its error.
+/// Replays `range` of the log at `path` under `trust`, its seals checked as `checks` says and held to the ML-DSA keys
+/// it names, `last` when it ends the log: from its snapshot's checkpoint, applied first over the snapshot's state, or
+/// from the log's start, over `base`'s engine, through the checkpoint at its end, as the module says. A range from a
+/// snapshot that fails once the snapshot has loaded carries `FromSnapshot` in its error.
 /// Error cases:
 /// - the snapshot does not load (`daily_snapshots::load`), or the log holds no checkpoint at its offset,
-///   or another than the snapshot's
+///   or another than the snapshot's, or its replay state carries another key than one `checks` names (`Replay::resume`)
 /// - the log ends before the range's end checkpoint
 /// - an entry fails replay (`Replay::apply`), or the range fails its trust's checks (`Trust::check`)
+/// - a seal does not verify under its signer's key, or, when `last`, a run is not covered (`Replay::settled_through`)
 fn replay_range(
     path: &Path,
     (range, last): (&Range, bool),
     trust: &Trust,
+    checks: (SealChecks, &Identities),
     base: &(dyn Fn() -> Engine + Sync),
 ) -> anyhow::Result<RangeReplayed> {
     let mut started = None;
-    replay_span(path, (range, last), trust, base, &mut started).map_err(|failed| match (started, &range.start) {
+    let replayed = replay_span(path, (range, last), trust, checks, base, &mut started);
+    replayed.map_err(|failed| match (started, &range.start) {
         (Some(start), Some((_, file))) => failed.context(FromSnapshot { start, file: file.clone() }),
         _ => failed,
     })
@@ -364,10 +376,11 @@ fn replay_span(
     path: &Path,
     (range, last): (&Range, bool),
     trust: &Trust,
+    (seals, identities): (SealChecks, &Identities),
     base: &(dyn Fn() -> Engine + Sync),
     started: &mut Option<Boundary>,
 ) -> anyhow::Result<RangeReplayed> {
-    let mut replay = trust.replay()?;
+    let mut replay = trust.replay(identities)?;
     let from;
     let (mut first, mut start) = (None, None);
     match &range.start {
@@ -397,6 +410,8 @@ fn replay_span(
                 // A snapshot's commands all carry their events (`daily_snapshots::load` requires V27).
                 replay.logs_events = true;
                 replay.range = Some(Refs { start: Some(offset.seq), ..Refs::default() });
+                // The checkpoint, applied first, restarts the seal chain at its link, where the checks ahead start.
+                replay.origin.link = crate::log::command_seal::checkpoint_link(&snapshot.checkpoint)?;
                 replay.origin.resume_cover(offset.seq, None, Default::default(), Default::default())?;
             }
             from = offset.seq;
@@ -404,6 +419,7 @@ fn replay_span(
             start = Some(boundary);
         }
     }
+    replay.check_ahead(path, seals);
     // A range that goes on from a snapshot's replay state stands for the checkpoint, which it does not apply.
     let mut at_start = range.whole && range.start.is_some();
     let custody_anchor = match trust {
@@ -438,7 +454,7 @@ fn replay_span(
         }
         Ok(())
     });
-    if let Err(failed) = replay.settled(read) {
+    if let Err(failed) = replay.settled_through(read, last) {
         return Err(match &range.start {
             Some(snapshot) => blame(failed, (&snapshot.0, &snapshot.1)),
             None => failed,

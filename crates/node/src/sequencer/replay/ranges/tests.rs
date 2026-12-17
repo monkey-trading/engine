@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::sequencer::replay::Expected;
 use crate::sequencer::replay::ranges::stitch::resolve;
+use crate::tee::EnclaveKey;
 
 /// A range's references resolve against the ranges before it: a typed payout's checkpoint by seq and root,
 /// and a deferred approval's release once, each refused when no earlier range holds it.
@@ -166,4 +168,27 @@ fn a_ranges_custody_activation_lists_the_first_ranges_ledger() {
         let error = stitched(ledgers).err().unwrap_or_else(|| panic!("{case} was stitched"));
         assert!(error.to_string().contains("legacy custody activation differs"), "{case}: {error}");
     }
+}
+
+/// A range from a daily snapshot holds the ML-DSA key its replay state carries for a signer to the key the caller names
+/// for it, and does not take the carried key over it: one naming another key is refused as it goes on from the
+/// snapshot, one naming the signer's own goes on to the log's end.
+#[test]
+fn a_snapshots_carried_key_is_held_to_the_key_the_caller_names() {
+    let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+    let run = crate::test_support::scratch_dir("ranges-carried-key");
+    let (log, snapshots) = fixture::funded_log_with_snapshots(&run, domain, &[2]);
+    let (offset, file) = daily_snapshots::list(&snapshots).unwrap().remove(0);
+    let carried: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(carried["carried"].get("pq_keys").is_some(), "the snapshot carries its signer's key");
+    let range = Range { start: Some((offset, file)), end: None, whole: true };
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let trust = Trust::Pinned { domain: Some(domain), signer: Some(signer) };
+    let replayed = |key: &EnclaveKey| {
+        let identities = Identities::from([(signer, Expected::Key(key.pq_public_key().clone()))]);
+        replay_range(&log, (&range, true), &trust, (SealChecks::RunEnds, &identities), &Engine::default).map(drop)
+    };
+    let error = format!("{:#}", replayed(&EnclaveKey::generate()).unwrap_err());
+    assert!(error.contains("the ML-DSA key the snapshot carries") && error.contains("is not the expected"), "{error}");
+    replayed(&EnclaveKey::test_key()).expect("the signer's own key");
 }
