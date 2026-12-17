@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 use tokio::sync::mpsc;
 use tracing::warn;
 
-use crate::checkpoints::{CheckpointChain, Poster, Work};
+use crate::checkpoints::{CheckpointChain, Poster, View, Work};
 use crate::log::Checkpoint;
 use crate::sequencer::Request;
 
@@ -32,7 +32,8 @@ impl Dead {
 
 impl<R: CheckpointChain> Poster<R> {
     /// Drops `superseded` and every queued and registered checkpoint past it, as dead, raises `checkpoint_superseded`
-    /// and tells the sequencer.
+    /// and tells the sequencer, with the vault's signer and epoch: a checkpoint refused for a past epoch follows a new
+    /// one, which the next must be signed under, and with no work left to observe nothing else would carry it.
     /// Error cases:
     /// - the registry is poisoned, or the sequencer has stopped
     pub(super) async fn supersede(
@@ -61,9 +62,19 @@ impl<R: CheckpointChain> Poster<R> {
                 .map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?
                 .retain(|seq, _| *seq < superseded.seq);
         }
-        tx.send(Request::CheckpointSuperseded(superseded.clone()))
+        let signer = self.finalized_signer().await;
+        tx.send(Request::CheckpointSuperseded { checkpoint: superseded.clone(), signer })
             .await
             .map_err(|_| anyhow::anyhow!("sequencer stopped"))
+    }
+
+    /// The vault's signer and epoch as the latest and finalized blocks agree on them; none where they differ, the
+    /// adapter reads no lifecycle, or a read fails.
+    async fn finalized_signer(&self) -> Option<(engine_core::types::AccountId, u64)> {
+        let latest = self.chain.observe(View::Latest, &[]).await.ok()?.lifecycle?;
+        let finalized = self.chain.observe(View::Finalized, &[]).await.ok()?.lifecycle?;
+        let named = |evidence: &crate::checkpoints::LifecycleEvidence| (evidence.signer, evidence.signer_epoch);
+        (named(&latest) == named(&finalized)).then(|| named(&finalized))
     }
 }
 

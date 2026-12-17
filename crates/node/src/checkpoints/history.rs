@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 
 use crate::checkpoints::{AcceptedCheckpoint, CheckpointChain, Observation, SignerHistory, signature};
@@ -30,15 +30,14 @@ pub(crate) async fn accepted_history(
     (payout_epochs, earlier): (BTreeSet<u64>, BTreeSet<u64>),
 ) -> anyhow::Result<SignerHistory> {
     let evidence = at.lifecycle.as_ref().context("signer history requires canonical lifecycle evidence")?;
-    let mut tip = from;
+    let mut chain_from = SignedChain::new(from);
     let mut historical = prior.iter().any(|signer| *signer != evidence.signer);
     for checkpoint in candidates {
-        ensure!(checkpoint.parent == Some(tip), "checkpoint at seq {} breaks the signed parent chain", checkpoint.seq);
+        chain_from.take(checkpoint)?;
         signature::verify_domain(checkpoint, domain)?;
         historical |= checkpoint.signer.parse::<AccountId>()? != evidence.signer;
-        tip = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: checkpoint.root.parse()? };
     }
-    ensure!(tip == anchor, "signed parent chain does not end at the finalized vault anchor");
+    ensure!(chain_from.tip() == anchor, "signed parent chain does not end at the finalized vault anchor");
     let mut epochs = payout_epochs;
     let anchor_authority = match candidates.last() {
         Some(last) => {
@@ -98,4 +97,88 @@ pub(crate) async fn accepted_history(
         });
     }
     Ok(history)
+}
+
+/// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
+/// as its parent, superseding the links after it, which only the key that signed all of them does, as the vault
+/// refused one of them for good and the node signed the next over its parent. Another key's chain beside them breaks.
+pub(crate) struct SignedChain {
+    links: Vec<(CheckpointParent, Option<AccountId>)>,
+}
+
+impl SignedChain {
+    /// A chain at `from`: no checkpoint for the log's start.
+    pub(crate) fn new(from: CheckpointParent) -> Self {
+        Self { links: vec![(from, None)] }
+    }
+
+    /// The chain's last link.
+    pub(crate) fn tip(&self) -> CheckpointParent {
+        self.links.last().expect("a chain holds its start").0
+    }
+
+    /// Whether `checkpoint` extends the chain, the tip or an earlier link it may supersede back to.
+    pub(crate) fn extends(&self, checkpoint: &Checkpoint) -> bool {
+        self.at(checkpoint).is_some()
+    }
+
+    /// Takes `checkpoint` as the chain's tip, superseding the links after its parent.
+    /// Error cases:
+    /// - it does not extend the chain (`extends`), or its root is not a hash
+    pub(crate) fn take(&mut self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
+        let Some(at) = self.at(checkpoint) else {
+            bail!("checkpoint at seq {} breaks the signed parent chain", checkpoint.seq)
+        };
+        self.links.truncate(at + 1);
+        let link = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: checkpoint.root.parse()? };
+        self.links.push((link, checkpoint.signer.parse().ok()));
+        Ok(())
+    }
+
+    /// The link `checkpoint` names as its parent, when every link after it is its signer's.
+    fn at(&self, checkpoint: &Checkpoint) -> Option<usize> {
+        let (parent, signer) = (checkpoint.parent?, checkpoint.signer.parse::<AccountId>().ok()?);
+        let at = self.links.iter().rposition(|(link, _)| *link == parent)?;
+        self.links[at + 1..].iter().all(|(_, by)| *by == Some(signer)).then_some(at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_core::eip712::B256;
+
+    fn link(seq: u64) -> CheckpointParent {
+        CheckpointParent { has_checkpoint: true, seq, root: B256::from([u8::try_from(seq).unwrap(); 32]) }
+    }
+
+    fn checkpoint(seq: u64, parent: u64, signer: u8) -> Checkpoint {
+        Checkpoint {
+            parent: Some(link(parent)),
+            seq,
+            root: link(seq).root.to_string(),
+            signature: String::new(),
+            pq_signature: None,
+            signer: AccountId([signer; 20]).to_string(),
+            domain: None,
+            deferred_withdrawals: true,
+            v3: None,
+        }
+    }
+
+    /// A checkpoint extends the tip, or, signed by the key that signed every link after it, an earlier link,
+    /// superseding those links; another key's checkpoint over an earlier link, or one over no link, breaks the chain.
+    #[test]
+    fn a_chain_takes_one_keys_checkpoint_over_an_earlier_link_as_superseding_those_after_it() {
+        let mut chain = SignedChain::new(link(1));
+        for (seq, parent) in [(2, 1), (3, 2), (4, 2), (5, 4)] {
+            chain.take(&checkpoint(seq, parent, 7)).unwrap();
+        }
+        assert_eq!(chain.tip(), link(5), "4 superseded 3, and 5 extends 4");
+        assert!(!chain.extends(&checkpoint(6, 3, 7)), "3 left the chain");
+        assert!(!chain.extends(&checkpoint(6, 2, 8)), "another key supersedes none of the first's links");
+        assert!(chain.take(&checkpoint(6, 9, 7)).is_err(), "a parent the chain never held");
+        chain.take(&checkpoint(6, 1, 7)).unwrap();
+        assert_eq!(chain.tip(), link(6), "back to the start");
+    }
 }

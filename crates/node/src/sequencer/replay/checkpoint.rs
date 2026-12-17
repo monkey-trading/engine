@@ -43,7 +43,7 @@ impl Replay {
         }
         self.check_v3(cp, signer)?;
         // Every checkpoint entry is a prefix point, one a superseded key signed included (`log::points`).
-        if self.range.is_none() {
+        if self.holds_prefix() {
             self.points.checkpoint(cp.seq, self.command_prefix.into());
         }
         if self.trusted_signer.is_some_and(|trusted| trusted != signer)
@@ -83,8 +83,8 @@ impl Replay {
     }
 
     /// Checks what a v3 checkpoint `cp`, signed by `signer`, commits to against the replay at its seq: the
-    /// cumulative command prefix and the points root of its interval (where the replay holds the prefix, as all
-    /// but one range of a ranged audit does), the stamp of its command, no inputs digest yet, the seal link after
+    /// cumulative command prefix and the points root of its interval, which a range from a snapshot that carries no
+    /// replay state does not hold, and so refuses the checkpoint (`holds_prefix`), the stamp of its command, no inputs digest yet, the seal link after
     /// its command, the signer epoch the command's seal signs when `signer` sealed it in the v2 format, no lower than an
     /// earlier v3 checkpoint's, and the assignment the engine names. Nothing for a v1 or v2 checkpoint.
     /// Error cases:
@@ -92,12 +92,15 @@ impl Replay {
     fn check_v3(&mut self, cp: &Checkpoint, signer: AccountId) -> anyhow::Result<()> {
         let (Some(v3), Some(parent)) = (&cp.v3, cp.parent) else { return Ok(()) };
         let seq = cp.seq;
-        if self.range.is_none() {
-            let prefix = B256::from(self.command_prefix);
-            ensure!(v3.prefix == prefix, "checkpoint {seq} signs prefix {}, the replay's is {prefix}", v3.prefix);
-            let points = self.points.root(parent, seq, prefix, |at| self.prefix_ring.prefix_at(at))?;
-            ensure!(v3.points == points, "checkpoint {seq} signs points root {}, the replay's is {points}", v3.points);
-        }
+        ensure!(
+            self.holds_prefix(),
+            "checkpoint {seq} is v3, whose prefix a range from a snapshot carrying no replay state cannot check: \
+             replay the log whole, or in ranges from snapshots that carry it"
+        );
+        let prefix = B256::from(self.command_prefix);
+        ensure!(v3.prefix == prefix, "checkpoint {seq} signs prefix {}, the replay's is {prefix}", v3.prefix);
+        let points = self.points.root(parent, seq, prefix, |at| self.prefix_ring.prefix_at(at))?;
+        ensure!(v3.points == points, "checkpoint {seq} signs points root {}, the replay's is {points}", v3.points);
         let stamp = u64::try_from(self.engine.now()).unwrap_or_default();
         ensure!(v3.stamp == stamp, "checkpoint {seq} signs stamp {}, its command's is {stamp}", v3.stamp);
         ensure!(v3.inputs == B256::ZERO, "checkpoint {seq} signs inputs digest {}, which none counts", v3.inputs);
@@ -140,4 +143,13 @@ pub(super) fn supersede_outstanding(
     ensure!(earlier && own, "outstanding checkpoint has a divergent signed parent");
     work.retain(|work| work.checkpoint.seq <= signed.seq);
     Ok(())
+}
+
+impl Replay {
+    /// Whether the replay holds the cumulative command prefix: a whole replay, one from a snapshot that carries its
+    /// replay state, and a ranged audit's range from the log's start do; a range from a snapshot that carries none
+    /// does not.
+    pub(super) fn holds_prefix(&self) -> bool {
+        self.range.as_ref().is_none_or(|range| range.start.is_none())
+    }
 }

@@ -26,6 +26,8 @@ async fn a_stale_checkpoint_is_superseded_before_a_send_and_its_nonce_goes_to_th
     let restarted = rpc(&server.url, &dir);
     assert!(restarted.post(&stale).await.unwrap_err().is::<Superseded>(), "a restart's post");
     assert!(server.state.lock().unwrap().sent.is_empty());
+    // No live work a restart's log must hold: a checkpoint over its parent may follow it there.
+    assert_eq!(crate::checkpoints::CheckpointChain::reserved_checkpoint(&restarted).unwrap(), None);
 
     let elsewhere = nonce_progress::successor(&checkpoint(9), 12);
     assert!(restarted.post(&elsewhere).await.is_err(), "a checkpoint over another parent");
@@ -112,8 +114,9 @@ async fn a_superseded_reuse_moves_on_when_its_predecessors_send_consumes_the_non
     assert_eq!((sent.len(), sent[1]["nonce"].as_str()), (2, Some("0x8")), "the next takes the next nonce");
 }
 
-/// A sent checkpoint superseded while its send was dropped hands its nonce on with its own call: when that send
-/// resurfaces and consumes the nonce, reverting, the checkpoint holding it moves to the next nonce.
+/// A checkpoint superseded after a send whose answer was lost, so no hash was saved, and which the endpoint dropped,
+/// hands its nonce on with its own call: when that send resurfaces and consumes the nonce, reverting, the checkpoint
+/// holding it moves to the next nonce.
 #[tokio::test]
 async fn a_superseded_send_that_resurfaces_moves_the_holder_of_its_nonce_on() {
     let dir = scratch_dir("submission-superseded-resurfaced");
@@ -121,7 +124,9 @@ async fn a_superseded_send_that_resurfaces_moves_the_holder_of_its_nonce_on() {
     let server = Server::start(&dir).await;
     let chain = rpc(&server.url, &dir);
     let sent = checkpoint(10);
-    chain.post(&sent).await.unwrap();
+    server.state.lock().unwrap().lose_response = true;
+    assert!(chain.post(&sent).await.is_err(), "the send's answer is lost");
+    assert!(read_record(&dir).get("transaction_hash").is_none_or(Value::is_null), "no hash is saved");
     {
         // Block time passed the stamp and the send was dropped.
         let mut state = server.state.lock().unwrap();

@@ -74,7 +74,8 @@ impl CheckpointRpc {
 
     /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
     /// parent, at a later seq. While nothing consumed the reserved nonce, `cp` takes it with every call that may still
-    /// consume it: `previous`'s reuse provenance and superseded calls, and its own call when it was sent. Once
+    /// consume it: `previous`'s reuse provenance and superseded calls, and its own call, which a send whose answer was
+    /// lost may have sent with no hash saved. Once
     /// finalized history shows one of those consumed it, the refused call, one of its superseded calls or a call in
     /// its reuse provenance's prefix, each authenticated as the live reservation's are, `cp` takes the next nonce.
     /// Error cases:
@@ -96,9 +97,7 @@ impl CheckpointRpc {
             self.check_parent(cp, &self.checked_latest(cp).await?)?;
             self.check_free_nonce(latest_nonce).await?;
             let mut calls = previous.superseded_calls.clone();
-            if previous.transaction_hash.is_some() {
-                calls.push(keccak256(checkpoint_input(refused)?));
-            }
+            calls.push(keccak256(checkpoint_input(refused)?));
             return self.submissions()?.reserve_with(cp.clone(), latest_nonce, previous.reused_through.clone(), calls);
         }
         ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");

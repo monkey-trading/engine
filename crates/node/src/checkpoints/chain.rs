@@ -109,7 +109,7 @@ impl RegistryOperator {
 
 /// Chain access, kept separate from the authorized enclave signer lifecycle.
 pub(crate) trait CheckpointChain: Send + Sync {
-    /// Reads the authenticated crash-recovery reservation without persisted mutation.
+    /// Reads the authenticated crash-recovery reservation without persisted mutation, none for a superseded one.
     /// Error cases:
     /// - the existing submission record is malformed or unauthorized
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {

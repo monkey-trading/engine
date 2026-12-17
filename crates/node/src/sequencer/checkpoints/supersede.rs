@@ -2,6 +2,8 @@
 
 use tracing::info;
 
+use engine_core::types::AccountId;
+
 use crate::log::Checkpoint;
 use crate::sequencer::Sequencer;
 
@@ -10,11 +12,23 @@ impl Sequencer {
     /// marked so: it and every checkpoint signed past it leave the registry, which releases the hold on the next
     /// paced checkpoint, and the work a recovery cache carries, and the gate's parent goes back to its parent, which
     /// the next checkpoint is signed over. A payout proved at one of them, whose root the vault never holds, is proved
-    /// again at the next checkpoint. A checkpoint the gate has already moved behind changes nothing.
+    /// again at the next checkpoint. `signer`, the vault's signer and epoch when the worker read them, applies as custody
+    /// evidence's does (`custody_status`), whatever else changes; a checkpoint the gate has already moved behind changes
+    /// nothing else.
     /// Error cases:
     /// - the checkpoint work registry is poisoned, or the state root worker has stopped
-    pub(in crate::sequencer) fn checkpoint_superseded(&mut self, superseded: &Checkpoint) -> anyhow::Result<()> {
+    pub(in crate::sequencer) fn checkpoint_superseded(
+        &mut self,
+        superseded: &Checkpoint,
+        signer: Option<(AccountId, u64)>,
+    ) -> anyhow::Result<()> {
         let Some(gate) = &mut self.gate else { return Ok(()) };
+        if let Some((signer, epoch)) = signer {
+            gate.retired = signer == AccountId([0; 20]);
+            if signer == AccountId(self.key.address()) {
+                self.signer_epoch = self.signer_epoch.max(epoch);
+            }
+        }
         let Some(parent) = superseded.parent else { return Ok(()) };
         if !gate.parent.has_checkpoint || gate.parent.seq < superseded.seq {
             return Ok(());

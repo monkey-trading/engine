@@ -157,7 +157,9 @@ is the one an availability challenge acts on: a checkpoint over commands nobody 
 
 Critical. A checkpoint that the checkpoint store holds differs, in a field other than its root, from the
 checkpoint entry the watcher's copy holds at its seq, or the copy has read past that seq and the log holds no
-v3 checkpoint there. The fields name the `seq` and the `field`: the prefix, points root, stamp, inputs digest,
+v3 checkpoint there for one posted in the vault's current signer epoch. One an ended epoch's key posted with
+no entry, as a promotion leaves the outgoing key's last checkpoint, is logged at warning level and pages
+nothing. The fields name the `seq` and the `field`: the prefix, points root, stamp, inputs digest,
 epoch, assignment or seal link, or `entry` for a posting the log holds no checkpoint for. The enclave signed a
 checkpoint that commits to something the published log does not, or the log was cut back and extended
 differently.

@@ -553,7 +553,8 @@ an index: load only the rule whose hint matches the current action.
   root, turn takings, approvals in payout order with their latest authorizations and deferred approvals, each
   signer's last `pq` seal and ML-DSA key, and whether a `mac` is the entry right before the checkpoint, which a start
   from the snapshot then requires there), which the stats worker folds beside its copy (`sequencer/replay/fold.rs`,
-  seeded from the replay a start ends with), and the history
+  seeded from the replay a start ends with), with the prefix points from the vault's finalized checkpoint, which the
+  sequencer holds and the fold's digest leaves out, and the history
   anchors (`daily_snapshots/history.rs`: the dashboard record at the checkpoint, and the marks cache's chain anchors, as
   the marks task's frozen copy of the cache at the checkpoint holds them, with a Merkle-Patricia root over the copy's
   rows, read back under the key that wrote them, `history/marks/store/frozen/`); each signed on both halves of the

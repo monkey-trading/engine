@@ -9,7 +9,7 @@
 //! (`setup`).
 
 pub(crate) mod accounting;
-mod history;
+pub(crate) mod history;
 pub(crate) mod minter_schedule;
 pub(crate) use history::accepted_history;
 mod lifecycle;

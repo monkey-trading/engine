@@ -26,7 +26,7 @@ async fn a_superseded_checkpoint_and_those_past_it_are_dropped_and_the_next_over
     let task = tokio::spawn(poster.run(work_rx, tx));
     let superseded = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
-            if let Request::CheckpointSuperseded(cp) = rx.recv().await.expect("the worker runs") {
+            if let Request::CheckpointSuperseded { checkpoint: cp, .. } = rx.recv().await.expect("the worker runs") {
                 break cp;
             }
         }

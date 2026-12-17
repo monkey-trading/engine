@@ -36,6 +36,17 @@ pub fn rewrite_command(dir: &std::path::Path, seq: u64, edit: impl Fn(&mut Comma
     });
 }
 
+/// Rewrites, in the log in `dir`, the checkpoint at `seq` through `edit`, and relists its segment.
+pub fn rewrite_checkpoint(dir: &std::path::Path, seq: u64, edit: impl Fn(&mut Checkpoint)) {
+    rewrite(dir, seq, |entry| match entry {
+        LogEntry::Checkpoint(checkpoint) if checkpoint.seq == seq => {
+            edit(checkpoint);
+            true
+        }
+        _ => false,
+    });
+}
+
 /// Leaves the deployment out of the log's last checkpoint in `dir`, as an archive may, since replay reads
 /// it from the log and the signature binds it either way: the checkpoint, as it was.
 pub fn drop_last_checkpoint_domain(dir: &std::path::Path) -> Checkpoint {

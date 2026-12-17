@@ -56,14 +56,16 @@ enum Fields {
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
 /// verified there, every field (`StoredCheckpoint::check`). With none, the prefix and stamp of the command the replica
-/// holds there and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs, as
-/// the log holds no v3 checkpoint there to sign its seal link, points root, epoch or assignment, and until then it waits.
-/// Before the snapshot the replica went on from, it compares what it holds. A store that keeps nothing there, which a
-/// posting's own transaction never leaves, has nothing to compare.
+/// holds there and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs
+/// while its signer epoch is `epoch`, the vault's current one, as the log holds no v3 checkpoint there to sign its seal
+/// link, points root, epoch or assignment. One of an ended epoch matches: a promotion leaves the outgoing key's last
+/// checkpoint so when its entry reached no member. Until the replica reads past `seq` the posting waits, and before the
+/// snapshot the replica went on from, it compares what it holds. A store that keeps nothing there, which a posting's own
+/// transaction never leaves, has nothing to compare.
 fn fields(
     stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
     replica: &crate::sequencer::replay::LiveReplay,
-    seq: u64,
+    (seq, epoch): (u64, u64),
 ) -> Fields {
     let Some(stored) = stored else { return Fields::Unread };
     if stored.signer.is_zero() {
@@ -92,6 +94,14 @@ fn fields(
         }
     }
     match replica.walked(seq) {
+        Some(true) if stored.epoch < epoch => {
+            warn!(
+                seq,
+                epoch = stored.epoch,
+                "the log holds no checkpoint at seq {seq}, which an ended epoch's key posted"
+            );
+            Fields::Match
+        }
         Some(true) => Fields::Differ(
             "entry",
             format!(
@@ -153,7 +163,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                 let what = Judged::Checkpoint(seq, root);
                 let verdict = self.checks.judge(what, follower, now);
                 let compared = matches!(verdict, Verdict::Matches)
-                    .then(|| fields(self.stored.get(posting), follower.replica(), seq));
+                    .then(|| fields(self.stored.get(posting), follower.replica(), (seq, observed.epoch)));
                 match (verdict, compared) {
                     (Verdict::Matches, Some(Fields::Unread)) => {}
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {

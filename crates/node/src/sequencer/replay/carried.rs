@@ -80,14 +80,21 @@ pub(crate) struct Carried {
     /// before those MACs, so such a state encodes as it did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mac_before: bool,
+    /// The prefix points from the checkpoint the vault had finalized when the snapshot was taken, the last the
+    /// checkpoint's: a replay that goes on from it needs them for a later checkpoint signed over an earlier parent, as
+    /// after a supersession. Only the sequencer knows that checkpoint, so a fold carries none and `digest` leaves them
+    /// out. Absent from the encoding where none is carried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<crate::log::points::CarriedPoints>,
 }
 
 impl Carried {
-    /// The SHA-256 of the state's encoding, by which two folds of one log are compared.
+    /// The SHA-256 of the state's encoding but its points, by which two folds of one log are compared.
     /// Error cases:
     /// - the state cannot be encoded
     pub(crate) fn digest(&self) -> anyhow::Result<[u8; 32]> {
-        Ok(Sha256::digest(serde_json::to_vec(self).context("encoding the carried replay state")?).into())
+        let folded = Self { points: None, ..self.clone() };
+        Ok(Sha256::digest(serde_json::to_vec(&folded).context("encoding the carried replay state")?).into())
     }
 
     /// The ML-DSA keys the state carries, decoded.
@@ -249,6 +256,11 @@ impl Replay {
             }
         }
         let (seq, root) = (checkpoint.seq, checkpoint.root.clone());
+        // The points the snapshot carries from the vault's finalized checkpoint, or from its own alone.
+        let prefix = B256::from(carried.command_prefix.0);
+        let points = carried.points.as_ref().filter(|points| points.ends_at(seq, prefix));
+        let points =
+            points.map_or_else(|| crate::log::Points::from_checkpoint(seq, prefix), crate::log::Points::resumed);
         let mut resumed = Self {
             engine,
             commands: carried.commands,
@@ -273,7 +285,7 @@ impl Replay {
             deferred: carried.deferred,
             requires_checkpoint_gate: carried.requires_checkpoint_gate,
             logs_events: true,
-            points: crate::log::Points::from_checkpoint(seq, B256::from(carried.command_prefix.0)),
+            points,
             ..self
         };
         resumed.roots.checkpoint(&mut resumed.engine, seq, &root)?;

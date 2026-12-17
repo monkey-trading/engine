@@ -278,14 +278,18 @@ impl Replay {
                     })
                     .collect();
                 self.logs_events = c.events.is_some();
-                // Nor the command prefix, which only a node's start, its checks against the chain and the seals read.
-                if self.range.is_none() {
+                // The command prefix and its points, which a v3 checkpoint signs, from wherever the replay holds the
+                // prefix, the log's start of a ranged audit included (`holds_prefix`).
+                if self.holds_prefix() {
                     let identity = crate::log::command_identity(c)?;
                     self.command_prefix = crate::log::extend_command_prefix(self.command_prefix, identity.digest);
+                    self.points.command(seq, engine_core::eip712::B256::from(self.command_prefix), identity.len);
+                }
+                // Nor the links, which only a node's start, its checks against the chain and the seals read.
+                if self.range.is_none() {
                     let link = engine_core::eip712::B256::from(self.command_prefix);
                     self.origin.prefix(link);
                     self.prefix_ring.record(seq, link);
-                    self.points.command(seq, link, identity.len);
                     let sealer = c.seal.as_ref().map(|seal| seal.signer);
                     self.recent.push_back(live::Link { seq, link, ts: c.sequenced.ts, sealer });
                     if self.recent.len() > crate::log::PrefixRing::CAPACITY {

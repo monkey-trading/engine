@@ -51,6 +51,8 @@ pub(crate) enum Job {
     /// snapshot, and sends it, or why there is none, to `reply`.
     Carry {
         seq: u64,
+        /// The prefix points the sequencer holds from the vault's finalized checkpoint, which the fold cannot know.
+        points: Option<crate::log::points::CarriedPoints>,
         reply: SyncSender<Encoded>,
     },
     /// A scan of the state after the command at `seq`; `sampled` puts its books in the series, which a
@@ -319,9 +321,11 @@ fn run(
                 }
             }
             Job::Seed(seeded) => fold = Some(*seeded),
-            Job::Carry { seq, reply: encoded } => {
+            Job::Carry { seq, points, reply: encoded } => {
                 let carried = match &fold {
-                    Some(folding) => folding.carried(seq).and_then(|carried| Ok(serde_json::to_string(&carried)?)),
+                    Some(folding) => folding.carried(seq).and_then(|carried| {
+                        Ok(serde_json::to_string(&crate::sequencer::replay::Carried { points, ..carried })?)
+                    }),
                     None => Err(anyhow::anyhow!("the stats worker folds no replay state")),
                 };
                 encodes.fetch_sub(1, Ordering::AcqRel);

@@ -10,11 +10,12 @@ use crate::checkpoints::store::StoredCheckpoint;
 use crate::custody::Observed;
 use crate::test_support::{capture_alerts_and_resolutions, scratch_dir};
 
-/// A record whose prefix the copy does not hold pages, naming the field; one that holds the copy's prefix, stamp and a
-/// zero inputs digest pages too, as the log the copy has read past holds no v3 checkpoint at the seq to stand for its
-/// other fields; and the episode resolves once the store keeps nothing there.
+/// A record whose prefix the copy does not hold pages, naming the field; one in the vault's current epoch that holds
+/// the copy's prefix, stamp and a zero inputs digest pages too, as the log the copy has read past holds no v3
+/// checkpoint at the seq to stand for its other fields; and one an ended epoch's key posted matches, as a promotion
+/// leaves the outgoing key's last checkpoint with no entry, which resolves the episode.
 #[tokio::test]
-async fn a_stored_record_the_copy_does_not_hold_pages_until_the_store_keeps_none() {
+async fn a_stored_record_the_copy_does_not_hold_pages_unless_an_ended_epoch_posted_it() {
     let (operator, dir) = (scratch_dir("watch-stored-operator"), scratch_dir("watch-stored-data"));
     ticks(&operator, 12).await;
     let (seq, root) = checkpoints(&operator)[0];
@@ -39,6 +40,7 @@ async fn a_stored_record_the_copy_does_not_hold_pages_until_the_store_keeps_none
         prefix,
         stamp: u64::try_from(held.ts).unwrap(),
         signer: Address::from(signer().0),
+        epoch: observed.epoch,
         ..StoredCheckpoint::absent()
     };
     for (prefix, field) in
@@ -52,9 +54,9 @@ async fn a_stored_record_the_copy_does_not_hold_pages_until_the_store_keeps_none
     }
     assert!(resolved.try_recv().is_err(), "nothing resolves while the record differs");
 
-    watcher.stored.insert((seq, root), StoredCheckpoint::absent());
+    watcher.stored.insert((seq, root), StoredCheckpoint { epoch: observed.epoch - 1, ..record(held.link.0.into()) });
     watcher.judge(&observed).unwrap();
-    assert!(alerts.try_recv().is_err(), "a store that keeps nothing there pages nothing");
+    assert!(alerts.try_recv().is_err(), "an ended epoch's unlogged checkpoint pages nothing");
     let ended = resolved.try_recv().expect("the episode resolves");
     assert_eq!(ended["alert_resolved"], "watch_checkpoint_mismatch");
     assert!(watcher.matched.contains(&(seq, root)));

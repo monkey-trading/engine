@@ -70,9 +70,33 @@ fn the_replay_refuses_a_v3_field_that_differs_from_its_own() {
     replay(&entries).unwrap();
 }
 
-/// A superseded checkpoint returns the gate to its parent: the next checkpoint is signed over that parent, its points
-/// taking the superseded one's as a point, the log replays, and a recovery from that parent resumes the checkpoints
-/// after the superseded one and not it.
+/// A ranged audit with no snapshot that carries replay state checks a v3 checkpoint's prefix from the log's start, as a
+/// whole replay does: it refuses one whose prefix differs.
+#[test]
+fn a_ranged_audit_from_the_logs_start_checks_v3_prefixes() {
+    let (dir, mut seq, _queued) = gated("checkpoint-v3-ranged");
+    ticks(&mut seq, 5);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    drop(seq);
+    let (snapshots, signer) = (scratch_dir("checkpoint-v3-ranged-none"), key_account(&EnclaveKey::test_key()));
+    let last = last_checkpoint(&dir);
+    let ranged = |dir: &std::path::Path| {
+        let checks = (crate::log::SealChecks::RunEnds, &crate::sequencer::Identities::new());
+        crate::replay_ranges_with_trust(dir, &snapshots, last.domain, Some(signer), checks, std::num::NonZeroUsize::MIN)
+    };
+    ranged(&dir).unwrap();
+    crate::test_support::rewrite_checkpoint(&dir, last.seq, |cp| {
+        cp.v3.as_mut().unwrap().prefix = B256::repeat_byte(1);
+        resign(cp);
+    });
+    let refused = format!("{:#}", ranged(&dir).err().expect("a changed prefix replayed in ranges"));
+    assert!(refused.contains("prefix"), "{refused}");
+}
+
+/// A superseded checkpoint returns the gate to its parent: the next checkpoint is signed over that parent, under the
+/// signer epoch the worker read with the refusal, its points taking the superseded one's as a point, the log replays,
+/// and a recovery from that parent resumes the checkpoints after the superseded one and not it.
 #[test]
 fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
     let (dir, mut seq, _queued) = gated("checkpoint-v3-superseded");
@@ -82,7 +106,9 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
     let superseded = last_checkpoint(&dir);
     let anchor = superseded.parent.unwrap();
     assert!(anchor.has_checkpoint, "a checkpoint over an earlier one");
-    seq.checkpoint_superseded(&superseded).unwrap();
+    // The vault installed this key again in a later epoch, as a refusal for a past epoch follows.
+    let reinstalled = Some((key_account(&EnclaveKey::test_key()), 2));
+    seq.checkpoint_superseded(&superseded, reinstalled).unwrap();
     assert!(seq.snapshot_work.iter().all(|work| work.checkpoint.seq < superseded.seq), "a cache carries none past it");
     ticks(&mut seq, 3);
     seq.checkpoint().unwrap();
@@ -90,6 +116,7 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
     let entries = log_entries(&dir);
     let after: Vec<&Checkpoint> = v3_checkpoints(&entries).into_iter().filter(|cp| cp.seq > superseded.seq).collect();
     assert_eq!(after.first().unwrap().parent, Some(anchor), "signed over the superseded checkpoint's parent");
+    assert!(after.iter().all(|cp| cp.v3.unwrap().epoch == 2), "signed under the epoch the supersession named");
     // A cache captured now carries the chain without the superseded checkpoint, which its context check takes.
     let last = after.last().unwrap();
     seq.recovery_context(seq.snapshot_base.clone().unwrap()).validate(last, last.domain.unwrap()).unwrap();

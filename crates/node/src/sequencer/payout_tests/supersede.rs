@@ -11,7 +11,7 @@ fn a_payout_proved_at_a_superseded_checkpoint_is_proved_and_released_at_the_next
     let key = (TRADER, 1);
     let proved = |node: &Node| node.seq.gate.as_ref().unwrap().payouts[&key].proof.as_ref().map(|proof| proof.seq);
     assert_eq!(proved(&node), Some(refused.seq), "proved at the checkpoint covering the approval");
-    node.seq.checkpoint_superseded(&refused).unwrap();
+    node.seq.checkpoint_superseded(&refused, None).unwrap();
     assert_eq!(proved(&node), None, "a proof at the refused checkpoint names a root the vault never holds");
     assert!(node.seq.gate.as_ref().unwrap().unproved.contains(&key));
 

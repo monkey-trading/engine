@@ -297,7 +297,13 @@ impl CheckpointRpc {
 
 impl CheckpointChain for CheckpointRpc {
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {
-        Ok(self.submissions()?.read()?.map(|reservation| reservation.checkpoint))
+        // A superseded reservation holds no live work: the vault refuses its checkpoint for good, a recovery's
+        // outstanding work leaves it once a checkpoint over its parent follows, and its nonce passes on as posting does.
+        Ok(self
+            .submissions()?
+            .read()?
+            .filter(|reservation| !reservation.superseded)
+            .map(|reservation| reservation.checkpoint))
     }
 
     /// Reads checkpoint state and collateral from one pinned canonical block.

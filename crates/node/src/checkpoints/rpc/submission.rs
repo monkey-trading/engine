@@ -19,8 +19,8 @@
 //! a restart's worker drops it again on reading the mark, and the next checkpoint, signed over the same
 //! parent, takes its nonce, or the next one once finalized history shows its own reverted call consumed it. A
 //! checkpoint that takes a superseded one's nonce keeps its reuse provenance, and, by the keccak-256 of its calldata,
-//! the superseded call itself when it was sent (`superseded_calls`), so whichever of them later consumes the nonce, the
-//! holder moves on once finalized history shows it did.
+//! the superseded call itself, which a send whose answer was lost may have sent (`superseded_calls`), so whichever of
+//! them later consumes the nonce, the holder moves on once finalized history shows it did.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -62,8 +62,8 @@ pub(super) struct Reservation {
     /// takes this reservation's nonce.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
-    /// The keccak-256 of the calldata of each superseded checkpoint sent at this nonce before `checkpoint` took it,
-    /// newest last: a call that may still consume the nonce, reverting.
+    /// The keccak-256 of the calldata of each superseded checkpoint that held this nonce before `checkpoint` took it,
+    /// newest last: a call that may have been sent, and may still consume the nonce, reverting.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub superseded_calls: Vec<B256>,
 }

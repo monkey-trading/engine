@@ -72,7 +72,9 @@ impl Sequencer {
                         }
                         self.custody_status(posted, health, lifecycle)?;
                     }
-                    Request::CheckpointSuperseded(checkpoint) => self.checkpoint_superseded(&checkpoint)?,
+                    Request::CheckpointSuperseded { checkpoint, signer } => {
+                        self.checkpoint_superseded(&checkpoint, signer)?;
+                    }
                     Request::RootWake => self.root_wake()?,
                     Request::JournalWake => self.journal_wake()?,
                     Request::FinalCheckpoint(reply) => {

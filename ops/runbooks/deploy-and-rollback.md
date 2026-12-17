@@ -499,15 +499,16 @@ again before the registry records it.**
    the commit you built it from in `[pq_stack]` of [production-deployment.toml](production-deployment.toml): a
    repoint's reviewer builds each part it keeps at that commit.
 
-3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair, an
-   address and a PQ key id, which are placeholders until [First deployment](#first-deployment) registers
-   the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; and the `[vault]` values
-   `exit_period`, `claim_window`, `stale_after` and `stamp_tolerance`, the last argument. **The placeholders must be an address whose private
-   key nobody holds and a key id that no ML-DSA key hashes to.** Until the enclave's pair replaces it,
-   the placeholder pair is the only one whose checkpoints the vault accepts, so its keys could post a
-   root of their own, pay themselves any USDC deposited, and, once the minter follows the vault, mint
-   the MONKEY the schedule has released and no claim has minted. Derive both from public phrases, so that nobody can have chosen them with a
-   key:
+3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
+   an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
+   registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; and the
+   `[vault]` values `exit_period`, `claim_window`, `stale_after` and `stamp_tolerance`, the last
+   argument. **The placeholders must be an address whose private key nobody holds and a key id that
+   no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
+   one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
+   themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the
+   schedule has released and no claim has minted. Derive both from public phrases, so that nobody
+   can have chosen them with a key:
 
    ```shell
    PLACEHOLDER=$(cast to-check-sum-address 0x$(cast keccak 'vault placeholder signer' | cut -c 27-66))
@@ -518,15 +519,16 @@ again before the registry records it.**
    and its checkpoint store itself, the store at the vault's CREATE nonce 2, so
    `cast compute-address $VAULT --nonce 2` gives its address, and
    `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store records every
-   checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose stamp
-   is more than `stamp_tolerance` seconds from the block's time, 900 at launch. The constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when
-   `$PQ_VERIFIER` has no code, and with
-   `InvalidGovernance` when the timelock has no code or no delay. It reverts with `InvalidExitSchedule` when the exit period is no longer than the delay,
-   when the claim window or the staleness limit is zero, or when the staleness limit is longer than
-   the exit period, and with `InvalidStampTolerance` when the stamp tolerance is under 60 seconds or over
-   2,592,000 (30 days). A new vault starts empty. No balance, accepted root or used nonce carries over
-   from another vault, and the trading server reads the new vault's signer epoch and reconciles
-   against it before it releases any withdrawal authorisation.
+   checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
+   stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. The
+   constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when `$PQ_VERIFIER` has
+   no code, and with `InvalidGovernance` when the timelock has no code or no delay. It reverts with
+   `InvalidExitSchedule` when the exit period is no longer than the delay, when the claim window or
+   the staleness limit is zero, or when the staleness limit is longer than the exit period, and with
+   `InvalidStampTolerance` when the stamp tolerance is under 60 seconds or over 2,592,000 (30 days).
+   A new vault starts empty. No balance, accepted root or used nonce carries over from another
+   vault, and the trading server reads the new vault's signer epoch and reconciles against it before
+   it releases any withdrawal authorisation.
 
 4. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock, the `[minter]` value
    `period_budget`, and the file's `start` in seconds since the Unix epoch. It deploys the MONKEY

@@ -2200,8 +2200,8 @@ Each message carries its `offset` and a `type`:
 
 | `type` | Content |
 | --- | --- |
-| `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. |
-| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends, and `pq_signature`, the enclave's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same digest `signature` signs, as standard base64 with padding: the vault takes the checkpoint only when both verify under its signer epoch's pair, or the ECDSA one alone in an epoch with no ML-DSA key. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
+| `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. A seal with an `epoch` is in the `engine.command-origin.seal.v2` format, which also signs the command's seq and that vault signer epoch. |
+| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends; `v3`, what the `engine.checkpoint.v3` digest signs beside them: the cumulative command `prefix` after `seq`, the `stamp` of the command at `seq` in milliseconds, the `inputs` digest, zero, the signer `epoch`, the `assignment` (`turn`, `position`, `release` and `generation`, zero while no turn runs), the `seal_link` after the command at `seq` and the `points` root over the prefix points from `parent`; and `pq_signature`, the enclave's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same digest `signature` signs, as standard base64 with padding: the vault's checkpoint store takes the checkpoint only when both verify under its signer epoch's pair. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
 | `withdrawal` | A signed withdrawal authorisation, in the form the payouts route gives it. |
 | `pq` | The signer's ML-DSA-65 seal over the commands through `seq`: its `signer` and `domain`, the `link` of the command seal chain and the cumulative command `prefix` after that command, `previous`, the seq the signer's seal before it names, absent for its first, and the base64 `signature` over the text `engine.hybrid.v1` and the seal's digest. It may follow commands after the one it names. |
 | `mac` | The enclave's journal MAC at the end of a batch, `tag` in hex, over its place in the log, the command seal chain's link and the bytes of every line since the `mac` line before it: only the enclave can check it, and a client copies it, and every line, as it is. |
@@ -2213,7 +2213,7 @@ The first command in a log has seq 0. A command message looks like this:
 {"offset": "16:0", "type": "command", "seq": 16, "ts": 1795006113530,
  "cmd": {"type": "house_capital", "amount": "10000000", "chain_ref": "genesis"},
  "events": [{"type": "house_capital_moved", "amount": "10000000", "nav": "10000000"}],
- "seal": {"domain": {"chain_id": 31337, "vault": "0x…"}, "signer": "0x…", "signature": "0x…"}}
+ "seal": {"domain": {"chain_id": 31337, "vault": "0x…"}, "signer": "0x…", "signature": "0x…", "epoch": 1}}
 ```
 
 ### Signed frames
