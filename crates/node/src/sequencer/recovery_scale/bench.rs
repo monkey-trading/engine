@@ -262,7 +262,7 @@ fn apply_bench() {
                 linked += at.elapsed();
                 if let Some(seal) = c.seal.as_ref().filter(|_| sealed < Duration::from_secs(5)) {
                     let at = Instant::now();
-                    seal.verify(link).expect("a seal");
+                    seal.verify(c.sequenced.seq, link).expect("a seal");
                     sealed += at.elapsed();
                     applied.entry("seal").or_default().0 += 1;
                 }

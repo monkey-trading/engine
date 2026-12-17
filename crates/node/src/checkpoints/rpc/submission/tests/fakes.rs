@@ -20,8 +20,14 @@ use crate::checkpoints::rpc::{
     latestRootCall, latestSeqCall, signerAtEpochCall, signerEpochCall, totalDepositedCall, totalWithdrawnCall,
     usdcCall, usedNoncesCall, withdrawalsPausedCall,
 };
+use crate::checkpoints::store::stampToleranceCall;
 use crate::log::Checkpoint;
 use crate::tee::EnclaveKey;
+
+/// The fake chain's block time, in seconds: every block's, so a fixture's v3 stamp lies within the store's tolerance.
+pub const CHAIN_TIME: u64 = 1_800_000_000;
+/// The store's stamp tolerance the fake answers, in seconds.
+pub const STAMP_TOLERANCE: u64 = 900;
 
 pub struct RpcState {
     pub chain_id: u64,
@@ -57,6 +63,8 @@ pub struct RpcState {
     pub latest: Option<Checkpoint>,
     pub finalized: Option<Checkpoint>,
     pub hash: B256,
+    /// Every block's time, in seconds: `CHAIN_TIME` until a test moves it.
+    pub time: u64,
     path: PathBuf,
 }
 
@@ -102,6 +110,7 @@ impl Server {
             latest: None,
             finalized: None,
             hash: B256::repeat_byte(0x33),
+            time: CHAIN_TIME,
             path: dir.join("checkpoint-submission.json"),
         }));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -188,14 +197,14 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
                 "latest" => 10,
                 value => u64::from_str_radix(value.trim_start_matches("0x"), 16).unwrap(),
             };
-            block(number)
+            block(number, state.time)
         }
         "eth_getBlockByHash" => {
             assert!(params[1].is_boolean());
             assert_eq!(params.as_array().unwrap().len(), 2);
             let hash: B256 = serde_json::from_value(params[0].clone()).unwrap();
             let number = hash.as_slice()[0] as u64;
-            let mut result = block(number);
+            let mut result = block(number, state.time);
             if params[1] == true {
                 let transactions = state
                     .consumer
@@ -290,6 +299,8 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
                 )
             } else if selector == hex::encode(distributionsPaidCall::SELECTOR) {
                 distributionsPaidCall::abi_encode_returns(&U256::ZERO)
+            } else if selector == hex::encode(stampToleranceCall::SELECTOR) {
+                stampToleranceCall::abi_encode_returns(&STAMP_TOLERANCE)
             } else if selector == hex::encode(withdrawalsPausedCall::SELECTOR) {
                 withdrawalsPausedCall::abi_encode_returns(&state.withdrawals_paused)
             } else {
@@ -303,12 +314,13 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
     Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result})).into_response()
 }
 
-/// Returns a canonical block on the fixture's immutable hash-linked chain.
-fn block(number: u64) -> Value {
+/// Returns a canonical block on the fixture's immutable hash-linked chain, at `time`.
+fn block(number: u64, time: u64) -> Value {
     let mut block: Block = Block::default();
     block.header.number = number;
     block.header.hash = B256::repeat_byte(number as u8);
     block.header.parent_hash = B256::repeat_byte(number.saturating_sub(1) as u8);
+    block.header.timestamp = time;
     serde_json::to_value(block).unwrap()
 }
 

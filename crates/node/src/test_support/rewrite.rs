@@ -105,11 +105,12 @@ pub fn resign_checkpoint(
     let root: engine_core::eip712::B256 = resigned.root.parse().unwrap();
     resigned.parent = parent.or(resigned.parent);
     resigned.signer = key.address_hex();
-    (resigned.signature, resigned.pq_signature) = match resigned.parent {
-        Some(parent) => {
+    (resigned.signature, resigned.pq_signature) = match (resigned.parent, &resigned.v3) {
+        (Some(parent), Some(v3)) => key.sign_checkpoint_v3(domain, seq, &root.0, parent, v3).unwrap().fields(),
+        (Some(parent), None) => {
             key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root.0, parent).unwrap().fields()
         }
-        None => (key.sign_checkpoint(domain.chain_id, &domain.vault.0, seq, &root.0), None),
+        (None, _) => (key.sign_checkpoint(domain.chain_id, &domain.vault.0, seq, &root.0), None),
     };
     rewrite(dir, seq, |entry| match entry {
         LogEntry::Checkpoint(checkpoint) if checkpoint.seq == seq => {

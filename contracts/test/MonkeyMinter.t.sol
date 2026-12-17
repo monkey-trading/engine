@@ -9,6 +9,8 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 
 /// A contract under the timelock that is no vault: it answers `governance()` but not `checkpointSigner()`.
 contract GovernedOnly {
@@ -56,7 +58,8 @@ contract MonkeyMinterTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         minter = new MonkeyMinter(governance, BUDGET, START);
         monkey = minter.monkey();
@@ -117,7 +120,8 @@ contract MonkeyMinterTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         vm.expectRevert(MonkeyMinter.InvalidVault.selector);
         vm.prank(address(governance));
@@ -156,7 +160,8 @@ contract MonkeyMinterTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.SignerLive.selector, vm.addr(KEY)));
         vm.prank(address(governance));
@@ -325,19 +330,8 @@ contract MonkeyMinterTest is GovernanceTest {
     }
 
     function post(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot) private {
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, seq, root);
+        (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (hasParent, parentSeq, parentRoot);
+        vault.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(vault), checkpoint, KEY), "");
     }
 }

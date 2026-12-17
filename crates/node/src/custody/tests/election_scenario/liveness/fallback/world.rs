@@ -17,14 +17,16 @@ use super::super::{
 };
 use super::{
     DIGESTS, KEYS, MAXIMUMS, MINIMUMS, RULE, STAKES, STEP, SWITCH_BUDGET_SECS, TAKE, TakeWindowArg,
-    assignmentHeadOfCall, boundary, memberAtCall, postCheckpointCall, seedReceiverCall, signerSinceCall,
+    assignmentHeadOfCall, boundary, memberAtCall, seedReceiverCall, signerSinceCall,
 };
 use crate::checkpoints::scenario::deploy;
+use crate::checkpoints::store;
 use crate::clock::Clock;
 use crate::config::LivenessSection;
 use crate::liveness::caller::{Caller, Endpoint};
 use crate::liveness::chain::LivenessDomain;
 use crate::liveness::link::Copy;
+use crate::log::{Assignment, Checkpoint, CheckpointDomain, CheckpointParent, CheckpointV3};
 use crate::standby_key::StandbyKeys;
 use crate::standby_key::chain::StandbyDomain;
 use crate::tee::EnclaveKey;
@@ -360,30 +362,37 @@ impl World {
         self.chain.view(self.chain.vault, signerEpochCall {}).await
     }
 
-    /// The revert data of a first checkpoint signed by the key the promotion replaced.
+    /// The revert data of a first checkpoint signed by the key the promotion replaced, posted to the vault's
+    /// checkpoint store under the signer epoch in force and stamped at the latest block's time, so only its signer
+    /// refuses it.
     pub(super) async fn refused_checkpoint(&self) -> alloy::primitives::Bytes {
-        let (seq, root) = (1u64, B256::repeat_byte(0x77));
-        let mut packed = b"engine.checkpoint.v2".to_vec();
-        packed.extend_from_slice(&self.domain.standby.chain_id.to_be_bytes());
-        packed.extend_from_slice(self.chain.vault.as_slice());
-        packed.extend_from_slice(&seq.to_be_bytes());
-        packed.extend_from_slice(root.as_slice());
-        packed.push(0);
-        packed.extend_from_slice(&0u64.to_be_bytes());
-        packed.extend_from_slice(B256::ZERO.as_slice());
-        let signature: alloy::primitives::Bytes = self.signing.sign_digest(keccak256(packed).0).parse().unwrap();
-        // The ECDSA half refuses it before the ML-DSA half is read.
-        let pq_signature = alloy::primitives::Bytes::new();
-        let call = postCheckpointCall {
-            seq,
-            root,
-            hasParent: false,
-            parentSeq: 0,
-            parentRoot: B256::ZERO,
-            signature,
-            pqSignature: pq_signature,
+        let vault = engine_core::types::AccountId(self.chain.vault.into());
+        let domain = CheckpointDomain { chain_id: self.domain.standby.chain_id, vault };
+        let (seq, root, parent) = (1u64, [0x77; 32], CheckpointParent::default());
+        let v3 = CheckpointV3 {
+            prefix: B256::ZERO,
+            stamp: self.chain.latest_timestamp().await * 1000,
+            inputs: B256::ZERO,
+            epoch: self.epoch().await,
+            assignment: Assignment::default(),
+            seal_link: B256::ZERO,
+            points: B256::ZERO,
         };
-        self.chain.reverted(self.chain.accounts[1], self.chain.vault, call.abi_encode()).await
+        let (signature, pq_signature) =
+            self.signing.sign_checkpoint_v3(domain, seq, &root, parent, &v3).unwrap().fields();
+        let checkpoint = Checkpoint {
+            parent: Some(parent),
+            seq,
+            root: format!("0x{}", hex::encode(root)),
+            signature,
+            pq_signature,
+            signer: self.signing.address_hex(),
+            domain: Some(domain),
+            deferred_withdrawals: false,
+            v3: Some(v3),
+        };
+        let call = store::post_call(&checkpoint).unwrap();
+        self.chain.reverted(self.chain.accounts[1], store::address(vault), call.abi_encode()).await
     }
 
     /// Stops the holder and the callers.

@@ -374,6 +374,7 @@ pub(crate) fn publish_ticks(dir: &Path, seq: u64, ts: Millis) -> Listed {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let engine = crate::snapshot::sealing::Encoding::Encoded(serde_json::to_string(&engine).expect("it encodes"));
     let job = Job::bare(Offset { seq, index: 1 }, checkpoint, ts, engine, Signing::for_tests());

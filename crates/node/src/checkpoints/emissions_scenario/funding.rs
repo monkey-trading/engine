@@ -1,9 +1,10 @@
-//! Canonical Vault funding and view calls used by the legacy emissions scenario.
+//! The vault's constructor arguments, and canonical Vault funding and view calls used by the legacy emissions
+//! scenario.
 
-use alloy::primitives::{Address, Bytes, U256};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
-use alloy::sol_types::{SolCall, SolEvent};
+use alloy::sol_types::{SolCall, SolEvent, SolValue};
 use engine_core::Fixed;
 use engine_core::command::Command;
 use engine_core::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt, DepositStatus, DepositUpdate};
@@ -20,6 +21,19 @@ sol! {
     function approve(address spender, uint256 amount) external returns (bool);
     function depositToHouse(uint256 amount) external returns (uint256);
     function depositFor(address account, uint256 amount) external returns (uint256);
+}
+
+/// The Vault's constructor arguments: token, signer pair, `PqVerifier`, governance, guardian, a thirty-day exit, and
+/// the stamp tolerance its checkpoint store holds stamps to.
+pub(super) fn vault_args(
+    usdc: Address,
+    signer: (Address, B256, Address),
+    governance: Address,
+    guardian: Address,
+) -> Vec<u8> {
+    let ((signer, signer_pq, pq_verifier), exit) = (signer, crate::test_support::DEV_EXIT_SCHEDULE);
+    let tolerance = crate::test_support::DEV_STAMP_TOLERANCE;
+    (usdc, signer, signer_pq, pq_verifier, governance, guardian, exit.0, exit.1, exit.2, tolerance).abi_encode_params()
 }
 
 impl Scenario {

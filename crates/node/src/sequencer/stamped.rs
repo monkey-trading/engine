@@ -65,8 +65,9 @@ impl Stamped {
 
 impl Sequencer {
     /// Logs `sequenced`, just applied, with `events`, those it produced: encodes the events once,
-    /// seals the entry at the command seal chain after it, extends the cumulative command prefix with
-    /// it and retains that, appends its line, and queues it for the stream, which takes the events. `derived`, the
+    /// seals the entry in the v2 seal format at the command seal chain after it, under the signer epoch this
+    /// node holds, extends the cumulative command prefix and the prefix points with it and retains that,
+    /// appends its line, and queues it for the stream, which takes the events. `derived`, the
     /// rows it derived, reaches the dashboard record.
     /// Error cases:
     /// - the command cannot be encoded, or the log cannot be written
@@ -79,11 +80,15 @@ impl Sequencer {
         let raw = encode_events(&events)?;
         let mut encoded = EncodedCommand { sequenced: &sequenced, events: &raw, seal: None };
         let link = encoded.link(self.command_link)?;
-        let seal = self.key.seal_command(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, link);
+        let domain = CheckpointDomain { chain_id: self.chain_id, vault: self.vault };
+        let seal = self.key.seal_command_v2(domain, sequenced.seq, self.signer_epoch, link);
         encoded.seal = Some(&seal);
         let line = encoded.line()?;
-        self.command_prefix = extend_command_prefix(self.command_prefix, encoded.digest()?);
+        let identity = encoded.identity()?;
+        self.command_prefix = extend_command_prefix(self.command_prefix, identity.digest);
         self.prefixes.record(sequenced.seq, B256::from(self.command_prefix));
+        self.points.command(sequenced.seq, B256::from(self.command_prefix), identity.len);
+        self.tip_seal_epoch = Some(self.signer_epoch);
         // While a clean seal is signed the line is held, to follow it (`journal::hold`).
         let (seq, held) = (sequenced.seq, self.journal.holding());
         let offset = match held {

@@ -220,6 +220,19 @@ pub(crate) trait CheckpointChain: Send + Sync {
         anyhow::bail!("this checkpoint chain reads no checkpoint epochs")
     }
 
+    /// What the checkpoint store keeps at `seq`, at the already pinned finalized block: every field, all zero, with no
+    /// signer, for a seq it took no checkpoint at.
+    /// Error cases:
+    /// - the observation is not finalized and pinned, the read fails, or the chain reads no checkpoint store
+    async fn stored_checkpoint(
+        &self,
+        at: &Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        let _ = (at, seq);
+        anyhow::bail!("this checkpoint chain reads no checkpoint store")
+    }
+
     /// Relays a signed checkpoint. Receipt loss is safe: the next state read detects the post.
     /// Error cases:
     /// - submission fails, times out, or reverts

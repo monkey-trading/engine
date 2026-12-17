@@ -242,7 +242,8 @@ impl Chain {
                     )));
                 }
                 let link = command_link(self.link, command).map_err(|e| not_next(format!("{e:#}")))?;
-                seal.verify(link).map_err(|_| not_next("its seal does not chain onto the copy's history".into()))?;
+                seal.verify(command.sequenced.seq, link)
+                    .map_err(|_| not_next("its seal does not chain onto the copy's history".into()))?;
                 Ok(Step::Extends(link))
             }
             LogEntry::Checkpoint(checkpoint) => {
@@ -348,23 +349,14 @@ pub(crate) fn admit_checkpoint(checkpoint: &Checkpoint, domain: &CheckpointDomai
     Ok(named)
 }
 
-/// The enclave a checkpoint's signature recovers to, over the digest its own fields name: the
-/// v2 digest covers the recorded parent, the v1 digest none. A historical entry without a domain
-/// is read against the copy's deployment.
+/// The enclave a checkpoint's signature recovers to, over the digest its own fields name
+/// (`signature::digest_of`): v3's covers its v3 fields and the recorded parent, v2's the parent, v1's
+/// neither. A historical entry without a domain is read against the copy's deployment.
 /// Error cases:
 /// - the root or signature is malformed, or the signature recovers to no key
 fn checkpoint_signer(checkpoint: &Checkpoint, domain: &CheckpointDomain) -> anyhow::Result<AccountId> {
     let domain = checkpoint.domain.as_ref().unwrap_or(domain);
-    let root: [u8; 32] = hex::decode(checkpoint.root.trim_start_matches("0x"))
-        .context("decoding the checkpoint root")?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("the checkpoint root is not 32 bytes"))?;
-    let digest = match &checkpoint.parent {
-        Some(parent) => {
-            crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, checkpoint.seq, &root, *parent)
-        }
-        None => crate::tee::checkpoint_digest(domain.chain_id, &domain.vault.0, checkpoint.seq, &root),
-    };
+    let digest = crate::checkpoints::signature::digest_of(checkpoint, *domain)?;
     let bytes =
         hex::decode(checkpoint.signature.trim_start_matches("0x")).context("decoding the checkpoint signature")?;
     let signature: [u8; 65] =

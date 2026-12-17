@@ -1,13 +1,13 @@
 //! Reservation transitions require actual vault progress, never transaction hashes or nonces alone.
 
 use alloy::eips::{BlockId, BlockNumberOrTag};
-use alloy::primitives::{Address, B256, U64};
+use alloy::primitives::{B256, U64};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 
 use crate::checkpoints::rpc::submission::Reservation;
-use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall, postCheckpointCall};
+use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall};
 use crate::checkpoints::{CheckpointChain, VaultState, View};
 use crate::log::{Checkpoint, CheckpointParent};
 
@@ -20,9 +20,16 @@ impl CheckpointRpc {
     /// Relays exact work, retaining ownership across failed sends and public supersession.
     /// Error cases:
     /// - authorization, canonical progress, nonce ownership, durability, or RPC checks fail
+    /// A checkpoint the vault refuses for good is marked superseded in its reservation and never sent again
+    /// (`supersede`); the next checkpoint, over its parent, takes its nonce.
     pub(in crate::checkpoints::rpc) async fn post_reserved(&self, cp: &Checkpoint) -> anyhow::Result<()> {
         self.submissions()?.validate_checkpoint(cp)?;
         let _lock = self.submissions()?.lock()?;
+        if let Some(previous) = self.submissions()?.read()?.filter(|previous| previous.superseded)
+            && previous.checkpoint == *cp
+        {
+            return Err(super::Superseded(previous.checkpoint).into());
+        }
         let latest = self.checked_latest(cp).await?;
         if latest.checkpoint == Some((cp.seq, cp.root.clone())) {
             return Ok(());
@@ -63,6 +70,7 @@ impl CheckpointRpc {
                     previous
                 }
             }
+            Some(previous) if previous.superseded => self.reserve_after_superseded(cp, &previous, latest_nonce).await?,
             Some(previous) => {
                 ensure!(cp.seq > previous.checkpoint.seq, "checkpoint differs from its nonce reservation");
                 // Neither public latest inclusion nor an account nonce proves obsolescence.
@@ -83,7 +91,7 @@ impl CheckpointRpc {
             }
         };
         let tx = TransactionRequest::default()
-            .to(Address::from(self.domain.vault.0))
+            .to(crate::checkpoints::store::address(self.domain.vault))
             .from(self.relayer)
             .nonce(reservation.nonce)
             .input(checkpoint_input(cp)?.into());
@@ -96,6 +104,7 @@ impl CheckpointRpc {
                 return Ok(());
             }
         }
+        self.supersede_if_refused(&mut reservation).await?;
         // A preceding sync failure must not turn a merely visible reservation into a send.
         self.submissions()?.sync()?;
         let estimate: U64 = self.deadline(self.client.request("eth_estimateGas", (tx.clone(),))).await?;
@@ -210,6 +219,39 @@ impl CheckpointRpc {
         self.reserve_after_revert(cp, nonce, anchor).await
     }
 
+    /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
+    /// parent, at a later seq, and takes the nonce `previous` reserved while nothing consumed it, or the next once
+    /// finalized history shows the refused checkpoint's own call consumed it, the store lacking it there.
+    /// Error cases:
+    /// - `cp` does not supersede the refused checkpoint, or the nonce, consumer or authority checks fail
+    async fn reserve_after_superseded(
+        &self,
+        cp: &Checkpoint,
+        previous: &Reservation,
+        latest_nonce: u64,
+    ) -> anyhow::Result<Reservation> {
+        let refused = &previous.checkpoint;
+        ensure!(
+            cp.seq > refused.seq && cp.parent == refused.parent,
+            "checkpoint {} is not signed over refused checkpoint {}'s parent",
+            cp.seq,
+            refused.seq
+        );
+        if latest_nonce != previous.nonce {
+            ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
+            let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(previous).await?;
+            self.authenticate_own_call(refused, anchor, final_nonce, consumed_block, &tx).await?;
+            let store = crate::checkpoints::store::address(self.domain.vault);
+            let call = hasCheckpointAtCall { seq: refused.seq }.abi_encode();
+            let at = BlockId::hash_canonical(anchor);
+            let accepted = hasCheckpointAtCall::abi_decode_returns(&self.call(store, call, at).await?)?;
+            ensure!(!accepted, "the vault took checkpoint {} it was held to refuse", refused.seq);
+        }
+        self.check_parent(cp, &self.checked_latest(cp).await?)?;
+        self.check_free_nonce(latest_nonce).await?;
+        self.submissions()?.reserve(cp.clone(), latest_nonce, None)
+    }
+
     /// Moves a checkpoint to the next nonce once its own send consumed the reserved one without
     /// committing it, as a send in flight when the guardian retires the signer does: whatever the
     /// reservation's reuse provenance, the caller has proved finalized history holds this exact
@@ -217,10 +259,10 @@ impl CheckpointRpc {
     /// Error cases:
     /// - the checkpoint was accepted, or the parent, authority or nonce checks fail
     async fn reserve_after_revert(&self, cp: &Checkpoint, nonce: u64, anchor: B256) -> anyhow::Result<Reservation> {
-        let vault = Address::from(self.domain.vault.0);
+        let store = crate::checkpoints::store::address(self.domain.vault);
         let call = hasCheckpointAtCall { seq: cp.seq }.abi_encode();
         let accepted =
-            hasCheckpointAtCall::abi_decode_returns(&self.call(vault, call, BlockId::hash_canonical(anchor)).await?)?;
+            hasCheckpointAtCall::abi_decode_returns(&self.call(store, call, BlockId::hash_canonical(anchor)).await?)?;
         ensure!(!accepted, "the reserved checkpoint is accepted; await its canonical inclusion");
         self.check_parent(cp, &self.checked_latest(cp).await?)?;
         self.check_free_nonce(nonce).await?;
@@ -237,26 +279,11 @@ fn behind_reservation(chain_nonce: u64, reserved_nonce: u64) -> String {
     format!("relayer nonce {chain_nonce} is behind its reservation at {reserved_nonce}")
 }
 
-/// Encodes the exact enclave-authorized vault call, with the ML-DSA half as its bytes, or none for a
-/// checkpoint that carries none, which only a signer epoch with no PQ key takes.
+/// Encodes the exact enclave-authorized call to the vault's checkpoint store (`store::post_call`).
 /// Error cases:
-/// - a parent, root, or either signature is absent or malformed
+/// - `cp` is not a v3 checkpoint, or a root or either signature is malformed
 pub(super) fn checkpoint_input(cp: &Checkpoint) -> anyhow::Result<Vec<u8>> {
-    let parent = cp.parent.context("legacy checkpoint cannot be posted to a v2 vault")?;
-    let pq_signature = match &cp.pq_signature {
-        Some(pq) => engine_wire::decode_pq_signature(pq).context("checkpoint's ML-DSA signature is malformed")?,
-        None => Vec::new(),
-    };
-    Ok(postCheckpointCall {
-        seq: cp.seq,
-        root: cp.root.parse()?,
-        hasParent: parent.has_checkpoint,
-        parentSeq: parent.seq,
-        parentRoot: parent.root.0.into(),
-        signature: cp.signature.parse()?,
-        pqSignature: pq_signature.into(),
-    }
-    .abi_encode())
+    Ok(crate::checkpoints::store::post_call(cp)?.abi_encode())
 }
 
 /// Compares all transaction fields that identify one reserved checkpoint send.

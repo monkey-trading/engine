@@ -149,6 +149,7 @@ fn tick_snapshot() -> Job {
         domain: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let engine = Encoding::Encoded(serde_json::to_string(&engine).unwrap());
     let (carried, history) = crate::daily_snapshots::nothing_carried();

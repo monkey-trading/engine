@@ -10,6 +10,7 @@ import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// `FaultProof.prove`: two heads of one signer epoch the assignment held office under, binding its turn,
 /// position and release, that disagree at one seq name the assignment's member once; every other pair, a
@@ -289,7 +290,8 @@ contract FaultProofTest is LivenessTest {
             multisig,
             7 days,
             3 days,
-            1 days
+            1 days,
+            STAMP_TOLERANCE
         );
         vm.prank(address(governance));
         other.setRegistry(address(registry));
@@ -314,7 +316,8 @@ contract FaultProofTest is LivenessTest {
             multisig,
             7 days,
             3 days,
-            1 days
+            1 days,
+            STAMP_TOLERANCE
         );
         FaultProof unbound = new FaultProof(bare);
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();

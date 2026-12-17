@@ -273,6 +273,7 @@ impl Replay {
             deferred: carried.deferred,
             requires_checkpoint_gate: carried.requires_checkpoint_gate,
             logs_events: true,
+            points: crate::log::Points::from_checkpoint(seq, B256::from(carried.command_prefix.0)),
             ..self
         };
         resumed.roots.checkpoint(&mut resumed.engine, seq, &root)?;

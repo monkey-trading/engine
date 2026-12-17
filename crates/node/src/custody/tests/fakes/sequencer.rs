@@ -33,7 +33,9 @@ pub(crate) fn refusing_sequencer(answer_syncs: bool, refusals: usize) -> mpsc::S
                     let _ = reply.send(engine.last_seq());
                 }
                 Request::Sync(_) => {}
-                Request::CheckpointStatus { .. } => unreachable!("no checkpoint worker in this test"),
+                Request::CheckpointStatus { .. } | Request::CheckpointSuperseded(_) => {
+                    unreachable!("no checkpoint worker in this test")
+                }
                 Request::WatchBenchmarkSchedule(_) => unreachable!("only the API watches benchmark schedules"),
                 Request::HouseState(_) => unreachable!("only the API reads the house state"),
                 Request::LogChecked { .. } => unreachable!("only the operator's log check gives one"),

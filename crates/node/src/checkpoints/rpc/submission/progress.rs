@@ -1,17 +1,18 @@
 //! Canonical transaction evidence for an obsolete checkpoint consuming a reused nonce.
 
 use alloy::eips::{BlockId, BlockNumberOrTag};
-use alloy::primitives::{Address, B256, U64, U256};
+use alloy::primitives::{B256, U64, U256};
 use alloy::rpc::types::{Block, TransactionRequest};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 
 use crate::checkpoints::View;
+use crate::checkpoints::rpc::CheckpointRpc;
 use crate::checkpoints::rpc::submission::Reservation;
 use crate::checkpoints::rpc::submission::posting::checkpoint_input;
-use crate::checkpoints::rpc::{CheckpointRpc, postCheckpointCall};
-use crate::log::{Checkpoint, CheckpointParent};
+use crate::checkpoints::store::{self, postCheckpointCall};
+use crate::log::Checkpoint;
 
 #[derive(Debug, Deserialize)]
 struct ConsumingBlock {
@@ -122,13 +123,13 @@ impl CheckpointRpc {
         Ok(())
     }
 
-    /// Verifies the consuming transaction's vault-call shape and decodes its checkpoint without
+    /// Verifies the consuming transaction's checkpoint-store call shape and decodes its checkpoint without
     /// judging which checkpoint the call serves.
     /// Error cases:
     /// - the consumer is a foreign call or has noncanonical checkpoint calldata
     pub(super) fn decode_consumer(&self, tx: &TransactionRequest) -> anyhow::Result<Checkpoint> {
         ensure!(
-            tx.to == Some(Address::from(self.domain.vault.0).into())
+            tx.to == Some(store::address(self.domain.vault).into())
                 && tx.chain_id == Some(self.domain.chain_id)
                 && tx.value == Some(U256::ZERO),
             "reserved nonce was consumed by an unrelated transaction"
@@ -136,21 +137,7 @@ impl CheckpointRpc {
         let input = tx.input.unique_input()?.context("nonce consumer has no checkpoint calldata")?;
         let call = postCheckpointCall::abi_decode_validate(input)?;
         ensure!(call.abi_encode().as_slice() == input.as_ref(), "nonce consumer has noncanonical checkpoint calldata");
-        Ok(Checkpoint {
-            seq: call.seq,
-            root: format!("{:#x}", call.root),
-            signature: format!("{:#x}", call.signature),
-            pq_signature: (!call.pqSignature.is_empty()).then(|| engine_wire::encode_pq_signature(&call.pqSignature)),
-            // A placeholder the caller replaces from the checkpoint it judges this call to serve.
-            signer: String::new(),
-            domain: Some(self.domain),
-            parent: Some(CheckpointParent {
-                has_checkpoint: call.hasParent,
-                seq: call.parentSeq,
-                root: engine_core::eip712::B256::from(call.parentRoot.0),
-            }),
-            deferred_withdrawals: false,
-        })
+        Ok(store::decoded(&call, self.domain))
     }
 
     /// Identifies a finalized nonce consumer and authenticates it inside `obsolete`'s prefix.

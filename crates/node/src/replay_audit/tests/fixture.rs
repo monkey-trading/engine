@@ -288,6 +288,7 @@ pub(super) fn checkpoint(
         domain: Some(domain),
         pq_signature,
         deferred_withdrawals: true,
+        v3: None,
     }
 }
 

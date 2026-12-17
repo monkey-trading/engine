@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
@@ -15,6 +16,7 @@ import {
     pqSign,
     storePqVerifier
 } from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @notice Stands in for the operator registry, naming `schedule` as the one contract that may promote.
 contract ScheduleOnlyRegistry {
@@ -38,11 +40,13 @@ contract VaultPqTest is WithdrawalTest {
     ///         on another key's ECDSA signature, or on none.
     function test_anAcceptingVerifierLetsNoBadEcdsaSignatureThrough() public {
         assertEq(address(vault.pqVerifier()), address(acceptingPqVerifier()));
-        bytes memory wrong = checkpointBy(1, KEY + 1);
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(1, keccak256("root"), false, 0, 0, wrong, "accepted anyway");
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = checkpointAt(1);
+        bytes memory wrong = signedBy(checkpoint, KEY + 1);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(checkpoint, wrong, "accepted anyway");
         vm.expectRevert(abi.encodeWithSelector(ECDSA.ECDSAInvalidSignatureLength.selector, 0));
-        vault.postCheckpoint(1, keccak256("root"), false, 0, 0, "", "accepted anyway");
+        store.postCheckpoint(checkpoint, "", "accepted anyway");
 
         Vault.Withdrawal memory withdrawal = _approval(1, 10e6);
         _postApproval(withdrawal);
@@ -59,10 +63,11 @@ contract VaultPqTest is WithdrawalTest {
         Vault.Withdrawal memory withdrawal = _approval(1, 10e6);
         _postApproval(withdrawal);
         _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (refusing())));
-        bytes memory signature = checkpointBy(11, KEY);
-        bytes32 parent = vault.latestRoot();
-        vm.expectRevert(Vault.InvalidPqSignature.selector);
-        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, signature, "");
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = checkpointAt(11);
+        bytes memory signature = signedBy(checkpoint, KEY);
+        vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
+        store.postCheckpoint(checkpoint, signature, "");
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         bytes memory paid = _sign(vault, withdrawal, KEY);
@@ -72,8 +77,8 @@ contract VaultPqTest is WithdrawalTest {
         PqVerifier repaired = acceptingPqVerifier();
         _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (repaired)));
         assertEq(address(vault.pqVerifier()), address(repaired));
-        signature = checkpointBy(11, KEY);
-        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, signature, "");
+        checkpoint = checkpointAt(11);
+        store.postCheckpoint(checkpoint, signedBy(checkpoint, KEY), "");
         assertEq(vault.latestSeq(), 11);
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
@@ -96,13 +101,15 @@ contract VaultPqTest is WithdrawalTest {
             address(new MalformedPqVerifier(5)),
             address(refusing())
         ];
-        bytes memory signature = checkpointBy(1, KEY);
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = checkpointAt(1);
+        bytes memory signature = signedBy(checkpoint, KEY);
         for (uint256 i = 0; i < slots.length; i++) {
             storePqVerifier(vault, slots[i]);
             assertEq(address(vault.pqVerifier()), slots[i]);
-            vm.expectRevert(Vault.InvalidPqSignature.selector);
-            // The vault forwards all its gas, so a verifier that burns it is given a bounded call.
-            vault.postCheckpoint{gas: 5_000_000}(1, keccak256("root"), false, 0, 0, signature, "");
+            vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
+            // The store forwards all its gas, so a verifier that burns it is given a bounded call.
+            store.postCheckpoint{gas: 5_000_000}(checkpoint, signature, "");
         }
         assertFalse(vault.hasCheckpoint());
     }
@@ -113,10 +120,11 @@ contract VaultPqTest is WithdrawalTest {
         Vault.Withdrawal memory withdrawal = _approval(1, 10e6);
         _postApproval(withdrawal);
         _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (refusing())));
-        bytes memory wrong = checkpointBy(11, KEY + 1);
-        bytes32 parent = vault.latestRoot();
-        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, wrong, "");
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = checkpointAt(11);
+        bytes memory wrong = signedBy(checkpoint, KEY + 1);
+        vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
+        store.postCheckpoint(checkpoint, wrong, "");
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         bytes memory paid = _sign(vault, withdrawal, KEY + 1);
@@ -150,7 +158,18 @@ contract VaultPqTest is WithdrawalTest {
     function test_theConstructorTakesThePairAndAVerifierWithCode() public {
         PqVerifier accepting = acceptingPqVerifier();
         vm.expectRevert(Vault.NoPqKey.selector);
-        new Vault(usdc, vm.addr(KEY), 0, accepting, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            0,
+            accepting,
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER,
+            STAMP_TOLERANCE
+        );
         vm.expectRevert(Vault.ZeroAddress.selector);
         new Vault(
             usdc,
@@ -161,7 +180,8 @@ contract VaultPqTest is WithdrawalTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         assertEq(vault.signerPqAtEpoch(1), TEST_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), TEST_PQ_KEY);
@@ -201,14 +221,16 @@ contract VaultPqTest is WithdrawalTest {
         assertEq(vault.signerPqAtEpoch(2), NEXT_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), NEXT_PQ_KEY);
 
-        bytes memory classical = checkpointBy(1, KEY + 1);
-        bytes32 digest = checkpointDigest(1);
+        CheckpointStore store = vault.checkpointStore();
+        CheckpointStore.Checkpoint memory checkpoint = checkpointAt(1);
+        bytes memory classical = signedBy(checkpoint, KEY + 1);
+        bytes32 digest = store.checkpointDigest(checkpoint);
         bytes[3] memory refused = [bytes(""), pqSign(TEST_PQ_KEY, digest), pqSign(NEXT_PQ_KEY, ~digest)];
         for (uint256 i = 0; i < refused.length; ++i) {
-            vm.expectRevert(Vault.InvalidPqSignature.selector);
-            vault.postCheckpoint(1, keccak256("root"), false, 0, 0, classical, refused[i]);
+            vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
+            store.postCheckpoint(checkpoint, classical, refused[i]);
         }
-        vault.postCheckpoint(1, keccak256("root"), false, 0, 0, classical, pqSign(NEXT_PQ_KEY, digest));
+        store.postCheckpoint(checkpoint, classical, pqSign(NEXT_PQ_KEY, digest));
         assertEq(vault.latestSeq(), 1, "a checkpoint under the promoted pair");
     }
 
@@ -218,26 +240,13 @@ contract VaultPqTest is WithdrawalTest {
         return PqVerifier(address(new MockPqVerifier(0xffffffff)));
     }
 
-    /// @notice `key`'s ECDSA signature over the checkpoint at `seq` with root "root", extending the vault's
-    ///         latest.
-    function checkpointBy(uint64 seq, uint256 key) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, checkpointDigest(seq));
-        return abi.encodePacked(r, s, v);
+    /// @notice The checkpoint at `seq` with root "root", extending the vault's latest now.
+    function checkpointAt(uint64 seq) internal view returns (CheckpointStore.Checkpoint memory) {
+        return nextCheckpoint(vault, seq, keccak256("root"));
     }
 
-    /// @notice The digest of the checkpoint at `seq` with root "root", extending the vault's latest.
-    function checkpointDigest(uint64 seq) internal view returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                keccak256("root"),
-                vault.hasCheckpoint(),
-                vault.latestSeq(),
-                vault.latestRoot()
-            )
-        );
+    /// @notice `key`'s ECDSA signature over `checkpoint`.
+    function signedBy(CheckpointStore.Checkpoint memory checkpoint, uint256 key) internal view returns (bytes memory) {
+        return signCheckpoint(address(vault), checkpoint, key);
     }
 }

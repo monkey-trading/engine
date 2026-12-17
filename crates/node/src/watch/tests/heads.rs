@@ -41,9 +41,11 @@ async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_he
     // The checkpoint at the head's seq matches and settles, which lets go of what the replica kept for it but not
     // the head's link; the replica then goes far past both.
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert_eq!(watcher.scan.settled_through(), 20, "the checkpoint settled");
     watcher.following.follower().unwrap().replica_mut().forget_retained();
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "the newest head is still judged against its link, and matches");
 
@@ -52,6 +54,7 @@ async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_he
     assert!(watcher.scan.events().is_empty(), "the settled checkpoint is not read again");
     let tip = watcher.following.follower().unwrap().last_seq().unwrap();
     observed.head = Some((tip + 10, B256::ZERO));
+    watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
     let replica = watcher.following.follower().unwrap().replica();
     assert_eq!(replica.link_at(seq), None, "the replaced head's link is let go");
@@ -92,6 +95,7 @@ async fn a_posted_head_the_copy_does_not_hold_pages_as_forged_only_when_its_ml_d
         // Two polls over the same head.
         for _ in 0..2 {
             watcher.check_head(&observed).await;
+            watcher.read_stored(&observed).await;
             watcher.judge(&observed).unwrap();
         }
         let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
@@ -112,6 +116,7 @@ async fn a_posted_head_the_copy_does_not_hold_pages_as_forged_only_when_its_ml_d
         let held = open(&operator).replica().link_at(tip).expect("the tip's link").link;
         observed.head = Some((tip, held));
         watcher.check_head(&observed).await;
+        watcher.read_stored(&observed).await;
         watcher.judge(&observed).unwrap();
         let ended: Vec<_> = std::iter::from_fn(|| resolved.try_recv().ok()).collect();
         assert!(

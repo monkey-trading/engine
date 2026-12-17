@@ -47,6 +47,10 @@ impl WatchChain for Scripted {
         unreachable!("the walk reads windows only")
     }
 
+    async fn stored(&self, _: BlockRef, _: u64) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        Ok(crate::checkpoints::store::StoredCheckpoint::absent())
+    }
+
     async fn head_verdict(
         &self,
         _at: BlockRef,

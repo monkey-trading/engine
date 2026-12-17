@@ -97,7 +97,8 @@ impl Scenario {
 
     /// Completes the staking mirror's scan through Anvil's latest block, stamped with its time, as the
     /// custody watcher does for a finalised range: from `V75` an epoch closes only once that time has
-    /// passed its end. Anvil runs on the wall clock, past the scenario's epochs.
+    /// passed its end. Anvil's clock follows the scenario's (`advance_to`), so a scan after the clock
+    /// passes an epoch's end passes it too.
     pub(super) async fn mirror_progress(&self) {
         let block: serde_json::Value =
             self.provider.request("eth_getBlockByNumber", ("latest", false)).await.expect("the latest block");

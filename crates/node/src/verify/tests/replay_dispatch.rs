@@ -207,6 +207,7 @@ fn checkpoint(engine: &mut Engine, key: &EnclaveKey, domain: CheckpointDomain, p
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }
 }
 

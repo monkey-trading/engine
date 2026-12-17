@@ -39,8 +39,45 @@ pub(super) enum Open {
     Forged(Judged),
     /// A signed head from the stream the copy holds another link for, under this signer epoch.
     StreamHead(u64),
+    /// A posted checkpoint whose fields the store keeps differ from the copy's entry at its seq.
+    Fields(Judged),
     /// The replay refused the operator's log.
     Refused,
+}
+
+/// What the vault's checkpoint store keeps of a posted checkpoint, against the copy.
+enum Fields {
+    /// The store's record is not read yet.
+    Unread,
+    Match,
+    /// A field differs, as named.
+    Differ(String),
+}
+
+/// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
+/// verified there, every field (`StoredCheckpoint::check`); with none, the cumulative prefix the replica holds there,
+/// where it holds one. A store that keeps nothing there, which a posting's own transaction never leaves, has nothing to
+/// compare.
+fn fields(
+    stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
+    replica: &crate::sequencer::replay::LiveReplay,
+    seq: u64,
+) -> Fields {
+    let Some(stored) = stored else { return Fields::Unread };
+    if stored.signer.is_zero() {
+        return Fields::Match;
+    }
+    if let Some(entry) = replica.verified_checkpoint(seq) {
+        return stored.check(entry).map_or_else(|e| Fields::Differ(format!("{e:#}")), |()| Fields::Match);
+    }
+    match replica.link_at(seq) {
+        Some(held) if held.link.0 != stored.prefix.0 => Fields::Differ(format!(
+            "checkpoint {seq}'s prefix is {} in the vault, and the copy holds {} there",
+            B256::from(stored.prefix.0),
+            held.link
+        )),
+        _ => Fields::Match,
+    }
 }
 
 impl<C: WatchChain> Watcher<'_, C> {
@@ -90,14 +127,27 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 let (seq, root) = *posting;
                 let what = Judged::Checkpoint(seq, root);
-                match self.checks.judge(what, follower, now) {
-                    Verdict::Matches => {
+                let verdict = self.checks.judge(what, follower, now);
+                let compared = matches!(verdict, Verdict::Matches)
+                    .then(|| fields(self.stored.get(posting), follower.replica(), seq));
+                match (verdict, compared) {
+                    (Verdict::Matches, Some(Fields::Unread)) => {}
+                    (Verdict::Matches, Some(Fields::Differ(why))) => {
+                        error!(
+                            alert = "watch_checkpoint_mismatch", seq, posted_root = %root,
+                            "the vault stored a checkpoint whose fields differ from the copy's: {why}"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        open.insert(Open::Fields(what));
+                    }
+                    (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
                         self.matched.insert(*posting);
                         self.open_postings.remove(posting);
+                        self.stored.remove(posting);
                         follower.forget_root(seq);
                     }
-                    Verdict::Differs { held } => {
+                    (Verdict::Differs { held }, _) => {
                         let replay = held.map_or_else(
                             || "none: the copy holds no checkpoint there and had passed it".to_owned(),
                             |root| root.to_string(),
@@ -109,7 +159,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Differs(what));
                     }
-                    Verdict::Missing { from, to } => {
+                    (Verdict::Missing { from, to }, _) => {
                         warn!(
                             alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint",
                             "the copy cannot get commands {from} to {to}, which a posted checkpoint covers"
@@ -117,7 +167,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
                     }
-                    Verdict::Waiting | Verdict::Unretained => {}
+                    (Verdict::Waiting | Verdict::Unretained, _) => {}
                 }
             }
             if let Some((seq, link)) = observed.head {
@@ -228,7 +278,13 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Forged(Judged::Head(seq, link)) => {
                     info!(alert_resolved = "watch_head_forged", seq = *seq, posted_link = %link, "the forged head is no longer posted");
                 }
-                Open::Unchecked(Judged::Checkpoint(..)) | Open::Forged(Judged::Checkpoint(..)) | Open::Refused => {}
+                Open::Fields(Judged::Checkpoint(seq, root)) => {
+                    info!(alert_resolved = "watch_checkpoint_mismatch", seq = *seq, posted_root = %root, "the checkpoint's stored fields match the copy, or it is no longer posted");
+                }
+                Open::Unchecked(Judged::Checkpoint(..))
+                | Open::Forged(Judged::Checkpoint(..))
+                | Open::Fields(Judged::Head(..))
+                | Open::Refused => {}
             }
         }
         self.open = open;

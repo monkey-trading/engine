@@ -507,6 +507,18 @@ whole encoding binds them (below). Anyone can replay the log with this repositor
 the signed root at each checkpoint. Replies, stream entries and signed withdrawals leave the trading
 server only once the batch that holds them is durable on disk.
 
+A checkpoint also signs what the log's commands add up to. The trading server hashes each command, from
+its canonical JSON, into a cumulative command prefix, and each checkpoint signs the prefix after its last
+command, so a later dispute can name commands against a checkpoint. A command whose seal is in the
+`engine.command-origin.seal.v2` format hashes in chunks: the digest of the first 65,536 bytes under the
+domain `engine.log.command.v2`, then each further 65,536-byte chunk hashed onto the digest before it with
+SHA-256. A contract can therefore rehash a command larger than a transaction one chunk at a time with the
+SHA-256 precompile. Commands with an earlier seal keep the one-shot digest under `engine.log.command.v1`.
+A checkpoint also signs a root over prefix points: the prefix after the last command, and after the
+earlier of every 1,000 commands or 1 MiB of entries since the last point, with every checkpoint entry a
+point. A checkpoint's points start at its parent's and end at its own, so a dispute can name a stretch
+of the log between two signed prefixes without the commands before it.
+
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
 before it serves anything or opens its history for writing. Checkpoint signatures are verified
@@ -514,13 +526,21 @@ against their chain, their vault and their named signer. Each new checkpoint als
 sequence number and root of its predecessor, which the vault compares atomically, so two publishers
 with one key cannot both extend the vault's chain.
 
+The trading server posts each checkpoint to the vault's checkpoint store, which keeps every field the
+enclave signs for each sequence number, with the signer and the block time of the post. The store
+refuses a checkpoint whose epoch is not the vault's current signer epoch, whose stamp is earlier than
+its parent's, or whose stamp lies more than its tolerance from the block's time either way: 15 minutes
+at launch, set when the vault is deployed and bounded between a minute and 30 days.
+
 The enclave seals each instruction: it signs a chained digest of the instruction, its stamp and its
 events, chained to the digest before it back to the last checkpoint, whose sequence number and root
-start the chain. `engine replay` computes every instruction's chained digest, and checks that every
-seal is well formed: a 65-byte signature with an Ethereum recovery id, both scalars in range and a
-low `s`, a signer that is not zero, the log's deployment once the replay knows it, and logged
-events. It checks a seal's signature in full only at the first and last instruction of each run. A
-run is the longest stretch of consecutive instructions in one checkpoint interval whose seals name
+start the chain. A seal in the `engine.command-origin.seal.v2` format also signs the instruction's
+sequence number and the vault's signer epoch, so a seal names the epoch it was made under.
+`engine replay` computes every instruction's chained digest, and checks that every seal is well
+formed: a 65-byte signature with an Ethereum recovery id, both scalars in range and a low `s`, a
+signer that is not zero, the log's deployment once the replay knows it, and logged events. It
+checks a seal's signature in full only at the first and last instruction of each run. A run is the
+longest stretch of consecutive instructions in one checkpoint interval whose seals name
 the same signer and deployment. A run ends at a checkpoint, at a seal that names another signer or
 deployment, at an instruction with no seal, and at the end of the log, so a run never spans a change
 of the signer its seals name. The run's last seal signs a digest that chains every instruction,
@@ -1194,6 +1214,32 @@ Known limits:
   finality authorizes only the inherited obligations it proves safe, and never applies cash again.
 
 ## Withdrawals and the exit
+
+A checkpoint is signed as `engine.checkpoint.v3`, with both halves of the hybrid signature. It signs the
+vault, the sequence number, the state root and the parent's sequence number and root, and with them:
+
+- the cumulative command prefix after its last command and a root over the prefix points through its
+  interval, which commit it to the log that produced its root;
+- the stamp, in milliseconds, of its last command;
+- a digest of the input counters its state consumed, zero while the engine counts none;
+- the vault signer epoch it was signed under;
+- the assignment it was signed under: the taken turn, its position, release and generation while that
+  turn is the one in effect, and zeros otherwise;
+- the command seal chain's link at its last command.
+
+The vault's checkpoint store refuses a checkpoint whose stamp is more than its tolerance, 15 minutes at
+launch, from the block's time, earlier or later, so a checkpoint cannot claim a time the chain contradicts.
+It also refuses a stamp earlier than its parent's and an epoch that is not the vault's current one. The
+bound applies to the last command's stamp only. The stamps of earlier commands are known only to be no
+later than it. A checkpoint the vault refuses for good, because the finalized block's time is past its
+stamp by more than the tolerance or its epoch has passed, is superseded: the trading server records
+that durably before anything else, drops it and every checkpoint signed past it, and raises the Warning
+`checkpoint_superseded`. Its next checkpoint is signed over the same parent, and a restart never posts the
+superseded one again. A checkpoint is superseded only once the refusing block is finalized, so it
+lands a finality delay after the stamp bound passes.
+
+`engine replay` checks each such checkpoint's prefix, points root, stamp, inputs digest, seal link, epoch
+and assignment against its replay, and with `--custody-config` also against the store's stored fields.
 
 The vault pays a withdrawal only when all of these hold:
 
@@ -2960,11 +3006,13 @@ Known limits:
 follows the operator in effect's signed stream and public archive into a copy of the log, as a standby
 does: a frame verifies under the enclave the vault names, with its ML-DSA chain points under the key whose
 id the watcher's config names, and each command must carry the enclave's seal and extend the copy's
-seal chain before the copy takes it. It replays each entry before the copy takes it, reads the vault's
+seal chain before the copy takes it. It replays each entry before the copy takes it, reads the checkpoint store's
 `CheckpointPosted` events and the `LogHeads` contract's head through three or more RPC providers as a
 strict-majority quorum, and compares each posted root with the root its replay reaches at that seq, and each
-posted head with the copy's cumulative command prefix there. It pages Critical `watch_root_mismatch` and
-`watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a posting names commands the
+posted head with the copy's cumulative command prefix there. It also compares every field the checkpoint
+store holds for a posted checkpoint with the copy's checkpoint entry at that sequence number, and pages
+Critical `watch_checkpoint_mismatch`, naming the sequence number and the field, where they differ. It pages
+Critical `watch_root_mismatch` and `watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a posting names commands the
 copy cannot get. A posted head it does not hold whose ML-DSA half does not verify under the vault signer's key
 pages Critical `watch_head_forged` instead, as the enclave's ECDSA key signed it alone. It keeps every signed head
 the stream carried.

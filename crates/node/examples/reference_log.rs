@@ -90,6 +90,7 @@ fn main() -> anyhow::Result<()> {
                     domain: None,
                     pq_signature: None,
                     deferred_withdrawals: false,
+                    v3: None,
                 }),
             )?;
         }

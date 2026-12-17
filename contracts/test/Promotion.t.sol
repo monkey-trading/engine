@@ -7,6 +7,7 @@ import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The schedule's `promote`: the vault's signer moving to the next qualified member's standby key in
 /// the promotion transaction, the assignment it records, the order it walks, and its refusals.
@@ -16,22 +17,7 @@ contract PromotionTest is LivenessTest {
     }
 
     function _postCheckpoint(uint64 seq, bytes32 root) internal {
-        bool hasParent = vault.hasCheckpoint();
-        (uint64 parentSeq, bytes32 parentRoot) = (vault.latestSeq(), vault.latestRoot());
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(vault, seq, root, _signerKey());
     }
 
     function _assignment(uint64 at, uint16 position)

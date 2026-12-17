@@ -18,6 +18,8 @@ use crate::sequencer::{Identities, Replayed};
 
 mod pq;
 use pq::{PqReport, Snapshots};
+mod stored;
+pub use stored::StoredReport;
 
 /// What an audit checked of the ML-DSA halves against the vault's signer epochs, as `engine replay` prints it: the log's
 /// with a signer that names its ML-DSA key, and the daily snapshots' its ranges went on from, under custody.
@@ -25,6 +27,8 @@ use pq::{PqReport, Snapshots};
 pub struct PqChecks {
     pub log: Option<PqReport>,
     pub snapshots: Option<Snapshots>,
+    /// The v3 checkpoints checked against the vault's stored fields.
+    pub stored: Option<StoredReport>,
 }
 
 /// The independently authenticated finalized prefix used by one complete replay pass.
@@ -38,7 +42,8 @@ impl fmt::Display for PqChecks {
     /// Each report there is, a line each.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.log.iter().try_for_each(|log| writeln!(f, "{log}"))?;
-        self.snapshots.iter().try_for_each(|snapshots| writeln!(f, "{snapshots}"))
+        self.snapshots.iter().try_for_each(|snapshots| writeln!(f, "{snapshots}"))?;
+        self.stored.iter().try_for_each(|stored| writeln!(f, "{stored}"))
     }
 }
 
@@ -303,10 +308,11 @@ pub fn audit(
 }
 
 /// What a custody audit checks against the vault `chain` reads, in `domain`, once the log at `path` has replayed: the
-/// log's ML-DSA halves under `key`, `signer`'s, and the hybrid signatures of `snapshots`, the daily snapshots its ranges
-/// went on from, where there are any.
+/// log's ML-DSA halves under `key`, `signer`'s, the hybrid signatures of `snapshots`, the daily snapshots its ranges
+/// went on from, where there are any, and each v3 checkpoint against what the vault stored of it.
 /// Error cases:
 /// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)
+/// - a stored checkpoint differs from the log's entry (see `stored::check`)
 async fn custody_checks(
     path: &Path,
     chain: &impl CheckpointChain,
@@ -319,7 +325,8 @@ async fn custody_checks(
         [] => None,
         snapshots => Some(pq::check_snapshots(chain, domain, snapshots).await?),
     };
-    Ok(PqChecks { log, snapshots })
+    let stored = Some(stored::check(path, chain).await?);
+    Ok(PqChecks { log, snapshots, stored })
 }
 
 /// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s or, with `--attestation`, that of the

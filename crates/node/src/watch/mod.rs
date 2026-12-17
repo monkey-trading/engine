@@ -3,8 +3,10 @@
 //! checkpoint the vault accepts, and every head the LogHeads contract holds, against the replay. It pages when
 //! something does not hold: Critical `watch_root_mismatch` for a posted root the replay does not reach,
 //! Critical `watch_head_mismatch` for a head whose link the copy does not hold, Critical `watch_head_forged` for such a
-//! head whose ML-DSA half does not verify, and Warning `watch_log_missing` for commands a posting names that the copy
-//! cannot get. It keeps the signed heads it sees. It proves and submits nothing yet.
+//! head whose ML-DSA half does not verify, Critical `watch_checkpoint_mismatch` for a posted checkpoint whose fields the
+//! vault's checkpoint store keeps differ from the copy's checkpoint entry at its seq, and Warning `watch_log_missing`
+//! for commands a posting names that the copy cannot get. It keeps the signed heads it sees. It proves and submits
+//! nothing yet.
 //!
 //! The chain is read through the custody providers as a strict-majority quorum (`custody::WatchReader`), and the
 //! copy is the one a standby builds (`standby::Follower`): the host that carries a connection can delay or drop
@@ -156,6 +158,8 @@ pub(super) struct Watcher<'a, C> {
     head_checked: Option<(EpochHead, HeadVerdict)>,
     /// The last posted head whose check could not be read, whose failure is logged once.
     head_unread: Option<EpochHead>,
+    /// What the vault's checkpoint store keeps of each posting not yet matched, read before it is judged.
+    stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
 }
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
@@ -223,10 +227,12 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             unreadable: None,
             head_checked: None,
             head_unread: None,
+            stored: BTreeMap::new(),
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
         watcher.check_head(&observed).await;
+        watcher.read_stored(&observed).await;
         watcher.judge(&observed)?;
         Ok(watcher)
     }
@@ -275,6 +281,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     .collect();
                 self.following.catch_up_from_bucket(&posted).await;
                 self.check_head(&observed).await;
+                self.read_stored(&observed).await;
                 self.judge(&observed)
             }
             Err(e) => {
@@ -308,6 +315,26 @@ impl<C: WatchChain> Watcher<'_, C> {
                 self.head_unread = Some(head);
             }
             Err(_) => {}
+        }
+    }
+}
+
+impl<C: WatchChain> Watcher<'_, C> {
+    /// Reads what the checkpoint store keeps of each posting not yet matched or read, at most
+    /// `chain::MAX_WINDOWS_PER_POLL` a poll, at the agreed block of `observed`; a read that fails is tried at the next
+    /// poll, its posting judged only then. What a posting no longer judged had is let go.
+    pub(super) async fn read_stored(&mut self, observed: &Observed) {
+        let mut postings: BTreeSet<(u64, B256)> =
+            self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
+        postings.extend(self.open_postings.keys().copied());
+        self.stored.retain(|posting, _| postings.contains(posting));
+        let unread =
+            postings.iter().filter(|posting| !self.matched.contains(*posting) && !self.stored.contains_key(*posting));
+        for posting in unread.copied().take(chain::MAX_WINDOWS_PER_POLL).collect::<Vec<_>>() {
+            match self.chain.stored(observed.at, posting.0).await {
+                Ok(stored) => _ = self.stored.insert(posting, stored),
+                Err(e) => warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}"),
+            }
         }
     }
 }

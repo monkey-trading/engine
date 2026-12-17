@@ -386,6 +386,7 @@ pub(super) fn fixture(label: &str) -> (SnapshotSection, EnclaveKey, Snapshot) {
         parent: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let snapshot = Snapshot {
         schema: 2,

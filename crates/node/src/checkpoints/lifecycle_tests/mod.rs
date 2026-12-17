@@ -405,6 +405,7 @@ fn fixture() -> (Poster<Chain>, Work) {
         parent: Some(parent),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     };
     let state = VaultState {
         height: 8,

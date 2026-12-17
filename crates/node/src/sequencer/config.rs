@@ -37,6 +37,8 @@ pub struct SequencerConfig<'a> {
     pub(crate) checkpoint_stalled_after: Duration,
     pub(crate) approval_registry: Option<crate::checkpoints::ApprovalRegistry>,
     pub(crate) checkpoint_parent: crate::log::CheckpointParent,
+    /// The vault signer epoch this key holds, as the checkpoint setup read it; zero with no vault.
+    pub(crate) signer_epoch: u64,
     pub(crate) checkpoints: Option<mpsc::Sender<crate::checkpoints::Work>>,
     /// The commands the config's genesis sequences, which the genesis the log ran must match (see
     /// `GenesisProgress::ensure_matches`).

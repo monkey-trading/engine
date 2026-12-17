@@ -196,6 +196,7 @@ impl Replay {
             origin,
             requires_checkpoint_gate,
             partial: true,
+            points: crate::log::Points::from_checkpoint(base.0, base.1),
             ..Self::default()
         };
         replay.prefix_ring.record(base.0, base.1);

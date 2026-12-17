@@ -173,6 +173,7 @@ pub(super) async fn payments_and_crashes() -> anyhow::Result<()> {
         node.chain.read(node.chain.token, balanceOfCall { owner: node.chain.vault }).await? == U256::from(67_000_000),
         "wrong final Vault collateral"
     );
+    super::stamps::stale_stamps_and_stored_fields(&node).await?;
     drop(stream);
     node.stop().await?;
     let log = entries(&node.dir.join("log"))?;
@@ -389,9 +390,7 @@ pub(super) async fn hybrid_checkpoint(node: &Node) -> anyhow::Result<crate::log:
         })
         .context("the log lacks the checkpoint the vault took")?;
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(node.chain.vault.into()) };
-    let root: B256 = checkpoint.root.parse()?;
-    let parent = checkpoint.parent.context("a posted checkpoint names its parent")?;
-    let digest = crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, posted, &root.0, parent);
+    let digest = crate::checkpoints::signature::digest_of(&checkpoint, domain)?;
     let signer = engine_wire::Signer::hybrid(node.chain.signer.0, node.chain.signer_pq.clone());
     engine_wire::verify_hybrid(&signer, &digest, &checkpoint.signature, checkpoint.pq_signature.as_deref())
         .context("the checkpoint the vault took")?;

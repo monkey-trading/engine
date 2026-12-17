@@ -85,8 +85,10 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let (exit_period, claim_window, stale_after) = crate::test_support::DEV_EXIT_SCHEDULE;
     let (signer_pq, pq_verifier) = deploy_pq(&provider, relayer, key.pq_public_key()).await;
     let signer = Address::from(key.address());
-    let args = (token, signer, signer_pq, pq_verifier, governance, relayer, exit_period, claim_window, stale_after)
-        .abi_encode_params();
+    let tolerance = crate::test_support::DEV_STAMP_TOLERANCE;
+    let args =
+        (token, signer, signer_pq, pq_verifier, governance, relayer, exit_period, claim_window, stale_after, tolerance)
+            .abi_encode_params();
     let vault = deploy(&provider, relayer, "Vault.sol/Vault.json", &args).await;
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) };
     let section: CheckpointSection = toml::from_str(&format!(
@@ -392,8 +394,8 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let parent =
         crate::log::CheckpointParent { has_checkpoint: true, seq: parent_seq, root: parent_root.parse().unwrap() };
     let seq = parent_seq + 100;
-    let (signature, pq_signature) =
-        key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &[0x99; 32], parent).unwrap().fields();
+    let v3 = tasks::v3_at_chain_time(&provider).await;
+    let (signature, pq_signature) = key.sign_checkpoint_v3(domain, seq, &[0x99; 32], parent, &v3).unwrap().fields();
     let checkpoint = Checkpoint {
         parent: Some(parent),
         seq,
@@ -403,6 +405,7 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
         domain: Some(domain),
         pq_signature,
         deferred_withdrawals: true,
+        v3: Some(v3),
     };
     let work = crate::checkpoints::Work {
         checkpoint,

@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
+import {postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The exit against roots the engine computed. `crates/core/tests/fixtures/exit.json` holds the
 /// engine's exit proofs for a trading session (positions in a USD, a euro and a yen market, an
@@ -90,13 +91,7 @@ contract ExitVectorTest is ExitTest {
     function _postFixture(string memory session) private {
         seq = uint64(vm.parseJsonUint(fixture, string.concat(session, ".seq")));
         bytes32 root = vm.parseJsonBytes32(fixture, string.concat(session, ".root"));
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2", uint64(block.chainid), address(vault), seq, root, false, uint64(0), bytes32(0)
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, false, 0, 0, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(vault, seq, root, KEY);
     }
 
     function _startFixtureExit(string memory session) private {

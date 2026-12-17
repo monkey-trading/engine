@@ -7,6 +7,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./CheckpointSigning.sol";
 
 /// @notice A vault with short exit timings and a state tree the test fills leaf by leaf, encoded as
 /// `crates/core/src/merkle/` lays the leaves out, then posts as a checkpoint.
@@ -32,7 +33,16 @@ abstract contract ExitTest is GovernanceTest {
         governance = _deployGovernance();
         usdc = new MockUSDC();
         vault = new Vault(
-            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, STALE
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            PERIOD,
+            WINDOW,
+            STALE,
+            STAMP_TOLERANCE
         );
     }
 
@@ -149,23 +159,7 @@ abstract contract ExitTest is GovernanceTest {
     /// @dev Posts the tree as the next checkpoint and returns its root.
     function _post() internal returns (bytes32 root) {
         root = TreeBuilder.root(keys, values);
-        bool hasParent = vault.hasCheckpoint();
-        uint64 parentSeq = vault.latestSeq();
-        bytes32 parentRoot = vault.latestRoot();
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                ++seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(vault, ++seq, root, KEY);
     }
 
     /// @dev The siblings proving the leaf at `key` in the tree as it stands.

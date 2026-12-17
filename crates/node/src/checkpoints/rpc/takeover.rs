@@ -71,7 +71,13 @@ impl CheckpointRpc {
         let seq = latestSeqCall::abi_decode_returns(&self.call(vault, latestSeqCall {}.abi_encode(), at).await?)?;
         let root = latestRootCall::abi_decode_returns(&self.call(vault, latestRootCall {}.abi_encode(), at).await?)?;
         let signer = checkpointSignerAtCall::abi_decode_returns(
-            &self.call(vault, checkpointSignerAtCall { seq }.abi_encode(), at).await?,
+            &self
+                .call(
+                    crate::checkpoints::store::address(self.domain.vault),
+                    checkpointSignerAtCall { seq }.abi_encode(),
+                    at,
+                )
+                .await?,
         )?;
         Ok(Some(Takeover {
             seq,

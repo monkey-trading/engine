@@ -1,8 +1,12 @@
-//! Waits a test bounds: a dropped read's blocking work, work on a loaded runner, and trusted time kept fresh.
+//! Waits a test bounds: a dropped read's blocking work, work on a loaded runner, and trusted time kept fresh; and a
+//! local chain's vault timings and clock, which the checkpoint store holds each checkpoint's stamp to.
 
 use std::time::Duration;
 
+use alloy::rpc::client::RpcClient;
+use engine_core::types::Millis;
 use futures_util::FutureExt;
+use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 
@@ -32,6 +36,24 @@ pub const LOADED_WAIT: Duration = Duration::from_secs(180);
 /// The vault's exit period, claim window and deposit staleness, in seconds, for local scenarios
 /// that do not exercise the exit: thirty days each, longer than any of them waits.
 pub const DEV_EXIT_SCHEDULE: (u64, u64, u64) = (2_592_000, 2_592_000, 2_592_000);
+/// The vault's last constructor argument, which its checkpoint store takes: the seconds a checkpoint's stamp may
+/// lie from the block's time, fifteen minutes, as at launch.
+pub const DEV_STAMP_TOLERANCE: u64 = 900;
+
+/// Moves the Anvil chain at `chain` forward to `ms`, a scenario's sequenced time, rounded up to a whole second, and
+/// mines a block there, after which Anvil's blocks carry times from there on, as a live chain's follow the trusted
+/// time a node stamps by, so the checkpoint store takes the node's checkpoints. A chain already past it stays as it
+/// is: block times only rise.
+pub async fn follow_clock(chain: &RpcClient, ms: Millis) {
+    let latest: Value = chain.request("eth_getBlockByNumber", ("latest", false)).await.unwrap();
+    let time = latest["timestamp"].as_str().expect("the latest block's time").trim_start_matches("0x");
+    let time = u64::from_str_radix(time, 16).expect("a block time");
+    let at = u64::try_from(ms).expect("a time after the Unix epoch").div_ceil(1000);
+    if at > time {
+        let _: Value = chain.request("evm_setNextBlockTimestamp", json!([at])).await.unwrap();
+        let _: Value = chain.request("evm_mine", json!([])).await.unwrap();
+    }
+}
 
 /// Awaits `condition` for up to `LOADED_WAIT`, panicking with `what` it waited for on a miss.
 pub async fn wait_for<T>(what: &str, condition: impl Future<Output = T>) -> T {

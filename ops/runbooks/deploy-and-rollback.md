@@ -223,6 +223,16 @@ needs its own approval, and an approval for one step does not cover the next.
     over.
   - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
     relaunch, as a protocol version rollback does.
+- **The release that brings in checkpoint v3 changes the log and the vault's interface.** Every command it seals
+  carries the `engine.command-origin.seal.v2` seal, and every checkpoint it signs is `engine.checkpoint.v3` and
+  posts to the vault's checkpoint store, which the vault deploys itself. An earlier release can read neither the
+  log nor a handover's tail once the later release has written either, so a rollback past it needs a fresh log
+  and goes through [New keys](key-recovery.md#new-keys), never a handover. The vault's interface changed too: a
+  vault deployed before it has no checkpoint store, and a node of this release reads none. The launch vault deploys
+  with the store, and staging redeploys its vaults. A checkpoint's post costs about 25,000 gas more than before,
+  since the store keeps every field the enclave signs (1,836,162 gas against 1,811,321 for a cold hybrid post in
+  `contracts/snapshots/Vault.json`), so measure a post's gas with `cast receipt` on the first posts and set
+  `checkpoints.relayer_gas.min_balance` to match.
 - **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
   and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
   or give the ML-DSA-65 key id, and `Elected`, `OperatorInstalled` and `RotationSetAdopted` carry it, so a node of
@@ -492,7 +502,7 @@ again before the registry records it.**
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair, an
    address and a PQ key id, which are placeholders until [First deployment](#first-deployment) registers
    the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; and the `[vault]` values
-   `exit_period`, `claim_window` and `stale_after`. **The placeholders must be an address whose private
+   `exit_period`, `claim_window`, `stale_after` and `stamp_tolerance`, the last argument. **The placeholders must be an address whose private
    key nobody holds and a key id that no ML-DSA key hashes to.** Until the enclave's pair replaces it,
    the placeholder pair is the only one whose checkpoints the vault accepts, so its keys could post a
    root of their own, pay themselves any USDC deposited, and, once the minter follows the vault, mint
@@ -505,11 +515,16 @@ again before the registry records it.**
    ```
 
    Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault deploys its exit verifier
-   itself. The constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when
+   and its checkpoint store itself, the store at the vault's CREATE nonce 2, so
+   `cast compute-address $VAULT --nonce 2` gives its address, and
+   `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store records every
+   checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose stamp
+   is more than `stamp_tolerance` seconds from the block's time, 900 at launch. The constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when
    `$PQ_VERIFIER` has no code, and with
    `InvalidGovernance` when the timelock has no code or no delay. It reverts with `InvalidExitSchedule` when the exit period is no longer than the delay,
    when the claim window or the staleness limit is zero, or when the staleness limit is longer than
-   the exit period. A new vault starts empty. No balance, accepted root or used nonce carries over
+   the exit period, and with `InvalidStampTolerance` when the stamp tolerance is under 60 seconds or over
+   2,592,000 (30 days). A new vault starts empty. No balance, accepted root or used nonce carries over
    from another vault, and the trading server reads the new vault's signer epoch and reconciles
    against it before it releases any withdrawal authorisation.
 

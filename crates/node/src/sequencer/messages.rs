@@ -91,6 +91,9 @@ pub enum Request {
         health: Option<crate::checkpoints::Health>,
         lifecycle: Option<crate::checkpoints::LifecycleEvidence>,
     },
+    /// The vault refuses this checkpoint for good, as its durable reservation now records: the next checkpoint is
+    /// signed over its parent (`Sequencer::checkpoint_superseded`).
+    CheckpointSuperseded(crate::log::Checkpoint),
     /// A holder, already authenticated, asks for a fresh authorization of an approval whose last one
     /// expired unclaimed. `replaces` is the expiry of the authorization being replaced, 0 if none.
     /// `screening` is the account's and peer's screening of the signed request, once access is

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, bail};
 use engine_core::deposits::LegacyDeposit;
 use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
@@ -91,6 +91,15 @@ pub(super) struct Replay {
     /// The last `crate::log::PrefixRing::CAPACITY` (seq, cumulative-prefix) pairs: the poster's
     /// adoption evidence, seeded before its first tick.
     prefix_ring: crate::log::PrefixRing,
+    /// The prefix points from where the replay started, which each v3 checkpoint's root is checked against.
+    points: crate::log::Points,
+    /// The last command's sealer and the signer epoch its seal signs (`Replayed::tip_seal`).
+    tip_seal: Option<(AccountId, Option<u64>)>,
+    /// The signer epoch the last v3 checkpoint signs.
+    last_v3_epoch: Option<u64>,
+    /// The seal chain's link after the last command, which a v3 checkpoint at its seq signs: unlike the origin's
+    /// link, a checkpoint does not restart it.
+    tip_link: engine_core::eip712::B256,
     /// The same commands' links, with their stamps and sealers, as a daily snapshot carries them.
     recent: VecDeque<live::Link>,
     /// Every checkpoint's signer, those a recovery passes over as superseded included, as a daily snapshot
@@ -214,6 +223,7 @@ impl Replay {
                 }
                 let version = engine.protocol_version();
                 self.origin.command(c, version)?;
+                self.tip_link = self.origin.link;
                 match self.range.as_mut().filter(|range| range.start.is_some()) {
                     // A range from a snapshot holds no legacy credit ledger: the pass checks the first range's.
                     Some(range) => range.ledgers.extend(legacy::activation_ledger(&c.sequenced.cmd).cloned()),
@@ -270,17 +280,19 @@ impl Replay {
                 self.logs_events = c.events.is_some();
                 // Nor the command prefix, which only a node's start, its checks against the chain and the seals read.
                 if self.range.is_none() {
-                    self.command_prefix =
-                        crate::log::extend_command_prefix(self.command_prefix, crate::log::command_digest(c)?);
+                    let identity = crate::log::command_identity(c)?;
+                    self.command_prefix = crate::log::extend_command_prefix(self.command_prefix, identity.digest);
                     let link = engine_core::eip712::B256::from(self.command_prefix);
                     self.origin.prefix(link);
                     self.prefix_ring.record(seq, link);
+                    self.points.command(seq, link, identity.len);
                     let sealer = c.seal.as_ref().map(|seal| seal.signer);
                     self.recent.push_back(live::Link { seq, link, ts: c.sequenced.ts, sealer });
                     if self.recent.len() > crate::log::PrefixRing::CAPACITY {
                         self.recent.pop_front();
                     }
                 }
+                self.tip_seal = c.seal.as_ref().map(|seal| (seal.signer, seal.epoch));
                 if self.capture_link_at == Some(seq) {
                     self.captured_link = Some(engine_core::eip712::B256::from(self.command_prefix));
                     self.captured_ts = Some(c.sequenced.ts);
@@ -293,69 +305,7 @@ impl Replay {
             // The enclave's own recovery checks its MACs before it replays (`log::journal::frontier`); a copy's are
             // its writer's, under a key no other node holds.
             LogEntry::Mac(_) => {}
-            LogEntry::Checkpoint(cp) => {
-                // The run of seals before the checkpoint is checked first: it is the earlier fault.
-                self.origin.end_run()?;
-                if cp.deferred_withdrawals {
-                    self.deferred.extend(
-                        self.approved.drain(..).map(|(account, amount, nonce)| (cp.seq, account, amount, nonce)),
-                    );
-                } else {
-                    ensure_signed(self.logs_events, &self.approved, engine.last_seq())?;
-                }
-                if engine.last_seq() != Some(cp.seq) {
-                    bail!("checkpoint for seq {} found after seq {:?}", cp.seq, engine.last_seq());
-                }
-                self.roots.checkpoint(engine, cp.seq, &cp.root)?;
-                let checkpoint_domain = crate::checkpoints::signature::verify_with_domain(cp, engine, self.domain)?;
-                self.requires_checkpoint_gate |= cp.parent.is_some();
-                self.payout_checkpoints.insert(cp.seq, cp.root.parse()?);
-                let signer = cp.signer.parse()?;
-                self.signers_seen.insert(signer);
-                if let Some(attested) = &self.attested {
-                    ensure!(
-                        attested.contains(&signer),
-                        "checkpoint signer {signer} at seq {} has no verified attestation",
-                        cp.seq
-                    );
-                }
-                if self.trusted_signer.is_some_and(|trusted| trusted != signer)
-                    && self.superseded_checkpoint(cp, signer, checkpoint_domain)?
-                {
-                    return Ok(());
-                }
-                self.checkpoint_signers.insert(signer);
-                if self.recovery_origin.is_some_and(|parent| {
-                    parent.has_checkpoint && parent.seq == cp.seq && parent.root.to_string() == cp.root
-                }) {
-                    self.recovery_anchor = Some(cp.clone());
-                    self.recovery_anchor_ts = Some(self.engine.now());
-                    self.recovery_anchor_work = Some(Work::capture(cp.clone(), self.accounting, &self.engine));
-                }
-                self.checkpoints += 1;
-                if let Some(parent) = self.recovery_parent
-                    && cp.parent.is_some()
-                    && (!parent.has_checkpoint || cp.seq > parent.seq)
-                {
-                    ensure!(cp.parent == Some(parent), "outstanding checkpoint has a divergent signed parent");
-                    self.recovery_work.push(Work::capture(cp.clone(), self.accounting, &self.engine));
-                    self.recovery_parent = Some(crate::log::CheckpointParent {
-                        has_checkpoint: true,
-                        seq: cp.seq,
-                        root: cp.root.parse()?,
-                    });
-                }
-                self.origin.checkpoint(
-                    cp,
-                    checkpoint_domain,
-                    self.trusted_signer.is_some() || self.attested.is_some(),
-                )?;
-                self.last_signed_checkpoint = Some(cp.clone());
-                self.last_checkpoint_offset = self.last_offset;
-                self.genesis.checkpoint();
-                // The checkpoint covers the last command applied, whose stamp is the engine's time.
-                self.last_checkpoint_ts = Some(self.engine.now());
-            }
+            LogEntry::Checkpoint(cp) => self.apply_checkpoint(cp)?,
         }
         Ok(())
     }
@@ -415,6 +365,8 @@ impl Replay {
             ts_at: self.captured_ts,
             anchor_ts: self.recovery_anchor_ts,
             prefix_ring: self.prefix_ring,
+            points: self.points,
+            tip_seal: self.tip_seal,
             derived: self.derived,
             takings: self.takings,
             checkpoint_roots: self.payout_checkpoints,
@@ -466,6 +418,7 @@ mod authorities;
 mod back_tests;
 mod carried;
 pub(crate) use carried::Carried;
+mod checkpoint;
 #[cfg(test)]
 pub(crate) use carried::carried_at;
 #[cfg(test)]

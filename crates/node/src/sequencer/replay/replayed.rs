@@ -25,6 +25,10 @@ pub struct Replayed {
     pub(crate) command_prefix: [u8; 32],
     /// The replay-authenticated prefix ring the log-head poster adopts against.
     pub(crate) prefix_ring: crate::log::PrefixRing,
+    /// The prefix points from where the replay started (`log::points`), which the sequencer walks on.
+    pub(crate) points: crate::log::Points,
+    /// The last command's sealer and the signer epoch its seal signs, `None` for a v1 seal.
+    pub(crate) tip_seal: Option<(AccountId, Option<u64>)>,
     /// The newest commands' derived rows, which the sequencer keeps on from (`history::derived`).
     pub(crate) derived: crate::history::derived::DerivedRows,
     /// The log's `TurnTaken` commands and every checkpoint's root, which the log check

@@ -138,3 +138,18 @@ pub(super) async fn local_rpc(url: &str, method: &str, params: serde_json::Value
     assert!(response.get("error").is_none(), "{response}");
     response.get("result").unwrap().clone()
 }
+
+/// A v3 checkpoint's fields stamped at the chain's latest block time, in the vault's first epoch, its other
+/// commitments arbitrary: one only its parent's finality keeps from the chain.
+pub(super) async fn v3_at_chain_time(provider: &alloy::rpc::client::RpcClient) -> crate::log::CheckpointV3 {
+    let latest: alloy::rpc::types::Block = provider.request("eth_getBlockByNumber", ("latest", false)).await.unwrap();
+    crate::log::CheckpointV3 {
+        prefix: engine_core::eip712::B256::repeat_byte(0x91),
+        stamp: latest.header.timestamp * 1000,
+        inputs: engine_core::eip712::B256::ZERO,
+        epoch: 1,
+        assignment: Default::default(),
+        seal_link: engine_core::eip712::B256::repeat_byte(0x92),
+        points: engine_core::eip712::B256::repeat_byte(0x93),
+    }
+}

@@ -54,7 +54,9 @@ async fn the_cursor_moves_only_after_the_log_is_synced_past_the_credits() {
                     cursor_at_sync.push((stored.next_block, stored.crediting.is_some()));
                     let _ = reply.send(engine.last_seq());
                 }
-                Request::CheckpointStatus { .. } => unreachable!("no checkpoint worker in this test"),
+                Request::CheckpointStatus { .. } | Request::CheckpointSuperseded(_) => {
+                    unreachable!("no checkpoint worker in this test")
+                }
                 Request::WatchBenchmarkSchedule(_) => unreachable!("only the API watches benchmark schedules"),
                 Request::HouseState(_) => unreachable!("only the API reads the house state"),
                 Request::LogChecked { .. } => unreachable!("only the operator's log check gives one"),

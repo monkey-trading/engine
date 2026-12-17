@@ -10,6 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @dev Two vaults, each posting roots whose entitlements grow, signers rotated and retired, and the
 /// minter moved between them whenever the timelock asks; a launch vault's growth starts from what
@@ -182,23 +183,7 @@ contract MonkeyMinterHandler is GovernanceTest {
 
     /// @dev Posts `root` at `seq` on `vault`, extending its latest checkpoint, signed with `key`.
     function _sign(Vault vault, uint256 key, uint64 seq, bytes32 root) private {
-        bool hasParent = vault.hasCheckpoint();
-        uint64 parentSeq = vault.latestSeq();
-        bytes32 parentRoot = vault.latestRoot();
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(vault),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(vault, seq, root, key);
     }
 
     /// @dev The vault the minter follows for `other` false, the other one for true.
@@ -235,7 +220,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         Vault launch = new Vault(
             new MockUSDC(),
@@ -246,7 +232,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
         // wait for their periods to end.

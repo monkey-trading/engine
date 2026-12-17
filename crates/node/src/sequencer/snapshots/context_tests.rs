@@ -134,6 +134,7 @@ fn cache_context_requires_work_and_all_accounting_fields() {
         parent: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let snapshot = Snapshot {
         schema: 2,

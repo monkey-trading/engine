@@ -13,6 +13,7 @@ mod keys;
 pub(crate) mod node;
 pub(crate) mod rpc;
 pub(crate) mod services;
+mod stamps;
 mod standby;
 mod sub_accounts;
 

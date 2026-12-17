@@ -9,6 +9,7 @@ import {ExitTest} from "./helpers/ExitTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// Minting moved from the alpha's vault to a launch vault whose log carries each account's
 /// entitlement: one record spans both, so nothing mints twice, and the alpha's exit, which pays its
@@ -39,7 +40,8 @@ contract MonkeyMinterMoveTest is ExitTest {
             multisig,
             PERIOD,
             WINDOW,
-            STALE
+            STALE,
+            STAMP_TOLERANCE
         );
     }
 
@@ -149,12 +151,6 @@ contract MonkeyMinterMoveTest is ExitTest {
 
     /// @dev Posts `root` as the launch vault's first checkpoint, at `at`.
     function _postLaunch(uint64 at, bytes32 root) private {
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2", uint64(block.chainid), address(launch), at, root, false, uint64(0), bytes32(0)
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(LAUNCH_KEY, digest);
-        launch.postCheckpoint(at, root, false, 0, bytes32(0), abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(launch, at, root, LAUNCH_KEY);
     }
 }

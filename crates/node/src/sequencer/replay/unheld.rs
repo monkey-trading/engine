@@ -141,5 +141,6 @@ pub(super) fn unheld(seq: u64, root: B256, signer: AccountId, domain: Option<Che
         domain,
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }
 }

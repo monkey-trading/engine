@@ -8,6 +8,7 @@ import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
 /// `crates/core/tests/fixtures/emissions_released.json` holds what the engine finalised by a command
@@ -225,7 +226,8 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
     }
 
@@ -240,21 +242,6 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
     }
 
     function _sign(Vault to, uint256 key, uint64 checkpointSeq, bytes32 root) private {
-        bool hasParent = to.hasCheckpoint();
-        (uint64 parentSeq, bytes32 parentRoot) = (to.latestSeq(), to.latestRoot());
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(to),
-                checkpointSeq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        to.postCheckpoint(checkpointSeq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(to, checkpointSeq, root, key);
     }
 }

@@ -169,11 +169,11 @@ impl Chain {
         let delay = U256::from(GOVERNANCE_DELAY_SECS);
         let timelock = (delay, vec![from], vec![from], Address::ZERO).abi_encode_params();
         let governance = deploy(&provider, from, "TimelockController.sol/TimelockController.json", &timelock).await;
-        let schedule = crate::test_support::DEV_EXIT_SCHEDULE;
+        let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let (signer_pq, pq_verifier, key_store) =
             crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
-        let signer = Address::from(enclave.address());
-        let args = (usdc, signer, signer_pq, pq_verifier, governance, from, schedule.0, schedule.1, schedule.2);
+        let (signer, tolerance) = (Address::from(enclave.address()), crate::test_support::DEV_STAMP_TOLERANCE);
+        let args = (usdc, signer, signer_pq, pq_verifier, governance, from, exit.0, exit.1, exit.2, tolerance);
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
         // parameter; it caps MONKEY at 525,600, above the scenario's stakes.

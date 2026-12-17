@@ -1,5 +1,6 @@
 //! The hybrid vault vector, `contracts/test/fixtures/hybrid.json`, which Foundry's `HybridVector.t.sol` posts
-//! and pays through the vault and the pinned ML-DSA-65 verifier: a first checkpoint at the root of
+//! and pays through the vault's checkpoint store, the vault and the pinned ML-DSA-65 verifier: a first v3 checkpoint
+//! at the root of
 //! `contracts/test/fixtures/withdrawal.json`, and that file's withdrawal, each signed by `sign_hybrid` under the
 //! test key 0x1234 with the published development ML-DSA seed. ML-DSA signs hedged, so the vector is written
 //! once (`write_the_hybrid_vault_vector`, ignored) and checked here: its digests are the ones the node signs,
@@ -9,7 +10,7 @@ use engine_wire::{PqPublicKey, Signer};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::log::CheckpointParent;
+use crate::log::{Assignment, CheckpointParent, CheckpointV3};
 use crate::withdrawals;
 
 const VECTOR: &str = include_str!("../../../../contracts/test/fixtures/hybrid.json");
@@ -57,18 +58,29 @@ fn write_the_hybrid_vault_vector() {
     };
     let (seq, root) = (checkpoint_seq(&fields), checkpoint_root(&fields));
     let mut checkpoint_entry = signed(checkpoint);
+    let v3 = v3();
     let fields_of = json!({
         "seq": seq,
         "root": hex32(root),
         "hasParent": false,
         "parentSeq": 0,
         "parentRoot": hex32([0; 32]),
+        "prefix": hex32(v3.prefix.0),
+        "stamp": v3.stamp,
+        "inputs": hex32(v3.inputs.0),
+        "epoch": v3.epoch,
+        "turn": v3.assignment.turn,
+        "position": v3.assignment.position,
+        "release": hex32(v3.assignment.release.0),
+        "generation": v3.assignment.generation,
+        "sealLink": hex32(v3.seal_link.0),
+        "points": hex32(v3.points.0),
     });
     for (name, value) in fields_of.as_object().unwrap() {
         checkpoint_entry[name] = value.clone();
     }
     let vector = json!({
-        "description": "Hybrid vault vector: the first checkpoint at withdrawal.json's root, and withdrawal.json's \
+        "description": "Hybrid vault vector: the first v3 checkpoint at withdrawal.json's root, and withdrawal.json's \
             withdrawal, each signed by the node's hybrid signer (ECDSA under test key 0x1234, ML-DSA-65 under the \
             published development seed 0x43..43). Written by engine-node's write_the_hybrid_vault_vector.",
         "chainId": withdrawal_vector.chain_id,
@@ -92,16 +104,31 @@ fn key() -> EnclaveKey {
     EnclaveKey::from_secret(&scalar)
 }
 
+/// What the vector's checkpoint commits to beyond v2's fields: a distinct value in every field, its stamp at the time
+/// `HybridVector.t.sol` warps to and the first signer epoch.
+fn v3() -> CheckpointV3 {
+    CheckpointV3 {
+        prefix: B256::from([0x11; 32]),
+        stamp: 1_800_000_000_000,
+        inputs: B256::ZERO,
+        epoch: 1,
+        assignment: Assignment { turn: 7, position: 2, release: B256::from([0x33; 32]), generation: 4 },
+        seal_link: B256::from([0x55; 32]),
+        points: B256::from([0x66; 32]),
+    }
+}
+
 /// The digests the node signs for the vector's checkpoint and for `withdrawal.json`'s withdrawal.
 fn digests() -> ([u8; 32], [u8; 32]) {
     let (withdrawal, fields) = withdrawals::tests::vector();
     let parent = CheckpointParent { has_checkpoint: false, seq: 0, root: B256::ZERO };
-    let checkpoint = checkpoint_digest_v2(
+    let checkpoint = checkpoint_digest_v3(
         withdrawal.chain_id,
         &withdrawal.vault.0,
         checkpoint_seq(&fields),
         &checkpoint_root(&fields),
         parent,
+        &v3(),
     );
     (checkpoint, withdrawals::digest(&withdrawal).unwrap().0)
 }

@@ -5,6 +5,7 @@ import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, postNextCheckpoint} from "./CheckpointSigning.sol";
 
 abstract contract WithdrawalTest is GovernanceTest {
     uint256 internal constant KEY = 0x1234;
@@ -25,7 +26,8 @@ abstract contract WithdrawalTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
 
         usdc.mint(address(vault), 1_000_000e6);
@@ -84,23 +86,7 @@ abstract contract WithdrawalTest is GovernanceTest {
     }
 
     function _post(Vault target, uint64 seq, bytes32 root, uint256 key) internal {
-        bool hasParent = target.hasCheckpoint();
-        uint64 parentSeq = target.latestSeq();
-        bytes32 parentRoot = target.latestRoot();
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2",
-                uint64(block.chainid),
-                address(target),
-                seq,
-                root,
-                hasParent,
-                parentSeq,
-                parentRoot
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        target.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
+        postNextCheckpoint(target, seq, root, key);
     }
 
     function _postApproval(Vault.Withdrawal memory withdrawal) internal {

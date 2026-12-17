@@ -33,32 +33,7 @@ impl CheckpointRpc {
         ensure!(approvals.len() <= APPROVAL_PAGE_SIZE, "approval query exceeds page size");
         let chain_id: u64 = self.deadline(self.client.request::<_, U64>("eth_chainId", ())).await?.to();
         ensure!(chain_id == self.domain.chain_id, "checkpoint endpoint is on another chain");
-        let tag = if view == View::Latest { BlockNumberOrTag::Latest } else { self.finality_tag };
-        let tagged = self
-            .deadline(self.client.request::<_, Option<Block>>("eth_getBlockByNumber", (tag, false)))
-            .await?
-            .context("checkpoint RPC has no finality block")?;
-        // Follow immutable parent hashes from the exact sampled tag. A by-number read could
-        // switch forks between requests and give an unconfirmed replacement the old tag's depth.
-        let mut block = tagged;
-        if view == View::Finalized {
-            ensure!(block.header.number >= self.confirmations, "checkpoint chain has insufficient confirmation depth");
-            for _ in 0..self.confirmations {
-                let parent = self
-                    .deadline(
-                        self.client
-                            .request::<_, Option<Block>>("eth_getBlockByHash", (block.header.parent_hash, false)),
-                    )
-                    .await?
-                    .context("checkpoint confirmation ancestor is missing")?;
-                ensure!(
-                    parent.header.hash == block.header.parent_hash
-                        && parent.header.number.checked_add(1) == Some(block.header.number),
-                    "checkpoint confirmation ancestry is inconsistent"
-                );
-                block = parent;
-            }
-        }
+        let block = self.pinned_block(view).await?;
         let at = BlockId::hash_canonical(block.header.hash);
         let vault = Address::from(self.domain.vault.0);
         let token = usdcCall::abi_decode_returns(&self.call(vault, usdcCall {}.abi_encode(), at).await?)?;
@@ -122,6 +97,39 @@ impl CheckpointRpc {
         })
     }
 
+    /// The block `view` reads at: the latest, or the finality tag's block walked back `confirmations` parents.
+    /// Error cases:
+    /// - the RPC has no such block, or the ancestry is short or inconsistent
+    pub(super) async fn pinned_block(&self, view: View) -> anyhow::Result<Block> {
+        let tag = if view == View::Latest { BlockNumberOrTag::Latest } else { self.finality_tag };
+        let tagged = self
+            .deadline(self.client.request::<_, Option<Block>>("eth_getBlockByNumber", (tag, false)))
+            .await?
+            .context("checkpoint RPC has no finality block")?;
+        // Follow immutable parent hashes from the exact sampled tag. A by-number read could
+        // switch forks between requests and give an unconfirmed replacement the old tag's depth.
+        let mut block = tagged;
+        if view == View::Finalized {
+            ensure!(block.header.number >= self.confirmations, "checkpoint chain has insufficient confirmation depth");
+            for _ in 0..self.confirmations {
+                let parent = self
+                    .deadline(
+                        self.client
+                            .request::<_, Option<Block>>("eth_getBlockByHash", (block.header.parent_hash, false)),
+                    )
+                    .await?
+                    .context("checkpoint confirmation ancestor is missing")?;
+                ensure!(
+                    parent.header.hash == block.header.parent_hash
+                        && parent.header.number.checked_add(1) == Some(block.header.number),
+                    "checkpoint confirmation ancestry is inconsistent"
+                );
+                block = parent;
+            }
+        }
+        Ok(block)
+    }
+
     /// The release id the vault names as holding the enclave's keys, at the exact canonical block of
     /// a finalized observation.
     /// Error cases:
@@ -166,26 +174,26 @@ impl CheckpointRpc {
         ensure!(at.view == View::Finalized, "historical authority requires a finalized observation");
         let evidence = at.lifecycle.as_ref().context("checkpoint history requires a pinned canonical observation")?;
         let block = BlockId::hash_canonical(evidence.block_hash);
-        let vault = Address::from(self.domain.vault.0);
+        let store = crate::checkpoints::store::address(self.domain.vault);
         let mut accepted = Vec::with_capacity(sequences.len());
         for seq in sequences {
             if at.state.checkpoint.as_ref().is_none_or(|(latest, _)| seq > latest) {
                 return Err(NotAccepted("checkpoint is beyond the finalized anchor").into());
             }
             let has = hasCheckpointAtCall::abi_decode_returns(
-                &self.call(vault, hasCheckpointAtCall { seq: *seq }.abi_encode(), block).await?,
+                &self.call(store, hasCheckpointAtCall { seq: *seq }.abi_encode(), block).await?,
             )?;
             if !has {
                 return Err(NotAccepted("checkpoint was not accepted by the vault").into());
             }
             let root = checkpointRootsCall::abi_decode_returns(
-                &self.call(vault, checkpointRootsCall { seq: *seq }.abi_encode(), block).await?,
+                &self.call(store, checkpointRootsCall { seq: *seq }.abi_encode(), block).await?,
             )?;
             let signer = checkpointSignerAtCall::abi_decode_returns(
-                &self.call(vault, checkpointSignerAtCall { seq: *seq }.abi_encode(), block).await?,
+                &self.call(store, checkpointSignerAtCall { seq: *seq }.abi_encode(), block).await?,
             )?;
             let signer_epoch = checkpointEpochAtCall::abi_decode_returns(
-                &self.call(vault, checkpointEpochAtCall { seq: *seq }.abi_encode(), block).await?,
+                &self.call(store, checkpointEpochAtCall { seq: *seq }.abi_encode(), block).await?,
             )?;
             ensure!(
                 signer != Address::ZERO && signer_epoch > 0 && signer_epoch <= evidence.signer_epoch,
@@ -201,6 +209,40 @@ impl CheckpointRpc {
         Ok(accepted)
     }
 
+    /// What the checkpoint store keeps at `seq` at `at`'s pinned finalized block (`CheckpointStore.checkpointAt`).
+    /// Error cases:
+    /// - the observation is not finalized and pinned, or the read or decoding fails
+    pub(super) async fn read_stored_checkpoint(
+        &self,
+        at: &Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        use crate::checkpoints::store::{self, checkpointAtCall};
+        ensure!(at.view == View::Finalized, "a stored checkpoint requires a finalized observation");
+        let evidence = at.lifecycle.as_ref().context("a stored checkpoint requires a pinned canonical observation")?;
+        let block = BlockId::hash_canonical(evidence.block_hash);
+        let stored = self.call(store::address(self.domain.vault), checkpointAtCall { seq }.abi_encode(), block).await?;
+        Ok(checkpointAtCall::abi_decode_returns(&stored)?)
+    }
+
+    /// Refuses a vault whose checkpoint store is not where the node posts to and reads from, its CREATE nonce 2
+    /// (`store::address`), at `at`'s pinned finalized block.
+    /// Error cases:
+    /// - the observation is not pinned, the vault names no store, as one from before checkpoint v3, or another
+    pub(crate) async fn check_store(&self, at: &Observation) -> anyhow::Result<()> {
+        use crate::checkpoints::store::{self, checkpointStoreCall};
+        let evidence = at.lifecycle.as_ref().context("the checkpoint store requires a pinned canonical observation")?;
+        let (block, vault) = (BlockId::hash_canonical(evidence.block_hash), Address::from(self.domain.vault.0));
+        let named = self
+            .call(vault, checkpointStoreCall {}.abi_encode(), block)
+            .await
+            .and_then(|out| Ok(checkpointStoreCall::abi_decode_returns(&out)?))
+            .context("the vault names no checkpoint store, as a vault from before checkpoint v3")?;
+        let expected = store::address(self.domain.vault);
+        ensure!(named == expected, "the vault's checkpoint store is at {named}, not at its CREATE nonce 2, {expected}");
+        Ok(())
+    }
+
     /// Whether a claim can prove against checkpoint `seq` at `at`'s pinned block: recorded in the
     /// epoch in force, whose signer is not retired, as the vault's claims check.
     /// Error cases:
@@ -210,10 +252,10 @@ impl CheckpointRpc {
         if evidence.signer_retired() {
             return Ok(false);
         }
-        let vault = Address::from(self.domain.vault.0);
+        let store = crate::checkpoints::store::address(self.domain.vault);
         let epoch = checkpointEpochAtCall::abi_decode_returns(
             &self
-                .call(vault, checkpointEpochAtCall { seq }.abi_encode(), BlockId::hash_canonical(evidence.block_hash))
+                .call(store, checkpointEpochAtCall { seq }.abi_encode(), BlockId::hash_canonical(evidence.block_hash))
                 .await?,
         )?;
         Ok(epoch == evidence.signer_epoch)
@@ -322,12 +364,12 @@ impl CheckpointRpc {
         ensure!(at.view == View::Finalized, "checkpoint epochs require a finalized observation");
         let evidence = at.lifecycle.as_ref().context("checkpoint epochs require a pinned canonical observation")?;
         let block = BlockId::hash_canonical(evidence.block_hash);
-        let vault = Address::from(self.domain.vault.0);
+        let store = crate::checkpoints::store::address(self.domain.vault);
         stream::iter(sequences.iter().copied())
             .map(|seq| async move {
                 let call = checkpointEpochAtCall { seq }.abi_encode();
                 Ok::<_, anyhow::Error>(checkpointEpochAtCall::abi_decode_returns(
-                    &self.call(vault, call, block).await?,
+                    &self.call(store, call, block).await?,
                 )?)
             })
             .buffered(CLAIM_READS_IN_FLIGHT)

@@ -185,6 +185,7 @@ fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
             domain: None,
             pq_signature: None,
             deferred_withdrawals: true,
+            v3: None,
         },
         liabilities: engine_core::Fixed::ZERO,
         deposits: 0,

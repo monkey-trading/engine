@@ -256,6 +256,7 @@ fn apply_engine(engine: &mut Engine, accounting: &mut Accounting, command: Comma
         parent: None,
         pq_signature: None,
         deferred_withdrawals: false,
+        v3: None,
     };
     let work = crate::checkpoints::Work::capture(checkpoint, *accounting, engine);
     assert_eq!((work.liabilities, work.deposits, work.coverage), recompute_work(engine, Fixed::ZERO));

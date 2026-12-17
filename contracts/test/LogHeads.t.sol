@@ -5,6 +5,7 @@ import {Vault} from "../src/Vault.sol";
 import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
 
 /// `engine.log-head.v1` anchors: the signature vector, the newest head per epoch, the parent fence, fuzzed
 /// stale and replayed seqs, a forged signer and modified fields, another vault or chain, rotation into a
@@ -27,7 +28,8 @@ contract LogHeadsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         heads = new LogHeads(vault);
     }
@@ -185,7 +187,8 @@ contract LogHeadsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         LogHeads otherHeads = new LogHeads(other);
         vm.expectRevert(LogHeads.InvalidSigner.selector);

@@ -342,6 +342,7 @@ pub(super) fn checkpoint(key: &EnclaveKey, seq: u64, root: [u8; 32]) -> Checkpoi
         domain: Some(domain),
         pq_signature: None,
         deferred_withdrawals: true,
+        v3: None,
     }
 }
 

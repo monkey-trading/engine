@@ -6,8 +6,10 @@
 //! signer chained. The first seal is checked too, so a run whose seals were relabelled to name the signer of
 //! the run after it, merging the two, fails at its first seal, as one relabelled to name the signer of the
 //! run before it fails at its last. The seals between are checked only for form: the link leaves seals out.
-//! A run ends at a checkpoint, at a command whose seal names another signer or domain or has none, and where
-//! the replay ends or fails, so it never spans a change of the signer its seals name.
+//! A run ends at a checkpoint, at a command whose seal names another signer, domain or signer epoch, or is of
+//! the other seal format, or has none, and where the replay ends or fails, so it never spans a change of the
+//! signer or epoch its seals name. A v2 seal signs its seq and epoch too, so a run's ends also authenticate its
+//! epoch.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +19,7 @@ use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
 
 use crate::log::command_seal::signs;
-use crate::log::{CheckpointDomain, CommandSeal, PqSeal, SealsAhead};
+use crate::log::{CommandSeal, PqSeal, SealsAhead};
 
 /// How a replay checks its command seals.
 pub(super) enum Seals {
@@ -41,17 +43,18 @@ pub(super) struct Runs {
     checked: u64,
 }
 
-/// A run: its first and last command's seq, how many seals it holds, and the last command's seal and link,
-/// whose first seal has been checked in full.
+/// A run: its first and last command's seq, how many seals it holds, and the last command's seal and the
+/// digest it signs, whose first seal has been checked in full.
 struct Run {
     first: u64,
     last: u64,
     /// How many seals the run holds, counted apart from the seqs, which the engine has yet to check.
     seals: u64,
-    domain: CheckpointDomain,
-    signer: AccountId,
+    /// The last seal, whose deployment, signer and epoch every seal of the run names.
+    seal: CommandSeal,
     signature: Signature,
-    link: B256,
+    /// The digest the last seal signs (`CommandSeal::digest`).
+    digest: [u8; 32],
 }
 
 impl Default for Seals {
@@ -71,7 +74,7 @@ impl Seals {
     pub(super) fn check(&mut self, seq: u64, seal: &CommandSeal, link: B256) -> anyhow::Result<()> {
         match self {
             Seals::Every(Some(ahead)) => ahead.verify(seq, seal, link),
-            Seals::Every(None) => seal.verify(link),
+            Seals::Every(None) => seal.verify(seq, link),
             Seals::RunEnds(runs) => runs.take(seq, seal, link),
         }
     }
@@ -110,26 +113,27 @@ impl Seals {
 
 impl Runs {
     /// Takes `seal`, the seal of the command at `seq` whose link is `link`, into the open run once its
-    /// form is checked, ending the open run first when `seal` names another signer or domain; a seal that
-    /// opens a run is checked in full here.
+    /// form is checked, ending the open run first when `seal` names another signer, domain or epoch, or is of
+    /// the other format; a seal that opens a run is checked in full here.
     /// Error cases:
     /// - the seal is malformed (`CommandSeal::well_formed`), or the run it ends does not verify (`end`)
     /// - it opens a run and does not verify
     fn take(&mut self, seq: u64, seal: &CommandSeal, link: B256) -> anyhow::Result<()> {
         let signature = seal.well_formed().with_context(|| format!("the seal at seq {seq}"))?;
-        if self.open.as_ref().is_some_and(|run| (run.signer, run.domain) != (seal.signer, seal.domain)) {
+        let names = |seal: &CommandSeal| (seal.signer, seal.domain, seal.epoch);
+        if self.open.as_ref().is_some_and(|run| names(&run.seal) != names(seal)) {
             self.end()?;
         }
+        let digest = seal.digest(seq, link);
         let (first, seals) = match &self.open {
             Some(run) => (run.first, run.seals + 1),
             None => {
-                self.verify(seal.domain, seal.signer, &signature, link)
+                self.verify(seal.signer, &signature, digest)
                     .with_context(|| format!("the seal at seq {seq} by {}, the first of its run", seal.signer))?;
                 (seq, 1)
             }
         };
-        let (domain, signer) = (seal.domain, seal.signer);
-        self.open = Some(Run { first, last: seq, seals, domain, signer, signature, link });
+        self.open = Some(Run { first, last: seq, seals, seal: seal.clone(), signature, digest });
         Ok(())
     }
 
@@ -139,13 +143,14 @@ impl Runs {
     /// - the seal does not verify: a command of the run, its stamp or events differ from what the seal's
     ///   signer chained, or the seal does
     fn end(&mut self) -> anyhow::Result<()> {
-        let Some(Run { first, last, seals, domain, signer, signature, link }) = self.open.take() else {
+        let Some(Run { first, last, seals, seal, signature, digest }) = self.open.take() else {
             return Ok(());
         };
         if seals == 1 {
             return Ok(());
         }
-        self.verify(domain, signer, &signature, link).with_context(|| {
+        let signer = seal.signer;
+        self.verify(signer, &signature, digest).with_context(|| {
             format!(
                 "the seal at seq {last} by {signer}, which ends the run from seq {first}, does not verify over the \
                  commands since the last checkpoint: one of them, its stamp or its events differ from what \
@@ -184,21 +189,15 @@ impl Runs {
         self.open = None;
     }
 
-    /// Checks in full that `signer` signed `link` in `domain` with `signature`.
+    /// Checks in full that `signer` signed `digest`, a seal's (`CommandSeal::digest`), with `signature`.
     /// Error cases:
     /// - it did not
-    fn verify(
-        &mut self,
-        domain: CheckpointDomain,
-        signer: AccountId,
-        signature: &Signature,
-        link: B256,
-    ) -> anyhow::Result<()> {
+    fn verify(&mut self, signer: AccountId, signature: &Signature, digest: [u8; 32]) -> anyhow::Result<()> {
         #[cfg(test)]
         {
             self.checked += 1;
         }
-        anyhow::ensure!(signs(domain, signer, signature, link), "invalid command origin signature");
+        anyhow::ensure!(signs(signer, signature, digest), "invalid command origin signature");
         Ok(())
     }
 }

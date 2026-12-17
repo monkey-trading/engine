@@ -189,6 +189,7 @@ fn ticks(count: u64, spoilt: Option<(u64, Spoilt)>) -> Vec<LogEntry> {
                 domain: Some(DOMAIN),
                 pq_signature: None,
                 deferred_withdrawals: false,
+                v3: None,
             };
             link = checkpoint_link(&checkpoint).unwrap();
             entries.push(LogEntry::Checkpoint(checkpoint));

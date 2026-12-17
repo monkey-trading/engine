@@ -178,12 +178,17 @@ from the monitoring network.
 
 ## Read the vault and the registry
 
-These calls read the contracts' state at the latest block:
+These calls read the contracts' state at the latest block. `$STORE` is the vault's checkpoint store, which
+`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt` and
+`claimRoot`, and the store holds the rest: `checkpointAt`, `checkpointRoots`, `hasCheckpointAt`,
+`checkpointSignerAt`, `checkpointEpochAt` and the `CheckpointPosted` event.
 
 ```shell
+cast call $VAULT 'checkpointStore()(address)'     --rpc-url $RPC   # the contract that holds the checkpoints
 cast call $VAULT 'latestSeq()(uint64)'            --rpc-url $RPC   # sequence number of the last posted checkpoint
 cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
+cast call $STORE 'checkpointAt(uint64)((bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,address,uint64,uint16,uint64,uint64,uint64,uint64))' <seq> --rpc-url $RPC   # every field stored for a seq (root, prefix, inputs, seal link, points, release, signer, epoch, position, stamp, turn, generation, posted at)
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
 cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id
@@ -530,7 +535,7 @@ every key the vault checks then must already be in the replacement's store.
    against `$NEW_PQ_KEY_STORE`.
 
    Last, run the replacement on the next checkpoint the trading server signs for the vault: the one whose parent seq
-   and root are the vault's `latestSeq()` and `latestRoot()`, which `postCheckpoint` takes next, and in a stall the
+   and root are the vault's `latestSeq()` and `latestRoot()`, which the checkpoint store's `postCheckpoint` takes next, and in a stall the
    one the trading server is failing to post. The public archive holds completed segments only, so it may not hold
    that checkpoint yet. Read it from the trading server's stream, which reads the log from storage, the segment it
    is still writing included: connect a WebSocket client to `$API/v1/stream?from=<latestSeq()>`, and take the

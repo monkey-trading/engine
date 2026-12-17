@@ -338,7 +338,7 @@ enum Forge {
 /// Forges the segment `file` in `dir` as `forge` says, and lists its new bytes, so the archive serves it whole and
 /// true to its listing; gives the key that forged it.
 fn forge_segment(dir: &Path, file: &str, forge: Forge) -> engine_core::types::AccountId {
-    use crate::log::command_seal::{checkpoint_link, command_link, seal_digest};
+    use crate::log::command_seal::{checkpoint_link, command_link};
     use sha2::Digest;
     let (other, path) = (EnclaveKey::generate(), dir.join(file));
     // The link the segment's first command continues: the chain restarts at each checkpoint.
@@ -361,8 +361,9 @@ fn forge_segment(dir: &Path, file: &str, forge: Forge) -> engine_core::types::Ac
             let mut entry: LogEntry = serde_json::from_str(line).unwrap();
             match (&mut entry, forge) {
                 (LogEntry::Command(command), Forge::Seals) if !forged => {
-                    let sealed = seal_digest(DOMAIN, command_link(link, command).unwrap());
+                    let next = command_link(link, command).unwrap();
                     let seal = command.seal.as_mut().expect("the operator seals its commands");
+                    let sealed = seal.digest(command.sequenced.seq, next);
                     (seal.signer, seal.signature) =
                         (engine_core::types::AccountId(other.address()), other.sign_digest(sealed));
                     forged = true;

@@ -305,8 +305,10 @@ impl EnclaveKey {
         self.sign_digest(checkpoint_digest(chain_id, vault, seq, root))
     }
 
-    /// Signs an atomic extension of the exact prior vault commitment with both halves, as the vault's
-    /// `postCheckpoint` takes them: ECDSA, then ML-DSA under its signer epoch's PQ key.
+    /// Signs an atomic extension of the exact prior vault commitment with both halves, as a v2 vault's
+    /// `postCheckpoint` took them: ECDSA, then ML-DSA under its signer epoch's PQ key. Only a test writes v2
+    /// checkpoints now, as an earlier node did.
+    #[cfg(test)]
     /// Error cases:
     /// - AWS-LC fails to sign, as on a failure of its random source
     pub(crate) fn sign_checkpoint_v2(
@@ -320,14 +322,50 @@ impl EnclaveKey {
         self.sign_hybrid(checkpoint_digest_v2(chain_id, vault, seq, root, parent))
     }
 
+    /// Signs a v3 checkpoint with both halves, as the checkpoint store's `postCheckpoint` takes them: ECDSA over
+    /// `checkpoint_digest_v3`, then ML-DSA under its signer epoch's PQ key.
+    /// Error cases:
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    pub(crate) fn sign_checkpoint_v3(
+        &self,
+        domain: crate::log::CheckpointDomain,
+        seq: u64,
+        root: &[u8; 32],
+        parent: crate::log::CheckpointParent,
+        v3: &crate::log::CheckpointV3,
+    ) -> anyhow::Result<HybridSignature> {
+        self.sign_hybrid(checkpoint_digest_v3(domain.chain_id, &domain.vault.0, seq, root, parent, v3))
+    }
+
     /// Signs journal integrity only; this signature grants no custody authority. A command's seal is an element
     /// of the command seal chain: the next `pq` seal's ML-DSA signature covers it (`log::journal`).
+    #[cfg(test)]
     #[expect(clippy::disallowed_methods, reason = "a command seal chain element the next ML-DSA seal covers")]
     pub(crate) fn seal_command(&self, domain: crate::log::CheckpointDomain, link: B256) -> crate::log::CommandSeal {
         crate::log::CommandSeal {
             domain,
             signer: AccountId(self.address()),
             signature: self.sign_digest(crate::log::command_seal::seal_digest(domain, link)),
+            epoch: None,
+        }
+    }
+
+    /// Seals the command at `seq` in `engine.command-origin.seal.v2`, which also signs the seq and the vault signer
+    /// `epoch` the enclave holds, as the sequencer seals every command it logs. Like a v1 seal it is an element of
+    /// the command seal chain the next `pq` seal covers.
+    #[expect(clippy::disallowed_methods, reason = "a command seal chain element the next ML-DSA seal covers")]
+    pub(crate) fn seal_command_v2(
+        &self,
+        domain: crate::log::CheckpointDomain,
+        seq: u64,
+        epoch: u64,
+        link: B256,
+    ) -> crate::log::CommandSeal {
+        crate::log::CommandSeal {
+            domain,
+            signer: AccountId(self.address()),
+            signature: self.sign_digest(crate::log::command_seal::seal_digest_v2(domain, seq, epoch, link)),
+            epoch: Some(epoch),
         }
     }
 

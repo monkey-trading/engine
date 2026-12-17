@@ -41,7 +41,7 @@ pub use rewrite::{
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;
-pub use waits::{DEV_EXIT_SCHEDULE, LOADED_WAIT, assert_a_dropped_read_keeps_its_permit, keep_time_fresh, wait_for};
+pub use waits::*;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -352,6 +352,8 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         checkpoint_stalled_after: Duration::from_secs(30 * 60),
         approval_registry: None,
         checkpoint_parent: Default::default(),
+        // A fresh vault's first signer epoch.
+        signer_epoch: 1,
         checkpoints: None,
         history_sealing: None,
         daily_snapshots: None,

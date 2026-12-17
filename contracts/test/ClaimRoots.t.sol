@@ -11,6 +11,8 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 
 /// @notice A contract that relays a claim for someone else.
 contract ClaimRelayer {
@@ -104,7 +106,8 @@ contract ClaimRootsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
@@ -194,7 +197,7 @@ contract ClaimRootsTest is GovernanceTest {
 
     function test_ASeqOfZeroPaysOnceRecorded() public {
         _post(0, alice, 100);
-        assertTrue(vault.hasCheckpointAt(0));
+        assertTrue(vault.checkpointStore().hasCheckpointAt(0));
         _post(1, alice, 250);
         for (uint256 i; i < 2; ++i) {
             assertEq(_claim(Kind(i), alice, 100, 0), 100);
@@ -217,7 +220,7 @@ contract ClaimRootsTest is GovernanceTest {
             assertEq(_recorded(Kind(i), alice), 100);
         }
         _post(12, alice, 200);
-        assertEq(vault.checkpointEpochAt(12), 2);
+        assertEq(vault.checkpointStore().checkpointEpochAt(12), 2);
         for (uint256 i; i < 2; ++i) {
             assertEq(_claim(Kind(i), alice, 200, 12), 100, "the new signer's root pays what the old ones held");
             _expectOldEpoch(Kind(i), 200, 11);
@@ -251,7 +254,7 @@ contract ClaimRootsTest is GovernanceTest {
         vm.prank(multisig);
         vault.retireSigner();
         assertEq(vault.signerEpoch(), 1, "retirement starts no epoch");
-        assertEq(vault.checkpointEpochAt(11), 1);
+        assertEq(vault.checkpointStore().checkpointEpochAt(11), 1);
         for (uint256 i; i < 2; ++i) {
             vm.expectRevert(Vault.NoSigner.selector);
             _claim(Kind(i), alice, 200, 11);
@@ -303,7 +306,8 @@ contract ClaimRootsTest is GovernanceTest {
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER
+            STALE_AFTER,
+            STAMP_TOLERANCE
         );
         token.mint(address(target), 1_000);
         bytes32 older = _singleLeaf(alice, 100);
@@ -394,13 +398,9 @@ contract ClaimRootsTest is GovernanceTest {
         uint64 parent,
         bytes32 parentHash
     ) private {
-        bytes32 digest = keccak256(
-            abi.encodePacked(
-                "engine.checkpoint.v2", uint64(block.chainid), address(target), seq, root, hasParent, parent, parentHash
-            )
-        );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        target.postCheckpoint(seq, root, hasParent, parent, parentHash, abi.encodePacked(r, s, v), "");
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(target, seq, root);
+        (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (hasParent, parent, parentHash);
+        target.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(target), checkpoint, key), "");
     }
 
     function _install(uint256 key) private {

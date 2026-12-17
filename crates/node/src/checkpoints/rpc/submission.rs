@@ -13,7 +13,11 @@
 //! `reused_through`; an obsolete call that later consumes it must be proven, from finalized
 //! transactions, to be that prefix's own vault call before the successor moves on. A reverted send
 //! moves to the next nonce once finalized history shows its own call consumed the reserved one and
-//! the vault at that block lacks the checkpoint.
+//! the vault at that block lacks the checkpoint. A checkpoint the vault refuses for good, its stamp
+//! past the store's tolerance or its signer epoch past, as finalized block time and epoch show it, is
+//! marked `superseded` in its reservation before the sequencer hears of it: it is never posted again,
+//! a restart's worker drops it again on reading the mark, and the next checkpoint, signed over the same
+//! parent, takes its nonce, or the next one once finalized history shows its own reverted call consumed it.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -35,6 +39,8 @@ const RECORD_LIMIT: u64 = 16 * 1024;
 
 mod posting;
 mod progress;
+mod supersede;
+pub(crate) use supersede::Superseded;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +53,10 @@ pub(super) struct Reservation {
     pub transaction_hash: Option<B256>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reused_through: Option<Checkpoint>,
+    /// The vault refuses `checkpoint` for good: it is never posted again, and the next checkpoint, over its parent,
+    /// takes this reservation's nonce.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 pub(super) struct SubmissionStore {
@@ -224,6 +234,7 @@ impl SubmissionStore {
             nonce,
             transaction_hash: None,
             reused_through,
+            superseded: false,
         };
         self.store(&reservation)?;
         Ok(reservation)

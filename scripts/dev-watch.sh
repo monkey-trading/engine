@@ -8,11 +8,11 @@
 #      no alert;
 #   2. a restart with nothing kept, under the load: the watcher's copy is rebuilt from the node's archive, replayed,
 #      and followed on, and it matches the checkpoints the vault goes on to accept;
-#   3. a false checkpoint, mid-load: a checkpoint extending the vault's latest with a false root, signed with the
-#      mock TEE's published test key, is posted at a seq the copy has passed with no checkpoint entry; the watcher
-#      restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the posted root, and that the
-#      copy holds no checkpoint there, no later than the first block after the posting's block plus its poll
-#      interval, measured against the blocks' timestamps;
+#   3. a false checkpoint, mid-load: a v3 checkpoint extending the vault's latest with a false root, signed with the
+#      mock TEE's published test key, is posted to the vault's checkpoint store at a seq the copy has passed with no
+#      checkpoint entry; the watcher restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the
+#      posted root, and that the copy holds no checkpoint there, no later than the first block after the posting's
+#      block plus its poll interval, measured against the blocks' timestamps;
 #   4. the node refuses the foreign checkpoint and stops (`checkpoint_conflict`), which ends the load; a restart of
 #      the watcher that keeps its copy raises the page again;
 #   5. a watcher that starts after the node has refused the foreign checkpoint and stopped reads the archive's bucket
@@ -25,9 +25,10 @@
 #
 # The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
 # ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
-# passes both of the vault's checks: the scenario plays the thief that holds the signing key, both halves of it. The
-# vault checks the ML-DSA half through the ML-DSA-65 stack (`scripts/dev-pq-stack.sh`), and the false checkpoint's
-# half is signed under the mock enclave's published seed (`crates/node/examples/mock_pq_sign.rs`).
+# passes both of the checkpoint store's signature checks: the scenario plays the thief that holds the signing key,
+# both halves of it. The store checks the ML-DSA half through the vault's ML-DSA-65 stack (`scripts/dev-pq-stack.sh`),
+# and the false checkpoint's half is signed under the mock enclave's published seed
+# (`crates/node/examples/mock_pq_sign.rs`).
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
@@ -157,7 +158,7 @@ source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
 mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deploying the mock enclave's key blob failed"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
-  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000 900)"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"
@@ -492,30 +493,46 @@ load_through "$leg_counts" "leg 2"
 echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
-# The digest `Vault.postCheckpoint` verifies: keccak256(abi.encodePacked("engine.checkpoint.v2", chainid, vault,
-# seq, root, hasParent, parentSeq, parentRoot)), signed raw, as the enclave key signs it.
-checkpoint_digest() {
-  python3 - "$@" <<'PY_DIGEST'
+# The vault's checkpoint store, which takes and keeps its checkpoints.
+store="$(cast call "$vault" "checkpointStore()(address)" --rpc-url "$rpc")"
+# The store's checkpoint tuple: seq, root, hasParent, parentSeq, parentRoot, prefix, stamp, inputs, epoch, turn,
+# position, release, generation, sealLink, points.
+checkpoint_type="(uint64,bytes32,bool,uint64,bytes32,bytes32,uint64,bytes32,uint64,uint64,uint16,bytes32,uint64,bytes32,bytes32)"
+zero_word="0x0000000000000000000000000000000000000000000000000000000000000000"
+# The false checkpoint at seq `$1` over parent `$2`, `$3`, stamped `$4` ms under signer epoch `$5`, as a tuple: its
+# prefix, inputs, seal link and points are zero, and so is its assignment, as no turn runs.
+false_checkpoint() { echo "($1,$false_root,true,$2,$3,$zero_word,$4,$zero_word,$5,0,0,$zero_word,0,$zero_word,$zero_word)"; }
+# The bytes `CheckpointStore.checkpointDigest` hashes for `false_checkpoint "$@"`: abi.encodePacked of
+# "engine.checkpoint.v3", the chain id, the vault's address (not the store's) and every field in order, 323 bytes.
+checkpoint_preimage() {
+  python3 - "$vault" "$false_root" "$zero_word" "$@" <<'PY_DIGEST'
 import sys
 
-chain_id, vault, seq, root, parent_seq, parent_root = sys.argv[1:]
-data = b"engine.checkpoint.v2"
-data += int(chain_id).to_bytes(8, "big") + bytes.fromhex(vault.removeprefix("0x"))
-data += int(seq).to_bytes(8, "big") + bytes.fromhex(root.removeprefix("0x"))
-data += b"\x01" + int(parent_seq).to_bytes(8, "big") + bytes.fromhex(parent_root.removeprefix("0x"))
+vault, root, zero, seq, parent_seq, parent_root, stamp, epoch = sys.argv[1:]
+word = lambda value: bytes.fromhex(value.removeprefix("0x"))
+u64 = lambda value: int(value).to_bytes(8, "big")
+data = b"engine.checkpoint.v3" + u64(31337) + word(vault) + u64(seq) + word(root)
+data += b"\x01" + u64(parent_seq) + word(parent_root) + word(zero) + u64(stamp) + word(zero) + u64(epoch)
+data += u64(0) + (0).to_bytes(2, "big") + word(zero) + u64(0) + word(zero) + word(zero)
+assert len(data) == 323, len(data)
 sys.stdout.write("0x" + data.hex())
 PY_DIGEST
+}
+# The stamp checkpoint `$1` keeps in the store, in ms: the tenth word of its record.
+stored_stamp() {
+  local record
+  record="$(cast call "$store" "checkpointAt(uint64)" "$1" --rpc-url "$rpc")"
+  cast to-dec "0x${record:$((2 + 9 * 64)):64}"
 }
 before="$(log_lines)"
 # Posted while the load is filling and cancelling orders.
 leg_counts="$(load_counts)"
 load_through "$leg_counts" "leg 3, before the post"
-# Why `postCheckpoint` of the false root at seq `$1` over parent `$2`, `$3`, signed `$4` and `$5`, reverts now, as
-# `cast call` reports it; empty when it would not revert.
+# Why `postCheckpoint` of the false checkpoint `$1`, signed `$2` and `$3`, reverts now, as `cast call` reports it;
+# empty when it would not revert.
 post_reverts() {
-  cast call "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$1" "$false_root" true "$2" "$3" \
-    "$4" "$5" --gas-limit 3000000 --from "$(cast wallet address --private-key "$thief_relayer_key")" --rpc-url "$rpc" \
-    2>&1 >/dev/null || true
+  cast call "$store" "postCheckpoint($checkpoint_type,bytes,bytes)" "$1" "$2" "$3" --gas-limit 3000000 \
+    --from "$(cast wallet address --private-key "$thief_relayer_key")" --rpc-url "$rpc" 2>&1 >/dev/null || true
 }
 # Whether the revert `$1` is the vault's latest having moved: another post extended it first.
 stale_parent() {
@@ -531,32 +548,40 @@ for attempt in 1 2 3 4 5 6 7 8; do
   parent_root="$(vault_latest_root)"
   # A command the log holds with no checkpoint of its own: the next one after the vault's latest.
   false_seq=$((parent_seq + 1))
-  data="$(checkpoint_digest 31337 "$vault" "$false_seq" "$false_root" "$parent_seq" "$parent_root")"
-  signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$(cast keccak "$data")")"
+  # Stamped at the latest block's time, which the store holds a stamp to, or at the parent's stamp if that is later,
+  # as no stamp may precede its parent's; signed under the vault's signer epoch in force.
+  stamp=$(($(cast block latest --field timestamp --rpc-url "$rpc") * 1000))
+  parent_stamp="$(stored_stamp "$parent_seq")"
+  if ((parent_stamp > stamp)); then stamp="$parent_stamp"; fi
+  epoch="$(cast call "$vault" "signerEpoch()(uint64)" --rpc-url "$rpc" | awk '{print $1}')"
+  checkpoint="$(false_checkpoint "$false_seq" "$parent_seq" "$parent_root" "$stamp" "$epoch")"
+  digest="$(cast keccak "$(checkpoint_preimage "$false_seq" "$parent_seq" "$parent_root" "$stamp" "$epoch")")"
+  [[ "$(cast call "$store" "checkpointDigest($checkpoint_type)(bytes32)" "$checkpoint" --rpc-url "$rpc")" == "$digest" ]] \
+    || fail "the scenario's v3 digest is not the checkpoint store's"
+  signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$digest")"
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
   # Its ML-DSA half, over `engine.hybrid.v1 ‖ digest` as the enclave signs it.
-  pq_signature="$("$mock_pq_sign" "$(cast keccak "$data")")" || fail "no ML-DSA half for the false checkpoint"
-  # The vault's ML-DSA check is real: the same checkpoint with a junk half is refused.
-  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" 0x00)"
+  pq_signature="$("$mock_pq_sign" "$digest")" || fail "no ML-DSA half for the false checkpoint"
+  # The store's ML-DSA check is real: the same checkpoint with a junk half is refused.
+  why="$(post_reverts "$checkpoint" "$signature" 0x00)"
   if stale_parent "$why"; then
     echo "the vault's latest moved (attempt $attempt); reading it again"
     false_seq=""
     continue
   fi
   [[ "$why" == *"$(cast sig 'InvalidPqSignature()')"* || "$why" == *InvalidPqSignature* ]] \
-    || fail "the vault did not refuse a junk ML-DSA half: ${why:-it took it}"
+    || fail "the checkpoint store did not refuse a junk ML-DSA half: ${why:-it took it}"
   # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed. The
-  # vault's ML-DSA check costs about 1.6M gas.
-  out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$false_seq" "$false_root" \
-    true "$parent_seq" "$parent_root" "$signature" "$pq_signature" --gas-limit 3000000 \
-    --private-key "$thief_relayer_key" --rpc-url "$rpc" --json)" ||
+  # store's ML-DSA check costs about 1.6M gas.
+  out="$(cast send "$store" "postCheckpoint($checkpoint_type,bytes,bytes)" "$checkpoint" "$signature" "$pq_signature" \
+    --gas-limit 3000000 --private-key "$thief_relayer_key" --rpc-url "$rpc" --json)" ||
     fail "the false post failed (cast's error is above)"
   if [[ "$(jq -r .status <<<"$out")" == 0x1 ]]; then
     received_ms="$(python3 -c 'import time; print(int(time.time() * 1000))')"
     break
   fi
   # Only the node's own post landing between the read and the send (a stale parent) is retried.
-  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" "$pq_signature")"
+  why="$(post_reverts "$checkpoint" "$signature" "$pq_signature")"
   stale_parent "$why" || fail "the false post reverted: ${why:-and replays without a revert}"
   echo "the false post reverted on a stale parent (attempt $attempt); reading the vault's latest again"
   false_seq=""

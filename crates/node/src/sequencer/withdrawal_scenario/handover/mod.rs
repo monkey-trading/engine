@@ -60,6 +60,9 @@ const PLACEHOLDER_CONFIG: [u8; 32] = [0x99; 32];
 /// The registry's seven-day notice and its finality margin, both from the scenario's deployment.
 const NOTICE_SECS: u64 = 7 * 86_400;
 const FINALITY_MARGIN_SECS: u64 = 60;
+/// The checkpoint store's stamp tolerance on this scenario's chain: its longest, 30 days, past the three elections'
+/// notices it warps through.
+const WARPED_STAMP_TOLERANCE: u64 = 30 * 86_400;
 
 /// The dev scenario: see the module docs.
 /// Error cases:
@@ -71,7 +74,9 @@ pub(super) async fn elected_operator_takes_over() -> anyhow::Result<()> {
     let dir = root.join("operator-handover");
     std::fs::create_dir_all(&dir)?;
     ensure!(!dir.join("a.toml").exists(), "scenario needs a fresh artifact directory: {}", dir.display());
-    let mut chain = Chain::start(&dir).await?;
+    // Each election's notice warps the chain a week past the nodes' clocks, so their stamps stay within a tolerance
+    // as long as every warp.
+    let mut chain = Chain::start_with(&dir, WARPED_STAMP_TOLERANCE).await?;
     let domain = engine_core::eip712::domain(31337, engine_core::types::AccountId(chain.vault.into()));
     let services = super::services::Services::start(&chain.url, chain.mining.clone(), domain).await?;
 
