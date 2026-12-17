@@ -96,7 +96,9 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     // A production build reads secrets only from a delivered bundle.
     let sealing = cfg.tee.sealing.as_ref().expect("[tee.sealing]");
     assert!(sealing.secrets.is_some(), "[tee.sealing.secrets] takes the delivery");
-    assert!(!text.contains("api_key_env =") && !text.contains("url_env ="), "the environment is refused");
+    for field in ["api_key_env =", "key_id_env =", "secret_key_env =", "url_env ="] {
+        assert!(!text.contains(field), "the environment is refused: {field}");
+    }
     // Crypto from Coinbase and Kraken, FX from Massive and TraderMade, and the US shares from Massive
     // and Alpaca meet min_sources 2. The index and commodity futures, every contract, meet their
     // min_sources 1 from Massive alone (owner's decision of 2026-11-20).

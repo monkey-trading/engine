@@ -15,7 +15,7 @@
 # provider's or the screening source's URL, `api_key_secret`, an Alpaca
 # connection's `key_pair` secrets, and `url_secret`. The operator delivers
 # their values into the attested enclave (key-recovery.md, "Secrets"); a production build refuses
-# `api_key_env` and `url_env`. A URL's origin stays here, so a delivered value never changes who answers.
+# `api_key_env`, `key_id_env`, `secret_key_env` and `url_env`. A URL's origin stays here, so a delivered value never changes who answers.
 #
 # Paths are under /data, the image's writable disk. The log directory is a mount point of its own
 # volume, the host's first NVMe drive, and everything else under /data is on the second: the history

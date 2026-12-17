@@ -67,7 +67,7 @@ async fn a_key_pair_connection_is_withheld_until_both_its_secrets_are_delivered(
 }
 
 #[tokio::test]
-async fn an_unset_key_pair_variable_fails_the_connection_naming_the_variable_only() {
+async fn an_unset_key_pair_variable_fails_the_connection_naming_the_variable_and_no_key() {
     let mut connection = config("startup-key-pair-env").feeds.venues.as_ref().unwrap().connections[0].clone();
     connection.api_key_secret = None;
     let pair = "key_id_env = 'ENGINE_TEST_UNSET_ALPACA_KEY_ID'\nsecret_key_env = 'ENGINE_TEST_UNSET_ALPACA_SECRET'";
@@ -77,4 +77,28 @@ async fn an_unset_key_pair_variable_fails_the_connection_naming_the_variable_onl
     let err = delivered.credentials(&connection, &tls_config().unwrap(), Duration::from_secs(1)).unwrap_err();
     let err = format!("{err:#}");
     assert!(err.contains("ENGINE_TEST_UNSET_ALPACA_KEY_ID is not set"), "{err}");
+    // The other variable's value, though set, is not in the message.
+    let env = |var: &str| (var == "ENGINE_TEST_UNSET_ALPACA_SECRET").then(|| "FAKE-secret-key".to_owned());
+    let err = delivered.credentials_with(&connection, &tls_config().unwrap(), Duration::from_secs(1), env).unwrap_err();
+    assert!(!format!("{err:#}").contains("FAKE-secret-key"), "{err:#}");
+}
+
+#[tokio::test]
+async fn a_key_pair_named_by_variables_logs_in_with_the_id_and_secret_in_order() {
+    let mut connection = config("startup-key-pair-env-read").feeds.venues.as_ref().unwrap().connections[0].clone();
+    connection.api_key_secret = None;
+    let pair = "key_id_env = 'ALPACA_KEY_ID'\nsecret_key_env = 'ALPACA_SECRET_KEY'";
+    connection.key_pair = Some(toml::from_str(pair).unwrap());
+    let env = |var: &str| match var {
+        "ALPACA_KEY_ID" => Some("FAKE-key-id".to_owned()),
+        "ALPACA_SECRET_KEY" => Some("FAKE-secret-key".to_owned()),
+        _ => None,
+    };
+    let delivered = Delivered::default();
+    assert!(!delivered.withholds(&connection), "no secret is named, so nothing is awaited");
+    let credentials =
+        delivered.credentials_with(&connection, &tls_config().unwrap(), Duration::from_secs(1), env).unwrap();
+    let Credentials::KeyPair { key_id, secret_key } = &credentials else { panic!("{credentials:?}") };
+    assert_eq!((key_id.expose(), secret_key.expose()), ("FAKE-key-id", "FAKE-secret-key"));
+    assert!(!format!("{credentials:?}").contains("FAKE"), "{credentials:?}");
 }

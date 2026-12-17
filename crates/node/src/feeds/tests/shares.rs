@@ -31,6 +31,7 @@ use crate::feeds::tests::rwa_support::{Applied, TlsFront, around_the_clock, even
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::tests::vendors::{KEY, Prices, serve_massive};
 use crate::feeds::venue::{self, Credentials, Timing};
+use crate::node::secrets::Delivered;
 use crate::replay_path;
 use crate::sequencer::Request;
 use crate::test_support::{capture_alerts, dev_config};
@@ -220,8 +221,7 @@ fn spawn_alpaca(
         "ALPACA_SECRET_KEY" => Some(SECRET_KEY.to_owned()),
         _ => None,
     };
-    let (key_id, secret_key) = conn.key_pair.as_ref().unwrap().from_env(env).unwrap().expect("variables named");
-    let credentials = Credentials::KeyPair { key_id, secret_key };
+    let credentials = Delivered::default().credentials_with(&conn, &tls.client, timing.timeout, env).unwrap();
     tokio::spawn(venue::run(conn, credentials, timing, tls.client.clone(), tx))
 }
 

@@ -3,10 +3,10 @@
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 
-use super::{ApiKey, SecretName, VenueConnection};
+use crate::config::{ApiKey, SecretName, VenueConnection};
 
 /// An API key ID and its secret key, named as two environment variables or two delivered secrets,
-/// never both. Until both delivered secrets are delivered the connection stays off, under
+/// never both. Until both of its delivered secrets arrive the connection stays off, under
 /// `secret_missing`; a named variable that is unset stops the node's start. A production build
 /// refuses the environment fields: the guest has no environment to set them in.
 #[derive(Debug, Clone, Deserialize)]
@@ -23,7 +23,7 @@ pub struct KeyPairSection {
 }
 
 impl KeyPairSection {
-    /// Checks the fields name one source, each of the two together.
+    /// Checks that the fields name one source, each half of it together.
     /// Error cases:
     /// - one of `key_id_env` and `secret_key_env`, or of `key_id_secret` and `secret_key_secret`,
     ///   is set without the other
@@ -49,7 +49,7 @@ impl KeyPairSection {
     }
 
     /// The key ID and secret key from the variables this section names, looked up through `env`, or
-    /// `None` when it names delivered secrets.
+    /// `None` when it names no variables.
     /// Error cases:
     /// - a named variable is unset or empty
     pub fn from_env(&self, env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Option<(ApiKey, ApiKey)>> {

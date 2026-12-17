@@ -316,9 +316,22 @@ fn each_secret_from_the_environment_is_refused_when_production_is_set_and_not_ot
     let connections = &mut vendor.feeds.venues.as_mut().unwrap().connections;
     connections[0].api_key_secret = None;
     connections[0].api_key_env = Some("MASSIVE_API_KEY".into());
-    for (what, cfg) in
-        [("alerts.critical.url_env", critical), ("alerts.warning.url_env", warning), ("massive api_key_env", vendor)]
-    {
+    let key_pair = || {
+        let mut cfg = naming_each_kind();
+        let connection = &mut cfg.feeds.venues.as_mut().unwrap().connections[0];
+        connection.venue = crate::config::Venue::Alpaca;
+        connection.api_key_secret = None;
+        connection.key_pair =
+            Some(toml::from_str("key_id_env = 'ALPACA_KEY_ID'\nsecret_key_env = 'ALPACA_SECRET_KEY'").unwrap());
+        cfg
+    };
+    for (what, cfg) in [
+        ("alerts.critical.url_env", critical),
+        ("alerts.warning.url_env", warning),
+        ("massive api_key_env", vendor),
+        ("alpaca key_pair.key_id_env", key_pair()),
+        ("alpaca key_pair.secret_key_env", key_pair()),
+    ] {
         let err = cfg.refuse_environment_secrets(true).unwrap_err().to_string();
         assert!(err.contains(what) && err.contains("delivered bundle"), "{what}: {err}");
         cfg.refuse_environment_secrets(false).unwrap();
@@ -330,6 +343,11 @@ fn each_secret_from_the_environment_is_refused_when_production_is_set_and_not_ot
 fn a_config_with_a_standby_section_loads_on_the_environment_and_starts_no_node_on_it() {
     let mut cfg = naming_each_kind();
     cfg.alerts.critical = Some(WebhookRoute::from_env("HOOK"));
+    let connection = &mut cfg.feeds.venues.as_mut().unwrap().connections[0];
+    connection.venue = crate::config::Venue::Alpaca;
+    connection.api_key_secret = None;
+    connection.key_pair =
+        Some(toml::from_str("key_id_env = 'ALPACA_KEY_ID'\nsecret_key_env = 'ALPACA_SECRET_KEY'").unwrap());
     cfg.refuse_environment_secrets_at_load(true).unwrap_err();
     cfg.standby = Some(
         toml::from_str(
