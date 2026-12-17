@@ -37,13 +37,21 @@ function standInCodeHash(bytes32 keyId, uint256 half) pure returns (bytes32) {
 
 /// @notice Stores a stand-in blob for each 1,952-byte key it is given, under the key's PQ key id, with the code hashes
 /// `standInCodeHash` gives, as `PqKeyStore` stores the canonical expansion: a key of another length reverts, and a
-/// key stored already keeps its blob.
+/// key stored already keeps its blob. While `refusing`, every deployment reverts, which shows a test whether a caller
+/// reached it.
 contract StandInKeyStore {
     mapping(bytes32 keyId => bool stored) public stored;
+    bool public refusing;
 
     error BadPublicKeyLength();
+    error DeployRefused();
+
+    function setRefusing(bool refusing_) external {
+        refusing = refusing_;
+    }
 
     function deploy(bytes calldata pk) external returns (bytes32 keyId) {
+        if (refusing) revert DeployRefused();
         if (pk.length != 1952) revert BadPublicKeyLength();
         keyId = keccak256(pk);
         stored[keyId] = true;

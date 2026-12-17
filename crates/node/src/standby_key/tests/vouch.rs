@@ -122,12 +122,15 @@ async fn the_operator_vouches_with_the_vaults_signer_key() {
         StandbyRegistration {
             key: member.address(),
             pq_public_key: member.pq_public_key().clone(),
+            code_hashes: engine_wire::pq_blob::code_hashes(member.pq_public_key()),
             nonce: request.nonce,
             expiry: request.expiry,
             vouch: reply.vouch,
             pq_vouch: engine_wire::decode_pq_signature(&reply.pq_vouch).unwrap(),
-            voucher: reply.voucher,
-            voucher_pq_key_id: B256::from(signer.pq_public_key().key_id()),
+            voucher: crate::tee::SignerPair {
+                address: reply.voucher,
+                pq_key_id: B256::from(signer.pq_public_key().key_id())
+            },
         }
     );
     // Both halves sign the digest naming the member's pair: its ML-DSA-65 key's id and its blob's code hashes.
@@ -157,7 +160,7 @@ async fn a_promotable_standby_key_vouches_and_an_unlisted_one_refuses() {
     let reply = answer(&request, &voucher(&trusted, &chain, Some(&stale), Some(&own))).await.unwrap();
     assert_eq!(reply.voucher, own.address());
     let registration = StandbyRegistration::new(&DOMAIN, &request, &reply).unwrap();
-    assert_eq!(registration.voucher_pq_key_id, B256::from(own.pq_public_key().key_id()), "the standby key's own");
+    assert_eq!(registration.voucher.pq_key_id, B256::from(own.pq_public_key().key_id()), "the standby key's own");
 
     // Voided again, as by its member's release move: it no longer vouches.
     chain.set(|chain| chain.promotable.clear());
@@ -292,9 +295,10 @@ async fn a_vouch_registers_only_with_both_halves_over_the_requested_pair() {
 #[tokio::test]
 async fn only_the_vaults_signer_or_a_promotable_standby_key_may_vouch() {
     let (chain, signer) = operated();
-    let may = |voucher: AccountId, pq: B256| {
+    let may = |address: AccountId, pq_key_id: B256| {
         let chain = &chain;
-        async move { super::chain::may_vouch(&chain.latest().await.unwrap(), &DOMAIN, (voucher, pq)).await.unwrap() }
+        let voucher = crate::tee::SignerPair { address, pq_key_id };
+        async move { super::chain::may_vouch(&chain.latest().await.unwrap(), &DOMAIN, voucher).await.unwrap() }
     };
     let (standby, other) = (AccountId([0x55; 20]), AccountId([0x66; 20]));
     let (signer_pq, standby_pq) = (B256::repeat_byte(0x5b), B256::repeat_byte(0x5c));

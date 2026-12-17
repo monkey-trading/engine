@@ -27,8 +27,8 @@ struct Written<'a> {
     expiry: u64,
     voucher: AccountId,
     vouch: &'a engine_core::eip712::Signature,
-    /// `registerStandby(key, pqPublicKey, nonce, expiry, vouch, pqVouch)`, to send from the candidate's account
-    /// with gas for the key's blob, about 19.3M for a key the store does not hold.
+    /// `registerStandby(key, pqPublicKey, codeHashes, nonce, expiry, vouch, pqVouch)`, to send from the candidate's
+    /// account with gas for the key's blob, about 19.3M for a key the store does not hold.
     calldata: Bytes,
 }
 
@@ -44,7 +44,7 @@ impl Standby {
             pq_key_id: B256::from(registration.pq_public_key.key_id()),
             nonce: registration.nonce,
             expiry: registration.expiry,
-            voucher: registration.voucher,
+            voucher: registration.voucher.address,
             vouch: &registration.vouch,
             calldata: calldata(registration),
         };
@@ -53,11 +53,12 @@ impl Standby {
     }
 }
 
-/// `registration`'s `registerStandby(key, pqPublicKey, nonce, expiry, vouch, pqVouch)` call.
+/// `registration`'s `registerStandby(key, pqPublicKey, codeHashes, nonce, expiry, vouch, pqVouch)` call.
 fn calldata(registration: &StandbyRegistration) -> Bytes {
     registerStandbyCall {
         key: Address::from(registration.key.0),
         pqPublicKey: Bytes::from(registration.pq_public_key.as_bytes().to_vec()),
+        codeHashes: registration.code_hashes.map(B256::from),
         nonce: registration.nonce,
         expiry: registration.expiry,
         vouch: Bytes::from(registration.vouch.to_vec()),
@@ -84,29 +85,28 @@ pub(super) fn remove_registration(dir: &std::path::Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use alloy::primitives::B256;
-
     use super::*;
     use crate::tee::EnclaveKey;
 
-    /// The written call is `registerStandby(key, pqPublicKey, nonce, expiry, vouch, pqVouch)` for the registration: the
-    /// key's ML-DSA-65 public key whole, and both halves of the vouch.
+    /// The written call is `registerStandby(key, pqPublicKey, codeHashes, nonce, expiry, vouch, pqVouch)` for the
+    /// registration: the key's ML-DSA-65 public key whole, its blob's code hashes, and both halves of the vouch.
     #[test]
     fn the_written_call_carries_the_pair_and_both_halves_of_the_vouch() {
         let key = EnclaveKey::generate();
         let registration = StandbyRegistration {
             key: AccountId(key.address()),
             pq_public_key: key.pq_public_key().clone(),
+            code_hashes: engine_wire::pq_blob::code_hashes(key.pq_public_key()),
             nonce: 7,
             expiry: 1_800_000_000,
             vouch: engine_core::eip712::Signature::repeat_byte(0x1b),
             pq_vouch: vec![0x5a; engine_wire::PQ_SIGNATURE_BYTES],
-            voucher: AccountId([0x51; 20]),
-            voucher_pq_key_id: B256::repeat_byte(0x5b),
+            voucher: crate::tee::SignerPair { address: AccountId([0x51; 20]), pq_key_id: B256::repeat_byte(0x5b) },
         };
         let call = registerStandbyCall::abi_decode(&calldata(&registration)).unwrap();
         assert_eq!(call.key, Address::from(key.address()));
         assert_eq!(call.pqPublicKey.as_ref(), key.pq_public_key().as_bytes());
+        assert_eq!(call.codeHashes, registration.code_hashes.map(B256::from));
         assert_eq!((call.nonce, call.expiry), (7, 1_800_000_000));
         assert_eq!(call.vouch.as_ref(), registration.vouch.as_slice());
         assert_eq!(call.pqVouch.as_ref(), registration.pq_vouch.as_slice());

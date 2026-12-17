@@ -133,7 +133,8 @@ contract ScheduleHandler is Test {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, schedule.standbyCheck().vouchDigest(vouched));
         vm.prank(account);
         // A key registered ends the account's run of carries with no key.
-        try schedule.registerStandby(vouched.key, pq, 1, vouched.expiry, abi.encodePacked(r, s, v), "") {
+        bytes32[2] memory codeHashes = [vouched.codeHash0, vouched.codeHash1];
+        try schedule.registerStandby(vouched.key, pq, codeHashes, 1, vouched.expiry, abi.encodePacked(r, s, v), "") {
             keylessIn[account] = 0;
         } catch {}
     }

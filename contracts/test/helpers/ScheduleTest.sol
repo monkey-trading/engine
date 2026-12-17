@@ -125,10 +125,18 @@ abstract contract ScheduleTest is RegistryTest {
         _sendStandby(candidate, key, 1, expiry, vouch);
     }
 
-    /// @dev Sends `candidate`'s registration of the standby key pair `key` and `_standbyPq(key)` with `vouch`.
+    /// @dev Sends `candidate`'s registration of the standby key pair `key` and `_standbyPq(key)` with `vouch`, naming
+    /// the stand-in key store's code hashes for the key.
     function _sendStandby(address candidate, address key, uint64 nonce, uint64 expiry, Vouch memory vouch) internal {
+        bytes32[2] memory codeHashes = _standInCodeHashes(key);
         vm.prank(candidate);
-        schedule.registerStandby(key, _standbyPq(key), nonce, expiry, vouch.signature, vouch.pqSignature);
+        schedule.registerStandby(key, _standbyPq(key), codeHashes, nonce, expiry, vouch.signature, vouch.pqSignature);
+    }
+
+    /// @dev The code hashes the stand-in key store records for the blob of `_standbyPq(key)`.
+    function _standInCodeHashes(address key) internal pure returns (bytes32[2] memory) {
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
+        return [standInCodeHash(pqKeyId, 0), standInCodeHash(pqKeyId, 1)];
     }
 
     /// @dev The stand-in ML-DSA-65 public key the tests pair with standby key `key`: 1,952 bytes, naming the key.

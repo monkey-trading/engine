@@ -358,6 +358,8 @@ contract OperatorSchedule is SeedSchedule {
     error InvalidVouch(address voucher);
     /// @notice `standbyCheck` reverts it (`StandbyCheck.InvalidPqVouch`).
     error InvalidPqVouch(address voucher);
+    /// @notice `standbyCheck` reverts it (`StandbyCheck.BlobMismatch`).
+    error BlobMismatch(bytes32 pqKeyId);
     error InvalidTakeWindow();
     error SkipNotDue(uint64 dueAt);
 
@@ -713,13 +715,15 @@ contract OperatorSchedule is SeedSchedule {
     /// store the vault's verifier reads, about 19.3M gas for a key not stored yet, so a promotion only installs the
     /// pair. The caller is a registered candidate whose release the timelock approved; `key` was never registered and
     /// never the vault's signer; until `expiry`, both halves of a vouching pair sign the vouch digest
-    /// (`StandbyCheck.vouchDigest`), which names the key's PQ key id and its blob halves' code hashes as the store
-    /// records them: `vouch`, ECDSA, by the vault's current signer or any candidate's standby key that is promotable
-    /// now, so the operator in effect cannot keep a candidate out, and `pqVouch`, ML-DSA-65, by that signer epoch's or
-    /// that standby key pair's ML-DSA-65 key (`StandbyCheck.check`).
+    /// (`StandbyCheck.vouchDigest`), which names the key's PQ key id and `codeHashes`, its blob halves' code hashes:
+    /// `vouch`, ECDSA, by the vault's current signer or any candidate's standby key that is promotable now, so the
+    /// operator in effect cannot keep a candidate out, and `pqVouch`, ML-DSA-65, by that signer epoch's or that standby
+    /// key pair's ML-DSA-65 key, both checked before the blob is stored, whose code hashes the store must record as
+    /// `codeHashes` (`StandbyCheck.check`).
     function registerStandby(
         address key,
         bytes calldata pqPublicKey,
+        bytes32[2] calldata codeHashes,
         uint64 nonce,
         uint64 expiry,
         bytes calldata vouch,
@@ -727,6 +731,7 @@ contract OperatorSchedule is SeedSchedule {
     ) external {
         StandbyVouch memory vouched;
         (vouched.candidate, vouched.key, vouched.nonce, vouched.expiry) = (msg.sender, key, nonce, expiry);
+        (vouched.codeHash0, vouched.codeHash1) = (codeHashes[0], codeHashes[1]);
         _register(vouched, pqPublicKey, vouch, pqVouch);
     }
 

@@ -2408,5 +2408,6 @@ standard base64. Both sign the schedule's `engine.standby-vouch.v2` digest, whic
 the registry and the schedule, the candidate, the standby key's address, the keccak-256 of its ML-DSA-65 key,
 the code hashes of that key's two blob halves as the key store records them, the release the quote proves,
 and the request's nonce and expiry. The ML-DSA-65 half signs `engine.hybrid.v1` followed by the digest. A
-vouch is worthless for any other pairing of the key: the schedule rebuilds the digest from the key the
-registration carries and the blob it stores.
+vouch is worthless for any other pairing of the key: the schedule rebuilds the digest from the key and the
+code hashes the registration carries, and once it stores the key's blob requires the key store to record
+those code hashes for the key.

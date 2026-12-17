@@ -688,16 +688,17 @@ already names.
    ```
 
    The first command prints `$REGISTRY`, the second `140`, `40`, `3` and `200`, and the third `2`,
-   `2` and `4`. The schedule creates its governance record as it deploys. Set `RECORD` to it and
-   check it:
+   `2` and `4`. The schedule creates its governance record and its standby check as it deploys.
+   Set `RECORD` to the record and check both:
 
    ```shell
    RECORD=$(cast call $SCHEDULE 'governanceRecord()(address)' --rpc-url $RPC)
    cast call $RECORD 'schedule()(address)' --rpc-url $RPC
    cast call $RECORD 'vault()(address)' --rpc-url $RPC
+   cast call $(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC) 'schedule()(address)' --rpc-url $RPC
    ```
 
-   The commands print `$SCHEDULE` and `$VAULT`.
+   The commands print `$SCHEDULE`, `$VAULT` and `$SCHEDULE`.
 
 4. **Name the vault and the schedule in the registry,** through the timelock, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)

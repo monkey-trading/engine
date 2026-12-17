@@ -1125,11 +1125,11 @@ an index: load only the rule whose hint matches the current action.
   them, and `revisionOf` for each revision), reports each set member's PQ key id in `RotationSetAdopted` without keeping
   it (a turn's assignment names the address its set adopted), and registers standby key pairs from the candidate
   (`registerStandby`, `promotable`, `standbyOf` with each pair's PQ key id): from #1602 `src/StandbyCheck.sol`, which
-  the schedule deploys and asks alone, apart from it for EIP-170, checks the candidate's eligibility, stores the
-  key's ML-DSA-65 blob in the vault verifier's key store (about 19.3M gas for a key not stored yet), and checks both
-  halves of a vouch from the vault's signer pair or a promotable standby key pair, ECDSA first, over
-  `engine.standby-vouch.v2` (`standbyVouchDigest`), naming the key's PQ key id and its blob halves' code hashes as the
-  store records them (`test/StandbyKeys.t.sol`, and `test/StandbyVouchHybridVector.t.sol`, which holds
+  the schedule deploys and asks alone, apart from it for EIP-170, checks the candidate's eligibility and both halves
+  of a vouch from the vault's signer pair or a promotable standby key pair, ECDSA first, over
+  `engine.standby-vouch.v2` (`standbyVouchDigest`), naming the key's PQ key id and the blob halves' code hashes the
+  call carries, then stores the key's ML-DSA-65 blob in the vault verifier's key store (about 19.3M gas for a key not
+  stored yet), which must record those hashes (`BlobMismatch`) (`test/StandbyKeys.t.sol`, and `test/StandbyVouchHybridVector.t.sol`, which holds
   `test/fixtures/standby-vouch-hybrid.json`, a vouch the node's hybrid signer made, to the digest, the store's
   expansion and the pinned verifier; `crates/node/src/standby_key/tests/vector.rs` writes and checks it), and a
   promotion installs the recorded pair (`Vault.promoteSigner(key, pqKeyId)`);

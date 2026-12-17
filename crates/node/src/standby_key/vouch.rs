@@ -32,7 +32,7 @@ use crate::handover::padded;
 use crate::standby_key::StandbyKeys;
 use crate::standby_key::chain::{StandbyChain, StandbyDomain, vouch_view};
 use crate::tee::sealing::{Platform, Release};
-use crate::tee::{Attestor, EnclaveKey, HybridSignature};
+use crate::tee::{Attestor, EnclaveKey, HybridSignature, SignerPair};
 use crate::trusted_time::TrustedClock;
 
 /// The purpose the standby key's attestation binds: from v2, with the ML-DSA-65 key's id.
@@ -91,20 +91,29 @@ pub(crate) struct VouchReply {
     pub pq_vouch: String,
 }
 
+/// A standby key pair as a vouch names it: the key's address, its ML-DSA-65 key's PQ key id, and the code hashes
+/// of that key's blob halves.
+pub(super) struct Pair {
+    pub key: AccountId,
+    pub pq_key_id: [u8; 32],
+    pub code_hashes: [[u8; 32]; 2],
+}
+
 /// What the candidate registers with the schedule once a vouch for its standby key arrives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StandbyRegistration {
     pub key: AccountId,
     /// The standby key's ML-DSA-65 public key, whose blob the registration stores.
     pub pq_public_key: PqPublicKey,
+    /// The code hashes of that key's blob halves, which the vouch names and the key store must record.
+    pub code_hashes: [[u8; 32]; 2],
     pub nonce: u64,
     pub expiry: u64,
     pub vouch: Signature,
     /// The ML-DSA-65 half of the vouch.
     pub pq_vouch: Vec<u8>,
-    pub voucher: AccountId,
-    /// The PQ key id of the voucher's ML-DSA-65 key, which the schedule must hold for the voucher.
-    pub voucher_pq_key_id: B256,
+    /// The voucher's pair: its address and its ML-DSA-65 key's PQ key id, which the schedule must hold for it.
+    pub voucher: SignerPair,
 }
 
 /// What a vouching enclave answers with.
@@ -137,7 +146,8 @@ impl StandbyRegistration {
             .map_err(|e| anyhow::anyhow!("the standby key's ML-DSA-65 key: {e}"))?;
         let voucher_pq = PqPublicKey::from_base64(&reply.voucher_pq_public_key)
             .map_err(|e| anyhow::anyhow!("the voucher's ML-DSA-65 key: {e}"))?;
-        let digest = request_digest(domain, request, &pq_public_key);
+        let pair = request_pair(request, &pq_public_key);
+        let digest = request_digest(domain, request, &pair);
         let voucher = Signer::hybrid(reply.voucher.0, voucher_pq.clone());
         verify_hybrid(&voucher, &digest, &reply.vouch.to_string(), Some(&reply.pq_vouch))
             .map_err(|e| anyhow::anyhow!("the vouch is not its voucher {}'s: {e}", reply.voucher))?;
@@ -146,12 +156,12 @@ impl StandbyRegistration {
         Ok(Self {
             key: request.key,
             pq_public_key,
+            code_hashes: pair.code_hashes,
             nonce: request.nonce,
             expiry: request.expiry,
             vouch: reply.vouch,
             pq_vouch,
-            voucher: reply.voucher,
-            voucher_pq_key_id: B256::from(voucher_pq.key_id()),
+            voucher: SignerPair { address: reply.voucher, pq_key_id: B256::from(voucher_pq.key_id()) },
         })
     }
 }
@@ -265,7 +275,7 @@ pub(crate) async fn answer<C: StandbyChain>(
     );
     ensure!(view.approved, "the timelock has not approved release {registered} for candidate {}", request.candidate);
     let pq = standby.pq_key().context("an admitted standby key carries its ML-DSA-65 key")?;
-    let digest = request_digest(domain, request, pq);
+    let digest = request_digest(domain, request, &request_pair(request, pq));
     let (address, key, signed) = if let Some(signer) =
         voucher.signer.filter(|signer| AccountId(signer.address()) == view.signer)
     {
@@ -350,20 +360,17 @@ fn reply(address: AccountId, key: &PqPublicKey, signed: HybridSignature) -> anyh
     })
 }
 
-/// The schedule's vouch digest for `request`, whose standby key's ML-DSA-65 key is `pq`, in `domain`: its PQ key
-/// id and blob code hashes, and the release the request's quote proves.
-fn request_digest(domain: &StandbyDomain, request: &VouchRequest, pq: &PqPublicKey) -> [u8; 32] {
-    let release = Release { launch_digest: request.launch_digest.0, config_sha256: request.config_sha256.0 };
-    let pair = Pair { key: request.key, pq_key_id: pq.key_id(), code_hashes: engine_wire::pq_blob::code_hashes(pq) };
-    vouch_digest(domain, request.candidate, &pair, release.id(), request.nonce, request.expiry)
+/// `request`'s standby key pair, whose ML-DSA-65 key is `pq`: its PQ key id and the code hashes of its blob, rebuilt
+/// from the key.
+fn request_pair(request: &VouchRequest, pq: &PqPublicKey) -> Pair {
+    Pair { key: request.key, pq_key_id: pq.key_id(), code_hashes: engine_wire::pq_blob::code_hashes(pq) }
 }
 
-/// A standby key pair as a vouch names it: the key's address, its ML-DSA-65 key's PQ key id, and the code hashes
-/// of that key's blob halves.
-pub(super) struct Pair {
-    pub key: AccountId,
-    pub pq_key_id: [u8; 32],
-    pub code_hashes: [[u8; 32]; 2],
+/// The schedule's vouch digest for `request`'s standby key `pair` in `domain`, under the release the request's quote
+/// proves.
+fn request_digest(domain: &StandbyDomain, request: &VouchRequest, pair: &Pair) -> [u8; 32] {
+    let release = Release { launch_digest: request.launch_digest.0, config_sha256: request.config_sha256.0 };
+    vouch_digest(domain, request.candidate, pair, release.id(), request.nonce, request.expiry)
 }
 
 /// `StandbyCheck.vouchDigest(StandbyVouch(candidate, key, pqKeyId, codeHash0, codeHash1, release, nonce, expiry))`

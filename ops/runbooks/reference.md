@@ -448,13 +448,14 @@ every key the vault checks then must already be in the replacement's store.
    `$NEW_PQ_KEY_STORE` for `$PQ_KEY_STORE`. The epoch's key id is
    `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`; its key is the `pq_public_key` of the
    attestation of the trading server that holds the vault's signer, and a pending `setSigner`'s is that of the
-   enclave it installs. A store that already holds a key changes nothing. Deploy too each candidate's promotable
-   standby key: a promotion installs it, and the replacement checks that epoch's checkpoints and withdrawals, and
-   that key's vouches, against its blob in `$NEW_PQ_KEY_STORE`. Its public key is the `pqPublicKey` of the
-   schedule's latest `StandbyRegistered` event for the candidate, and its id the `pqKeyId` that
-   `cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' <candidate> --rpc-url $RPC` prints
-   second, for each candidate `cast call $SCHEDULE 'promotable(address)(address)' <candidate> --rpc-url $RPC` names
-   a key for.
+   enclave it installs. A store that already holds a key changes nothing. Deploy too the key of every standby
+   record a promotion could install, promotable now or not: a record whose release approval was withdrawn becomes
+   promotable again once it is restored, and a promotion installs the recorded pair. The replacement checks that
+   epoch's checkpoints, withdrawals and heads, and that key's vouches, against its blob in `$NEW_PQ_KEY_STORE`. For
+   each candidate the registry lists, `cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)'
+   <candidate> --rpc-url $RPC` prints the record's key, then its `pqKeyId`; a zero key is no record. The record's
+   public key is the `pqPublicKey` of the schedule's latest `StandbyRegistered` event for the candidate, whose
+   `pqKeyId` is the same.
 
    **Changes the live system.** The owner must approve each transaction.
 
@@ -546,7 +547,9 @@ every key the vault checks then must already be in the replacement's store.
    `setPqVerifier` reverts with `ZeroAddress` for an address with no code.
 
 7. **Before the executor runs it,** list the pending calls again, as step 2 does, and deploy and check in
-   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Read the
+   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Deploy too
+   the `pqPublicKey` of every `StandbyRegistered` event the schedule emitted since step 4, as step 4 does: a
+   registration stores its blob in the store of the verifier in use when it lands. Read the
    epoch's key id again too and check its blob in `$NEW_PQ_KEY_STORE`, as step 6 does, for a `setSigner` that
    executed since. Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to

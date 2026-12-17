@@ -27,10 +27,22 @@ contract StandbyKeysTest is LivenessTest {
         _sendStandby(candidate, key, nonce, expiry, vouch);
     }
 
-    /// @dev `candidate`'s registration of `key` paired with the ML-DSA-65 key `pq`, with `vouch`, nonce 7.
+    /// @dev `candidate`'s registration of `key` paired with the ML-DSA-65 key `pq`, with `vouch`, nonce 7, naming the
+    /// stand-in code hashes of `key`'s own stand-in key.
     function _registerPair(address candidate, address key, bytes memory pq, Vouch memory vouch) internal {
+        _registerHashes(candidate, key, pq, _standInCodeHashes(key), vouch);
+    }
+
+    /// @dev `candidate`'s registration of `key` paired with `pq`, naming `codeHashes`, with `vouch`, nonce 7.
+    function _registerHashes(
+        address candidate,
+        address key,
+        bytes memory pq,
+        bytes32[2] memory codeHashes,
+        Vouch memory vouch
+    ) internal {
         vm.prank(candidate);
-        schedule.registerStandby(key, pq, 7, _expiry(), vouch.signature, vouch.pqSignature);
+        schedule.registerStandby(key, pq, codeHashes, 7, _expiry(), vouch.signature, vouch.pqSignature);
     }
 
     /// @dev `voucher`'s vouch for `candidate`'s `key` on its current release, expiring in a day.
@@ -95,8 +107,9 @@ contract StandbyKeysTest is LivenessTest {
         assertNotEq(schedule.standbyCheck().vouchDigest(vouched), digest);
     }
 
-    /// The vouch names the standby key's ML-DSA-65 key: its ECDSA half, paired with another ML-DSA-65 key, recovers
-    /// another voucher, and a key of another length is refused by the key store.
+    /// The vouch names the standby key's ML-DSA-65 key: its ECDSA half, paired with another ML-DSA-65 key or a key of
+    /// another length, recovers another voucher, and a key of another length that a vouch names is refused by the key
+    /// store.
     function test_AVouchPairsTheKeyWithItsOwnMlDsaKeyAlone() public {
         _candidate(alice, 30_000e18, 1);
         address key = _freshStandbyKey();
@@ -104,15 +117,25 @@ contract StandbyKeysTest is LivenessTest {
         bytes memory other = _standbyPq(_freshStandbyKey());
         vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
         _registerPair(alice, key, other, vouch);
+        bytes memory long = bytes.concat(_standbyPq(key), hex"00");
+        vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
+        _registerPair(alice, key, long, vouch);
+        bytes32 longId = keccak256(long);
+        bytes32[2] memory longHashes = [standInCodeHash(longId, 0), standInCodeHash(longId, 1)];
+        StandbyVouch memory overLong =
+            StandbyVouch(alice, key, longId, longHashes[0], longHashes[1], _release(1), 7, _expiry());
+        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(_signer(), schedule.standbyCheck().vouchDigest(overLong));
+        Vouch memory vouchedLong = Vouch(abi.encodePacked(r, sig, v), "");
         vm.expectRevert(StandInKeyStore.BadPublicKeyLength.selector);
-        _registerPair(alice, key, bytes.concat(_standbyPq(key), hex"00"), vouch);
+        _registerHashes(alice, key, long, longHashes, vouchedLong);
         _registerPair(alice, key, _standbyPq(key), vouch);
         (, bytes32 recordedPq,,) = schedule.standbyOf(alice);
         assertEq(recordedPq, keccak256(_standbyPq(key)));
     }
 
     /// The ML-DSA-65 half verifies under the voucher's own ML-DSA-65 key, after its ECDSA half: the vault's signer
-    /// epoch's key, or a promotable standby key pair's. A missing or altered half, or one under another key, is refused.
+    /// epoch's key, or a promotable standby key pair's. A missing or altered half, or one under another key, is
+    /// refused.
     function test_AVouchsMlDsaHalfVerifiesUnderTheVouchersKey() public {
         _candidate(alice, 30_000e18, 1);
         _candidate(bob, 20_000e18, 2);
@@ -141,18 +164,43 @@ contract StandbyKeysTest is LivenessTest {
         assertEq(schedule.promotable(carol), fresh);
     }
 
-    /// A vouch over code hashes other than the ones the key store records for the key is refused.
+    /// The code hashes the call names are the vouched ones, and the key store must record them for the key: a call
+    /// naming others than the vouch recovers another voucher, and a vouch over hashes the store does not record is
+    /// refused once the blob is stored.
     function test_AVouchOverOtherBlobCodeHashesIsRefused() public {
         _candidate(alice, 30_000e18, 1);
         address key = _freshStandbyKey();
         bytes32 pqKeyId = keccak256(_standbyPq(key));
-        StandbyVouch memory vouched = StandbyVouch(
-            alice, key, pqKeyId, keccak256("not half 0"), standInCodeHash(pqKeyId, 1), _release(1), 7, _expiry()
-        );
-        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(_signer(), schedule.standbyCheck().vouchDigest(vouched));
-        Vouch memory vouch = Vouch(abi.encodePacked(r, sig, v), "");
+        bytes32[2] memory other = [keccak256("not half 0"), standInCodeHash(pqKeyId, 1)];
+        Vouch memory overOwn = _vouchFor(_signer(), alice, key);
         vm.expectPartialRevert(OperatorSchedule.InvalidVouch.selector);
+        _registerHashes(alice, key, _standbyPq(key), other, overOwn);
+
+        StandbyVouch memory vouched = StandbyVouch(alice, key, pqKeyId, other[0], other[1], _release(1), 7, _expiry());
+        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(_signer(), schedule.standbyCheck().vouchDigest(vouched));
+        Vouch memory overOther = Vouch(abi.encodePacked(r, sig, v), "");
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.BlobMismatch.selector, pqKeyId));
+        _registerHashes(alice, key, _standbyPq(key), other, overOther);
+    }
+
+    /// Both halves of the vouch are checked before the key's blob is stored: a refused vouch never reaches the key
+    /// store, which here refuses every deployment, and an accepted one does.
+    function test_AVouchIsCheckedBeforeTheBlobIsStored() public {
+        _candidate(alice, 30_000e18, 1);
+        _checkPq();
+        standInKeyStore().setRefusing(true);
+        address key = _freshStandbyKey();
+        Vouch memory vouch = _vouchFor(_signer(), alice, key);
+        address signer = vault.checkpointSigner();
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidPqVouch.selector, signer));
+        _register(alice, key, 7, _expiry(), Vouch(vouch.signature, ""));
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, address(0)));
+        _register(alice, key, 7, _expiry(), Vouch(new bytes(65), vouch.pqSignature));
+        vm.expectRevert(StandInKeyStore.DeployRefused.selector);
         _register(alice, key, 7, _expiry(), vouch);
+        standInKeyStore().setRefusing(false);
+        _register(alice, key, 7, _expiry(), vouch);
+        assertEq(schedule.promotable(alice), key);
     }
 
     function test_ASubstitutedKeyIsRefused() public {

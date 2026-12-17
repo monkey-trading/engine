@@ -410,16 +410,16 @@ pub(crate) async fn names_release(
     Ok(rotation.release == release && rotation.generation == generation)
 }
 
-/// Whether the schedule at `block` takes a vouch from the pair `voucher` and `pq_key_id`, its ML-DSA-65 key's PQ
-/// key id: the vault's signer pair, or a promotable standby key pair, as `StandbyCheck.check` checks it.
+/// Whether the schedule at `block` takes a vouch from the pair `voucher`: the vault's signer pair, or a promotable
+/// standby key pair, as `StandbyCheck.check` checks it.
 /// Error cases:
 /// - a read fails
 pub(crate) async fn may_vouch(
     block: &impl AgreedBlock,
     domain: &StandbyDomain,
-    (voucher, pq_key_id): (AccountId, B256),
+    voucher: crate::tee::SignerPair,
 ) -> anyhow::Result<bool> {
-    let voucher = Address::from(voucher.0);
+    let (voucher, pq_key_id) = (Address::from(voucher.address.0), voucher.pq_key_id);
     if voucher.is_zero() {
         return Ok(false);
     }

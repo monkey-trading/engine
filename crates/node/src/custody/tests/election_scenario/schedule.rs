@@ -24,7 +24,7 @@ sol! {
     function standbyCheck() external view returns (address);
     function vouchDigest(StandbyVouch vouch) external view returns (bytes32);
     function registerStandby(
-        address key, bytes pqPublicKey, uint64 nonce, uint64 expiry, bytes vouch, bytes pqVouch
+        address key, bytes pqPublicKey, bytes32[2] codeHashes, uint64 nonce, uint64 expiry, bytes vouch, bytes pqVouch
     ) external;
 }
 
@@ -113,6 +113,7 @@ impl Chain {
         let call = registerStandbyCall {
             key,
             pqPublicKey: Bytes::from(pq.as_bytes().to_vec()),
+            codeHashes: [code_hash0, code_hash1],
             nonce: 1,
             expiry,
             vouch: signed.ecdsa.parse().expect("65 bytes of hex"),

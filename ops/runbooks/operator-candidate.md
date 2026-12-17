@@ -1285,10 +1285,15 @@ promoted operator raises the alert too, for the replacement key that it seals, b
 consumed the last key.
 
 The registration stores the ML-DSA-65 key's blob in the key store that the vault's verifier reads,
-so a promotion only installs the pair. **Expanding and storing the blob takes about 19.3M gas, once
-per key; with the vouch's ML-DSA-65 check, about 1.6M, the call needs a gas limit of about 22M, and
-the candidate account must hold the gas for it.** At 0.02 gwei that is about 0.0005 ETH. A key the
-store already holds, as after a registration that reverted, costs only the check.
+so a promotion only installs the pair. **The call takes about 21.2M gas of execution: about 19.3M
+to expand and store the blob, once per key, and about 1.6M for the vouch's ML-DSA-65 check. Let the
+chain estimate its gas limit, as `cast send` does when no limit is given: on Arbitrum the estimate
+also covers the call's L1 data, about 5.5 KB of key and signature. Never send it with a lower limit,
+and keep the gas for it in the candidate account.** At 0.02 gwei that is about 0.0005 ETH. The call
+checks both halves of the vouch before it stores the blob, so a refused vouch costs little. A
+registration that reverts stores nothing. A key that a separate, successful
+`cast send $PQ_KEY_STORE 'deploy(bytes)' <ML-DSA-65 public key>` stored already costs the
+registration only its check.
 
 **Send the registration before the vouch expires, 30 minutes after it was made.** The trading server
 asks for a new vouch 10 minutes before the expiry.
@@ -1299,12 +1304,14 @@ asks for a new vouch 10 minutes before the expiry.
 
    ```shell
    cast send $SCHEDULE "$(jq -r .calldata standby-registration.json)" \
-     --gas-limit 22000000 --rpc-url $RPC --account <candidate>
+     --rpc-url $RPC --account <candidate>
    ```
 
-   The call is `registerStandby(address,bytes,uint64,uint64,bytes,bytes)`: the key's address, its
-   ML-DSA-65 public key, the vouch's nonce and expiry, and the vouch's ECDSA and ML-DSA-65 halves. The
-   file names the key's address in `key` and its ML-DSA-65 key's id in `pq_key_id`.
+   The call is `registerStandby(address,bytes,bytes32[2],uint64,uint64,bytes,bytes)`: the key's address,
+   its ML-DSA-65 public key, the code hashes of that key's two blob halves, the vouch's nonce and
+   expiry, and the vouch's ECDSA and ML-DSA-65 halves. The file names the key's address in `key` and its
+   ML-DSA-65 key's id in `pq_key_id`. A call that reverts with `BlobMismatch` names hashes that the key
+   store does not record for the key, which no vouching enclave signs; report it as a fault.
 
 2. Confirm that the key is promotable, and that the schedule records its ML-DSA-65 key:
 

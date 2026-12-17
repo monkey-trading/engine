@@ -38,8 +38,8 @@ use crate::standby::Followed;
 use crate::standby_key::chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, standby_state};
 use crate::standby_key::vouch::{Service, request};
 use crate::standby_key::{StandbyKeys, StandbyStart};
-use crate::tee::Attestor;
 use crate::tee::certificates::CertificateStore;
+use crate::tee::{Attestor, SignerPair};
 use crate::tls::TlsIdentity;
 use crate::tls::acme::CertificateTask;
 use crate::trusted_time::{Sample, TrustedClock};
@@ -62,7 +62,7 @@ pub(crate) struct Standby {
     dir: PathBuf,
     /// The written registration's vouch expiry, in Unix seconds, and its voucher's pair: its address and its
     /// ML-DSA-65 key's PQ key id.
-    written: Option<(u64, (AccountId, alloy::primitives::B256))>,
+    written: Option<(u64, SignerPair)>,
     /// Whether the `standby_unregistered` episode is open.
     unregistered: bool,
     /// The standby key's attestation the member link serves, quoted afresh by a task beside it.
@@ -439,7 +439,7 @@ impl Standby {
             match self.takes(pair).await {
                 Ok(true) => return,
                 Ok(false) => {
-                    let voucher = pair.0;
+                    let voucher = pair.address;
                     info!(%voucher, expiry, "the written registration's voucher may no longer vouch: asking again")
                 }
                 Err(e) => return warn!("reading whether the written vouch's voucher may vouch failed: {e:#}"),
@@ -460,13 +460,13 @@ impl Standby {
         };
         match self.write(&registration) {
             Ok(()) => {
-                self.written = Some((request.expiry, (registration.voucher, registration.voucher_pq_key_id)));
+                self.written = Some((request.expiry, registration.voucher));
                 if !std::mem::replace(&mut self.unregistered, true) {
                     let (key, candidate, schedule, expiry) =
                         (self.keys.address(), self.candidate, self.domain.schedule, request.expiry);
                     warn!(
                         alert = "standby_unregistered",
-                        "the standby key {key} is not registered: send the registerStandby call in {REGISTRATION} to the schedule {schedule} from the account of candidate {candidate} before the vouch expires at {expiry}, with gas for its ML-DSA-65 key's blob, about 19.3M"
+                        "the standby key {key} is not registered: send the registerStandby call in {REGISTRATION} to the schedule {schedule} from the account of candidate {candidate} before the vouch expires at {expiry}, with the gas limit the chain estimates for it, about 21.2M of execution, 19.3M of it its ML-DSA-65 key's blob"
                     );
                 }
             }

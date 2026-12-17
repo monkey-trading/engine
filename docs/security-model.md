@@ -2260,10 +2260,10 @@ pair holds while either half holds.
   seals and attests. The enclave that vouches for it, the vault's signer or a standby key the schedule lists
   as promotable, checks its attestation, rebuilds the blob of its ML-DSA-65 key, and signs with both halves a
   digest that names the key's address, its ML-DSA-65 key's id and the code hashes of the blob's halves. The
-  schedule's registration stores the blob in the key store the vault's verifier reads and checks both
-  halves, ECDSA first, under the voucher's pair: the vault's signer epoch's, or the promotable standby key's
-  as its own registration recorded it. So neither half of a vouch pairs the address with another ML-DSA-65
-  key or blob. A promotion installs the recorded pair as the vault's signer in a new epoch, whose
+  schedule's registration checks both halves, ECDSA first, under the voucher's pair: the vault's signer
+  epoch's, or the promotable standby key's as its own registration recorded it. Then it stores the blob in
+  the key store the vault's verifier reads, which must record the vouched code hashes for the key. So
+  neither half of a vouch pairs the address with another ML-DSA-65 key or blob. A promotion installs the recorded pair as the vault's signer in a new epoch, whose
   checkpoints, withdrawals, log heads and fault proofs need both halves, as every epoch's do.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line

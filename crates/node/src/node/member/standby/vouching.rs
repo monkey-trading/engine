@@ -2,7 +2,6 @@
 //! operator's API, or the turn's members, each vouch usable once the schedule takes its voucher.
 
 use anyhow::Context;
-use engine_core::types::AccountId;
 use futures_util::future::BoxFuture;
 use tracing::warn;
 
@@ -11,6 +10,7 @@ use crate::node::member::standby::{Standby, VOUCH_TIMEOUT};
 use crate::standby::Followed;
 use crate::standby_key::chain::{StandbyChain, may_vouch};
 use crate::standby_key::vouch::{StandbyRegistration, VouchReply, VouchRequest};
+use crate::tee::SignerPair;
 
 impl Standby {
     /// The first usable registration for `request`: a serving operator's own vouch, a vouch from
@@ -62,8 +62,11 @@ impl Standby {
     ///   read fails
     async fn usable(&self, request: &VouchRequest, reply: VouchReply) -> anyhow::Result<StandbyRegistration> {
         let registration = StandbyRegistration::new(&self.domain, request, &reply)?;
-        let voucher = (registration.voucher, registration.voucher_pq_key_id);
-        anyhow::ensure!(self.takes(voucher).await?, "the schedule takes no vouch from {}'s pair", reply.voucher);
+        anyhow::ensure!(
+            self.takes(registration.voucher).await?,
+            "the schedule takes no vouch from {}'s pair",
+            reply.voucher
+        );
         Ok(registration)
     }
 
@@ -71,7 +74,7 @@ impl Standby {
     /// the latest agreed block (`may_vouch`).
     /// Error cases:
     /// - the read fails
-    pub(super) async fn takes(&self, voucher: (AccountId, alloy::primitives::B256)) -> anyhow::Result<bool> {
+    pub(super) async fn takes(&self, voucher: SignerPair) -> anyhow::Result<bool> {
         let read: BoxFuture<'_, anyhow::Result<bool>> = Box::pin(async move {
             let block = self.chain.latest().await?;
             may_vouch(&block, &self.domain, voucher).await
