@@ -184,7 +184,7 @@ cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
-cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id, zero for an epoch a promotion began
+cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id
 cast call $VAULT 'currentRelease()(bytes32)'      --rpc-url $RPC
 cast call $VAULT 'releaseGeneration()(uint64)'    --rpc-url $RPC
 cast call $VAULT 'withdrawalsPaused()(bool)'      --rpc-url $RPC
@@ -383,8 +383,9 @@ from the key itself, so a blob it holds is that key's and no other's.
    again, and deploy and check the key, as steps 2 and 3 do, in the store of any `setPqVerifier` scheduled since.
    Once it executes, `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC` prints `$PQ_KEY_ID`.
 
-A promotion by the operator schedule installs a standby key's address alone, and its epoch checks ECDSA
-alone, until standby keys carry an ML-DSA half.
+A promotion by the operator schedule installs the promoted standby key's pair, its address and the PQ key id
+its registration recorded, whose blob the registration stored; `promoteSigner` reverts with `NoPqKey` for a zero
+key id, as `setSigner` does.
 
 ## List the timelock's pending calls
 
@@ -448,7 +449,14 @@ every key the vault checks then must already be in the replacement's store.
    `$NEW_PQ_KEY_STORE` for `$PQ_KEY_STORE`. The epoch's key id is
    `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`; its key is the `pq_public_key` of the
    attestation of the trading server that holds the vault's signer, and a pending `setSigner`'s is that of the
-   enclave it installs. A store that already holds a key changes nothing.
+   enclave it installs. A store that already holds a key changes nothing. Deploy too the key of every standby
+   record a promotion could install, promotable now or not: a record whose release approval was withdrawn becomes
+   promotable again once it is restored, and a promotion installs the recorded pair. The replacement checks that
+   epoch's checkpoints, withdrawals and heads, and that key's vouches, against its blob in `$NEW_PQ_KEY_STORE`. For
+   each candidate the registry lists, `cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)'
+   <candidate> --rpc-url $RPC` prints the record's key, then its `pqKeyId`; a zero key is no record. The record's
+   public key is the `pqPublicKey` of the schedule's latest `StandbyRegistered` event for the candidate, whose
+   `pqKeyId` is the same.
 
    **Changes the live system.** The owner must approve each transaction.
 
@@ -540,11 +548,19 @@ every key the vault checks then must already be in the replacement's store.
    `setPqVerifier` reverts with `ZeroAddress` for an address with no code.
 
 7. **Before the executor runs it,** list the pending calls again, as step 2 does, and deploy and check in
-   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Read the
+   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Deploy too
+   the `pqPublicKey` of every `StandbyRegistered` event the schedule emitted since step 4, as step 4 does: a
+   registration stores its blob in the store of the verifier in use when it lands. Read the
    epoch's key id again too and check its blob in `$NEW_PQ_KEY_STORE`, as step 6 does, for a `setSigner` that
    executed since. Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to
    the replacement's.
+
+8. **Once it has executed,** deploy into `$NEW_PQ_KEY_STORE` the `pqPublicKey` of every `StandbyRegistered` event
+   the schedule emitted from the block of step 7's deployments through the block that executed the repoint, as
+   step 4 does: a registration that landed in between stored its blob in the old store. A key the new store already
+   holds changes nothing. Until its blob is there, a promotion of that key's member gives an epoch whose
+   checkpoints, withdrawals and binding heads fail.
 
 ## Chain finality
 
@@ -638,8 +654,8 @@ $ENGINE replay --log archive --custody-config <copy of the node config> --signer
 ```
 
 It prints, after the PQ cover, a line counting the ML-DSA halves that verify under the vault's keys, those
-under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch a
-promotion began, which holds no ML-DSA key, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
+under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch the
+vault records no ML-DSA key for, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
 signer epoch <epoch>: both halves verify under ML-DSA key id <id>`. A half that is missing or does not verify
 under its epoch's key fails the replay, naming its seq.
 

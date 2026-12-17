@@ -149,8 +149,8 @@ mod tests {
     }
 
     /// A snapshot's checkpoint must be by the pair that signed the checkpoint the vault accepted at its seq, an earlier
-    /// signer's after a signer change too, with the PQ key id of the epoch the vault took it under, zero for one a
-    /// promotion began; at a seq the vault accepted none at, by the finalized checkpoint's pair, which it rests on,
+    /// signer's after a signer change too, with the PQ key id of the epoch the vault took it under, zero for one it
+    /// records no ML-DSA key for; at a seq the vault accepted none at, by the finalized checkpoint's pair, which it rests on,
     /// though the read of its own seq is refused; by the vault's signer in the epoch in force when neither reads; and
     /// an epoch whose PQ key id does not read names no pair.
     #[tokio::test]

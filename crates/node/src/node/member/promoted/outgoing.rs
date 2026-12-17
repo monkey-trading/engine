@@ -19,35 +19,28 @@ pub(super) fn provisional(replica: &LiveReplay) -> Option<crate::sequencer::jour
 }
 
 /// What a promotion holds the outgoing signer to before it trusts the copy, from what the replica was told of that
-/// signer's identity from outside the copy, never from the copy alone: an identity confirmed classical keeps the copy's
-/// tip final, as a release from before the seals wrote it; one whose ML-DSA key is confirmed needs a seal of that
-/// signer the replica verified under it, a `signer` entry being none; and with none confirmed, the key a follower of
-/// this member checked (`held`) is returned, for the replica to be built again expecting it from the start. `None`
-/// when the copy stands as it is.
+/// signer's identity from outside the copy, never from the copy alone: an identity whose ML-DSA key is confirmed needs
+/// a seal of that signer the replica verified under it, a `signer` entry being none; and with none confirmed, the key
+/// a follower of this member checked (`held`) is returned, for the replica to be built again expecting it from the
+/// start. `None` when the copy stands as it is.
 /// Error cases:
 /// - an ML-DSA key is confirmed and the copy holds no seal of the signer: they were stripped, or it wrote none
-/// - a classical identity is confirmed and the copy holds the signer's seals
 /// - no identity is confirmed and no follower of this member checked a key of the signer
 pub(super) fn confirm_outgoing(
     replica: &LiveReplay,
     held: &crate::standby::HeldKeys,
 ) -> anyhow::Result<Option<crate::standby::Expect>> {
     let Some(sealer) = replica.tip_sealer() else { return Ok(None) };
-    let (seals, sealed) = (replica.seals(&sealer), replica.sealed(&sealer));
     match replica.expected(&sealer) {
-        Some(None) => {
-            ensure!(!seals, "the copy holds seals of {sealer}, whose identity names no ML-DSA key");
-            Ok(None)
-        }
-        Some(Some(_)) => {
-            ensure!(sealed, "the copy holds no seal of {sealer}, whose ML-DSA key a follower checked");
+        Some(_) => {
+            ensure!(replica.sealed(&sealer), "the copy holds no seal of {sealer}, whose ML-DSA key a follower checked");
             Ok(None)
         }
         None => {
             let key = crate::standby::operator_key::held_key(held, sealer).with_context(|| {
                 format!("no follower of this member checked the identity of {sealer}, the copy's last signer")
             })?;
-            Ok(Some((sealer, Some(key))))
+            Ok(Some((sealer, key)))
         }
     }
 }
@@ -74,25 +67,25 @@ pub(super) fn covered(follower: &mut Follower, outgoing: Option<&Expect>, whole:
     tip_sealed(follower.replica(), outgoing)
 }
 
-/// Requires, of `outgoing`'s identity when it names an ML-DSA key, a seal of that signer the replica verified and every
-/// run of its that ended before the copy's end covered by its seals: a restart settles no cover whole, and once the
+/// Requires, of `outgoing`'s identity, a seal of that signer the replica verified and every run of its that ended
+/// before the copy's end covered by its seals: a restart settles no cover whole, and once the
 /// promoted key has written, the outgoing signer's last run ends inside the copy, where no tip check reaches it.
 /// Error cases:
 /// - the copy holds no seal of the signer, or an ended run of its that no seal covers (`LiveReplay::finish_for`)
 fn outgoing_sealed(replica: &LiveReplay, outgoing: Option<&Expect>) -> anyhow::Result<()> {
-    let Some((signer, Some(_))) = outgoing else { return Ok(()) };
+    let Some((signer, _)) = outgoing else { return Ok(()) };
     ensure!(replica.sealed(signer), "the copy holds no seal of {signer}, whose ML-DSA key the promotion confirmed");
     replica.finish_for(signer)
 }
 
-/// Requires, when the copy's last command is `outgoing`'s and that identity names an ML-DSA key, that a seal the
-/// replica verified names the command with no command between them: a promotion goes on only from such a seal, and a
+/// Requires, when the copy's last command is `outgoing`'s, that a seal the replica verified names the command with no
+/// command between them: a promotion goes on only from such a seal, and a
 /// host that removed it, or put another line in its place, would leave the outgoing signer's last run unsealed in the
 /// log the promoted member publishes.
 /// Error cases:
 /// - the copy ends on such a command and no clean seal names it
 fn tip_sealed(replica: &LiveReplay, outgoing: Option<&Expect>) -> anyhow::Result<()> {
-    let Some((signer, Some(_))) = outgoing else { return Ok(()) };
+    let Some((signer, _)) = outgoing else { return Ok(()) };
     if replica.tip_sealer() != Some(*signer) {
         return Ok(());
     }
@@ -112,7 +105,7 @@ fn tip_sealed(replica: &LiveReplay, outgoing: Option<&Expect>) -> anyhow::Result
 /// Error cases:
 /// - the keys do not load, or the outgoing identity's key does not decode
 pub(super) fn restart_expects(keys: &KeySet, promoted: AccountId) -> anyhow::Result<(Vec<Expect>, Option<Expect>)> {
-    let own = (promoted, Some(keys.enclave_key()?.pq_public_key().clone()));
+    let own = (promoted, keys.enclave_key()?.pq_public_key().clone());
     let outgoing = match &keys.promotion_outgoing {
         Some(identity) => Some((identity.signer, identity.key()?)),
         None => None,

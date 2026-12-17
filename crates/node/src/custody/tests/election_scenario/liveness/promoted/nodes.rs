@@ -45,7 +45,7 @@ pub(super) struct Deployment<'a> {
 }
 
 /// A member as the leg runs it: its candidate, admin key and release, its node's addresses,
-/// directories and config, its standby key, and its process once started.
+/// directories and config, its standby key pair, and its process once started.
 pub(super) struct Seat {
     pub name: &'static str,
     pub candidate: Address,
@@ -56,6 +56,8 @@ pub(super) struct Seat {
     pub endpoint: SocketAddr,
     pub config_hash: [u8; 32],
     pub standby: AccountId,
+    /// The standby key's ML-DSA-65 key.
+    pub standby_pq: engine_wire::PqPublicKey,
     config: PathBuf,
     child: Option<ChildProcess>,
 }
@@ -80,8 +82,22 @@ impl Seat {
         let config = dir.join("node.toml");
         write_config(&config, &dir, (api, metrics, endpoint), deployment, caller, &admin)?;
         let config_hash: [u8; 32] = sha2::Sha256::digest(std::fs::read(&config)?).into();
-        let standby = StandbyKeys::sealed_for_test(&dir.join("keys"), digest, config_hash).address();
-        Ok(Self { name, candidate, admin, digest, dir, api, endpoint, config_hash, standby, config, child: None })
+        let sealed = StandbyKeys::sealed_for_test(&dir.join("keys"), digest, config_hash);
+        let (standby, standby_pq) = (sealed.address(), sealed.pq_public_key().clone());
+        Ok(Self {
+            name,
+            candidate,
+            admin,
+            digest,
+            dir,
+            api,
+            endpoint,
+            config_hash,
+            standby,
+            standby_pq,
+            config,
+            child: None,
+        })
     }
 
     /// Its release: its digest and its config file's hash.

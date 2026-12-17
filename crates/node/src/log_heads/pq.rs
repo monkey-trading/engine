@@ -31,8 +31,9 @@ sol! {
 /// What the check found of a posted head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// The epoch's signer signed it: its ML-DSA half verifies under the epoch's PQ key, or the epoch holds none and
-    /// checks ECDSA alone (#1602).
+    /// The epoch's signer signed it: its ML-DSA half verifies under the epoch's PQ key, or the vault records no key
+    /// for the epoch, which a vault that installs every signer as a pair records for none, and its ECDSA half alone
+    /// is checked.
     Signed,
     /// Its ML-DSA half does not verify, and why: its ECDSA half was forged.
     Forged(String),
@@ -52,7 +53,7 @@ pub(crate) async fn verdict(
 ) -> anyhow::Result<Verdict> {
     let key_id = block.call("signer_pq_at_epoch", vault, signerPqAtEpochCall { epoch }.abi_encode().into()).await?;
     let key_id = signerPqAtEpochCall::abi_decode_returns(&key_id).context("decoding the epoch's PQ key id")?;
-    // An epoch a promotion began holds no PQ key and checks ECDSA alone (#1602).
+    // The vault records no key for the epoch: its pair names ECDSA alone.
     if key_id == B256::ZERO {
         return Ok(Verdict::Signed);
     }
@@ -286,7 +287,7 @@ mod tests {
     #[tokio::test]
     async fn a_start_binds_to_the_newest_head_when_its_signer_signed_it() {
         assert_eq!(checked(signed_half(), 2, true).await.unwrap(), Some((1, head(4))));
-        // An epoch with no ML-DSA key checks ECDSA alone (#1602).
+        // An epoch the vault records no ML-DSA key for checks ECDSA alone.
         assert_eq!(checked(vec![0x5a; 3309], 2, false).await.unwrap(), Some((1, head(4))));
     }
 

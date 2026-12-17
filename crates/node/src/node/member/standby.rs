@@ -6,7 +6,9 @@
 //! The schedule takes a registration only from the candidate's own account, which the node does not
 //! hold: once a vouch arrives, the node writes the registration, with its `registerStandby` call, to
 //! `standby-registration.json` in the sealing directory and raises `standby_unregistered` naming it,
-//! for the candidate to send, until the schedule lists the key as promotable.
+//! for the candidate to send, until the schedule lists the key as promotable. The call carries the standby
+//! key's ML-DSA-65 public key and stores its blob in the key store the vault's verifier reads, about 19.3M
+//! gas for a key not stored yet.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,8 +38,8 @@ use crate::standby::Followed;
 use crate::standby_key::chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, standby_state};
 use crate::standby_key::vouch::{Service, request};
 use crate::standby_key::{StandbyKeys, StandbyStart};
-use crate::tee::Attestor;
 use crate::tee::certificates::CertificateStore;
+use crate::tee::{Attestor, SignerPair};
 use crate::tls::TlsIdentity;
 use crate::tls::acme::CertificateTask;
 use crate::trusted_time::{Sample, TrustedClock};
@@ -58,8 +60,9 @@ pub(crate) struct Standby {
     tasks: JoinSet<&'static str>,
     /// The sealing directory, where the registration is written.
     dir: PathBuf,
-    /// The written registration's vouch expiry, in Unix seconds, and its voucher.
-    written: Option<(u64, AccountId)>,
+    /// The written registration's vouch expiry, in Unix seconds, and its voucher's pair: its address and its
+    /// ML-DSA-65 key's PQ key id.
+    written: Option<(u64, SignerPair)>,
     /// Whether the `standby_unregistered` episode is open.
     unregistered: bool,
     /// The standby key's attestation the member link serves, quoted afresh by a task beside it.
@@ -431,11 +434,12 @@ impl Standby {
             Err(e) => return warn!("reading whether the standby key is registered failed: {e:#}"),
         }
         let now = u64::try_from(reached / 1000).unwrap_or(0);
-        if let Some((expiry, voucher)) = self.written.filter(|(expiry, _)| *expiry > now + RENEW_BEFORE.as_secs()) {
-            // Good until its renewal, while the schedule still takes its voucher.
-            match self.takes(voucher).await {
+        if let Some((expiry, pair)) = self.written.filter(|(expiry, _)| *expiry > now + RENEW_BEFORE.as_secs()) {
+            // Good until its renewal, while the schedule still takes its voucher's pair.
+            match self.takes(pair).await {
                 Ok(true) => return,
                 Ok(false) => {
+                    let voucher = pair.address;
                     info!(%voucher, expiry, "the written registration's voucher may no longer vouch: asking again")
                 }
                 Err(e) => return warn!("reading whether the written vouch's voucher may vouch failed: {e:#}"),
@@ -455,14 +459,14 @@ impl Standby {
             return warn!(key = %self.keys.address(), "no operator or member vouched for the standby key: asking again later");
         };
         match self.write(&registration) {
-            Ok(calldata) => {
+            Ok(()) => {
                 self.written = Some((request.expiry, registration.voucher));
                 if !std::mem::replace(&mut self.unregistered, true) {
                     let (key, candidate, schedule, expiry) =
                         (self.keys.address(), self.candidate, self.domain.schedule, request.expiry);
                     warn!(
                         alert = "standby_unregistered",
-                        "the standby key {key} is not registered: send registerStandby to the schedule {schedule} from the account of candidate {candidate} before the vouch expires at {expiry} (calldata {calldata}, also in {REGISTRATION})"
+                        "the standby key {key} is not registered: send the registerStandby call in {REGISTRATION} to the schedule {schedule} from the account of candidate {candidate} before the vouch expires at {expiry}, with the gas limit the chain estimates for it, about 21.2M of execution, 19.3M of it its ML-DSA-65 key's blob"
                     );
                 }
             }

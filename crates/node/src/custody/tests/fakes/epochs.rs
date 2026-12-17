@@ -40,7 +40,7 @@ impl Epochs {
             let signer = self.by_epoch.get(&call.epoch).map_or(Address::ZERO, |(signer, _)| *signer);
             return Ok(signerAtEpochCall::abi_encode_returns(&signer).into());
         }
-        // No epoch holds an ML-DSA key: a start checks its newest head on ECDSA alone (#1602).
+        // The fake records no ML-DSA key for any epoch: a start checks its newest head on ECDSA alone.
         if signerPqAtEpochCall::abi_decode(data).is_ok() && to == VAULT {
             return Ok(signerPqAtEpochCall::abi_encode_returns(&B256::ZERO).into());
         }

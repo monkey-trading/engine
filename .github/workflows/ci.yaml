@@ -146,11 +146,13 @@ jobs:
                   | crates/verify-wasm/README.md | crates/wire/README.md | scripts/seed-relay-fixtures.sh \
                   | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
                 # The contracts' tests read the engine's proof vectors, its released emission vectors, the
-                # sub-account derivation vectors and the withdrawal and log-head signature vectors, which the
-                # engine's and the node's tests also read.
+                # sub-account derivation vectors, the withdrawal, log-head and standby vouch signature vectors and
+                # the ML-DSA-65 keys' blob code hashes, which the engine's, the node's and engine-wire's tests also
+                # read.
                 crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/emissions_released.json \
                   | crates/core/tests/fixtures/exit.json | crates/core/tests/fixtures/sub_accounts.json \
-                  | contracts/test/fixtures/withdrawal.json | contracts/test/fixtures/log-heads-hybrid.json)
+                  | contracts/test/fixtures/withdrawal.json | contracts/test/fixtures/log-heads-hybrid.json \
+                  | contracts/test/fixtures/standby-vouch-hybrid.json | contracts/test/fixtures/ml-dsa-65/keys.json)
                   areas+=" rust contracts" ;;
                 # The hybrid signature vector too, whose ML-DSA key the log heads scenario's vault takes.
                 contracts/test/fixtures/hybrid.json) areas+=" rust contracts log_heads" ;;

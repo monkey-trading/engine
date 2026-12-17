@@ -14,11 +14,10 @@ import {Vault} from "./Vault.sol";
 /// `engine.log-head.v2` heads, both signed by one signer epoch's key pair, that bind the same turn,
 /// position and release and name different links at the same seq. Each head carries both halves of the
 /// pair's signature: ECDSA under the epoch's signer over the head's digest bound to the ML-DSA half
-/// (`hybridHeadDigest`), checked first, and ML-DSA-65 under its PQ key, through the vault's `pqVerifier`.
-/// An epoch a promotion began holds no PQ key and checks ECDSA alone (#1602). A link is the cumulative digest of every
-/// command up to its seq, so two links at one seq are two logs. The schedule's assignment at that turn
-/// and position names the member, and the release each head binds, with its generation, must be one
-/// the assignment recorded. The assignment must have held office under the epoch: `LogHeads` recorded
+/// (`hybridHeadDigest`), checked first, and ML-DSA-65 under its PQ key, through the vault's `pqVerifier`. A link
+/// is the cumulative digest of every command up to its seq, so two links at one seq are two logs. The schedule's
+/// assignment at that turn and position names the member, and the release each head binds, with its generation,
+/// must be one the assignment recorded. The assignment must have held office under the epoch: `LogHeads` recorded
 /// a head of that epoch binding it while it was the turn's current assignment (`boundUnder`), so the
 /// epoch's key was in force while the member held it. `FaultProven` names that member, and the engine
 /// cuts its operator share by a haircut that decays back to nothing.
@@ -92,11 +91,8 @@ contract FaultProof {
         // The assignment's checks are reads; the ML-DSA verifications, about 1.6M gas each, come last.
         member = _member(epoch, a, b);
         bytes32 keyId = vault.signerPqAtEpoch(epoch);
-        // An epoch a promotion began holds no PQ key and checks ECDSA alone (#1602).
-        if (keyId != 0) {
-            _requirePq(keyId, digestA, a.pqSignature);
-            _requirePq(keyId, digestB, b.pqSignature);
-        }
+        _requirePq(keyId, digestA, a.pqSignature);
+        _requirePq(keyId, digestB, b.pqSignature);
         proven[x.turn][x.position] = true;
         emit FaultProven(member, x.turn, x.position, epoch, x.seq);
     }

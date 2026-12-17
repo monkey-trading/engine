@@ -185,7 +185,8 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
             .await;
         let release =
             B256::from(crate::tee::sealing::Release { launch_digest: member.digest, config_sha256: CONFIG_HASH }.id());
-        chain.register_standby(member.candidate, release, Address::from(member.standby.address().0), &signing).await;
+        let pair = (Address::from(member.standby.address().0), member.standby.pq_public_key());
+        chain.register_standby(member.candidate, release, pair, &signing).await;
     }
     chain.close_epoch_at(SET_CLOSE_SECS).await;
     // The first turn whose draw deadline finds the set in effect, drawn at its deadline.

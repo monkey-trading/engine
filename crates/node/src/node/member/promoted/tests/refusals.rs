@@ -31,14 +31,14 @@ async fn a_cut_copy_reads_back_only_to_the_seal_it_was_cut_to() {
     node.stop().await;
     crate::test_support::forge_command(&dir);
     let key = EnclaveKey::test_key().pq_public_key().clone();
-    let clean = provisional(expecting(&dir, Some(key.clone())).replica()).expect("a tail past the last clean seal");
+    let clean = provisional(expecting(&dir, key.clone()).replica()).expect("a tail past the last clean seal");
     crate::standby::cut_to_seal(&dir, clean.seq).unwrap();
-    read_back(expecting(&dir, Some(key.clone())).replica(), &clean).expect("the cut copy reads back to its seal");
+    read_back(expecting(&dir, key.clone()).replica(), &clean).expect("the cut copy reads back to its seal");
     let other = crate::sequencer::journal::Sealable { prefix: B256::repeat_byte(1), ..clean };
-    let refused = read_back(expecting(&dir, Some(key.clone())).replica(), &other).unwrap_err();
+    let refused = read_back(expecting(&dir, key.clone()).replica(), &other).unwrap_err();
     assert!(refused.to_string().contains("changed on disk under the promotion's cut"), "{refused:#}");
     // The host adds to the copy after the cut.
     crate::test_support::forge_command(&dir);
-    let refused = read_back(expecting(&dir, Some(key)).replica(), &clean).unwrap_err();
+    let refused = read_back(expecting(&dir, key).replica(), &clean).unwrap_err();
     assert!(refused.to_string().contains(&format!("held seq {}", clean.seq)), "{refused:#}");
 }

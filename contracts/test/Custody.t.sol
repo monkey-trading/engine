@@ -138,7 +138,7 @@ contract CustodyTest is ScheduleTest {
         address standby = _freshStandbyKey();
         vm.startPrank(address(oldSchedule));
         vm.expectRevert(Vault.UnauthorizedSchedule.selector);
-        next.promoteSigner(standby);
+        next.promoteSigner(standby, keccak256(_standbyPq(standby)));
         vm.expectRevert(Vault.UnauthorizedSchedule.selector);
         next.reserveGeneration();
         vm.stopPrank();

@@ -2396,8 +2396,18 @@ reducing or closing a position in a market that is open and has a price.
 
 `POST /v1/standby/vouch` lets a member of the operator rotation obtain the operator's vouch for its
 standby key, which the member then registers with the operator schedule. The request carries the
-member's quote, and the answer is the vouch, signed by the enclave's key. The route answers 404 on a
-server that does not vouch, and 400 naming the cause when it refuses. Trading clients never call it.
+member's quote, and the answer is the vouch, signed with both halves of the enclave's key. The route answers
+404 on a server that does not vouch, and 400 naming the cause when it refuses. Trading clients never call it.
 The request also names the standby key's ML-DSA-65 public key in `pq_public_key`, standard base64, whose
 keccak-256 the quote binds with the key. A request that names none, as a member from before hybrid member
 messages sends, does not parse.
+
+The answer's fields are `voucher`, the address that signed; `voucher_pq_public_key`, its ML-DSA-65 public key
+in standard base64; `vouch`, the 65-byte ECDSA signature as `0x` hex; and `pq_vouch`, the ML-DSA-65 signature in
+standard base64. Both sign the schedule's `engine.standby-vouch.v2` digest, which names the chain, the vault,
+the registry and the schedule, the candidate, the standby key's address, the keccak-256 of its ML-DSA-65 key,
+the code hashes of that key's two blob halves as the key store records them, the release the quote proves,
+and the request's nonce and expiry. The ML-DSA-65 half signs `engine.hybrid.v1` followed by the digest. A
+vouch is worthless for any other pairing of the key: the schedule rebuilds the digest from the key and the
+code hashes the registration carries, and once it stores the key's blob requires the key store to record
+those code hashes for the key.

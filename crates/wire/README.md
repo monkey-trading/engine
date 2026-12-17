@@ -23,6 +23,7 @@ The crate performs no input or output and needs no async runtime, so it builds f
 | `verify_hybrid` | Checks a hybrid signature over a digest: the ECDSA signature first, then the ML-DSA-65 signature over `engine.hybrid.v1` and the digest |
 | `verify_pq` | Checks the ML-DSA-65 half alone, for a chain point whose elements each carry an ECDSA signature checked apart, as a log's `pq` seal over the commands before it |
 | `verify_ecdsa` | Checks the ECDSA half alone, for a signature whose ML-DSA-65 half its verifier checks apart, or a key its protocol binds to no ML-DSA-65 key |
+| `pq_blob::code_hashes` | The code hashes of an ML-DSA-65 key's expanded blob, the two halves the on-chain verifier reads, as the key store records them once it expands the key; a standby key's vouch names them (`pq_blob::halves` builds the halves) |
 | `verify_response` | Checks a response's `X-Engine-Signature` and `X-Engine-Signature-PQ` against the signer |
 | `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It refuses a response that lacks a signature, a time or a sequence number, or the ML-DSA signature, and one that echoes a challenge other than the one sent. |
 | `FrameVerifier` | Checks a connection's frames in order from `n` equal to 0, each at its arrival on the caller's monotonic clock, and which of them a chain point has confirmed (`confirmed`, `unconfirmed`). It refuses a dropped, repeated, reordered or inserted frame, a chain point whose ML-DSA signature fails, and an unconfirmed frame still waiting for a chain point after the server's heartbeat interval plus `PQ_GRACE_MS`, or after `PQ_FRAME_BUDGET` frames, which `check` finds on the caller's timer too; then every later frame. `verify_text` takes a frame's JSON exactly as received. |
@@ -91,7 +92,7 @@ every frame after it, so a client reads each message's top-level `type` first: a
 
 | Path | Contents |
 | --- | --- |
-| `src/` | The digests, the envelope, the hybrid rule and the checks, with unit tests of each field a signature covers, malformed signatures and challenges, frame sequences, and chain points and their deadlines, and a property test that an ML-DSA check accepting every signature still cannot pass an invalid ECDSA signature |
+| `src/` | The digests, the envelope, the hybrid rule and the checks, and the ML-DSA-65 key blob the on-chain verifier reads, with unit tests of each field a signature covers, malformed signatures and challenges, frame sequences, chain points and their deadlines, and the blob's code hashes against the on-chain expansion's, and a property test that an ML-DSA check accepting every signature still cannot pass an invalid ECDSA signature |
 | `tests/` | The known-answer vectors in `vectors.json`, signed by the published development enclave identity, with deterministic ML-DSA-65 signatures, and the test that replays them and derives each signature again |
 
 ## Testing

@@ -12,7 +12,7 @@ import {encodingPqVerifier, MockPqVerifier, pqSign} from "./mocks/MockPqVerifier
 /// that takes `pqSign`'s encoding and nothing else. A head paired with another half than the one its ECDSA half binds
 /// proves nothing; a pair with either head's ML-DSA half forged, missing, another head's, or under another epoch's
 /// key, each bound by a forger of the ECDSA key, proves nothing; a verifier that refuses everything stops proofs until
-/// the timelock repoints; an epoch a promotion began proves on ECDSA alone (#1602).
+/// the timelock repoints; an epoch a promotion began proves under the promoted standby key pair's ML-DSA-65 key alone.
 contract FaultProofPqTest is LivenessTest {
     bytes internal constant FORGED = "not an ML-DSA-65 signature";
 
@@ -103,16 +103,23 @@ contract FaultProofPqTest is LivenessTest {
         assertEq(faults.prove(1, first, second), alice);
     }
 
-    /// An epoch a promotion began holds no PQ key: its two histories prove on their ECDSA halves alone (#1602).
-    function test_aPromotedEpochProvesOnEcdsaAlone() public {
+    /// An epoch a promotion began holds the promoted standby key pair: its two histories prove only with both halves,
+    /// the ML-DSA-65 ones under that pair's key, never on their ECDSA halves alone.
+    function test_aPromotedEpochProvesUnderTheStandbyPairAlone() public {
         _lapse();
         (uint64 promotedTurn, uint16 position) = schedule.promote();
         (address successor,) = schedule.revisionOf(promotedTurn, position, 0);
-        assertEq(vault.signerPqAtEpoch(2), bytes32(0));
+        assertEq(vault.signerPqAtEpoch(2), keccak256(_standbyPq(vault.checkpointSigner())));
         _post(_nextHead());
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
-        FaultProof.Evidence memory first = _signed(a, FORGED);
-        FaultProof.Evidence memory second = _signed(b, "");
+        FaultProof.Evidence memory first = _signed(a, _pqSign(a));
+        FaultProof.Evidence memory second = _signed(b, _pqSign(b));
+        FaultProof.Evidence[3] memory forgedFirst = [_signed(a, FORGED), first, _signed(a, _pqSignAt(a, 1))];
+        FaultProof.Evidence[3] memory forgedSecond = [second, _signed(b, ""), second];
+        for (uint256 i = 0; i < 3; ++i) {
+            vm.expectRevert(FaultProof.InvalidPqSignature.selector);
+            faults.prove(2, forgedFirst[i], forgedSecond[i]);
+        }
         assertEq(faults.prove(2, first, second), successor);
     }
 }

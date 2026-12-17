@@ -11,6 +11,8 @@ import {
     MockPqVerifier,
     TEST_PQ_KEY,
     acceptingPqVerifier,
+    encodingPqVerifier,
+    pqSign,
     storePqVerifier
 } from "./mocks/MockPqVerifier.sol";
 
@@ -28,7 +30,7 @@ contract ScheduleOnlyRegistry {
 }
 
 /// @notice The vault's hybrid signer: ECDSA first, then the ML-DSA half through `pqVerifier`, against each
-///         signer epoch's pair; an epoch a promotion began checks ECDSA alone.
+///         signer epoch's pair, a promoted standby key's included.
 contract VaultPqTest is WithdrawalTest {
     bytes32 internal constant NEXT_PQ_KEY = keccak256("next enclave ML-DSA-65 key");
 
@@ -181,39 +183,33 @@ contract VaultPqTest is WithdrawalTest {
         assertEq(vault.signerAtEpoch(2), vm.addr(KEY + 1));
     }
 
-    /// @notice An epoch a promotion began holds no PQ key and posts and pays on ECDSA alone, even under a
-    ///         verifier that refuses everything; the pair the timelock installs next never accepts ECDSA alone.
-    function test_aPromotedEpochChecksEcdsaAloneUntilTheTimelockInstallsAPair() public {
+    /// @notice A promotion installs the standby key pair, so its epoch never accepts ECDSA alone: a promotion naming no
+    ///         PQ key is refused, and the promoted epoch's checkpoints verify only under the pair's ML-DSA-65 key.
+    function test_aPromotedEpochHoldsTheStandbyPairAndNeverAcceptsEcdsaAlone() public {
         address schedule = makeAddr("schedule");
         _govern(address(vault), abi.encodeCall(Vault.setRegistry, (address(new ScheduleOnlyRegistry(schedule)))));
-        _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (refusing())));
+        _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (encodingPqVerifier())));
 
-        bytes memory classical = checkpointBy(1, KEY);
-        vm.expectRevert(Vault.InvalidPqSignature.selector);
-        vault.postCheckpoint(1, keccak256("root"), false, 0, 0, classical, "");
+        vm.prank(schedule);
+        vm.expectRevert(Vault.NoPqKey.selector);
+        vault.promoteSigner(vm.addr(KEY + 1), 0);
 
         vm.expectEmit(address(vault));
-        emit Vault.SignerChanged(vm.addr(KEY), vm.addr(KEY + 1), 0, 2);
+        emit Vault.SignerChanged(vm.addr(KEY), vm.addr(KEY + 1), NEXT_PQ_KEY, 2);
         vm.prank(schedule);
-        vault.promoteSigner(vm.addr(KEY + 1));
-        assertEq(vault.signerPqAtEpoch(2), bytes32(0));
-        assertEq(vault.checkpointSignerPq(), bytes32(0));
-        Vault.Withdrawal memory withdrawal = _approval(1, 10e6);
-        _post(vault, withdrawal.approvedSeq, _root(withdrawal, new bytes32[](0)), KEY + 1);
-        assertEq(vault.latestSeq(), 10, "a checkpoint on ECDSA alone");
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1), "");
-        assertEq(usdc.balanceOf(trader), 10e6, "a withdrawal on ECDSA alone");
-
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 2), NEXT_PQ_KEY)));
+        vault.promoteSigner(vm.addr(KEY + 1), NEXT_PQ_KEY);
+        assertEq(vault.signerPqAtEpoch(2), NEXT_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), NEXT_PQ_KEY);
-        bytes memory next = checkpointBy(11, KEY + 2);
-        bytes32 parent = vault.latestRoot();
-        vm.expectRevert(Vault.InvalidPqSignature.selector);
-        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, next, "");
-        _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (acceptingPqVerifier())));
-        next = checkpointBy(11, KEY + 2);
-        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, next, "");
-        assertEq(vault.latestSeq(), 11);
+
+        bytes memory classical = checkpointBy(1, KEY + 1);
+        bytes32 digest = checkpointDigest(1);
+        bytes[3] memory refused = [bytes(""), pqSign(TEST_PQ_KEY, digest), pqSign(NEXT_PQ_KEY, ~digest)];
+        for (uint256 i = 0; i < refused.length; ++i) {
+            vm.expectRevert(Vault.InvalidPqSignature.selector);
+            vault.postCheckpoint(1, keccak256("root"), false, 0, 0, classical, refused[i]);
+        }
+        vault.postCheckpoint(1, keccak256("root"), false, 0, 0, classical, pqSign(NEXT_PQ_KEY, digest));
+        assertEq(vault.latestSeq(), 1, "a checkpoint under the promoted pair");
     }
 
     // ── Helpers ──
@@ -225,7 +221,13 @@ contract VaultPqTest is WithdrawalTest {
     /// @notice `key`'s ECDSA signature over the checkpoint at `seq` with root "root", extending the vault's
     ///         latest.
     function checkpointBy(uint64 seq, uint256 key) internal view returns (bytes memory) {
-        bytes32 digest = keccak256(
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, checkpointDigest(seq));
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// @notice The digest of the checkpoint at `seq` with root "root", extending the vault's latest.
+    function checkpointDigest(uint64 seq) internal view returns (bytes32) {
+        return keccak256(
             abi.encodePacked(
                 "engine.checkpoint.v2",
                 uint64(block.chainid),
@@ -237,7 +239,5 @@ contract VaultPqTest is WithdrawalTest {
                 vault.latestRoot()
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        return abi.encodePacked(r, s, v);
     }
 }

@@ -9,7 +9,7 @@
 //! need, then checking each entry as it reads it, so it holds no entry past its check. An entry an
 //! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
 //! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
-//! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone. The daily snapshots a replay in ranges
+//! and one in an epoch the vault records no PQ key for is ECDSA alone. The daily snapshots a replay in ranges
 //! went on from are checked against the same epochs, whatever key the replay holds (`snapshots`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,7 +220,7 @@ pub(super) async fn check(
     (signer, key): (AccountId, &PqPublicKey),
 ) -> anyhow::Result<PqReport> {
     let (at, epochs) = read_epochs(chain).await?;
-    // An epoch a promotion began holds no key to hold `key` to.
+    // An epoch the vault records no key for holds none to hold `key` to.
     ensure!(
         epochs.rows.values().any(|(at, id)| *at == signer && [key.key_id(), [0; 32]].contains(id)),
         "--pq-key's ML-DSA key id 0x{} is not the PQ key id of any signer epoch of {signer}",

@@ -117,9 +117,8 @@ impl World {
             let delegate = delegateCall { candidate: member.candidate, amount: monkey(stake) };
             chain.send(member.candidate, chain.staking, delegate.abi_encode()).await;
             let release = B256::from(Release { launch_digest: member.digest, config_sha256: CONFIG_HASH }.id());
-            chain
-                .register_standby(member.candidate, release, Address::from(member.standby.address().0), &signing)
-                .await;
+            let pair = (Address::from(member.standby.address().0), member.standby.pq_public_key());
+            chain.register_standby(member.candidate, release, pair, &signing).await;
         }
         chain.close_epoch_at(SET_CLOSE_SECS).await;
         let cfg = config(&chain, &scratch_dir("fallback-callers"), log_heads, chain.accounts[5]);

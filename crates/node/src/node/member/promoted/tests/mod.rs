@@ -231,46 +231,21 @@ async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seal
     let refused = confirm_outgoing(follower.replica(), &none).unwrap_err();
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
     let held = crate::standby::operator_key::held_for_test(signer, key.clone());
-    assert_eq!(confirm_outgoing(follower.replica(), &held).unwrap(), Some((signer, Some(key.clone()))));
+    assert_eq!(confirm_outgoing(follower.replica(), &held).unwrap(), Some((signer, key.clone())));
     // A replica built expecting the checked key from the start needs no rebuild.
-    assert_eq!(confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap(), None);
-    // A copy stripped of its seals and signer entries stands only under an identity confirmed classical: under the key
-    // a follower checked, the stripped seals refuse it, and with no identity confirmed nothing tells it from a forgery.
+    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap(), None);
+    // A copy stripped of its seals and signer entries stands under no identity: under the key a follower checked, the
+    // stripped seals refuse it, and with no identity confirmed nothing tells it from a forgery.
     crate::test_support::strip_journal(&dir);
-    let refused = confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap_err();
+    let refused = confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap_err();
     assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
-    assert_eq!(
-        confirm_outgoing(expecting(&dir, None).replica(), &none).unwrap(),
-        None,
-        "a classical identity's tip is final"
-    );
     let stripped = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
     let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
 }
 
-/// A `signer` line a host or a mirror puts in the copy of an outgoing operator whose identity was confirmed classical
-/// is a candidate no seal adopts, and no sealing: the promotion goes on from the copy's tip, as before the seals.
-#[tokio::test]
-async fn a_planted_signer_line_under_a_classical_identity_leaves_the_promotion_on_the_tip() {
-    let dir = scratch_dir("promoted-classical-planted");
-    let node = TestSequencer::start_before_journal(&dir, 1024);
-    for _ in 0..6 {
-        node.submit(Command::Tick).await;
-    }
-    node.stop().await;
-    let signer = AccountId(EnclaveKey::test_key().address());
-    let planted = crate::log::SignerKey::of(signer, EnclaveKey::generate().pq_public_key());
-    crate::test_support::plant_signer_entry(&dir, &planted);
-    let classical = expecting(&dir, None);
-    assert!(!classical.replica().seals(&signer), "a candidate is no sealing");
-    let none = crate::standby::HeldKeys::default();
-    assert_eq!(confirm_outgoing(classical.replica(), &none).unwrap(), None, "the classical identity stands");
-    assert!(provisional(classical.replica()).is_none(), "the promotion goes on from the tip");
-}
-
-/// The replica of the copy in `dir` built expecting the test key's signer's ML-DSA key to be `key`, or classical.
-fn expecting(dir: &std::path::Path, key: Option<engine_wire::PqPublicKey>) -> Follower {
+/// The replica of the copy in `dir` built expecting the test key's signer's ML-DSA key to be `key`.
+fn expecting(dir: &std::path::Path, key: engine_wire::PqPublicKey) -> Follower {
     let signer = AccountId(EnclaveKey::test_key().address());
     opened(dir, vec![(signer, key)]).unwrap()
 }
@@ -359,9 +334,9 @@ async fn a_promotion_takes_no_signer_entry_for_a_seal() {
     let dir = scratch_dir("promoted-signer-entries");
     let (signer, key) = sealed_copy(&dir).await;
     let none = crate::standby::HeldKeys::default();
-    assert_eq!(confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap(), None);
+    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap(), None);
     crate::test_support::strip_seals(&dir);
-    let stripped = expecting(&dir, Some(key));
+    let stripped = expecting(&dir, key);
     assert!(!stripped.replica().seals(&signer), "the copy's signer entries are no sealing");
     assert!(!stripped.replica().sealed(&signer), "and it holds none of its seals");
     let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
@@ -374,10 +349,10 @@ async fn a_promotion_takes_no_signer_entry_for_a_seal() {
 async fn a_promotion_refuses_the_outgoing_signers_runs_no_seal_covers() {
     let dir = scratch_dir("promoted-uncovered-runs");
     let (signer, key) = sealed_copy(&dir).await;
-    let identity = (signer, Some(key.clone()));
-    covered(&mut expecting(&dir, Some(key.clone())), Some(&identity), true).expect("the honest copy stands");
+    let identity = (signer, key.clone());
+    covered(&mut expecting(&dir, key.clone()), Some(&identity), true).expect("the honest copy stands");
     crate::test_support::strip_seals(&dir);
-    let refused = covered(&mut expecting(&dir, Some(key)), Some(&identity), true).unwrap_err();
+    let refused = covered(&mut expecting(&dir, key), Some(&identity), true).unwrap_err();
     assert!(format!("{refused:#}").contains(&format!("no pq seal of {signer} covers them")), "{refused:#}");
 }
 
@@ -395,18 +370,16 @@ async fn a_copy_whose_last_seal_gave_way_to_a_filler_line_does_not_end_on_a_seal
     // The outgoing operator failed before its next checkpoint: its last run is open at the copy's end.
     crate::test_support::drop_last_checkpoint(&dir);
     let (signer, key) = (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone());
-    let identity = (signer, Some(key.clone()));
-    let mut honest = expecting(&dir, Some(key.clone()));
+    let identity = (signer, key.clone());
+    let mut honest = expecting(&dir, key.clone());
     covered(&mut honest, Some(&identity), false).expect("the honest copy ends on its signer's clean seal");
     let last = honest.replica().last_seq();
     drop(honest);
     assert_eq!(crate::test_support::replace_last_seal(&dir), last.unwrap(), "the last seal named the last command");
-    let mut filled = expecting(&dir, Some(key));
+    let mut filled = expecting(&dir, key);
     assert_eq!(filled.replica().last_seq(), last, "the copy holds the same commands");
     let refused = covered(&mut filled, Some(&identity), false).unwrap_err();
     assert!(refused.to_string().contains("its seal was removed"), "{refused:#}");
-    // A classical identity names no seal for the copy to end on.
-    covered(&mut filled, Some(&(signer, None)), false).expect("a classical identity's tip stands");
 }
 
 /// Sequences six ticks into a log at `dir` under the test key, which seals them; returns its signer and ML-DSA key.

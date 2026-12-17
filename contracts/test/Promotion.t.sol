@@ -68,7 +68,7 @@ contract PromotionTest is LivenessTest {
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.Promoted(turn, position, member, key, 2, head.seq, head.link, 5, keccak256("root 5"));
         vm.expectEmit(address(vault));
-        emit Vault.SignerChanged(enclave, key, 0, 2);
+        emit Vault.SignerChanged(enclave, key, keccak256(_standbyPq(key)), 2);
         (uint64 promotedTurn, uint16 promotedPosition) = schedule.promote();
         assertEq(promotedTurn, turn);
         assertEq(promotedPosition, position);
@@ -76,9 +76,9 @@ contract PromotionTest is LivenessTest {
         assertEq(vault.checkpointSigner(), key);
         assertEq(vault.signerEpoch(), 2);
         assertEq(vault.signerAtEpoch(2), key);
-        // A standby key has no ML-DSA half yet (#1602): the promoted epoch checks ECDSA alone.
-        assertEq(vault.signerPqAtEpoch(2), bytes32(0));
-        assertEq(vault.checkpointSignerPq(), bytes32(0));
+        // The promotion installs the standby key pair: the epoch's PQ key is the one its registration recorded.
+        assertEq(vault.signerPqAtEpoch(2), keccak256(_standbyPq(key)));
+        assertEq(vault.checkpointSignerPq(), keccak256(_standbyPq(key)));
         assertEq(vault.signerSince(), block.timestamp);
         assertTrue(vault.wasSigner(key));
 
@@ -100,7 +100,7 @@ contract PromotionTest is LivenessTest {
         assertEq(revisions[0].generation, generation);
 
         // The record is consumed; the key stays registered to the member, so it never registers again.
-        (address recorded,,) = schedule.standbyOf(member);
+        (address recorded,,,) = schedule.standbyOf(member);
         assertEq(recorded, address(0));
         assertEq(schedule.promotable(member), address(0));
         assertEq(schedule.standbyHolder(key), member);
@@ -279,14 +279,18 @@ contract PromotionTest is LivenessTest {
     function test_OnlyTheScheduleInstallsAStandbyKey() public {
         _startTurn();
         address key = schedule.promotable(bob);
+        bytes32 pqKeyId = keccak256(_standbyPq(key));
         vm.expectRevert(Vault.UnauthorizedSchedule.selector);
-        vault.promoteSigner(key);
+        vault.promoteSigner(key, pqKeyId);
         vm.expectRevert(Vault.UnauthorizedSchedule.selector);
         vm.prank(address(registry));
-        vault.promoteSigner(key);
+        vault.promoteSigner(key, pqKeyId);
         vm.expectRevert(Vault.ZeroAddress.selector);
         vm.prank(address(schedule));
-        vault.promoteSigner(address(0));
+        vault.promoteSigner(address(0), pqKeyId);
+        vm.expectRevert(Vault.NoPqKey.selector);
+        vm.prank(address(schedule));
+        vault.promoteSigner(key, 0);
     }
 
     function test_AMemberHoldingAnyAssignmentOfTheRunningTurnCannotLeave() public {

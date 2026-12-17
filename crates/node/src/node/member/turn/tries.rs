@@ -267,7 +267,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             return signed;
         }
         let Some(heads) = &self.heads else { return false };
-        let key = crate::standby::held_expect(&self.operator_keys).and_then(|(_, key)| key);
+        let key = crate::standby::held_expect(&self.operator_keys).map(|(_, key)| key);
         match heads.verdict(posted.0, posted.1, key.as_ref()).await {
             Ok(crate::log_heads::pq::Verdict::Signed) => {
                 self.episodes.head_checked(posted, None);

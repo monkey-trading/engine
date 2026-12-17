@@ -2,7 +2,6 @@
 //! operator's API, or the turn's members, each vouch usable once the schedule takes its voucher.
 
 use anyhow::Context;
-use engine_core::types::AccountId;
 use futures_util::future::BoxFuture;
 use tracing::warn;
 
@@ -11,11 +10,13 @@ use crate::node::member::standby::{Standby, VOUCH_TIMEOUT};
 use crate::standby::Followed;
 use crate::standby_key::chain::{StandbyChain, may_vouch};
 use crate::standby_key::vouch::{StandbyRegistration, VouchReply, VouchRequest};
+use crate::tee::SignerPair;
 
 impl Standby {
     /// The first usable registration for `request`: a serving operator's own vouch, a vouch from
-    /// `operator`'s API, then from each member of the turn's set but this one, passing over any that
-    /// does not recover to its voucher or whose voucher the schedule does not take (`usable`).
+    /// `operator`'s API, then from each member of the turn's set but this one, passing over any whose
+    /// halves do not both verify under its voucher's pair or whose voucher's pair the schedule does not
+    /// take (`usable`).
     pub(super) async fn vouched(
         &self,
         request: &VouchRequest,
@@ -55,21 +56,26 @@ impl Standby {
         None
     }
 
-    /// The registration `reply` makes for `request`, once its vouch recovers to its voucher and the
-    /// schedule takes that voucher at the latest agreed block.
+    /// The registration `reply` makes for `request`, once both halves of its vouch verify under the voucher's pair
+    /// and the schedule takes that pair as a voucher at the latest agreed block.
     /// Error cases:
-    /// - the vouch does not recover to its voucher, the schedule does not take the voucher, or the
+    /// - either half of the vouch is not its voucher's, the schedule does not take the voucher's pair, or the
     ///   read fails
     async fn usable(&self, request: &VouchRequest, reply: VouchReply) -> anyhow::Result<StandbyRegistration> {
         let registration = StandbyRegistration::new(&self.domain, request, &reply)?;
-        anyhow::ensure!(self.takes(registration.voucher).await?, "the schedule takes no vouch from {}", reply.voucher);
+        anyhow::ensure!(
+            self.takes(registration.voucher).await?,
+            "the schedule takes no vouch from {}'s pair",
+            reply.voucher
+        );
         Ok(registration)
     }
 
-    /// Whether the schedule takes a vouch from `voucher` at the latest agreed block (`may_vouch`).
+    /// Whether the schedule takes a vouch from the pair `voucher`, an address and its ML-DSA-65 key's PQ key id, at
+    /// the latest agreed block (`may_vouch`).
     /// Error cases:
     /// - the read fails
-    pub(super) async fn takes(&self, voucher: AccountId) -> anyhow::Result<bool> {
+    pub(super) async fn takes(&self, voucher: SignerPair) -> anyhow::Result<bool> {
         let read: BoxFuture<'_, anyhow::Result<bool>> = Box::pin(async move {
             let block = self.chain.latest().await?;
             may_vouch(&block, &self.domain, voucher).await

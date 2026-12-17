@@ -3,7 +3,7 @@
 //! checkpoint the log on this host holds and the vault has finalized, of the format that carries the hybrid
 //! signature, signed over its state and what it carries by the pair the vault records for that checkpoint: the
 //! address that signed it and the PQ key id of the signer epoch it was taken under (`open_signed`); a snapshot of a
-//! checkpoint in an epoch the vault records no ML-DSA key for, as a promotion begins, is refused. Offsets are tried
+//! checkpoint in an epoch the vault records no ML-DSA key for is refused. Offsets are tried
 //! newest first, and at
 //! each the sources that list it in turn: the node's own directory, then each origin's in order. A fetched one
 //! is used only once its file is whole, and one that is refused is passed over, a fetched one's file removed,
@@ -280,8 +280,7 @@ async fn candidate(
     // snapshot is signed by that pair (`open_signed`): its checkpoint must be one that pair's address signed.
     crate::checkpoints::signature::verify_domain(&held, domain).context("the checkpoint the copy holds there")?;
     let required = roots.signer_at(listing.seq).await.context("the pair the vault names at its seq")?;
-    // A start takes a snapshot only on both halves: an epoch with no ML-DSA key, as a promotion begins, vouches for
-    // none.
+    // A start takes a snapshot only on both halves: an epoch the vault records no ML-DSA key for vouches for none.
     ensure!(
         !required.pq_key_id.is_zero(),
         "the vault records no ML-DSA key for its checkpoint's signer epoch, so it carries no post-quantum guarantee"

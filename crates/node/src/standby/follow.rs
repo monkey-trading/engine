@@ -97,7 +97,7 @@ pub(super) async fn follow_until(
     // before anything reaches it, a catch-up from the archive included. A replica that took another key from the
     // copy's own entries, or seals under none, is built again expecting it.
     if let Some(replica) = replica.as_deref_mut()
-        && !replica.expect(followed.enclave, Some(signer.pq_key().clone()))
+        && !replica.expect(followed.enclave, signer.pq_key().clone())
     {
         let enclave = followed.enclave;
         return Err(anyhow::anyhow!("the copy holds seals of {enclave} under a key the follower did not check")

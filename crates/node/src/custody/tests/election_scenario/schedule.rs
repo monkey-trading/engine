@@ -1,20 +1,31 @@
 //! The schedule the rotation scenarios deploy, with the LogHeads companion its heartbeat rule reads
-//! (#595), and the standby keys a close adopts only members with.
+//! (#595), and the standby key pairs a close adopts only members with.
 
 use alloy::primitives::{Address, B256, Bytes};
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
+use engine_wire::PqPublicKey;
 
 use super::chain::Chain;
-use crate::checkpoints::scenario::deploy;
+use crate::checkpoints::scenario::{deploy, store_key};
 use crate::tee::EnclaveKey;
 
 sol! {
-    function vouchDigest(address candidate, address key, bytes32 release, uint64 nonce, uint64 expiry)
-        external
-        view
-        returns (bytes32);
-    function registerStandby(address key, uint64 nonce, uint64 expiry, bytes vouch) external;
+    struct StandbyVouch {
+        address candidate;
+        address key;
+        bytes32 pqKeyId;
+        bytes32 codeHash0;
+        bytes32 codeHash1;
+        bytes32 release;
+        uint64 nonce;
+        uint64 expiry;
+    }
+    function standbyCheck() external view returns (address);
+    function vouchDigest(StandbyVouch vouch) external view returns (bytes32);
+    function registerStandby(
+        address key, bytes pqPublicKey, bytes32[2] codeHashes, uint64 nonce, uint64 expiry, bytes vouch, bytes pqVouch
+    ) external;
 }
 
 /// The heartbeat rule the scenarios deploy with, as the forge tests' defaults: 60 s slots, 30 s
@@ -60,23 +71,55 @@ impl Chain {
         (schedule, log_heads)
     }
 
-    /// Registers a fresh standby key for each of `members` (candidate and its release's id), vouched
+    /// Registers a fresh standby key pair for each of `members` (candidate and its release's id), vouched
     /// by the vault's signer `signer`, from each candidate's own account.
     pub(super) async fn register_standbys(&self, members: &[(Address, B256)], signer: &EnclaveKey) {
         for &(candidate, release) in members {
-            let key = Address::from(EnclaveKey::generate().address());
-            self.register_standby(candidate, release, key, signer).await;
+            let key = EnclaveKey::generate();
+            self.register_standby(candidate, release, (Address::from(key.address()), key.pq_public_key()), signer)
+                .await;
         }
     }
 
-    /// Registers `key` as `candidate`'s standby key for its release `release`, vouched by `signer`, from
-    /// the candidate's own account.
-    pub(super) async fn register_standby(&self, candidate: Address, release: B256, key: Address, signer: &EnclaveKey) {
+    /// Registers the pair `key` and `pq` as `candidate`'s standby key for its release `release`, vouched by both
+    /// halves of `signer`, from the candidate's own account. The key's blob goes into the key store first, from
+    /// the deployer's account, so the registration finds it stored; the digest is the one the node builds for the
+    /// blob's code hashes it computes, held to the one the schedule's check reads.
+    pub(super) async fn register_standby(
+        &self,
+        candidate: Address,
+        release: B256,
+        (key, pq): (Address, &PqPublicKey),
+        signer: &EnclaveKey,
+    ) {
         let schedule = self.schedule.expect("the schedule is deployed");
+        store_key(&self.provider, self.accounts[0], self.key_store, pq).await;
         let expiry = self.latest_timestamp().await + 3_600;
-        let digest = self.view(schedule, vouchDigestCall { candidate, key, release, nonce: 1, expiry }).await;
-        let vouch: Bytes = signer.sign_digest(digest.0).parse().expect("65 bytes of hex");
-        let call = registerStandbyCall { key, nonce: 1, expiry, vouch }.abi_encode();
+        let [code_hash0, code_hash1] = engine_wire::pq_blob::code_hashes(pq).map(B256::from);
+        let pq_key_id = B256::from(pq.key_id());
+        let vouch = StandbyVouch {
+            candidate,
+            key,
+            pqKeyId: pq_key_id,
+            codeHash0: code_hash0,
+            codeHash1: code_hash1,
+            release,
+            nonce: 1,
+            expiry,
+        };
+        let check = self.view(schedule, standbyCheckCall {}).await;
+        let digest = self.view(check, vouchDigestCall { vouch }).await;
+        let signed = signer.sign_hybrid(digest.0).expect("AWS-LC signs");
+        let call = registerStandbyCall {
+            key,
+            pqPublicKey: Bytes::from(pq.as_bytes().to_vec()),
+            codeHashes: [code_hash0, code_hash1],
+            nonce: 1,
+            expiry,
+            vouch: signed.ecdsa.parse().expect("65 bytes of hex"),
+            pqVouch: engine_wire::decode_pq_signature(&signed.pq).expect("an ML-DSA-65 signature").into(),
+        }
+        .abi_encode();
         let request =
             alloy::rpc::types::TransactionRequest::default().from(candidate).to(schedule).input(call.clone().into());
         if let Err(e) = self.provider.request::<_, Bytes>("eth_call", (request, "latest")).await {

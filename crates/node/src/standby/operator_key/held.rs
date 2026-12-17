@@ -27,7 +27,7 @@ pub(crate) fn held_key(keys: &HeldKeys, enclave: AccountId) -> Option<PqPublicKe
 /// member (`seed`): what a replica built from the copy expects of that signer from the start (`Expect`).
 pub(crate) fn held_expect(keys: &HeldKeys) -> Option<crate::standby::Expect> {
     let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    keys.held.as_ref().map(|held| (held.enclave, Some(held.key.clone())))
+    keys.held.as_ref().map(|held| (held.enclave, held.key.clone()))
 }
 
 /// What `keys` holds, for the member to seal with its standby keys (`KeySet::held_operator_key`): none while they hold

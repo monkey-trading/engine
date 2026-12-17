@@ -620,7 +620,7 @@ is by the pair the vault records for that checkpoint: that address, whose ECDSA 
 recover, and the PQ key id of the signer epoch the vault took the checkpoint under, whose key, the one
 the snapshot carries, must verify the ML-DSA signature. So a key the vault has since retired vouches
 for none, nor does an address the timelock installed again under another ML-DSA key for a checkpoint
-of its later epoch, nor an epoch the vault records no ML-DSA key for, as a promotion begins, and a
+of its later epoch, nor an epoch the vault records no ML-DSA key for, and a
 snapshot whose ML-DSA signature is stripped or altered is passed over, never read as classical. Its checkpoint must be at or before
 the checkpoint the vault finalized, have the root the vault accepted where it accepted one at that
 sequence number, and be the one the log on the host holds at the snapshot's offset. The
@@ -1316,8 +1316,9 @@ for any candidate but its own.
 
 The timelock installs the vault's signer, a pair of the enclave's address and its ML-DSA-65 key's id.
 While rotation is on, it can install only the enclave address that the operator in effect registered.
-The vault also moves its signer, with no timelock, to a member's vouched standby key when the schedule
-promotes that member, as [liveness and promotion](#liveness-and-promotion) describes. The timelock
+The vault also moves its signer, with no timelock, to a member's vouched standby key pair when the schedule
+promotes that member, as [liveness and promotion](#liveness-and-promotion) describes: the key's address and
+the id of its ML-DSA-65 key, which the schedule recorded when it registered the key. The timelock
 alone points the vault at another `PqVerifier`, the contract that checks the ML-DSA half of its
 signer's signatures.
 
@@ -1347,10 +1348,11 @@ Known limits:
   registered, which the chain does not check against an attestation, with any ML-DSA key id: the
   registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. One that accepts every ML-DSA signature
-  leaves the ECDSA check alone in force, as before the vault took the pair.
-- An epoch that a promotion begins holds no ML-DSA key, and its checkpoints and withdrawals carry ECDSA
-  alone, until standby keys carry an ML-DSA half. A quantum computer that recovered a promoted standby key
-  could sign for that epoch.
+  leaves the ECDSA check alone in force, as before the vault took the pair. The choice also decides the
+  key store that standby registrations store their blobs in and that verifies a promoted pair: a pair
+  whose blob the store in use lacks verifies nothing, so its epoch's checkpoints, withdrawals and binding
+  heads fail, until anyone deploys the key there from its registration's event. The repoint procedure
+  deploys every standby record's key into the replacement's store, before the repoint and after it.
 - The on-chain ML-DSA-65 verifier is ZKNox's, from a branch of theirs with no audit that its authors no
   longer develop, vendored unchanged and maintained as this project's own. Its agreement with three Rust
   implementations on every published and generated vector is its regression suite. Because the vault
@@ -2258,6 +2260,16 @@ pair holds while either half holds.
   member's liveness caller checks it before it records the head as one its copy has seen. A head whose
   signature fails is never acted on and raises the Critical alert `log_head_pq_invalid`. `FaultProof`
   checks both signatures of both heads.
+- **Standby keys.** A standby key is a pair, an address and an ML-DSA-65 key, which the member's enclave
+  seals and attests. The enclave that vouches for it, the vault's signer or a standby key the schedule lists
+  as promotable, checks its attestation, rebuilds the blob of its ML-DSA-65 key, and signs with both halves a
+  digest that names the key's address, its ML-DSA-65 key's id and the code hashes of the blob's halves. The
+  schedule's registration checks both halves, ECDSA first, under the voucher's pair: the vault's signer
+  epoch's, or the promotable standby key's as its own registration recorded it. Then it stores the blob in
+  the key store the vault's verifier reads, which must record the vouched code hashes for the key. So
+  neither half of a vouch pairs the address with another ML-DSA-65 key or blob. A promotion installs the
+  recorded pair as the vault's signer in a new epoch, whose checkpoints, withdrawals, log heads and fault
+  proofs need both halves, as every epoch's do.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -2266,13 +2278,7 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave makes is ECDSA alone: the checkpoints of a server with no vault
-  to post them to, and standby keys' vouches and registrations. A quantum computer that recovered the
-  enclave's secp256k1 key could forge each of them.
-- A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
-  withdrawals on ECDSA alone, and `engine replay` reports them so. Its log heads are checked by ECDSA
-  alone too, on chain and off. No start takes a daily snapshot of one of its checkpoints, so a trading
-  server, a member or a copy whose newest snapshots fall in such an epoch replays its whole log, and
-  `engine replay` checks such a snapshot's ECDSA signature alone and reports it so.
+  to post them to. A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
 - A daily snapshot of format 3, which an earlier release wrote, carries ECDSA alone. A start passes it
   over, so a trading server, a member or a copy that holds only such snapshots replays its whole log
   until its first snapshot of the current format; a replay in ranges still reads it, as it checks each
@@ -2339,8 +2345,8 @@ Known limits:
   SEV-SNP report with ECDSA P-384, under AMD's RSA-4096 chain. A handover and a secret delivery give
   keys to whatever enclave a quote vouches for, so whoever could forge a VCEK signature could present
   a one-time key of its own. Each handover request must also carry the signature of a standby key
-  that the holder accepts. Until the schedule registers a standby key's ML-DSA half, the holder takes
-  that half from the request's quote, or from an admission that the admin key signs. The admission
+  that the holder accepts. The holder takes that key's ML-DSA half from the request's quote, or from an
+  admission that the admin key signs, not from the pair the schedule registered. The admission
   is signed with ECDSA alone unless the admin key is the operator key of a log that records its
   ML-DSA-65 key id.
   A quantum computer that could forge the VCEK signature and the standby key's, or the admin key's,
@@ -2629,8 +2635,9 @@ Known limits:
 
 The schedule records each turn's assignment, which names the member that holds the turn, its
 position in the turn's order and the generation in which it holds it. Each member's enclave also
-keeps a standby key, which another enclave vouches for and the member's candidate account registers,
-so that the vault can make that key its signer in a promotion. Block time on Arbitrum is divided
+keeps a standby key pair, an address and an ML-DSA-65 key, which another enclave vouches for with both
+halves of its own pair and the member's candidate account registers, so that the vault can make that
+pair its signer in a promotion. Block time on Arbitrum is divided
 into slots of one heartbeat interval, and anyone may mark a slot as witnessed while it runs.
 
 **Heartbeats.** While a turn names the operator, the operator's enclave posts an
@@ -2686,7 +2693,7 @@ checkpoint always waits.
 
 **Promotion.** Once `heartbeatMisses` witnessed slots pass with no head of the signer epoch, anyone
 may promote the next qualified member in the turn's order. The vault then moves its signer to that
-member's vouched standby key, in a new signer epoch, with no timelock. Detection takes
+member's vouched standby key pair, in a new signer epoch, with no timelock. Detection takes
 `heartbeatMisses` to `heartbeatMisses + 1` intervals after the last head that landed, 7 to 9.3
 minutes at the launch values, and at most 10 minutes under the deployment bounds. Each promotion
 adds the promoted member's start, and each member in the order that fails to start adds one more
@@ -2844,8 +2851,9 @@ Known limits:
   the hold, at most one interval's worth. Those instructions stay exposed as any unconfirmed
   instruction is, and a hold stamps nothing past them.
 - A standby key's registration is sent by the candidate's own account, so a candidate that does not
-  send it is not promotable. The operator nonetheless counts that member's confirmations on the key
-  once its enclave has verified the key's attestation.
+  send it is not promotable. The registration also stores the blob of the key's ML-DSA-65 key, about
+  19.3M gas the candidate pays once per key. The operator nonetheless counts that member's confirmations
+  on the key once its enclave has verified the key's attestation.
 - The chain learns of a handover only from the taker's first head. A member that the draw or a skip
   named for a turn, took the keys and lands no head leaves the earlier holder named as the key
   holder. The promotion that follows can name the silent member ahead of the members it kept out, and

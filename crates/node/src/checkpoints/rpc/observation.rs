@@ -291,8 +291,8 @@ impl CheckpointRpc {
         Ok(signers)
     }
 
-    /// The PQ key id of each of `epochs` at `at`'s finalized block, in query order: zero for an epoch a
-    /// promotion began, which checks ECDSA alone.
+    /// The PQ key id of each of `epochs` at `at`'s finalized block, in query order: zero for an epoch the vault
+    /// records no ML-DSA key for.
     /// Error cases:
     /// - the page exceeds its bound, the observation is not finalized and pinned, an epoch is outside its
     ///   history, or a read fails, as on a vault that predates the signer pair

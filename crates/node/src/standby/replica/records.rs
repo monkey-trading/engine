@@ -29,7 +29,7 @@ pub(crate) type Records = (
     Option<OwnJournal>,
 );
 /// A signer and the ML-DSA key a replica expects of it (`LiveReplay::expect`).
-pub(crate) type Expect = (AccountId, Option<engine_wire::PqPublicKey>);
+pub(crate) type Expect = (AccountId, engine_wire::PqPublicKey);
 
 /// `replica`, recording what `records` names as it applies each entry (see `Follower::open_pinned`), its dashboard
 /// record put at `record`, the one a daily snapshot the replica starts from carries (`Stats::restore`), or started

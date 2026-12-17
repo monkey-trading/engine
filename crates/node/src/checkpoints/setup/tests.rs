@@ -215,7 +215,7 @@ async fn a_promoted_start_reads_historical_authority_at_finality() {
 
 /// A start under this enclave's address refuses a vault whose signer epoch holds another ML-DSA key id, which
 /// would refuse every checkpoint and withdrawal it signs, as `signer_unregistered` naming both ids, and takes
-/// its own id or none, as an epoch a promotion began holds.
+/// its own id or none.
 #[tokio::test]
 async fn a_start_refuses_a_vault_holding_another_ml_dsa_key_for_its_address() {
     let (signer, own) = (AccountId([0xaa; 20]), [7; 32]);
