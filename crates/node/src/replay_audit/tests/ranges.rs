@@ -23,7 +23,7 @@ use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 /// A range whose withdrawal entries release an approval a checkpoint before the range deferred, and pay it
 /// through that checkpoint, replays to what the whole log replays to, under a pinned signer and under the
-/// vault's signer history.
+/// vault's signer history, which lists the snapshot the range went on from for the audit's signature check.
 #[test]
 fn withdrawals_that_name_what_came_before_their_range_replay_as_the_whole_log_does() {
     let ranged = Ranged::new("ranges-withdrawals", false);
@@ -44,7 +44,11 @@ fn withdrawals_that_name_what_came_before_their_range_replay_as_the_whole_log_do
     )
     .expect("the whole log replays under the vault's history");
     let custody = Trust::Custody { domain: ranged.domain, signer, parent, authorities };
-    agree(Audited::from(whole), replay_ranges(&ranged.dir, &ranged.snapshots, custody, jobs()).expect("in ranges"));
+    let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, jobs()).expect("in ranges");
+    let files: Vec<PathBuf> =
+        crate::daily_snapshots::list(&ranged.snapshots).unwrap().into_iter().map(|(_, file)| file).collect();
+    assert_eq!(in_ranges.snapshots, files, "the snapshot the range went on from");
+    agree(Audited::from(whole), in_ranges);
 }
 
 /// A typed payout after the snapshot that names a seq no checkpoint before it holds is refused by the
@@ -103,6 +107,7 @@ fn a_snapshot_after_the_finalized_checkpoint_starts_no_range() {
     let custody = Trust::Custody { domain: ranged.domain, signer, parent, authorities };
     let in_ranges = replay_ranges(&ranged.dir, &ranged.snapshots, custody, jobs()).expect("in one range");
     assert_eq!((in_ranges.ranges, in_ranges.skipped.len()), (1, 0), "the snapshot starts no range");
+    assert!(in_ranges.snapshots.is_empty(), "nor is listed for the audit's signature check");
     same(Audited::from(whole), in_ranges);
 }
 

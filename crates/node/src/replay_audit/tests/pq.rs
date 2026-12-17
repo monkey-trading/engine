@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::log::{Checkpoint, LogEntry, SignerKey};
+use crate::replay_audit::custody_checks;
 use crate::replay_audit::pq::{self, Epochs, Newest, PqReport, Verdict};
 use crate::tee::EnclaveKey;
 
@@ -268,6 +269,35 @@ async fn a_snapshot_of_an_epoch_with_no_pq_key_is_checked_on_ecdsa_alone() {
     assert_eq!(checked, pq::Snapshots { verified: 1, classical: 0, earlier: 0 }, "held to the keyed epoch");
     crate::daily_snapshots::alter_pq_signature(&keyed, false);
     assert!(pq::check_snapshots(&mixed.chain, mixed.domain, &[keyed]).await.is_err(), "the keyed epoch needs ML-DSA");
+}
+
+/// The checks a custody audit makes once its log has replayed give the daily snapshots' report beside the log's, and
+/// the snapshots' without the signer's ML-DSA key; with no snapshot they give none; and a snapshot whose ML-DSA half was
+/// altered fails them, naming it.
+#[tokio::test]
+async fn a_custody_audit_checks_the_snapshots_its_ranges_went_on_from() {
+    let fixture = Fixture::new("audit-pq-custody-snapshots");
+    let second = last_checkpoint(&fixture.entries);
+    let snapshot = snapshot_of("audit-pq-custody-snapshot", &second, &fixture.current, fixture.domain);
+    let snapshots = std::slice::from_ref(&snapshot);
+    let (path, chain, domain, signer) = (&fixture.path, &fixture.chain, fixture.domain, fixture.signer());
+    let key = Some(fixture.current.pq_public_key().clone());
+    let verified = Some(pq::Snapshots { verified: 1, classical: 0, earlier: 0 });
+
+    let checks = custody_checks(path, chain, domain, (signer, key.clone()), snapshots).await.unwrap();
+    assert!(checks.log.is_some(), "the log's halves under the signer's key");
+    assert_eq!(checks.snapshots, verified);
+    let shown = checks.to_string();
+    assert!(shown.contains("ML-DSA halves: ") && shown.contains("daily snapshots: 1 verified under the vault's keys"));
+    let classical = custody_checks(path, chain, domain, (signer, None), snapshots).await.unwrap();
+    assert_eq!((classical.log.is_none(), classical.snapshots), (true, verified), "the snapshots without the key");
+    let whole = custody_checks(path, chain, domain, (signer, key), &[]).await.unwrap();
+    assert!(whole.snapshots.is_none() && !whole.to_string().contains("daily snapshots"), "no snapshot, no report");
+
+    crate::daily_snapshots::alter_pq_signature(&snapshot, false);
+    let refused = custody_checks(path, chain, domain, (signer, None), snapshots).await.unwrap_err();
+    let said = format!("daily snapshot {}'s signature verifies under none", snapshot.display());
+    assert!(format!("{refused:#}").contains(&said), "{refused:#}");
 }
 
 // ── Helpers ──

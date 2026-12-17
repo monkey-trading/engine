@@ -259,12 +259,8 @@ pub fn audit(
                 .map(Audited::from)?,
         };
         let (chain, custody) = custody_chain(&cfg)?;
-        // The alpha's classical signer, whose vault predates the pair, has no ML-DSA halves to check.
-        let log = pq_key.map(|key| runtime.block_on(pq::check(path, &chain, custody, (signer, &key)))).transpose()?;
-        let snapshots = (!replayed.snapshots.is_empty())
-            .then(|| runtime.block_on(pq::check_snapshots(&chain, custody, &replayed.snapshots)))
-            .transpose()?;
-        return Ok((replayed, PqChecks { log, snapshots }));
+        let checks = runtime.block_on(custody_checks(path, &chain, custody, (signer, pq_key), &replayed.snapshots))?;
+        return Ok((replayed, checks));
     }
     if verified.len() > 1 {
         let attested = verified.iter().map(|v| v.enclave_address).collect();
@@ -287,6 +283,30 @@ pub fn audit(
         None => crate::sequencer::replay_path_expecting(path, domain, trusted, seals, &identities).map(Audited::from),
     }
     .map(|audited| (audited, PqChecks::default()))
+}
+
+/// What a custody audit checks against the vault `chain` reads, in `domain`, once the log at `path` has replayed: the
+/// log's ML-DSA halves under `key`, `signer`'s, where it names one, and the hybrid signatures of `snapshots`, the daily
+/// snapshots its ranges went on from, where there are any.
+/// Error cases:
+/// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)
+async fn custody_checks(
+    path: &Path,
+    chain: &impl CheckpointChain,
+    domain: CheckpointDomain,
+    (signer, key): (AccountId, Option<engine_wire::PqPublicKey>),
+    snapshots: &[std::path::PathBuf],
+) -> anyhow::Result<PqChecks> {
+    // The alpha's classical signer, whose vault predates the pair, has no ML-DSA halves to check.
+    let log = match key {
+        Some(key) => Some(pq::check(path, chain, domain, (signer, &key)).await?),
+        None => None,
+    };
+    let snapshots = match snapshots {
+        [] => None,
+        snapshots => Some(pq::check_snapshots(chain, domain, snapshots).await?),
+    };
+    Ok(PqChecks { log, snapshots })
 }
 
 /// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s, none with `--classical-only`, or,
