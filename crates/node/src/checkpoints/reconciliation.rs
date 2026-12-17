@@ -90,7 +90,8 @@ impl<R: CheckpointChain> Poster<R> {
             at.validate(&[])?;
             let Some(seq) = at.state.checkpoint.as_ref().map(|(seq, _)| *seq) else { return Ok(None) };
             let claimable = self.chain.claims_open(&at, seq).await?;
-            // The time is the answer's to name, not a condition of the claim: a store that cannot give it leaves it unnamed.
+            // The time is the answer's to name, not a condition of the claim: a store that cannot give it
+            // leaves it unnamed.
             let payable_from = match claimable {
                 true => self.chain.payable_from(&at, seq).await.unwrap_or_else(|error| {
                     debug!("checkpoint {seq}'s challenge window could not be read: {error:#}");
