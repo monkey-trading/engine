@@ -295,6 +295,37 @@ fn a_production_build_reads_cme_credentials_only_as_delivered_secrets() {
 }
 
 #[test]
+fn only_the_feeds_of_consolidated_quotes_may_show_a_locked_book() {
+    let connection = |venue, url: &str| VenueConnection::public(venue, url.to_owned(), vec![]);
+    use Venue::*;
+    let consolidated = [
+        (Alpaca, "wss://stream.data.alpaca.markets/v2/sip"),
+        (Massive, "wss://socket.massive.com/stocks"),
+        (Massive, "wss://socket.massive.com/stocks?x=1"),
+    ];
+    let single_venue = [
+        (Massive, "wss://socket.massive.com/forex"),
+        (Massive, "wss://socket.massive.com/futures"),
+        (Massive, "wss://socket.massive.com/forex?feed=/stocks"),
+        (Massive, "wss://stocks.massive.com/forex"),
+        (Massive, "wss://socket.massive.com/stocks/"),
+        (Alpaca, "wss://stream.data.alpaca.markets/v2/iex"),
+        (Tradermade, "wss://stream.tradermade.com/feedAdv"),
+        (Coinbase, "wss://advanced-trade-ws.coinbase.com"),
+        (CoinbaseExchange, "wss://ws-feed.exchange.coinbase.com"),
+        (Kraken, "wss://ws.kraken.com/v2"),
+        (Bitstamp, "wss://ws.bitstamp.net"),
+        (Cme, "wss://api.cmegroup.com/ws"),
+    ];
+    for (venue, url) in consolidated {
+        assert!(connection(venue, url).consolidated(), "{url}");
+    }
+    for (venue, url) in single_venue {
+        assert!(!connection(venue, url).consolidated(), "{url}");
+    }
+}
+
+#[test]
 fn an_alpaca_connection_names_its_key_pair_secrets_and_reads_the_consolidated_feed() {
     let cfg = with_alpaca();
     cfg.validate().unwrap();

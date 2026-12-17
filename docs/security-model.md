@@ -460,6 +460,17 @@ Known limits:
   time inside the enclave, and revocation is not checked. A host holding a venue's private key that
   has been revoked could therefore pose as that venue, as could one holding an expired key before the
   first trusted time sample of a start.
+- A locked book, whose bid equals its ask, is priced at that price from a feed of consolidated
+  quotes and refused from any other. Alpaca's SIP feed and Massive's stocks feed carry the national
+  best bid and offer across US exchanges, where the best bid on one exchange equals the best ask on
+  another many times a minute in a liquid share, so the mid of a locked book is a real price. On
+  those feeds a faulty stream that shows equal sides is therefore priced, not refused, and only the
+  market's divergence check against its other sources bounds it. Every other feed is one venue's
+  book (Coinbase, Kraken, Bitstamp, CME, Massive's futures), a blend of providers rather than an
+  NBBO (TraderMade, Massive's forex), or both; equal sides there mean a broken stream, which a
+  Coinbase or Kraken connection, keeping its book from earlier messages, resyncs on. A crossed book,
+  whose bid is above its ask, is refused on every feed. Which feeds are consolidated is fixed by the
+  venue and, for Massive and Alpaca, by the path of the endpoint the attested config names.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
 - A venue sends a book only when the book changes. On a Coinbase, Kraken or Bitstamp connection, a

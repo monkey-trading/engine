@@ -146,6 +146,8 @@ pub(super) struct Instrument {
 /// One venue's feed task and the alert state that outlives each connection.
 struct VenueFeed {
     conn: VenueConnection,
+    /// Whether its quotes are consolidated, so a locked book is a price (`VenueConnection::consolidated`).
+    consolidated: bool,
     /// What the connection authenticates with.
     credentials: Credentials,
     /// The bearer token the current connection opened on, and one fetched ahead for the next.
@@ -235,6 +237,7 @@ impl VenueFeed {
         let started = Instant::now();
         let last_quote = instruments.keys().map(|symbol| (symbol.clone(), started)).collect();
         VenueFeed {
+            consolidated: conn.consolidated(),
             conn,
             credentials,
             token: None,

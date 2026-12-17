@@ -95,6 +95,21 @@ async fn a_refused_quote_is_alerted_and_the_quotes_batched_with_it_are_sequenced
 }
 
 #[tokio::test]
+async fn an_alpaca_locked_quote_is_sequenced_at_its_price() {
+    let (listener, url) = listen().await;
+    let (mut rx, _feed) = spawn_feed(Venue::Alpaca, &format!("{url}/v2/sip"), &[(1, "AAPL")], fast(WAIT));
+    let (mut ws, _) = accept(&listener).await;
+    send(&mut ws, &[r#"[{"T":"success","msg":"authenticated"}]"#.to_owned()]).await;
+    assert!(next_text(&mut ws).await.contains(r#""action":"subscribe""#));
+
+    let at = rfc3339(now_ms());
+    let locked = format!(r#"[{{"T":"q","S":"AAPL","bp":230,"bs":3,"ap":230,"as":2,"t":"{at}"}}]"#);
+    send(&mut ws, &[locked]).await;
+    let (market, quotes) = next_prices(&mut rx).await;
+    assert_eq!((market, quotes[0].mid), (1, "230".parse().unwrap()));
+}
+
+#[tokio::test]
 #[ignore = "dev scenario, run by scripts/dev-share-feeds.sh"]
 async fn dev_scenario_share_feeds() {
     let (logs, _guard) = Logs::capture();
