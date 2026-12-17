@@ -241,9 +241,9 @@ needs its own approval, and an approval for one step does not cover the next.
   its payouts read gives `null` times and its claim answers no `payable_from`, and it signs as before. The launch
   vault deploys with the window and the cap, and staging redeploys its vaults. A rollback to the release before
   keeps the vault, whose window and cap stay in force; that release's payouts read names no times. Every withdrawal
-  waits the window, and one past the cap up to a day. A post costs about 44,560 gas more, as the store indexes each
-  posting for the exit's search (1,880,722 gas for a cold hybrid post), and a withdrawal against a young checkpoint
-  about 82,700 more, as it reads the cap's 24 hourly buckets (1,846,757 for a cold hybrid one), both in
+  waits the window, and one past the cap up to a day. A post costs about 44,500 gas more, as the store indexes each
+  posting for the exit's search (1,880,678 gas for a cold hybrid post), and a withdrawal against a young checkpoint
+  about 82,700 more, as it reads the cap's 24 hourly buckets (1,846,724 for a cold hybrid one), both in
   `contracts/snapshots/Vault.json`: set `checkpoints.relayer_gas.min_balance` from the first posts' receipts.
 - **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
   and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
