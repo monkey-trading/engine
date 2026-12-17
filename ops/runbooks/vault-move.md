@@ -74,7 +74,7 @@ approval, and an approval for one step does not cover the next.
 ## Variables for the move
 
 Set these beside the variables in [Reference](reference.md#variables). `$VAULT`, `$LOG_HEADS` and
-`$API` name the launch deployment from step 3 on.
+`$API` name the launch deployment from step 3 on, and so does `$USDC`, real USDC, which the launch vault holds.
 
 ```shell
 export ALPHA_VAULT=0x...       # the alpha's vault: [genesis.carry] vault in the launch configuration

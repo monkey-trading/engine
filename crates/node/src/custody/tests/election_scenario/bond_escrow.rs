@@ -93,7 +93,7 @@ async fn dev_scenario_a_dispute_contract_escrows_bonds_and_pays_its_winners_from
     assert_eq!(chain.view(escrow, bondCountCall {}).await, U256::from(2));
     assert_eq!(held(&chain, escrow).await, usdc(30_000));
     assert_eq!(held(&chain, challenger).await, U256::ZERO);
-    let (price_bond, availability_bond) = (U256::from(1), U256::from(2));
+    let (price_bond_id, availability_bond_id) = (U256::from(1), U256::from(2));
 
     // 4. The price challenge is upheld: the dispute contract slashes b's whole self-bond to the prover through
     //    `Staking`, and returns the challenger's bond.
@@ -101,18 +101,18 @@ async fn dev_scenario_a_dispute_contract_escrows_bonds_and_pays_its_winners_from
     assert_eq!(chain.view(chain.monkey, balanceOfCall { account: prover }).await, monkey(2_000));
     assert_eq!(chain.view(chain.staking, lockedBondCall { candidate: b }).await, U256::ZERO);
     assert_eq!(chain.view(chain.monkey, balanceOfCall { account: escrow }).await, U256::ZERO);
-    chain.send(owner, dispute, settleCall { id: price_bond, outcome: WON }.abi_encode()).await;
+    chain.send(owner, dispute, settleCall { id: price_bond_id, outcome: WON }.abi_encode()).await;
     chain.send(prover, escrow, claimCall { recipient: challenger }.abi_encode()).await;
     assert_eq!(held(&chain, challenger).await, usdc(25_000));
 
     // 5. The availability challenge is lost: its bond is forfeited to the winning side, the publisher's gas and the
     //    rest to the other winner, and the availability bond doubles.
-    chain.send(owner, dispute, settleCall { id: availability_bond, outcome: LOST }.abi_encode()).await;
+    chain.send(owner, dispute, settleCall { id: availability_bond_id, outcome: LOST }.abi_encode()).await;
     assert_eq!(chain.view(escrow, claimableCall { recipient: challenger }).await, U256::ZERO);
-    let gas = usdc(40);
-    chain.send(owner, dispute, payCall { id: availability_bond, recipient: publisher, amount: gas }.abi_encode()).await;
-    let rest = usdc(5_000) - gas;
-    chain.send(owner, dispute, payCall { id: availability_bond, recipient: winner, amount: rest }.abi_encode()).await;
+    let (gas, rest) = (usdc(40), usdc(5_000 - 40));
+    for (recipient, amount) in [(publisher, gas), (winner, rest)] {
+        chain.send(owner, dispute, payCall { id: availability_bond_id, recipient, amount }.abi_encode()).await;
+    }
     for (recipient, amount) in [(publisher, gas), (winner, rest)] {
         chain.send(recipient, escrow, claimCall { recipient }.abi_encode()).await;
         assert_eq!(held(&chain, recipient).await, amount);

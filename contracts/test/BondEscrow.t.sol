@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {IERC20Errors} from "@openzeppelin-contracts/interfaces/draft-IERC6093.sol";
 
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {IDisputeContracts, Staking} from "../src/Staking.sol";
@@ -184,13 +185,17 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(usdc.balanceOf(challenger), 0);
         assertEq(usdc.balanceOf(address(escrow)), PRICE_BOND);
 
-        // Without the bond's approval nothing posts.
-        usdc.mint(challenger, PRICE_BOND - 1);
-        vm.startPrank(challenger);
-        usdc.approve(address(prices), PRICE_BOND - 1);
-        vm.expectRevert();
-        prices.challenge(BondEscrow.Kind.Price);
-        vm.stopPrank();
+        // The escrow takes a bond only from the dispute contract that posts it, never from the payer it names, even
+        // one that approved the escrow.
+        usdc.mint(challenger, PRICE_BOND);
+        vm.prank(challenger);
+        usdc.approve(address(escrow), PRICE_BOND);
+        vm.prank(address(prices));
+        vm.expectRevert(
+            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(escrow), 0, PRICE_BOND)
+        );
+        escrow.post(BondEscrow.Kind.Price, challenger);
+        assertEq(usdc.balanceOf(challenger), PRICE_BOND);
     }
 
     function test_APostRefusesNoPayerOrTheEscrowItself() public {
