@@ -208,9 +208,7 @@ fn every_value_is_the_owners_decision_on_436() {
     // The timelock delay and the exit period stand as #360 set them.
     assert_eq!((timelock.min_delay, vault.exit_period), (3 * DAY, 14 * DAY));
     assert_eq!((staking.epoch, staking.cooldown), (DAY, 28 * DAY));
-    assert_eq!(init_staking.liquidity_floor, Fixed::from_int(30_500_000));
-    // A checkpoint's stamp within 15 minutes of block time, the owner's decision on #1667.
-    assert_eq!(vault.stamp_tolerance, 15 * 60);
+    assert_eq!((init_staking.liquidity_floor, vault.stamp_tolerance), (Fixed::from_int(30_500_000), 15 * 60));
 }
 
 #[test]
@@ -309,8 +307,7 @@ fn the_contracts_accept_the_values() {
     // and staleness, and staleness within the exit period.
     assert!(timelock.min_delay > 0 && vault.exit_period > timelock.min_delay);
     assert!(vault.claim_window > 0 && vault.stale_after > 0 && vault.stale_after <= vault.exit_period);
-    // `CheckpointStore`'s constructor, which the vault's passes the tolerance to: a minute to 30 days.
-    assert!((60..=30 * DAY).contains(&vault.stamp_tolerance));
+    assert!((60..=30 * DAY).contains(&vault.stamp_tolerance), "the checkpoint store takes a minute to 30 days");
     // The budget the engine accepts, whose token cap `2 x PERIODS_PER_HALVING x budget` fits a u128 and
     // gives the budget back, as the node's check reads it from the minter.
     assert!((1..=MAX_PERIOD_BUDGET).contains(&minter.period_budget.0));
