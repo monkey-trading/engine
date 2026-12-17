@@ -2234,12 +2234,11 @@ pair holds while either half holds.
   keeps it the same way. It reads only the keys its own release sealed, so a replaced operator that comes back under
   another release cuts its tail as any other member does, unrecorded. A promoted member whose copy, once cut, does not read back to the seal is refused under Critical
   `promotion_start_refused`. A promotion holds the outgoing signer to the identity its
-  followers checked, never to what the copy alone shows: with its ML-DSA key checked, a copy holding none of its
-  seals is refused, since a host could strip them, and a `signer` entry is no seal; with an identity checked that
-  names no ML-DSA key, the copy's tip stands, as before the seals; and with none checked, the copy is built again
-  under the key a follower checked, which a member seals with its standby keys so a restart during the operator's
-  outage, its own promotion's included, still holds it until the vault's signer epoch moves past it to another
-  epoch, or the promotion is refused under Critical
+  followers checked, never to what the copy alone shows: the outgoing signer's ML-DSA key is always part of it, so a copy holding none of
+  its seals is refused, since a host could strip them, and a `signer` entry is no seal; with no key confirmed, the
+  copy is built again under the key a follower checked, which a member seals with its standby keys so a restart
+  during the operator's outage, its own promotion's included, still holds it until the vault's signer epoch moves
+  past it to another epoch; and with no follower's key held either, the promotion is refused under Critical
   `promotion_start_refused`. The copy
   must also stand as a whole replay of it would, each of the outgoing signer's runs covered by its seals and the copy
   ending on its clean seal, or the promotion is refused the same way.
