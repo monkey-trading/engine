@@ -476,29 +476,31 @@ every key the vault checks then must already be in the replacement's store.
        DECODED=$(cast abi-decode 'f()(address,bytes32,bytes)' $DATA)
        [ "$(sed -n 2p <<< "$DECODED")" = $PQ_ID ] || continue
        KEY=$(sed -n 3p <<< "$DECODED")
-       [ "$(cast keccak $KEY)" = $PQ_ID ] && echo "$CANDIDATE $PQ_ID $KEY" || echo "$CANDIDATE $PQ_ID MISMATCH"
+       [ "$(cast keccak $KEY)" = $PQ_ID ] && echo "$CANDIDATE $PQ_ID $(xxd -r -p <<< ${KEY#0x} | base64 | tr -d '\n')" || echo "$CANDIDATE $PQ_ID MISMATCH"
        break
      done
    done | tee standby-keys.txt
    ```
 
-   Each line names a candidate, its `pqKeyId` and its public key. **If a line prints `MISMATCH`, or a candidate
+   Each line names a candidate, its `pqKeyId` and its public key in base64, the format of `$PQ_KEY` in
+   [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key). **If a line prints `MISMATCH`, or a candidate
    with a record prints no line, stop:** its registration event is not in the range read, so check
    `$SCHEDULE_BLOCK` and the provider's block-range limit, as [List the timelock's pending
    calls](#list-the-timelocks-pending-calls) describes. A key the store already holds, the epoch's among them,
    changes nothing when deployed again, and a record whose key was once the vault's signer is never promotable
-   (`promotable` returns zero for it), so the list may hold keys that need nothing. Deploy each key on it into
-   `$NEW_PQ_KEY_STORE`, as step 2 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) does, with the
-   key's hex as the transaction's argument:
-
-   ```shell
-   cast send $NEW_PQ_KEY_STORE 'deploy(bytes)' <the line's key> --gas-limit 21000000 --rpc-url $RPC --account <account>
-   ```
-
-   The replacement checks that epoch's checkpoints, withdrawals and heads, and that key's vouches, against its blob
-   in `$NEW_PQ_KEY_STORE`.
+   (`promotable` returns zero for it), so the list may hold keys that need nothing.
 
    **Changes the live system.** The owner must approve each transaction.
+
+   Deploy each key on the list into `$NEW_PQ_KEY_STORE`, as step 2 of
+   [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) does, with `$PQ_KEY` set to the line's key:
+
+   ```shell
+   cast send $NEW_PQ_KEY_STORE 'deploy(bytes)' 0x$(echo "$PQ_KEY" | base64 -d | xxd -p | tr -d '\n') --gas-limit 21000000 --rpc-url $RPC --account <account>
+   ```
+
+   The replacement checks an epoch's checkpoints, withdrawals and heads, and that epoch's key's vouches, against
+   the key's blob in `$NEW_PQ_KEY_STORE`.
 
 5. **Check the replacement**, as a reviewer of the timelock proposal does too.
 
@@ -593,7 +595,12 @@ every key the vault checks then must already be in the replacement's store.
    does, whatever candidate it names: a registration stores its blob in the store of the verifier in use when it
    lands. Read the
    epoch's key id again too and check its blob in `$NEW_PQ_KEY_STORE`, as step 6 does, for a `setSigner` that
-   executed since. Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
+   executed since.
+
+   **Changes the live system.** The owner must approve each key deployment, and, as a separate yes, the
+   execution of the repoint, which the executor sends.
+
+   Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to
    the replacement's.
 
@@ -602,6 +609,8 @@ every key the vault checks then must already be in the replacement's store.
    step 4 does: a registration that landed in between stored its blob in the old store. A key the new store already
    holds changes nothing. Until its blob is there, a promotion of that key's member gives an epoch whose
    checkpoints, withdrawals and binding heads fail.
+
+   **Changes the live system.** The owner must approve each key deployment.
 
 ## Chain finality
 
