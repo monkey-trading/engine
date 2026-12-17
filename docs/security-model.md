@@ -465,8 +465,9 @@ Known limits:
   best bid and offer across US exchanges, where the best bid on one exchange equals the best ask on
   another many times a minute in a liquid share, so the mid of a locked book is a real price. A
   Coinbase, Kraken, Bitstamp, TraderMade, CME or Massive forex or futures book is one venue's, where
-  equal sides mean a broken stream, and a Coinbase or Kraken connection, which keeps its book from earlier messages, resyncs on it. A crossed book,
-  whose bid is above its ask, is refused on every feed. Which feeds are consolidated is fixed by the
+  equal sides mean a broken stream, and a Coinbase or Kraken connection, which keeps its book from
+  earlier messages, resyncs on it. A crossed book, whose bid is above its ask, is refused on every
+  feed. Which feeds are consolidated is fixed by the
   venue, and for Massive by the path of its endpoint, which the attested config names.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
