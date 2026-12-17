@@ -1,0 +1,101 @@
+"""Runs one proof under a memory cap and appends one JSON line of what it cost to a results file: the wall
+time, the CPU time of the process and its threads, the peak memory and the machine's load, with the line the
+host program printed (cycles, proof size) merged in.
+
+    python -I scripts/measure.py <run name> <limit MiB> <out.jsonl> <command> [args ...]
+
+The CPU time is the child's `rusage`, so it counts every thread of the prover. The peak memory is the highest
+sum over the command and its descendants of `footprint.py`'s figure (the resident set on Linux, the physical
+footprint on macOS), sampled each second; `maxrss_mib` is the kernel's own peak for the one largest process.
+The load is the one-minute load average at the start and its highest value sampled while the proof ran, which
+includes the proof's own threads. A run that passes the cap, or the seconds in `MEASURE_TIMEOUT_S` when
+that is set, is stopped and recorded as such.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from footprint import footprint_kib  # noqa: E402
+
+
+# The environment variables that set a prover's workers, buffers and trace sizes, by name: a record keeps no
+# other variable, so a key or a token in the environment never reaches a results file.
+SETTINGS = ("MEASURE_TIMEOUT_S", "SP1_WORKER_", "RAYON_NUM_THREADS", "ELEMENT_THRESHOLD", "TRACE_CHUNK_SLOTS",
+            "MINIMAL_TRACE_CHUNK_THRESHOLD", "GAS_TRACE_CHUNK_")
+
+
+def descendants(pid):
+    out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+    found = [int(p) for p in out]
+    for child in list(found):
+        found += descendants(child)
+    return found
+
+
+def main():
+    run, limit_mib, out_path, command = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+    load_start = os.getloadavg()[0]
+    timeout_s = float(os.environ.get("MEASURE_TIMEOUT_S", "inf"))
+    state = {"peak_kib": 0, "load_peak": load_start, "capped": False, "timed_out": False}
+    done = threading.Event()
+    began = time.monotonic()
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+
+    def sample():
+        while not done.wait(1.0):
+            pids = [child.pid] + descendants(child.pid)
+            used = sum(footprint_kib(p) for p in pids)
+            state["peak_kib"] = max(state["peak_kib"], used)
+            state["load_peak"] = max(state["load_peak"], os.getloadavg()[0])
+            state["timed_out"] = time.monotonic() - began > timeout_s
+            if (used > limit_mib * 1024 or state["timed_out"]) and not state["capped"]:
+                state["capped"] = True
+                for p in pids:
+                    try:
+                        os.kill(p, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    watcher = threading.Thread(target=sample, daemon=True)
+    watcher.start()
+    stdout = child.stdout.read()
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    wall = time.monotonic() - began
+    done.set()
+    watcher.join()
+    record = {
+        "run": run,
+        "command": [os.path.basename(command[0])] + [os.path.basename(a) for a in command[1:]],
+        "wall_s": round(wall, 1),
+        "user_s": round(usage.ru_utime, 1),
+        "sys_s": round(usage.ru_stime, 1),
+        "peak_footprint_mib": state["peak_kib"] // 1024,
+        "maxrss_mib": usage.ru_maxrss // 1024 if sys.platform != "darwin" else usage.ru_maxrss // (1024 * 1024),
+        "limit_mib": limit_mib,
+        "stopped_by_cap": state["capped"] and not state["timed_out"],
+        "stopped_by_timeout": state["timed_out"],
+        "exit": child.returncode,
+        "load_average_at_start": round(load_start, 2),
+        "load_average_peak": round(state["load_peak"], 2),
+    }
+    settings = {k: v for k, v in os.environ.items() if k.startswith(SETTINGS)}
+    if settings:
+        record["env"] = settings
+    for line in stdout.splitlines():
+        if line.startswith("{"):
+            record.update(json.loads(line))
+    with open(out_path, "a") as out:
+        out.write(json.dumps(record) + "\n")
+    print(json.dumps(record))
+    sys.exit(child.returncode if not state["capped"] else 1)
+
+
+if __name__ == "__main__":
+    main()

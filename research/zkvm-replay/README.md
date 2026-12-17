@@ -3,29 +3,30 @@
 A replay dispute ends at one command: the two sides agree on the state before it and disagree on the
 state after it, and a zero-knowledge proof of that command's step, made on CPUs and checked by a
 contract with no pairing wrapper, decides between them. This study builds that step from
-`engine-core`'s source for two RISC-V zkVMs, SP1 6.10.0 and RISC Zero 3.1.0, and measures what a
+`engine-core`'s source for two RISC-V zkVMs, SP1 6.10.0 and RISC Zero 3.2.0, and measures what a
 proof costs on CPUs, what the chain pays to check it, and whether a dispute settles while
 withdrawals are held.
 
 `engine-core` builds as a guest for both zkVMs from this repository's source, with one patch that
 adds accessors reading out the leaf writes a root takes. At 100,000 accounts a typical command's
-step measured 20 to 30 million SP1 cycles and 73 to 157 million RISC Zero user cycles, and with the
-step's check of subtrees off a witness's paths, which the measurements predate, is estimated at 21
-to 34 million and 92 to 220 million. RISC Zero proved 816 padded cycles per CPU-second here, from
-which a typical step is estimated at about 41 CPU-hours, about 1.7 hours if a 24-core host's cores
-each do the work of one here, and the costliest ordinary command measured at about 6.3 hours, past
-the dispute's 6-hour proof budget. SP1's CPU prover passed this study's 8,000 MiB memory cap even on
-an 82 KB program, so its proving time is not measured. **The step as built does not prove the
-state's transition:** the step checks the entries a witness gives against the state root, but
-nothing shows the witness holds every holder, order, account entry or market the command reads, so a
-witness can leave out one that changes the result, and the step then proves a false post-state root.
-Making the witness complete needs a decision, and four options and their costs are below. Commands
-that walk every holder or account, the rollover, the 10-minute emission period close and the other
-mass events, cost about 0.9 million SP1 cycles per account, and a crash's close-outs read thousands
-of accounts in one price; each must first be bounded to a few hundred or a few thousand accounts a
-command. A direct STARK verifier on the EVM, built up from measured parts, is estimated at 270 to
-550 million gas for RISC Zero's succinct proof, 9 to 18 transactions at Arbitrum's 32 million gas,
-almost all of it Poseidon2 hashing.
+step is 21 to 36 million SP1 cycles and 92 to 217 million RISC Zero user cycles. The study's rule,
+the zkVM with the fewer CPU-hours per step on the same host and SP1 if they are close, **picks
+SP1.** On the SEV-SNP test host, SP1 6.10.0 proved an order in 14.4 CPU-hours (35 minutes of wall
+time) and the close-out of an account holding every market in 38.8 CPU-hours (1 hour 31 minutes);
+RISC Zero 3.2.0 proved the order in 76.7 CPU-hours (2 hours 7 minutes) and is estimated at about 260
+for the close-out, about 7 hours, past the dispute's 6-hour proof budget. SP1 needs 5.3 to 6.7 times
+fewer CPU-hours per step. Its proof is 5.7 times the size, 1,272,705 bytes against 222,668, and its
+direct verifier is estimated at 1.84 billion gas, 58 transactions, against 272 to 548 million gas
+and 9 to 18 transactions. **The step as built does not prove the state's transition:** the step
+checks the entries a witness gives against the state root, but nothing shows the witness holds every
+holder, order, account entry or market the command reads, so a witness can leave out one that
+changes the result, and the step then proves a false post-state root. Making the witness complete
+needs a decision, and four options and their costs are below. Commands that walk every holder or
+account, the rollover, the 10-minute emission period close and the other mass events, cost about 0.9
+million SP1 cycles per account, and a crash's close-outs read thousands of accounts in one price;
+each must first be bounded to a few hundred or a few thousand accounts a command. Both verifier
+estimates are built up from measured parts at Arbitrum's 32 million gas a transaction, almost all of
+it Poseidon2 hashing.
 
 - [Results](#results)
 - [Recommendation](#recommendation)
@@ -36,8 +37,8 @@ almost all of it Poseidon2 hashing.
 ## Results
 
 Cycles are each zkVM's own unit: SP1 counts RISC-V instructions, RISC Zero its user cycles, without
-the paging it counts apart; a RISC Zero proof covers its segments padded to a power of two, about 8%
-to 10% above the user cycles at 2^20-cycle segments (`padded_cycles` in the executions). Every file
+the paging it counts apart; a RISC Zero proof covers its segments padded to a power of two, about 6%
+to 9% above the user cycles at 2^20-cycle segments (`padded_cycles` in the executions). Every file
 named below is in `results/`. A **pruned** witness holds only the accounts a command changes or
 names; it is the witness a dispute would carry if the root showed it complete, which today's root
 does not, as [What stops a witness leaving out a member](#what-stops-a-witness-leaving-out-a-member)
@@ -46,37 +47,39 @@ shows.
 ### Cycles per command at 100,000 accounts
 
 One command of each kind a checkpoint interval holds, on the launch book at 100,000 accounts, with
-its pruned witness (`exec-a100k.jsonl`). The cycles were measured with an earlier form of the step,
-which took each subtree off the witness's paths by its hash alone. The step as committed takes each
-by its two children's hashes (see
-[What stops a witness leaving out a member](#what-stops-a-witness-leaving-out-a-member)), which adds
-a keccak a subtree to each of the two roots and 32 bytes a subtree to the witness, 17 to 57 KB here.
-The columns "with the subtree check" add that cost at the cycles each witness's parent root took a
-node; every later estimate starts from them:
+its pruned witness (`exec-a100k.jsonl`). These counts are the committed step's: it takes each
+subtree off a witness's paths by its two children's hashes (see [What stops a witness leaving out a
+member](#what-stops-a-witness-leaving-out-a-member)), which adds a keccak a subtree to each of the
+two roots and 32 bytes a subtree to the witness. They were measured on `engine-core` at commit
+`3d2fdb356`, protocol version V111, for the SEV-SNP host's proofs; the 1,000- and 4,000-account
+books and the mass events below were measured on `d5cd3f64a`, V109, with the earlier step, which
+with the engine's later versions costs about 1 to 6 million SP1 and 20 to 60 million RISC Zero
+cycles less a command:
 
-| Command | Events | Witness | SP1, keccak on its syscall | of which the transition | SP1 with the subtree check, estimated | RISC Zero, keccak in software | RISC Zero with the subtree check, estimated | RISC Zero segments of 2^20 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Market order opening a position | 2 | 126 KB | 23.3M | 3.5M | 24.6M | 89.2M | 111.5M | 93 |
-| Market order adding to an account in every market | 2 | 182 KB | 30.3M | 3.9M | 33.8M | 156.9M | 219.9M | 161 |
-| Limit order that rests | 1 | 123 KB | 22.9M | 3.4M | 24.1M | 86.8M | 108.0M | 90 |
-| Cancel | 1 | 122 KB | 21.2M | 1.8M | 22.4M | 81.2M | 102.4M | 85 |
-| Deposit | 1 | 124 KB | 21.4M | 1.8M | 22.6M | 82.5M | 104.8M | 86 |
-| Withdrawal | 3 | 123 KB | 22.8M | 3.2M | 24.0M | 87.0M | 109.1M | 91 |
-| Price that moves nothing | 0 | 121 KB | 19.7M | 0.5M | 20.8M | 74.2M | 94.3M | 77 |
-| Price closing out an account in every market | 36 | 180 KB | 84.2M | 57.1M | 87.6M | 341.7M | 404.2M | 357 |
-| Signed admin command (benchmark rates) | 22 | 128 KB | 41.6M | 22.4M | 42.7M | 110.5M | 130.2M | 114 |
-| Tick with nothing due | 0 | 119 KB | 19.6M | 0.5M | 20.6M | 73.1M | 92.4M | 76 |
+| Command | Events | Witness | SP1, keccak on its syscall | of which the transition | RISC Zero, keccak in software | RISC Zero segments of 2^20 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Market order opening a position | 2 | 146 KB | 25.4M | 3.4M | 110.9M | 114 |
+| Market order adding to an account in every market | 2 | 239 KB | 36.0M | 3.8M | 217.4M | 221 |
+| Limit order that rests | 1 | 142 KB | 24.8M | 3.4M | 107.6M | 111 |
+| Cancel | 1 | 142 KB | 23.2M | 1.7M | 102.1M | 105 |
+| Deposit | 1 | 144 KB | 23.4M | 1.8M | 104.5M | 108 |
+| Withdrawal | 3 | 144 KB | 24.8M | 3.2M | 108.8M | 112 |
+| Price that moves nothing | 0 | 139 KB | 21.5M | 0.4M | 94.0M | 97 |
+| Price closing out an account in every market | 36 | 237 KB | 86.1M | 53.3M | 370.1M | 386 |
+| Signed admin command (benchmark rates) | 22 | 146 KB | 43.2M | 22.2M | 129.8M | 133 |
+| Tick with nothing due | 0 | 137 KB | 21.3M | 0.4M | 92.0M | 95 |
 
-A step that gives one or two accounts costs 19 to 20 million SP1 cycles before the command does
-anything (26 to 27 million for an account holding every market): decoding the engine's JSON for the
+A step that gives one or two accounts costs 20 to 22 million SP1 cycles before the command does
+anything (32 to 33 million for an account holding every market): decoding the engine's JSON for the
 state outside the accounts (7.0M), re-encoding and checking each leaf given (4.8M), writing the
-leaves every root writes and those the command changes (4.6M), and the two roots (1.5M). The
-transition itself is 0.5M for a quiet price, 1.8M to 3.9M for a signed request with its secp256k1
-recovery, 22.4M for the signed admin command with its ECDSA and ML-DSA-65 checks, and 57M to close
-out an account holding every market. The same commands at 1,000 accounts cost about 1 million cycles
-less in SP1 and 9 million less in RISC Zero, whose software keccak makes the paths' seven extra
-levels cost more. SP1's keccak syscall halves a typical step: a cancel at 1,000 accounts is 38.4M
-cycles with keccak in software and 20.3M on the syscall (`exec-sp1.jsonl`).
+leaves every root writes and those the command changes (4.7M), and the two roots (3.2M to 3.7M). The
+transition itself is 0.4M for a quiet price, 1.7M to 3.8M for a signed request with its secp256k1
+recovery, 22.2M for the signed admin command with its ECDSA and ML-DSA-65 checks, and 53M to close
+out an account holding every market. On the earlier step, the same commands at 1,000 accounts cost
+about 1 million cycles less in SP1 and 9 million less in RISC Zero than at 100,000, whose software
+keccak makes the paths' seven extra levels cost more. SP1's keccak syscall halves a typical step: a
+cancel at 1,000 accounts is 38.4M cycles with keccak in software and 20.3M on the syscall
+(`exec-sp1.jsonl`).
 
 A checkpoint interval at launch flow, about 100,000 commands over about 19 minutes at the 87
 commands a second `ops/runbooks/sev-snp-host.md` projects, is about three quarters prices and a
@@ -86,10 +89,10 @@ the staking epoch's close. These are the costliest commands it holds, as
 [Commands whose work grows with state](#commands-whose-work-grows-with-state) shows.
 
 The rollover at 100,000 accounts charges every position, so its pruned witness holds all but four of
-the accounts, 414 MB. SP1's executor passed the cap executing it, at 9,158 MiB, and was stopped.
-RISC Zero's guest ran out of its 3 GiB of memory on it after 35 minutes, under its default
-allocator, which never frees; RISC Zero's reclaiming allocator, which costs extra cycles, was not
-tried.
+the accounts, 414 MB. On an Apple M5 Pro (15 cores, 24 GB), with the earlier step and an 8,000 MiB
+cap, SP1's executor passed the cap executing it, at 9,158 MiB, and was stopped, and RISC Zero's
+guest ran out of its 3 GiB of memory on it after 35 minutes, under its default allocator, which
+never frees; RISC Zero's reclaiming allocator, which costs extra cycles, was not tried.
 
 ### The whole state
 
@@ -110,33 +113,65 @@ it.
 
 ### Proving time and memory on CPUs
 
-Proofs ran on the CPU alone, one at a time, under the 8,000 MiB cap, on an Apple M5 Pro (15 cores,
-24 GB) shared with other builds at load averages of 11 to 28 (`proofs.jsonl`):
+Proofs ran on the CPU alone, one at a time, on the SEV-SNP test host: an AMD EPYC 8224P (24 cores,
+48 hardware threads), 93 GiB of memory and Ubuntu 26.04, with the trading server's staging guest
+running beside them (`host-snp.txt`, `proofs-snp-host.jsonl`, `analysis/proving.py`). The host's
+load average was 1.8 at the survey before any work (`host-snp.txt`); each run's one-minute load
+average at its start still holds the threads of the work before it, builds or the previous proof.
+The SP1 runs set one worker of each kind and small buffers (see [Re-running](#re-running)), because
+SP1's defaults passed a 56,000 MiB cap on the order after 92 seconds, and 2 core workers and 2
+recursion prover workers did after 127. CPU time is the user and system time of every thread, the 48
+hardware threads each counted as a core:
 
-| zkVM and proof | Program and input | Cycles | Wall time | CPU time | Peak memory | Result |
+| zkVM and proof | Program and input | Cycles | Wall time | CPU time | Peak memory | Proof |
 | --- | --- | --- | --- | --- | --- | --- |
-| SP1 6.10.0, compressed | the step, an order at 100,000 accounts | 23.3M | | | over 8,000 MiB | stopped, as were three more runs with every worker count at 1, shards of 2^26 elements and smaller trace buffers |
-| SP1 6.10.0, compressed | `guests/sp1-loop`, 82 KB, 100,000 rounds | 1.6M | | | over 8,000 MiB | stopped |
-| RISC Zero 3.1.0, succinct, 2^20-cycle segments | the step, an order at 100,000 accounts | 89.2M | | | over 8,000 MiB | stopped |
-| RISC Zero 3.1.0, succinct, 2^18-cycle segments | the step, an order at 100,000 accounts | 89.2M | stopped at 1 h 47 min | 15.7 h by then | 2,741 MiB | stopped by hand while still proving segments, to free the machine |
-| RISC Zero 3.1.0, succinct, 2^18-cycle segments | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.26M with padding, 17 segments) | 11 min 32 s | 87 min | 2,546 MiB | a 222,668-byte succinct receipt |
+| SP1 6.10.0, compressed | the step, an order at 100,000 accounts | 25.4M | 34.6 min | 14.4 h | 26,707 MiB | 1,272,705 bytes |
+| SP1 6.10.0, compressed | the step, the close-out of an account holding every market | 86.1M | 1 h 31 min | 38.8 h | 28,295 MiB | 1,272,705 bytes |
+| RISC Zero 3.2.0, succinct, 2^20-cycle segments | the step, an order at 100,000 accounts | 110.9M (119.5M padded, 114 segments) | 2 h 07 min | 76.7 h | 9,457 MiB | 222,668-byte receipt |
+| RISC Zero 3.2.0, succinct, 2^20-cycle segments | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.19M padded, 4 segments) | 4 min 22 s | 2.6 h | 9,388 MiB | 222,668-byte receipt |
 
-SP1's documentation asks for 16 GB or more for core and compressed proofs, and its prover passed the
-cap on both programs tried before it produced a proof, so no SP1 proof fits this machine's budget.
-RISC Zero proved the loop's 17 segments, 4.26M cycles padded, at 816 cycles per CPU-second and 6,158
-a second of wall time, with the work spread over about 7.5 cores. The loop barely pages, so the
-estimates below take each step's padding from its own execution at 2^20-cycle segments (8% to 10%)
-and assume the prover's rate per padded cycle holds there; the steps are estimated at:
+The close-out of RISC Zero was not proven: from the two RISC Zero runs it is estimated at about 260
+CPU-hours, about 7 hours of wall time on this host, past the dispute's 6-hour proof budget and the
+few hours this study allowed a proof. SP1's proof is 1,272,705 bytes for the order and for the
+close-out, and 1,272,601 for a loop guest of 20,000 rounds, 104 bytes fewer, so its size depends on
+the program only through its public values.
 
-| Step | RISC Zero user cycles, with the subtree check | CPU time | This laptop, as loaded | 24-core SEV-SNP host class | 64-core cloud instance |
-| --- | --- | --- | --- | --- | --- |
-| A typical command (an order) | 111.5M | 41 h | 5.5 h | 1.7 h | 39 min |
-| The costliest ordinary command measured (the close-out of an account holding every market) | 404.2M | 151 h | 20.0 h | 6.3 h, past the 6-hour budget | 2.4 h |
-| The whole state at 100,000 accounts | about 450 billion | about 165,000 h | | about 6,900 h | about 2,590 h |
+| | SP1 6.10.0, compressed | RISC Zero 3.2.0, succinct |
+| --- | --- | --- |
+| CPU-hours for the order step | 14.4 | 76.7 |
+| Cycles per CPU-second, order step | 489 | 433 padded (402 user) |
+| CPU time as a line through the two proofs of each, estimated | 4.2 h + 0.40 h a million cycles | 0 h + 0.64 h a million padded cycles |
+| Hardware threads busy on average | 25 | 36 |
+| Peak memory | 26,707 to 28,295 MiB | 9,457 MiB |
 
-The last two columns divide the CPU time by the cores, as if a core there did a core's work here and
-the prover kept every core busy; neither was measured. RISC Zero proves its segments one after
-another, each across the cores, so the speed-up on many cores is an upper bound.
+SP1's line through its two proofs has an intercept of 4.2 CPU-hours, but a loop guest of 20,000
+rounds (about 0.3 million cycles, from the 1.6 million of 100,000 rounds) took 0.6 CPU-hours at one
+core worker and one recursion prover worker with the other settings at their defaults, so SP1's cost
+is not linear from zero and its line is fitted between the two steps, not below them. RISC Zero's
+cost is in line with its padded cycles from 4 to 120 million. On the same host and the same step,
+SP1 needs 5.3 times fewer CPU-hours for the order and 6.7 times fewer for the close-out (the RISC
+Zero close-out estimated), and 3.7 times less wall time for the order while keeping fewer hardware
+threads busy. `proofs.jsonl` holds RISC Zero 3.1.0's loop guest on an Apple M5 Pro at 2^18-cycle
+segments, 816 padded cycles per CPU-second, 1.9 times this host's 433 at 2^20-cycle segments. The
+study did not isolate the cause among the segment size, the cores (the host counts two hardware
+threads for each of its 24) and the circuits.
+
+The estimates for every command measured at 100,000 accounts follow from the two lines. The host
+column divides CPU time by the hardware threads each prover kept busy, and the 64-core column by 64,
+as if a core there did a hardware thread's work here and the prover kept every core busy; neither
+was measured. Each line passes through two points, so it carries that uncertainty, and the rows
+outside them are extrapolations: SP1's tick, below its 25.4M-cycle point; RISC Zero's rows above its
+119.5M-cycle point, up to 3.4 times it; and both whole-state rows, about a thousand times SP1's
+86.1M-cycle point. :
+
+| Step | SP1 cycles | SP1 CPU-hours | SP1, this host | SP1, 64 cores | RISC Zero padded cycles | RISC Zero CPU-hours | RISC Zero, this host | RISC Zero, 64 cores |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A tick with nothing due | 21.3M | 12.8 | 30 min | 12 min | 99.6M | 63.9 | 1.8 h | 1.0 h |
+| A typical command (an order), measured | 25.4M | 14.4 | 35 min, measured | 14 min | 119.5M | 76.7 | 2.1 h, measured | 1.2 h |
+| An order adding to an account in every market | 36.0M | 18.7 | 44 min | 18 min | 231.2M | 148.3 | 4.1 h | 2.3 h |
+| The signed admin command | 43.2M | 21.6 | 51 min | 20 min | 139.5M | 89.5 | 2.5 h | 1.4 h |
+| The costliest ordinary command measured (the close-out of an account holding every market) | 86.1M | 38.8 | 1.5 h, measured | 36 min | 404.8M | 259.7 | 7.2 h | 4.1 h |
+| The whole state at 100,000 accounts, extrapolated | about 91 billion | about 36,500 | about 1,440 h | about 570 h | about 485 billion | about 311,000 | about 8,570 h | about 4,860 h |
 
 ### Commands whose work grows with state
 
@@ -172,18 +207,19 @@ SP1 cycles):
 Every walk costs 0.4 to 3.8 million SP1 cycles per account it carries, 37 to 117 billion SP1 cycles
 at 100,000 accounts; a crash costs more per account because each close-out fills. The protocol
 activation and the stress level change touch only market state and the derived indexes here, and
-cost what an ordinary command does. At RISC Zero's measured rate a 64-core instance would prove
-about 1.1 billion padded RISC Zero cycles in 6 hours, about 1.0 billion user cycles, about 220
-accounts of these walks at 4.5 to 4.8 million RISC Zero cycles each; if SP1 proved its cycles at the
-same rate, about 1,100 accounts at 0.9 million SP1 cycles each. Both are estimates from the rate
-measured here. A binary payout is one holding, and the benchmark's book holds 3.6 a holder: a payout
-costs about 0.10 million SP1 and 0.40 million RISC Zero cycles, so the same budget carries about
-2,600 to 10,000 payouts at that mix.
+cost what an ordinary command does. At the rates measured here (`analysis/proving.py`), a 6-hour
+proof carries about 390 accounts of these walks in SP1 at 0.9 million cycles each and about 50 in
+RISC Zero at 4.5 million each on this host, and about 1,030 and 100 on 64 cores, all extrapolations
+of the lines through the measured proofs: SP1's to about 4 times its largest proof (86.1M cycles) on
+this host and about 11 times on 64 cores, RISC Zero's to about 3 and 5 times its (119.5M padded
+cycles). A binary payout is one holding, and the benchmark's book holds 3.6 a holder: a payout costs
+about 0.10 million SP1 and 0.40 million RISC Zero cycles, so the same budget carries about 3,500
+payouts in SP1 and 560 in RISC Zero on this host, and about 9,200 and 1,200 on 64 cores.
 
 Each walk needs splitting to that many accounts a command first, each a protocol version. Splitting
 the work is not enough: each command of a split walk must also read only its slice, so the state
 must carry a committed cursor and a committed count of what is left. The binary settlement's split
-(`MAX_BINARY_PAYOUTS_PER_COMMAND`, 50,000 payouts a command, 5 to 19 times what these rates carry)
+(`MAX_BINARY_PAYOUTS_PER_COMMAND`, 50,000 payouts a command, 5 to 90 times what these rates carry)
 takes its slice from the holders index and counts the holders left from it, so a command still reads
 every unpaid holder; the senior notes' bound (`MAX_NOTE_EPOCHS_PER_COMMAND`, 4) limits epochs a
 command, and each epoch still walks every holder. Both need the cursor and the count. The holders
@@ -233,18 +269,18 @@ of an entry given; the step checks only that every leaf given is in the part. Th
 also show what each subtree off the paths holds, or a witness could pass a lone leaf off as a
 subtree by its hash, and removing that leaf's sibling would leave it unlifted and give a false root.
 The step takes each such subtree by its two children's hashes, hashed as a node, which no leaf's
-domain-separated hash can match (`step/src/trie.rs`, with a test); the measurements here predate
-that check, as [Cycles per command at 100,000 accounts](#cycles-per-command-at-100000-accounts)
-says.
+domain-separated hash can match (`step/src/trie.rs`, with a test); the 100,000-account cycles and
+proofs include that check, and the 1,000- and 4,000-account books and the mass events predate it, as
+[Cycles per command at 100,000 accounts](#cycles-per-command-at-100000-accounts) says.
 
 ### Options for a complete witness
 
 | Option | Protocol change | A step's proof at 100,000 accounts | Other cost |
 | --- | --- | --- | --- |
-| 1. The whole state in one proof | none | about 91 billion SP1 cycles or 450 billion RISC Zero cycles | executing it passed the 8,000 MiB cap in SP1's executor and ran RISC Zero's guest out of memory under its default allocator; proving it in RISC Zero is estimated at 165,000 CPU-hours |
-| 2. Commit the derived sets to the root in key order, so a witness proves a range complete | a version per set: the close-out keys, the trigger, level and trail books, the holders, the binary holders, each owner's sub-accounts, each account's orders, and the market ids and the other sets a command walks | the pruned witness's 21 to 88 million SP1 cycles (with the subtree check, estimated), plus two paths per range | at the books' 4.5 positions and 8.2 to 8.6 resting orders an account (`book-counts.txt`), a 100,000-account book's sets add about 2.2 million leaves to today's 2.59 million (two ends of each position's close-out key, a holder per position, a trigger per order); a rollover re-keys every position, and moving a key in key order removes its old leaf and writes a new one, so about 1.8 million leaf writes beside its 100,000, and its root work grows from 0.78 s to about 15 s, twenty times, at the 7.8 µs a leaf measured here (`root_work_100k.txt`, from `tests/commands.rs` at 100,000 accounts run without `CAPTURE_DIR`, since a capture takes the post-state root itself); the index's keying rules and its keying allowance's queue become protocol |
-| 3. Bisect into the zkVM's execution: RISC Zero proves each segment from a Merkle root of the guest's memory to the next, so the game narrows a disagreement over the full-state step to one segment | none | one 2^20-cycle segment, about 21 CPU-minutes at the rate above | each side executes the full-state guest, about 450 billion RISC Zero cycles, about 64 minutes at the 118 million cycles a second its executor ran here; about 19 more halvings, up to 19 more hours at 30-minute moves; RISC Zero 3.2.0 or later; the state must fit RISC Zero's 3 GiB guest memory, which the 100,000-account state overflowed with the default allocator |
-| 4. A witness from each side: each posts the addresses it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; the market ids and a count of each set a command walks, the notes queue's head and tail among them; a count or flag for each set outside the addresses a command tests for emptiness; for the scans, a count of the legacy credited references, the legacy principals in an ordered range or counted by transaction, the custody receipts' indexes (the live receipts above the finalised frontier by deposit id with the missing-id runs and their principals, the terminal holds, and the unfinalised receipts in block order) and, for the awards, an advisory lookup keyed case-folded, the next id and a queue of those unpaid; and a test that fails on a leaf kind with no classification, the authority on what the root commits | the pruned witness plus up to 2N addresses, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each address (its withdrawal approvals only at the keys a command reads or creates), for each kind keyed by each committed market id (the market and its markout spreads), for each leaf keyed by a given entry's key, for each key a command looks up and for each committed count, flag or structure it reads, each proved present or absent | one more move in the game; every command's reads bounded by N, walks, price commands and activations alike; on the 24-core host class the costliest ordinary command measured passes the 6-hour budget even at N = 0, so option 4 needs a larger host, the binary witness or a bound on that command, with N chosen from the time left; sound only while an address outside a family-closed superset of a command's reads never changes its result |
+| 1. The whole state in one proof | none | about 91 billion SP1 cycles or 450 billion RISC Zero cycles | executing it passed the 8,000 MiB cap in SP1's executor and ran RISC Zero's guest out of memory under its default allocator; proving it is estimated at 311,000 CPU-hours in RISC Zero and 36,500 in SP1 |
+| 2. Commit the derived sets to the root in key order, so a witness proves a range complete | a version per set: the close-out keys, the trigger, level and trail books, the holders, the binary holders, each owner's sub-accounts, each account's orders, and the market ids and the other sets a command walks | the pruned witness's 21 to 86 million SP1 cycles, plus two paths per range | at the books' 4.5 positions and 8.2 to 8.6 resting orders an account (`book-counts.txt`), a 100,000-account book's sets add about 2.2 million leaves to today's 2.59 million (two ends of each position's close-out key, a holder per position, a trigger per order); a rollover re-keys every position, and moving a key in key order removes its old leaf and writes a new one, so about 1.8 million leaf writes beside its 100,000, and its root work grows from 0.78 s to about 15 s, twenty times, at the 7.8 µs a leaf measured here (`root_work_100k.txt`, from `tests/commands.rs` at 100,000 accounts run without `CAPTURE_DIR`, since a capture takes the post-state root itself); the index's keying rules and its keying allowance's queue become protocol |
+| 3. Bisect into the zkVM's execution: RISC Zero proves each segment from a Merkle root of the guest's memory to the next, so the game narrows a disagreement over the full-state step to one segment | none | one 2^20-cycle segment, about 40 CPU-minutes at the rate above | each side executes the full-state guest, about 450 billion RISC Zero cycles, about 64 minutes at the 118 million cycles a second its executor ran here; about 19 more halvings, up to 19 more hours at 30-minute moves; RISC Zero 3.2.0 or later; the state must fit RISC Zero's 3 GiB guest memory, which the 100,000-account state overflowed with the default allocator |
+| 4. A witness from each side: each posts the addresses it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; the market ids and a count of each set a command walks, the notes queue's head and tail among them; a count or flag for each set outside the addresses a command tests for emptiness; for the scans, a count of the legacy credited references, the legacy principals in an ordered range or counted by transaction, the custody receipts' indexes (the live receipts above the finalised frontier by deposit id with the missing-id runs and their principals, the terminal holds, and the unfinalised receipts in block order) and, for the awards, an advisory lookup keyed case-folded, the next id and a queue of those unpaid; and a test that fails on a leaf kind with no classification, the authority on what the root commits | the pruned witness plus up to 2N addresses, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each address (its withdrawal approvals only at the keys a command reads or creates), for each kind keyed by each committed market id (the market and its markout spreads), for each leaf keyed by a given entry's key, for each key a command looks up and for each committed count, flag or structure it reads, each proved present or absent | one more move in the game; every command's reads bounded by N, walks, price commands and activations alike; on the SEV-SNP host the costliest ordinary command measured proves in SP1 in 1.5 hours at N = 0, leaving about 4.5 hours, room for about 300 more addresses at 0.9 million cycles each (N about 150, estimated), with N chosen from the time left; sound only while an address outside a family-closed superset of a command's reads never changes its result |
 
 Option 4 decides by the union: the honest side lists every address the command reads, an account's
 or a staker's, which it finds by replaying natively, and adding genuine addresses to that list does
@@ -375,7 +411,8 @@ Rust toolchain (`scripts/build-guests.sh`, about three minutes a guest). Both ta
 0.1.2 verifier for the operator's hybrid admin signatures compile as they do for the trading server.
 The build sets what each zkVM's SDK sets: atomics lowered to plain loads and stores,
 `panic = abort`, and getrandom's custom backend, which the engine never calls. The guest keeps the
-trading server's overflow checks. The guest ELFs are 9.6 MB (SP1) and 8.1 MB (RISC Zero).
+trading server's overflow checks. The guest ELFs are 9.6 MB (SP1) and 8.7 MB (RISC Zero)
+(`host-snp.txt`).
 
 SP1 executed every witness of the 1,000- and 4,000-account interval books and of the 1,000-account
 mass events, the 4,000-account mass events' witnesses in the table above, and the 100,000-account
@@ -388,7 +425,7 @@ The one patch adds a module of accessors that read out the leaf writes a root co
 keys and value hashes; it changes no transition and no root, and only the step calls it. The
 precompiles each zkVM offers for what the engine hashes and checks:
 
-| Operation in the engine | SP1 6.10.0 | RISC Zero 3.1.0 | Used here |
+| Operation in the engine | SP1 6.10.0 | RISC Zero 3.2.0 | Used here |
 | --- | --- | --- | --- |
 | keccak-256 (state tree, EIP-712, events) | keccak-f syscall, through SP1's patch of `sha3` 0.10 | keccak circuit (`sys_keccak`), proved apart and joined as an assumption | SP1's, which halves a typical step |
 | SHA-256 (the command prefix) | SHA-256 extend and compress syscalls, through SP1's patch of `sha2` | SHA-256 accelerator, through RISC Zero's patch of `sha2` | not needed by the step as built |
@@ -420,20 +457,27 @@ for BabyBear at width 24, which is over EIP-170's 24,576-byte limit. Real consta
 the stand-in's, so even the width-16 ones come to the limit, and RISC Zero's splits across two
 contracts or loops, at a cost the estimate below leaves out.
 
-RISC Zero's succinct receipt has the same size for every program, so the loop guest's measures the
-step's (`proofs.jsonl`); `analysis/gas.py` builds the verifier's gas from it:
+Each proof has the same size for every program but for its public values (RISC Zero's receipt for
+the loop guest and the step alike; SP1's for a loop guest 104 bytes smaller than for the order and
+the close-out), so the measured size is the step's (`proofs-snp-host.jsonl`); `analysis/gas.py`
+builds the verifier's gas from it:
 
 | Proof | Seal | Calldata | Poseidon2 permutations | Gas, unrolled hash | Transactions at Arbitrum's 32 million gas |
 | --- | --- | --- | --- | --- | --- |
-| RISC Zero 3.1.0 succinct | 222,668 bytes | 3.5 million gas | 3,479 to 6,958 | 272 to 548 million | 9 to 18 |
-| SP1 6.10.0 compressed | not measured | | | | |
+| RISC Zero 3.2.0 succinct | 222,668 bytes | 3.5 million gas | 3,479 to 6,958 | 272 to 548 million | 9 to 18 |
+| SP1 6.10.0 compressed | 1,272,705 bytes (15,005 zero, counted on the order's proof, `proof_zero_bytes`) | 20.2 million gas | 39,772 | 1,839 to 1,848 million | 58 |
 
-A direct verifier of either proof does not fit one Arbitrum transaction, so it splits the check: one
+RISC Zero's calldata takes the 1,340 zero bytes counted in the 3.1.0 receipt, which the 3.2.0
+receipt's count may differ from; 100 zero bytes more or fewer move it by 1,200 gas. A direct
+verifier of either proof does not fit one Arbitrum transaction, so it splits the check: one
 transaction draws the Fiat-Shamir challenges and stores them, and the others each check a share of
 the queries' paths against them. SP1's compressed proof opens 124 queries to RISC Zero's 50, with a
-permutation at 60% of RISC Zero's gas; its size, which sets its gas, needs a machine with at least
-16 GB to measure. Arbitrum caps a block's execution gas at 32 million, so no transaction can use
-more; the calldata's price on the parent chain comes on top.
+permutation at 60% of RISC Zero's gas, and is 5.7 times the size, so its verifier is estimated at 3
+to 7 times RISC Zero's gas; its 1.27 MB of calldata alone costs more than 20 million gas, which no
+single transaction at 32 million gas can carry with the check. The permutation count for SP1 takes
+one per 32 bytes of the file, which includes its small header and public values. Arbitrum caps a
+block's execution gas at 32 million, so no transaction can use more; the calldata's price on the
+parent chain comes on top.
 
 ### Post-quantum security
 
@@ -444,7 +488,7 @@ searching the Fiat-Shamir transcript for a lucky set of queries gains Grover's s
 the known bound for such arguments in the quantum random oracle model (Chiesa, Manohar and Spooner,
 2019) loses up to half the bits of query soundness, the same factor symmetric keys lose.
 
-| | SP1 6.10.0 compressed | RISC Zero 3.1.0 succinct |
+| | SP1 6.10.0 compressed | RISC Zero 3.2.0 succinct |
 | --- | --- | --- |
 | Hash | Poseidon2 over KoalaBear, width 16 | Poseidon2 over BabyBear, width 24 |
 | Commitment | basefold over multilinear polynomials, rate 1/4 | FRI, rate 1/4, folding by 16 |
@@ -466,7 +510,7 @@ release. From each project's GitHub security advisories:
 
 | zkVM | Published | Severity | What a prover could do | Fixed in |
 | --- | --- | --- | --- | --- |
-| RISC Zero | 2026-12-15 | Critical | forge composite, succinct and Groth16 receipts for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0; **3.1.0, the version measured here, is affected** |
+| RISC Zero | 2026-12-15 | Critical | forge composite, succinct and Groth16 receipts for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0, the version measured here; 3.1.0 is affected |
 | RISC Zero | 2026-11-11 | Critical | have the Groth16 verifier accept a chosen invalid claim (GHSA-g6qg-9j8p-7j87) | |
 | RISC Zero | 2025-10-01 | Critical | break guest memory safety through `sys_read` (GHSA-jqq4-c7wq-36h7) | |
 | RISC Zero | 2025-06-18 | Critical | an under-constrained zkVM circuit (GHSA-g3qg-6746-3mg9) | |
@@ -490,19 +534,21 @@ about 16 seconds at the 6,300 commands a second a recorded replay ran
 and 30-minute moves, bisecting 100,000 commands takes about 17 halvings, at most about 17 hours, and
 the step's proof then has its 6-hour budget:
 
-| | Bisection | Step's proof, estimated (RISC Zero, 24-core host) | Hold |
-| --- | --- | --- | --- |
-| A typical command | up to 17 h | about 1.7 h | about 19 h |
-| The costliest ordinary command measured | up to 17 h | about 6.3 h, past the 6-hour budget | about 23 h, only if the game accepts a proof past its budget |
-| A mass event at 100,000 accounts | up to 17 h | far past 6 h until bounded | unbounded until bounded |
-| Option 3's segment game | up to 36 h | one segment, about 21 CPU-minutes | about 36 h |
-| Option 4's extra move | up to 17.5 h | within the 6-hour budget only where the step fits it: the costliest ordinary command passes it even at N = 0 on this host | up to about 23.5 h, if the proof meets its budget |
+| | Bisection | Step's proof on the SEV-SNP host, SP1 | Step's proof, RISC Zero | Hold, SP1 |
+| --- | --- | --- | --- | --- |
+| A typical command | up to 17 h | 35 min, measured | 2.1 h, measured | about 18 h |
+| The costliest ordinary command measured | up to 17 h | 1.5 h, measured | about 7.2 h, estimated, past the 6-hour budget | about 19 h |
+| A mass event at 100,000 accounts | up to 17 h | far past 6 h until bounded | far past 6 h until bounded | unbounded until bounded |
+| Option 3's segment game | up to 36 h | not available (RISC Zero's segments) | one segment, about 40 CPU-minutes | not available in SP1; about 36 h in RISC Zero |
+| Option 4's extra move | up to 17.5 h | within the 6-hour budget up to about 300 more addresses (extrapolated to about 4 times SP1's largest proof) | about 45 more addresses after a typical order, none after the close-out (estimated) | up to about 23.5 h |
 
 Withdrawals and claims proven against the held checkpoint or a later one wait that long, and older
 checkpoints stay payable. Counted from the checkpoint's posting, a challenge opened at the end of
-its 60-minute window adds an hour, and the verifier's 9 to 18 transactions add their blocks, so a
-dispute ends about 20 to 25 hours after the checkpoint posts: close to the day after which payments
-against a checkpoint are no longer capped, and past it in the worst case.
+its 60-minute window adds an hour, and the verifier's transactions (9 to 18 for RISC Zero's proof,
+58 for SP1's, as [the verifier's gas](#verifying-the-stark-on-the-evm-with-no-pairing-wrapper)
+shows) add their blocks, so a dispute ends about 19 to 25 hours after the checkpoint posts: close to
+the day after which payments against a checkpoint are no longer capped, and past it in the worst
+case.
 
 ## Recommendation
 
@@ -529,57 +575,65 @@ For the replay dispute's build, which waits on this study:
    leaf kind in `crates/core/src/merkle/` classified by how commands read it, the step requiring
    each derived key's leaf given or proven absent, and a test that fails on a leaf kind with no
    classification, as `tests/root_coverage.rs` fails on a leaf the root does not bind. That test,
-   not this list, decides what the root commits. On the 24-core host class the costliest ordinary
-   command measured passes the 6-hour budget even at N = 0, so option 4 also needs a larger host,
-   the binary witness (item 4) or a bound on that command, with N chosen from the time left. Its
-   soundness rests on the property that every genuine superset of the addresses a command reads,
-   closed under families, gives the same result; the build must argue it for every command kind and
-   keep a differential test for each (the union of a pruned witness with random genuine accounts and
-   their families giving the same root, and a listed sub-account without its owner refused), beside
-   a test that a witness missing one of an account's or a market's entries is refused. Option 4 also
-   needs every command's reads bounded by N, price commands and activations included, which item 3
-   covers. Option 2 gives the same proof size on a structural guarantee, at the cost of about 2.2
-   million more leaves, a protocol version per derived set and about twenty times the rollover's
-   root work; it is the choice if a property of the engine's code is not an acceptable basis for a
-   soundness argument. Options 1 and 3 do not work at 100,000 accounts: option 1 is estimated at
-   165,000 CPU-hours a proof in RISC Zero, and option 3 adds up to 19 hours to the hold and ties the
-   game to RISC Zero's segment format and its 3 GiB guest memory, which the 100,000-account state
-   ran out of under the default allocator.
-2. **Measure SP1's CPU proving time on a machine with at least 16 GB before choosing the zkVM, and
-   choose the zkVM with the fewer CPU-hours per step on the same host, SP1 if they are close.** SP1
-   runs the engine in 0.19 to 0.38 of RISC Zero's cycles here (its keccak syscall and 64-bit
-   registers), though the two count cycles in different units; it claims 100 bits of security with
-   queries chosen for the proven regime against RISC Zero's 97 conjectured, gives the guest a 48-bit
-   address space against RISC Zero's 3 GiB, and fixed its latest bugs in releases before the one
-   measured, while RISC Zero 3.1.0 is affected by a critical forged-receipt bug published on
-   2026-12-15. The operator's SEV-SNP host class, with 93 GiB on the test host, can run the same
-   `prove` command. RISC Zero 3.2.0 is the fallback: a typical step is estimated at about 1.7 hours
-   on that host class at the rate measured here, and the costliest ordinary command measured at
-   about 6.3 hours, past the 6-hour budget, so that host class needs more cores or that command a
-   bound.
+   not this list, decides what the root commits. On the SEV-SNP host the costliest ordinary command
+   measured proves in SP1 in 1.5 hours at N = 0, so N is chosen from the 4.5 hours left, about 300
+   more addresses, an extrapolation of SP1's line to about 4 times its largest proof. Its soundness
+   rests on the property that every genuine superset of the addresses a command reads, closed under
+   families, gives the same result; the build must argue it for every command kind and keep a
+   differential test for each (the union of a pruned witness with random genuine accounts and their
+   families giving the same root, and a listed sub-account without its owner refused), beside a test
+   that a witness missing one of an account's or a market's entries is refused. Option 4 also needs
+   every command's reads bounded by N, price commands and activations included, which item 3 covers.
+   Option 2 gives the same proof size on a structural guarantee, at the cost of about 2.2 million
+   more leaves, a protocol version per derived set and about twenty times the rollover's root work;
+   it is the choice if a property of the engine's code is not an acceptable basis for a soundness
+   argument. Options 1 and 3 do not work at 100,000 accounts: option 1 is estimated at 311,000
+   CPU-hours a proof in RISC Zero and 36,500 in SP1, and option 3 adds up to 19 hours to the hold
+   and ties the game to RISC Zero's segment format and its 3 GiB guest memory, which the
+   100,000-account state ran out of under the default allocator.
+2. **Use SP1 6.10.0 for the step's proof.** The rule is the zkVM with the fewer CPU-hours per step
+   on the same host, SP1 if they are close. On the SEV-SNP host SP1's compressed proof took 14.4
+   CPU-hours (35 minutes) for the order at 100,000 accounts and 38.8 (1 hour 31 minutes) for the
+   close-out of an account holding every market; RISC Zero 3.2.0's succinct proof took 76.7
+   CPU-hours (2 hours 7 minutes) for the order and is estimated at 260 for the close-out, about 7
+   hours. SP1 needs 5.3 to 6.7 times fewer CPU-hours, so the two are not close and the rule picks
+   SP1. It also runs the engine in 0.17 to 0.33 of RISC Zero's cycles (its keccak syscall and 64-bit
+   registers), though the two count cycles in different units; claims 100 bits of security with
+   queries chosen for the proven regime against RISC Zero's 97 conjectured; gives the guest a 48-bit
+   address space against RISC Zero's 3 GiB; and fixed its latest bugs in releases before the one
+   measured. What SP1 costs instead is verification: its compressed proof is 1,272,705 bytes against
+   222,668, and its direct verifier is estimated at 1.84 billion gas, 58 transactions at Arbitrum's
+   32 million gas, against 272 to 548 million and 9 to 18 for RISC Zero (item 5); and its prover
+   held 26,707 to 28,295 MiB at the settings used against RISC Zero's 9,457 MiB, which the host's 93
+   GiB holds. RISC Zero 3.2.0 remains the alternative if the gas of verification outweighs the
+   CPU-hours of proving.
 3. **Bound every command's reads first**, each a protocol version. The walks, from the list under
    [Commands whose work grows with state](#commands-whose-work-grows-with-state), split across
    commands with a committed cursor and a committed count of what is left, so that each command
    reads only its slice. The emission period close comes first: it runs every ten minutes over the
-   accounts with a result in the period. At RISC Zero's measured rate a 64-core instance would prove
-   about 220 accounts in 6 hours; if SP1 proved its cycles at the same rate, it would carry about
-   1,100. The binary settlement's split needs the cursor and the count too, and its 50,000 payouts a
-   command are 5 to 19 times the 2,600 to 10,000 payouts the same budget carries at the benchmark's
-   mix. A price's close-outs, fills and triggered orders are bounded too, about 24,000 accounts in a
-   crash at 100,000 by the line measured here; deferring close-outs past the bound while the price
-   moves changes who absorbs the loss, a risk decision of its own, apart from the walks. An
-   activation that migrates a set larger than N splits its migration the same way.
+   accounts with a result in the period. At the measured rates a 6-hour proof carries about 390
+   accounts of these walks in SP1 on the SEV-SNP host and about 1,030 on 64 cores, and in RISC Zero
+   about 50 and 100, extrapolating SP1's line to about 4 and 11 times its largest proof and RISC
+   Zero's to about 3 and 5 times its. The binary settlement's split needs the cursor and the count
+   too, and its 50,000 payouts a command are 5 to 14 times the 3,500 to 9,200 payouts SP1 is
+   estimated to carry in the same budget at the benchmark's mix, by the same extrapolation. A
+   price's close-outs, fills and triggered orders are bounded too, about 24,000 accounts in a crash
+   at 100,000 by the line measured here; deferring close-outs past the bound while the price moves
+   changes who absorbs the loss, a risk decision of its own, apart from the walks. An activation
+   that migrates a set larger than N splits its migration the same way.
 4. **Make the witness binary.** A step's cost is mostly decoding the engine's JSON and re-encoding
    each leaf to check it: the emission period close's transition is 4% of its step at 1,000
    accounts. A witness of leaves and paths in a fixed binary form, decoded once, would raise every
    bound above.
 5. **Verify the STARK directly across several transactions,** with the hash in contracts of its own:
-   about 270 to 550 million gas for RISC Zero's succinct proof, 9 to 18 transactions, estimated from
-   measured parts. Size SP1's once its proof is measured.
+   about 270 to 550 million gas for RISC Zero's succinct proof, 9 to 18 transactions, and about 1.84
+   billion gas for SP1's compressed proof, 58 transactions, 20 million gas of it calldata, estimated
+   from measured parts. SP1's proof is 5.7 times the size, so its verifier is estimated at 3 to 7
+   times the gas.
 6. **Bind the deployment and the command prefix's step in the public statement:** the guest hashes
    the command's entry with SHA-256 and extends the prefix, on SP1's SHA-256 syscall or RISC Zero's
-   accelerator, at about the cost of the events' hash the step already takes (2,000 to 34,000 SP1
-   cycles for a typical command, 735,000 for the close-out's 36 events).
+   accelerator, at about the cost of the events' hash the step already takes (2,000 to 35,000 SP1
+   cycles for a typical command, 740,000 for the close-out's 36 events).
 
 ## Method
 
@@ -603,8 +657,9 @@ The study's guest is the step a dispute's last move proves (`step/`):
 
 One patch, `patches/engine-core-witness.patch`, exposes the leaf writes a root takes as keys and
 value hashes, which engine-core keeps private to the crate. `scripts/prepare-core.sh` copies the
-source and applies the patch under `build/`. Everything here was measured on commit `d5cd3f64a`,
-whose latest protocol version is V109.
+source and applies the patch under `build/`. The 1,000- and 4,000-account books and the mass events
+were measured on commit `d5cd3f64a`, whose latest protocol version is V109, and the 100,000-account
+books, the proofs and the cycles they prove on commit `3d2fdb356`, whose latest is V111.
 
 ### Witnesses
 
@@ -631,41 +686,52 @@ The guests run in each zkVM's executor (`hosts/`, `scripts/execute.sh`), which r
 each phase of the step. The SP1 guest is measured on SP1's patch of the `sha3` crate, which runs
 every keccak-f permutation the engine takes on SP1's syscall (`guests/sp1-keccak`), and for four
 commands without it (`guests/sp1`). Proofs run on the CPU only, one at a time, under a watchdog
-(`scripts/capped.sh`) that stops a run whose memory, the physical footprint on macOS
-(`scripts/footprint.py`), passes a cap. Where the step did not fit the cap, a small guest that runs
-a loop for as many rounds as its input says (`guests/sp1-loop`, `guests/risc0-loop`) measures each
-prover's rate and the size of its final proof, which is the same for every program.
+(`scripts/measure.py`) that stops a run whose memory, the physical footprint on macOS and the
+resident set on Linux (`scripts/footprint.py`), passes a cap, or whose time passes a limit, and
+records the wall time, the CPU time of every thread, the peak memory and the load average.
+`scripts/capped.sh`, which records the peak memory alone, produced the results of the Apple M5 Pro.
+A small guest that runs a loop for as many rounds as its input says (`guests/sp1-loop`,
+`guests/risc0-loop`) measures each prover's size of final proof, which is the same for every program
+but for its public values, and is the second point of RISC Zero's line.
 
 ### Verification gas
 
 The gas of a direct verifier is built up from the proof's measured size and the measured gas of each
 operation such a verifier repeats (`gas/`, `analysis/gas.py`): the permutations it takes lie between
-one per 64 and one per 32 bytes of RISC Zero's seal, since it compresses each 32-byte digest in one
-permutation and absorbs 64 bytes of opened values in one, plus calldata and an estimated 2,000 to
+one per 64 and one per 32 bytes of RISC Zero's seal, and are one per 32 bytes of SP1's proof, since
+it compresses each 32-byte digest in one permutation, and absorbs 64 bytes of opened values in one
+at width 24 for RISC Zero and 32 bytes at width 16 for SP1, plus calldata and an estimated 2,000 to
 10,000 extension-field multiplications of algebra.
 
 ## Limits
 
-- **One machine, shared.** Every figure comes from one Apple M5 Pro laptop (15 cores, which `sysctl`
-  reports as 5 in its first performance level and 10 in its second, and 24 GB) that other builds
-  shared, at load averages of 11 to 28. The proving times for the SEV-SNP host class (an AMD EPYC
-  8224P, 24 cores) and for a cloud instance are CPU time divided by cores, not measurements.
-- **An 8,000 MiB memory cap.** Runs were stopped at 8,000 MiB of physical footprint. SP1 6.10.0's
-  prover, whose documentation asks for 16 GB or more, proved nothing here, so SP1's proving time and
-  its compressed proof's size are not measured, and the full state at 100,000 accounts was not
-  executed in SP1.
-- **RISC Zero 3.1.0 is affected by a published critical soundness bug** fixed in 3.2.0. Its cycles
-  and times stand for 3.2.0's to the extent the fix leaves the circuits' size unchanged, which the
-  study did not check.
+- **One host, one proof of each.** The proofs ran on one AMD EPYC 8224P (24 cores, 48 hardware
+  threads) beside a staging guest of the trading server and a venue recorder, with a one-minute load
+  average of 1.8 at the survey before any work and 10.7 when the first proof started, after the
+  builds. Each proof was started with `nice -n 5`. Each step was proved once in SP1, and RISC Zero's
+  order once, so a run's variance is not measured. CPU time counts each hardware thread as a CPU,
+  which the 24 physical cores do not equal. The 64-core figures are CPU time divided by 64, an upper
+  bound on the speed-up, not a measurement.
+- **SP1 ran with one worker of each kind.** Its defaults passed 56,000 MiB on the order, so its
+  figures are for the settings under [Re-running](#re-running), which kept about 25 hardware threads
+  busy and 26,707 to 28,295 MiB. Other settings may change its wall time and memory, and its CPU
+  time less.
+- **The RISC Zero close-out and the whole state were not proved.** Their times come from the line
+  through RISC Zero's two proofs, a loop guest of 4.2 million padded cycles and the order of 119.5
+  million. SP1's line passes through two proofs of the step, 25 and 86 million cycles, and is
+  unmeasured below and above them.
+- **RISC Zero 3.2.0's parameters were not re-read.** The post-quantum table's query counts and
+  security levels are from 3.1.0's crates; 3.2.0's release notes list no change to them or to the
+  precompiles, and name changes to three circuits and to the receipt's control root.
 - **Keccak runs in software on RISC Zero, and secp256k1 recovery and ML-DSA-65 verification in
   software on both.** The precompiles each zkVM offers would lower those figures.
 - **The witness is the engine's JSON**, re-encoded leaf by leaf, which is most of a step's cost. A
   binary encoding would cut it; the study did not build one.
-- **The cycles predate the step's check of subtrees off a witness's paths**, which takes each by its
-  children's hashes; its cost is estimated from the measured cost of a node, not re-measured, and
-  the witnesses measured are in the earlier encoding, which the committed step does not decode.
-- **The proving estimates assume the rate per padded cycle** measured on a loop guest at 2^18-cycle
-  segments holds for the step at 2^20-cycle segments, where it pages more.
+- **The 1,000- and 4,000-account books and the mass events predate** the step's check of subtrees
+  off a witness's paths and the engine's versions V110 and V111; the commands at 100,000 accounts
+  cost 1 to 6 million SP1 and 20 to 60 million RISC Zero cycles more, so the per-account lines
+  through those books, and the walks' figures built on them, are the earlier step's and not
+  re-measured.
 - **The books are synthetic**: the launch book's mix at the scale stated, with one command of each
   kind, not a recorded log of launch flow.
 - **The verifier's gas is built up from parts**, with the algebra estimated; no direct STARK
@@ -679,10 +745,12 @@ permutation and absorbs 64 bytes of opened values in one, plus calldata and an e
 
 ## Re-running
 
-You need macOS on Apple silicon (`fetch-toolchains.sh` pins the zkVMs' toolchains and `protoc` for
-it alone; other platforms need their own archives and checksums), a Rust toolchain, Python 3, and
-Foundry for the gas parts. The guest toolchains and `protoc` download at pinned tags, each checked
-against its SHA-256:
+You need macOS on Apple silicon or Linux on x86_64 (`fetch-toolchains.sh` pins the zkVMs' toolchains
+and `protoc` for those two and stops on any other platform, which needs its own archives and
+checksums), a Rust toolchain, a C compiler, Python 3, and Foundry for the gas parts. The guest
+toolchains and `protoc` download at pinned tags, each checked against its SHA-256. The commands run
+from the repository root, `<repository>` is its absolute path, and every other `<directory>` is an
+absolute path too, since several commands change directory:
 
 ```shell
 research/zkvm-replay/scripts/fetch-toolchains.sh <toolchains dir>
@@ -690,9 +758,10 @@ research/zkvm-replay/scripts/build-guests.sh <toolchains dir> <target dir>
 ```
 
 Build the hosts in release, SP1's with `PROTOC=<toolchains dir>/protoc/bin/protoc`. On a Mac without
-Xcode's Metal compiler, build RISC Zero's with `PATH=research/zkvm-replay/scripts/no-metal:$PATH`.
-That stand-in compiles empty Metal kernels, which RISC Zero 3.1.0 never loads, since it proves on
-the CPU on macOS.
+Xcode's Metal compiler, build RISC Zero's with
+`PATH=<repository>/research/zkvm-replay/scripts/no-metal:$PATH`. That stand-in compiles empty Metal
+kernels, which RISC Zero never loads when it proves on the CPU on macOS. Linux needs no Metal
+stand-in.
 
 ```shell
 (cd research/zkvm-replay/hosts/sp1 && CARGO_TARGET_DIR=<target dir>/host-sp1 cargo build --release --locked)
@@ -700,8 +769,10 @@ the CPU on macOS.
 ```
 
 Capture the commands, build the witnesses and execute them. A 100,000-account book's capture takes
-about 3 GB of disk, and building its pruned witnesses peaked at 11 GB of memory, because the
-rollover's pruned witness holds nearly every account:
+about 3 GB of disk. Building all its witnesses, the full ones included (the results keep the pruned
+ones' records), took 31 minutes on the SEV-SNP host and peaked at 8 GB of memory (`host-snp.txt`)
+(11 GB for the pruned ones on a laptop), because the rollover's pruned witness holds nearly every
+account:
 
 ```shell
 cd research/zkvm-replay
@@ -729,19 +800,52 @@ The tables come from a results directory, `results/` for the figures here:
 python -I analysis/summary.py <results>     # each case's cycles by book, and the cost of each account
 python -I analysis/mass.py <results>        # the mass events
 python -I analysis/cycles.py <results> > <results>/cycles.csv
+python -I analysis/proving.py <results> proofs-snp-host.jsonl   # the proving tables and estimates
+python -I analysis/proving_test.py          # its selection of runs and its line
 ```
 
-Prove one witness from the witness root under a memory cap in MiB. For a loop guest, the witness is
-eight bytes, the rounds as a little-endian integer:
+Prove witnesses from the witness root with `scripts/measure.py`, which runs the host program under a
+memory cap in MiB and appends one JSON line to a results file: the wall time, the CPU time of every
+thread, the peak memory, the load average and the proof's size and cycles (`MEASURE_TIMEOUT_S` stops
+a run after that many seconds). SP1's prover starts several workers with buffers that together
+passed 56,000 MiB on the 100,000-account order at its defaults, so the SP1 runs here set one worker
+of each kind and small buffers, which `results/proofs-snp-host.jsonl` records. A loop guest's
+witness is eight bytes, the rounds as a little-endian integer. The commands run in `<witnesses>`,
+the directory holding `a100k/`, and `<study>` is `<repository>/research/zkvm-replay`:
 
 ```shell
-scripts/capped.sh 8000 <target dir>/host-sp1/release/zkreplay-host-sp1 prove \
-  <target dir>/sp1-keccak/riscv64im-succinct-zkvm-elf/release/zkreplay-guest-sp1-keccak \
-  a100k/order_open.pruned.bin compressed <proof>
-scripts/capped.sh 8000 <target dir>/host-risc0/release/zkreplay-host-risc0 prove \
+cd <witnesses>
+mkdir -p loop && python3 -I -c "open('loop/rounds-100000.bin','wb').write((100000).to_bytes(8,'little'))"
+(export SP1_WORKER_NUM_CORE_WORKERS=1 SP1_WORKER_CORE_BUFFER_SIZE=1 SP1_WORKER_NUM_SPLICING_WORKERS=1 \
+  SP1_WORKER_SPLICING_BUFFER_SIZE=1 SP1_WORKER_NUM_DEFERRED_WORKERS=1 SP1_WORKER_NUM_SETUP_WORKERS=1 \
+  SP1_WORKER_SETUP_BUFFER_SIZE=1 SP1_WORKER_NUM_PREPARE_REDUCE_WORKERS=1 \
+  SP1_WORKER_PREPARE_REDUCE_BUFFER_SIZE=1 SP1_WORKER_NUM_RECURSION_EXECUTOR_WORKERS=1 \
+  SP1_WORKER_RECURSION_EXECUTOR_BUFFER_SIZE=1 SP1_WORKER_NUM_RECURSION_PROVER_WORKERS=1 \
+  SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE=1 SP1_WORKER_NUMBER_OF_GAS_EXECUTORS=1 \
+  ELEMENT_THRESHOLD=67108864 TRACE_CHUNK_SLOTS=2 MINIMAL_TRACE_CHUNK_THRESHOLD=4194304 \
+  GAS_TRACE_CHUNK_SLOTS=1 GAS_TRACE_CHUNK_THRESHOLD=16777216
+  for pair in order:order_open closeout:price_closeout; do
+    name=${pair%%:*}; step=${pair#*:}
+    python -I <study>/scripts/measure.py sp1-$name-a100k 56000 <results>/proofs-snp-host.jsonl \
+      <target dir>/host-sp1/release/zkreplay-host-sp1 prove \
+      <target dir>/sp1-keccak/riscv64im-succinct-zkvm-elf/release/zkreplay-guest-sp1-keccak \
+      a100k/$step.pruned.bin compressed <proof dir>/sp1-$name.proof
+  done)
+python -I <study>/scripts/measure.py risc0-order-a100k 56000 <results>/proofs-snp-host.jsonl \
+  <target dir>/host-risc0/release/zkreplay-host-risc0 prove \
   <target dir>/risc0/riscv32im-risc0-zkvm-elf/release/zkreplay-guest-risc0 \
-  a100k/order_open.pruned.bin succinct poseidon2 18 <receipt>
+  a100k/order_open.pruned.bin succinct poseidon2 20 <proof dir>/risc0-order.receipt
+python -I <study>/scripts/measure.py risc0-loop-100k 56000 <results>/proofs-snp-host.jsonl \
+  <target dir>/host-risc0/release/zkreplay-host-risc0 prove \
+  <target dir>/risc0-loop/riscv32im-risc0-zkvm-elf/release/zkreplay-guest-risc0-loop \
+  loop/rounds-100000.bin succinct poseidon2 20 <proof dir>/risc0-loop.receipt
 ```
+
+The zero bytes the gas estimate needs are those of the SP1 proof file, which the host does not
+print:
+`python3 -I -c "b = open('<proof dir>/sp1-order.proof', 'rb').read(); print(len(b), b.count(0))"`.
+The run names matter to `analysis/proving.py`, which reads the zkVM from a name's prefix and, for a
+proof that stopped before its host printed, the step from `-order-`.
 
 Measure the gas parts with `forge test -vv` in `gas/`, after `python -I gas/unrolled.py >
 gas/test/Unrolled.t.sol` if you change the unrolled permutation, and the direct verifier's gas from
