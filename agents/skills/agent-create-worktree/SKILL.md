@@ -110,6 +110,11 @@ git -C "$REPO_ROOT" worktree prune
 - Never overwrite an existing worktree path, and never force a branch that is checked out
   elsewhere. The one reuse is moving a clean, detached review tree to the PR's new head.
 - Base a new branch on the repo's default branch unless told otherwise.
+- Never point `CARGO_TARGET_DIR` at a directory another worktree builds into. Cargo names each
+  workspace member's artifacts by its path relative to the workspace root and judges a crate fresh
+  when its sources are older than its artifact, so a worktree checked out before another's build
+  runs the other's binaries, and touching a file rebuilds only its crate and the crates that
+  depend on it, so every other crate keeps the other worktree's build.
 - This skill only creates or removes the tree, and clears a new branch's leftover fix notes. It
   does not commit, push, or open a PR — that is
   [agent-create-pr](../agent-create-pr/SKILL.md).
