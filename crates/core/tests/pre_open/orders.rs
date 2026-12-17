@@ -14,7 +14,7 @@ use crate::common::batch::{cancel_all, close_all, closes};
 use crate::common::close_spread::{reduce, rest, trade};
 use crate::common::events::{fills, only_fill, rejection};
 use crate::common::guaranteed::{SPEC_V102, TOTAL_CAP_BPS, funded_at};
-use crate::common::levels::{guaranteed, open_with, order_with};
+use crate::common::levels::{guaranteed, levels, open_with, order_with};
 use crate::common::pre_open::{
     ROLLBACK_MS, accepted, genesis, genesis_from, market_kind, reopened_at, resume, rollback, tuesday, windows,
 };
@@ -120,4 +120,27 @@ fn a_split_at_the_open_scales_an_order_waiting_for_the_reopening() {
     assert_eq!(reopened_at(&events, AAPL), Some(f("50")), "{events:?}");
     let fill = only_fill(&events);
     assert_eq!((fill.order_id, fill.qty, fill.index), (waiting, f("40"), f("50")), "{events:?}");
+}
+
+#[test]
+fn a_waiting_market_order_naming_levels_fills_with_them_on_the_slot_it_held() {
+    // Two slots: A's resting limit takes one, its waiting market order the other.
+    let (mut h, a, b) = genesis_from(ProtocolParams { max_resting_orders: 2, ..v54_params() });
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    accepted(&rest(&mut h, &a, OIL, Side::Buy, "100", OrderKind::Limit { price: f("60") }));
+    h.advance_to(tuesday(16, 56));
+    let named = levels(Some("75"), Some("65"));
+    let waiting = order_with(&mut h, &a, OIL, Side::Buy, "100", market_kind("70"), false, named);
+    let waiting = accepted(&waiting)[0];
+    // A stop loss on the wrong side of the reopening price refuses a second order's fill, which is cancelled.
+    let wrong = order_with(&mut h, &b, OIL, Side::Buy, "100", market_kind("70"), false, levels(None, Some("68.5")));
+    let wrong = accepted(&wrong)[0];
+    h.advance_to(tuesday(17, 0));
+    let events = h.price(OIL, "68");
+    assert_eq!(only_fill(&events).order_id, waiting, "{events:?}");
+    let held = h.engine.accounts()[&a.account].levels[&OIL];
+    assert_eq!((held.take_profit, held.stop_loss), (Some(f("75")), Some(f("65"))));
+    let cancelled = Event::OrderCancelled { account: b.account, order_id: wrong, reason: CancelReason::Unfillable };
+    assert!(events.contains(&cancelled), "{events:?}");
 }

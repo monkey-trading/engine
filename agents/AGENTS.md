@@ -238,11 +238,15 @@ an index: load only the rule whose hint matches the current action.
   `session_ms` ending at every open of its session, overlapping windows running to the later end; in the window the
   market reads as shut, takes orders, cancels and level changes and fills nothing, a market order resting as an order
   of its own kind on a resting-order slot (`execution/place.rs`), a guaranteed stop on it, a close-all entry and a
-  multi-leg order refused; at the first stamp from the window's end with an index it reopens at that one price
-  (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders by order
-  id, then its levels, then every other waiting and triggered order by order id, a waiting market order filling
-  whatever its quote, then its close-outs; no weekend close-out in a window; the windows moved only by notice or vote
-  (`pre_open/bounds.rs`); `tests/pre_open.rs` and `tests/pre_open/`),
+  multi-leg order refused, and after a window that ended while the market is shut no market order until its next
+  window; a closure no command read enters an ended window (`Engine::enter_crossed_closures`); once its window ends
+  the market reads shut until it has an index (`Engine::open_reopenings`), then reopens at that one price
+  (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders and the
+  levels the price reaches together in sequence order (an order's id, the order id a level took when last set,
+  `PositionLevels::sequence`), then any level a stress move brought within reach, then every other waiting and
+  triggered order by order id, a waiting market order filling whatever its quote, then its close-outs; no weekend
+  close-out in a window; the windows moved only by notice or vote (`pre_open/bounds.rs`); `tests/pre_open.rs` and
+  `tests/pre_open/`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
   holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'
   value, which the closes alone distribute above the floor while the caps read gross NAV; a subscription of
@@ -741,9 +745,11 @@ an index: load only the rule whose hint matches the current action.
   the copy left as it is, when the operator's log no longer holds it (`standby/chain.rs`),
   and takes over when the registry's liveness rule promotes its candidate: it finalizes the copy at
   the latest checkpoint the vault accepted, drops the unsigned tail, and exits for a `--new-key`
-  start, which serves only its attestation until the timelock installs the registered enclave, and from `V112`, when its
-  cut to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`) drops commands, records the rollback
-  (`standby::cut_rollback`) before any other command (`Sequencer::resume_after_rollback`, `node/required.rs`);
+  start, which serves only its attestation until the timelock installs the registered enclave; from `V112` a cut that
+  drops commands, the standby's here or that start's to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`),
+  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`), which that start
+  checks against the log and records before any other command (`Sequencer::resume_kept_rollback`,
+  `node/required.rs`, Warning `rollback_record_refused` for one that does not stand) and a later start removes;
   `engine replay --attestation` pairs one attestation with each signer), a rotation-set member's
   life (`node/member.rs`, #593: between its turns it follows the operator in effect, resolved from
   the registry's registered hostname and the vault's signer at the latest block each turn and after a failed
@@ -1573,9 +1579,10 @@ an index: load only the rule whose hint matches the current action.
   `dev-pre-open.sh`, the V112 pre-open window on a dev node: WTI after the weekend and US500 after its daily break each
   enter a window five minutes before the open, a market order waits in it, and the open's first price fills the
   triggered stop loss, the resting limit and stop and the waiting orders at one price, then a close-out at it; the node
-  resumes from its log cut back to a checkpoint as a takeover's start cuts it, serves the rollback with the notice,
-  holds a resting order cancelled in the span rolled back on the book again, takes its cancel in the window and fills
-  nothing before the reopening price; replay and restart;
+  resumes from its log cut back to a checkpoint as a takeover's start cuts it, through the rollback kept beside the
+  log, serves the rollback with the notice, holds a resting order cancelled in the span rolled back on the book again,
+  takes its cancel and a stop loss raised through the levels route in the window, the market reading shut, and fills
+  nothing before the reopening price, where the stop loss closes before a waiting buy; replay and restart;
   `dev-knock-outs.sh`, the V103 knock-outs on a dev node: BTC-USD's bull and bear listed beside it with equal marks at every stamp, a bull bought at a level after a preview, its premium and margin held back, a bear seen as a positive position, refusals for a level too near, a limit order, an add at another level, a sell with nothing to reduce and an ordinary stop, a take profit set and the level fixed, half sold and half released, a bear and a bull each filled at their level through a gap with no spread and the premium charged, restart and replay;
   `dev-guaranteed-stops.sh`, the V97 guaranteed stops on a dev node: a BTC long's guaranteed stop beside an ordinary one, its
   premium held back from free margin, a stop inside the minimum distance and one on a limit order refused, one gapping price

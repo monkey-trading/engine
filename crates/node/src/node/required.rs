@@ -1,5 +1,5 @@
 //! What a start queues before any other command: the config's toxicity weighting on an older log's parameters,
-//! the newest protocol version, the genesis, and the record of a rollback the start's takeover cut made.
+//! the newest protocol version, the genesis, and the record of a rollback a cut back to a checkpoint made.
 
 use anyhow::Context;
 use engine_core::emissions::EmissionSchedule;
@@ -11,12 +11,12 @@ use crate::config::NodeConfig;
 use crate::sequencer::Sequencer;
 
 /// Queues, in order, the config's toxicity notional weighting on parameters an older log set, which the latest
-/// version needs, the activation of the newest version, the genesis, and the record of `rollback`
-/// (`Sequencer::resume_after_rollback`). Each waits, like any command, for a stamp trusted time admits.
+/// version needs, the activation of the newest version, the genesis, and the record of `rollback`, the rollback kept
+/// beside the log (`Sequencer::resume_kept_rollback`). Each waits, like any command, for a stamp trusted time admits.
 /// Error cases:
 /// - the config names no toxicity notional weighting
-/// - the engine refuses the weighting, an activation, a genesis command or the rollback's record, or the log
-///   cannot be written
+/// - the engine refuses the weighting, an activation, a genesis command or the rollback's record, the log cannot
+///   be written, or the rollback kept beside it cannot be read or removed
 pub(super) async fn queue(
     cfg: &NodeConfig,
     seq: &mut Sequencer,
@@ -30,7 +30,7 @@ pub(super) async fn queue(
         .inspect_err(|e| error!(alert = "protocol_activation_failed", "refusing to serve: {e:#}"))?;
     crate::carry::boot::genesis(cfg, seq, minter_schedule, clock).await?;
     if let Some(rollback) = rollback {
-        seq.resume_after_rollback(rollback)
+        seq.resume_kept_rollback(&cfg.node.log_dir, rollback)
             .inspect_err(|e| error!(alert = "rollback_resumption_failed", "refusing to serve: {e:#}"))?;
     }
     Ok(())

@@ -64,6 +64,10 @@ pub struct PositionLevels {
     /// spec's rate applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub premium_tenth_bps: Option<i64>,
+    /// From `V112`, the order id the levels took when last set: their place in sequence order among the orders
+    /// and closes a reopening fills (`pre_open`). Levels set before `V112` carry none and come first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<crate::types::OrderId>,
 }
 
 /// Which of a position's levels.
@@ -123,6 +127,7 @@ impl PositionLevels {
             trail,
             guaranteed: false,
             premium_tenth_bps: None,
+            sequence: None,
         })
     }
 
@@ -153,6 +158,7 @@ impl PositionLevels {
             trail: if names_stop { self.trail } else { held.trail },
             guaranteed: if names_stop { self.guaranteed } else { held.guaranteed },
             premium_tenth_bps: if names_stop { self.premium_tenth_bps } else { held.premium_tenth_bps },
+            sequence: held.sequence,
         }
     }
 
@@ -165,6 +171,7 @@ impl PositionLevels {
             trail: self.trail.filter(|trail| held.trail.map(|held| held.bps) != Some(trail.bps)),
             guaranteed: self.guaranteed,
             premium_tenth_bps: None,
+            sequence: None,
         }
     }
 

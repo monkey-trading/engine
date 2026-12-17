@@ -79,40 +79,93 @@ impl Engine {
     }
 
     /// Whether a market order in `market` waits for its reopening rather than filling: from `V112`, while the
-    /// market is in a pre-open window or waits for its reopening price after one.
+    /// market is in a pre-open window, or after its end while it is in its session waiting for its reopening price.
+    /// A window that ended while the market is shut takes none: it reopens through its next opening's window.
     pub(crate) fn waits_for_reopening(&self, market: MarketId) -> bool {
-        self.protocol_version >= ProtocolVersion::V112 && self.markets[&market].pre_open.is_some()
+        let state = &self.markets[&market];
+        let in_session = || state.spec.schedule.is_open(self.now) && !state.corporate_action_blocked;
+        self.protocol_version >= ProtocolVersion::V112
+            && state.pre_open.is_some_and(|window| self.now < window.until || in_session())
     }
 
     /// From `V112`, brings `market`'s pre-open window to the sequenced time, given whether its session has it
-    /// open (`scheduled`), and returns whether it reads as open: in its session, and past any window's end. A
-    /// market shut now that opens within the session window enters one ending at the open; one in its session
-    /// that read as shut, was in no window and has been marked before enters one that has already ended, so it
-    /// reopens through it. A market listed afresh, never marked, opens as it always has.
+    /// open (`scheduled`), and returns whether it reads as open: in its session and in no window, or opened for
+    /// its reopening once its window ended (`Engine::open_reopenings`). A market shut now that opens within the
+    /// session window enters one ending at the open; one in its session that read as shut, was in no window and
+    /// has been marked before enters one that has already ended, so it reopens through it. A market listed afresh,
+    /// never marked, opens as it always has.
     pub(crate) fn refresh_pre_open(&mut self, market: MarketId, scheduled: bool, events: &mut Vec<Event>) -> bool {
         let state = &self.markets[&market];
+        let (now, was_open) = (self.now, state.open);
         let mut until = state.pre_open.map(|window| window.until);
         if let Some(windows) = self.pre_open_windows()
             && !state.spec.derived_mark()
             && !state.corporate_action_blocked
         {
-            let (now, schedule) = (self.now, &state.spec.schedule);
+            let schedule = &state.spec.schedule;
             let ahead = now.saturating_add(windows.session_ms);
-            if !scheduled {
+            // A window ending after every open the scan could find already covers them.
+            if !scheduled && until.is_none_or(|until| until < ahead) {
                 // Shut now and open a window on: the open, which `next_change` finds, is within it.
                 if schedule.is_open(ahead)
                     && let Some(opens) = schedule.next_change(now, ahead)
                 {
                     until = until.max(Some(opens));
                 }
-            } else if !state.open && until.is_none() && state.mark.is_some() {
+            } else if scheduled && !was_open && until.is_none() && state.mark.is_some() {
                 until = Some(now);
             }
         }
         if let Some(until) = until {
             self.extend_pre_open(market, until, events);
         }
-        scheduled && until.is_none_or(|until| self.now >= until)
+        scheduled && until.is_none_or(|until| now >= until && was_open)
+    }
+
+    /// From `V112`, opens each market whose pre-open window has ended for its reopening, once it is in its session
+    /// and has an index to reopen at, emitting the open: until then it reads as shut, so a level is measured from its
+    /// mark and nothing fills. Its reopening runs as it is processed at that index (`Engine::reopen`).
+    pub(crate) fn open_reopenings(&mut self, events: &mut Vec<Event>) {
+        if self.protocol_version < ProtocolVersion::V112 {
+            return;
+        }
+        let now = self.now;
+        let due: Vec<MarketId> = self
+            .markets
+            .iter()
+            .filter(|(_, market)| !market.open && market.pre_open.is_some_and(|window| now >= window.until))
+            .filter(|(_, market)| market.spec.schedule.is_open(now) && !market.corporate_action_blocked)
+            .map(|(id, _)| *id)
+            .filter(|id| self.priced_index(*id).is_some())
+            .collect();
+        for market in due {
+            self.markets.get_mut(&market).expect("listed").open = true;
+            events.push(Event::MarketOpened { market });
+        }
+    }
+
+    /// From `V112`, puts each marked market that its session shut and opened again since the command before, at
+    /// `last_now`, with no command reading it shut, into a pre-open window that has ended, reading as shut until it
+    /// reopens: every reopening after a closure goes through one, observed or not. A derived mark takes no window, as
+    /// at an observed open (`Engine::refresh_pre_open`).
+    pub(crate) fn enter_crossed_closures(&mut self, last_now: Millis, events: &mut Vec<Event>) {
+        if self.pre_open_windows().is_none() {
+            return;
+        }
+        let now = self.now;
+        let crossed: Vec<MarketId> = self
+            .markets
+            .iter()
+            .filter(|(_, market)| market.open && market.pre_open.is_none() && market.mark.is_some())
+            .filter(|(_, market)| !market.spec.derived_mark() && market.spec.schedule.is_open(now))
+            .filter(|(_, market)| !market.spec.schedule.open_throughout(last_now, now))
+            .map(|(id, _)| *id)
+            .collect();
+        for market in crossed {
+            self.extend_pre_open(market, now, events);
+            self.markets.get_mut(&market).expect("listed").open = false;
+            events.push(Event::MarketClosed { market });
+        }
     }
 
     /// Runs `market`'s pre-open window to at least `until`, emitting the window's end when it moves: windows

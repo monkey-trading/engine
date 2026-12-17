@@ -74,3 +74,58 @@ fn under_a_version_that_records_no_rollback_a_resumption_logs_nothing() {
     assert_eq!(after[before.len()..], [], "{:?}", &after[before.len()..]);
     assert!(seq.engine.rollback().is_none());
 }
+
+/// A rollback kept beside the log is sequenced once it stands against the log, and its record removed at the next
+/// start, once the log holds it; a record the log does not bear out is removed and sequences nothing.
+#[test]
+fn a_kept_rollback_is_sequenced_only_when_it_stands_and_its_record_goes_once_the_log_holds_it() {
+    let dir = scratch_dir("seq-rollback-kept");
+    let clock = Arc::new(TestClock::at(START));
+    let mut seq = start(&dir, &clock, true);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let kept = last_checkpoint(&dir);
+    let other = Rollback { checkpoint_root: B256::repeat_byte(9), ..kept.clone() };
+    crate::standby::mark_rollback(&dir, other.clone()).unwrap();
+    seq.resume_kept_rollback(&dir, other).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None, "a record the log does not bear out goes");
+    assert!(seq.engine.rollback().is_none(), "and sequences nothing");
+
+    crate::standby::mark_rollback(&dir, kept.clone()).unwrap();
+    seq.resume_kept_rollback(&dir, kept.clone()).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).last(), Some(&Command::ResumeAfterRollback(kept.clone())));
+    assert_eq!(
+        crate::standby::pending_rollback(&dir).unwrap(),
+        Some(kept.clone()),
+        "kept until a start finds it logged"
+    );
+    let before = commands(&log_entries(&dir)).len();
+    seq.resume_kept_rollback(&dir, kept).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).len(), before, "the log holds it already");
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None);
+}
+
+/// The rollback to the last checkpoint the log in `dir` holds, from its command's stamp to a second after it.
+fn last_checkpoint(dir: &Path) -> Rollback {
+    let entries = log_entries(dir);
+    let checkpoint = entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint.clone()),
+            _ => None,
+        })
+        .expect("a checkpoint");
+    let from_ms = entries
+        .iter()
+        .find_map(|entry| match entry {
+            LogEntry::Command(command) if command.sequenced.seq == checkpoint.seq => Some(command.sequenced.ts),
+            _ => None,
+        })
+        .expect("the checkpoint's command");
+    let checkpoint_root = checkpoint.root.parse().unwrap();
+    Rollback { checkpoint_seq: checkpoint.seq, checkpoint_root, from_ms, to_ms: from_ms + 1_000 }
+}

@@ -16,9 +16,9 @@ mod rollback;
 use common::close_spread::{reduce, rest, trade};
 use common::events::{fills, only_fill, rejection};
 use common::f;
-use common::levels::{levels, open_with};
+use common::levels::{levels, open_with, set};
 use common::pre_open::{accepted, genesis, genesis_naming, pre_open_until, reopened_at, tuesday};
-use common::weekend::{OIL, client};
+use common::weekend::{OIL, client, genesis_with, globex, period};
 use engine_core::command::{Command, OrderKind};
 use engine_core::event::{CancelReason, Event, Reject};
 use engine_core::pre_open::PreOpen;
@@ -88,18 +88,18 @@ fn a_reopening_fills_reduce_only_orders_and_triggered_closes_first_then_the_rest
     h.advance_to(tuesday(17, 0));
     let events = h.price(OIL, "68");
     let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.account, fill.order_id, fill.qty)).collect();
-    // A's reduce-only sell, then A's stop loss closing the rest, then the others in order id order: C's stop,
-    // B's limit, B's market buy.
-    let level = filled[1].1;
+    // A's stop loss, set before A's reduce-only sell, closes all 1,000 first, which leaves the sell nothing to reduce;
+    // then the others in order id order: C's stop, B's limit, B's market buy.
+    let level = filled[0].1;
     let expected = [
-        (a.account, a_close, f("400")),
-        (a.account, level, f("600")),
+        (a.account, level, f("1000")),
         (c.account, c_stop, f("100")),
         (b.account, b_limit, f("100")),
         (b.account, b_buy, f("50")),
     ];
     assert_eq!(filled, expected, "{events:?}");
-    assert!(level > a_close, "the stop loss fills on an order id of its own");
+    let cancelled = Event::OrderCancelled { account: a.account, order_id: a_close, reason: CancelReason::Unfillable };
+    assert!(events.contains(&cancelled), "{events:?}");
     assert!(fills(&events).iter().all(|fill| fill.index == f("68")), "{events:?}");
 }
 
@@ -173,4 +173,51 @@ fn with_no_windows_named_a_market_opens_on_its_first_price_as_before() {
     assert_eq!(only_fill(&events).order_id, limit);
     assert!(!events.iter().any(|event| matches!(event, Event::MarketPreOpen { .. } | Event::MarketReopened { .. })));
     assert_eq!(h.engine.markets()[&OIL].pre_open, None);
+}
+
+#[test]
+fn a_closure_no_command_read_reopens_through_a_window_that_has_ended() {
+    // Oil shuts for half an hour on Wednesday morning, and no command falls in the closure.
+    let windows = Some(common::pre_open::windows());
+    let params = engine_core::params::ProtocolParams { pre_open: windows, ..common::toxicity::v54_params() };
+    let schedule = globex(vec![period("2026-10-21 10:00", "2026-10-21 10:30")]);
+    let mut h = genesis_with(engine_core::protocol::ProtocolVersion::LATEST, schedule, 0, 0, params);
+    let (a, b) = (client(&mut h, 1, "100000"), client(&mut h, 2, "100000"));
+    h.advance_to(common::weekend::chicago(2026, 10, 21, 9, 50));
+    h.price(OIL, "70");
+    // B rests a buy limit at 69.5 before A sets its stop loss at 69: at a reopening the close comes first.
+    let limit = accepted(&rest(&mut h, &b, OIL, Side::Buy, "100", OrderKind::Limit { price: f("69.5") }))[0];
+    only_fill(&open_with(&mut h, &a, OIL, Side::Buy, "100", "70", levels(None, Some("69"))));
+    h.advance_to(common::weekend::chicago(2026, 10, 21, 10, 31));
+    let events = h.price(OIL, "68.5");
+    let at = common::weekend::chicago(2026, 10, 21, 10, 31);
+    assert_eq!(pre_open_until(&events, OIL), Some(at), "{events:?}");
+    assert_eq!(reopened_at(&events, OIL), Some(f("68.5")), "{events:?}");
+    let filled: Vec<_> = fills(&events).iter().map(|fill| fill.account).collect();
+    assert_eq!(filled, [a.account, b.account], "{events:?}");
+    assert_eq!(fills(&events)[1].order_id, limit);
+}
+
+#[test]
+fn a_reopening_fills_closes_in_sequence_order_whether_orders_or_levels() {
+    let (mut h, a, b) = genesis();
+    let c = client(&mut h, 3, "100000");
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    // A sets its stop loss before the window; B's reduce-only sell comes in the window, and C's stop loss after it.
+    for client in [&a, &b, &c] {
+        only_fill(&trade(&mut h, client, OIL, Side::Buy, "100", "70"));
+    }
+    set(&mut h, &a, OIL, levels(None, Some("69")));
+    h.advance_to(tuesday(16, 56));
+    let b_close = accepted(&reduce(&mut h, &b, OIL, Side::Sell, "100", "70"))[0];
+    set(&mut h, &c, OIL, levels(None, Some("69")));
+    let sequence = |h: &common::Harness, client: &common::Client| {
+        h.engine.accounts()[&client.account].levels[&OIL].sequence.expect("set under V112")
+    };
+    assert!(sequence(&h, &a) < b_close && b_close < sequence(&h, &c));
+    h.advance_to(tuesday(17, 0));
+    let events = h.price(OIL, "68");
+    let filled: Vec<_> = fills(&events).iter().map(|fill| fill.account).collect();
+    assert_eq!(filled, [a.account, b.account, c.account], "{events:?}");
 }

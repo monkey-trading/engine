@@ -83,6 +83,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: Some(Trail::named(150)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let quoted = OrderKind::Market { quoted: now, max_slippage_bps: None };
     let events = order_with(h, &owner, BTC, Side::Buy, "0.1", quoted, false, trail);

@@ -56,6 +56,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", market(start), false, named);
     assert_eq!(set_event(&events), named);
@@ -76,6 +77,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     order_with(h, &client, BTC, Side::Buy, "0.1", limit, false, below);
     let nonce = h.engine.next_request_nonce(client.account);
@@ -98,6 +100,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     order_with(h, &client, BTC, Side::Buy, "0.1", OrderKind::Limit { price: away(low, 10) }, false, entry);
     assert_eq!(h.engine.accounts()[&client.account].levels.get(&BTC), Some(&entry));

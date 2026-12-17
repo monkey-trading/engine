@@ -39,12 +39,13 @@ pub(crate) mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{ProvisionalScan, cut_marked, cut_rollback, cut_to_seal, finish as finish_cut};
+pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
+pub(crate) use cut::{clear_rollback, keep_rollback, pending_rollback, rollback_stands};
 pub(crate) mod deployment;
 mod follow;
 use chain::{Chain, rollback_of};
 #[cfg(test)]
-pub(crate) use cut::provisional_from;
+pub(crate) use cut::{cut_rollback, mark_rollback, provisional_from};
 pub(crate) use follow::ReplicaRefused;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
@@ -408,9 +409,11 @@ async fn finalize(
     // the vault never saw but the outgoing key signed stay: they are published history this
     // node continues, and dropping them could conflict with a relay of the same signatures.
     let resume = resume_checkpoint(dir, takeover)?;
+    let to = Takeover { seq: resume.0, root: resume.1, signer: takeover.signer };
+    // The unsigned tail the cut drops is a rollback, kept for the start under the new key to record.
+    cut::keep_rollback(dir, &to).context("keeping the rollback the takeover's cut makes")?;
     // The marker makes the surgery resumable: a crash from here is repaired on restart.
-    cut::cut_marked(dir, &Takeover { seq: resume.0, root: resume.1, signer: takeover.signer })
-        .context("truncating the copy at the takeover")
+    cut::cut_marked(dir, &to).context("truncating the copy at the takeover")
 }
 
 /// The latest published checkpoint the outgoing key signed that extends the vault's latest root:

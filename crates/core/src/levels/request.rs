@@ -64,6 +64,7 @@ impl Engine {
             trail: req.trail_bps.map(Trail::named),
             guaranteed: req.guaranteed_stop,
             premium_tenth_bps: None,
+            sequence: None,
         };
         let levels = match authorised
             .and_then(|()| {
@@ -372,6 +373,10 @@ impl Engine {
             }
         }
         levels.premium_tenth_bps = self.recorded_premium_rate(account, market, held, levels);
+        // From `V112` each write takes the next order id: the levels' place in sequence order at a reopening.
+        if self.protocol_version >= ProtocolVersion::V112 && !levels.is_empty() {
+            levels.sequence = Some(self.alloc_order_id());
+        }
         let guaranteed_before = self.guaranteed_contribution(account, market);
         let acct = self.accounts.get_mut(&account).expect("a position's account exists");
         if levels.is_empty() {

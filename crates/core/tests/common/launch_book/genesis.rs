@@ -10,7 +10,7 @@ use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
 use engine_core::market::MarketSpec;
 use engine_core::notes::NoteTerms;
-use engine_core::params::{ProtocolParams, Rollover};
+use engine_core::params::ProtocolParams;
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::session::Schedule;
@@ -106,35 +106,39 @@ pub fn production_harness_at(
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
 ) -> Harness {
-    production_harness_with(version, origin, at, always_open, weekend_margins, false, None)
+    production_harness_with(version, origin, at, always_open, weekend_margins, |params| params.binaries = None)
 }
 
-/// The harness `mix` names.
+/// The harness `mix` names: the genesis's binary options parameters kept when `binaries` is set, and left out
+/// otherwise, as the book trades with no volatility level to set, which a node would page for, `binary_vol_stale`;
+/// its pre-open windows kept when `pre_open` is set; and a `rollover` in place of the genesis's rollover time.
 pub fn production_harness_for(mix: &Mix) -> Harness {
-    let Mix { version, origin, at, always_open, binaries, .. } = mix;
+    let Mix { version, origin, at, always_open, binaries, pre_open, .. } = *mix;
     let rollover = mix.rollover.clone();
-    production_harness_with(*version, *origin, *at, *always_open, &mix.weekend_margins, *binaries, rollover)
+    production_harness_with(version, origin, at, always_open, &mix.weekend_margins, |params| {
+        if !binaries {
+            params.binaries = None;
+        }
+        if !pre_open {
+            params.pre_open = None;
+        }
+        if let Some(rollover) = rollover {
+            params.rollover = rollover;
+        }
+    })
 }
 
-/// `production_harness_at` with the genesis's binary options parameters kept when `binaries` is set, and left out
-/// otherwise: the book trades with no volatility level to set, which a node would page for, `binary_vol_stale`. A
-/// `rollover` replaces the genesis's rollover time.
-pub fn production_harness_with(
+/// `production_harness_at` with the genesis's parameters as `adjust` leaves them.
+fn production_harness_with(
     version: ProtocolVersion,
     origin: Option<Origin>,
     at: Millis,
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
-    binaries: bool,
-    rollover: Option<Rollover>,
+    adjust: impl FnOnce(&mut ProtocolParams),
 ) -> Harness {
     let mut genesis = load().genesis;
-    if !binaries {
-        genesis.params.binaries = None;
-    }
-    if let Some(rollover) = rollover {
-        genesis.params.rollover = rollover;
-    }
+    adjust(&mut genesis.params);
     // A tier's margin discount needs `V106`.
     if version < ProtocolVersion::V106 {
         genesis.params.volume_tiers.iter_mut().for_each(|tier| tier.margin_discount_bps = 0);

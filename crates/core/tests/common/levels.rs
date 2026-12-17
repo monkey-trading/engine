@@ -28,6 +28,7 @@ pub fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLev
         trail: None,
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     }
 }
 
@@ -39,6 +40,7 @@ pub fn trailing(take_profit: Option<&str>, trail_bps: Option<i64>) -> PositionLe
         trail: trail_bps.map(Trail::named),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     }
 }
 
@@ -50,6 +52,7 @@ pub fn guaranteed(stop_loss: &str) -> PositionLevels {
         trail: None,
         guaranteed: true,
         premium_tenth_bps: None,
+        sequence: None,
     }
 }
 
@@ -140,6 +143,7 @@ pub fn set_event(events: &[Event]) -> PositionLevels {
             trail: trail_bps.map(Trail::named),
             guaranteed: *guaranteed_stop,
             premium_tenth_bps: None,
+            sequence: None,
         }),
         _ => None,
     });

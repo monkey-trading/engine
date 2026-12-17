@@ -34,17 +34,26 @@ impl Engine {
     }
 
     /// Reopens `market` at the index it trades at now, its one reopening price, ending its pre-open window: fills
-    /// its waiting and triggered reduce-only orders in order id order, then the levels the price reaches, then
-    /// every other waiting and triggered order in order id order. Its guaranteed stops have fired before, as on
-    /// every price, and its close-outs run after, at the same price.
+    /// its closes first, the waiting and triggered reduce-only orders and the levels the price reaches, together in
+    /// sequence order (an order's id, a level's `PositionLevels::sequence`), then any level a close's move of the
+    /// stress level brought within reach, then every other waiting and triggered order in order id order. Its
+    /// guaranteed stops have fired before, as on every price, and its close-outs run after, at the same price.
     pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Vec<Event>) {
         let Some(mid) = self.trigger_mid(market) else { return };
         self.markets.get_mut(&market).expect("listed").pre_open = None;
         events.push(Event::MarketReopened { market, index: mid });
         let (reducing, rest): (Vec<_>, Vec<_>) =
             self.reopening_orders(market, mid).into_iter().partition(|(_, _, reduce_only)| *reduce_only);
-        for (order_id, account, _) in reducing {
-            self.fill_at_reopening(order_id, account, mid, events);
+        // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
+        let mut closes: Vec<(OrderId, Option<OrderId>, AccountId)> =
+            reducing.into_iter().map(|(order_id, account, _)| (order_id, Some(order_id), account)).collect();
+        closes.extend(self.reached_levels(market, events).into_iter().map(|(at, account)| (at, None, account)));
+        closes.sort_unstable();
+        for (_, order, account) in closes {
+            match order {
+                Some(order_id) => self.fill_at_reopening(order_id, account, mid, events),
+                None => self.check_attached_levels(account, market, events),
+            }
         }
         self.trigger_levels(market, events);
         for (order_id, account, _) in rest {

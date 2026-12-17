@@ -17,9 +17,10 @@ use crate::tee::EnclaveKey;
 /// the vault's latest; their signatures are unpostable now, and writable recovery admits only
 /// what the vault accepted, so the unposted tail goes before recovery opens the log. The cut runs
 /// behind a `takeover.json` marker (`standby::cut_marked`), and a cut a crash interrupted is finished at
-/// the next start before anything reads the log. Returns the rollback a cut that dropped commands made, which
-/// the start records before any other command (`Sequencer::resume_after_rollback`); a cut a crash interrupted
-/// and the next start finished returns none, so that start resumes with no record and no pre-open window.
+/// the next start before anything reads the log. A cut that drops commands is a rollback, kept beside the log before
+/// the cut runs (`standby::keep_rollback`, over one the standby's own cut kept), and the start records it before any
+/// other command (`Sequencer::resume_kept_rollback`). Returns the rollback kept, whether this start's cut or an
+/// earlier one made it, for the start to check against the log it recovers.
 /// Error cases:
 /// - a promotion's record names this key, the chain or log cannot be read, or the cut cannot complete
 pub(in crate::node) async fn cut_to_finalized_anchor(
@@ -42,17 +43,18 @@ pub(in crate::node) async fn cut_to_finalized_anchor(
     // A cut a crash interrupted is finished before anything reads the log, whether or not what it left
     // opens: the marker every open of a copy acts on never outlives its cut to cut a grown log again.
     crate::standby::finish_cut(dir)?;
-    let Some(chain) = crate::handover::vault_reader(cfg)? else { return Ok(None) };
+    let kept = || crate::standby::pending_rollback(dir);
+    let Some(chain) = crate::handover::vault_reader(cfg)? else { return kept() };
     let state = chain.state(View::Finalized).await?;
     if state.signer != AccountId(key.address()) {
-        return Ok(None);
+        return kept();
     }
-    let Some(anchor) = state.checkpoint else { return Ok(None) };
-    let Some(to) = cut_due(dir, state.signer, anchor)? else { return Ok(None) };
-    let rollback = crate::standby::cut_rollback(dir, &to)?;
+    let Some(anchor) = state.checkpoint else { return kept() };
+    let Some(to) = cut_due(dir, state.signer, anchor)? else { return kept() };
+    crate::standby::keep_rollback(dir, &to)?;
     // Behind the marker every open of a copy finishes from, published and removed for good.
     crate::standby::cut_marked(dir, &to)?;
-    Ok(rollback)
+    kept()
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under

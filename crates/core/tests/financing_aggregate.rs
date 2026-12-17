@@ -27,8 +27,9 @@ const MISSED: usize = 4;
 #[test]
 fn every_rollover_derives_the_rows_the_earlier_rule_logs_and_moves_cash_alike() {
     assert!(ProtocolVersion::LATEST >= ProtocolVersion::V80);
-    let mut books =
-        [BEFORE, ProtocolVersion::LATEST].map(|version| build(&Mix { version, ..Mix::proposal(ACCOUNTS) }, NAMED));
+    // From `V112` a market reopens through a pre-open window, which the twins leave out to trade alike.
+    let mix = |version| Mix { version, pre_open: false, ..Mix::proposal(ACCOUNTS) };
+    let mut books = [BEFORE, ProtocolVersion::LATEST].map(|version| build(&mix(version), NAMED));
     let (mut rows_seen, mut aggregates_seen, mut catch_up_seen) = (0, 0, false);
     let mut step = 0;
     while step < ROLLOVERS {

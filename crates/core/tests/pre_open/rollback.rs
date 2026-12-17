@@ -2,14 +2,16 @@
 //! in which nothing fills or is marked while orders, cancels and level changes are taken, until the reopening fills
 //! at one price; a window that overlaps an open runs to the later end; and what the engine refuses.
 
-use engine_core::event::Event;
+use engine_core::command::OrderKind;
+use engine_core::event::{Event, Reject};
+use engine_core::params::ProtocolParams;
 use engine_core::pre_open::{PreOpen, PreOpenWindows, RollbackRecord};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 use engine_core::weekend::WeekendGap;
 
 use crate::common::close_spread::{rest, trade};
-use crate::common::events::{fills, only_fill};
+use crate::common::events::{fills, only_fill, rejection};
 use crate::common::levels::{levels, open_with, set};
 use crate::common::portfolio::{pairs, params_with};
 use crate::common::pre_open::{
@@ -18,8 +20,6 @@ use crate::common::pre_open::{
 use crate::common::toxicity::v54_params;
 use crate::common::weekend::{GOLD, NIKKEI, OIL, OIL_WEEKEND_BPS, chicago, client, genesis_with, globex};
 use crate::common::{AAPL, BTC, ETH, USDJPY, f};
-use engine_core::command::OrderKind;
-use engine_core::params::ProtocolParams;
 
 #[test]
 fn a_rollback_is_recorded_and_runs_every_market_into_its_window() {
@@ -150,10 +150,9 @@ fn an_open_whose_window_ends_after_a_rollback_window_reopens_at_the_open() {
     let checkpoint = h.log.len() as u64 - 1;
     let events = resume(&mut h, rollback(checkpoint, tuesday(10, 0), tuesday(16, 0)));
     assert_eq!(pre_open_until(&events, OIL), Some(tuesday(16, 50)));
-    h.advance_to(tuesday(16, 52));
-    let a_buy = accepted(&trade(&mut h, &a, OIL, Side::Buy, "100", "70"))[0];
     h.advance_to(tuesday(16, 55));
     assert_eq!(pre_open_until(&h.cmd(engine_core::command::Command::Tick), OIL), Some(tuesday(17, 0)));
+    let a_buy = accepted(&trade(&mut h, &a, OIL, Side::Buy, "100", "70"))[0];
     h.advance_to(tuesday(17, 0));
     let events = h.price(OIL, "68");
     assert_eq!(reopened_at(&events, OIL), Some(f("68")));
@@ -228,4 +227,52 @@ fn a_rollback_before_v112_is_refused() {
         "{events:?}"
     );
     assert!(h.engine.rollback().is_none());
+}
+
+#[test]
+fn a_shut_market_whose_rollback_window_ended_takes_no_market_order_until_its_next_window() {
+    let (mut h, a, b) = genesis();
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    // Resumed at 15:40: oil's window runs to 16:10, and oil shuts for its break at 16:00.
+    h.advance_to(tuesday(15, 40));
+    let checkpoint = h.log.len() as u64 - 1;
+    resume(&mut h, rollback(checkpoint, tuesday(10, 0), tuesday(15, 0)));
+    let waiting = accepted(&trade(&mut h, &a, OIL, Side::Buy, "100", "70"))[0];
+    // From 16:10 oil is shut with its window over: a market order is refused as in any closure, and the order taken
+    // in the window still waits for the reopening.
+    h.advance_to(tuesday(16, 30));
+    assert_eq!(rejection(&trade(&mut h, &b, OIL, Side::Buy, "100", "70")), &Reject::MarketClosed);
+    h.advance_to(tuesday(16, 56));
+    accepted(&trade(&mut h, &b, OIL, Side::Buy, "50", "70"));
+    h.advance_to(tuesday(17, 0));
+    let events = h.price(OIL, "68");
+    assert_eq!(reopened_at(&events, OIL), Some(f("68")), "{events:?}");
+    assert_eq!(fills(&events).len(), 2, "{events:?}");
+    assert_eq!(fills(&events)[0].order_id, waiting);
+}
+
+#[test]
+fn a_market_whose_window_ended_with_no_price_reads_shut_and_takes_level_changes_until_it_reopens() {
+    let (mut h, a, _) = genesis();
+    h.advance_to(tuesday(10, 0));
+    h.price(BTC, "100000");
+    only_fill(&open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", levels(None, Some("99000"))));
+    let checkpoint = h.log.len() as u64 - 1;
+    let events = resume(&mut h, rollback(checkpoint, tuesday(10, 0), tuesday(10, 0)));
+    let until = pre_open_until(&events, BTC).expect("BTC enters its window");
+    // The window ends with no fresh quote: BTC reads shut and keeps its window, and a stop loss moves from its mark.
+    h.advance_to(until + 5_000);
+    let events = h.cmd(engine_core::command::Command::Tick);
+    assert!(!events.contains(&Event::MarketOpened { market: BTC }), "{events:?}");
+    let market = &h.engine.markets()[&BTC];
+    assert!(!market.open && market.pre_open.is_some());
+    let events = set(&mut h, &a, BTC, levels(None, Some("98000")));
+    assert!(events.iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })), "{events:?}");
+    // The first price reopens it there, and the moved stop loss fires on it.
+    h.advance(1_000);
+    let events = h.price(BTC, "97000");
+    assert_eq!(reopened_at(&events, BTC), Some(f("97000")), "{events:?}");
+    assert!(events.contains(&Event::MarketOpened { market: BTC }), "{events:?}");
+    assert_eq!(only_fill(&events).account, a.account);
 }

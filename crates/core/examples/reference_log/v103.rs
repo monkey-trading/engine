@@ -78,6 +78,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed: true,
         premium_tenth_bps: None,
+        sequence: None,
     };
 
     // The bull's buy names its level and holds back its premium and loss; the refusals the rules name leave it as it is.

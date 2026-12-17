@@ -933,15 +933,18 @@ Known limits:
 - **Signer changes.** Posted heads are kept per signer epoch, and a new signer epoch starts with no
   posted head. A standby's takeover, which drops the outgoing key's tail by design, is therefore not
   refused.
-- **Rollbacks.** A takeover's first start that cuts its log back to the vault's checkpoint and drops
-  instructions records the rollback, the checkpoint and the span of sequenced time dropped, as its
-  first instruction, before the catch-up its gap owes, and every market then reopens through its
-  30-minute pre-open window, in which nothing executes. The start learns what it dropped from the cut
-  itself, which no file keeps: a crash between the cut and that first instruction leaves the next
-  start nothing to cut, so it resumes without the record or the window. The record covers that start's
-  own cut alone: the unsigned tail a standby drops when it takes over, before it exits for that start,
-  is in neither the span nor, when the start then cuts nothing, any record. A promoted member resumes
-  from its copy without a cut to the vault's checkpoint, and records no rollback.
+- **Rollbacks.** A cut back to a checkpoint that drops instructions, a standby's at its takeover or a
+  takeover's first start under the new key, keeps the rollback, the checkpoint and the span of
+  sequenced time dropped, in a file beside the log, synced before the cut runs; a later cut keeps the
+  span running to the later end. The start records it as its first instruction after the activation and
+  genesis it queues, before the catch-up its gap owes, and every market then reopens through its
+  pre-open window, in which nothing executes. The file is removed by a later start once the log records
+  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, the
+  instruction there carries its stamp, and only the trading server's own administrative instructions
+  follow; a host that forges one can hold the markets in their windows, as stopping the server would,
+  and name that span in the notice, and one that deletes it before the start leaves the rollback
+  unrecorded. A promoted member resumes from its copy without a cut to the vault's checkpoint, and
+  records no rollback.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key
   signed and checks the newest head any of them holds, all at one block that the custody quorum

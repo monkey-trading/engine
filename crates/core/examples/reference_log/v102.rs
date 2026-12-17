@@ -86,6 +86,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", market(start), false, stop(MAX_DISTANCE_BPS + 50, true));
     assert!(

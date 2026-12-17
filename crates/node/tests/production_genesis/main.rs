@@ -26,6 +26,7 @@ use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::market::QuoteCurrency;
 use engine_core::params::{NotionalWeighting, ProtocolParams, StressLevel, StressTrigger, ToxicityParams};
+use engine_core::pre_open::PreOpenWindows;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::toxicity::{HORIZON_MS, launch_score_tiers};
 use engine_core::types::{AssetClass, MarketId, Millis};
@@ -95,6 +96,8 @@ fn the_production_genesis_applies_the_launch_decisions() {
     // From `V64` the volume tiers carry #614's decision D5's margin floors, 5% at tier 0 and 2% at
     // tier 1, which dev leaves out so its scenarios open at the markets' own leverage.
     assert_eq!(production.params.profit_fee_bps, 1_000);
+    // From `V112` the pre-open windows: 30 minutes after a rollback and 5 minutes ending at each open (#1681).
+    assert_eq!(production.params.pre_open, Some(PreOpenWindows { rollback_ms: 1_800_000, session_ms: 300_000 }));
     let floor = dev.params.house_total_cap_floor;
     let level = |size_spread_multiplier_bps, min_spread_bps, trigger| StressLevel {
         size_spread_multiplier_bps,
@@ -244,8 +247,8 @@ fn easter_week_2027_opens_and_closes_each_market_on_its_venue_hours() {
 
 // ── Helpers ──
 
-/// Sequences the production genesis at `start` as the node does, after client auth, the operator,
-/// and the latest protocol version, which leaves the house with no capital. Then ticks once a
+/// Sequences the production genesis, but for its pre-open windows, at `start` as the node does, after client auth, the
+/// operator, and the latest protocol version, which leaves the house with no capital. Then ticks once a
 /// minute until `end` and checks every market opens and closes exactly as `expected` says, while
 /// crypto never closes. Both ends fall on a weekend when every other venue is shut.
 fn assert_week(test: &str, start: Millis, end: Millis, expected: Week) {
@@ -264,7 +267,11 @@ fn assert_week(test: &str, start: Millis, end: Millis, expected: Week) {
         Command::Admin(AdminCommand::SetOperator(operator)),
         Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST }),
     ];
-    for cmd in activation.into_iter().chain(genesis_commands(&production_genesis(test))) {
+    // From `V112` a market opens at its first price after its pre-open window, which these ticks give none: the week
+    // runs without the windows, so each open comes at its venue's time.
+    let mut genesis = production_genesis(test);
+    genesis.params.pre_open = None;
+    for cmd in activation.into_iter().chain(genesis_commands(&genesis)) {
         let events = apply(&mut engine, start, cmd);
         assert!(!events.iter().any(|e| matches!(e, Event::AdminRejected { .. })), "{events:?}");
     }

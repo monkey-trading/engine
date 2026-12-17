@@ -3,15 +3,16 @@
 //! daily break: each enters its window five minutes before its open, takes orders in it and fills none, and at the
 //! open takes its first price as its one reopening price, at which the orders waiting and the stops and limits it
 //! triggers fill, the triggered closes first, then a close-out at the same price. Then the node resumes from its log
-//! cut back to a checkpoint, as a takeover's start cuts it: the rollback is served with the notice, a resting order
-//! cancelled in the span rolled back is on the book again, the client cancels it in the window, and nothing fills
-//! before the reopening price. The public log replays to the same state, which a restart recovers.
+//! cut back to a checkpoint, as a takeover's start cuts it, through the rollback kept beside the log: the rollback is
+//! served with the notice, a resting order cancelled in the span rolled back is on the book again, the client cancels
+//! it and raises a stop loss in the window while the market reads shut, and nothing fills before the reopening price,
+//! where the stop loss closes first. The public log replays to the same state, which a restart recovers.
 
 use engine_core::event::Fill;
 use engine_core::pre_open::Rollback;
 use engine_core::types::MarketId;
 
-use super::levels::{levels, market, order};
+use super::levels::{levels, market, order, set_levels};
 use super::levels_scenario::{accepted, fixed, id, levels_node, listed, read, restart};
 use super::spreads::price;
 use super::*;
@@ -82,8 +83,10 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
     let filled: Vec<_> = fills_of(&events).iter().map(|fill| (fill.order_id, fill.index)).collect();
     assert_eq!(filled, [(stop, fixed("5980")), (waiting, fixed("5980"))], "{events:?}");
 
-    // 5. A rests a BTC buy limit, which a checkpoint covers, then cancels it.
+    // 5. A holds a BTC long with a stop loss at 90,000 and rests a buy limit, which a checkpoint covers, then
+    // cancels the limit.
     price(&node, BTC, "100000").await;
+    accepted(order(&node, &a, BTC, Side::Buy, "0.1", market("100000"), levels(None, Some("90000"))).await);
     let back = order_id(&accepted(order(&node, &a, BTC, Side::Buy, "0.1", limit_at("95000"), none()).await));
     let checkpoint = checkpoint_after(&node).await;
     accepted(cancel(&node, &a, back).await);
@@ -105,19 +108,25 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
     assert_eq!(listed(&node, BTC).await["pre_open"], json!({ "until": resumed + ROLLBACK_MS }));
     assert!(read(&node, &a).await["orders"].get(back.to_string()).is_some(), "the cancel was rolled back");
 
-    // 7. In the window BTC trades through the limit and nothing fills; A cancels it again, and B's market buy
-    // waits. At the window's end BTC reopens at 94,000, and only B's buy fills, at that price.
+    // 7. In the window BTC trades through the limit and nothing fills or is marked; A cancels the limit again and
+    // raises its stop loss to 95,000 through the levels route, measured from the last mark, and B's market buy
+    // waits. At the window's end BTC reopens at 94,000: A's stop loss closes first, then B's buy fills, each at that
+    // index.
     wait_until(&node, resumed + 60_000).await;
     let events = price(&node, BTC, "94000").await;
     assert!(fills_of(&events).is_empty(), "{events:?}");
+    assert_eq!(listed(&node, BTC).await["open"], json!(false));
     let events = accepted(cancel(&node, &a, back).await);
     assert_eq!(events[0]["type"], "order_cancelled", "{events}");
+    accepted(set_levels(&node, &a, &a, BTC, levels(None, Some("95000"))).await);
+    assert_eq!(read(&node, &a).await["levels"][BTC.to_string()]["stop_loss"], json!("95000"));
     let waiting = order_id(&accepted(order(&node, &b, BTC, Side::Buy, "0.1", market("100000"), none()).await));
     wait_until(&node, resumed + ROLLBACK_MS).await;
     let events = price(&node, BTC, "94000").await;
     assert!(events.contains(&Event::MarketReopened { market: BTC, index: fixed("94000") }), "{events:?}");
-    let filled: Vec<_> = fills_of(&events).iter().map(|fill| (fill.order_id, fill.index)).collect();
-    assert_eq!(filled, [(waiting, fixed("94000"))], "{events:?}");
+    let filled: Vec<_> = fills_of(&events).iter().map(|fill| (fill.account, fill.index)).collect();
+    assert_eq!(filled, [(id(&a), fixed("94000")), (id(&b), fixed("94000"))], "{events:?}");
+    assert_eq!(fills_of(&events)[1].order_id, waiting);
 
     // 8. The public log, from its genesis through the cut and the resumption, replays against the enclave's key to
     // the same state, and a restart recovers the root it replays to.
@@ -131,8 +140,9 @@ async fn dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price
     assert_eq!(restart(&mut node, &genesis).await, replayed.state_root());
 }
 
-/// Stops `node`'s sequencer, cuts its log back to `checkpoint` as a takeover's start does, and serves its API from a
-/// sequencer recovered from what is left, which sequences the resumption after the rollback first; the rollback.
+/// Stops `node`'s sequencer, cuts its log back to `checkpoint` as a takeover's start does, keeping the rollback
+/// beside the log first, and serves its API from a sequencer recovered from what is left, which sequences the
+/// rollback kept first; the rollback.
 async fn resume_from(node: &mut Node, genesis: &Genesis, checkpoint: &crate::log::Checkpoint) -> Rollback {
     let policy = node.state.query(|engine| engine.access_policy().cloned()).await.unwrap();
     let sequencer = node.tasks.remove(1);
@@ -140,7 +150,7 @@ async fn resume_from(node: &mut Node, genesis: &Genesis, checkpoint: &crate::log
     let _ = sequencer.await;
     let signer = AccountId(EnclaveKey::test_key().address());
     let to = Takeover { seq: checkpoint.seq, root: checkpoint.root.clone(), signer };
-    let rollback = crate::standby::cut_rollback(&node.dir, &to).unwrap().expect("the cut drops commands");
+    crate::standby::keep_rollback(&node.dir, &to).unwrap();
     crate::standby::cut_marked(&node.dir, &to).unwrap();
     node.clock.advance(Duration::from_millis(60_000));
     let (published, manifest) = watch::channel(Manifest::default());
@@ -157,7 +167,8 @@ async fn resume_from(node: &mut Node, genesis: &Genesis, checkpoint: &crate::log
     let mut recovered =
         Sequencer::recover(cfg, enclave, node.state.stream.clone(), mpsc::unbounded_channel().0).unwrap();
     recovered.trust(sample_around(node.clock.as_ref())).unwrap();
-    recovered.resume_after_rollback(rollback.clone()).unwrap();
+    let rollback = crate::standby::pending_rollback(&node.dir).unwrap().expect("the rollback kept beside the log");
+    recovered.resume_kept_rollback(&node.dir, rollback.clone()).unwrap();
     let (tx, rx) = mpsc::channel(64);
     node.tasks.push(tokio::spawn(async move { recovered.run(rx).await.unwrap() }));
     (node.state.tx, node.state.manifest) = (tx, manifest);

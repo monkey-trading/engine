@@ -225,7 +225,9 @@ impl Engine {
     /// none of them predates the closure. From `V33`, a gap longer than the market's freshness window
     /// checks for a closure only within that window after `last_now` and at `now`: later, every quote
     /// held from before the gap is stale and cannot price, at `now` or at a catch-up boundary between.
-    pub(super) fn drop_quotes_across_closures(&mut self, last_now: Millis) {
+    pub(super) fn drop_quotes_across_closures(&mut self, last_now: Millis, events: &mut Vec<Event>) {
+        // From `V112` a closure no command read starts the market's reopening through a window (`pre_open`).
+        self.enter_crossed_closures(last_now, events);
         let now = self.now;
         let bounded = self.protocol_version >= ProtocolVersion::V33;
         let ids: Vec<MarketId> = self

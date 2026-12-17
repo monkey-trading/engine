@@ -139,6 +139,7 @@ impl Engine {
         if self.protocol_version >= ProtocolVersion::V21 {
             self.roll_futures(events);
         }
+        self.open_reopenings(events);
         let ids: Vec<MarketId> = self.markets.keys().copied().collect();
         let changed: Vec<(MarketId, Index)> = ids
             .into_iter()
@@ -161,10 +162,17 @@ impl Engine {
     /// or while its FX market has no price. A market that converts at its own index has an FX price
     /// whenever that index converts, as processing it takes its FX mark from that index.
     pub(crate) fn live_index(&self, market_id: MarketId) -> Option<Index> {
-        let market = &self.markets[&market_id];
-        if !market.open || self.params.is_none() {
+        if !self.markets[&market_id].open {
             return None;
         }
+        self.priced_index(market_id)
+    }
+
+    /// The index `live_index` gives, whether or not the market is open: its own quotes' index, once the parameters
+    /// are set, while its FX market has a price.
+    pub(crate) fn priced_index(&self, market_id: MarketId) -> Option<Index> {
+        self.params.as_ref()?;
+        let market = &self.markets[&market_id];
         let index = market.index(self.now).ok()?;
         let currency = market.spec.quote_currency;
         let fx_priced = if currency.fx_market() == Some(market_id) {

@@ -21,6 +21,7 @@ pub(super) fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> Posi
         trail: None,
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     }
 }
 

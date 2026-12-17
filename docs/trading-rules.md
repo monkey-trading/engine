@@ -74,18 +74,22 @@ trailing stops, and nothing is executed. A market order waits for the reopening 
 working order until then. A guaranteed stop cannot be set while its market is in the window. A
 close-all request and a pair or basket order execute at once, so a market in its window rejects
 them. No working order, take profit or stop loss is triggered, and no account is closed out, in a
-market in its window.
+market in its window. A window that ends while its market is closed takes no market order after its
+end, and the orders waiting from it execute at the market's next reopening, through that opening's
+window.
 
 At the end of the window the market takes one reopening price: its reference price then, or its first
-reference price after that. Every waiting market order, and every working order, take profit and stop
-loss the reopening price reaches, executes against that one price, with the spread of the market's
-stress level in force, level 0 included. A waiting market order executes whatever price you were
-quoted when you placed it. A guaranteed stop the reopening price passes closes at its level. They
-execute in this order:
+reference price after that, and it stays closed until it has one. Every waiting market order, and
+every working order, take profit and stop loss the reopening price reaches, executes against that one
+price, with the spread of the market's stress level in force, level 0 included. A waiting market
+order executes whatever price you were quoted when you placed it. A guaranteed stop the reopening
+price passes closes at its level. They execute in this order:
 
 1. Guaranteed stops the price passes.
-2. Reduce-only orders, in the order they were placed.
-3. Take profits and stop losses the price reaches, account by account.
+2. Reduce-only orders, and the take profits and stop losses the price reaches, together in the order
+   they were placed or last set.
+3. Any take profit or stop loss that an earlier execution's change of stress level brought within
+   reach.
 4. Every other order, in the order it was placed.
 
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be

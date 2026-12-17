@@ -334,7 +334,7 @@ impl Engine {
         // drops before anything this command does: catch-up at an intermediate boundary, a close-out
         // check, or an early outcome for a rejected batch or activation must never act on it.
         if self.protocol_version >= ProtocolVersion::V21 {
-            self.drop_quotes_across_closures(last_now);
+            self.drop_quotes_across_closures(last_now, &mut events);
         }
         // From `V19`, a period the sequenced time has passed is final before anything this command
         // does, so every effect of the command, market processing and rollovers included, belongs to

@@ -122,6 +122,7 @@ fn set_trail(h: &mut Harness, client: &Client, market: MarketId, draws: &mut Dra
         trail: (draws.below(5) != 0).then(|| Trail::named(bps)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     set(h, client, market, named)
 }
@@ -144,6 +145,7 @@ fn a_side_with_no_place_for_another_entry_takes_a_trail_only_at_a_new_extreme() 
         trail: Some(Trail::named(100)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     // Every entry above the index: a stop attaching at it would need an entry of its own.
     full_at(&mut h, f("200000"));
@@ -183,6 +185,7 @@ fn a_split_scales_the_record_prices_and_so_each_trailing_stop_and_keeps_the_inde
         trail: Some(Trail::named(500)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "3", "80", named);
     crate::common::levels::open_with(&mut h, &short, AAPL, Side::Sell, "3", "80", named);
@@ -221,6 +224,7 @@ fn a_split_that_scales_a_record_price_out_of_range_takes_the_trails_it_covered_w
         trail: Some(Trail::named(500)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     // At a price a ninth of the input bound's third, scaling by 4/3 leaves a record price past the bound.
     h.price(AAPL, "900000000");
@@ -285,6 +289,7 @@ fn a_split_that_leaves_a_record_price_valid_but_its_stop_not_drops_the_trail_and
         trail: Some(Trail::named(bps)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     crate::common::levels::open_with(&mut h, &wide, AAPL, Side::Sell, "0.00000004", "600000000", named(5_000));
     crate::common::levels::open_with(&mut h, &narrow, AAPL, Side::Sell, "0.00000004", "600000000", named(1_000));
@@ -314,6 +319,7 @@ fn a_split_that_rounds_a_trailing_position_to_nothing_drops_the_trail_and_releas
         trail: Some(Trail::named(500)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "1", "80", named);
     crate::common::levels::open_with(&mut h, &other, AAPL, Side::Buy, "1", "80", named);
@@ -350,6 +356,7 @@ fn a_resting_orders_trail_that_cannot_attach_leaves_the_trail_the_position_held(
         trail: Some(Trail::named(bps)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     assert!(set(&mut h, client, BTC, named(100)).iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })));
     let held = h.engine.accounts()[&client.account].levels[&BTC];
@@ -403,6 +410,7 @@ fn measured() {
         trail: Some(Trail::named(100)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     assert!(set(&mut h, client, BTC, named).iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })));
     let top = f("100000");

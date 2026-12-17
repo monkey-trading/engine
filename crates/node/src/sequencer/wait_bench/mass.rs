@@ -162,11 +162,14 @@ fn mass_proof_burst_measured() {
     proof_burst::run();
 }
 
-/// The launch book with `SHARE` per cent of `market`'s holders set as `kind` says, and `weekend_margins`.
+/// The launch book with `SHARE` per cent of `market`'s holders set as `kind` says, and `weekend_margins`. It takes no
+/// price between its clock and the case, so from `V112` a market would still wait in its pre-open window for a price
+/// after each daily break, which takes no weekend close-out: the book leaves the windows out.
 fn book(market: MarketId, kind: WeakKind, weekend_margins: &[(MarketId, i64)]) -> Book {
     let mix = Mix {
         weak: Some(Weak { market, share: SHARE, kind }),
         weekend_margins: weekend_margins.to_vec(),
+        pre_open: false,
         ..Mix::proposal(accounts())
     };
     build(&mix, NamedCounts { adders: 1, openers: 0, closeouts: 0 })

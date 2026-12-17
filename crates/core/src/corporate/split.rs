@@ -373,6 +373,7 @@ fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32, guarded:
         trail: levels.trail,
         guaranteed: levels.guaranteed,
         premium_tenth_bps: levels.premium_tenth_bps,
+        sequence: levels.sequence,
     })
 }
 
