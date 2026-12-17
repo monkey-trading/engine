@@ -1,11 +1,14 @@
 use super::*;
 use crate::load_scenario::host::{DiskIo, Disks};
+use crate::load_scenario::syncs::Held;
 
-/// A window of 24 s whose disks completed 300 I/Os and 3 MB a second, as a runner's do at launch flow.
+/// A window of 24 s whose disks completed 300 I/Os and 3 MB a second, as a runner's do at launch flow, and
+/// whose probe's longest block, `block`, ended a second before the cut.
 fn window(block: Block) -> Storage {
     let io = DiskIo { ops: 7_200, bytes: 72_000_000, flushes: 0 };
     let window = Waited { io_ms: Some(400.0), cpu_ms: Some(1_000.0), disk_io: Some(io) };
-    Storage { block, window, secs: 24.0, ..Storage::default() }
+    let stalls = vec![Stall { block, ended_us_before_cut: 1_000_000 }];
+    Storage { block, stalls, window, secs: 24.0, ..Storage::default() }
 }
 
 /// A write blocked `blocked_ms`, over which the disks under the probe's file completed `ops` I/Os
@@ -26,6 +29,19 @@ fn breach(budget: &'static str, quantile: &'static str, figure: f64, bar: f64) -
     Breach { budget, quantile, figure, bar }
 }
 
+/// The log's syncs through the probe's stalls over a window: their longest hold, and their median hold over
+/// the window's time.
+fn held(longest_ms: u64, median_us: u64) -> Held {
+    let (longest, median) = (Duration::from_millis(longest_ms), Duration::from_micros(median_us));
+    Held { longest, median, longest_any: longest, syncs: 2_000 }
+}
+
+/// The log's syncs over a window the probe's 240 ms stall broke: as long a hold through it, and a healthy
+/// log's 1 ms at the median.
+fn log_stall() -> Held {
+    held(240, 1_000)
+}
+
 /// A launch-flow window a 250 ms stall broke, as on the runners whose storage held the log's syncs.
 fn stalled_window() -> Vec<Breach> {
     vec![
@@ -37,10 +53,10 @@ fn stalled_window() -> Vec<Breach> {
 
 #[test]
 fn a_window_the_storage_stalled_on_its_own_is_excused_whatever_the_averaged_storage_wait() {
-    let why = excuse(&stalled_window(), &window(stall()));
+    let why = excuse(&stalled_window(), &window(stall()), &log_stall());
     assert!(why.is_some_and(|why| why.contains("blocked 240 ms") && why.contains("completing 3 I/Os")));
     let unreported = Block { host: Waited { io_ms: None, ..stall().host }, ..stall() };
-    assert!(excuse(&stalled_window(), &window(unreported)).is_some(), "the pressure files play no part");
+    assert!(excuse(&stalled_window(), &window(unreported), &log_stall()).is_some(), "the pressure files play no part");
 }
 
 /// Over a 240 ms block, half the window's rate is 36 I/Os and 360,000 bytes.
@@ -57,39 +73,128 @@ fn a_window_is_judged_unless_the_host_shows_the_storage_stalled_on_its_own_over_
         ("no disk I/O reported", Block { host: Waited { disk_io: None, ..stall().host }, ..stall() }),
     ];
     for (case, held) in cases {
-        assert_eq!(excuse(&stalled_window(), &window(held)), None, "{case}");
+        assert_eq!(excuse(&stalled_window(), &window(held), &log_stall()), None, "{case}");
     }
     let just_inside = block(240, 35, 359_999);
-    assert!(excuse(&stalled_window(), &window(just_inside)).is_some(), "just under half");
+    assert!(excuse(&stalled_window(), &window(just_inside), &log_stall()).is_some(), "just under half");
     let quiet = [
         Storage { window: Waited { disk_io: None, ..window(stall()).window }, ..window(stall()) },
         Storage { window: Waited { disk_io: Some(DiskIo::default()), ..window(stall()).window }, ..window(stall()) },
     ];
     for storage in quiet {
-        assert_eq!(excuse(&stalled_window(), &storage), None, "no window I/O: {storage:?}");
+        assert_eq!(excuse(&stalled_window(), &storage, &log_stall()), None, "no window I/O: {storage:?}");
     }
-    assert_eq!(excuse(&[], &window(stall())), None, "a window that held its bar needs no excuse");
+    assert_eq!(excuse(&[], &window(stall()), &log_stall()), None, "a window that held its bar needs no excuse");
     let slow = [breach("order_to_fill_us", "p99", 70_000.0, 35_975.0)];
-    assert!(excuse(&slow, &window(block(50, 1, 4_096))).is_some(), "a block of STALLED");
-    assert_eq!(excuse(&slow, &window(block(49, 1, 4_096))), None, "a block under STALLED");
+    assert!(excuse(&slow, &window(block(50, 1, 4_096)), &log_stall()).is_some(), "a block of STALLED");
+    assert_eq!(excuse(&slow, &window(block(49, 1, 4_096)), &log_stall()), None, "a block under STALLED");
 }
 
+/// A price's stamp waits on no sync, so its median is not excused even within the log's 1 ms median hold,
+/// at its 1,000 µs bar.
 #[test]
-fn only_an_order_or_frame_tail_the_stall_explains_is_excused() {
+fn only_an_order_or_frame_tail_or_an_order_median_the_logs_holds_explain_is_excused() {
     let unexplained = [
-        ("a median", breach("order_to_fill_us", "p50", 9_000.0, 7_195.0)),
+        ("an order median past the log's median hold", breach("order_to_fill_us", "p50", 9_000.0, 7_195.0)),
+        ("a price's median", breach("price_to_stamp_us", "p50", 1_900.0, 1_000.0)),
         ("the busy share", breach("sequencer_busy_share", "mean", 0.6, 0.5)),
         ("a price's stamp, which no sync holds", breach("price_to_stamp_us", "p999", 81_000.0, 50_000.0)),
-        ("an order held past the bar and the stall", breach("order_to_fill_us", "p99", 276_000.0, 35_975.0)),
-        ("a frame held past the bar and the stall", breach("stream_lag_ms", "p99", 385.0, 144.0)),
+        ("an order held past the bar and the log's hold", breach("order_to_fill_us", "p99", 276_000.0, 35_975.0)),
+        ("a frame held past the bar and the log's hold", breach("stream_lag_ms", "p99", 385.0, 144.0)),
     ];
     for (case, extra) in unexplained {
         let mut breaches = stalled_window();
         breaches.push(extra);
-        assert_eq!(excuse(&breaches, &window(stall())), None, "{case}");
+        assert_eq!(excuse(&breaches, &window(stall()), &log_stall()), None, "{case}");
     }
     let within = [breach("order_to_fill_us", "p99", 275_900.0, 35_975.0), breach("stream_lag_ms", "p99", 383.0, 144.0)];
-    assert!(excuse(&within, &window(stall())).is_some(), "tails over their bars by just under the stall");
+    assert!(excuse(&within, &window(stall()), &log_stall()).is_some(), "tails over their bars by just under the hold");
+}
+
+/// Launch window 4 of PR #1819's first `dev-load` run: the probe blocked 201 ms over three I/Os of the
+/// window's 3,989, while the order tails stood 353 ms over their bar and the batches' p999 at 400 ms. The
+/// log's syncs held a batch longer than the probe's one write, and the tails sit within that hold.
+fn launch_window_4() -> (Vec<Breach>, Storage) {
+    let breaches = vec![
+        breach("order_to_fill_us", "p99", 389_411.0, 36_250.0),
+        breach("order_to_fill_us", "p999", 389_411.0, 145_000.0),
+        breach("stream_lag_ms", "p99", 273.0, 145.0),
+    ];
+    (breaches, launch_window_storage(block(201, 3, 12_288)))
+}
+
+/// That window's disks, its probe's longest block `block` ending a second before the cut.
+fn launch_window_storage(block: Block) -> Storage {
+    let io = DiskIo { ops: 3_989, bytes: 106 << 20, flushes: 0 };
+    let window = Waited { io_ms: Some(6_515.0), cpu_ms: Some(1_149.0), disk_io: Some(io) };
+    let stalls = vec![Stall { block, ended_us_before_cut: 1_000_000 }];
+    Storage { block, stalls, window, secs: 24.0, ..Storage::default() }
+}
+
+#[test]
+fn a_window_whose_tails_sit_inside_the_logs_measured_sync_stall_is_excused() {
+    let (breaches, storage) = launch_window_4();
+    let why = excuse(&breaches, &storage, &held(400, 900)).expect("the log held its batches 400 ms");
+    assert!(why.contains("blocked 201 ms") && why.contains("stalls it saw held a command up to 400 ms"), "{why}");
+    // The tails stand past the probe's block, which bounded them before.
+    assert_eq!(excuse(&breaches, &storage, &held(201, 900)), None, "a hold no longer than the probe's block");
+}
+
+#[test]
+fn the_same_tails_with_fast_syncs_are_not_excused() {
+    let (breaches, storage) = launch_window_4();
+    assert_eq!(excuse(&breaches, &storage, &held(20, 900)), None, "the log's syncs held nothing near the tails");
+    assert_eq!(excuse(&breaches, &storage, &held(352, 900)), None, "an order tail 353 ms over its bar");
+    // A hold under STALLED is no stall of the log's, even with every breach within it.
+    let small = [breach("order_to_fill_us", "p99", 70_000.0, 36_250.0)];
+    assert_eq!(excuse(&small, &storage, &held(49, 900)), None, "a hold under STALLED");
+    assert!(excuse(&small, &storage, &held(50, 900)).is_some(), "a hold of STALLED");
+    // The log's syncs alone excuse nothing: the host must show the storage stalled on its own.
+    let busy = launch_window_storage(block(201, 3_000, 12_288));
+    assert_eq!(excuse(&breaches, &busy, &held(400, 900)), None, "disks working through a load over the block");
+}
+
+/// The node places each stall the probe saw on its own clock by when its write ended, and only those over
+/// which the disks stalled on their own: a block under STALLED, or one with a flush, gives none.
+#[test]
+fn a_stall_is_placed_on_the_nodes_clock_and_only_one_the_storage_stalled_on_its_own_counts() {
+    let cut = Instant::now() + Duration::from_secs(60);
+    let at = |ms: u64| cut - Duration::from_millis(ms);
+    assert_eq!(stalled_at(&window(stall()), cut), [(at(1_240), at(1_000))], "240 ms ending a second before the cut");
+    let flushed = Block {
+        host: Waited { disk_io: Some(DiskIo { flushes: 1, ops: 3, bytes: 12_288 }), ..stall().host },
+        ..stall()
+    };
+    let refused = [block(49, 1, 4_096), flushed];
+    for block in refused {
+        assert!(stalled_at(&window(block), cut).is_empty(), "{block:?}");
+    }
+    let two = Storage {
+        stalls: vec![Stall { block: block(49, 1, 4_096), ended_us_before_cut: 0 }, window(stall()).stalls[0]],
+        ..window(stall())
+    };
+    assert_eq!(stalled_at(&two, cut).len(), 1, "the stall the storage stalled on its own over");
+}
+
+/// A median over its bar is the storage's only when the log alone held over half the window's orders past
+/// it, and only by as much as it held them, as on PR #1819's third `dev-load` run, whose medians stood up
+/// to 23,043 µs over 6,855 beside the tails a stall holds.
+#[test]
+fn a_median_is_excused_only_by_what_the_log_held_over_half_the_window() {
+    let (mut breaches, storage) = launch_window_4();
+    breaches.push(breach("order_to_fill_us", "p50", 10_516.0, 6_525.0));
+    let why = excuse(&breaches, &storage, &held(400, 101_000)).expect("the log held most of the window");
+    assert!(why.ends_with(", 101.0 ms at the median over the window"), "{why}");
+    // Under half the window's orders waited past the bar on the log: what slowed the rest is not its.
+    assert_eq!(excuse(&breaches, &storage, &held(400, 6_524)), None, "a median hold just under the bar");
+    let at_bar = held(400, 6_525);
+    let median = |figure| {
+        let (mut breaches, _) = launch_window_4();
+        breaches.push(breach("order_to_fill_us", "p50", figure, 6_525.0));
+        excuse(&breaches, &storage, &at_bar)
+    };
+    assert!(median(13_050.0).is_some(), "over its bar by the median hold");
+    assert_eq!(median(13_051.0), None, "over its bar by more than the median hold");
 }
 
 #[test]
@@ -145,6 +250,10 @@ fn a_window_reports_the_median_block_and_how_many_were_slow() {
     let reading = shared.take(at(24_000), at(24_300), Waits::default());
     assert_eq!(reading.block.blocked, Duration::from_millis(183));
     assert_eq!((reading.median, reading.slow), (Duration::from_millis(49), 2));
+    // The two of STALLED or more, each with how long before the 24,300 ms cut its write ended.
+    let stalls: Vec<(u128, u64)> =
+        reading.stalls.iter().map(|stall| (stall.block.blocked.as_millis(), stall.ended_us_before_cut)).collect();
+    assert_eq!(stalls, [(183, 23_300_000), (50, 21_300_000)]);
     let line = describe(Some(&reading));
     assert!(line.starts_with("[blocked_ms=183 median_ms=49.0 slow_blocks=2 "), "{line}");
     assert_eq!(describe(None), "n/a");
@@ -159,7 +268,11 @@ fn a_window_reports_the_median_block_and_how_many_were_slow() {
     assert_eq!((none.median, none.slow), (Duration::ZERO, 0));
     let breaches = [breach("order_to_fill_us", "p99", 70_000.0, 35_975.0)];
     let wide = Storage { median: Duration::from_millis(40), slow: 9, ..window(stall()) };
-    assert_eq!(excuse(&breaches, &wide), excuse(&breaches, &window(stall())), "the figures excuse nothing");
+    assert_eq!(
+        excuse(&breaches, &wide, &log_stall()),
+        excuse(&breaches, &window(stall()), &log_stall()),
+        "the figures excuse nothing"
+    );
 }
 
 #[test]

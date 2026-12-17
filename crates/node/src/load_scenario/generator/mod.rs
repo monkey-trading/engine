@@ -37,7 +37,7 @@ use crate::load_scenario::generator::streams::Subscription;
 use crate::load_scenario::generator::traders::{Client, Holding, Job, Kind, Trader, units};
 use crate::load_scenario::plan::{
     ACCOUNT_RATE, CANCELS, LAUNCH_BTC_FILLS_PER_SECOND, LAUNCH_FILLS_PER_SECOND, LIMIT_ORDERS, Leg, Line,
-    MARKET_ORDERS, Plan, requests_per_second,
+    MARKET_ORDERS, Plan, Taken, requests_per_second,
 };
 use crate::load_scenario::storage::{Probe, Storage};
 use crate::test_support::scratch_dir;
@@ -245,13 +245,19 @@ async fn wait_subscribed(subscribers: &[Recorder]) {
     }
 }
 
-/// A window's samples and what the storage probe saw over it: a block whose write ended before the
-/// samples began to be taken counts in this window, one that ended once they were taken in the next, and
-/// one that ended while they were being taken, recorder by recorder, in neither (`Probe::take`).
-fn close_window(clients: &[Recorder], subscribers: &[Recorder], probe: Option<&Probe>) -> (Samples, Option<Storage>) {
+/// A window's samples, what the storage probe saw over it, and when the samples were begun and taken: a
+/// block whose write ended before the samples began to be taken counts in this window, one that ended once
+/// they were taken in the next, and one that ended while they were being taken, recorder by recorder, in
+/// neither (`Probe::take`).
+fn close_window(
+    clients: &[Recorder],
+    subscribers: &[Recorder],
+    probe: Option<&Probe>,
+) -> (Samples, Option<Storage>, (Instant, Instant)) {
     let begun = Instant::now();
     let samples = take_all(clients, subscribers);
-    (samples, probe.map(|probe| probe.take(begun, Instant::now())))
+    let cut = Instant::now();
+    (samples, probe.map(|probe| probe.take(begun, cut)), (begun, cut))
 }
 
 impl Scheduler {
@@ -277,9 +283,12 @@ impl Scheduler {
         // A window's samples and the storage probe's blocks, cut together; the last one's also count what
         // the leg's drain left behind.
         let close = |index: u32, all: &mut Samples, unanswered: u64, behind: u64| {
-            let (taken, storage) = close_window(&clients, &subscribers, probe.as_deref());
+            let (taken, storage, (begun, cut)) = close_window(&clients, &subscribers, probe.as_deref());
             let samples = Samples { unanswered, behind, ..taken };
-            report(&Line::Window { leg: leg.name.clone(), index, figures: samples.figures(), storage });
+            let figures = samples.figures();
+            let ago = |at: Instant| u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let taken = Taken { begun_us_ago: ago(begun), cut_us_ago: ago(cut) };
+            report(&Line::Window { leg: leg.name.clone(), index, figures, storage: storage.map(Box::new), taken });
             all.merge(samples);
         };
         loop {

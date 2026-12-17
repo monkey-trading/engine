@@ -145,8 +145,9 @@ fn a_block_that_ends_while_a_windows_samples_are_taken_counts_in_neither_window(
         std::thread::sleep(MARGIN + MARGIN / 2);
     });
     holding.recv().expect("the recorder held");
-    let (samples, storage) =
+    let (samples, storage, (begun, cut)) =
         close_window(std::slice::from_ref(&client), std::slice::from_ref(&subscriber), Some(&probe));
+    assert!(cut.duration_since(begun) > MARGIN, "the samples were taken from begun to cut");
     holder.join().expect("the holder");
     assert_eq!((samples.order_to_fill_us, samples.stream_lag_ms), (vec![9_000], vec![12]), "both recorders taken");
     assert_eq!(storage.map(|storage| storage.block), Some(Block::default()), "not in the window it ended in");

@@ -40,6 +40,7 @@ use crate::limits::ApiLimits;
 use crate::load_scenario::archived::StorageTask;
 use crate::load_scenario::durable::{self, Durable, Owner};
 use crate::load_scenario::indexed;
+use crate::load_scenario::syncs::LogSyncs;
 use crate::load_scenario::venues::{Venues, template};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
@@ -109,13 +110,15 @@ pub(super) fn api_section() -> ApiSection {
 
 impl Node {
     /// Starts the node as `boot` says, its log in `dir`, its API on `listener`, its feeds reading
-    /// `venues`' stand-ins, with the paired caches and checkpoint reports of `durable` when it is given.
+    /// `venues`' stand-ins, with the paired caches and checkpoint reports of `durable` when it is given,
+    /// and its log's syncs timed into `syncs` when that is.
     pub(super) async fn start(
         boot: Boot,
         dir: &Path,
         listener: TcpListener,
         venues: &Venues,
         durable: Option<&Durable>,
+        syncs: Option<Arc<LogSyncs>>,
     ) -> Self {
         std::fs::create_dir_all(dir).expect("the node's directory");
         let metrics = Arc::new(Metrics::new());
@@ -187,7 +190,11 @@ impl Node {
         if !tracked {
             seq.track_stats(stats.clone());
         }
-        seq.pipeline_log_syncs().expect("the log sync thread");
+        match syncs {
+            Some(syncs) => seq.pipeline_with_syncs(move |job| syncs.sync(job)),
+            None => seq.pipeline_log_syncs(),
+        }
+        .expect("the log sync thread");
         let sync_end = seq.log_sync_end();
         let history = history.map(|history| history.run(&seq, dir, &manifest));
         let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);

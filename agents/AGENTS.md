@@ -1719,7 +1719,11 @@ an index: load only the rule whose hint matches the current action.
   bar holding the market orders of traders that sent a screened request within the screening bound, whose decisions the
   node keeps fresh, under a source answering in 200 ms, and those of traders that wait for the source, or may, or that
   queue behind another trader's wait on their client's connection, printed apart (#1070), failing outside it under
-  a loaded runner's tolerance, in the windows a stall of the runner's own storage does not excuse (`storage.rs`), then
+  a loaded runner's tolerance, in the windows a stall of the runner's own storage does not excuse (`storage.rs`: only
+  holds of the log's syncs, timed on its sync thread (`syncs.rs`), that ran through stalls the generator's probe saw the
+  storage make by itself count; the longest must reach 50 ms, and every breach is an order or stream tail over its bar
+  by no more than it, or an order median over its bar by no more than their median over the window, which is itself at
+  least the bar), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node
   that runs the launch configuration's storage (`load_scenario/archived.rs`, `durable.rs`, `indexed.rs`: `[daily_snapshots]`
@@ -2171,7 +2175,8 @@ Run from the repo root:
   accounts, 200 traders and 16 subscribers); a measured leg that breaks the bar runs once
   more on the same node and fails only if the second run breaks it too, and so does one with fewer than three windows
   of five left to judge once the runner's storage stalls, and the windows beside them, are excused (`storage::covered`,
-  `rerun::inconclusive`), which a second run so short of windows does not fail either, as does each 100k-account latency benchmark
+  `rerun::inconclusive`), which a second run so short of windows does not fail either, though a median over its bar in
+  a window left to judge breaks the bar in a run of any length, as does each 100k-account latency benchmark
   that `dev-scenario-tests` runs (`rerun_once` in `crates/core/tests/common/rerun.rs`), each run printing its figures; with
   `ENGINE_BENCH_SCALE_TO_RUNNER=1`, which only CI's job sets, each of those bars is scaled by 1 to 2.5 times a fixed
   reference workload's time against a fast runner's, and each bar line prints the scale and the scaled bar, as do `dev-load`'s order-to-fill and stream-lag bars

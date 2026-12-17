@@ -71,7 +71,8 @@ mod tests {
         let durable = Durable::new(&run, Duration::from_secs(300)).launching(&run, Archived::start(day).await);
         let (listener, _) = node::listen().await;
         let dir = durable.cfg.node.log_dir.clone();
-        let node = Node::start(Boot::Book(Box::new(base.engine())), &dir, listener, &venues, Some(&durable)).await;
+        let node =
+            Node::start(Boot::Book(Box::new(base.engine())), &dir, listener, &venues, Some(&durable), None).await;
         wait_priced(&node.tx).await;
         assert!(node.history_runs(), "the node runs its history index");
         assert!(node.history_behind().await.is_some(), "the index's lag against the log is readable");

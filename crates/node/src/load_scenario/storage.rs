@@ -5,30 +5,40 @@
 //! the thread spent on a CPU or waiting for one, as the kernel's scheduler counts it
 //! (`/proc/thread-self/schedstat`), which leaves the device's own latency, with what the disks under
 //! that filesystem did over the same write (`host::backing_disks`). On a healthy runner a write holds
-//! the thread a few milliseconds; when the storage itself stalls, it holds it as long as every order
-//! and stream frame released only after the log's sync.
+//! the thread a few milliseconds; when the storage itself stalls, it holds it too.
 //!
 //! The generator reads the probe as it closes each window, a block counting in the window it ended in:
 //! one that ended `MARGIN` or more before the generator began taking the window's samples counts in it,
 //! one that ended after it had taken them counts in the next, and one that ended in between counts in
 //! neither, since the orders and frames it held may land on either side.
 //!
-//! A window is excused only by what the host shows over the probe's longest block, never by the node's
-//! figures: the probe blocked at least `STALLED`, and the disks under its file completed no flush, which
-//! may destage writes the node made earlier, and less than half the I/O and bytes a second they
-//! completed over the window, reads and discards included, so they stalled rather than worked through a
-//! load, the node's included. Only an order-to-fill or stream-lag tail over its bar by no more than the
-//! block is excused, and only when every breach of the window is one. A stall in the node's own code,
-//! or cores it keeps busy, leaves the probe unblocked, and a median, a price's stamp, which does not
-//! wait on the sync, and the busy share are never excused.
+//! A window is excused only by holds of the log that ran through stalls the probe saw, never by the
+//! node's figures alone. A stall is a block of at least `STALLED` over which the disks under the probe's
+//! file completed no flush, which may destage writes the node made earlier, and less than half the I/O
+//! and bytes a second they completed over the window, reads and discards included, so they stalled rather
+//! than worked through a load, the node's included. The log's own syncs, timed on its sync thread
+//! (`syncs`), give how long such a stall held the window's orders and frames: one write of the probe is
+//! one I/O, while a sync of the log waits on several and a command can wait on two syncs, so the probe's
+//! block understates the hold. Only a hold whose syncs ran through a stall counts, so a sync the node's
+//! own work drew out, away from the stalls, bounds nothing. Those holds must reach `STALLED`, and every
+//! breach of the window must be one they explain: an order-to-fill or stream-lag tail over its bar by no
+//! more than their longest, or an order-to-fill median over its bar by no more than their median over the
+//! window's time, which must itself be at least the bar, so that holds through the storage's stalls kept
+//! over half the window's orders past it. An order path slower throughout by more than its bar's slack
+//! stands past either bound however the storage stalled, and a stall in the node's own code, or cores it
+//! keeps busy, leaves the probe unblocked; a few orders slowed by no more than the longest hold, in a
+//! window the storage stalled, are not told from the stall, and its neighbours may be covered with it
+//! (`covered`). A price's stamp, which does not wait on the sync, and the busy share are never excused.
 //!
 //! The probe also reports, for each window, the median of its blocks and how many were `STALLED` or
 //! longer, which excuse nothing.
 //!
 //! A stall that straddles a window's edge holds orders in the next window too, which the probe's block
-//! may not reach, so a window beside an excused one whose every breach is a tail a stall can hold is
-//! covered with it (`covered`). A leg with fewer than `MIN_JUDGED` of its windows left to judge measured
-//! too little to say either way: it is inconclusive and runs again on the same node (`rerun`). A host
+//! and the log's hold counted in it may not reach, so a window beside an excused one whose every breach
+//! is a tail a stall can hold is covered with it (`covered`). A leg with fewer than `MIN_JUDGED` of its
+//! windows left to judge measured too little to say either way: it is inconclusive and runs again on the
+//! same node (`rerun`), as does one in which a median broke in a window left to judge, which breaks the bar
+//! however few windows are left. A host
 //! whose scheduler counts no thread's time, that names no disk under the probe's file or whose filesystem takes no direct writes runs no
 //! probe, since it could excuse nothing.
 
@@ -46,14 +56,15 @@ use serde::{Deserialize, Serialize};
 use crate::load_scenario::Window;
 use crate::load_scenario::host::{Waited, Waits, backing_disks};
 use crate::load_scenario::report::Breach;
+use crate::load_scenario::syncs::Held;
 
 /// How often the probe writes.
 const PERIOD: Duration = Duration::from_millis(50);
 /// What each write writes: one page, at the alignment a direct write needs.
 const PAGE: usize = 4096;
-/// The shortest block that shows the storage stalled: twice the order-to-fill p99 bar, and some twice
-/// the longest a healthy Azure runner held a probe that appended and synced a page over 1,536 seconds,
-/// 29 ms.
+/// The shortest block, or hold of the log's syncs, that shows the storage stalled: twice the
+/// order-to-fill p99 bar, and some twice the longest a healthy Azure runner held a probe that appended and
+/// synced a page over 1,536 seconds, 29 ms.
 const STALLED: Duration = Duration::from_millis(50);
 /// How long before the generator begins taking a window's samples a block must have ended to count in
 /// it: the orders and frames a stall held leave once it ends, and reach the generator within a few
@@ -96,15 +107,25 @@ pub(super) struct Block {
 }
 
 /// What the probe saw over a window: its longest block, the median of its blocks and how many were
-/// `STALLED` or longer (both over the blocks the longest is taken from, reported only, never judged),
-/// what the disks under its file did over the window, and the window's length in seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// `STALLED` or longer (both over the blocks the longest is taken from, reported only), each of those
+/// `STALLED` or longer with when its write ended, what the disks under its file did over the window, and
+/// the window's length in seconds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Storage {
     pub block: Block,
     pub median: Duration,
     pub slow: usize,
+    pub stalls: Vec<Stall>,
     pub window: Waited,
     pub secs: f64,
+}
+
+/// A block of the probe of `STALLED` or longer, and how many microseconds before the window's cut its
+/// write ended, so the node's side places it on its own clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Stall {
+    pub block: Block,
+    pub ended_us_before_cut: u64,
 }
 
 impl Drop for Probe {
@@ -185,24 +206,30 @@ impl Shared {
 
     /// The window whose samples were begun at `begun` and taken by `cut`, the disks' totals then being
     /// `host`: its longest block of those that ended `MARGIN` or more before `begun`, with the median and
-    /// the count of `STALLED` or longer of the same blocks, and what the disks
-    /// did since the last cut. A block that ended after the cut is kept for the next window, and one that
-    /// ended between counts in neither.
+    /// the count of `STALLED` or longer of the same blocks, those blocks with when they ended, and what the
+    /// disks did since the last cut. A block that ended after the cut is kept for the next window, and one
+    /// that ended between counts in neither.
     fn take(&self, begun: Instant, cut: Instant, host: Waits) -> Storage {
         let mut blocks = self.blocks.lock().expect("the probe's blocks");
         let (window, secs) = (host.since(&blocks.host), cut.saturating_duration_since(blocks.since).as_secs_f64());
         let in_time = |ended: &Instant| ended.checked_add(MARGIN).is_some_and(|counted| counted <= begun);
-        let counted: Vec<Block> =
-            blocks.ended.iter().filter(|(ended, _)| in_time(ended)).map(|(_, block)| *block).collect();
-        let block = counted.iter().copied().max_by_key(|block| block.blocked).unwrap_or_default();
-        let mut sorted: Vec<Duration> = counted.iter().map(|block| block.blocked).collect();
+        let counted: Vec<(Instant, Block)> = blocks.ended.iter().filter(|(ended, _)| in_time(ended)).copied().collect();
+        let block = counted.iter().map(|(_, block)| *block).max_by_key(|block| block.blocked).unwrap_or_default();
+        let mut sorted: Vec<Duration> = counted.iter().map(|(_, block)| block.blocked).collect();
         sorted.sort_unstable();
         // The upper median of an even count.
         let median = sorted.get(sorted.len() / 2).copied().unwrap_or_default();
         let slow = sorted.iter().filter(|blocked| **blocked >= STALLED).count();
+        let before_cut =
+            |ended: Instant| u64::try_from(cut.saturating_duration_since(ended).as_micros()).unwrap_or(u64::MAX);
+        let stalls = counted
+            .iter()
+            .filter(|(_, block)| block.blocked >= STALLED)
+            .map(|(ended, block)| Stall { block: *block, ended_us_before_cut: before_cut(*ended) })
+            .collect();
         blocks.ended.retain(|(ended, _)| *ended > cut);
         (blocks.since, blocks.host) = (cut, host);
-        Storage { block, median, slow, window, secs }
+        Storage { block, median, slow, stalls, window, secs }
     }
 }
 
@@ -274,32 +301,74 @@ pub(super) fn describe(reading: Option<&Storage>) -> String {
     )
 }
 
-/// Why the runner's storage excuses a window with `breaches`, if it does: the probe's longest block over
-/// it, in `storage`, shows the storage stalled on its own, and every breach is an order-to-fill or
-/// stream-lag tail over its bar by no more than that block.
-pub(super) fn excuse(breaches: &[Breach], storage: &Storage) -> Option<String> {
-    let (block, during) = (&storage.block, storage.block.host.disk_io?);
-    let window = storage.window.disk_io?;
-    let (blocked_ms, blocked_us) = (block.blocked.as_secs_f64() * 1e3, block.blocked.as_micros());
-    // A flush may destage writes the node made earlier, so a write held behind one shows the node's load
-    // as much as the storage's.
-    let on_storage = block.blocked >= STALLED && during.flushes == 0;
+/// When each of `storage`'s stalls held the storage on its own, on the clock of a window cut at `cut`:
+/// each block of at least `STALLED` over which the disks under the probe's file completed no flush, which
+/// may destage writes the node made earlier, and less than half the I/O and bytes a second they completed
+/// over the window, reads and discards included, so they stalled rather than worked through a load, the
+/// node's included.
+pub(super) fn stalled_at(storage: &Storage, cut: Instant) -> Vec<(Instant, Instant)> {
+    let at = |stall: &Stall| {
+        let ended = cut.checked_sub(Duration::from_micros(stall.ended_us_before_cut)).unwrap_or(cut);
+        (ended.checked_sub(stall.block.blocked).unwrap_or(ended), ended)
+    };
+    storage.stalls.iter().filter(|stall| on_its_own(&stall.block, storage)).map(at).collect()
+}
+
+/// Whether the disks under the probe's file stalled on their own over `block`, of a window `storage` read:
+/// it lasted at least `STALLED`, with no flush and under half the window's I/O and bytes a second.
+fn on_its_own(block: &Block, storage: &Storage) -> bool {
+    let (Some(during), Some(window)) = (block.host.disk_io, storage.window.disk_io) else { return false };
     // Under half the window's rate: `during / blocked < over_window / window / 2`, in whole microseconds.
-    let window_us = (storage.secs * 1e6) as u128;
+    let (blocked_us, window_us) = (block.blocked.as_micros(), (storage.secs * 1e6) as u128);
     let slower =
         |during: u64, over_window: u64| u128::from(during) * window_us * 2 < u128::from(over_window) * blocked_us;
-    let stalled = on_storage && slower(during.ops, window.ops) && slower(during.bytes, window.bytes);
-    let explained = |breach: &Breach| {
-        let per_ms = if breach.budget.ends_with("_ms") { 1.0 } else { 1e3 };
-        held_by_a_stall(breach) && breach.figure <= breach.bar + blocked_ms * per_ms
+    block.blocked >= STALLED
+        && during.flushes == 0
+        && slower(during.ops, window.ops)
+        && slower(during.bytes, window.bytes)
+}
+
+/// Why the runner's storage excuses a window with `breaches`, if it does: the probe saw the storage stall on
+/// its own, in `storage`, the log's syncs that ran through those stalls, `held` (`syncs::LogSyncs::take`),
+/// held a command at least `STALLED`, and every breach is one they explain (`explained`).
+pub(super) fn excuse(breaches: &[Breach], storage: &Storage, held: &Held) -> Option<String> {
+    let block = storage
+        .stalls
+        .iter()
+        .map(|stall| stall.block)
+        .filter(|block| on_its_own(block, storage))
+        .max_by_key(|block| block.blocked)?;
+    let log_stalled = held.longest >= STALLED;
+    if !(log_stalled && !breaches.is_empty() && breaches.iter().all(|breach| explained(breach, held))) {
+        return None;
+    }
+    let waited = if breaches.iter().any(|breach| breach.quantile == "p50") {
+        format!(", {:.1} ms at the median over the window", held.median.as_secs_f64() * 1e3)
+    } else {
+        String::new()
     };
-    (stalled && !breaches.is_empty() && breaches.iter().all(explained)).then(|| {
-        format!(
-            "the probe's write blocked {blocked_ms:.0} ms, its disks completing {} I/Os and no flush meanwhile, \
-             against {} in the window",
-            during.ops, window.ops
-        )
-    })
+    let (during, window) = (block.host.disk_io?, storage.window.disk_io?);
+    Some(format!(
+        "the probe's write blocked {:.0} ms, its disks completing {} I/Os and no flush meanwhile, against {} in \
+         the window, and the log's syncs through the stalls it saw held a command up to {:.0} ms{waited}",
+        block.blocked.as_secs_f64() * 1e3,
+        during.ops,
+        window.ops,
+        held.longest.as_secs_f64() * 1e3
+    ))
+}
+
+/// Whether the log's syncs through the probe's stalls over a window, `held`, explain `breach`: an
+/// order-to-fill or stream-lag tail over its bar by no more than their longest hold, or an order-to-fill
+/// median over its bar by no more than their median hold over the window, which is itself at least the bar.
+fn explained(breach: &Breach, held: &Held) -> bool {
+    // In the breach's unit: whole microseconds, or milliseconds.
+    let unit = |hold: Duration| hold.as_micros() as f64 / if breach.budget.ends_with("_ms") { 1e3 } else { 1.0 };
+    let tail = held_by_a_stall(breach) && breach.figure <= breach.bar + unit(held.longest);
+    let median = (breach.budget, breach.quantile) == ("order_to_fill_us", "p50")
+        && unit(held.median) >= breach.bar
+        && breach.figure <= breach.bar + unit(held.median);
+    tail || median
 }
 
 /// Whether `breach` is a tail a stall of the storage can hold: an order-to-fill or stream-lag p99 or p999.
