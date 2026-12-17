@@ -68,6 +68,8 @@ export USDC=0x...                       # custody.evm.usdc
 export TIMELOCK=0x...                   # the vault's governance(): cast call $VAULT 'governance()(address)'
 export PQ_VERIFIER=0x...                # the vault's ML-DSA-65 verifier: cast call $VAULT 'pqVerifier()(address)'
 export PQ_KEY_STORE=0x...               # its key store: cast call $PQ_VERIFIER 'keyStore()(address)'
+export SCHEDULE=0x...                   # the operator schedule, if rotation contracts are deployed: cast call $REGISTRY 'schedule()(address)'
+export SCHEDULE_BLOCK=...               # the block that deployed it, from its deployment's receipt
 export RPC=https://...                  # one custody provider, for these reads
 export SECRETS=host:port                # the delivery listener, as the host forwards tee.sealing.secrets.listen
 export OPERATOR_PQ_KEY_FILE=...         # only with operator.pq_public_key: the key file that pq-keygen wrote
@@ -449,16 +451,56 @@ every key the vault checks then must already be in the replacement's store.
    `$NEW_PQ_KEY_STORE` for `$PQ_KEY_STORE`. The epoch's key id is
    `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`; its key is the `pq_public_key` of the
    attestation of the trading server that holds the vault's signer, and a pending `setSigner`'s is that of the
-   enclave it installs. A store that already holds a key changes nothing. Deploy too the key of every standby
-   record a promotion could install, promotable now or not: a record whose release approval was withdrawn becomes
-   promotable again once it is restored, and a promotion installs the recorded pair. The replacement checks that
-   epoch's checkpoints, withdrawals and heads, and that key's vouches, against its blob in `$NEW_PQ_KEY_STORE`. For
-   each candidate the registry lists, `cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)'
-   <candidate> --rpc-url $RPC` prints the record's key, then its `pqKeyId`; a zero key is no record. The record's
-   public key is the `pqPublicKey` of the schedule's latest `StandbyRegistered` event for the candidate, whose
-   `pqKeyId` is the same.
+   enclave it installs. A store that already holds a key changes nothing.
+
+   Deploy too the key of every standby record a promotion could install, promotable now or not, and of a
+   delisted candidate too: a record whose release approval was withdrawn stays in the schedule and becomes
+   promotable again once the approval is restored, and a promotion installs the recorded pair, so every
+   checkpoint, withdrawal and binding head of the new epoch reverts with `InvalidPqSignature` unless the
+   replacement's store holds that key. The registry lists only the candidates it still approves, so take the
+   candidates from the schedule's whole `StandbyRegistered` history instead. A candidate's record is
+   `standbyOf(address)(address,bytes32,bytes32,uint64)`, its key, `pqKeyId`, release and registration time, and
+   a promotion deletes it (`StandbyConsumed`), so a zero key is no record: the candidate registered none, or its
+   record was consumed. The record names the key by its `pqKeyId`; the key is the `pqPublicKey` of the latest
+   `StandbyRegistered` event for the candidate with that `pqKeyId`. This lists each unconsumed record's candidate,
+   `pqKeyId` and key, and checks that each key hashes to its `pqKeyId`:
+
+   ```shell
+   cast logs --address $SCHEDULE --from-block $SCHEDULE_BLOCK 'StandbyRegistered(address indexed,address indexed,bytes32 indexed,address,bytes32,bytes)' --rpc-url $RPC --json > standby-registered.json
+   for TOPIC in $(jq -r '.[].topics[1]' standby-registered.json | sort -u); do
+     CANDIDATE=$(cast parse-bytes32-address $TOPIC)
+     RECORD=$(cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' $CANDIDATE --rpc-url $RPC)
+     [ "$(sed -n 1p <<< "$RECORD")" = 0x0000000000000000000000000000000000000000 ] && continue
+     PQ_ID=$(sed -n 2p <<< "$RECORD")
+     for DATA in $(jq -r --arg c $TOPIC '[.[] | select(.topics[1] == $c)] | reverse | .[].data' standby-registered.json); do
+       DECODED=$(cast abi-decode 'f()(address,bytes32,bytes)' $DATA)
+       [ "$(sed -n 2p <<< "$DECODED")" = $PQ_ID ] || continue
+       KEY=$(sed -n 3p <<< "$DECODED")
+       [ "$(cast keccak $KEY)" = $PQ_ID ] && echo "$CANDIDATE $PQ_ID $(xxd -r -p <<< ${KEY#0x} | base64 | tr -d '\n')" || echo "$CANDIDATE $PQ_ID MISMATCH"
+       break
+     done
+   done | tee standby-keys.txt
+   ```
+
+   Each line names a candidate, its `pqKeyId` and its public key in base64, the format of `$PQ_KEY` in
+   [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key). **If a line prints `MISMATCH`, or a candidate
+   with a record prints no line, stop:** its registration event is not in the range read, so check
+   `$SCHEDULE_BLOCK` and the provider's block-range limit, as [List the timelock's pending
+   calls](#list-the-timelocks-pending-calls) describes. A key the store already holds, the epoch's among them,
+   changes nothing when deployed again, and a record whose key was once the vault's signer is never promotable
+   (`promotable` returns zero for it), so the list may hold keys that need nothing.
 
    **Changes the live system.** The owner must approve each transaction.
+
+   Deploy each key on the list into `$NEW_PQ_KEY_STORE`, as step 2 of
+   [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) does, with `$PQ_KEY` set to the line's key:
+
+   ```shell
+   cast send $NEW_PQ_KEY_STORE 'deploy(bytes)' 0x$(echo "$PQ_KEY" | base64 -d | xxd -p | tr -d '\n') --gas-limit 21000000 --rpc-url $RPC --account <account>
+   ```
+
+   The replacement checks an epoch's checkpoints, withdrawals and heads, and that epoch's key's vouches, against
+   the key's blob in `$NEW_PQ_KEY_STORE`.
 
 5. **Check the replacement**, as a reviewer of the timelock proposal does too.
 
@@ -549,10 +591,16 @@ every key the vault checks then must already be in the replacement's store.
 
 7. **Before the executor runs it,** list the pending calls again, as step 2 does, and deploy and check in
    `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Deploy too
-   the `pqPublicKey` of every `StandbyRegistered` event the schedule emitted since step 4, as step 4 does: a
-   registration stores its blob in the store of the verifier in use when it lands. Read the
+   the `pqPublicKey` of every `StandbyRegistered` event the schedule emitted since step 4 read it, as step 4
+   does, whatever candidate it names: a registration stores its blob in the store of the verifier in use when it
+   lands. Read the
    epoch's key id again too and check its blob in `$NEW_PQ_KEY_STORE`, as step 6 does, for a `setSigner` that
-   executed since. Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
+   executed since.
+
+   **Changes the live system.** The owner must approve each key deployment, and, as a separate yes, the
+   execution of the repoint, which the executor sends.
+
+   Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to
    the replacement's.
 
@@ -561,6 +609,8 @@ every key the vault checks then must already be in the replacement's store.
    step 4 does: a registration that landed in between stored its blob in the old store. A key the new store already
    holds changes nothing. Until its blob is there, a promotion of that key's member gives an epoch whose
    checkpoints, withdrawals and binding heads fail.
+
+   **Changes the live system.** The owner must approve each key deployment.
 
 ## Chain finality
 

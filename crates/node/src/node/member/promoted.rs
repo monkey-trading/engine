@@ -130,8 +130,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             return Err(refuse_start(standby, &promotion, e).await);
         }
         // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
-        // so every run end in the log stays sealed. A signer that wrote no seal, a release from before them, keeps
-        // the copy's tip.
+        // so every run end in the log stays sealed. A copy that already ends on that seal is kept whole; one with no
+        // seal of the signer was refused above.
         if let Some(clean) = provisional(follower.replica()) {
             warn!(to = clean.seq, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
             let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
