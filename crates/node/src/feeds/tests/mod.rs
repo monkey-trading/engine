@@ -15,6 +15,7 @@ mod hours;
 mod kraken_support;
 mod late;
 pub(crate) mod link;
+mod locked;
 mod loss_trigger;
 mod mock;
 mod quiet;
@@ -467,18 +468,18 @@ fn books_no_working_venue_could_show_are_refused() {
     let refused = [
         ("unsubscribed symbol", book("SOL/USD", "100", "101", 1)),
         ("crossed", book("BTC/USD", "101", "100", 1)),
-        ("crossed", book("BTC/USD", "100", "100", 1)),
+        ("locked", book("BTC/USD", "100", "100", 1)),
         ("out of range", book("BTC/USD", "0", "100", 1)),
         ("out of range", book("BTC/USD", "100", "1000000000.1", 1)),
         ("before the epoch", book("BTC/USD", "100", "101", -1)),
         ("than any clock error", book("BTC/USD", "100", "101", NOW + DAY + 1)),
     ];
     for (expected, book) in refused {
-        let err = to_quote(Venue::Kraken, &markets, book, NOW).unwrap_err();
+        let err = to_quote(Venue::Kraken, false, &markets, book, NOW).unwrap_err();
         assert!(err.contains(expected), "expected {expected:?}, got {err}");
     }
     // A time up to a day ahead is a clock error, not a corrupt one, and passes; the mid truncates
     // toward zero at the ninth decimal.
-    let accepted = to_quote(Venue::Kraken, &markets, book("BTC/USD", "100", "100.000000001", NOW + DAY), NOW);
+    let accepted = to_quote(Venue::Kraken, false, &markets, book("BTC/USD", "100", "100.000000001", NOW + DAY), NOW);
     assert_eq!(accepted, Ok(("BTC/USD".to_owned(), quote(Venue::Kraken, "100", NOW + DAY))));
 }

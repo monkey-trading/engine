@@ -17,13 +17,17 @@ use crate::feeds::venue::{Book, Instrument};
 const MAX_PLAUSIBLE_LEAD_MS: Millis = 24 * 60 * 60 * 1_000;
 
 /// The venue's mid for one book, as a quote for the instrument its symbol names, with the symbol,
-/// refusing a book no working venue could show at host time `now`.
+/// refusing a book no working venue could show at host time `now`. A `consolidated` feed (see
+/// `VenueConnection::consolidated`) may show a locked book, bid equal to ask, which is priced at that
+/// price; any other feed's locked book is refused.
 /// Error cases:
 /// - the symbol is not one this connection subscribed to
-/// - the bid or ask is outside the valid input range, or the book is crossed or locked
+/// - the bid or ask is outside the valid input range, or the book is crossed, or locked on a feed
+///   that is not consolidated
 /// - the timestamp is implausible (see `check_time`)
 pub(in crate::feeds) fn to_quote(
     venue: Venue,
+    consolidated: bool,
     instruments: &BTreeMap<String, Instrument>,
     book: Book,
     now: Millis,
@@ -33,8 +37,11 @@ pub(in crate::feeds) fn to_quote(
     if !bid.is_valid_input() || !ask.is_valid_input() {
         return Err(format!("{symbol} bid {bid} or ask {ask} out of range"));
     }
-    if bid >= ask {
+    if bid > ask {
         return Err(format!("{symbol} book crossed: bid {bid}, ask {ask}"));
+    }
+    if bid == ask && !consolidated {
+        return Err(format!("{symbol} book locked: bid {bid}, ask {ask}"));
     }
     check_time(&symbol, ts, now)?;
     let mid = mid_of(bid, ask);

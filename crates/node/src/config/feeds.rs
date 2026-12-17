@@ -16,9 +16,12 @@ use crate::config::{SecretName, SecretValue};
 use crate::feeds::check_cme_symbol;
 
 /// Massive's real-time WebSocket endpoints, one per asset class, by path.
-const MASSIVE_PATHS: [&str; 3] = ["/forex", "/futures", "/stocks"];
+const MASSIVE_PATHS: [&str; 3] = ["/forex", "/futures", MASSIVE_STOCKS_PATH];
 /// Alpaca's consolidated (SIP) stock feed: the quotes of every US exchange, not one venue's.
 const ALPACA_SIP_PATH: &str = "/v2/sip";
+/// Massive's stock feed, whose `Q` quotes are the NBBO across the US exchanges. Its forex feed quotes
+/// FX and its futures feed the contracts of one exchange group each.
+const MASSIVE_STOCKS_PATH: &str = "/stocks";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -393,6 +396,24 @@ impl VenuesSection {
 }
 
 impl VenueConnection {
+    /// Whether this feed's quotes are a national best bid and offer across exchanges, where the best
+    /// bid on one exchange may equal the best ask on another (a locked market), as opposed to one
+    /// venue's own book, where equal sides mean the stream is broken. Alpaca's SIP feed and Massive's
+    /// stocks feed are consolidated; Coinbase, Kraken, Bitstamp, CME, TraderMade and Massive's forex
+    /// and futures feeds are not.
+    pub fn consolidated(&self) -> bool {
+        match self.venue {
+            Venue::Alpaca => true,
+            Venue::Massive => self.url.parse::<Uri>().is_ok_and(|uri| uri.path() == MASSIVE_STOCKS_PATH),
+            Venue::Bitstamp
+            | Venue::Cme
+            | Venue::Coinbase
+            | Venue::CoinbaseExchange
+            | Venue::Kraken
+            | Venue::Tradermade => false,
+        }
+    }
+
     /// Checks the endpoint, and any token endpoint, is the venue's own, over TLS.
     /// Error cases:
     /// - as for `VenuesSection::validate`

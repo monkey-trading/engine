@@ -57,7 +57,7 @@ impl VenueFeed {
             return Ok(());
         }
         for book in books {
-            match to_quote(self.conn.venue, &self.instruments, book, now) {
+            match to_quote(self.conn.venue, self.conn.consolidated(), &self.instruments, book, now) {
                 Ok((symbol, quote)) => match self.take_book(&symbol, quote, now, buffered) {
                     Ok(ts) => {
                         self.delay.note_read(&symbol, ts, self.timing.max_delay);
