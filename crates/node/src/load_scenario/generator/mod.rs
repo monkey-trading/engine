@@ -288,7 +288,7 @@ impl Scheduler {
             let figures = samples.figures();
             let ago = |at: Instant| u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
             let taken = Taken { begun_us_ago: ago(begun), cut_us_ago: ago(cut) };
-            report(&Line::Window { leg: leg.name.clone(), index, figures, storage, taken });
+            report(&Line::Window { leg: leg.name.clone(), index, figures, storage: storage.map(Box::new), taken });
             all.merge(samples);
         };
         loop {

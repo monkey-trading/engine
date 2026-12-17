@@ -96,7 +96,7 @@ pub(super) enum Line {
     Start { leg: String, multiple: f64 },
     /// A window of the leg has ended, with what the storage probe saw over it, None with no probe, and when
     /// its samples were taken.
-    Window { leg: String, index: u32, figures: Figures, storage: Option<Storage>, taken: Taken },
+    Window { leg: String, index: u32, figures: Figures, storage: Option<Box<Storage>>, taken: Taken },
     /// The leg has ended and its replies are in.
     End { leg: String, multiple: f64, figures: Figures },
 }

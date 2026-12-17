@@ -13,8 +13,8 @@
 //! host's tasks waited on storage and for a CPU and the I/O its disks completed, where the host
 //! reports them, so a window broken by a disk or a core stall says so. Each window also prints the
 //! storage probe's longest block, the median of its blocks and how many were stalls (reported only), the
-//! longest the log's syncs held a command and their median hold (`syncs`), and whether a stall of the
-//! runner's own storage excuses it. The
+//! log's longest and median holds through those stalls and its longest of any (`syncs`), and whether a
+//! stall of the runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -27,9 +27,8 @@
 //! The launch and ten-times legs pass only within the bar, on their second run if their first broke it
 //! (`rerun`), under the tolerance for a loaded runner that `sequencer::wait_bench::price_wait_budget`
 //! grants (`report::tolerate`), also in the windows a stall of the runner's own storage, shown by a probe
-//! apart from the node and as long as the log's own syncs held, does not excuse (`storage`); a leg with
-//! fewer than three windows left to
-//! judge once the storage's are excused, a stall's neighbours included, is inconclusive and runs again
+//! apart from the node and as long as the log's syncs through it held, does not excuse (`storage`); a leg
+//! with fewer than three windows left to judge once the storage's are excused, a stall's neighbours included, is inconclusive and runs again
 //! too (`rerun::inconclusive`). On CI the order-to-fill and
 //! stream-lag bars are scaled by the runner's measured speed (`ENGINE_BENCH_SCALE_TO_RUNNER`,
 //! `common::rerun`), printed on each leg's lines. They pass only
@@ -338,18 +337,19 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 );
                 (start, window, windows) = (Snapshot::take(&node.metrics), Snapshot::take(&node.metrics), Vec::new());
                 resident.reset();
-                // The log's syncs from before the leg hold none of its orders.
-                let now = Instant::now();
-                log_syncs.take(now, now);
+                log_syncs.start(Instant::now());
             }
             Line::Window { leg, index, figures, storage: reading, taken } => {
-                // The generator's samples were taken a little before its line arrived.
+                // The generator's samples were taken a little before its line arrived, and the log's holds
+                // count through the stalls its probe saw.
                 let (begun, cut) = taken.at(Instant::now());
-                let held = log_syncs.take(begun, cut);
+                let reading = reading.as_deref();
+                let stalls = reading.map(|reading| storage::stalled_at(reading, cut)).unwrap_or_default();
+                let held = log_syncs.take(begun, cut, &stalls);
                 let now = Snapshot::take(&node.metrics);
                 let delta = now.since(&window);
                 let breaches = judge(&figures, &delta);
-                let excused = reading.as_ref().and_then(|reading| storage::excuse(&breaches, reading, &held));
+                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held));
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \
@@ -358,8 +358,8 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                     probe_off_said = true;
                 }
                 // The probe's longest block, its median and slow blocks, and what its disks did, and the log's
-                // longest and median holds.
-                let probe = storage::describe(reading.as_ref());
+                // holds.
+                let probe = storage::describe(reading);
                 println!(
                     "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} log={} excused={excused:?}",
                     window_figures(&delta),
