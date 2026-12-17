@@ -11,17 +11,18 @@ withdrawals are held.
 adds accessors reading out the leaf writes a root takes. At 100,000 accounts a typical command's
 step measured 20 to 30 million SP1 cycles and 73 to 157 million RISC Zero user cycles, and with the
 step's check of subtrees off a witness's paths, which the measurements predate, is estimated at 21
-to 34 million and 92 to 220 million. RISC Zero proved 853 padded cycles per CPU-second here, from
-which a typical step is estimated at about 39 CPU-hours, about 1.6 hours if a 24-core host's cores
-each do the work of one here. SP1's CPU prover passed this study's 8,000 MiB memory cap even on an
-82 KB program, so its proving time is not measured. **The step as built does not prove the state's
-transition:** the step checks the entries a witness gives against the state root, but nothing shows
-the witness holds every holder, order, account entry or market the command reads, so a witness can
-leave out one that changes the result, and the step then proves a false post-state root. Making the
-witness complete needs a decision, and four options and their costs are below. Commands that walk
-every holder or account, the rollover, the 10-minute emission period close and the other mass
-events, cost about 0.9 million SP1 cycles per account, and a crash's close-outs read thousands of
-accounts in one price; each must first be bounded to a few hundred or a few thousand accounts a
+to 34 million and 92 to 220 million. RISC Zero proved 816 padded cycles per CPU-second here, from
+which a typical step is estimated at about 41 CPU-hours, about 1.7 hours if a 24-core host's cores
+each do the work of one here, and the costliest ordinary command measured at about 6.3 hours, past
+the dispute's 6-hour proof budget. SP1's CPU prover passed this study's 8,000 MiB memory cap even on
+an 82 KB program, so its proving time is not measured. **The step as built does not prove the
+state's transition:** the step checks the entries a witness gives against the state root, but
+nothing shows the witness holds every holder, order, account entry or market the command reads, so a
+witness can leave out one that changes the result, and the step then proves a false post-state root.
+Making the witness complete needs a decision, and four options and their costs are below. Commands
+that walk every holder or account, the rollover, the 10-minute emission period close and the other
+mass events, cost about 0.9 million SP1 cycles per account, and a crash's close-outs read thousands
+of accounts in one price; each must first be bounded to a few hundred or a few thousand accounts a
 command. A direct STARK verifier on the EVM, built up from measured parts, is estimated at 270 to
 550 million gas for RISC Zero's succinct proof, 9 to 18 transactions at Arbitrum's 32 million gas,
 almost all of it Poseidon2 hashing.
@@ -122,16 +123,16 @@ Proofs ran on the CPU alone, one at a time, under the 8,000 MiB cap, on an Apple
 
 SP1's documentation asks for 16 GB or more for core and compressed proofs, and its prover passed the
 cap on both programs tried before it produced a proof, so no SP1 proof fits this machine's budget.
-RISC Zero proved the loop's 17 padded segments, 4.46M cycles, at 853 cycles per CPU-second and 6,443
+RISC Zero proved the loop's 17 segments, 4.26M cycles padded, at 816 cycles per CPU-second and 6,158
 a second of wall time, with the work spread over about 7.5 cores. The loop barely pages, so the
 estimates below take each step's padding from its own execution at 2^20-cycle segments (8% to 10%)
 and assume the prover's rate per padded cycle holds there; the steps are estimated at:
 
 | Step | RISC Zero user cycles, with the subtree check | CPU time | This laptop, as loaded | 24-core SEV-SNP host class | 64-core cloud instance |
 | --- | --- | --- | --- | --- | --- |
-| A typical command (an order) | 111.5M | 39 h | 5.2 h | 1.6 h | 37 min |
-| The costliest ordinary command measured (the close-out of an account holding every market) | 404.2M | 144 h | 19.1 h | 6.0 h | 2.3 h |
-| The whole state at 100,000 accounts | about 450 billion | about 157,000 h | | about 6,500 h | about 2,450 h |
+| A typical command (an order) | 111.5M | 41 h | 5.5 h | 1.7 h | 39 min |
+| The costliest ordinary command measured (the close-out of an account holding every market) | 404.2M | 151 h | 20.0 h | 6.3 h, past the 6-hour budget | 2.4 h |
+| The whole state at 100,000 accounts | about 450 billion | about 164,000 h | | about 6,800 h | about 2,570 h |
 
 The last two columns divide the CPU time by the cores, as if a core there did a core's work here and
 the prover kept every core busy; neither was measured. RISC Zero proves its segments one after
@@ -172,17 +173,17 @@ Every walk costs 0.4 to 3.8 million SP1 cycles per account it carries, 37 to 117
 at 100,000 accounts; a crash costs more per account because each close-out fills. The protocol
 activation and the stress level change touch only market state and the derived indexes here, and
 cost what an ordinary command does. At RISC Zero's measured rate a 64-core instance would prove
-about 1.2 billion padded RISC Zero cycles in 6 hours, about 1.1 billion user cycles, about 230
+about 1.1 billion padded RISC Zero cycles in 6 hours, about 1.0 billion user cycles, about 220
 accounts of these walks at 4.5 to 4.8 million RISC Zero cycles each; if SP1 proved its cycles at the
-same rate, about 1,200 accounts at 0.9 million SP1 cycles each. Both are estimates from the rate
+same rate, about 1,100 accounts at 0.9 million SP1 cycles each. Both are estimates from the rate
 measured here. A binary payout is one holding, and the benchmark's book holds 3.6 a holder: a payout
 costs about 0.10 million SP1 and 0.40 million RISC Zero cycles, so the same budget carries about
-2,700 to 10,500 payouts at that mix.
+2,600 to 10,000 payouts at that mix.
 
 Each walk needs splitting to that many accounts a command first, each a protocol version. Splitting
 the work is not enough: each command of a split walk must also read only its slice, so the state
 must carry a committed cursor and a committed count of what is left. The binary settlement's split
-(`MAX_BINARY_PAYOUTS_PER_COMMAND`, 50,000 payouts a command, 5 to 18 times what these rates carry)
+(`MAX_BINARY_PAYOUTS_PER_COMMAND`, 50,000 payouts a command, 5 to 19 times what these rates carry)
 takes its slice from the holders index and counts the holders left from it, so a command still reads
 every unpaid holder; the senior notes' bound (`MAX_NOTE_EPOCHS_PER_COMMAND`, 4) limits epochs a
 command, and each epoch still walks every holder. Both need the cursor and the count. The holders
@@ -206,9 +207,10 @@ each entry, but not the sets a command walks, nor which of an account's own entr
   checks only when the witness gives them, so a witness can give an account without its volume book
   and the step computes as if it had none;
 - the sets outside the accounts: the markets, each a leaf keyed by its id, which no leaf lists
-  although `Engine::house_nav` and the house's exposure sum over every one, and likewise the pending
-  markouts, corporate actions, withdrawal queue and the other keyed sets; a witness that leaves out
-  a market with clients' unrealised PnL changes the NAV every cap and the house-loss trigger read.
+  although `Engine::house_nav` and the house's exposure sum over every one, and likewise the sets a
+  command walks, scans or tests for emptiness (option 4's description below lists them); a witness
+  that leaves out a market with clients' unrealised PnL changes the NAV every cap and the house-loss
+  trigger read.
 
 A price that should close out an account, fill an order or fire a stop does none of it when the
 witness leaves that account or order out, and the step proves the post-state root of the entries it
@@ -238,10 +240,10 @@ says.
 
 | Option | Protocol change | A step's proof at 100,000 accounts | Other cost |
 | --- | --- | --- | --- |
-| 1. The whole state in one proof | none | about 91 billion SP1 cycles or 450 billion RISC Zero cycles | executing it passed the 8,000 MiB cap in SP1's executor and ran RISC Zero's guest out of memory under its default allocator; proving it in RISC Zero is estimated at 157,000 CPU-hours |
+| 1. The whole state in one proof | none | about 91 billion SP1 cycles or 450 billion RISC Zero cycles | executing it passed the 8,000 MiB cap in SP1's executor and ran RISC Zero's guest out of memory under its default allocator; proving it in RISC Zero is estimated at 164,000 CPU-hours |
 | 2. Commit the derived sets to the root in key order, so a witness proves a range complete | a version per set: the close-out keys, the trigger, level and trail books, the holders, the binary holders, each owner's sub-accounts, each account's orders, and the market ids and the other sets a command walks | the pruned witness's 21 to 88 million SP1 cycles (with the subtree check, estimated), plus two paths per range | at the books' 4.5 positions and 8.2 to 8.6 resting orders an account (`book-counts.txt`), a 100,000-account book's sets add about 2.2 million leaves to today's 2.59 million (two ends of each position's close-out key, a holder per position, a trigger per order); a rollover re-keys every position, and moving a key in key order removes its old leaf and writes a new one, so about 1.8 million leaf writes beside its 100,000, and its root work grows from 0.78 s to about 15 s, twenty times, at the 7.8 µs a leaf measured here (`root_work_100k.txt`, from `tests/commands.rs` at 100,000 accounts run without `CAPTURE_DIR`, since a capture takes the post-state root itself); the index's keying rules and its keying allowance's queue become protocol |
-| 3. Bisect into the zkVM's execution: RISC Zero proves each segment from a Merkle root of the guest's memory to the next, so the game narrows a disagreement over the full-state step to one segment | none | one 2^20-cycle segment, about 20 CPU-minutes at the rate above | each side executes the full-state guest, about 450 billion RISC Zero cycles, about 64 minutes at the 118 million cycles a second its executor ran here; about 19 more halvings, up to 19 more hours at 30-minute moves; RISC Zero 3.2.0 or later; the state must fit RISC Zero's 3 GiB guest memory, which the 100,000-account state overflowed with the default allocator |
-| 4. A witness from each side: each posts the accounts it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; and the market ids and a count of each other set a command walks in the remaining state's leaf | the pruned witness plus up to 2N accounts, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each account's address and for each key a command looks up, each proved present or absent | one more move in the game; every command's reads bounded by N, walks and price commands alike; N chosen so 2N accounts fit the proof budget; sound only while an account outside a family-closed superset of a command's reads never changes its result |
+| 3. Bisect into the zkVM's execution: RISC Zero proves each segment from a Merkle root of the guest's memory to the next, so the game narrows a disagreement over the full-state step to one segment | none | one 2^20-cycle segment, about 21 CPU-minutes at the rate above | each side executes the full-state guest, about 450 billion RISC Zero cycles, about 64 minutes at the 118 million cycles a second its executor ran here; about 19 more halvings, up to 19 more hours at 30-minute moves; RISC Zero 3.2.0 or later; the state must fit RISC Zero's 3 GiB guest memory, which the 100,000-account state overflowed with the default allocator |
+| 4. A witness from each side: each posts the accounts it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; the market ids and a count of each set a command walks; a count or flag for each set a command tests for emptiness; and for the sets a command scans, an award advisory lookup, the next award id, a queue of unpaid awards, the custody receipts' indexes and the notes queue's head and tail | the pruned witness plus up to 2N accounts, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each account's address, for each key a command looks up and for each committed count, flag or queue it reads, each proved present or absent | one more move in the game; every command's reads bounded by N, walks and price commands alike; N chosen so 2N accounts fit the proof budget; sound only while an account outside a family-closed superset of a command's reads never changes its result |
 
 Option 4 decides by the union: the honest side lists every account the command reads, which it finds
 by replaying natively, and adding genuine accounts to that list does not change the step's result,
@@ -264,16 +266,39 @@ can cost eleven.
 Each account in the union must also be complete: the step derives the key of every leaf kind keyed
 by the account's address, and of its levels and open times from its counted positions, and requires
 each leaf given or proven absent; only its orders, keyed by a global order id, need a count, kept in
-a leaf of its own so the account leaf the vault's exit verifier rehashes stays as it is. Outside the
-accounts the step treats two kinds of set differently:
+a leaf of its own so the account leaf the vault's exit verifier rehashes stays as it is.
 
-- Sets a command walks, the markets, the pending markouts, the withdrawal queue and the pending and
-  held deposits, are given whole and checked complete against counts in the remaining state's leaf.
-- Sets a command only looks up by a key it can name, the credited and staking references, deposit
-  receipts and transactions, withdrawal approvals, corporate references and awards, only grow, and
-  counting them would make every witness carry the whole history: the launch book alone holds
-  100,000 credited fund references, about 2 MB, which the pruned witnesses here leave out. The step
-  proves each looked-up key present or absent instead.
+Outside the accounts, what the step needs depends on the operation, not the set, and every set must
+be audited for each operation a command performs on it:
+
+- **A lookup by a key the command names**, whether a credited, staking or corporate reference, a
+  deposit receipt, a withdrawal approval or an award, takes a proof that the key is present or
+  absent. These sets only grow, and the launch book alone holds 100,000 credited fund references,
+  about 2 MB, so a step must never need them whole.
+- **An emptiness check** needs a committed count or flag: an unsigned operator command is refused
+  once the credited references or the deposits are not empty, opening the senior notes once the
+  credited references or the accounts are not empty, a carried genesis once the staking references,
+  the awards, the credited references or the deposits are not, and the legacy-credit migration tests
+  the legacy deposits.
+- **A scan** needs a committed structure that makes its result checkable. Approving an award scans
+  every award for the same advisory and takes the next id from the set's length, and paying awards
+  scans for those still owed, so option 4 needs a committed advisory lookup, a committed next id and
+  a committed queue of unpaid awards. Custody credits read indexes rebuilt from every retained
+  receipt, the receipts above the finalised frontier by deposit id and the terminal holds, which one
+  receipt cannot rebuild, so those indexes must be committed: the first grows with the receipts not
+  yet final, the second with the terminal holds the receipt history retains. Activating custody
+  finality scans the credited references for legacy ones, and a legacy credit's finality scans the
+  deposit transactions under its transaction's prefix, which need a committed count and an ordered
+  range respectively.
+- **A walk** gives the set whole, checked complete against a committed count: the markets, the
+  pending markouts, the withdrawal queue, the pending and held deposits and the pending corporate
+  actions, which the corporate timeline walks. The senior notes' redemption queue is read at its
+  ends, its first ticket to pay and its last to date the next, and a holding does not name its
+  ticket, so the queue's head and tail must be committed with it.
+
+Each of these is a small fixed leaf, a count, a flag, an id or a queue's ends, written by the
+commands that change it, except the award queue and the deposit indexes, which grow with what they
+hold; the step's cost for each is a path, or the walked set it already carries.
 
 The state outside the accounts was 95 KB in every pruned witness here at 1,000 to 100,000 accounts
 because the pruning drops each credited and staking reference that names no kept account; the senior
@@ -412,10 +437,10 @@ the step's proof then has its 6-hour budget:
 
 | | Bisection | Step's proof, estimated (RISC Zero, 24-core host) | Hold |
 | --- | --- | --- | --- |
-| A typical command | up to 17 h | about 1.6 h | about 19 h |
-| The costliest ordinary command measured | up to 17 h | about 6.0 h, the budget's edge | about 23 h |
+| A typical command | up to 17 h | about 1.7 h | about 19 h |
+| The costliest ordinary command measured | up to 17 h | about 6.3 h, past the 6-hour budget | about 23 h |
 | A mass event at 100,000 accounts | up to 17 h | far past 6 h until bounded | unbounded until bounded |
-| Option 3's segment game | up to 36 h | one segment, about 20 CPU-minutes | about 36 h |
+| Option 3's segment game | up to 36 h | one segment, about 21 CPU-minutes | about 36 h |
 | Option 4's extra move | up to 17.5 h | within the 6-hour budget, by the choice of N | up to about 23.5 h |
 
 Withdrawals and claims proven against the held checkpoint or a later one wait that long, and older
@@ -432,23 +457,25 @@ For the replay dispute's build, which waits on this study:
    the entries it is given, and a liar could prove a false root by leaving out an account, an order,
    one of an account's own entries or a market. The study recommends option 4, a witness from each
    side whose union, closed over each account's family, the step proves. It needs one protocol
-   version: a leaf of its own counting each account's resting orders, and the market ids and a count
-   of each other set a command walks in the remaining state's leaf. It keeps today's account leaf,
+   version: a leaf of its own counting each account's resting orders; the market ids and a count of
+   each set a command walks; a count or flag for each set a command tests for emptiness; and, for
+   the sets a command scans, an award advisory lookup, the next award id, a queue of unpaid awards,
+   the custody receipts' indexes and the notes queue's head and tail. It keeps today's account leaf,
    indexes and exit verifier, and costs a step the pruned witness plus up to 2N accounts and a
-   presence or absence proof for each leaf kind of each account and for each key a command looks up.
-   Its soundness rests on the property that every genuine superset of the accounts a command reads,
-   closed under families, gives the same result; the build must argue it for every command kind and
-   keep a differential test for each (the union of a pruned witness with random genuine accounts and
-   their families giving the same root, and a listed sub-account without its owner refused), beside
-   a test that a witness missing one of an account's entries is refused. Option 4 also needs every
-   command's reads bounded by N, price commands included, which item 3 covers. Option 2 gives the
-   same proof size on a structural guarantee, at the cost of about 2.2 million more leaves, a
-   protocol version per derived set and about twenty times the rollover's root work; it is the
-   choice if a property of the engine's code is not an acceptable basis for a soundness argument.
-   Options 1 and 3 do not work at 100,000 accounts: option 1 is estimated at 157,000 CPU-hours a
-   proof in RISC Zero, and option 3 adds up to 19 hours to the hold and ties the game to RISC Zero's
-   segment format and its 3 GiB guest memory, which the 100,000-account state ran out of under the
-   default allocator.
+   presence or absence proof for each leaf kind of each account, each key a command looks up and
+   each committed count, flag or queue it reads. Its soundness rests on the property that every
+   genuine superset of the accounts a command reads, closed under families, gives the same result;
+   the build must argue it for every command kind and keep a differential test for each (the union
+   of a pruned witness with random genuine accounts and their families giving the same root, and a
+   listed sub-account without its owner refused), beside a test that a witness missing one of an
+   account's entries is refused. Option 4 also needs every command's reads bounded by N, price
+   commands included, which item 3 covers. Option 2 gives the same proof size on a structural
+   guarantee, at the cost of about 2.2 million more leaves, a protocol version per derived set and
+   about twenty times the rollover's root work; it is the choice if a property of the engine's code
+   is not an acceptable basis for a soundness argument. Options 1 and 3 do not work at 100,000
+   accounts: option 1 is estimated at 164,000 CPU-hours a proof in RISC Zero, and option 3 adds up
+   to 19 hours to the hold and ties the game to RISC Zero's segment format and its 3 GiB guest
+   memory, which the 100,000-account state ran out of under the default allocator.
 2. **Measure SP1's CPU proving time on a machine with at least 16 GB before choosing the zkVM, and
    choose the zkVM with the fewer CPU-hours per step on the same host, SP1 if they are close.** SP1
    runs the engine in 0.19 to 0.38 of RISC Zero's cycles here (its keccak syscall and 64-bit
@@ -457,16 +484,18 @@ For the replay dispute's build, which waits on this study:
    address space against RISC Zero's 3 GiB, and fixed its latest bugs in releases before the one
    measured, while RISC Zero 3.1.0 is affected by a critical forged-receipt bug published on
    2026-12-15. The operator's SEV-SNP host class, with 93 GiB on the test host, can run the same
-   `prove` command. RISC Zero 3.2.0 is the fallback: a typical step is estimated at about 1.6 hours
-   on that host class at the rate measured here.
+   `prove` command. RISC Zero 3.2.0 is the fallback: a typical step is estimated at about 1.7 hours
+   on that host class at the rate measured here, and the costliest ordinary command measured at
+   about 6.3 hours, past the 6-hour budget, so that host class needs more cores or that command a
+   bound.
 3. **Bound every command's reads first**, each a protocol version. The walks, from the list under
    [Commands whose work grows with state](#commands-whose-work-grows-with-state), split across
    commands with a committed cursor and a committed count of what is left, so that each command
    reads only its slice. The emission period close comes first: it runs every ten minutes over the
    accounts with a result in the period. At RISC Zero's measured rate a 64-core instance would prove
-   about 230 accounts in 6 hours; if SP1 proved its cycles at the same rate, it would carry about
-   1,200. The binary settlement's split needs the cursor and the count too, and its 50,000 payouts a
-   command are 5 to 18 times the 2,700 to 10,500 payouts the same budget carries at the benchmark's
+   about 220 accounts in 6 hours; if SP1 proved its cycles at the same rate, it would carry about
+   1,100. The binary settlement's split needs the cursor and the count too, and its 50,000 payouts a
+   command are 5 to 19 times the 2,600 to 10,000 payouts the same budget carries at the benchmark's
    mix. A price's close-outs, fills and triggered orders are bounded too, about 24,000 accounts in a
    crash at 100,000 by the line measured here; deferring close-outs past the bound while the price
    moves changes who absorbs the loss, a risk decision of its own, apart from the walks.
