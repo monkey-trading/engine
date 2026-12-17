@@ -103,9 +103,12 @@ fn a_turn_takes_the_ml_dsa_key_id_its_set_named_and_its_pair_signs_from_its_boun
     );
     assert_eq!(h.engine.daily_turns().assigned[&turn].admin_pq_key_id, Some(pq_id(FIRST_SEED)));
     h.advance_to(begins);
+    // At the boundary, before any command applies the handover, the pair `/v1/admin` admits beside the one in
+    // effect is the turn's.
+    let pair = Operator { address: key(FIRST_SEED), pq_key_id: Some(pq_id(FIRST_SEED)), ..before };
+    assert_eq!(h.engine.due_operator(h.ts), Some(pair), "the turn's pair is due from its boundary");
     let events = h.cmd(Command::Tick);
     assert!(!events.iter().any(|event| matches!(event, Event::TurnRefused { .. })), "{events:?}");
-    let pair = Operator { address: key(FIRST_SEED), pq_key_id: Some(pq_id(FIRST_SEED)), ..before };
     assert_eq!(h.engine.operator().copied(), Some(pair));
     assert_eq!(signed_by_pair(&mut h, FIRST_SEED, FIRST_SEED), Some(Event::AdminApplied));
     assert!(matches!(signed_by(&mut h, OPERATOR_SEED), Some(Event::AdminRejected { .. })));
@@ -202,6 +205,7 @@ fn before_v111_a_mirrors_ml_dsa_key_id_is_set_aside_and_the_address_alone_is_ref
 
     h.advance_to(at);
     finalised(&mut h, at);
+    assert_eq!(h.engine.due_operator(h.ts), None, "an address alone is refused when due, so it signs nothing");
     let events = h.cmd(Command::Tick);
     assert!(events.iter().any(|event| matches!(event, Event::ElectionRefused { .. })), "{events:?}");
     let operator = h.engine.operator().copied().expect("an operator");
@@ -220,6 +224,10 @@ fn waiting_elections_due_together_refuse_an_address_alone_and_hand_over_the_last
     assert_eq!(h.engine.operator_election().waiting.len(), 1);
     h.advance_to(first_at + 60_000);
     finalised(&mut h, first_at + 60_000);
+    // Before any command takes them in turn, the pair due is the last election's, which the walk hands over after
+    // refusing the first's address alone.
+    let due = h.engine.due_operator(h.ts).expect("the last election's pair is due");
+    assert_eq!((due.address, due.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
     let events = h.cmd(Command::Tick);
     let refused: Vec<&Event> =
         events.iter().filter(|event| matches!(event, Event::ElectionRefused { epoch: 1, .. })).collect();
@@ -229,6 +237,25 @@ fn waiting_elections_due_together_refuse_an_address_alone_and_hand_over_the_last
     assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
     assert_eq!(h.engine.operator_candidate(), Some(candidate(SECOND_SEED)));
     assert_eq!(h.engine.due_operator(h.ts), None, "nothing more is due");
+}
+
+#[test]
+fn waiting_elections_due_together_name_the_pair_the_walk_leaves_when_the_last_names_an_address_alone() {
+    // The first election names a pair and the second, waiting behind it, an address alone: the walk hands over the
+    // first's pair and refuses the second, so the pair due before any command is the first's, not the last's.
+    let mut h = rotating_at(ProtocolVersion::V111);
+    let first_at = h.ts + REGISTRY_NOTICE_MS;
+    elect(&mut h, 1, FIRST_SEED, Some(pq_id(FIRST_SEED)), first_at);
+    elect(&mut h, 2, SECOND_SEED, None, first_at + 60_000);
+    assert_eq!(h.engine.operator_election().waiting.len(), 1);
+    h.advance_to(first_at + 60_000);
+    finalised(&mut h, first_at + 60_000);
+    let due = h.engine.due_operator(h.ts).expect("the first election's pair is due");
+    assert_eq!((due.address, due.pq_key_id), (key(FIRST_SEED), Some(pq_id(FIRST_SEED))));
+    let events = h.cmd(Command::Tick);
+    assert!(events.iter().any(|event| matches!(event, Event::ElectionRefused { epoch: 2, .. })), "{events:?}");
+    let operator = h.engine.operator().copied().expect("an operator");
+    assert_eq!((operator.address, operator.pq_key_id), (key(FIRST_SEED), Some(pq_id(FIRST_SEED))));
 }
 
 // ── Helpers ──
