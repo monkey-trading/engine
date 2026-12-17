@@ -193,11 +193,10 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice One past the highest deposit id the exit root holds; every deposit from it on is
     /// refunded, but for those `exitRefundableGap` marks.
     uint64 public exitDepositCursor;
-    /// @notice The seq of the checkpoint the exit froze, whose root every registration and refund proves against
-    /// (`CheckpointStore.checkpointRoots`); zero, with no root, while no checkpoint was past its challenge window
-    /// when the exit started.
+    /// @notice The seq and root of the checkpoint the exit froze, which every registration and refund proves
+    /// against; both zero while no checkpoint was past its challenge window when the exit started.
     uint64 public exitSeq;
-    bytes32 private exitRoot;
+    bytes32 public exitRoot;
     /// @notice The deposit ids below the cursor the exit root does not hold, which it refunds.
     mapping(uint256 id => bool refundable) public exitRefundableGap;
     /// @notice USDC base units the exit still owes as refunds of deposits the root does not hold, or
@@ -743,8 +742,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice The root a claim proves against, a distribution's here and an emission's at `MonkeyMinter`:
     /// checkpoint `seq`'s, once the vault has recorded it and its challenge window has passed, in the signer
     /// epoch still in force. A rotation or a guardian's retirement ends the claims on every earlier root, and
-    /// the next signer's first checkpoint proves at least as much. Reverts `UnknownCheckpoint`,
-    /// `ChallengeWindowOpen`, `InvalidSignerEpoch` or `NoSigner`.
+    /// the next signer's first checkpoint proves at least as much. Reverts, in this order, `UnknownCheckpoint`,
+    /// `InvalidSignerEpoch`, `NoSigner` or `ChallengeWindowOpen`.
     function claimRoot(uint64 seq) public view returns (bytes32) {
         return checkpointStore.claimRoot(seq);
     }
