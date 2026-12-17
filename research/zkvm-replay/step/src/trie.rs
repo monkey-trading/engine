@@ -276,8 +276,8 @@ mod tests {
 
     #[test]
     fn a_lone_leaf_cannot_pass_as_an_opaque_subtree() {
-        // Keys 1 and 2 under a part for key 1: removing key 1 lifts its lone sibling only if the part
-        // shows the sibling as a leaf.
+        // A part for key 1 holds at least one leaf off its path (asserted below); removing key 1 must lift
+        // whatever lone leaf it leaves, which the part can only do when it shows that leaf as a leaf.
         let (_, full) = tree(&[1, 2, 3, 4, 5, 6, 7, 8]);
         let removed = key(1);
         let mut part = full.part(&[removed]);
