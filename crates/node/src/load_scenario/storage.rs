@@ -37,7 +37,7 @@
 //! and the log's hold counted in it may not reach, so a window beside an excused one whose every breach
 //! is a tail a stall can hold is covered with it (`covered`). A leg with fewer than `MIN_JUDGED` of its
 //! windows left to judge measured too little to say either way: it is inconclusive and runs again on the
-//! same node (`rerun`). A host
+//! same node (`rerun`), unless a median broke in one of them, which fails it. A host
 //! whose scheduler counts no thread's time, that names no disk under the probe's file or whose filesystem takes no direct writes runs no
 //! probe, since it could excuse nothing.
 

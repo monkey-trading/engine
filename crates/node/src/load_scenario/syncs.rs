@@ -188,8 +188,8 @@ mod tests {
         (LogSyncs::new(epoch), at, [(epoch, at(60_000))])
     }
 
-    /// A command staged as a 300 ms sync began waits for it and the 250 ms sync after it. One staged while
-    /// the thread idles after a sync starts the next at once, so a sync after an idle holds only itself.
+    /// A command staged as a 300 ms sync began waits for it and the 250 ms sync after it. The hold of a sync
+    /// is its own and the one before it, whatever ran between them: the idle between them is not counted.
     #[test]
     fn the_longest_hold_is_two_syncs_in_a_row() {
         let (syncs, at, stalled) = timed();
