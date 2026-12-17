@@ -12,8 +12,9 @@ use crate::load_scenario::{MISSES, Run, Window, storage};
 /// it is allowed its share of misses, as the soak allows. An excuse can only pass a budget the tolerance
 /// fails, never fail one it passes. Every window keeps its place, so a breach names its own window; a
 /// run whose every window the storage covered, and that broke the tolerance, measured nothing and is
-/// inconclusive. A budget the storage's excuses touched, left with fewer than `MIN_JUDGED` windows to
-/// judge, is neither failed nor passed (see `inconclusive`).
+/// inconclusive. A tail or the busy share the storage's excuses touched, left with fewer than `MIN_JUDGED`
+/// windows to judge, is neither failed nor passed (see `inconclusive`); a median, which holds in every
+/// window, fails on a breach in any window left to judge, whatever the storage excused around it.
 pub(super) fn failed(run: &Run) -> Vec<String> {
     assess(run).0
 }
@@ -58,7 +59,8 @@ fn assess(run: &Run) -> (Vec<String>, bool) {
             .iter()
             .zip(&covered)
             .any(|(w, covered)| *covered && w.breaches.iter().any(|breach| of_budget(&breach)));
-        if !over.is_empty() && judged < storage::MIN_JUDGED && touched {
+        // Too few windows to say how often a tail missed; a median may miss in none, so one window decides.
+        if !over.is_empty() && judged < storage::MIN_JUDGED && touched && budget.1 != "p50" {
             unsure = true;
             continue;
         }
@@ -276,6 +278,21 @@ mod tests {
         slow.windows[2] = unexcused(vec![median]);
         assert_eq!(storage::covered(&slow.windows), [false, true, false, false, false]);
         assert_eq!(storage::covered(&leg("E.x.E").windows), [true, false, false, false, true]);
+    }
+
+    /// A median breach in a window the storage did not excuse fails the leg, even when the storage excused
+    /// a median elsewhere and left fewer than `MIN_JUDGED` windows to judge: a median may miss in none.
+    #[test]
+    fn a_judged_median_breach_fails_however_few_windows_the_storage_left() {
+        let median = Breach { budget: "order_to_fill_us", quantile: "p50", figure: 9_000.0, bar: 7_195.0 };
+        let mut run = leg("EE...");
+        run.windows[0].breaches.push(median.clone());
+        run.windows[2] = unexcused(vec![tail()]);
+        run.windows[3] = unexcused(vec![median]);
+        assert_eq!(storage::covered(&run.windows), [true, true, true, false, false]);
+        let why = failed(&run);
+        assert!(why.len() == 1 && why[0].starts_with("window 3: order_to_fill_us p50"), "{why:?}");
+        assert!(!inconclusive(&run));
     }
 
     #[test]

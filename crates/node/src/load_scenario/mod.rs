@@ -28,8 +28,9 @@
 //! (`rerun`), under the tolerance for a loaded runner that `sequencer::wait_bench::price_wait_budget`
 //! grants (`report::tolerate`), also in the windows a stall of the runner's own storage, shown by a probe
 //! apart from the node and as long as the log's syncs through it held, does not excuse (`storage`); a leg
-//! with fewer than three windows left to judge once the storage's are excused, a stall's neighbours included, is inconclusive and runs again
-//! too (`rerun::inconclusive`). On CI the order-to-fill and
+//! with fewer than three windows left to judge once the storage's are excused, a stall's neighbours
+//! included, is inconclusive and runs again too (`rerun::inconclusive`), unless a median broke in one of
+//! them. On CI the order-to-fill and
 //! stream-lag bars are scaled by the runner's measured speed (`ENGINE_BENCH_SCALE_TO_RUNNER`,
 //! `common::rerun`), printed on each leg's lines. They pass only
 //! if they measured what they claim (`report::unmeasured`): every request answered 200 with no

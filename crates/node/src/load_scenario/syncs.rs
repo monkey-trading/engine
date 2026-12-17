@@ -64,7 +64,7 @@ struct Span {
 pub(super) struct Held {
     pub longest: Duration,
     pub median: Duration,
-    pub unbound: Duration,
+    pub longest_any: Duration,
     pub syncs: usize,
 }
 
@@ -114,8 +114,8 @@ impl LogSyncs {
             .collect();
         let hold = |span: &Span| span.before + span.own;
         let longest = spans.iter().filter(|span| span.stalled).map(hold).max().unwrap_or_default();
-        let unbound = spans.iter().map(hold).max().unwrap_or_default();
-        Held { longest, median: median_hold(&spans, longest), unbound, syncs: spans.len() }
+        let longest_any = spans.iter().map(hold).max().unwrap_or_default();
+        Held { longest, median: median_hold(&spans, longest), longest_any, syncs: spans.len() }
     }
 
     /// Moves the cut to `cut`, keeping the syncs that ended after it with the one before them, and returns
@@ -171,7 +171,7 @@ pub(super) fn describe(held: &Held) -> String {
         "[stalled_hold_ms={} median_stalled_hold_ms={:.1} any_hold_ms={} syncs={}]",
         held.longest.as_millis(),
         held.median.as_secs_f64() * 1e3,
-        held.unbound.as_millis(),
+        held.longest_any.as_millis(),
         held.syncs
     )
 }
@@ -224,7 +224,7 @@ mod tests {
         slow.record(at(1_400), at(1_401));
         let held = slow.take(at(24_000), at(24_300), &stalled);
         let hold = Duration::from_millis(301);
-        assert_eq!(held, Held { longest: hold, median: Duration::from_millis(101), unbound: hold, syncs: 3 });
+        assert_eq!(held, Held { longest: hold, median: Duration::from_millis(101), longest_any: hold, syncs: 3 });
         let line = "[stalled_hold_ms=301 median_stalled_hold_ms=101.0 any_hold_ms=301 syncs=3]";
         assert_eq!(describe(&held), line);
     }
@@ -242,8 +242,8 @@ mod tests {
         }
         syncs.record(at(10_060), at(10_061));
         let held = syncs.take(at(24_000), at(24_300), &[(at(10_010), at(10_050))]);
-        let (stalled, unbound) = (Duration::from_millis(61), Duration::from_millis(151));
-        assert_eq!(held, Held { longest: stalled, median: Duration::ZERO, unbound, syncs: 6 });
+        let (stalled, longest_any) = (Duration::from_millis(61), Duration::from_millis(151));
+        assert_eq!(held, Held { longest: stalled, median: Duration::ZERO, longest_any, syncs: 6 });
         let (slow, at, _) = timed();
         slow.record(at(1_000), at(1_300));
         slow.record(at(1_300), at(1_301));

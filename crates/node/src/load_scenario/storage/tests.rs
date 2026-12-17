@@ -33,7 +33,7 @@ fn breach(budget: &'static str, quantile: &'static str, figure: f64, bar: f64) -
 /// the window's time.
 fn held(longest_ms: u64, median_us: u64) -> Held {
     let (longest, median) = (Duration::from_millis(longest_ms), Duration::from_micros(median_us));
-    Held { longest, median, unbound: longest, syncs: 2_000 }
+    Held { longest, median, longest_any: longest, syncs: 2_000 }
 }
 
 /// The log's syncs over a window the probe's 240 ms stall broke: as long a hold through it, and a healthy
