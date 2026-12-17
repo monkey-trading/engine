@@ -83,7 +83,7 @@ fn a_frame_with_an_altered_message_time_or_version_fails() {
     for (what, altered, error) in [
         ("message", SignedFrame { msg: frame.msg.replace("0:0", "0:1"), ..frame.clone() }, Error::WrongSigner),
         ("time", SignedFrame { time: frame.time + 1, ..frame.clone() }, Error::WrongSigner),
-        ("version 1", SignedFrame { v: CLASSICAL_FRAME_VERSION, ..frame.clone() }, Error::UnsupportedVersion(1)),
+        ("version 1", SignedFrame { v: 1, ..frame.clone() }, Error::UnsupportedVersion(1)),
         ("version 3", SignedFrame { v: 3, ..frame.clone() }, Error::UnsupportedVersion(3)),
     ] {
         assert_eq!(verifier(&key).verify(&altered, 0), Err(error), "an altered {what}");
@@ -171,29 +171,6 @@ fn a_hybrid_verifier_requires_points_whatever_the_frames_carry() {
 }
 
 #[test]
-fn a_classical_only_verifier_takes_the_alphas_frames_by_ecdsa_alone() {
-    let key = TestKey::new(0x43);
-    let classical = Signer::classical_only(key.address());
-    let alpha: Vec<SignedFrame> = frames(&key, connection(), 3, 0, |_| false)
-        .into_iter()
-        .map(|frame| SignedFrame { v: CLASSICAL_FRAME_VERSION, ..frame })
-        .collect();
-    let mut verifier = FrameVerifier::new(classical.clone(), DEPLOYMENT, connection(), HEARTBEAT);
-    assert!(alpha.iter().all(|frame| verifier.verify(frame, 0).is_ok()));
-    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(2), None));
-    assert_eq!(verifier.check(u64::MAX), Ok(()));
-
-    // It reads no `pq`, so a version-2 frame's, even a malformed one, changes nothing.
-    let mut points = frames(&key, connection(), 2, 0, every);
-    points[1].pq = Some("not base64".into());
-    let mut verifier = FrameVerifier::new(classical, DEPLOYMENT, connection(), HEARTBEAT);
-    assert!(points.iter().all(|frame| verifier.verify(frame, 0).is_ok()));
-    let unknown = SignedFrame { v: 3, ..frames(&key, connection(), 1, 0, every).remove(0) };
-    let mut verifier = FrameVerifier::new(Signer::classical_only(key.address()), DEPLOYMENT, connection(), HEARTBEAT);
-    assert_eq!(verifier.verify(&unknown, 0), Err(Error::UnsupportedVersion(3)));
-}
-
-#[test]
 fn once_a_frame_fails_no_later_frame_verifies() {
     let key = TestKey::new(0x43);
     let sent = frames(&key, connection(), 2, 0, every);
@@ -259,11 +236,6 @@ fn a_bare_point_confirms_the_last_frame_verified_and_no_other() {
     sent.iter().for_each(|frame| verifier.verify(frame, 0).unwrap());
     assert_eq!(verifier.confirm(&point(2), BUDGET + 1), Err(Error::PqDeadline { oldest: 1, budget_ms: BUDGET }));
     assert_eq!(self::verifier(&key).confirm(&point(0), 0), Err(Error::MisplacedPoint { got: 0 }));
-    // A classical-only verifier reads no `pq`, but still holds the point to the last frame.
-    let mut classical = FrameVerifier::new(Signer::classical_only(key.address()), DEPLOYMENT, connection(), HEARTBEAT);
-    sent.iter().for_each(|frame| classical.verify(frame, 0).unwrap());
-    assert_eq!(classical.confirm(&BarePoint { n: 2, pq: "not base64".into() }, 0), Ok(()));
-    assert_eq!(classical.confirm(&point(1), 0), Err(Error::MisplacedPoint { got: 1 }));
 }
 
 #[test]

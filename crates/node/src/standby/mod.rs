@@ -151,12 +151,8 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
     info!(operator = %operator.origin, enclave = %operator.enclave, "standby following the operator in effect");
     // When the followed operator last moved: its successor may take a while to serve.
     let mut moved_at: Option<std::time::Instant> = None;
-    // The ML-DSA key `[standby]` names, which the operator's chain points verify under; the alpha's
-    // operator signs none.
-    let mut keys = match standby.pq_key_id {
-        Some(id) => OperatorKeys::named(id),
-        None => OperatorKeys::classical(),
-    };
+    // The ML-DSA key `[standby]` names, which the operator's chain points verify under.
+    let mut keys = OperatorKeys::named(standby.pq_key_id);
     // The operator each open episode paged, which its resolution names: a resolution under another
     // key would end no episode.
     let mut follow_failed: Option<String> = None;

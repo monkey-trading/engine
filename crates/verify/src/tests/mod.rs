@@ -10,8 +10,7 @@ mod versions;
 
 use crate::fixtures::*;
 use crate::{
-    Attestation, Bundles, RelayedCollateral, ReleaseManifest, SnpReport, VerifiedAttestation, verify_attestation,
-    verify_quote,
+    Attestation, RelayedCollateral, ReleaseManifest, SnpReport, VerifiedAttestation, verify_attestation, verify_quote,
 };
 
 #[test]
@@ -159,19 +158,8 @@ fn verify(
     collateral: &RelayedCollateral,
     now: i64,
 ) -> anyhow::Result<VerifiedAttestation> {
-    verify_as(attestation, releases, collateral, now, Bundles::Hybrid)
-}
-
-/// `verify` with the bundles a deployment takes.
-fn verify_as(
-    attestation: &Attestation,
-    releases: &[ReleaseManifest],
-    collateral: &RelayedCollateral,
-    now: i64,
-    bundles: Bundles,
-) -> anyhow::Result<VerifiedAttestation> {
     let root = pem_wrap(&collateral.root, "CERTIFICATE");
-    verify_attestation(attestation, releases, collateral, Some(&root), now, bundles)
+    verify_attestation(attestation, releases, collateral, Some(&root), now)
 }
 
 /// A fixed time inside every fixture's window: 2027-01-01.

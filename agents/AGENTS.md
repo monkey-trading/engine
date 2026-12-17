@@ -302,10 +302,10 @@ an index: load only the rule whose hint matches the current action.
   have passed, and a bare point over the last frame as trusted time halts the frames and before a message
   of `PQ_POINT_BYTES` or more, which goes alone, a point itself.
   `hybrid.rs` is the hybrid rule every verifier shares: a `Signer` is an address and an ML-DSA-65
-  `PqPublicKey` (its PQ key id the keccak-256 of the 1,952-byte key), or, only where a caller names
-  it, `Signer::classical_only`; `verify_hybrid` checks ECDSA over a digest first, then ML-DSA-65 (pure,
-  empty context, RustCrypto `ml-dsa` pinned `=0.1.2`) over `engine.hybrid.v1 ‖ digest`, the ML-DSA half
-  base64 in `X-Engine-Signature-PQ`; a crate-private `PqVerifier` seam lets the property test show an
+  `PqPublicKey` (its PQ key id the keccak-256 of the 1,952-byte key); `verify_hybrid` checks ECDSA over a
+  digest first, then ML-DSA-65 (pure, empty context, RustCrypto `ml-dsa` pinned `=0.1.2`) over
+  `engine.hybrid.v1 ‖ digest`, the ML-DSA half base64 in `X-Engine-Signature-PQ`, and `verify_pq` and
+  `verify_ecdsa` each half alone, for a protocol that checks the other apart or binds no ML-DSA key; a crate-private `PqVerifier` seam lets the property test show an
   always-true ML-DSA check cannot pass an invalid ECDSA half. The vectors carry FIPS 204's deterministic
   ML-DSA signatures, a response's and each chain point's, re-derived by the test.
 - **crates/verify/** — `engine-verify`: SEV-SNP attestation verification against a list of release
@@ -320,15 +320,13 @@ an index: load only the rule whose hint matches the current action.
   on RustCrypto (`p384`, `rsa`: RSASSA-PSS/SHA-384 and ECDSA P-384/SHA-384 only). Holds the
   attestation and bundle types the node builds (`attestation.rs`: bundle v2, `engine.attestation.v2`,
   binds the PQ key id of the ML-DSA-65 key the attestation serves as `pq_public_key`; bundle v1, the
-  alpha deployment's, is taken only under `Bundles::AlphaClassical`, which the caller's deployment sets,
-  never the served bundle), the
+  address alone, decoded only to be refused, by the mock reading too), the
   relayed collateral document, the pinned vendor roots, and, behind `test-fixtures`, the stand-in vendor
   chain the node's tests and `examples/verifier_fixtures.rs` use.
 - **crates/verify-wasm/** — `engine-verify-wasm`: `engine-verify` and `engine-wire` built for
   browsers with wasm-bindgen (`verifyAttestation` and the development-only `verifyMockAttestation`,
-  each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused unless `alphaClassical`;
-  `ExpectedSigner`, which takes the ML-DSA-65 key, or `ExpectedSigner.classicalOnly` for the alpha
-  deployment; `verifyResponse`, which takes the
+  each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused;
+  `ExpectedSigner`, which takes the ML-DSA-65 key; `verifyResponse`, which takes the
   `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame`, `confirmPoint` and `check` take
   the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
@@ -495,8 +493,8 @@ an index: load only the rule whose hint matches the current action.
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
-  verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for the alpha
-  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), which takes
+  verify-response`, which takes the ML-DSA key from `--pq-key` or `--attestation` (`PqKeyArgs`), and
+  `engine verify-frames` (`verify/answers.rs`), which takes
   the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, the account history index (SQLite, derived from the log, with each command's derived rows after its logged
   events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest sixteen commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
@@ -711,8 +709,7 @@ an index: load only the rule whose hint matches the current action.
   penalty the config names recorded once `V70` is in force, at a start or after a passed activation,
   and a start refused on a log recording others), the
   standby (`standby/`: a `--standby` node follows the operator in effect's signed stream, its chain points
-  under the ML-DSA key whose id `[standby] pq_key_id` names, or ECDSA alone for the alpha's
-  `alpha_classical`, and a member under the key the operator's attestation binds once its enclave's checks
+  under the ML-DSA key whose id `[standby] pq_key_id` names, and a member under the key the operator's attestation binds once its enclave's checks
   of the quote, the vault's signer and the release's owner, the named candidate or the newest head's, pass,
   held for the vault's signer and signer epoch, read every stint, across its followers and its own turns
   (`HeldKeys`), and seeded at a handover with the key the member handed over (`operator_key::seed`), so a new origin
@@ -1798,7 +1795,7 @@ an index: load only the rule whose hint matches the current action.
   on loopback; `dev-wasm-verifier.sh`, with its Node harness `dev-wasm-verifier.mjs`, the browser
   verifier scenario: the WebAssembly package and the `engine` CLI reach the same verdict and message
   on every attestation fixture, a v1 bundle's and a v2 bundle's with its ML-DSA key stripped or swapped
-  included, and every `engine-wire` vector, the hybrid ones and the named classical-only path included; `build-wasm-verifier.sh`, the browser
+  included, and every `engine-wire` vector; `build-wasm-verifier.sh`, the browser
   verifier's reproducible npm package build (`--dev` for the scenario);
   `dev-access-enforcement.sh` checks signed eligibility, a wallet's setup before its first deposit, the fresh-account budgets (a retry-later answer, a
   pending deposit past an empty share), the reuse of a screening decision (a first order waiting on the source, the next
@@ -2025,7 +2022,7 @@ Run from the repo root:
   vault's latestSeq> --state-root <its latestRoot>`; `--attestation <attestation.json>
   --release <release.toml> --processor <name>` additionally verifies an attestation against
   the release manifest and requires every checkpoint signer to be the enclave address it names, and its v2 bundle's
-  ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`, or `--classical-only` for the alpha;
+  ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`;
   the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
   the first and last of each run; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
@@ -2267,7 +2264,7 @@ Run from the repo root:
 - Verify a signed response or stream connection: `cargo run -p engine-node -- verify-response
   --signer <attested address> --chain-id <id> --vault <address> --challenge <64 hex> --path <path>
   --headers <curl -D file> --body <file>` with the ML-DSA key from `--attestation <file>` or `--pq-key
-  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames` with the same key options
+  <file>`, or `verify-frames` with the same key options
   and `--frames <one frame a line>`, `--arrivals <one millisecond arrival a line>` and
   `--heartbeat-interval-ms <ms>`; the cost benchmark, with a chain point's signature and the hybrid signature's sign and verify cost (run on the
   SEV-SNP host only with the owner's approval): `cargo test -p engine-node --lib signing_bench -- --ignored

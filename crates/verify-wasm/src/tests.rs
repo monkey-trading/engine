@@ -17,7 +17,6 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
         &collateral(&chain),
         NOW_MS,
         Some(pem(&chain.ark)),
-        None,
     )
     .unwrap();
 
@@ -25,8 +24,8 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
     assert_eq!(verified.release_name.as_deref(), Some("test-release-v1"));
     assert_eq!(verified.config_name.as_deref(), Some("node.toml"));
     assert_eq!(verified.enclave_address, format!("0x{}", "5e".repeat(20)));
-    assert_eq!(verified.pq_public_key, Some(pq_key(0x5e).to_base64()));
-    assert_eq!(verified.pq_key_id, Some(hex0x(&pq_key(0x5e).key_id())));
+    assert_eq!(verified.pq_public_key, pq_key(0x5e).to_base64());
+    assert_eq!(verified.pq_key_id, hex0x(&pq_key(0x5e).key_id()));
     assert_eq!(verified.tls_public_key_sha256, hex0x(&enclave.bundle.tls_public_key_sha256));
     // The fixture list runs 2024-01-01 to 2049-01-01, inside the certificates' window.
     assert_eq!(verified.valid_from_ms, Some(1_704_067_200_000.0));
@@ -34,28 +33,16 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
 }
 
 #[test]
-fn a_v1_bundle_verifies_only_under_the_alpha_flag_and_names_no_ml_dsa_key() {
+fn a_v1_bundle_never_verifies() {
     let (chain, enclave, _) = fixtures();
     let classical = engine_verify::AttestationBundle { pq_public_key: None, ..enclave.bundle };
     let quote = forged_report(&chain, LAUNCH_DIGEST, classical.report_data(), enclave.chip_id);
     let served = serde_json::to_string(&attestation(&classical, &quote)).unwrap();
-    let verified = verify_attestation(
-        &served,
-        vec![release_toml()],
-        &collateral(&chain),
-        NOW_MS,
-        Some(pem(&chain.ark)),
-        Some(true),
-    )
-    .unwrap();
-    assert_eq!((verified.pq_public_key, verified.pq_key_id), (None, None));
-    // Without the alpha's flag the same attestation is refused: the page's deployment decides.
-    for flag in [None, Some(false)] {
-        let refused =
-            verify_attestation(&served, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)), flag);
-        assert!(refused.err().is_some_and(|err| err.contains("configured for the alpha")), "{flag:?}");
-    }
-    assert_eq!(verified.enclave_address, format!("0x{}", "5e".repeat(20)));
+    let refused = verify_attestation(&served, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)));
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("the attestation is a v1 bundle, which binds no ML-DSA key, and no verifier takes one")
+    );
 }
 
 #[test]
@@ -66,7 +53,7 @@ fn the_returned_window_is_exactly_the_milliseconds_that_verify() {
     let collateral = String::from_utf8(collateral_of(&chain, &crl).to_json()).unwrap();
     let attestation = serde_json::to_string(&attestation).unwrap();
     let verify = |now_ms: f64| {
-        verify_attestation(&attestation, vec![release_toml()], &collateral, now_ms, Some(pem(&chain.ark)), None)
+        verify_attestation(&attestation, vec![release_toml()], &collateral, now_ms, Some(pem(&chain.ark)))
     };
     let verified = verify(1_811_808_000_000.0 + 3_600_000.0).unwrap();
     let (from, until) = (verified.valid_from_ms.unwrap(), verified.valid_until_ms.unwrap());
@@ -84,7 +71,7 @@ fn an_attestation_fails_with_the_verifiers_message_and_without_the_extra_root() 
     let mock = serde_json::to_string(&engine_verify::fixtures::attestation(&enclave.bundle, &mock_quote)).unwrap();
     let real = serde_json::to_string(&attestation).unwrap();
     let verify = |attestation: &str, now_ms: f64, root: Option<String>| {
-        verify_attestation(attestation, vec![release_toml()], &collateral(&chain), now_ms, root, None).err()
+        verify_attestation(attestation, vec![release_toml()], &collateral(&chain), now_ms, root).err()
     };
 
     assert_eq!(
@@ -101,8 +88,7 @@ fn an_attestation_fails_with_the_verifiers_message_and_without_the_extra_root() 
         verify(&real, 2_493_072_001_000.0, Some(pem(&chain.ark))).as_deref(),
         Some("revocation list is expired")
     );
-    let err =
-        verify_attestation(&real, vec!["name = 1".into()], &collateral(&chain), NOW_MS, None, None).err().unwrap();
+    let err = verify_attestation(&real, vec!["name = 1".into()], &collateral(&chain), NOW_MS, None).err().unwrap();
     assert!(err.starts_with("parsing manifest 0: "), "{err}");
 }
 
@@ -111,7 +97,7 @@ fn a_quote_is_held_to_the_cpu_models_its_manifest_lists_and_an_old_manifest_is_r
     let (chain, enclave, attestation) = fixtures();
     let attestation = serde_json::to_string(&attestation).unwrap();
     let verify = |manifest: String| {
-        verify_attestation(&attestation, vec![manifest], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)), None).err()
+        verify_attestation(&attestation, vec![manifest], &collateral(&chain), NOW_MS, Some(pem(&chain.ark))).err()
     };
     let genoa = release_toml().replace(PRODUCT_NAME, "Genoa-B1").replace("model = 0xa0", "model = 0x11");
     assert_eq!(
@@ -125,8 +111,7 @@ fn a_quote_is_held_to_the_cpu_models_its_manifest_lists_and_an_old_manifest_is_r
     assert!(err.starts_with("parsing manifest 0: the release manifest names no format, so it is format 1"), "{err}");
     let quote = forged_report_at(&chain, 2, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
     let version_2 = serde_json::to_string(&engine_verify::fixtures::attestation(&enclave.bundle, &quote)).unwrap();
-    let err =
-        verify_attestation(&version_2, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)), None);
+    let err = verify_attestation(&version_2, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)));
     assert!(err.err().unwrap().starts_with("the quote is a version 2 report"));
 }
 
@@ -136,7 +121,7 @@ fn reports_of_versions_5_and_6_verify_and_version_7_is_refused() {
     let chain = test_chain(enclave.chip_id, REPORTED_TCB);
     let verify = |quote: &[u8]| {
         let attestation = serde_json::to_string(&engine_verify::fixtures::attestation(&enclave.bundle, quote)).unwrap();
-        verify_attestation(&attestation, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)), None)
+        verify_attestation(&attestation, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)))
     };
     for version in [5, 6] {
         let quote = forged_report_at(&chain, version, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
@@ -169,7 +154,7 @@ fn a_mock_attestation_reads_only_through_the_mock_entry_point_and_says_so() {
         (None, None, None, None)
     );
     assert_eq!(read.enclave_address, hex0x(&enclave.bundle.enclave_address));
-    assert_eq!(read.pq_public_key, Some(pq_key(0x5e).to_base64()));
+    assert_eq!(read.pq_public_key, pq_key(0x5e).to_base64());
     let real = serde_json::to_string(&attestation).unwrap();
     assert_eq!(
         verify_mock_attestation(&real).err().as_deref(),
@@ -209,7 +194,7 @@ fn every_response_vector_ends_as_recorded() {
 }
 
 #[test]
-fn only_a_classical_only_signer_reads_a_response_without_its_ml_dsa_signature() {
+fn a_response_without_its_ml_dsa_signature_is_refused() {
     let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
     let v = vectors.responses.iter().find(|v| v.error.as_deref() == Some("missing_pq_signature")).unwrap();
     let verify = |expected: &ExpectedSigner| {
@@ -229,8 +214,6 @@ fn only_a_classical_only_signer_reads_a_response_without_its_ml_dsa_signature() 
     };
     let refused = verify(&vectors.expected(v.chain_id, &v.vault, &v.challenge)).err();
     assert_eq!(refused, Some(message_of("missing_pq_signature", None)));
-    let classical = ExpectedSigner::classical_only(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
-    assert!(verify(&classical).is_ok());
 }
 
 #[test]
@@ -322,15 +305,6 @@ fn a_page_checks_the_deadline_on_its_own_clock_and_a_silent_connection_fails() {
     for bad in [f64::NAN, f64::INFINITY, -1.0] {
         assert_eq!(verifier.check(bad), Err("nowMs is not a monotonic time".into()), "{bad}");
     }
-
-    // The alpha's identity reads no point and needs none.
-    let classical = ExpectedSigner::classical_only(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
-    let mut verifier = FrameVerifier::new(&classical, &v.path_and_query, None);
-    for frame in &v.frames {
-        verifier.verify_frame(&frame.to_string(), 0.0).unwrap();
-    }
-    assert_eq!((verifier.confirmed(), verifier.unconfirmed_from()), (Some(1), None));
-    assert_eq!(verifier.check(f64::MAX), Ok(()));
 }
 
 #[test]

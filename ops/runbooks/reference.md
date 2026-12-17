@@ -101,10 +101,7 @@ other than the attested enclave answers. Take the pin from an attestation that y
    the product under which AMD's key distribution service issues the host's certificates: `Milan`,
    or `Genoa` for a Genoa, Bergamo or Siena host. The verifier refuses a quote whose certificate
    names another product line, or whose CPU model the manifest does not list. The command exits with
-   status 0 and prints a line that begins `verified:`. For the alpha deployment, whose releases from
-   before the hybrid identity attest v1 bundles, add `--classical-only`. Never add it for another
-   deployment, whose attestations are v2 bundles: the flag lets a server drop its ML-DSA key by
-   serving an earlier attestation of the same address.
+   status 0 and prints a line that begins `verified:`.
 
 2. Set the pin, the signer and its ML-DSA-65 key from the verified attestation:
 
@@ -120,9 +117,7 @@ other than the attested enclave answers. Take the pin from an attestation that y
    verifier checked that the served `tls_public_key_sha256` is those bytes, so the two agree. `pq-key`
    holds the enclave's ML-DSA key, whose id the bundle binds, for `engine replay --pq-key`.
    `$PQ_KEY_ID`, the PQ key id, is the `ML-DSA key 0x…` that `verify-attestation` printed: the bundle
-   binds it, and the verifier checked that the served key hashes to it. The alpha deployment's v1
-   attestation carries no ML-DSA key, so `pq_public_key` is `null` and the last two exports do not apply:
-   its vault's `setSigner` takes the address alone.
+   binds it, and the verifier checked that the served key hashes to it.
 
 With `[tee.sealing]`, the TLS key survives restarts and upgrades, so the pin changes only when new
 keys are made, as [Key recovery](key-recovery.md) describes.
@@ -646,10 +641,7 @@ It prints, after the PQ cover, a line counting the ML-DSA halves that verify und
 under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch a
 promotion began, which holds no ML-DSA key, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
 signer epoch <epoch>: both halves verify under ML-DSA key id <id>`. A half that is missing or does not verify
-under its epoch's key fails the replay, naming its seq. For the alpha deployment, whose releases from before the hybrid
-identity attest v1 bundles, add `--classical-only`. Never add it for another deployment, whose
-attestations are v2 bundles: the flag lets a server drop its ML-DSA key by serving an earlier
-attestation of the same address.
+under its epoch's key fails the replay, naming its seq.
 
 The archive holds completed segments only. The segment still being written, which holds the newest
 instructions, is not in it.

@@ -2329,15 +2329,6 @@ Known limits:
   signer's first seal: such a log holds none to require. Its frames' chain points cover what it receives live.
 - `engine replay --snapshots` checks each range's seals apart and leaves the commands' cover unchecked across
   ranges.
-- A standby of the alpha deployment, configured with `[standby] alpha_classical`, follows by ECDSA
-  alone, as a client configured for the alpha reads its frames.
-- The alpha deployment's releases attest no ML-DSA key and sign their answers with ECDSA alone. A
-  verifier takes such an attestation, and those answers, only when it is configured for the alpha
-  deployment (`--classical-only`, `alphaClassical` and `ExpectedSigner.classicalOnly` in the browser
-  verifier, `node.alpha_classical` in `engine ct-watch`), never because of what a server serves. For
-  every other deployment it refuses a v1 attestation, so a server that serves an earlier v1
-  attestation of the same address cannot drop the ML-DSA half. A client configured for the alpha
-  trusts ECDSA alone for that deployment's answers.
 - RustCrypto's `ml-dsa` has had no independent audit. Its two published advisories, a timing leak on
   the signing side and accepted repeated hint indices, were fixed before the pinned version. Because
   both signatures are required, a flaw that accepted a forged ML-DSA signature would still leave the

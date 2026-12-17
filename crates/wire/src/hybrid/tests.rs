@@ -62,15 +62,18 @@ fn the_ml_dsa_half_signs_the_tagged_digest_with_an_empty_context() {
 }
 
 #[test]
-fn a_classical_only_identity_reads_the_ecdsa_half_alone() {
-    let key = TestKey::new(0x43);
-    let classical = Signer::classical_only(key.address());
+fn the_ecdsa_half_alone_verifies_only_as_the_addresss_over_the_digest() {
+    let (key, other) = (TestKey::new(0x43), TestKey::new(0x44));
     let ecdsa = key.sign_ecdsa(DIGEST);
-    for pq in [None, Some("not a signature"), Some(&key.sign_pq([0; 32])[..])] {
-        assert_eq!(verify_hybrid(&classical, &DIGEST, &ecdsa, pq), Ok(()), "{pq:?}");
+    assert_eq!(verify_ecdsa(&key.address(), &DIGEST, &ecdsa), Ok(()));
+    let refused = [
+        ("another key's signature", other.sign_ecdsa(DIGEST), DIGEST, Error::WrongSigner),
+        ("another digest", ecdsa.clone(), [0x5b; 32], Error::WrongSigner),
+        ("no 0x", ecdsa[2..].to_owned(), DIGEST, Error::MalformedSignature),
+    ];
+    for (what, ecdsa, digest, error) in refused {
+        assert_eq!(verify_ecdsa(&key.address(), &digest, &ecdsa), Err(error), "{what}");
     }
-    let other = TestKey::new(0x44).sign_ecdsa(DIGEST);
-    assert_eq!(verify_hybrid(&classical, &DIGEST, &other, None), Err(Error::WrongSigner));
 }
 
 #[test]

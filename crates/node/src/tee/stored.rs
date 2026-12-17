@@ -7,7 +7,7 @@
 use anyhow::{Context, anyhow, ensure};
 use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
-use engine_wire::{PqPublicKey, Signer, verify_hybrid};
+use engine_wire::{PqPublicKey, Signer, verify_ecdsa, verify_hybrid};
 use serde::{Deserialize, Serialize};
 
 use crate::tee::EnclaveKey;
@@ -67,8 +67,7 @@ pub(crate) fn verify_stored(
     let (key, digest) = carried(signed, digest)?;
     let address = expected.address;
     if expected.ecdsa_alone() {
-        let signer = Signer::classical_only(address.0);
-        return verify_hybrid(&signer, &digest, &signed.signature, None).map_err(|e| anyhow!("{address}: {e}"));
+        return verify_ecdsa(&address.0, &digest, &signed.signature).map_err(|e| anyhow!("{address}: {e}"));
     }
     let id = B256::from(key.key_id());
     ensure!(id == expected.pq_key_id, "it carries ML-DSA key id {id}, not {address}'s {}", expected.pq_key_id);

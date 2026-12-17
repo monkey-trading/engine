@@ -336,7 +336,7 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
             }
         })?;
         let quoted = B256::from(release.id());
-        let pq = identity.pq_key().cloned().context("an attestation binds the ML-DSA-65 key")?;
+        let pq = identity.pq_key().clone();
         let registered = registered_release(block, domain, member.candidate).await?;
         let read = |approved| Registration { registered, approved };
         if registered != Some(quoted) {

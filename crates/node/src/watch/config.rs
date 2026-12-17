@@ -58,12 +58,8 @@ pub struct FollowSection {
     #[serde(default)]
     pub bucket: Option<String>,
     /// The id of the ML-DSA-65 key the operators' attestation names, as `engine verify-attestation` prints it:
-    /// the stream's chain points verify under it. Every deployment's watcher names one but the alpha's.
-    #[serde(default)]
-    pub pq_key_id: Option<B256>,
-    /// Follow with ECDSA alone: true only for the alpha deployment, whose releases attest no ML-DSA key.
-    #[serde(default)]
-    pub alpha_classical: bool,
+    /// the stream's chain points verify under it.
+    pub pq_key_id: B256,
     /// Accept an operator's self-signed or private-CA certificate. Development only; a production build
     /// refuses it.
     #[serde(default)]
@@ -113,7 +109,7 @@ impl WatchConfig {
     /// - custody is not EVM, names fewer than three providers, or has a zero range, interval or timeout, or
     ///   its vault does not parse
     /// - no operator is named, a URL is not HTTPS (or loopback HTTP with `allow_mock`) or carries
-    ///   credentials, or neither `pq_key_id` nor `alpha_classical` is set, or both are
+    ///   credentials
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
@@ -138,10 +134,6 @@ impl WatchConfig {
         for origin in self.follow.operators.iter().chain(&self.follow.mirrors).chain(&self.follow.bucket) {
             endpoint_url(origin, allow_mock).with_context(|| format!("follow origin {origin}"))?;
         }
-        ensure!(
-            self.follow.pq_key_id.is_some() != self.follow.alpha_classical,
-            "follow names the operators' ML-DSA key id (pq_key_id), or alpha_classical for the alpha deployment, not both"
-        );
         ensure!(
             !self.follow.danger_accept_invalid_certs || (allow_mock && !cfg!(feature = "production")),
             "follow.danger_accept_invalid_certs needs --allow-mock, and is refused in a production build"

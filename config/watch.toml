@@ -53,7 +53,7 @@ operators = ["https://127.0.0.1:8080"]
 # Archive mirrors, tried before the operators.
 mirrors = []
 # The id of the operators' ML-DSA-65 key, as `engine verify-attestation` prints it, which the stream's chain
-# points verify under. The alpha deployment, whose releases attest none, sets `alpha_classical = true` instead.
+# points verify under.
 pq_key_id = "0x0000000000000000000000000000000000000000000000000000000000000000"
 # Accept a self-signed certificate: development only, refused in a production build.
 danger_accept_invalid_certs = true

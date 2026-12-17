@@ -67,7 +67,7 @@ pub struct AnswerArgs {
 }
 
 /// The enclave's ML-DSA-65 key, which a response's second signature must verify under: exactly one
-/// of a key file, the attestation that serves it, or, for the alpha deployment alone, ECDSA alone.
+/// of a key file or the attestation that serves it.
 #[derive(Args)]
 #[group(required = true, multiple = false)]
 pub struct PqKeyArgs {
@@ -79,10 +79,6 @@ pub struct PqKeyArgs {
     /// its v2 bundle binds, for the address `--signer` names.
     #[arg(long)]
     pub attestation: Option<PathBuf>,
-    /// Check the ECDSA signature alone: only for the alpha deployment, whose releases attest a v1
-    /// bundle. Every other deployment's answers carry an ML-DSA signature to check.
-    #[arg(long)]
-    pub classical_only: bool,
 }
 
 impl Expected {
@@ -105,15 +101,14 @@ impl PqKeyArgs {
     /// - the attestation cannot be read, serves another address, or its bundle binds no ML-DSA key or
     ///   another than the one it serves
     pub fn signer(&self, address: AccountId) -> anyhow::Result<Signer> {
-        let pq = match (&self.pq_key, &self.attestation, self.classical_only) {
-            (Some(file), None, false) => {
+        let pq = match (&self.pq_key, &self.attestation) {
+            (Some(file), None) => {
                 let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
                 PqPublicKey::from_base64(&text)
                     .with_context(|| format!("{} is not an ML-DSA-65 key", file.display()))?
             }
-            (None, Some(file), false) => attested_key(file, address)?,
-            (None, None, true) => return Ok(Signer::classical_only(address.0)),
-            _ => bail!("name exactly one of --pq-key, --attestation and --classical-only"),
+            (None, Some(file)) => attested_key(file, address)?,
+            _ => bail!("name exactly one of --pq-key and --attestation"),
         };
         Ok(Signer::hybrid(address.0, pq))
     }
@@ -123,13 +118,12 @@ impl VerifiedFrames {
     /// The line `engine verify-frames` prints for these frames, verified under `expected`'s identity:
     /// how many, by whom, the last a chain point confirmed and the frames after it.
     pub fn summary(&self, expected: &Expected) -> String {
-        let key = expected.signer.pq_key().map(|key| hex::encode(key.key_id()));
-        let key = key.map_or_else(|| "ECDSA alone".to_owned(), |id| format!("ML-DSA key 0x{id}"));
+        let key = hex::encode(expected.signer.pq_key().key_id());
         let confirmed =
             self.confirmed.map_or_else(|| "none confirmed".to_owned(), |n| format!("confirmed through n {n}"));
         let unconfirmed = self.unconfirmed.map(|(first, last)| format!(", n {first} to {last} unconfirmed"));
         format!(
-            "verified: {} frames, n 0 to {}, signed by 0x{} and {key}; {confirmed}{}",
+            "verified: {} frames, n 0 to {}, signed by 0x{} and ML-DSA key 0x{key}; {confirmed}{}",
             self.count,
             self.count.saturating_sub(1),
             hex::encode(expected.signer.address()),
@@ -293,10 +287,7 @@ fn attested_key(file: &Path, address: AccountId) -> anyhow::Result<PqPublicKey> 
         "the attestation names the enclave 0x{}, not --signer {address}",
         hex::encode(bundle.enclave_address)
     );
-    bundle.pq_public_key.context(
-        "the attestation's v1 bundle binds no ML-DSA key; only the alpha deployment's answers verify without one, \
-         with --classical-only",
-    )
+    bundle.pq_public_key.context("the attestation's v1 bundle binds no ML-DSA key, and no answer verifies without one")
 }
 
 #[cfg(test)]

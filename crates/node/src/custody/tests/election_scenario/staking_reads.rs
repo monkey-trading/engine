@@ -212,8 +212,7 @@ impl Answers {
         let Some(dir) = &self.dir else { return };
         let address = AccountId(self.signer.address());
         std::fs::write(dir.join("deployment"), format!("{address} {CHAIN_ID} {}\n", self.vault)).unwrap();
-        let pq = self.signer.pq_key().expect("the scenario's enclave is hybrid");
-        std::fs::write(dir.join("pq_key"), pq.to_base64()).unwrap();
+        std::fs::write(dir.join("pq_key"), self.signer.pq_key().to_base64()).unwrap();
     }
 }
 

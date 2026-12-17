@@ -228,7 +228,9 @@ async fn a_member_answers_its_status_and_entries_on_its_endpoint() {
         }
     };
     let deployment = (DOMAIN.standby.chain_id, DOMAIN.standby.vault);
-    let status = verified_status(reply, deployment, MEMBER, &keys.identity(), &nonce.0).unwrap();
+    let identity = keys.identity();
+    let key = (AccountId(identity.address()), Some(identity.pq_key()));
+    let status = verified_status(reply, deployment, MEMBER, key, &nonce.0).unwrap();
     assert_eq!((status.epoch, status.durable), (1, Some(head(3))));
     let Reply::Entries { entries } =
         Tcp.ask(&endpoint, &Request::Entries { after: Some(Offset::start_of(1)) }).await.unwrap()

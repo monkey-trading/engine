@@ -53,9 +53,9 @@ fn a_config_that_cannot_page_or_cannot_follow_is_refused() {
 }
 
 #[test]
-fn the_key_to_follow_with_is_named_once() {
-    let both = refusal("[follow]", "[follow]\nalpha_classical = true");
-    assert!(both.contains("not both"), "refused as {both}");
+fn the_operators_ml_dsa_key_is_required() {
+    let unnamed = refusal("\npq_key_id = ", "\n# pq_key_id = ");
+    assert!(unnamed.contains("missing field `pq_key_id`"), "refused as {unnamed}");
 }
 
 #[test]

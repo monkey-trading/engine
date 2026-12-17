@@ -21,7 +21,7 @@ use rcgen::KeyPair;
 
 use super::fetch::Collateral;
 use super::{
-    Bundles, Options, VerifiedAttestation, ensure_signers_verified, reconcile_signer, verify_attestation,
+    Options, VerifiedAttestation, ensure_signers_verified, reconcile_signer, verify_attestation,
     verify_attestation_files,
 };
 use crate::tee::{Attestation, AttestationBundle};
@@ -49,7 +49,6 @@ async fn the_processor_must_name_the_product_line_of_the_quotes_vcek() {
         kds_base: "https://127.0.0.1:9",
         root_pem: Some(&root),
         collateral: Some(&collateral),
-        bundles: Bundles::Hybrid,
     };
     verify_attestation(&attestation, &release(), &options(PROCESSOR)).await.expect("the VCEK's own line");
     let err = verify_attestation(&attestation, &release(), &options("Milan")).await.err().expect("another line");
@@ -63,7 +62,6 @@ async fn the_processor_must_name_the_product_line_of_the_quotes_vcek() {
         kds_base: "https://127.0.0.1:9",
         root_pem: Some(&root),
         collateral: Some(&collateral),
-        bundles: Bundles::Hybrid,
     };
     let release = ReleaseManifest {
         cpu_models: vec![CpuModel {
@@ -97,13 +95,7 @@ async fn a_chain_not_reaching_a_root_never_verifies() {
     let stub = kds_stub(&chain).await;
 
     // No extra root: only the compiled-in vendor roots pin, and the test chain reaches none of them.
-    let options = Options {
-        processor: PROCESSOR,
-        kds_base: &stub.base,
-        root_pem: None,
-        collateral: None,
-        bundles: Bundles::Hybrid,
-    };
+    let options = Options { processor: PROCESSOR, kds_base: &stub.base, root_pem: None, collateral: None };
     assert!(verify_attestation(&attestation, &release(), &options).await.is_err());
 }
 
@@ -332,7 +324,7 @@ fn the_signer_reconciliation_feeds_the_attested_address_and_rejects_a_mismatch()
     let verified = VerifiedAttestation {
         release_name: "test-release-v1".into(),
         enclave_address: address,
-        pq_public_key: enclave.bundle.pq_public_key.clone(),
+        pq_public_key: enclave.bundle.pq_public_key.clone().expect("the fixture enclave binds an ML-DSA key"),
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };
@@ -354,7 +346,7 @@ fn signers_pass_only_when_they_match_the_verified_enclave_address() {
     let verified = VerifiedAttestation {
         release_name: "test-release-v1".into(),
         enclave_address: engine_core::types::AccountId(enclave.bundle.enclave_address),
-        pq_public_key: enclave.bundle.pq_public_key.clone(),
+        pq_public_key: enclave.bundle.pq_public_key.clone().expect("the fixture enclave binds an ML-DSA key"),
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };

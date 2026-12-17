@@ -77,7 +77,7 @@ fn a_malformed_signature_is_refused() {
 }
 
 #[test]
-fn a_received_response_needs_the_ml_dsa_header_its_signer_names() {
+fn a_received_response_needs_its_ml_dsa_header() {
     let key = key(0x43);
     let request = SentRequest { method: "POST", path_and_query: "/v1/orders", body: br#"{"nonce":7}"# };
     let body = b"[]";
@@ -98,9 +98,6 @@ fn a_received_response_needs_the_ml_dsa_header_its_signer_names() {
     };
     assert_eq!(check(&key.signer(), Some(&pq)), Ok(verified));
     assert_eq!(check(&key.signer(), None), Err(ReceivedError::Signature(Error::MissingPqSignature)));
-    // Only a caller that names the legacy path reads the ECDSA half alone.
-    let classical = Signer::classical_only(key.address());
-    assert_eq!(check(&classical, None), Ok(VerifiedResponse { status: 409, time_ms: 1_792_540_800_000, head_seq: 42 }));
 }
 
 #[test]

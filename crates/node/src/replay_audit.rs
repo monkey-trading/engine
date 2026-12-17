@@ -228,9 +228,9 @@ fn checkpoint_candidates(
 /// `engine replay`'s replay of the log at `path` under the trust its flags give, `custody_config` with the
 /// pinned signer, else the attestations `verified`, else the pinned signer, or none, in `domain`: in ranges
 /// from a directory of daily snapshots, so many at once, or whole, its seals checked as `seals` says. With
-/// `custody_config`, the hybrid signatures of the daily snapshots its ranges went on from are then checked against the
-/// vault's signer epochs (`pq::check_snapshots`), and with a signer that names its ML-DSA key, the log's ML-DSA halves
-/// too (`pq::check`).
+/// `custody_config`, the log's ML-DSA halves are then checked under the pinned signer's ML-DSA key against the vault's
+/// signer epochs (`pq::check`), and the hybrid signatures of the daily snapshots its ranges went on from
+/// (`pq::check_snapshots`).
 /// Error cases:
 /// - the custody config cannot be loaded, or names no signer, or the replay fails
 /// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)
@@ -239,18 +239,13 @@ pub fn audit(
     ranges: Option<(std::path::PathBuf, NonZeroUsize)>,
     seals: SealChecks,
     custody_config: Option<std::path::PathBuf>,
-    (signer, domain): (Option<(AccountId, crate::sequencer::Expected)>, Option<CheckpointDomain>),
+    (signer, domain): (Option<(AccountId, engine_wire::PqPublicKey)>, Option<CheckpointDomain>),
     verified: &[crate::VerifiedAttestation],
 ) -> anyhow::Result<(Audited, PqChecks)> {
     let identities = identities(signer.clone(), verified);
-    let pq_key = signer.as_ref().and_then(|(_, expected)| match expected {
-        crate::sequencer::Expected::Key(key) => Some(key.clone()),
-        _ => None,
-    });
-    let signer = signer.map(|(signer, _)| signer);
     if let Some(config) = custody_config {
         let cfg = NodeConfig::load(&config)?;
-        let signer = signer.ok_or_else(|| anyhow::anyhow!("--custody-config requires --signer"))?;
+        let (signer, key) = signer.ok_or_else(|| anyhow::anyhow!("--custody-config requires --signer"))?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let replayed = match ranges {
             Some((dir, jobs)) => runtime.block_on(replay_ranges_with_custody(path, &dir, &cfg, signer, jobs))?,
@@ -259,9 +254,10 @@ pub fn audit(
                 .map(Audited::from)?,
         };
         let (chain, custody) = custody_chain(&cfg)?;
-        let checks = runtime.block_on(custody_checks(path, &chain, custody, (signer, pq_key), &replayed.snapshots))?;
+        let checks = runtime.block_on(custody_checks(path, &chain, custody, (signer, key), &replayed.snapshots))?;
         return Ok((replayed, checks));
     }
+    let signer = signer.map(|(signer, _)| signer);
     if verified.len() > 1 {
         let attested = verified.iter().map(|v| v.enclave_address).collect();
         return match ranges {
@@ -286,22 +282,18 @@ pub fn audit(
 }
 
 /// What a custody audit checks against the vault `chain` reads, in `domain`, once the log at `path` has replayed: the
-/// log's ML-DSA halves under `key`, `signer`'s, where it names one, and the hybrid signatures of `snapshots`, the daily
-/// snapshots its ranges went on from, where there are any.
+/// log's ML-DSA halves under `key`, `signer`'s, and the hybrid signatures of `snapshots`, the daily snapshots its ranges
+/// went on from, where there are any.
 /// Error cases:
 /// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)
 async fn custody_checks(
     path: &Path,
     chain: &impl CheckpointChain,
     domain: CheckpointDomain,
-    (signer, key): (AccountId, Option<engine_wire::PqPublicKey>),
+    (signer, key): (AccountId, engine_wire::PqPublicKey),
     snapshots: &[std::path::PathBuf],
 ) -> anyhow::Result<PqChecks> {
-    // The alpha's classical signer, whose vault predates the pair, has no ML-DSA halves to check.
-    let log = match key {
-        Some(key) => Some(pq::check(path, chain, domain, (signer, &key)).await?),
-        None => None,
-    };
+    let log = Some(pq::check(path, chain, domain, (signer, &key)).await?);
     let snapshots = match snapshots {
         [] => None,
         snapshots => Some(pq::check_snapshots(chain, domain, snapshots).await?),
@@ -309,52 +301,43 @@ async fn custody_checks(
     Ok(PqChecks { log, snapshots })
 }
 
-/// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s, none with `--classical-only`, or,
-/// with `--attestation`, that of the attestation naming `--signer`'s enclave, else the only one's, which the audit then
-/// refuses for naming another enclave (`reconcile_signer`).
+/// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s or, with `--attestation`, that of the
+/// attestation naming `--signer`'s enclave, else the only one's, which the audit then refuses for naming another
+/// enclave (`reconcile_signer`).
 /// Error cases:
-/// - `--signer` with neither `--pq-key`, `--classical-only` nor `--attestation`, or a key file that is no ML-DSA-65 key
+/// - `--signer` with neither `--pq-key` nor `--attestation`, or a key file that is no ML-DSA-65 key
 /// - `--signer` that none of several attestations names
 pub fn replay_signer(
     signer: Option<AccountId>,
-    (pq_key, classical_only): (Option<&Path>, bool),
+    pq_key: Option<&Path>,
     verified: &[crate::VerifiedAttestation],
-) -> anyhow::Result<Option<(AccountId, crate::sequencer::Expected)>> {
-    use crate::sequencer::Expected;
+) -> anyhow::Result<Option<(AccountId, engine_wire::PqPublicKey)>> {
     let Some(signer) = signer else { return Ok(None) };
     let named = match verified.iter().find(|attested| attested.enclave_address == signer) {
         Some(named) => Some(named),
         None if verified.len() <= 1 => verified.first(),
         None => anyhow::bail!("--signer {signer} is the enclave of none of the {} attestations", verified.len()),
     };
-    let expected = match (pq_key, classical_only, named) {
-        (_, _, Some(attested)) => attested.pq_public_key.clone().map_or(Expected::Classical, Expected::Key),
-        (Some(file), false, None) => {
+    let key = match (pq_key, named) {
+        (_, Some(attested)) => attested.pq_public_key.clone(),
+        (Some(file), None) => {
             let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-            let key = engine_wire::PqPublicKey::from_base64(&text)
-                .with_context(|| format!("{} is not an ML-DSA-65 key", file.display()))?;
-            Expected::Key(key)
+            engine_wire::PqPublicKey::from_base64(&text)
+                .with_context(|| format!("{} is not an ML-DSA-65 key", file.display()))?
         }
-        (None, true, None) => Expected::Classical,
-        _ => anyhow::bail!(
-            "--signer needs its ML-DSA key: name --pq-key, or --classical-only for the alpha deployment, or \
-             --attestation"
-        ),
+        (None, None) => anyhow::bail!("--signer needs its ML-DSA key: name --pq-key or --attestation"),
     };
-    Ok(Some((signer, expected)))
+    Ok(Some((signer, key)))
 }
 
-/// The ML-DSA keys the replay expects, from outside the log: each verified attestation's, none for a v1 bundle,
-/// and `signer`'s as its flags name it.
+/// The ML-DSA keys the replay expects, from outside the log: each verified attestation's, and `signer`'s as its flags
+/// name it.
 fn identities(
-    signer: Option<(AccountId, crate::sequencer::Expected)>,
+    signer: Option<(AccountId, engine_wire::PqPublicKey)>,
     verified: &[crate::VerifiedAttestation],
 ) -> Identities {
-    let attested = verified.iter().map(|attested| {
-        let key = attested.pq_public_key.clone();
-        (attested.enclave_address, key.map_or(crate::sequencer::Expected::Classical, crate::sequencer::Expected::Key))
-    });
-    attested.chain(signer).collect()
+    let attested = verified.iter().map(|attested| (attested.enclave_address, attested.pq_public_key.clone()));
+    attested.chain(signer).map(|(signer, key)| (signer, crate::sequencer::Expected::Key(key))).collect()
 }
 
 #[cfg(test)]
