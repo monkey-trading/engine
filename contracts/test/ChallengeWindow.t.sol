@@ -280,6 +280,40 @@ contract ChallengeWindowTest is WithdrawalTest {
         }
     }
 
+    /// @notice To the second: a posting exactly a window old counts, the latest of several in one block is the
+    /// one, and an answer many postings back is found.
+    function test_latestPastWindowCountsAPostingExactlyAWindowOld() public {
+        uint256 start = block.timestamp;
+        postNextCheckpoint(vault, 10, keccak256("10"), KEY);
+        vm.warp(start + 10);
+        postNextCheckpoint(vault, 11, keccak256("11"), KEY);
+        postNextCheckpoint(vault, 12, keccak256("12"), KEY);
+        for (uint64 seq = 13; seq < 113; ++seq) {
+            vm.warp(start + 10 + CHALLENGE_WINDOW + seq);
+            postNextCheckpoint(vault, seq, keccak256(abi.encode(seq)), KEY);
+        }
+        uint64[4] memory expected = [uint64(0), 10, 10, 12];
+        uint256[4] memory at = [
+            start + CHALLENGE_WINDOW - 1,
+            start + CHALLENGE_WINDOW,
+            start + 9 + CHALLENGE_WINDOW,
+            start + 10 + CHALLENGE_WINDOW
+        ];
+        for (uint256 i; i < at.length; ++i) {
+            vm.warp(at[i]);
+            (bool found, uint64 seq,,) = store.latestPastWindow();
+            assertEq(found, expected[i] != 0, "found");
+            assertEq(seq, expected[i], "seq");
+        }
+        // After the later postings, the answer is still one of the first three until a later one is a window old.
+        vm.warp(start + 10 + CHALLENGE_WINDOW + 13 + CHALLENGE_WINDOW - 1);
+        (, uint64 latest,,) = store.latestPastWindow();
+        assertEq(latest, 12);
+        vm.warp(start + 10 + CHALLENGE_WINDOW + 13 + CHALLENGE_WINDOW);
+        (, latest,,) = store.latestPastWindow();
+        assertEq(latest, 13);
+    }
+
     // ── Helpers ──
 
     function _deploy(MockUSDC token, CheckpointStore.Terms memory terms) internal returns (Vault) {
