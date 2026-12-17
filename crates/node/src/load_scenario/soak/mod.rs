@@ -138,9 +138,15 @@ async fn run() {
         durable = durable.launching(&dir, Archived::start(config.day).await);
     }
     let (listener, api) = crate::load_scenario::node::listen().await;
-    let node =
-        Node::start(Boot::Book(Box::new(base.engine())), &durable.cfg.node.log_dir, listener, &venues, Some(&durable))
-            .await;
+    let node = Node::start(
+        Boot::Book(Box::new(base.engine())),
+        &durable.cfg.node.log_dir,
+        listener,
+        &venues,
+        Some(&durable),
+        None,
+    )
+    .await;
     wait_priced(&node.tx).await;
     let plan = Plan {
         api,
@@ -404,7 +410,7 @@ impl Soak {
         let listener = rebind(self.api).await;
         let starting = Instant::now();
         let dir = self.durable.cfg.node.log_dir.clone();
-        let node = Node::start(Boot::Recover, &dir, listener, &self.venues, Some(&self.durable)).await;
+        let node = Node::start(Boot::Recover, &dir, listener, &self.venues, Some(&self.durable), None).await;
         // Recovered once the node has stamped a command of its own.
         let (reply, stamped) = oneshot::channel();
         node.tx.send(Request::Submit { cmd: Command::Tick, reply: Some(reply) }).await.expect("the sequencer");

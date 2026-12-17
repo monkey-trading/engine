@@ -12,8 +12,9 @@
 //! p99 and p999 and the sequencer's busy share beside its breaches, and each window and leg how long the
 //! host's tasks waited on storage and for a CPU and the I/O its disks completed, where the host
 //! reports them, so a window broken by a disk or a core stall says so. Each window also prints the
-//! storage probe's longest block, the median of its blocks and how many were stalls (reported only) and
-//! whether a stall of the runner's own storage excuses it. The
+//! storage probe's longest block, the median of its blocks and how many were stalls (reported only), the
+//! longest the log's syncs held a command and their median hold (`syncs`), and whether a stall of the
+//! runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -25,8 +26,9 @@
 //!
 //! The launch and ten-times legs pass only within the bar, on their second run if their first broke it
 //! (`rerun`), under the tolerance for a loaded runner that `sequencer::wait_bench::price_wait_budget`
-//! grants (`report::tolerate`), also in the windows a stall of the runner's own storage, timed by a
-//! probe apart from the node, does not excuse (`storage`); a leg with fewer than three windows left to
+//! grants (`report::tolerate`), also in the windows a stall of the runner's own storage, shown by a probe
+//! apart from the node and as long as the log's own syncs held, does not excuse (`storage`); a leg with
+//! fewer than three windows left to
 //! judge once the storage's are excused, a stall's neighbours included, is inconclusive and runs again
 //! too (`rerun::inconclusive`). On CI the order-to-fill and
 //! stream-lag bars are scaled by the runner's measured speed (`ENGINE_BENCH_SCALE_TO_RUNNER`,
@@ -53,12 +55,14 @@ mod report;
 mod rerun;
 mod soak;
 mod storage;
+mod syncs;
 mod venues;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use engine_core::types::{MarketId, Millis};
 use tokio::sync::{mpsc, oneshot};
@@ -68,6 +72,7 @@ use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
 use crate::load_scenario::node::{Boot, Node};
 use crate::load_scenario::plan::{Leg, Line, Plan, Ramp};
 use crate::load_scenario::report::{BUDGETS, Breach, Resident, Snapshot, judge, print, unmeasured, window_figures};
+use crate::load_scenario::syncs::LogSyncs;
 use crate::load_scenario::venues::Moves;
 use crate::sequencer::Request;
 use crate::test_support::scratch_dir;
@@ -182,7 +187,8 @@ async fn run() {
     let venues = venues::start(moves(), source_delay, false).await;
     let dir = scratch_dir("load");
     let (listener, api) = node::listen().await;
-    let node = Node::start(Boot::Book(Box::new(engine)), &dir, listener, &venues, None).await;
+    let log_syncs = Arc::new(LogSyncs::new(Instant::now()));
+    let node = Node::start(Boot::Book(Box::new(engine)), &dir, listener, &venues, None, Some(log_syncs.clone())).await;
     wait_priced(&node.tx).await;
 
     let legs = vec![
@@ -207,7 +213,7 @@ async fn run() {
     if env("LOAD_RAMP", 0) == 1 {
         plan.ramp = Some(Ramp { max: plan.ceiling(), ..RAMP });
     }
-    let runs = drive(&plan, &node).await;
+    let runs = drive(&plan, &node, &log_syncs).await;
 
     let (signer, log_dir) = (node.signer, node.log_dir.clone());
     node.stop(true).await.expect("the node drains");
@@ -305,9 +311,10 @@ fn spawn_generator(plan: &Plan) -> Generator {
     Generator { child, answers, lines }
 }
 
-/// Starts the generator, judges each leg it reports, and stops the ramp once every budget has broken,
-/// a leg did not measure what it claims, or the sequencer is saturated.
-async fn drive(plan: &Plan, node: &Node) -> Vec<Run> {
+/// Starts the generator, judges each leg it reports, the node's log syncs timed into `log_syncs`, and stops
+/// the ramp once every budget has broken, a leg did not measure what it claims, or the sequencer is
+/// saturated.
+async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
     let Generator { mut child, mut answers, mut lines } = spawn_generator(plan);
     let resident = Resident::start();
     let (mut start, mut window) = (Snapshot::take(&node.metrics), Snapshot::take(&node.metrics));
@@ -331,12 +338,18 @@ async fn drive(plan: &Plan, node: &Node) -> Vec<Run> {
                 );
                 (start, window, windows) = (Snapshot::take(&node.metrics), Snapshot::take(&node.metrics), Vec::new());
                 resident.reset();
+                // The log's syncs from before the leg hold none of its orders.
+                let now = Instant::now();
+                log_syncs.take(now, now);
             }
-            Line::Window { leg, index, figures, storage: reading } => {
+            Line::Window { leg, index, figures, storage: reading, taken } => {
+                // The generator's samples were taken a little before its line arrived.
+                let (begun, cut) = taken.at(Instant::now());
+                let held = log_syncs.take(begun, cut);
                 let now = Snapshot::take(&node.metrics);
                 let delta = now.since(&window);
                 let breaches = judge(&figures, &delta);
-                let excused = reading.as_ref().and_then(|reading| storage::excuse(&breaches, reading));
+                let excused = reading.as_ref().and_then(|reading| storage::excuse(&breaches, reading, &held));
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \
@@ -344,11 +357,13 @@ async fn drive(plan: &Plan, node: &Node) -> Vec<Run> {
                     );
                     probe_off_said = true;
                 }
-                // The probe's longest block, its median and slow blocks, and what its disks did.
+                // The probe's longest block, its median and slow blocks, and what its disks did, and the log's
+                // longest and median holds.
                 let probe = storage::describe(reading.as_ref());
                 println!(
-                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} excused={excused:?}",
-                    window_figures(&delta)
+                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} log={} excused={excused:?}",
+                    window_figures(&delta),
+                    syncs::describe(&held)
                 );
                 window = now;
                 windows.push(Window { breaches, excused });

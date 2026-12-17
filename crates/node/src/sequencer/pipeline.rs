@@ -301,7 +301,7 @@ impl Sequencer {
     /// Error cases:
     /// - the thread cannot start
     #[cfg(test)]
-    pub(super) fn pipeline_with_syncs(
+    pub(crate) fn pipeline_with_syncs(
         &mut self,
         sync: impl Fn(&SyncJob) -> anyhow::Result<()> + Send + 'static,
     ) -> anyhow::Result<()> {

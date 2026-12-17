@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,10 +94,27 @@ pub(super) enum Line {
     Ready { traders: u32, subscribers: u32 },
     /// A leg's first request is about to go.
     Start { leg: String, multiple: f64 },
-    /// A window of the leg has ended, with what the storage probe saw over it, None with no probe.
-    Window { leg: String, index: u32, figures: Figures, storage: Option<Storage> },
+    /// A window of the leg has ended, with what the storage probe saw over it, None with no probe, and when
+    /// its samples were taken.
+    Window { leg: String, index: u32, figures: Figures, storage: Option<Storage>, taken: Taken },
     /// The leg has ended and its replies are in.
     End { leg: String, multiple: f64, figures: Figures },
+}
+
+/// How many microseconds before the generator wrote a window's line it began taking the window's samples,
+/// and had taken them, so the node's side places them on its own clock (`syncs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Taken {
+    pub begun_us_ago: u64,
+    pub cut_us_ago: u64,
+}
+
+impl Taken {
+    /// When the samples were begun and taken, for a line that arrived at `arrived`.
+    pub(super) fn at(&self, arrived: Instant) -> (Instant, Instant) {
+        let at = |us: u64| arrived.checked_sub(Duration::from_micros(us)).unwrap_or(arrived);
+        (at(self.begun_us_ago), at(self.cut_us_ago))
+    }
 }
 
 /// What the generator saw over a window or a leg.
@@ -232,5 +250,14 @@ mod tests {
         let fewer = NonZeroUsize::new(in_flight.ceil() as usize - 1).expect("a slot");
         let short = AccessSection { max_in_flight: fewer, ..access };
         assert!(short.refuse_dev_screening_slots(true).is_err(), "{fewer} slots for {in_flight}");
+    }
+
+    /// The node places a window's samples on its own clock by how long before the line it took them.
+    #[test]
+    fn a_windows_samples_are_placed_before_its_lines_arrival() {
+        let arrived = Instant::now();
+        let taken = Taken { begun_us_ago: 300_000, cut_us_ago: 100 };
+        let (begun, cut) = taken.at(arrived);
+        assert_eq!((arrived - begun, arrived - cut), (Duration::from_millis(300), Duration::from_micros(100)));
     }
 }

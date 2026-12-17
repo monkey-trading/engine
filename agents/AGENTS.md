@@ -1722,7 +1722,10 @@ an index: load only the rule whose hint matches the current action.
   bar holding the market orders of traders that sent a screened request within the screening bound, whose decisions the
   node keeps fresh, under a source answering in 200 ms, and those of traders that wait for the source, or may, or that
   queue behind another trader's wait on their client's connection, printed apart (#1070), failing outside it under
-  a loaded runner's tolerance, in the windows a stall of the runner's own storage does not excuse (`storage.rs`), then
+  a loaded runner's tolerance, in the windows a stall of the runner's own storage does not excuse (`storage.rs`: the
+  generator's probe shows the storage stalled on its own, the log's syncs, timed on its sync thread, stalled with it
+  (`syncs.rs`), and every breach is an order or stream tail over its bar by no more than the log's longest hold, or an
+  order median over its bar by no more than the log's median hold over the window, which is itself at least the bar), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node
   that runs the launch configuration's storage (`load_scenario/archived.rs`, `durable.rs`, `indexed.rs`: `[daily_snapshots]`

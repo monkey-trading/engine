@@ -11,8 +11,12 @@
 # batch time, stream lag, the sequencer's busy share, and the process's CPU and resident memory,
 # against the launch bar, and, as each window does, how long the host's tasks waited on storage and for a
 # CPU and the I/O its disks completed, where the host reports them; each window also prints a storage
-# probe's longest block, the median of its blocks and how many were stalls (reported only) and
-# whether a stall of the runner's own storage excuses it. The run's log then
+# probe's longest block, the median of its blocks and how many were stalls (reported only), the longest
+# the log's syncs held a command and their median hold over the window, and whether a stall of the
+# runner's own storage excuses it: the probe shows the storage stalled on its own and the log's syncs
+# stalled with it, and every breach is an order or stream tail over its bar by no more than the log's
+# longest hold, or an order median over its bar by no more than its median hold, which is itself at least
+# the bar. The run's log then
 # replays to its roots. It fails if either measured leg breaks the bar, with a loaded runner's
 # tolerance, also in the windows such a stall does not excuse, or did not measure what it claims: a
 # request refused, rejected or unanswered, a subscriber that took no frame, lost its connection or had not
