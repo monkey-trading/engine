@@ -1,6 +1,8 @@
-"""Prints the README's cycle tables from the executions and witnesses.
+"""Prints the README's cycle tables from the executions and witnesses in a results directory: each
+book's `witnesses-<book>.jsonl` (the witness builder's `witnesses.jsonl`) and `exec-*.jsonl`
+(`scripts/execute.sh`'s output).
 
-    python -I analysis/summary.py <witness root> <exec jsonl> ...
+    python -I analysis/summary.py results
 
 For each case and witness kind: the cycles at each book in each zkVM, and, where a case was executed
 at two book sizes, the cycles each added account costs and the value the line through them gives at
@@ -13,16 +15,17 @@ import sys
 from collections import defaultdict
 
 
-def load(root, execs):
+def load(results):
     sizes = {}
-    for book in sorted(os.listdir(root)):
-        path = os.path.join(root, book, "witnesses.jsonl")
-        if os.path.exists(path):
-            for line in open(path):
+    names = sorted(os.listdir(results))
+    for name in names:
+        if name.startswith("witnesses-") and name.endswith(".jsonl"):
+            book = name[len("witnesses-") : -len(".jsonl")]
+            for line in open(os.path.join(results, name)):
                 row = json.loads(line)
                 sizes[(book, row["case"], row["variant"])] = row
     runs = defaultdict(dict)  # (case, variant) -> {(zkvm, book): cycles}
-    for path in execs:
+    for path in [os.path.join(results, n) for n in names if n.startswith("exec-") and n.endswith(".jsonl")]:
         for line in open(path):
             run = json.loads(line)
             if run.get("failed"):
@@ -34,7 +37,7 @@ def load(root, execs):
 
 
 def main():
-    sizes, runs = load(sys.argv[1], sys.argv[2:])
+    sizes, runs = load(sys.argv[1])
     print("| Case | Witness | Book | Accounts given | Witness bytes | SP1 (keccak syscall) | RISC Zero |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     for (case, variant), cycles in sorted(runs.items()):

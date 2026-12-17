@@ -1,10 +1,10 @@
 """Joins the witnesses' sizes with each zkVM's cycles and fits each case's cycles against the book's
 accounts, for the study's tables.
 
-    python -I analysis/cycles.py <witness root> <exec jsonl> ... > results/cycles.csv
+    python -I analysis/cycles.py results > results/cycles.csv
 
-<witness root> holds one directory per book (`a1k`, `m2k`, ...), each with the witness builder's
-`witnesses.jsonl`. Each exec file is `scripts/execute.sh`'s output. Prints one CSV row per case,
+The results directory holds each book's `witnesses-<book>.jsonl`, the witness builder's
+`witnesses.jsonl`, and the `exec-*.jsonl` files `scripts/execute.sh` writes. Prints one CSV row per case,
 variant, book and zkVM, then, on stderr, each case's fit: cycles = fixed + per_account x accounts,
 by least squares over the books that hold the case, and the fit's value at 100,000 accounts.
 """
@@ -22,11 +22,11 @@ PHASES = [
 
 def witnesses(root):
     out = {}
-    for book in sorted(os.listdir(root)):
-        path = os.path.join(root, book, "witnesses.jsonl")
-        if not os.path.exists(path):
+    for name in sorted(os.listdir(root)):
+        if not (name.startswith("witnesses-") and name.endswith(".jsonl")):
             continue
-        for line in open(path):
+        book = name[len("witnesses-") : -len(".jsonl")]
+        for line in open(os.path.join(root, name)):
             row = json.loads(line)
             out[(book, row["case"], row["variant"])] = row
     return out
@@ -47,7 +47,8 @@ def fit(points):
 
 
 def main():
-    root, execs = sys.argv[1], sys.argv[2:]
+    root = sys.argv[1]
+    execs = [os.path.join(root, n) for n in sorted(os.listdir(root)) if n.startswith("exec-") and n.endswith(".jsonl")]
     sizes = witnesses(root)
     rows = []
     for path in execs:
