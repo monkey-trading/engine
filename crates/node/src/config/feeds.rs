@@ -15,13 +15,13 @@ use tokio_tungstenite::tungstenite::http::Uri;
 use crate::config::{SecretName, SecretValue};
 use crate::feeds::check_cme_symbol;
 
+/// Massive's stock feed, whose `Q` quotes are the NBBO across the US exchanges. Its forex feed quotes
+/// FX and its futures feed the contracts of one exchange group each.
+const MASSIVE_STOCKS_PATH: &str = "/stocks";
 /// Massive's real-time WebSocket endpoints, one per asset class, by path.
 const MASSIVE_PATHS: [&str; 3] = ["/forex", "/futures", MASSIVE_STOCKS_PATH];
 /// Alpaca's consolidated (SIP) stock feed: the quotes of every US exchange, not one venue's.
 const ALPACA_SIP_PATH: &str = "/v2/sip";
-/// Massive's stock feed, whose `Q` quotes are the NBBO across the US exchanges. Its forex feed quotes
-/// FX and its futures feed the contracts of one exchange group each.
-const MASSIVE_STOCKS_PATH: &str = "/stocks";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -397,13 +397,13 @@ impl VenuesSection {
 
 impl VenueConnection {
     /// Whether this feed's quotes are a national best bid and offer across exchanges, where the best
-    /// bid on one exchange may equal the best ask on another (a locked market), as opposed to one
-    /// venue's own book, where equal sides mean the stream is broken. Alpaca's SIP feed and Massive's
-    /// stocks feed are consolidated; Coinbase, Kraken, Bitstamp, CME, TraderMade and Massive's forex
-    /// and futures feeds are not.
+    /// bid on one exchange may equal the best ask on another (a locked market). Alpaca's SIP feed and
+    /// Massive's stocks feed are. Every other feed is a single book or a blend of providers, where
+    /// equal sides mean the stream is broken: Coinbase, Kraken, Bitstamp, CME, TraderMade and
+    /// Massive's forex and futures feeds.
     pub fn consolidated(&self) -> bool {
         match self.venue {
-            Venue::Alpaca => true,
+            Venue::Alpaca => self.url.parse::<Uri>().is_ok_and(|uri| uri.path() == ALPACA_SIP_PATH),
             Venue::Massive => self.url.parse::<Uri>().is_ok_and(|uri| uri.path() == MASSIVE_STOCKS_PATH),
             Venue::Bitstamp
             | Venue::Cme

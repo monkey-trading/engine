@@ -295,16 +295,7 @@ fn a_production_build_reads_cme_credentials_only_as_delivered_secrets() {
 
 #[test]
 fn only_the_feeds_of_consolidated_quotes_may_show_a_locked_book() {
-    let connection = |venue, url: &str| VenueConnection {
-        venue,
-        url: url.to_owned(),
-        api_key_env: None,
-        api_key_secret: None,
-        oauth: None,
-        key_pair: None,
-        warm: None,
-        symbols: vec![],
-    };
+    let connection = |venue, url: &str| VenueConnection::public(venue, url.to_owned(), vec![]);
     use Venue::*;
     let consolidated = [
         (Alpaca, "wss://stream.data.alpaca.markets/v2/sip"),
@@ -314,6 +305,10 @@ fn only_the_feeds_of_consolidated_quotes_may_show_a_locked_book() {
     let single_venue = [
         (Massive, "wss://socket.massive.com/forex"),
         (Massive, "wss://socket.massive.com/futures"),
+        (Massive, "wss://socket.massive.com/forex?feed=/stocks"),
+        (Massive, "wss://stocks.massive.com/forex"),
+        (Massive, "wss://socket.massive.com/stocks/"),
+        (Alpaca, "wss://stream.data.alpaca.markets/v2/iex"),
         (Tradermade, "wss://stream.tradermade.com/feedAdv"),
         (Coinbase, "wss://advanced-trade-ws.coinbase.com"),
         (CoinbaseExchange, "wss://ws-feed.exchange.coinbase.com"),
