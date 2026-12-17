@@ -52,12 +52,15 @@ async fn a_stored_record_the_copy_does_not_hold_pages_unless_an_ended_epoch_post
         assert_eq!(paged["alert"], "watch_checkpoint_mismatch");
         assert_eq!((paged["seq"].as_str(), paged["field"].as_str()), (seq.to_string().as_str(), field));
     }
-    assert!(resolved.try_recv().is_err(), "nothing resolves while the record differs");
+    // Each field is an episode of its own: the prefix's ends as the entry's opens.
+    let ended = resolved.try_recv().expect("the prefix's episode resolves");
+    assert_eq!((ended["alert_resolved"].as_str(), ended["field"].as_str()), ("watch_checkpoint_mismatch", "prefix"));
+    assert!(resolved.try_recv().is_err(), "nothing else resolves while the record differs");
 
     watcher.stored.insert((seq, root), StoredCheckpoint { epoch: observed.epoch - 1, ..record(held.link.0.into()) });
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "an ended epoch's unlogged checkpoint pages nothing");
-    let ended = resolved.try_recv().expect("the episode resolves");
-    assert_eq!(ended["alert_resolved"], "watch_checkpoint_mismatch");
+    let ended = resolved.try_recv().expect("the entry's episode resolves");
+    assert_eq!((ended["alert_resolved"].as_str(), ended["field"].as_str()), ("watch_checkpoint_mismatch", "entry"));
     assert!(watcher.matched.contains(&(seq, root)));
 }

@@ -394,7 +394,7 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let parent =
         crate::log::CheckpointParent { has_checkpoint: true, seq: parent_seq, root: parent_root.parse().unwrap() };
     let seq = parent_seq + 100;
-    let v3 = tasks::v3_at_chain_time(&provider).await;
+    let v3 = tasks::v3_after(&provider, vault, parent_seq).await;
     let (signature, pq_signature) = key.sign_checkpoint_v3(domain, seq, &[0x99; 32], parent, &v3).unwrap().fields();
     let checkpoint = Checkpoint {
         parent: Some(parent),

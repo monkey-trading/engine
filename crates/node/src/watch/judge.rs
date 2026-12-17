@@ -39,8 +39,8 @@ pub(super) enum Open {
     Forged(Judged),
     /// A signed head from the stream the copy holds another link for, under this signer epoch.
     StreamHead(u64),
-    /// A posted checkpoint whose fields the store keeps differ from the copy's entry at its seq.
-    Fields(Judged),
+    /// A posted checkpoint whose fields the store keeps differ from the copy's entry at its seq, and the field.
+    Fields(Judged, &'static str),
     /// The replay refused the operator's log.
     Refused,
 }
@@ -172,7 +172,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                             "the vault stored a checkpoint whose fields differ from the copy's: {why}"
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
-                        open.insert(Open::Fields(what));
+                        open.insert(Open::Fields(what, field));
                     }
                     (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
@@ -312,12 +312,12 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Forged(Judged::Head(seq, link)) => {
                     info!(alert_resolved = "watch_head_forged", seq = *seq, posted_link = %link, "the forged head is no longer posted");
                 }
-                Open::Fields(Judged::Checkpoint(seq, root)) => {
-                    info!(alert_resolved = "watch_checkpoint_mismatch", seq = *seq, posted_root = %root, "the checkpoint's stored fields match the copy, or it is no longer posted");
+                Open::Fields(Judged::Checkpoint(seq, root), field) => {
+                    info!(alert_resolved = "watch_checkpoint_mismatch", seq = *seq, field = *field, posted_root = %root, "the checkpoint's stored field matches the copy, or it is no longer posted");
                 }
                 Open::Unchecked(Judged::Checkpoint(..))
                 | Open::Forged(Judged::Checkpoint(..))
-                | Open::Fields(Judged::Head(..))
+                | Open::Fields(Judged::Head(..), _)
                 | Open::Refused => {}
             }
         }
