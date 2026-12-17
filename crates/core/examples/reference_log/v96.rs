@@ -92,6 +92,7 @@ fn trail(bps: i64) -> PositionLevels {
         trail: Some(Trail::named(bps)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     }
 }
 

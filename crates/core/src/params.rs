@@ -104,6 +104,11 @@ pub struct ProtocolParams {
     /// Parameters set before `V107` may name them for its activation to take up. Left out of the encoding while unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binaries: Option<crate::binary::BinaryParams>,
+    /// From `V112`, how long a market's pre-open window runs after a rollback and before an open of its session
+    /// (`pre_open`): with none, no market enters one. Parameters set before `V112` may name them for its
+    /// activation to take up. Left out of the encoding while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_open: Option<crate::pre_open::PreOpenWindows>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +286,8 @@ impl ProtocolParams {
         self.check_guaranteed_cap()?;
         self.portfolio_grid.validate()?;
         self.options.as_ref().map_or(Ok(()), crate::options::OptionConfig::validate)?;
-        self.binaries.as_ref().map_or(Ok(()), crate::binary::BinaryParams::validate)
+        self.binaries.as_ref().map_or(Ok(()), crate::binary::BinaryParams::validate)?;
+        self.pre_open.as_ref().map_or(Ok(()), crate::pre_open::PreOpenWindows::validate)
     }
 
     /// Checks a trade that only reduces a position can always fill: the widest stress spread plus

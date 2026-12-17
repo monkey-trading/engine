@@ -268,9 +268,14 @@ pub(super) fn keep_tail(dir: &Path, from: u64) -> anyhow::Result<PathBuf> {
 /// Forces the directory's entries to storage.
 /// Error cases:
 /// - the directory cannot be opened or synced
-fn sync(dir: &Path) -> anyhow::Result<()> {
+pub(super) fn sync(dir: &Path) -> anyhow::Result<()> {
     std::fs::File::open(dir)?.sync_all().with_context(|| format!("syncing {}", dir.display()))
 }
+
+mod record;
+pub(crate) use record::{Standing, clear_rollback, keep_rollback, pending_rollback, rollback_standing};
+#[cfg(test)]
+pub(crate) use record::{cut_rollback, mark_rollback};
 
 #[cfg(test)]
 mod tests;

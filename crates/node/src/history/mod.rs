@@ -433,6 +433,8 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::BenchmarkRateUndated { .. }
         | Event::MarketOpened { .. }
         | Event::MarketClosed { .. }
+        | Event::MarketPreOpen { .. }
+        | Event::MarketReopened { .. }
         | Event::MarketRolled { .. }
         | Event::StressChanged { .. }
         | Event::HouseLossChanged { .. }
@@ -454,6 +456,8 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::TurnRefused { .. }
         | Event::TurnTaken { .. }
         | Event::TurnTakenRejected { .. }
+        | Event::RolledBack(_)
+        | Event::RollbackRefused { .. }
         | Event::ProposalScheduled { .. }
         | Event::RestrictionApplied { .. }
         | Event::ProposalRefused { .. }

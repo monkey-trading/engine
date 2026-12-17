@@ -186,6 +186,7 @@ fn a_guaranteed_stop_is_refused_where_the_rules_offer_none() {
         trail: None,
         guaranteed: true,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let events = open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", none);
     assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");
@@ -195,6 +196,7 @@ fn a_guaranteed_stop_is_refused_where_the_rules_offer_none() {
         trail: None,
         guaranteed: true,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let events = open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", flagged);
     assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");

@@ -16,6 +16,7 @@ use engine_core::event::Event;
 use engine_core::types::Millis;
 use tracing::info;
 
+use crate::sequencer::required::runs_alone;
 use crate::sequencer::{Sequencer, Stamped};
 
 impl Sequencer {
@@ -32,7 +33,7 @@ impl Sequencer {
             return Ok(None);
         }
         let snapshot = cmd.is_benchmark_batch();
-        let activation = cmd.is_dated_rate_activation() || cmd.is_activation();
+        let activation = cmd.is_dated_rate_activation() || cmd.is_activation() || runs_alone(&cmd);
         if !snapshot && !activation {
             self.drain_catch_up(ts)?;
         }

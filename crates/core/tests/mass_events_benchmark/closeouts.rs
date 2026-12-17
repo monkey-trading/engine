@@ -24,11 +24,14 @@ fn close_outs(events: &[Event]) -> usize {
 /// The start of WTI's weekend gap, at `WEEKEND_MARGINS`, when every account holding WTI whose equity is below
 /// its margin requirement with the weekend margin is closed out on it, with `share` per cent of its holders
 /// below it.
-/// The Friday rollover falls at the same instant, so the case with none below it is the baseline.
+/// The Friday rollover falls at the same instant, so the case with none below it is the baseline. The book takes no
+/// price between its clock and the gap's start, so from `V112` WTI would still wait in its pre-open window for a
+/// price after each daily break, which takes no weekend close-out: the book leaves the windows out.
 fn weekend(share: u64) {
     let mix = Mix {
         weak: Some(Weak { market: WTI, share, kind: WeakKind::BelowWeekendMargin }),
         weekend_margins: WEEKEND_MARGINS.to_vec(),
+        pre_open: false,
         ..Mix::proposal(accounts())
     };
     let mut book = build(&mix, NAMED);

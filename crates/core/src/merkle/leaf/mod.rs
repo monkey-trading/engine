@@ -14,7 +14,8 @@
 //!   `fxMark` 0 until that index has priced it; and `stateHash` the keccak-256 of the JSON encoding
 //!   of its spec, venue quotes, open and reduce-only flags, stress state, from `V12` the index it
 //!   was last processed at, from `V21`, for a market priced from futures, its roll state, and from
-//!   `V60`, for a market with a weekend margin, its next or current weekend gap. A market's index
+//!   `V60`, for a market with a weekend margin, its next or current weekend gap, and from `V112` any pre-open
+//!   window it is in. A market's index
 //!   of resting orders is left out: the order leaves hold those orders. An amount in
 //!   a EUR or GBP market is `fxMark` times as many USD, and one in a JPY market `1 / fxMark` times
 //!   as many.

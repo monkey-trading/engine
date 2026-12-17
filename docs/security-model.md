@@ -180,6 +180,8 @@ of its choosing. The bounds are:
   The operator can hold a stress floor of at most level 1, which lapses after 72 hours. The
   toxicity score's tiers change only after seven days' notice, and stay within 50% either side of
   their launch values.
+- The pre-open windows, the one after a rollback and the one ending at each opening of a market's
+  session, change only after seven days' notice, and each runs for no more than a day.
 - A signed benchmark rate moves from the rate already applied by at most 300 basis points for each
   calendar day between their dates, and a market that holds positions stays on its benchmark.
 - Once the log records the id of the operator's ML-DSA-65 key (FIPS 204), which is the keccak-256
@@ -942,6 +944,21 @@ Known limits:
 - **Signer changes.** Posted heads are kept per signer epoch, and a new signer epoch starts with no
   posted head. A standby's takeover, which drops the outgoing key's tail by design, is therefore not
   refused.
+- **Rollbacks.** A cut back to a checkpoint that drops instructions, a standby's at its takeover or a
+  takeover's first start under the new key, keeps the rollback, the checkpoint and the span of
+  sequenced time dropped, in a file beside the log, synced before the cut runs; a later cut keeps the
+  span running to the later end. The start records it as its first instruction, before the catch-up its
+  gap owes, or, on a log whose version does not record one yet, right after the activation that
+  brings that version, and every market then reopens through its pre-open window, in which nothing
+  executes. The file is removed by a later start once the log records
+  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, the
+  instruction there carries its stamp, and only the trading server's own administrative instructions
+  follow; a host that forges one can hold the markets in their windows, as stopping the server would,
+  and name that span in the notice, and one that deletes it before the start leaves the rollback
+  unrecorded. A promoted member resumes from its copy, cut back to the outgoing signer's last seal
+  rather than to the vault's checkpoint, and records no rollback: the few seconds of acknowledged
+  instructions that cut drops (see Log heads, confirmations and promotions) reopen no market through
+  a window.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key
   signed and checks the newest head any of them holds, all at one block that the custody quorum

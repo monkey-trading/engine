@@ -16,7 +16,7 @@
 
 use crate::Fixed;
 use crate::access::AccessEvidence;
-use crate::account::{Position, RestingOrder};
+use crate::account::Position;
 use crate::auth::RequestScope;
 use crate::command::{OrderKind, OrderRequest};
 use crate::eip712::order_hash;
@@ -127,31 +127,14 @@ impl Engine {
         self.refresh_session(req.market, events);
 
         match req.kind {
-            OrderKind::Market { quoted, max_slippage_bps } => {
-                let house_bound = self.markets[&req.market].spec.max_slippage_bps;
-                // The client may tighten the house bound but not widen it.
-                let max_bps = max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound));
+            // From `V112` a market order in a pre-open window waits for the reopening price; a close-all closes now.
+            OrderKind::Market { .. } if cause != FillCause::CloseAll && self.waits_for_reopening(req.market) => {
+                self.wait_for_reopening(req, events)
+            }
+            OrderKind::Market { .. } => {
                 let order_id = self.alloc_order_id();
-                let exec = Exec {
-                    account: req.account,
-                    order_id,
-                    market: req.market,
-                    side: req.side,
-                    qty: req.qty,
-                    reduce_only: req.reduce_only,
-                    guard: PriceGuard::Quote { quoted, max_bps },
-                    liquidation: false,
-                    close_checked: cause != FillCause::CloseAll,
-                    named_stop: req.named_stop(),
-                };
-                let checked = |engine: &Self, priced: &Priced, share| engine.check_order_levels(req, priced, share);
-                match self.execute_checked(exec, events, checked) {
-                    Ok(fill) => {
-                        events.push(Event::OrderAccepted { account: req.account, client_id: req.client_id, order_id });
-                        self.after_fill(fill, cause, events);
-                        self.attach_levels(req.account, req.market, req.side, req.levels(), events);
-                    }
-                    Err(reason) => reject(reason, events),
+                if let Err(reason) = self.fill_market_order(req, order_id, cause, false, events) {
+                    reject(reason, events);
                 }
             }
             OrderKind::Limit { .. } | OrderKind::Stop { .. } => {
@@ -164,29 +147,6 @@ impl Engine {
                 }
             }
         }
-    }
-
-    /// Rests the limit or stop order `req` as `order_id`, paired with the order `link` from `V99`, and emits its
-    /// acceptance. The order has passed validation; it is not yet checked against the live price.
-    fn rest_order(&mut self, req: &OrderRequest, order_id: OrderId, link: Option<OrderId>, events: &mut Vec<Event>) {
-        let order = RestingOrder {
-            order_id,
-            client_id: req.client_id,
-            market: req.market,
-            side: req.side,
-            qty: req.qty,
-            kind: req.kind,
-            reduce_only: req.reduce_only,
-            take_profit: req.take_profit,
-            stop_loss: req.stop_loss,
-            trail_bps: req.trail_bps,
-            link,
-        };
-        self.index_order(req.account, &order, true);
-        self.accounts.get_mut(&req.account).expect("validated").orders.insert(order_id, order);
-        self.markets.get_mut(&req.market).expect("validated").resting.insert(order_id, req.account);
-        self.record_order(req.account, order_id);
-        events.push(Event::OrderAccepted { account: req.account, client_id: req.client_id, order_id });
     }
 
     /// Prices and risk-checks one fill, then books it. From `V13` the market's stress level is
@@ -487,6 +447,7 @@ mod batch;
 mod cancel;
 mod multi;
 mod oco;
+mod place;
 mod quote;
 pub use quote::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter};
 mod risk;

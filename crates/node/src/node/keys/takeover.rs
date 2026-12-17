@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::bail;
+use engine_core::pre_open::Rollback;
 use engine_core::types::AccountId;
 
 use crate::checkpoints::Takeover;
@@ -16,10 +17,16 @@ use crate::tee::EnclaveKey;
 /// the vault's latest; their signatures are unpostable now, and writable recovery admits only
 /// what the vault accepted, so the unposted tail goes before recovery opens the log. The cut runs
 /// behind a `takeover.json` marker (`standby::cut_marked`), and a cut a crash interrupted is finished at
-/// the next start before anything reads the log.
+/// the next start before anything reads the log. A cut that drops commands is a rollback, kept beside the log before
+/// the cut runs (`standby::keep_rollback`, over one the standby's own cut kept), and the start records it before any
+/// other command (`Sequencer::resume_kept_rollback`). Returns the rollback kept, whether this start's cut or an
+/// earlier one made it, for the start to check against the log it recovers.
 /// Error cases:
 /// - a promotion's record names this key, the chain or log cannot be read, or the cut cannot complete
-pub(in crate::node) async fn cut_to_finalized_anchor(cfg: &NodeConfig, key: &Arc<EnclaveKey>) -> anyhow::Result<()> {
+pub(in crate::node) async fn cut_to_finalized_anchor(
+    cfg: &NodeConfig,
+    key: &Arc<EnclaveKey>,
+) -> anyhow::Result<Option<Rollback>> {
     use crate::checkpoints::{CheckpointChain, View};
     // A promoted member's copy keeps every command the promotion fixed: it resumes from the copy
     // (`member::promoted`), and no start cuts it back to the anchor.
@@ -36,17 +43,18 @@ pub(in crate::node) async fn cut_to_finalized_anchor(cfg: &NodeConfig, key: &Arc
     // A cut a crash interrupted is finished before anything reads the log, whether or not what it left
     // opens: the marker every open of a copy acts on never outlives its cut to cut a grown log again.
     crate::standby::finish_cut(dir)?;
-    let Some(chain) = crate::handover::vault_reader(cfg)? else { return Ok(()) };
+    let kept = || crate::standby::pending_rollback(dir);
+    let Some(chain) = crate::handover::vault_reader(cfg)? else { return kept() };
     let state = chain.state(View::Finalized).await?;
     if state.signer != AccountId(key.address()) {
-        return Ok(());
+        return kept();
     }
-    let Some(anchor) = state.checkpoint else { return Ok(()) };
-    if let Some(to) = cut_due(dir, state.signer, anchor)? {
-        // Behind the marker every open of a copy finishes from, published and removed for good.
-        crate::standby::cut_marked(dir, &to)?;
-    }
-    Ok(())
+    let Some(anchor) = state.checkpoint else { return kept() };
+    let Some(to) = cut_due(dir, state.signer, anchor)? else { return kept() };
+    crate::standby::keep_rollback(dir, &to)?;
+    // Behind the marker every open of a copy finishes from, published and removed for good.
+    crate::standby::cut_marked(dir, &to)?;
+    kept()
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
@@ -128,6 +136,20 @@ mod tests {
         );
     }
 
+    /// The rollback an earlier cut kept beside the log is what a start's cut returns when it cuts nothing itself, so
+    /// the start records it.
+    #[tokio::test]
+    async fn a_start_that_cuts_nothing_returns_the_rollback_an_earlier_cut_kept() {
+        let dir = log("takeover-kept", &[(1, OUTGOING, 1)]);
+        let checkpoint_root = engine_core::eip712::B256::repeat_byte(1);
+        let kept = engine_core::pre_open::Rollback { checkpoint_seq: 1, checkpoint_root, from_ms: 1, to_ms: 9 };
+        crate::standby::mark_rollback(&dir, kept.clone()).unwrap();
+        let mut cfg = dev_config();
+        (cfg.node.log_dir, cfg.tee.sealing) = (dir.clone(), None);
+        let key = Arc::new(EnclaveKey::test_key());
+        assert_eq!(cut_to_finalized_anchor(&cfg, &key).await.unwrap(), Some(kept));
+    }
+
     /// An ordinary restart, whose last checkpoint is its own key's, reads the log's newest segments
     /// alone: a segment before them that no longer reads, which a whole read refuses, cuts nothing.
     #[test]
@@ -175,6 +197,19 @@ mod tests {
         std::fs::remove_file(dir.join("00000000000000000000.jsonl")).unwrap();
         let due = cut_due(&dir, OURS, (3, root(3))).unwrap();
         assert_eq!(due.map(|to| (to.seq, to.root)), Some((3, root(3))), "the first segment is only in the archive");
+    }
+
+    /// The rollback a cut back to the vault's checkpoint makes names that checkpoint and the stamps from its command
+    /// to the last command the cut drops; a cut that drops no command makes none.
+    #[test]
+    fn a_cut_names_the_checkpoint_and_the_time_it_drops() {
+        let dir = log("takeover-rollback", &[(1, OUTGOING, 1), (3, OUTGOING, 3)]);
+        let to = Takeover { seq: 1, root: root(1), signer: OURS };
+        let rollback = crate::standby::cut_rollback(&dir, &to).unwrap();
+        let checkpoint_root = engine_core::eip712::B256::repeat_byte(1);
+        assert_eq!(rollback, Some(Rollback { checkpoint_seq: 1, checkpoint_root, from_ms: 1, to_ms: 3 }));
+        let to = Takeover { seq: 3, root: root(3), signer: OURS };
+        assert_eq!(crate::standby::cut_rollback(&dir, &to).unwrap(), None, "nothing follows the checkpoint");
     }
 
     // ── Helpers ──

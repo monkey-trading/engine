@@ -24,7 +24,14 @@ fn long_btc(spec: GuaranteedStopSpec) -> (Harness, Client) {
 /// A guaranteed stop `bps` of `reference` below it, as a distance rounds for a stop.
 pub(super) fn below(reference: Fixed, bps: i64) -> PositionLevels {
     let level = reference - reference.mul_bps_rounded(bps, Rounding::Up);
-    PositionLevels { take_profit: None, stop_loss: Some(level), trail: None, guaranteed: true, premium_tenth_bps: None }
+    PositionLevels {
+        take_profit: None,
+        stop_loss: Some(level),
+        trail: None,
+        guaranteed: true,
+        premium_tenth_bps: None,
+        sequence: None,
+    }
 }
 
 fn too_far(level: Fixed, max_distance_bps: i64, reference: Fixed) -> Reject {
@@ -215,6 +222,7 @@ fn a_stop_set_under_a_looser_maximum_stays_when_a_notice_tightens_it_and_a_new_o
                 trail: None,
                 guaranteed: true,
                 premium_tenth_bps: None,
+                sequence: None,
             }
         };
         // The maximum goes to 2,000 bp by notice, and a stop is set 1,500 bp away; a second notice takes it back.

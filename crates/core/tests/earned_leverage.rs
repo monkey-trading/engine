@@ -211,6 +211,7 @@ fn a_genesis_that_names_the_floors_binds_later_tables_to_them() {
             portfolio_grid: None,
             options: None,
             binaries: None,
+            pre_open: None,
             effective_at: due,
         }))
     };

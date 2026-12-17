@@ -5,7 +5,7 @@ use crate::event::Event;
 use crate::execution::PriceGuard;
 use crate::levels::{FillCause, LevelKind};
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MarketId};
+use crate::types::{AccountId, MarketId, OrderId};
 
 #[cfg(test)]
 thread_local! {
@@ -61,8 +61,30 @@ impl Engine {
         }
     }
 
+    /// From `V112`, the levels in `market` the closing price of their position reaches at the live index, each with
+    /// its place in sequence order (`PositionLevels::sequence`, 0 for levels set before it), for a reopening to fire
+    /// among its reduce-only orders (`Engine::reopen`). The market's trails follow the index first, as on any price.
+    pub(crate) fn reached_levels(&mut self, market: MarketId, events: &mut Vec<Event>) -> Vec<(OrderId, AccountId)> {
+        let Some(mid) = self.trigger_mid(market) else { return Vec::new() };
+        self.ensure_hot_indexes();
+        self.sync_market_trails(market);
+        self.observe_trails(market);
+        if !self.holds_levels(market) {
+            return Vec::new();
+        }
+        let nav = self.house_nav();
+        self.refresh_stress(market, nav, events);
+        self.sync_levels();
+        self.sync_market_levels(market);
+        let reached = self
+            .level_candidates(market, mid)
+            .into_iter()
+            .filter(|account| self.reached_level(*account, market).is_some());
+        reached.map(|account| (self.accounts[&account].levels[&market].sequence.unwrap_or(0), account)).collect()
+    }
+
     /// From `V79`, fires a level of `account`'s position in `market` its closing price reaches now, after
-    /// an entry's fill attached them, at the stress level the market's inputs set now.
+    /// an entry's fill attached them or at its turn in a reopening, at the stress level the market's inputs set now.
     pub(crate) fn check_attached_levels(&mut self, account: AccountId, market: MarketId, events: &mut Vec<Event>) {
         if self.trigger_mid(market).is_none() {
             return;

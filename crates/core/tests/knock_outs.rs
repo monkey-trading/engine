@@ -6,10 +6,11 @@ mod common;
 
 use common::f;
 use common::knock_out::{BEAR, BULL, balance, funded, price_all, usd};
-use common::levels::{guaranteed, held, levels, open_with, order_with, refused, set, set_event};
+use common::levels::{guaranteed, levels, open_with, order_with, refused, set, set_event};
 use engine_core::Fixed;
 use engine_core::command::OrderKind;
 use engine_core::event::{Event, Reject};
+use engine_core::levels::PositionLevels;
 use engine_core::types::Side;
 
 fn unavailable(events: &[Event]) -> bool {
@@ -18,6 +19,11 @@ fn unavailable(events: &[Event]) -> bool {
 
 fn position(h: &common::Harness, c: &common::Client, market: u32) -> Fixed {
     h.engine.accounts()[&c.account].positions.get(&market).map(|p| p.qty).unwrap_or_default()
+}
+
+/// The levels `c`'s position in `market` holds, but for their place in sequence (`PositionLevels::sequence`).
+fn held(h: &common::Harness, c: &common::Client, market: u32) -> Option<PositionLevels> {
+    common::levels::held(h, c, market).map(|levels| PositionLevels { sequence: None, ..levels })
 }
 
 #[test]

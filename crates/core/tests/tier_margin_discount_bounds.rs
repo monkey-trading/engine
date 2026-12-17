@@ -144,6 +144,7 @@ fn notice(volume_tiers: Vec<VolumeTier>, effective_at: Millis) -> AdminCommand {
         portfolio_grid: None,
         options: None,
         binaries: None,
+        pre_open: None,
         effective_at,
     })
 }

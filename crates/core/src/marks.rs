@@ -130,14 +130,16 @@ impl Engine {
     /// processes each market whose index differs from the one it was last processed at, as when it
     /// opens, a quote ages out, its FX market gains or loses a price, or its listing or the
     /// parameters change, and `priced`, whose quotes a price command has just stored or whose
-    /// listing others convert at, whenever it has an index, as a price update does. From `V21`,
-    /// markets priced from futures roll first where a roll is due. Its cost per command grows with
-    /// the listed markets, which only operator commands add.
+    /// listing others convert at, whenever it has an index, as a price update does, and from `V112`
+    /// a market whose pre-open window has ended, at its reopening. From `V21`, markets priced from
+    /// futures roll first where a roll is due. Its cost per command grows with the listed markets,
+    /// which only operator commands add.
     pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Vec<Event>) {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {
             self.roll_futures(events);
         }
+        self.open_reopenings(events);
         let ids: Vec<MarketId> = self.markets.keys().copied().collect();
         let changed: Vec<(MarketId, Index)> = ids
             .into_iter()
@@ -146,7 +148,7 @@ impl Engine {
                 if self.markets[&market_id].processed_index != index {
                     // Taken for change only when it moves, so the state root rehashes those alone.
                     self.markets.get_mut(&market_id).expect("listed above").processed_index = index;
-                } else if !priced.contains(&market_id) {
+                } else if !priced.contains(&market_id) && !self.reopens(market_id) {
                     return None;
                 }
                 index.map(|index| (market_id, index))
@@ -160,10 +162,17 @@ impl Engine {
     /// or while its FX market has no price. A market that converts at its own index has an FX price
     /// whenever that index converts, as processing it takes its FX mark from that index.
     pub(crate) fn live_index(&self, market_id: MarketId) -> Option<Index> {
-        let market = &self.markets[&market_id];
-        if !market.open || self.params.is_none() {
+        if !self.markets[&market_id].open {
             return None;
         }
+        self.priced_index(market_id)
+    }
+
+    /// The index `live_index` gives, whether or not the market is open: its own quotes' index, once the parameters
+    /// are set, while its FX market has a price.
+    pub(crate) fn priced_index(&self, market_id: MarketId) -> Option<Index> {
+        self.params.as_ref()?;
+        let market = &self.markets[&market_id];
         let index = market.index(self.now).ok()?;
         let currency = market.spec.quote_currency;
         let fx_priced = if currency.fx_market() == Some(market_id) {
@@ -240,6 +249,11 @@ impl Engine {
             }
         }
         for (id, _) in &marked {
+            // From `V112` a market whose pre-open window has ended reopens at its index (`pre_open`).
+            if self.reopens(*id) {
+                self.reopen(*id, events);
+                continue;
+            }
             let guarded =
                 self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero();
             if guarded && !guarantees_first {

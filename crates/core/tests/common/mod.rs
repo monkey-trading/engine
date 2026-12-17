@@ -19,6 +19,7 @@ pub mod levels;
 pub mod notes;
 pub mod oco;
 pub mod portfolio;
+pub mod pre_open;
 pub mod reference;
 pub mod rerun;
 pub mod session_keys;
@@ -411,6 +412,7 @@ pub fn params() -> ProtocolParams {
         guaranteed_stop_total_cap_bps: 0,
         options: None,
         binaries: None,
+        pre_open: None,
     }
 }
 

@@ -232,6 +232,21 @@ an index: load only the rule whose hint matches the current action.
   of kind 43 of its own binds its price (`merkle/binaries.rs`); `Engine::binary_quote`, `binary_capacity` and
   `binary_standings` are the reads (`reads.rs`); `tests/binaries.rs` and `tests/binaries/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
+  from `V112` the pre-open window (`pre_open/`: a market reopens through it for the parameters' `pre_open.rollback_ms`
+  after the node's `ResumeAfterRollback`, which names the checkpoint its log was cut back to and the span dropped, is
+  recorded for clients (`Engine::rollback`, `pre_open/rollback.rs`) and applies alone (`engine/alone.rs`), and for
+  `session_ms` ending at every open of its session, overlapping windows running to the later end; in the window the
+  market reads as shut, takes orders, cancels and level changes and fills nothing, a market order resting as an order
+  of its own kind on a resting-order slot (`execution/place.rs`), a guaranteed stop on it, a close-all entry and a
+  multi-leg order refused, and after a window that ended while the market is shut no market order until its next
+  window; a closure no command read enters an ended window (`Engine::enter_crossed_closures`); once its window ends
+  the market reads shut until it has an index (`Engine::open_reopenings`), then reopens at that one price
+  (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders and the
+  levels the price reaches together in sequence order (an order's id, the order id a level took when last set,
+  `PositionLevels::sequence`), then every other waiting and triggered order by order id, the levels counted again
+  after each fill that moves the stress level and once after the last order, a waiting market order filling
+  whatever its quote, then its close-outs; no weekend close-out at a boundary a window covers (`PreOpen::from`); the windows moved only by notice or vote (`pre_open/bounds.rs`); `tests/pre_open.rs` and
+  `tests/pre_open/`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
   holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'
   value, which the closes alone distribute above the floor while the caps read gross NAV; a subscription of
@@ -730,7 +745,12 @@ an index: load only the rule whose hint matches the current action.
   the copy left as it is, when the operator's log no longer holds it (`standby/chain.rs`),
   and takes over when the registry's liveness rule promotes its candidate: it finalizes the copy at
   the latest checkpoint the vault accepted, drops the unsigned tail, and exits for a `--new-key`
-  start, which serves only its attestation until the timelock installs the registered enclave;
+  start, which serves only its attestation until the timelock installs the registered enclave; from `V112` a cut that
+  drops commands, the standby's here or that start's to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`),
+  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`), which that start
+  checks against the log and records before any other command, or on a log before `V112` right after the activation
+  (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
+  stand) and a later start removes;
   `engine replay --attestation` pairs one attestation with each signer), a rotation-set member's
   life (`node/member.rs`, #593: between its turns it follows the operator in effect, resolved from
   the registry's registered hostname and the vault's signer at the latest block each turn and after a failed
@@ -787,7 +807,7 @@ an index: load only the rule whose hint matches the current action.
   score's constants), the pending parameter and listing notices, from V56 the recorded vote contract with the
   passed changes waiting and the restrictions in force, from `V62` the house's loss over the trailing day, and the
   latest checkpoint (`api/house_state.rs`,
-  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), the senior notes' signed and screened `POST /v1/notes/subscribe` and `/v1/notes/redeem` and the `/v1/notes` read of their terms, totals, capacity and queue, with each holding in the account read (from `V95`, `api/notes.rs`), Warning `notes_redemption_held` while the queue's due head is more than house cash can pay, resolved when it is paid (`sequencer/alerts/notes.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the account's mirrored MONKEY stake (`staked`, which from `V110` a slash lowers; `/v1/accounts/{address}/stake` gives it for any address, credited or not), the toxicity score, tier and add-on from `V54` and the
+  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`) with, from `V112`, the last rollback the log resumed from, the market read naming the pre-open window a market is in (`api/reads.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), the senior notes' signed and screened `POST /v1/notes/subscribe` and `/v1/notes/redeem` and the `/v1/notes` read of their terms, totals, capacity and queue, with each holding in the account read (from `V95`, `api/notes.rs`), Warning `notes_redemption_held` while the queue's due head is more than house cash can pay, resolved when it is paid (`sequencer/alerts/notes.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the account's mirrored MONKEY stake (`staked`, which from `V110` a slash lowers; `/v1/accounts/{address}/stake` gives it for any address, credited or not), the toxicity score, tier and add-on from `V54` and the
   volume tier, counted and pending volume, each tier's progress and each market's best-price bound from `V59`, the
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
@@ -1244,7 +1264,8 @@ an index: load only the rule whose hint matches the current action.
   parameters differ), and `production-genesis.toml` #914's fx, metals and US index groups, the launch
   values the owner confirmed on #913; from `V107` both name `[genesis.params.binaries]`, the calibration study's proposal
   for BTC-USD and ETH-USD (#1487), which `production-genesis.toml` holds as the launch values pending the owner's
-  confirmation.
+  confirmation; and from `V112` both name `[genesis.params.pre_open]`, the owner's windows of 30 minutes after a
+  rollback and 5 minutes ending at each open (#1681), so a dev log started before it needs a fresh start.
   The optional `[custody.evm.staking.registry.vote]` names the `ParameterVote` contract over the schedule
   and its `restriction_ttl` (at most seven days), which the node records in the log once V56 applies; a
   log recording another is refused.
@@ -1556,6 +1577,13 @@ an index: load only the rule whose hint matches the current action.
   limit's levels attaching to its fill, a stop loss above the close-out filled with no close-out, levels removed by a
   reversal and a close-out, a tier-0 wallet refused levels past its 25th slot, a WTI stop loss filled at the first
   price after the weekend, the history by kind, restart and replay;
+  `dev-pre-open.sh`, the V112 pre-open window on a dev node: WTI after the weekend and US500 after its daily break each
+  enter a window five minutes before the open, a market order waits in it, and the open's first price fills the
+  triggered stop loss, the resting limit and stop and the waiting orders at one price, then a close-out at it; the node
+  resumes from its log cut back to a checkpoint as a takeover's start cuts it, through the rollback kept beside the
+  log, serves the rollback with the notice, holds a resting order cancelled in the span rolled back on the book again,
+  takes its cancel and a stop loss raised through the levels route in the window, the market reading shut, and fills
+  nothing before the reopening price, where the stop loss closes before a waiting buy; replay and restart;
   `dev-knock-outs.sh`, the V103 knock-outs on a dev node: BTC-USD's bull and bear listed beside it with equal marks at every stamp, a bull bought at a level after a preview, its premium and margin held back, a bear seen as a positive position, refusals for a level too near, a limit order, an add at another level, a sell with nothing to reduce and an ordinary stop, a take profit set and the level fixed, half sold and half released, a bear and a bull each filled at their level through a gap with no spread and the premium charged, restart and replay;
   `dev-guaranteed-stops.sh`, the V97 guaranteed stops on a dev node: a BTC long's guaranteed stop beside an ordinary one, its
   premium held back from free margin, a stop inside the minimum distance and one on a limit order refused, one gapping price
@@ -1916,7 +1944,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -2390,6 +2418,10 @@ Run from the repo root:
 - Multi-leg orders dev scenario: `./scripts/dev-multi-leg-orders.sh` (runs the isolated access-screened BTC-USD and ETH-USD
   pair order through the signed order route, the refusals that leave the account as it was, the preview route and a
   reduce-only close of the pair, on deterministic time, restart and public replay)
+- Pre-open window dev scenario: `./scripts/dev-pre-open.sh` (runs the isolated access-screened WTI, US500 and BTC
+  pre-open scenario through the signed order, cancel and levels routes, the market, account and notice reads, a cut of
+  the log back to a checkpoint and the resumption after it, the public log's replay and a restart, on deterministic
+  time)
 - Knock-outs dev scenario: `./scripts/dev-knock-outs.sh` (runs the isolated access-screened BTC-USD bull and bear knock-out scenario through the signed order and levels routes, the preview, the account, market and house reads and the public log's replay, on deterministic time, with a restart)
 - Option repricing cost, a launch chain's 140 series on one price: `cargo test -p engine-core --lib options::tests::repricing_cost -- --ignored --nocapture`, and through the engine, `cargo test -p engine-core --test options -- --ignored --nocapture`
 - Binary options dev scenario: `./scripts/dev-binary-options.sh` (runs the isolated access-screened BTC-USD binary

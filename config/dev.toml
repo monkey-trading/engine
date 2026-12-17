@@ -345,6 +345,13 @@ max_level_step = "0.1"
 surface_ttl_ms = 600000
 max_series = 400
 
+# From protocol V112 how long a market's pre-open window runs (`pre_open`): 30 minutes after a rollback, and 5 minutes
+# ending at each open of its session, the owner's decision on #1681, as production's are. A dev log started before these
+# were added needs a fresh start, as its genesis parameters differ.
+[genesis.params.pre_open]
+rollback_ms = 1800000
+session_ms = 300000
+
 # From protocol V107 the terms binary options are listed and priced under (`binaries`), which change only by a notice or a vote,
 # a cap or ceiling lowered at any time. These are the calibration study's proposal, as production's are, so a dev node
 # prices as production does; the operator sets each underlying's volatility level (`engine admin set-binary-vol`), which

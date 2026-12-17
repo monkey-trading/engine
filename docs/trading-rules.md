@@ -44,20 +44,62 @@ at the reference price less a spread.
 
 In a fast-moving market, the execution price of a market order may be worse than the price you were
 quoted. A market order is rejected if its execution price would be worse than the quoted price by
-more than your maximum slippage. You may set your own maximum slippage, but it cannot exceed the
-market's limit. That limit is 25 bps on crypto, 5 bps on FX, 10 bps on indices and commodities, and
-15 bps on shares.
+more than your maximum slippage, except one placed in a market's pre-open window, which executes at
+the reopening price. You may set your own maximum slippage, but it cannot exceed the market's limit.
+That limit is 25 bps on crypto, 5 bps on FX, 10 bps on indices and commodities, and 15 bps on
+shares.
 
 A limit order is executed once its execution price, including the spread, reaches its limit or
 better. A stop order is executed at the prevailing price once the reference price reaches its stop.
-While a market is closed, its working orders wait, and the first price after the market opens
-triggers them as any other price does. A stop order then executes at that price even if it has
-gapped. A limit order executes only if that price reaches its limit or better, and otherwise keeps
-waiting. If a triggered order cannot be executed for any reason other than its
-price, for example because the account has insufficient margin, the order is cancelled.
+While a market is closed, its working orders wait, and the market's reopening price triggers them as
+any other price does, as [Pre-open window and reopening](#pre-open-window-and-reopening) describes. A
+stop order then executes at that price even if it has gapped. A limit order executes only if that
+price reaches its limit or better, and otherwise keeps waiting. If a triggered order cannot be
+executed for any reason other than its price, for example because the account has insufficient
+margin, the order is cancelled.
 
 Any order can be marked reduce-only, in which case it can only reduce an existing position. An order
 that opens or increases a position in a share must be worth at least $10.
+
+### Pre-open window and reopening
+
+Every market reopens through a pre-open window. The window runs for the five minutes before each
+opening of the market's session, daily, weekend and holiday openings alike, so it ends at the opening
+and delays nothing. After the trading server resumes from a rollback, every market enters a window of
+30 minutes. A crypto market, which never closes, enters one only then. When two windows overlap, the
+market stays in its window until the later one ends.
+
+In the window you can place orders, cancel them, and set or move take profits, stop losses and
+trailing stops, and nothing is executed. A market order waits for the reopening and counts as a
+working order until then. A guaranteed stop cannot be set while its market is in the window. A
+close-all request and a pair or basket order execute at once, so a market in its window rejects
+them. No working order, take profit or stop loss is triggered, and no account is closed out, in a
+market in its window. A window that ends while its market is closed takes no market order after its
+end, and the orders waiting from it execute at the market's next reopening, through that opening's
+window.
+
+At the end of the window the market takes one reopening price: its reference price then, or its first
+reference price after that, and it stays closed until it has one. Every waiting market order, and
+every working order, take profit and stop loss the reopening price reaches, executes against that one
+price, with the spread of the market's stress level in force, level 0 included. A waiting market
+order executes whatever price you were quoted when you placed it. A guaranteed stop the reopening
+price passes closes at its level. They execute in this order:
+
+1. Guaranteed stops the price passes.
+2. Reduce-only orders, and the take profits and stop losses the price reaches, together in the order
+   they were placed or last set.
+3. Every other order, in the order it was placed.
+
+When an execution changes the market's stress level, the take profits and stop losses it brings
+within reach execute before the next order, in step 2's order. Any that the executions bring within
+reach otherwise execute after the last order, as after the orders any price triggers.
+
+Exposure limits and margin are checked for each execution in that order, and an order that cannot be
+executed is cancelled. Accounts below their close-out level are then closed out at the same price.
+
+After a rollback, the trading server publishes the checkpoint it resumed from and the span of trading
+time rolled back, with its status notice. Every trade and request in that span is undone, so an order
+you cancelled in it may be working again until you cancel it in the window.
 
 ### Linked orders
 
@@ -101,7 +143,8 @@ that names only one level removes the other. A reduce-only order cannot set leve
 When the price at which the whole position would close, including the spread, reaches a take profit
 or stop loss level, the whole position is closed. A take profit executes at its level or better. A
 stop loss executes at the prevailing price, which may be worse than its level if the market gaps.
-Levels are checked on every price update in their market, and never while the market is closed.
+Levels are checked on every price update in their market, and never while the market is closed or in
+its pre-open window.
 
 A new or moved level, or a stop loss that becomes guaranteed, must lie at least the market's minimum distance beyond the price at which the
 position would close. For a level set on a working order, the distance is measured from the order's
@@ -284,7 +327,8 @@ The toxicity add-on and the stress level, described below, can widen the spread.
 charged on reducing or closing a position never exceeds the market's closing spread cap. A market
 order that reverses a position is refused when its blended spread would exceed that cap, while a
 reduce-only order that closes the position still executes. A triggered order that a reversal cap
-refuses closes the position where it can and cancels the rest of the order.
+refuses, or a market order waiting for its market's reopening, closes the position where it can and
+cancels the rest of the order.
 
 | Markets | Closing spread cap |
 | --- | --- |
@@ -474,11 +518,10 @@ Margins do not change with the time of day or week. No market charges a higher m
 during a weekend or holiday closure. No limit on new positions or withdrawals applies ahead of a
 closure, and no position is closed out because its market is about to close.
 
-A price can move while its market is closed. When the market reopens, its first price may leave an
-account below its close-out level, or with a loss larger than its balance. The account is then
-closed out at the prices available after the reopening, as described above, and the house bears any
-loss beyond the account's balance. The house manages this risk through its spreads and its exposure
-limits.
+A price can move while its market is closed. When the market reopens, its reopening price may leave
+an account below its close-out level, or with a loss larger than its balance. The account is then
+closed out at that price, as described above, and the house bears any loss beyond the account's
+balance. The house manages this risk through its spreads and its exposure limits.
 
 The engine can apply a weekend margin, which is a higher margin over a market's closures of 40 hours
 or more. No market carries one. A weekend margin can be added to a market only after seven days'

@@ -16,6 +16,7 @@ mod margin_discount;
 mod portfolio_margin;
 mod pre_deposit;
 mod pre_deposit_budgets;
+mod pre_open_scenario;
 mod reissue;
 mod screening_reserve;
 mod screening_slots;

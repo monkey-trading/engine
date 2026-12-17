@@ -289,6 +289,13 @@ volume_tiers = [
   { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000, max_resting_orders = 250, requests_per_second = 20, fee_discount_bps = 2000, financing_discount_bps = 2000, emissions_boost_bps = 5000, margin_discount_bps = 1500 },
 ]
 
+# From protocol V112 (#1690) how long a market's pre-open window runs (`pre_open`): 30 minutes after a rollback, and
+# 5 minutes ending at each open of its session, daily, weekend and holiday opens alike (the owner's decisions of
+# 2026-12-16 on #1681 and #1682). A notice or a vote moves them.
+[genesis.params.pre_open]
+rollback_ms = 1800000
+session_ms = 300000
+
 # From protocol V107 (#1487) the terms binary options are listed and priced under (`binaries`): per underlying the
 # volatility level's bounds and steps, the price model, and for each expiry kind the settlement window, cut-off, ladder, spread and payout caps.
 # The values are the calibration study's proposal (`research/options-calibration/results/binary_proposal.toml`,

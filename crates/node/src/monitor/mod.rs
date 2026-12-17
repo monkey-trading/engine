@@ -1,7 +1,8 @@
 //! The node watching itself. Every second it reads the sequencer's queue depth and, through a query
 //! between batches, the house's NAV and exposure, each market's session and price, and the newest
-//! quote from each venue; it sets those as metrics and raises `market_no_price` for an open market
-//! a configured feed prices that has gone without a usable price for `alerts.no_price_after`, counted
+//! quote from each venue; it sets those as metrics and raises `market_no_price` for an open market, or one waiting
+//! past its pre-open window for its reopening price, that a configured feed prices and that has gone without a
+//! usable price for `alerts.no_price_after`, counted
 //! from trusted time's first sample, before which nothing is sequenced. It judges a price at the host
 //! clock once that is past the engine's time, so an outage that stops all sequencing still shows; the
 //! host clock decides only the alert, which goes to the host's operator.
@@ -47,6 +48,9 @@ pub struct MarketSample {
     pub id: MarketId,
     pub symbol: String,
     pub open: bool,
+    /// From `V112`, the market waits past its pre-open window for its reopening price, so a price is due as while it
+    /// is open.
+    pub awaits_reopening: bool,
     /// For a knock-out or binary options market, its underlying, whose feeds quote it: the engine stores a knock-out's
     /// quotes from theirs, and prices a binary from the underlying's index.
     pub underlying: Option<MarketId>,
@@ -122,6 +126,7 @@ impl Sample {
                 id: *id,
                 symbol: market.spec.symbol.clone(),
                 open: market.open,
+                awaits_reopening: engine.awaits_reopening(*id),
                 underlying: market
                     .spec
                     .knock_out
@@ -233,7 +238,8 @@ impl NoPrice {
         Self { fed, since: BTreeMap::new(), named: BTreeSet::new() }
     }
 
-    /// Fires `market_no_price` once an open market a configured feed prices has been unpriced for
+    /// Fires `market_no_price` once an open market, or one waiting for its reopening price, that a configured feed
+    /// prices has been unpriced for
     /// `after`, and resolves it when the market is priced again or closes. Counts nothing until
     /// `sampled`, trusted time's first sample of the run: nothing is stamped before it, and a late one
     /// raises its own alerts. A later halt keeps the count going: a market stays unpriced after it
@@ -273,7 +279,7 @@ impl NoPrice {
                 .is_some_and(|id| sample.markets.iter().any(|other| other.id == id && other.price.is_err()))
         };
         for market in sample.markets.iter().filter(|market| fed(market)) {
-            match (&market.price, market.open) {
+            match (&market.price, market.open || market.awaits_reopening) {
                 // Unpriced with its underlying, a knock-out's episode waits on the underlying's.
                 (Err(_), true) if with_underlying(market) => {}
                 (Err(reason), true) => {

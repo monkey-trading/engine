@@ -70,6 +70,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: None,
         guaranteed: true,
         premium_tenth_bps: None,
+        sequence: None,
     };
 
     // A guaranteed stop inside the minimum distance and one on a limit order are refused.

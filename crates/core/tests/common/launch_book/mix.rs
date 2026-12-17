@@ -65,6 +65,9 @@ pub struct Mix {
     pub always_open: bool,
     /// Whether the genesis's binary options parameters stay, which need a volatility level set to trade.
     pub binaries: bool,
+    /// Whether the genesis's pre-open windows stay (`ProtocolParams::pre_open`), which a twin of a book before `V112`
+    /// leaves out to trade alike.
+    pub pre_open: bool,
     /// Markets listed with a weekend margin, which the production genesis gives none (`WEEKEND_MARGINS`).
     pub weekend_margins: Vec<(MarketId, i64)>,
     /// The daily rollover's time in place of the genesis's.
@@ -123,6 +126,7 @@ impl Mix {
             at: BOOK_TIME,
             always_open: false,
             binaries: false,
+            pre_open: true,
             weekend_margins: Vec::new(),
             rollover: None,
         }

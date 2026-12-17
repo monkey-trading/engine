@@ -23,6 +23,7 @@ use crate::notes::NoteTerms;
 use crate::operator_bounds::ParamsNotice;
 use crate::operator_faults::{FaultProofConfig, ProvenFault};
 use crate::params::{NotionalWeighting, ProtocolParams};
+use crate::pre_open::Rollback;
 use crate::price::SourceQuote;
 use crate::protocol::ProtocolVersion;
 use crate::staking::{StakeSlash, StakingConfig};
@@ -248,6 +249,9 @@ pub enum Command {
         turn: u64,
         release: B256,
     },
+    /// From `V112`, the node's record that it resumed from a log cut back to a checkpoint, dropping the commands
+    /// after it (`pre_open`): applied alone, before anything else in its command.
+    ResumeAfterRollback(Rollback),
     /// From `V56`, the vote contract's `ProposalPassed` event, finalised, credited once under its chain
     /// reference. Boxed, as `SignedAdmin` is.
     PassProposal(Box<PassedProposal>),

@@ -141,6 +141,7 @@ pub mod operator_faults;
 pub mod options;
 pub mod params;
 pub mod portfolio;
+pub mod pre_open;
 pub mod price;
 pub mod protocol;
 pub mod session;

@@ -11,6 +11,7 @@ use crate::eip712::B256;
 use crate::emissions::TokenUnits;
 use crate::levels::{LevelKind, LevelsRemoved};
 use crate::notes::{NoteTermsSet, NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed};
+use crate::pre_open::Rollback;
 use crate::staking::UsdcUnits;
 use crate::sub_accounts::{FundsReceived, FundsTransferred, SubAccountOpened, SubAccountRejected, TransferRejected};
 use crate::turns::TurnReason;
@@ -275,6 +276,19 @@ pub enum Event {
     MarketClosed {
         market: MarketId,
     },
+    /// From `V112`, a market entered its pre-open window, or one it is in runs to a later end: nothing fills in it
+    /// until its reopening, the first stamp from `until` at which it is in its session and has an index
+    /// (`pre_open`).
+    MarketPreOpen {
+        market: MarketId,
+        until: Millis,
+    },
+    /// From `V112`, a market reopened from its pre-open window at `index`, the one price every order and level its
+    /// reopening fills trades at.
+    MarketReopened {
+        market: MarketId,
+        index: Fixed,
+    },
     /// From `V21`, a market priced from futures moved onto `contract`; `adjustment` is what its index
     /// now adds to that contract's median, so the index did not move at the roll.
     MarketRolled {
@@ -524,6 +538,12 @@ pub enum Event {
     },
     /// From `V51`, a `TurnTaken` the engine refused.
     TurnTakenRejected {
+        reason: String,
+    },
+    /// From `V112`, the node resumed from a log cut back to a checkpoint, which the engine records (`pre_open`).
+    RolledBack(Rollback),
+    /// A `ResumeAfterRollback` the engine refused: it changes nothing.
+    RollbackRefused {
         reason: String,
     },
     /// From `V56`, a passed normal change mirrored: it applies from `applies_at`, when the node

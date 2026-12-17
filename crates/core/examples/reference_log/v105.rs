@@ -45,6 +45,7 @@ pub(crate) fn session(h: &mut Harness) {
         trail: Some(Trail::named(150)),
         guaranteed: false,
         premium_tenth_bps: None,
+        sequence: None,
     };
     let held = h.engine.markets()[&BTC].trail_peaks.held();
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", quoted, false, trail);

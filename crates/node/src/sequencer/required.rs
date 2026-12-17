@@ -14,9 +14,7 @@ use tracing::{error, info, warn};
 
 use crate::config::Genesis;
 use crate::sequencer::Sequencer;
-use crate::sequencer::genesis::{
-    GENESIS_REF, carried_genesis_commands, check_carried_genesis_at, is_carry_part, rejection,
-};
+use crate::sequencer::genesis::{GENESIS_REF, carried_genesis_commands, check_carried_genesis_at, is_carry_part};
 use crate::trusted_time::Sample;
 
 /// The version the node records the config's sub-account factory under: from it a sub-account's volume tier,
@@ -26,7 +24,10 @@ pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
 mod hybrid;
 use hybrid::BEFORE_HYBRID;
+mod rollback;
 pub(crate) use hybrid::latest_for;
+pub(super) use rollback::runs_alone;
+use rollback::{refusal, resumption_due};
 
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it
@@ -366,11 +367,14 @@ impl Sequencer {
             let mut stamped = false;
             let mut cmds = cmds.into_iter();
             while let Some(cmd) = cmds.next() {
-                let activation = cmd.is_dated_rate_activation();
+                let activation = cmd.is_dated_rate_activation() || runs_alone(&cmd);
                 if self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts) && !activation {
                     self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
                     self.required.extend(queued);
                     return Ok(());
+                }
+                if !resumption_due(&self.engine, &cmd) {
+                    continue;
                 }
                 if matches!(&cmd, Command::Admin(admin) if self.engine.governed_at(admin, ts)) {
                     info!(seq = self.next_seq, ?cmd, "votes govern, so this waits for a passed vote");
@@ -399,7 +403,7 @@ impl Sequencer {
                     return Ok(());
                 };
                 stamped = true;
-                if let Some(reason) = rejection(&events) {
+                if let Some(reason) = refusal(&events) {
                     bail!("{what}: rejected: {reason}");
                 }
             }

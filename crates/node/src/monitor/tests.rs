@@ -18,6 +18,7 @@ use crate::sequencer::genesis_commands;
 
 mod binary;
 mod futures;
+mod reopening;
 mod trusted_time;
 
 #[test]
@@ -467,6 +468,7 @@ fn market_sample(id: MarketId, open: bool, price: Result<(), PriceError>) -> Mar
         id,
         symbol: format!("M{id}"),
         open,
+        awaits_reopening: false,
         underlying: None,
         binary: false,
         price,

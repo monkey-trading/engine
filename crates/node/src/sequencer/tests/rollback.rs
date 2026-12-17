@@ -1,0 +1,133 @@
+//! The resumption after a rollback at the sequencer: a start that cut its log back sequences `ResumeAfterRollback`
+//! ahead of the catch-up its gap owes, under a version that records one, and logs nothing under an earlier one.
+
+use engine_core::eip712::B256;
+use engine_core::pre_open::Rollback;
+
+use super::*;
+
+const START: Millis = 1_792_530_000_000;
+const DAY: Millis = 86_400_000;
+
+/// A sequencer on a test clock over a new log in `dir`, its genesis run under the newest version its operator
+/// activates, the dev operator's pair or, with `hybrid` unset, its ECDSA key alone, trusted at the clock.
+fn start(dir: &Path, clock: &Arc<TestClock>, hybrid: bool) -> Sequencer {
+    let dev = dev_config().operator().unwrap();
+    let cfg = SequencerConfig {
+        clock: clock.clone(),
+        genesis: genesis_commands(&dev_config().genesis),
+        operator: engine_core::auth::Operator { pq_key_id: dev.pq_key_id.filter(|_| hybrid), ..dev },
+        ..sequencer_config(dir, watch::channel(Manifest::default()).0)
+    };
+    let mut seq = Sequencer::recover(
+        cfg,
+        Arc::new(EnclaveKey::test_key()),
+        broadcast::channel(16).0,
+        mpsc::unbounded_channel().0,
+    )
+    .unwrap();
+    seq.activate_protocol().unwrap();
+    seq.genesis(&dev_config().genesis).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq
+}
+
+/// The rollback of a log cut back to `checkpoint_seq`, stamped `from_ms`.
+fn rollback(checkpoint_seq: u64, from_ms: Millis) -> Rollback {
+    Rollback { checkpoint_seq, checkpoint_root: B256::repeat_byte(7), from_ms, to_ms: from_ms + 1_000 }
+}
+
+#[test]
+fn a_resumption_after_a_rollback_is_sequenced_alone_before_the_catch_up_its_gap_owes() {
+    let dir = scratch_dir("seq-rollback-resume");
+    let clock = Arc::new(TestClock::at(START));
+    let mut seq = start(&dir, &clock, true);
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
+    assert!(seq.records_rollbacks(), "a start queues the resumption first");
+    let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
+    // Two days on, with rollovers due: the resumption is the next command, and no catch-up tick comes before it.
+    clock.advance(Duration::from_millis(2 * DAY as u64));
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.flush().unwrap();
+    let before = commands(&log_entries(&dir)).len();
+    seq.resume_after_rollback(rollback(checkpoint, from)).unwrap();
+    let logged = commands(&log_entries(&dir));
+    assert_eq!(logged[before..], [Command::ResumeAfterRollback(rollback(checkpoint, from))], "{logged:?}");
+    assert_eq!(seq.engine.rollback().map(|record| record.checkpoint_seq), Some(checkpoint));
+    assert!(seq.engine.markets()[&1].pre_open.is_some(), "BTC is in its window");
+    let due = seq.engine.next_rollover();
+    assert!(due.is_some_and(|due| due < clock.now_ms()), "the rollovers wait for the next command: {due:?}");
+    replay(&log_entries(&dir)).unwrap();
+}
+
+#[test]
+fn under_a_version_that_records_no_rollback_a_resumption_logs_nothing() {
+    let dir = scratch_dir("seq-rollback-before");
+    let clock = Arc::new(TestClock::at(START));
+    let mut seq = start(&dir, &clock, false);
+    assert!(seq.engine.protocol_version() < ProtocolVersion::V112);
+    assert!(!seq.records_rollbacks(), "a start queues the resumption after the activation");
+    let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
+    seq.flush().unwrap();
+    let before = commands(&log_entries(&dir));
+    seq.resume_after_rollback(rollback(checkpoint, from)).unwrap();
+    seq.flush().unwrap();
+    let after = commands(&log_entries(&dir));
+    assert_eq!(after[before.len()..], [], "{:?}", &after[before.len()..]);
+    assert!(seq.engine.rollback().is_none());
+}
+
+/// A rollback kept beside the log is sequenced once it stands against the log, and its record removed at the next
+/// start, once the log holds it; a record the log does not bear out is removed and sequences nothing.
+#[test]
+fn a_kept_rollback_is_sequenced_only_when_it_stands_and_its_record_goes_once_the_log_holds_it() {
+    let dir = scratch_dir("seq-rollback-kept");
+    let clock = Arc::new(TestClock::at(START));
+    let mut seq = start(&dir, &clock, true);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let kept = last_checkpoint(&dir);
+    let other = Rollback { checkpoint_root: B256::repeat_byte(9), ..kept.clone() };
+    crate::standby::mark_rollback(&dir, other.clone()).unwrap();
+    seq.resume_kept_rollback(&dir, other).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None, "a record the log does not bear out goes");
+    assert!(seq.engine.rollback().is_none(), "and sequences nothing");
+
+    crate::standby::mark_rollback(&dir, kept.clone()).unwrap();
+    seq.resume_kept_rollback(&dir, kept.clone()).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).last(), Some(&Command::ResumeAfterRollback(kept.clone())));
+    assert_eq!(
+        crate::standby::pending_rollback(&dir).unwrap(),
+        Some(kept.clone()),
+        "kept until a start finds it logged"
+    );
+    let before = commands(&log_entries(&dir)).len();
+    seq.resume_kept_rollback(&dir, kept).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).len(), before, "the log holds it already");
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None);
+}
+
+/// The rollback to the last checkpoint the log in `dir` holds, from its command's stamp to a second after it.
+fn last_checkpoint(dir: &Path) -> Rollback {
+    let entries = log_entries(dir);
+    let checkpoint = entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint.clone()),
+            _ => None,
+        })
+        .expect("a checkpoint");
+    let from_ms = entries
+        .iter()
+        .find_map(|entry| match entry {
+            LogEntry::Command(command) if command.sequenced.seq == checkpoint.seq => Some(command.sequenced.ts),
+            _ => None,
+        })
+        .expect("the checkpoint's command");
+    let checkpoint_root = checkpoint.root.parse().unwrap();
+    Rollback { checkpoint_seq: checkpoint.seq, checkpoint_root, from_ms, to_ms: from_ms + 1_000 }
+}

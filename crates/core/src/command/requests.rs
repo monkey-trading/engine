@@ -161,6 +161,8 @@ pub enum OrderKind {
     /// Quotes are indicative, not firm: the fill happens at the live price,
     /// and the order is declined only if that is more than
     /// `max_slippage_bps` worse than `quoted`. Better prices pass through.
+    /// From `V112`, placed while its market is in its pre-open window, it rests
+    /// and fills at the reopening price whatever its quote (`pre_open`).
     Market {
         quoted: Fixed,
         #[serde(default)]
