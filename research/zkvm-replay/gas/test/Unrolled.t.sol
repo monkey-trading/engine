@@ -3,12 +3,14 @@
 pragma solidity 0.8.36;
 
 /// A Poseidon2 permutation's operations, fully unrolled in assembly with the state at fixed
-/// memory slots: the gas a verifier tuned for gas spends a permutation. `forge test -vv` prints each as
+/// memory slots: the gas a verifier tuned for gas spends a permutation. One contract a permutation, so
+/// `forge build --sizes` gives each one's bytecode; `forge test -vv` prints each one's gas as
 /// `gas_per_poseidon2_<field>_<width>_unrolled`. Arbitrary constants: it measures gas, and is not a hash.
-contract Unrolled {
+
+contract UnrolledBabybearWidth16 {
     event log_named_uint(string key, uint256 val);
 
-    function permute_babybear_width16() internal pure returns (uint256 out) {
+    function permute() internal pure returns (uint256 out) {
         assembly {
             // The state sits at 0x80, where a test function's free memory starts; nothing is allocated before it.
             {
@@ -1047,13 +1049,17 @@ contract Unrolled {
         uint256 out;
         uint256 start = gasleft();
         for (uint256 r = 0; r < reps; r++) {
-            out ^= permute_babybear_width16();
+            out ^= permute();
         }
         emit log_named_uint("gas_per_poseidon2_babybear_width16_unrolled", (start - gasleft()) / reps);
         require(out < 2013265921, "kept");
     }
+}
 
-    function permute_babybear_width24() internal pure returns (uint256 out) {
+contract UnrolledBabybearWidth24 {
+    event log_named_uint(string key, uint256 val);
+
+    function permute() internal pure returns (uint256 out) {
         assembly {
             // The state sits at 0x80, where a test function's free memory starts; nothing is allocated before it.
             {
@@ -2988,13 +2994,17 @@ contract Unrolled {
         uint256 out;
         uint256 start = gasleft();
         for (uint256 r = 0; r < reps; r++) {
-            out ^= permute_babybear_width24();
+            out ^= permute();
         }
         emit log_named_uint("gas_per_poseidon2_babybear_width24_unrolled", (start - gasleft()) / reps);
         require(out < 2013265921, "kept");
     }
+}
 
-    function permute_koalabear_width16() internal pure returns (uint256 out) {
+contract UnrolledKoalabearWidth16 {
+    event log_named_uint(string key, uint256 val);
+
+    function permute() internal pure returns (uint256 out) {
         assembly {
             // The state sits at 0x80, where a test function's free memory starts; nothing is allocated before it.
             {
@@ -4292,7 +4302,7 @@ contract Unrolled {
         uint256 out;
         uint256 start = gasleft();
         for (uint256 r = 0; r < reps; r++) {
-            out ^= permute_koalabear_width16();
+            out ^= permute();
         }
         emit log_named_uint("gas_per_poseidon2_koalabear_width16_unrolled", (start - gasleft()) / reps);
         require(out < 2130706433, "kept");
