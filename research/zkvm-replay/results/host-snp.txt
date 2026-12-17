@@ -18,3 +18,5 @@ NUMA node0 CPU(s):                       0-47
 cpu MHz		: 1500.000
 --- before any work, 15:35 UTC: uptime load average 1.76, 1.65, 1.70; Ubuntu 26.04.1 LTS; the staging guest's QEMU process (4 vCPUs) and a venue recorder were running
 --- every proof was started with `nice -n 5`, one at a time, with the host program's output merged into proofs-snp-host.jsonl by scripts/measure.py
+--- guest ELFs built on the host: zkreplay-guest-sp1-keccak 9,636,088 bytes; zkreplay-guest-risc0 8,665,596 bytes
+--- witness builder (`zkreplay-witness`, all variants of the 100,000-account captures, release build, niced): elapsed 30:39 (h:mm:ss), maximum resident set 8,101,688 kB

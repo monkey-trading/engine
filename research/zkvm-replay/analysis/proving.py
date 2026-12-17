@@ -68,32 +68,42 @@ def fit(points):
     return {"fixed": c1 - per * n1, "per": per, "busy": (c1 + c2) / (w1 + w2), "low": n1, "high": n2}
 
 
+def cycles_of(run, cycles):
+    """A run's (cycles, padded cycles), or None when they are unknown: an SP1 proof takes its step's from the
+    100,000-account executions, a RISC Zero proof reports its own, and an SP1 proof of any other book, or of a
+    program with no execution here, has none."""
+    if run["run"].startswith("risc0"):
+        return (run["user_cycles"], run["total_cycles"]) if "user_cycles" in run else None
+    witness = run.get("witness")
+    if witness is None:  # stopped before the host printed: the run's name says the step
+        witness = "a100k/order_open.pruned.bin" if "a100k" in run["run"] and "-order-" in run["run"] else None
+    if witness is None or witness.split("/")[0] != "a100k":
+        return None
+    return cycles.get((command_of(witness), "sp1-keccak"))
+
+
 def main():
     results = sys.argv[1]
     runs = load(os.path.join(results, sys.argv[2] if len(sys.argv) > 2 else "proofs-snp-host.jsonl"))
     cycles = step_cycles(results)
-    print("| Run | Cycles | Padded cycles | Wall time | CPU time | Cores busy | Peak memory | Load at start | Proof |")
+    print("| Run | Cycles | Padded cycles | Wall time | CPU time | Hardware threads busy | Peak memory | Load at start | Proof |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     points = {"sp1-keccak": {}, "risc0": {}}  # cycles -> the CPU and wall seconds of each finished run at them
     for run in runs:
         zkvm = "sp1-keccak" if run["run"].startswith("sp1") else "risc0"
-        command = command_of(run["witness"]) if "witness" in run else None
-        if command is None and "-order-" in run["run"]:
-            command = "order_open"
-        if zkvm == "sp1-keccak" and command in {c for c, _ in cycles}:
-            n, padded = cycles[(command, zkvm)]
-        else:
-            n, padded = run.get("user_cycles", 0), run.get("total_cycles", 0)
+        known = cycles_of(run, cycles)
+        n, padded = known if known else (None, None)
         cpu = run["user_s"] + run["sys_s"]
         status = "" if finished(run) else (
             "stopped by the memory cap" if run.get("stopped_by_cap") else (
                 "stopped by the time limit" if run.get("stopped_by_timeout") else f"failed, exit {run.get('exit')}"))
         size = run.get("proof_bytes") or run.get("seal_bytes") or 0
-        print(f"| {run['run']} | {n / 1e6:.1f}M | {padded / 1e6:.1f}M | {run['wall_s'] / 3600:.2f} h | {cpu / 3600:.1f} h | "
-              f"{cpu / max(run['wall_s'], 1e-9):.1f} | {run['peak_footprint_mib']:,} MiB | {run['load_average_at_start']} | "
+        peak = max(run["peak_footprint_mib"], run.get("maxrss_mib", 0))  # the sample or the kernel's own, if higher
+        millions = lambda x: f"{x / 1e6:.1f}M" if x else "n/a"
+        print(f"| {run['run']} | {millions(n)} | {millions(padded)} | {run['wall_s'] / 3600:.2f} h | {cpu / 3600:.1f} h | "
+              f"{cpu / max(run['wall_s'], 1e-9):.1f} | {peak:,} MiB | {run['load_average_at_start']} | "
               f"{status or f'{size:,} bytes'} |")
-        usable = command in {c for c, _ in cycles} or (zkvm == "risc0" and "loop" in run["run"])
-        if not status and usable:
+        if not status and known:
             points[zkvm].setdefault(padded if zkvm == "risc0" else n, []).append((cpu, run["wall_s"]))
     print()
     # Runs of one step repeat its cycles; each distinct cycle count is one point, the mean of its runs.

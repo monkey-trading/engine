@@ -31,5 +31,16 @@ class Proving(unittest.TestCase):
         self.assertIsNone(proving.fit([]))
 
 
+    def test_cycles_come_from_the_book_the_proof_was_made_on(self):
+        cycles = {("order_open", "sp1-keccak"): (25, 27)}
+        sp1 = {"run": "sp1-order-a100k", "witness": "a100k/order_open.pruned.bin"}
+        self.assertEqual(proving.cycles_of(sp1, cycles), (25, 27))
+        self.assertIsNone(proving.cycles_of({"run": "sp1-order-a1k", "witness": "a1k/order_open.pruned.bin"}, cycles))
+        self.assertIsNone(proving.cycles_of({"run": "sp1-loop", "witness": "loop/rounds-20000.bin"}, cycles))
+        self.assertEqual(proving.cycles_of({"run": "sp1-order-a100k-capped"}, cycles), (25, 27))
+        self.assertEqual(proving.cycles_of({"run": "risc0-loop", "user_cycles": 3, "total_cycles": 4}, cycles), (3, 4))
+        self.assertIsNone(proving.cycles_of({"run": "risc0-order"}, cycles))
+
+
 if __name__ == "__main__":
     unittest.main()

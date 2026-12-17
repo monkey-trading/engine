@@ -24,8 +24,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from footprint import footprint_kib  # noqa: E402
 
 
-# The environment variables that set a prover's workers, buffers and trace sizes.
-SETTINGS = ("MEASURE_TIMEOUT_S", "SP1_", "RISC0_", "RAYON_", "ELEMENT_THRESHOLD", "TRACE_CHUNK", "MINIMAL_TRACE", "GAS_TRACE")
+# The environment variables that set a prover's workers, buffers and trace sizes, by name: a record keeps no
+# other variable, so a key or a token in the environment never reaches a results file.
+SETTINGS = ("MEASURE_TIMEOUT_S", "SP1_WORKER_", "RAYON_NUM_THREADS", "ELEMENT_THRESHOLD", "TRACE_CHUNK_SLOTS",
+            "MINIMAL_TRACE_CHUNK_THRESHOLD", "GAS_TRACE_CHUNK_")
 
 
 def descendants(pid):
