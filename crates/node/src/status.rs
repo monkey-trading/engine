@@ -103,7 +103,8 @@ pub(crate) struct StatusView {
     pub trusted_time: TimeState,
     /// Every price feed's venue, with the state of each of its symbols.
     pub venues: Vec<VenueStatus>,
-    /// Markets open for trading with no price now; `GET /v1/markets` gives each one's sources.
+    /// Markets open for trading, or waiting past a pre-open window for their reopening price, with no price now;
+    /// `GET /v1/markets` gives each one's sources.
     pub unpriced_markets: Vec<UnpricedMarket>,
 }
 
@@ -129,7 +130,7 @@ impl Status {
         let unpriced_markets = engine
             .markets()
             .values()
-            .filter(|market| market.open)
+            .filter(|market| market.open || engine.awaits_reopening(market.spec.id))
             .filter_map(|market| {
                 let pricing: Pricing = pricing(market, now, &venues);
                 Some(UnpricedMarket {

@@ -273,7 +273,7 @@ pub(super) fn sync(dir: &Path) -> anyhow::Result<()> {
 }
 
 mod record;
-pub(crate) use record::{clear_rollback, keep_rollback, pending_rollback, rollback_stands};
+pub(crate) use record::{Standing, clear_rollback, keep_rollback, pending_rollback, rollback_standing};
 #[cfg(test)]
 pub(crate) use record::{cut_rollback, mark_rollback};
 

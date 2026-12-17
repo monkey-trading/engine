@@ -38,11 +38,19 @@ pub const MAX_BINARY_PAYOUTS_PER_COMMAND: usize = 50_000;
 type Due = (MarketId, Millis, ExpiryKind);
 
 impl Engine {
-    /// The index mid `underlying` held when the last command left it and the time its quotes stop pricing it: when
-    /// fewer than `min_sources` of them are still fresh. `None` while it has no index.
-    fn binary_index(&self, underlying: MarketId) -> Option<(Fixed, Millis)> {
+    /// The index mid `underlying` held when the last command, at `last_now`, left it and the time its quotes stop
+    /// pricing it: when fewer than `min_sources` of them are still fresh. `None` while it has no index. From `V112` an
+    /// underlying in a pre-open window, processed at no index while it cannot trade, holds the index its quotes gave
+    /// then: the window holds trading, not the index a settlement averages.
+    fn binary_index(&self, underlying: MarketId, last_now: Millis) -> Option<(Fixed, Millis)> {
         let market = self.markets.get(&underlying)?;
-        let mid = market.processed_index?.mid;
+        let mid = match market.processed_index {
+            Some(index) => index.mid,
+            None if self.protocol_version >= ProtocolVersion::V112 && market.pre_open.is_some() => {
+                market.index(last_now).ok()?.mid
+            }
+            None => return None,
+        };
         let rules = &market.spec.price_rules;
         let mut expiries: Vec<Millis> = market.quotes.values().map(|quote| quote.ts + rules.max_age_ms).collect();
         expiries.sort_unstable_by(|a, b| b.cmp(a));
@@ -53,14 +61,18 @@ impl Engine {
     /// From `V107`, counts each settlement window forward to the sequenced time, or to its expiry, with the index its
     /// underlying held through the interval, which is the state the last command left: nothing changes between two
     /// commands, but its quotes age, and the interval after they stop pricing it counts as missing. Called before the
-    /// command acts.
-    pub(crate) fn count_binary_windows(&mut self) {
+    /// command acts, `last_now` the last command's time.
+    pub(crate) fn count_binary_windows(&mut self, last_now: Millis) {
         if self.protocol_version < ProtocolVersion::V107 || self.binaries.windows.is_empty() {
             return;
         }
         let now = self.now;
-        let indices: BTreeMap<MarketId, Option<(Fixed, Millis)>> =
-            self.binaries.windows.keys().map(|underlying| (*underlying, self.binary_index(*underlying))).collect();
+        let indices: BTreeMap<MarketId, Option<(Fixed, Millis)>> = self
+            .binaries
+            .windows
+            .keys()
+            .map(|underlying| (*underlying, self.binary_index(*underlying, last_now)))
+            .collect();
         for (underlying, windows) in &mut self.binaries.windows {
             for (expiry, kinds) in windows.iter_mut() {
                 for window in kinds.values_mut() {

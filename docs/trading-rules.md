@@ -87,10 +87,9 @@ price passes closes at its level. They execute in this order:
 
 1. Guaranteed stops the price passes.
 2. Reduce-only orders, and the take profits and stop losses the price reaches, together in the order
-   they were placed or last set.
-3. Any take profit or stop loss that an earlier execution's change of stress level brought within
-   reach.
-4. Every other order, in the order it was placed.
+   they were placed or last set. A take profit or stop loss that an earlier execution's change of
+   stress level brings within reach takes its place in that order among those still to execute.
+3. Every other order, in the order it was placed.
 
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be
 executed is cancelled. Accounts below their close-out level are then closed out at the same price.
@@ -325,7 +324,8 @@ The toxicity add-on and the stress level, described below, can widen the spread.
 charged on reducing or closing a position never exceeds the market's closing spread cap. A market
 order that reverses a position is refused when its blended spread would exceed that cap, while a
 reduce-only order that closes the position still executes. A triggered order that a reversal cap
-refuses closes the position where it can and cancels the rest of the order.
+refuses, or a market order waiting for its market's reopening, closes the position where it can and
+cancels the rest of the order.
 
 | Markets | Closing spread cap |
 | --- | --- |

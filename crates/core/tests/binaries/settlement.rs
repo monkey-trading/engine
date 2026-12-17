@@ -5,6 +5,8 @@ use super::trading::{balance, buy, f, held, market_ready, refusal, sell};
 use super::*;
 use engine_core::binary::{BinaryPayoutRow, BinarySettled, PayoutsTree};
 use engine_core::command::Command;
+use engine_core::eip712::B256;
+use engine_core::pre_open::{PreOpenWindows, Rollback};
 
 const MINUTE_MS: i64 = 60_000;
 /// A quote prices for a second in these tests' markets, so a window is priced a second at a time.
@@ -168,6 +170,57 @@ fn an_index_missing_for_five_minutes_of_the_window_settles_and_for_a_second_more
         let voided = events.iter().any(|e| matches!(e, Event::BinarySettled(s) if s.market == below && s.void));
         assert_eq!(voided, void, "{missing_seconds} s missing: {events:?}");
     }
+}
+
+#[test]
+fn a_rollback_window_over_a_settlement_window_counts_the_index_its_quotes_give() {
+    let (mut h, client) = ready_with_windows();
+    let (below, _) = straddling(&h);
+    let expiry = expiry_of(&h, below);
+    buy(&mut h, &client, below, "10");
+    h.advance_to(expiry - 31 * MINUTE_MS);
+    h.price(BTC, "100000");
+    let (checkpoint_seq, from_ms) = (h.engine.last_seq().unwrap(), h.ts);
+    // BTC is priced each second through the window, and the node resumes after a rollback twenty minutes before the
+    // expiry: BTC is in its window to ten minutes past it, trading nothing, while its quotes still price its index.
+    let mut events = Vec::new();
+    while h.ts < expiry {
+        h.advance_to((h.ts + SECOND_MS).min(expiry));
+        if h.ts == expiry - 20 * MINUTE_MS {
+            let rollback = Rollback { checkpoint_seq, checkpoint_root: B256::ZERO, from_ms, to_ms: from_ms };
+            h.cmd(Command::ResumeAfterRollback(rollback));
+            assert!(h.engine.markets()[&BTC].pre_open.is_some());
+        }
+        events.extend(h.price(BTC, "100000"));
+    }
+    events.extend(h.cmd(Command::Tick));
+    let settled = events.iter().find_map(|e| match e {
+        Event::BinarySettled(s) if s.market == below => Some((s.void, s.average)),
+        _ => None,
+    });
+    assert_eq!(settled, Some((false, Some(f("100000")))), "{events:?}");
+}
+
+/// `market_ready`'s setup with its parameters naming the launch pre-open windows too: 30 minutes after a rollback
+/// and 5 minutes ending at each open.
+fn ready_with_windows() -> (Harness, Client) {
+    let (mut h, client, _) = funded_at(ProtocolVersion::LATEST);
+    let windows = PreOpenWindows { rollback_ms: 30 * MINUTE_MS, session_ms: 5 * MINUTE_MS };
+    let at = h.ts + NOTICE_MS;
+    let binaries = Some(Box::new(params()));
+    h.operator_admin(AdminCommand::AnnounceParams(ParamsNotice {
+        binaries,
+        pre_open: Some(windows),
+        effective_at: at,
+        ..ParamsNotice::default()
+    }));
+    h.advance_to(at);
+    let named =
+        ProtocolParams { binaries: Some(params()), pre_open: Some(windows), ..h.engine.params().unwrap().clone() };
+    h.operator_admin(AdminCommand::SetParams(named));
+    h.price(BTC, "100000");
+    set_level(&mut h, LEVEL);
+    (h, client)
 }
 
 #[test]

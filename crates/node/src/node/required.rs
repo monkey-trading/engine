@@ -10,9 +10,11 @@ use crate::clock::Clock;
 use crate::config::NodeConfig;
 use crate::sequencer::Sequencer;
 
-/// Queues, in order, the config's toxicity notional weighting on parameters an older log set, which the latest
-/// version needs, the activation of the newest version, the genesis, and the record of `rollback`, the rollback kept
-/// beside the log (`Sequencer::resume_kept_rollback`). Each waits, like any command, for a stamp trusted time admits.
+/// Queues the config's toxicity notional weighting on parameters an older log set, which the latest version needs,
+/// the activation of the newest version, the genesis, and the record of `rollback`, the rollback kept beside the log
+/// (`Sequencer::resume_kept_rollback`): first, on a log that already records rollbacks, so no command the start
+/// queues processes a market before its window, and otherwise once the activation has applied. Each waits, like any
+/// command, for a stamp trusted time admits.
 /// Error cases:
 /// - the config names no toxicity notional weighting
 /// - the engine refuses the weighting, an activation, a genesis command or the rollback's record, the log cannot
@@ -22,16 +24,22 @@ pub(super) async fn queue(
     seq: &mut Sequencer,
     minter_schedule: Option<EmissionSchedule>,
     clock: &dyn Clock,
-    rollback: Option<Rollback>,
+    mut rollback: Option<Rollback>,
 ) -> anyhow::Result<()> {
+    if seq.records_rollbacks() {
+        resume(cfg, seq, rollback.take())?;
+    }
     let weighting = cfg.genesis.params.toxicity.notional.context("genesis.params.toxicity.notional")?;
     seq.carry_toxicity_notional(weighting)
         .and_then(|()| seq.activate_protocol())
         .inspect_err(|e| error!(alert = "protocol_activation_failed", "refusing to serve: {e:#}"))?;
     crate::carry::boot::genesis(cfg, seq, minter_schedule, clock).await?;
-    if let Some(rollback) = rollback {
-        seq.resume_kept_rollback(&cfg.node.log_dir, rollback)
-            .inspect_err(|e| error!(alert = "rollback_resumption_failed", "refusing to serve: {e:#}"))?;
-    }
-    Ok(())
+    resume(cfg, seq, rollback)
+}
+
+/// Queues the record of `rollback`, if any, under Critical `rollback_resumption_failed` when it fails.
+fn resume(cfg: &NodeConfig, seq: &mut Sequencer, rollback: Option<Rollback>) -> anyhow::Result<()> {
+    let Some(rollback) = rollback else { return Ok(()) };
+    seq.resume_kept_rollback(&cfg.node.log_dir, rollback)
+        .inspect_err(|e| error!(alert = "rollback_resumption_failed", "refusing to serve: {e:#}"))
 }

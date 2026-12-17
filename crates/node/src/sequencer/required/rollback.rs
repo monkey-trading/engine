@@ -12,6 +12,7 @@ use engine_core::protocol::ProtocolVersion;
 use tracing::{info, warn};
 
 use crate::sequencer::Sequencer;
+use crate::standby::Standing;
 
 /// The version from which the engine records a rollback.
 const ROLLBACK_FROM: ProtocolVersion = ProtocolVersion::V112;
@@ -31,9 +32,15 @@ impl Sequencer {
         self.sequence_required("the resumption after a rollback", vec![Command::ResumeAfterRollback(rollback)])
     }
 
+    /// Whether the log runs a version that records a rollback, so a resumption sequenced now applies.
+    pub fn records_rollbacks(&self) -> bool {
+        self.engine.protocol_version() >= ROLLBACK_FROM
+    }
+
     /// Records `rollback`, kept beside the log in `dir` since its cut, once it stands against the log this sequencer
-    /// recovered (`standby::rollback_stands`), and removes the record once the log holds it, or when it does not
-    /// stand, which only a host's change to it gives, under Warning `rollback_record_refused`.
+    /// recovered (`standby::rollback_standing`), and removes the record once the log holds it, or when it does not
+    /// stand: overtaken by a log that went on past its cut, as when its resumption came under a version that records
+    /// none, or refused, which only a host's change to it gives, under Warning `rollback_record_refused`.
     /// Error cases:
     /// - the log cannot be read, the record cannot be removed, or the engine refuses the resumption
     pub fn resume_kept_rollback(&mut self, dir: &Path, rollback: Rollback) -> anyhow::Result<()> {
@@ -42,14 +49,15 @@ impl Sequencer {
             info!(checkpoint, "the log records the rollback kept beside it");
             return crate::standby::clear_rollback(dir);
         }
-        if !crate::standby::rollback_stands(dir, &rollback)? {
-            warn!(
+        match crate::standby::rollback_standing(dir, &rollback)? {
+            Standing::Stands => return self.resume_after_rollback(rollback),
+            Standing::Overtaken => info!(checkpoint, "the log went on past the rollback kept beside it, unrecorded"),
+            Standing::Refused => warn!(
                 alert = "rollback_record_refused",
                 checkpoint, "the rollback kept beside the log does not stand against it"
-            );
-            return crate::standby::clear_rollback(dir);
+            ),
         }
-        self.resume_after_rollback(rollback)
+        crate::standby::clear_rollback(dir)
     }
 }
 

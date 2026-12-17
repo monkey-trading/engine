@@ -43,6 +43,7 @@ fn a_resumption_after_a_rollback_is_sequenced_alone_before_the_catch_up_its_gap_
     let clock = Arc::new(TestClock::at(START));
     let mut seq = start(&dir, &clock, true);
     assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
+    assert!(seq.records_rollbacks(), "a start queues the resumption first");
     let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
     // Two days on, with rollovers due: the resumption is the next command, and no catch-up tick comes before it.
     clock.advance(Duration::from_millis(2 * DAY as u64));
@@ -65,6 +66,7 @@ fn under_a_version_that_records_no_rollback_a_resumption_logs_nothing() {
     let clock = Arc::new(TestClock::at(START));
     let mut seq = start(&dir, &clock, false);
     assert!(seq.engine.protocol_version() < ProtocolVersion::V112);
+    assert!(!seq.records_rollbacks(), "a start queues the resumption after the activation");
     let (checkpoint, from) = (seq.engine.last_seq().unwrap(), seq.engine.now());
     seq.flush().unwrap();
     let before = commands(&log_entries(&dir));

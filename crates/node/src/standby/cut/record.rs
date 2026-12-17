@@ -96,12 +96,24 @@ pub(crate) fn clear_rollback(dir: &Path) -> anyhow::Result<()> {
     sync(dir)
 }
 
-/// Whether `rollback` stands against the log in `dir`: the log holds its checkpoint at its seq and root, the command
-/// there stamped at its start, and after it only the node's own unsigned admin commands, which a start queues ahead
-/// of the record (an activation, a genesis), so it describes the cut this log came from.
+/// How a rollback kept beside a copy stands against the log in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The log holds its checkpoint as it names it, with only the node's own unsigned admin commands after it, which a
+    /// start queues ahead of the record (an activation, a genesis): it describes the cut this log came from.
+    Stands,
+    /// The log holds its checkpoint as it names it and has gone on past it without recording it, as when the
+    /// resumption came under a version that records none.
+    Overtaken,
+    /// The log holds no checkpoint at its seq and root, or the command there has another stamp.
+    Refused,
+}
+
+/// How `rollback` stands against the log in `dir`: whether the log holds its checkpoint at its seq and root, the
+/// command there stamped at its start, and what follows it.
 /// Error cases:
 /// - the log cannot be read from the checkpoint's command on
-pub(crate) fn rollback_stands(dir: &Path, rollback: &Rollback) -> anyhow::Result<bool> {
+pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Result<Standing> {
     let (mut stamped, mut checkpointed, mut only_admin) = (false, false, true);
     let root = rollback.checkpoint_root.to_string();
     SegmentedLog::open_from(dir, Offset::start_of(rollback.checkpoint_seq), |entry| {
@@ -119,7 +131,11 @@ pub(crate) fn rollback_stands(dir: &Path, rollback: &Rollback) -> anyhow::Result
         }
         Ok(())
     })?;
-    Ok(stamped && checkpointed && only_admin)
+    Ok(match (stamped && checkpointed, only_admin) {
+        (false, _) => Standing::Refused,
+        (true, true) => Standing::Stands,
+        (true, false) => Standing::Overtaken,
+    })
 }
 
 #[cfg(test)]
@@ -148,18 +164,20 @@ mod tests {
     }
 
     /// A record stands only for a checkpoint the log holds at its root, stamped as the record says, with nothing
-    /// after it but the node's own admin commands.
+    /// after it but the node's own admin commands; one the log has gone on past is overtaken, and any other refused.
     #[test]
-    fn a_record_stands_only_for_its_checkpoint_with_admin_commands_after_it() {
+    fn a_record_stands_only_for_its_checkpoint_with_admin_commands_after_it_and_is_overtaken_by_trading() {
         let admin = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
         let dir = log("rollback-record-stands", std::slice::from_ref(&admin));
-        assert!(rollback_stands(&dir, &rollback(1, 1, 7)).unwrap());
+        let standing = |rollback: &Rollback| rollback_standing(&dir, rollback).unwrap();
+        assert_eq!(standing(&rollback(1, 1, 7)), Standing::Stands);
         let other_root = Rollback { checkpoint_root: B256::repeat_byte(9), ..rollback(1, 1, 7) };
-        assert!(!rollback_stands(&dir, &other_root).unwrap(), "another root");
-        assert!(!rollback_stands(&dir, &rollback(1, 0, 7)).unwrap(), "another stamp");
-        assert!(!rollback_stands(&dir, &rollback(0, 0, 7)).unwrap(), "no checkpoint at the seq");
+        assert_eq!(standing(&other_root), Standing::Refused, "another root");
+        assert_eq!(standing(&rollback(1, 0, 7)), Standing::Refused, "another stamp");
+        assert_eq!(standing(&rollback(0, 0, 7)), Standing::Refused, "no checkpoint at the seq");
         let dir = log("rollback-record-traded", &[admin, Command::Tick]);
-        assert!(!rollback_stands(&dir, &rollback(1, 1, 7)).unwrap(), "a command the node did not queue first");
+        let standing = rollback_standing(&dir, &rollback(1, 1, 7)).unwrap();
+        assert_eq!(standing, Standing::Overtaken, "a command the node did not queue first");
     }
 
     // ── Helpers ──

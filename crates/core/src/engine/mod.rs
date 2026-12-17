@@ -328,7 +328,7 @@ impl Engine {
         self.apply_due_ceiling(sequenced.ts);
         // From `V54` each market's index is sampled at the grid points since the last command.
         self.sample_markout_spreads(last_now);
-        self.count_binary_windows();
+        self.count_binary_windows(last_now);
 
         // From `V21`, a quote held across a closure could never count under the hours rules, so it
         // drops before anything this command does: catch-up at an intermediate boundary, a close-out

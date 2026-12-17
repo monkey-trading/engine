@@ -71,28 +71,32 @@ fn orders_in_the_window_before_an_open_wait_and_fill_at_the_reopening_price() {
 #[test]
 fn a_reopening_fills_reduce_only_orders_and_triggered_closes_first_then_the_rest_in_sequence_order() {
     let (mut h, a, b) = genesis();
-    let c = client(&mut h, 3, "100000");
+    let (c, d) = (client(&mut h, 3, "100000"), client(&mut h, 4, "100000"));
     h.advance_to(tuesday(10, 0));
     h.price(OIL, "70");
-    // A holds 1,000 long with a stop loss at 69; C rests a sell stop at 69 that opens a short, and B a buy limit
-    // at 68.5 that opens a long, each placed before the window.
+    // A holds 1,000 long with a stop loss at 69 and D 500 long; C rests a sell stop at 69 that opens a short, and B
+    // a buy limit at 68.5 that opens a long, each placed before the window.
     only_fill(&open_with(&mut h, &a, OIL, Side::Buy, "1000", "70", levels(None, Some("69"))));
+    only_fill(&trade(&mut h, &d, OIL, Side::Buy, "500", "70"));
     let c_stop = accepted(&rest(&mut h, &c, OIL, Side::Sell, "100", OrderKind::Stop { price: f("69") }))[0];
     let b_limit = accepted(&rest(&mut h, &b, OIL, Side::Buy, "100", OrderKind::Limit { price: f("68.5") }))[0];
-    // In the window B's market buy arrives before A's reduce-only sell.
+    // In the window B's market buy arrives before A's and D's reduce-only sells.
     h.advance_to(tuesday(16, 56));
     let b_buy = accepted(&trade(&mut h, &b, OIL, Side::Buy, "50", "70"))[0];
     let a_close = accepted(&reduce(&mut h, &a, OIL, Side::Sell, "400", "70"))[0];
-    assert!(c_stop < b_limit && b_limit < b_buy && b_buy < a_close);
+    let d_close = accepted(&reduce(&mut h, &d, OIL, Side::Sell, "200", "70"))[0];
+    assert!(c_stop < b_limit && b_limit < b_buy && b_buy < a_close && a_close < d_close);
 
     h.advance_to(tuesday(17, 0));
     let events = h.price(OIL, "68");
     let filled: Vec<_> = fills(&events).iter().map(|fill| (fill.account, fill.order_id, fill.qty)).collect();
     // A's stop loss, set before A's reduce-only sell, closes all 1,000 first, which leaves the sell nothing to reduce;
-    // then the others in order id order: C's stop, B's limit, B's market buy.
+    // D's reduce-only sell fills next, ahead of the orders placed before it, then the others in order id order:
+    // C's stop, B's limit, B's market buy.
     let level = filled[0].1;
     let expected = [
         (a.account, level, f("1000")),
+        (d.account, d_close, f("200")),
         (c.account, c_stop, f("100")),
         (b.account, b_limit, f("100")),
         (b.account, b_buy, f("50")),

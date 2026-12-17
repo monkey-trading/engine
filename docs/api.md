@@ -757,8 +757,8 @@ first reading, `sampled` while readings are current, or `held` with a `cause` of
 `delayed`, `down`, `off` and `not_expected`. A venue shows the state of its worst symbol, counting a symbol
 whose market takes no quotes as better than one that quotes, and `connections` gives the number of
 connections that carry the venue. A symbol that two connections carry shows the better state of the
-two. `unpriced_markets` lists the open markets that have no price, with the reason and source counts
-of their `pricing`.
+two. `unpriced_markets` lists the open markets that have no price, and those waiting past their pre-open
+window for a reopening price, with the reason and source counts of their `pricing`.
 
 While the server's time is not trustworthy, it signs nothing, so the answer to this route arrives
 unsigned. A client takes an unsigned `/v1/status`, or a signed stream that closes, as that state,

@@ -19,7 +19,7 @@ use crate::common::pre_open::{
     ROLLBACK_MS, accepted, genesis, genesis_from, market_kind, reopened_at, resume, rollback, tuesday, windows,
 };
 use crate::common::toxicity::v54_params;
-use crate::common::weekend::OIL;
+use crate::common::weekend::{OIL, client};
 use crate::common::{AAPL, BTC, Client, f, ny};
 
 #[test]
@@ -142,5 +142,30 @@ fn a_waiting_market_order_naming_levels_fills_with_them_on_the_slot_it_held() {
     let held = h.engine.accounts()[&a.account].levels[&OIL];
     assert_eq!((held.take_profit, held.stop_loss), (Some(f("75")), Some(f("65"))));
     let cancelled = Event::OrderCancelled { account: b.account, order_id: wrong, reason: CancelReason::Unfillable };
+    assert!(events.contains(&cancelled), "{events:?}");
+}
+
+#[test]
+fn a_waiting_reversal_its_ceiling_refuses_closes_the_position_and_cancels_the_rest() {
+    // Level 1 quadruples oil's 8bp top band to 32bp, past its 25bp close-spread ceiling.
+    let mut params = v54_params();
+    params.stress_levels[1].size_spread_multiplier_bps = 40_000;
+    let (mut h, _, _) = genesis_from(params);
+    let a = client(&mut h, 3, "10000000");
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    only_fill(&trade(&mut h, &a, OIL, Side::Buy, "1000", "70"));
+    let (checkpoint, now) = (h.log.len() as u64 - 1, h.ts);
+    resume(&mut h, rollback(checkpoint, now - 1_000, now));
+    let floor = h.operate(AdminCommand::SetStressFloor { market: Some(OIL), level: 1 });
+    assert!(floor.contains(&Event::AdminApplied), "{floor:?}");
+    // A sell of 601,000 waits: it closes the 1,000 and opens $42M short, whose blended spread is over the ceiling.
+    let [waiting] = accepted(&trade(&mut h, &a, OIL, Side::Sell, "601000", "70"))[..] else { panic!("one order") };
+    // At the reopening the reversal is refused, so its closing slice closes the long and the rest is cancelled.
+    h.advance_to(now + ROLLBACK_MS);
+    let events = h.price(OIL, "70");
+    let fill = only_fill(&events);
+    assert_eq!((fill.order_id, fill.qty, fill.position), (waiting, f("1000"), f("0")), "{events:?}");
+    let cancelled = Event::OrderCancelled { account: a.account, order_id: waiting, reason: CancelReason::Unfillable };
     assert!(events.contains(&cancelled), "{events:?}");
 }

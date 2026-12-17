@@ -1,10 +1,13 @@
 //! What a pre-open window takes and how a market reopens from it: a market order placed in the window waits, and
 //! the reopening fills the orders waiting and those its price triggers in their fixed order.
 
+use std::collections::BTreeSet;
+
 use crate::Fixed;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Reject};
+use crate::execution::PriceGuard;
 use crate::levels::FillCause;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -35,27 +38,48 @@ impl Engine {
 
     /// Reopens `market` at the index it trades at now, its one reopening price, ending its pre-open window: fills
     /// its closes first, the waiting and triggered reduce-only orders and the levels the price reaches, together in
-    /// sequence order (an order's id, a level's `PositionLevels::sequence`), then any level a close's move of the
-    /// stress level brought within reach, then every other waiting and triggered order in order id order. Its
-    /// guaranteed stops have fired before, as on every price, and its close-outs run after, at the same price.
+    /// sequence order (an order's id, a level's `PositionLevels::sequence`), the levels counted again whenever a
+    /// close moves the stress level, so one it brings within reach takes its place among the closes left, then
+    /// every other waiting and triggered order in order id order. Its guaranteed stops have fired before, as on
+    /// every price, and its close-outs run after, at the same price.
     pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Vec<Event>) {
         let Some(mid) = self.trigger_mid(market) else { return };
         self.markets.get_mut(&market).expect("listed").pre_open = None;
         events.push(Event::MarketReopened { market, index: mid });
         let (reducing, rest): (Vec<_>, Vec<_>) =
             self.reopening_orders(market, mid).into_iter().partition(|(_, _, reduce_only)| *reduce_only);
-        // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
-        let mut closes: Vec<(OrderId, Option<OrderId>, AccountId)> =
-            reducing.into_iter().map(|(order_id, account, _)| (order_id, Some(order_id), account)).collect();
-        closes.extend(self.reached_levels(market, events).into_iter().map(|(at, account)| (at, None, account)));
-        closes.sort_unstable();
-        for (_, order, account) in closes {
-            match order {
-                Some(order_id) => self.fill_at_reopening(order_id, account, mid, events),
-                None => self.check_attached_levels(account, market, events),
+        let mut orders: BTreeSet<(OrderId, AccountId)> =
+            reducing.into_iter().map(|(order_id, account, _)| (order_id, account)).collect();
+        // Each level fires at most once here: one its close leaves set waits for the next price, as on any price.
+        let mut fired: BTreeSet<AccountId> = BTreeSet::new();
+        'round: loop {
+            // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
+            let mut closes: Vec<(OrderId, Option<OrderId>, AccountId)> =
+                orders.iter().map(|(order_id, account)| (*order_id, Some(*order_id), *account)).collect();
+            let reached =
+                self.reached_levels(market, events).into_iter().filter(|(_, account)| !fired.contains(account));
+            closes.extend(reached.map(|(at, account)| (at, None, account)));
+            closes.sort_unstable();
+            let level = self.markets[&market].stress.level;
+            for (_, order, account) in closes {
+                match order {
+                    Some(order_id) => {
+                        orders.remove(&(order_id, account));
+                        self.fill_at_reopening(order_id, account, mid, events);
+                    }
+                    None => {
+                        fired.insert(account);
+                        self.check_attached_levels(account, market, events);
+                    }
+                }
+                let nav = self.house_nav();
+                self.refresh_stress(market, nav, events);
+                if self.markets[&market].stress.level != level {
+                    continue 'round;
+                }
             }
+            break;
         }
-        self.trigger_levels(market, events);
         for (order_id, account, _) in rest {
             self.fill_at_reopening(order_id, account, mid, events);
         }
@@ -85,7 +109,8 @@ impl Engine {
 
     /// Fills `account`'s order `order_id` at the reopening, if an earlier fill has left it: a waiting market
     /// order at the reopening price whatever its quote, cancelled as unfillable if it cannot fill, and a limit or
-    /// stop as `mid` triggers it.
+    /// stop as `mid` triggers it. A waiting reversal its close-spread ceiling refuses closes the position and cancels
+    /// the rest, as a triggered one does: no client is at hand at the reopening to send the close the refusal asks for.
     fn fill_at_reopening(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Vec<Event>) {
         let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
             return;
@@ -109,8 +134,12 @@ impl Engine {
         };
         // Off the book first, as a market order never rests: its fill's levels need the slot it held.
         self.remove_order(account, order_id);
-        if self.fill_market_order(&req, order_id, FillCause::Order, true, events).is_err() {
-            events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable });
+        match self.fill_market_order(&req, order_id, FillCause::Order, true, events) {
+            Ok(()) => {}
+            Err(Reject::CloseSpreadCeiling { .. }) => {
+                self.fill_closing_slice(account, order_id, &order, PriceGuard::None, events);
+            }
+            Err(_) => events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable }),
         }
     }
 }

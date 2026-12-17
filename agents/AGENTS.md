@@ -748,8 +748,9 @@ an index: load only the rule whose hint matches the current action.
   start, which serves only its attestation until the timelock installs the registered enclave; from `V112` a cut that
   drops commands, the standby's here or that start's to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`),
   keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`), which that start
-  checks against the log and records before any other command (`Sequencer::resume_kept_rollback`,
-  `node/required.rs`, Warning `rollback_record_refused` for one that does not stand) and a later start removes;
+  checks against the log and records before any other command, or on a log before `V112` right after the activation
+  (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
+  stand) and a later start removes;
   `engine replay --attestation` pairs one attestation with each signer), a rotation-set member's
   life (`node/member.rs`, #593: between its turns it follows the operator in effect, resolved from
   the registry's registered hostname and the vault's signer at the latest block each turn and after a failed

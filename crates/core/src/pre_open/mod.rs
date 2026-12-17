@@ -7,19 +7,21 @@
 //! - **Entry.** After a rollback, the node's `ResumeAfterRollback` puts every market in the window for the
 //!   parameters' `rollback_ms` (`rollback`). Before every open of its session, a market enters it once it is
 //!   shut and opens within `session_ms`, so the window ends at the open and delays nothing. A market marked
-//!   before that opens with no window before it, as when no command fell inside one, enters a window that has
-//!   already ended. An always-open market enters it only after a rollback. Windows that overlap run to the later
-//!   end.
+//!   before that opens with no window before it, as when no command fell inside one or its whole closure fell
+//!   between two commands, enters a window that has already ended. An always-open market enters it only after a
+//!   rollback. Windows that overlap run to the later end.
 //! - **Window.** The market reads as shut while its window runs, so no resting order, level or close-out fills
 //!   in it and it takes no mark. It takes orders, cancels and level changes: a market order waits as an order
 //!   of its own kind, using a resting-order slot, and a guaranteed stop, which is not set while a market cannot
 //!   trade, is refused on it.
 //! - **Reopening.** At the first stamp from the window's end at which the market is in its session and has an
-//!   index, it takes that index as its one reopening price (`reopen`). Its guaranteed stops the price passes fill
-//!   at their levels first, as on any price, then the waiting and triggered reduce-only orders in order id order,
-//!   which is sequence order, then the levels the price reaches, in account order, then every other waiting
-//!   and triggered order in order id order. Each fill pays the spread of the stress level in force; house caps
-//!   and margin apply to each in that order, and the market's close-outs then run at the same price.
+//!   index, it takes that index as its one reopening price (`reopen`); until then it reads as shut. Its guaranteed
+//!   stops the price passes fill at their levels first, as on any price, then the waiting and triggered reduce-only
+//!   orders and the levels the price reaches, together in sequence order (an order's id, a level's
+//!   `PositionLevels::sequence`), a level a close's move of the stress level brings within reach taking its place
+//!   among those left, then every other waiting and triggered order in order id order. Each fill pays the spread
+//!   of the stress level in force; house caps and margin apply to each in that order, and the market's close-outs
+//!   then run at the same price.
 
 mod bounds;
 mod reopen;
@@ -122,6 +124,17 @@ impl Engine {
         scheduled && until.is_none_or(|until| now >= until && was_open)
     }
 
+    /// From `V112`, whether `market` is in its session past its pre-open window's end, waiting for the index it reopens
+    /// at: it reads as shut, though a price is due, so it counts as unpriced as an open market does.
+    pub fn awaits_reopening(&self, market: MarketId) -> bool {
+        self.markets.get(&market).is_some_and(|state| {
+            !state.open
+                && state.pre_open.is_some_and(|window| self.now >= window.until)
+                && state.spec.schedule.is_open(self.now)
+                && !state.corporate_action_blocked
+        })
+    }
+
     /// From `V112`, opens each market whose pre-open window has ended for its reopening, once it is in its session
     /// and has an index to reopen at, emitting the open: until then it reads as shut, so a level is measured from its
     /// mark and nothing fills. Its reopening runs as it is processed at that index (`Engine::reopen`).
@@ -144,10 +157,11 @@ impl Engine {
         }
     }
 
-    /// From `V112`, puts each marked market that its session shut and opened again since the command before, at
-    /// `last_now`, with no command reading it shut, into a pre-open window that has ended, reading as shut until it
-    /// reopens: every reopening after a closure goes through one, observed or not. A derived mark takes no window, as
-    /// at an observed open (`Engine::refresh_pre_open`).
+    /// From `V112`, reads as shut each marked market that its session shut and opened again since the command before,
+    /// at `last_now`, with no command reading it shut, so that once the command's boundaries have run, a weekend
+    /// gap's close-out included, refreshing its session puts it into a pre-open window that has ended
+    /// (`Engine::refresh_pre_open`): every reopening after a closure goes through one, observed or not. A derived
+    /// mark takes no window, as at an observed open.
     pub(crate) fn enter_crossed_closures(&mut self, last_now: Millis, events: &mut Vec<Event>) {
         if self.pre_open_windows().is_none() {
             return;
@@ -157,12 +171,13 @@ impl Engine {
             .markets
             .iter()
             .filter(|(_, market)| market.open && market.pre_open.is_none() && market.mark.is_some())
-            .filter(|(_, market)| !market.spec.derived_mark() && market.spec.schedule.is_open(now))
-            .filter(|(_, market)| !market.spec.schedule.open_throughout(last_now, now))
+            .filter(|(_, market)| !market.spec.derived_mark() && !market.corporate_action_blocked)
+            .filter(|(_, market)| {
+                market.spec.schedule.is_open(now) && !market.spec.schedule.open_throughout(last_now, now)
+            })
             .map(|(id, _)| *id)
             .collect();
         for market in crossed {
-            self.extend_pre_open(market, now, events);
             self.markets.get_mut(&market).expect("listed").open = false;
             events.push(Event::MarketClosed { market });
         }
