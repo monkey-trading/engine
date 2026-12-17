@@ -18,7 +18,7 @@ import math
 import sys
 
 # Measured, unrolled (`forge test -vv` in gas/): BabyBear at width 24 and KoalaBear at width 16.
-PERMUTATION_GAS = {"risc0": 67_308, "sp1": 39_601}
+PERMUTATION_GAS = {"risc0": 76_606, "sp1": 45_665}
 EXT_MUL_GAS = 1_120
 ARBITRUM_TX_GAS = 32_000_000
 

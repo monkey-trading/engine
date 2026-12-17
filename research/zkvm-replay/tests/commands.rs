@@ -31,9 +31,10 @@ fn accounts() -> usize {
     std::env::var("ZKREPLAY_ACCOUNTS").ok().map_or(100_000, |n| n.parse().expect("a count"))
 }
 
-/// Applies `cmd`, capturing it as `case`, and prints what the state root after it rehashed and what
-/// the close-out index did for it: the keys it made, the key ends a price crossed and the accounts
-/// whose headroom moved.
+/// Applies `cmd`, capturing it as `case` when `CAPTURE_DIR` is set, and prints what the close-out index
+/// did for it: the keys it made, the key ends a price crossed and the accounts whose headroom moved. A
+/// capture takes the post-state root itself, so only a run without `CAPTURE_DIR` also prints what that
+/// root rehashed and how long it took (`results/root_work_100k.txt`).
 fn capture(book: &mut Book, case: &str, cmd: Command) -> Vec<Event> {
     book.h.engine.state_root();
     let before = book.h.engine.closeout_coverage();
@@ -42,15 +43,18 @@ fn capture(book: &mut Book, case: &str, cmd: Command) -> Vec<Event> {
     capture::disarm();
     capture::name(case);
     let after = book.h.engine.closeout_coverage();
-    let began = std::time::Instant::now();
-    book.h.engine.state_root();
-    let root_us = began.elapsed().as_micros();
-    let work = book.h.engine.last_root_work().unwrap_or_default();
+    let root = if std::env::var_os("CAPTURE_DIR").is_some() {
+        "root=taken_by_the_capture".to_string()
+    } else {
+        let began = std::time::Instant::now();
+        book.h.engine.state_root();
+        let root_us = began.elapsed().as_micros();
+        let work = book.h.engine.last_root_work().unwrap_or_default();
+        format!("root_leaves={} root_nodes={} root_us={root_us}", work.leaves, work.nodes)
+    };
     println!(
-        "CAPTURED {case} events={} root_leaves={} root_nodes={} root_us={root_us} keys={} price_crossings={} headroom_moves={}",
+        "CAPTURED {case} events={} {root} keys={} price_crossings={} headroom_moves={}",
         events.len(),
-        work.leaves,
-        work.nodes,
         after.keys - before.keys,
         after.price_crossings - before.price_crossings,
         after.headroom_moves - before.headroom_moves,

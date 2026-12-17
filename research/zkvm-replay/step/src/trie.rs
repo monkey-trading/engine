@@ -6,7 +6,10 @@
 //! The hashing is the engine's: a leaf is `keccak256(0x00 || key || valueHash)`, a node
 //! `keccak256(0x01 || left || right)`, an empty subtree zero, and a subtree holding one leaf hashes
 //! to that leaf, so each leaf sits at the depth where its key parts from every other key. A subtree
-//! off the paths that holds one leaf is kept as that leaf, so removing its sibling can lift it.
+//! off the paths that holds one leaf is kept as that leaf, so removing its sibling can lift it. A
+//! subtree off the paths that holds two or more is given by its two children's hashes and hashed as
+//! a node, so a witness cannot pass a lone leaf off as one: the node and leaf hashes are
+//! domain-separated, and a leaf hidden that way would be left unlifted.
 
 use sha3::{Digest, Keccak256};
 
@@ -16,8 +19,11 @@ pub type Hash = [u8; 32];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Node {
     Empty,
-    /// A subtree off the paths holding two or more leaves, by its hash.
-    Hash(Hash),
+    /// A subtree off the paths holding two or more leaves, by its children's hashes.
+    Opaque {
+        left: Hash,
+        right: Hash,
+    },
     Leaf {
         key: Hash,
         value: Hash,
@@ -53,7 +59,7 @@ impl Node {
     pub fn hash(&self) -> Hash {
         match self {
             Node::Empty => [0; 32],
-            Node::Hash(hash) => *hash,
+            Node::Opaque { left, right } => node_hash(left, right),
             Node::Leaf { key, value } => leaf_hash(key, value),
             Node::Branch(left, right) => node_hash(&left.hash(), &right.hash()),
         }
@@ -66,7 +72,7 @@ impl Node {
         loop {
             match node {
                 Node::Empty => return Ok(None),
-                Node::Hash(_) => return Err(OffPath),
+                Node::Opaque { .. } => return Err(OffPath),
                 Node::Leaf { key: held, value } => return Ok((held == key).then_some(*value)),
                 Node::Branch(left, right) => {
                     node = if bit(key, depth) == 0 { left } else { right };
@@ -83,7 +89,7 @@ impl Node {
 
     fn write_at(&mut self, key: &Hash, value: Option<Hash>, depth: usize) -> Result<(), OffPath> {
         match self {
-            Node::Hash(_) => return Err(OffPath),
+            Node::Opaque { .. } => return Err(OffPath),
             Node::Empty => {
                 if let Some(value) = value {
                     *self = Node::Leaf { key: *key, value };
@@ -131,7 +137,7 @@ impl Node {
 
     fn part_at(&self, keys: &[Hash], depth: usize) -> Node {
         match self {
-            Node::Branch(..) if keys.is_empty() => Node::Hash(self.hash()),
+            Node::Branch(left, right) if keys.is_empty() => Node::Opaque { left: left.hash(), right: right.hash() },
             Node::Branch(left, right) => {
                 let split = keys.partition_point(|key| bit(key, depth) == 0);
                 Node::Branch(
@@ -147,7 +153,7 @@ impl Node {
     pub fn size(&self) -> (usize, usize, usize) {
         match self {
             Node::Empty => (0, 0, 0),
-            Node::Hash(_) => (0, 0, 1),
+            Node::Opaque { .. } => (0, 0, 1),
             Node::Leaf { .. } => (1, 0, 0),
             Node::Branch(left, right) => {
                 let (l, r) = (left.size(), right.size());
@@ -156,14 +162,15 @@ impl Node {
         }
     }
 
-    /// The part as bytes: each subtree's tag, 0 empty, 1 hash, 2 leaf, 3 branch, then its contents,
+    /// The part as bytes: each subtree's tag, 0 empty, 1 opaque, 2 leaf, 3 branch, then its contents,
     /// a branch's left subtree before its right.
     pub fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Node::Empty => out.push(0),
-            Node::Hash(hash) => {
+            Node::Opaque { left, right } => {
                 out.push(1);
-                out.extend_from_slice(hash);
+                out.extend_from_slice(left);
+                out.extend_from_slice(right);
             }
             Node::Leaf { key, value } => {
                 out.push(2);
@@ -188,7 +195,10 @@ impl Node {
         };
         match tag {
             0 => Node::Empty,
-            1 => Node::Hash(take(at)),
+            1 => {
+                let left = take(at);
+                Node::Opaque { left, right: take(at) }
+            }
             2 => {
                 let key = take(at);
                 Node::Leaf { key, value: take(at) }
@@ -261,6 +271,32 @@ mod tests {
                 *v = [9; 32];
             }
         }
+        assert_eq!(part.hash(), Node::build(&leaves).hash());
+    }
+
+    #[test]
+    fn a_lone_leaf_cannot_pass_as_an_opaque_subtree() {
+        // Keys 1 and 2 under a part for key 1: removing key 1 lifts its lone sibling only if the part
+        // shows the sibling as a leaf.
+        let (_, full) = tree(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let removed = key(1);
+        let mut part = full.part(&[removed]);
+        let honest_root = full.hash();
+        assert_eq!(part.hash(), honest_root);
+        // Every leaf off the paths stays a leaf; an opaque subtree built from a leaf's key and value
+        // hashes as a node, so it no longer gives the parent root.
+        fn disguise(node: &Node) -> Node {
+            match node {
+                Node::Leaf { key, value } => Node::Opaque { left: *key, right: *value },
+                Node::Branch(left, right) => Node::Branch(Box::new(disguise(left)), Box::new(disguise(right))),
+                other => other.clone(),
+            }
+        }
+        let disguised = disguise(&part);
+        assert_ne!(disguised, part, "the part holds leaves off the path");
+        assert_ne!(disguised.hash(), honest_root);
+        part.write(&removed, None).unwrap();
+        let (leaves, _) = tree(&[2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(part.hash(), Node::build(&leaves).hash());
     }
 

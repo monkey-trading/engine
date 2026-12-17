@@ -1,7 +1,9 @@
 """Writes `test/Unrolled.t.sol`: the operations of a Poseidon2 permutation fully unrolled in
-assembly, the state at fixed memory slots, as a verifier tuned for gas would run it. Like `Parts.t.sol`'s
-stand-ins it measures gas, with arbitrary constants and a simplified linear layer of the same operation
-count per element, and is not a hash.
+assembly, the state at fixed memory slots, as a verifier tuned for gas would run it. It takes Poseidon2's
+rounds and linear layers as Plonky3 builds them: an external layer before the first round and after each
+full round, each the 4x4 matrix on every four elements followed by adding each position's sum across the
+fours, and after each partial round the internal layer, a diagonal multiplication plus the state's sum.
+Its round constants and diagonal are arbitrary: it measures gas and bytecode, and is not a hash.
 
     python -I gas/unrolled.py > gas/test/Unrolled.t.sol
 """
@@ -20,22 +22,46 @@ def slot(i):
     return hex(0x80 + 32 * i)
 
 
+def external_layer(p, width):
+    """The 4x4 matrix on each four elements, then each position's sum across the fours added to it."""
+    lines = []
+    for chunk in range(width // 4):
+        a = [slot(4 * chunk + k) for k in range(4)]
+        lines.append(
+            f"{{ let x0 := mload({a[0]}) let x1 := mload({a[1]}) let x2 := mload({a[2]}) let x3 := mload({a[3]})"
+            f" let t01 := addmod(x0, x1, {p}) let t23 := addmod(x2, x3, {p}) let t0123 := addmod(t01, t23, {p})"
+            f" let t01123 := addmod(t0123, x1, {p}) let t01233 := addmod(t0123, x3, {p})"
+            f" mstore({a[3]}, addmod(t01233, addmod(x0, x0, {p}), {p}))"
+            f" mstore({a[1]}, addmod(t01123, addmod(x2, x2, {p}), {p}))"
+            f" mstore({a[0]}, addmod(t01123, t01, {p})) mstore({a[2]}, addmod(t01233, t23, {p})) }}"
+        )
+    for k in range(4):
+        terms = [f"mload({slot(4 * chunk + k)})" for chunk in range(width // 4)]
+        total = terms[0]
+        for term in terms[1:]:
+            total = f"addmod({total}, {term}, {p})"
+        lines.append(f"{{ let s := {total}")
+        for chunk in range(width // 4):
+            at = slot(4 * chunk + k)
+            lines.append(f"mstore({at}, addmod(mload({at}), s, {p}))")
+        lines.append("}")
+    return lines
+
+
 def permutation(p, degree, width, partial):
     lines = []
     for i in range(width):
         lines.append(f"mstore({slot(i)}, {i + 1})")
+    lines.extend(external_layer(p, width))
     for round_ in range(FULL):
-        lines.append("{ let sum := 0")
         for i in range(width):
             lines.append(f"{{ let x := addmod(mload({slot(i)}), {round_ * width + i + 1}, {p})")
             if degree == 3:
                 lines.append(f"x := mulmod(mulmod(x, x, {p}), x, {p})")
             else:
                 lines.append(f"let c := mulmod(mulmod(x, x, {p}), x, {p}) x := mulmod(mulmod(c, c, {p}), x, {p})")
-            lines.append(f"mstore({slot(i)}, x) sum := addmod(sum, x, {p}) }}")
-        for i in range(width):
-            lines.append(f"{{ let x := mload({slot(i)}) mstore({slot(i)}, addmod(addmod(x, x, {p}), sum, {p})) }}")
-        lines.append("}")
+            lines.append(f"mstore({slot(i)}, x) }}")
+        lines.extend(external_layer(p, width))
     for round_ in range(partial):
         lines.append(f"{{ let x := addmod(mload({slot(0)}), {round_ + 1}, {p})")
         if degree == 3:
