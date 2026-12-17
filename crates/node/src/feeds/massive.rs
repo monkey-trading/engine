@@ -3,7 +3,8 @@
 //! authenticates with the API key, subscribes once Massive accepts it, then receives arrays of
 //! events, each quote stamped with Massive's time in milliseconds.
 //!
-//! Prices arrive as JSON numbers. They are read from the raw number text, never through a float.
+//! Prices and sizes arrive as JSON numbers (FX and stocks) or as JSON strings holding a decimal
+//! (futures, `"27576.75"`). Either is read from its raw text, never through a float.
 
 use engine_core::Fixed;
 use serde::Deserialize;
@@ -124,11 +125,36 @@ fn quote(event: &Event) -> Result<Option<Book>, String> {
     Ok(Some(Book { bid: number(&symbol, bid)?, ask: number(&symbol, ask)?, symbol, ts }))
 }
 
-/// A JSON number read exactly as its text.
+/// A JSON number, or a JSON string holding a plain decimal, read exactly as its text.
 /// Error cases:
-/// - the text is not a decimal `Fixed` reads, such as one in exponent form
+/// - the text is not a decimal `Fixed` reads, or a string not written as a JSON number would be,
+///   such as one in exponent form, with whitespace, a bare point or a leading zero
+/// - a string with an escape, which is never borrowed from the message
 fn number(symbol: &str, raw: &RawValue) -> Result<Fixed, String> {
-    raw.get().parse().map_err(|e| format!("{symbol} bad number {}: {e}", raw.get()))
+    let text = raw.get();
+    let decimal = match text.strip_prefix('"') {
+        // `RawValue` is valid JSON, so the string ends at its last quote; a backslash starts an escape.
+        Some(rest) if rest.contains('\\') => return Err(format!("{symbol} bad number {text}: escape in a number")),
+        Some(rest) => {
+            let decimal = rest.strip_suffix('"').unwrap_or(rest);
+            if !is_json_number(decimal) {
+                return Err(format!("{symbol} bad number {text}: not a plain decimal"));
+            }
+            decimal
+        }
+        None => text,
+    };
+    decimal.parse().map_err(|e| format!("{symbol} bad number {text}: {e}"))
+}
+
+/// Whether `text` is written as a JSON number without an exponent: an optional `-`, digits with no
+/// leading zero, and an optional point followed by digits.
+fn is_json_number(text: &str) -> bool {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) =
+        unsigned.split_once('.').map_or((unsigned, None), |(whole, fraction)| (whole, Some(fraction)));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(whole) && (whole == "0" || !whole.starts_with('0')) && fraction.is_none_or(digits)
 }
 
 #[cfg(test)]

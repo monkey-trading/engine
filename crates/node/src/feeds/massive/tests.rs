@@ -44,6 +44,62 @@ fn quotes_give_books_at_massive_time_with_fx_pairs_named_as_subscribed() {
     assert_eq!(stocks.read(STOCKS), Ok(Frame::Books(vec![book("AAPL", "231.12", "231.14")])));
 }
 
+// Massive's futures stream sends prices as strings, as it did for `NQH7` on 2026-12-17.
+const FUTURES_STRINGS: &str = r#"[{"ev":"Q","sym":"NQH7","bp":"27576.75","bs":3,"bt":1792489875700,"ap":"27577","as":"4","at":1792489875710,"t":1792489875714}]"#;
+
+#[test]
+fn prices_and_sizes_read_from_json_numbers_or_strings_alike() {
+    let book = |symbol: &str, bid: &str, ask: &str| {
+        Frame::Books(vec![Book {
+            symbol: symbol.into(),
+            bid: bid.parse().unwrap(),
+            ask: ask.parse().unwrap(),
+            ts: 1_792_489_875_714,
+        }])
+    };
+    let mut futures = Session::new("wss://socket.massive.com/futures", "ms-key", &["NQH7"]);
+    assert_eq!(futures.read(FUTURES_STRINGS), Ok(book("NQH7", "27576.75", "27577")));
+    let mut stocks = Session::new("wss://socket.massive.com/stocks", "ms-key", &["AAPL"]);
+    let stock_strings = STOCKS.replace(r#""bp":231.12"#, r#""bp":"231.12""#).replace(r#""bs":100"#, r#""bs":"100""#);
+    assert_eq!(stocks.read(&stock_strings), Ok(book("AAPL", "231.12", "231.14")));
+    let mut forex = Session::new("wss://socket.massive.com/forex", "ms-key", &["EUR-USD"]);
+    let fx_strings = FOREX.replace("1.1627,", r#""1.1627","#).replace("1.16272", r#""1.16272""#);
+    assert_eq!(forex.read(&fx_strings), Ok(book("EUR-USD", "1.1627", "1.16272")));
+}
+
+#[test]
+fn string_numbers_that_are_not_plain_decimals_are_refused() {
+    let bad = [
+        r#""2.5e1""#,
+        r#"" 6512.25""#,
+        r#""6512.25 ""#,
+        r#""65\u00312.25""#,
+        r#""6512\n""#,
+        r#""""#,
+        r#""abc""#,
+        r#"".5""#,
+        r#""5.""#,
+        r#""-.5""#,
+        r#""007""#,
+        r#""-""#,
+        r#"".""#,
+        r#""+6512.25""#,
+        r#""6512,25""#,
+        r#"["6512.25"]"#,
+    ];
+    for text in bad {
+        for field in [r#""bp":6512.25"#, r#""bs":100"#, r#""ap":6512.5"#, r#""as":160"#] {
+            let case = FUTURES.replace(field, &format!("{}:{text}", field.split(':').next().unwrap()));
+            let mut session = Session::new("wss://socket.massive.com/futures", "ms-key", &["ESZ6"]);
+            assert!(matches!(session.read(&case), Err(Refusal::Message(_))), "accepted {case}");
+        }
+    }
+    // A string size is held to the same range as a number's.
+    let zero = FUTURES_STRINGS.replace(r#""as":"4""#, r#""as":"0""#);
+    let mut session = Session::new("wss://socket.massive.com/futures", "ms-key", &["NQH7"]);
+    assert!(matches!(session.read(&zero), Err(Refusal::Message(_))));
+}
+
 #[test]
 fn a_quote_missing_a_side_gives_no_book() {
     let mut stocks = Session::new("wss://socket.massive.com/stocks", "ms-key", &["AAPL"]);
