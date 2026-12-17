@@ -533,8 +533,7 @@ one relabelled to name the signer of the run before it fails at its last. The re
 run before it reports any later fault, so the run's failure comes in log order. It applies a run's
 instructions before the seal that authenticates them is checked, which changes only where a fault is
 reported, since an audit acts on nothing. `engine replay --every-seal` checks every seal in full, as
-below. It cannot be combined with `--snapshots`, whose ranges each check seals only at the ends of
-their runs.
+below, and with `--snapshots` in each range.
 
 `engine replay --snapshots <dir>` replays a log in ranges, several at once, from the daily snapshots
 in `<dir>`. A trading server with `[daily_snapshots]` keeps the engine's state at the first
@@ -565,10 +564,12 @@ custody finality, is refused. A snapshot of a checkpoint the log does not hold, 
 server wrote in a tail it later set aside, starts no range, and the replay names it. When the
 directory holds snapshots that carry the replay state, only those split the log, and each range from
 one goes on from its state and its replay state as a whole replay would hold them there, through the
-checkpoint where the next range starts. The replay accepts the ranges only where each starts at the
-checkpoint the range before it ended at, from the state that range ended in, compared by the SHA-256
-of the whole state's encoding, which binds the parts of the state the root leaves out too, and from
-the replay state that range folded, compared by the SHA-256 of its encoding. So a snapshot whose
+checkpoint where the next range starts. Each range checks its seals as a whole replay does, holding
+them to the ML-DSA keys `--pq-key` and the attestations name, and refuses a snapshot whose replay
+state carries another key for such a signer. The replay accepts the ranges only where each starts
+at the checkpoint the range before it ended at, from the state that range ended in, compared by the
+SHA-256 of the whole state's encoding, which binds the parts of the state the root leaves out too, and
+from the replay state that range folded, compared by the SHA-256 of its encoding. So a snapshot whose
 replay state is not the log's fails the replay, naming the snapshot, and a replay in ranges applies
 the log as one history from genesis, as a whole replay does, barring a SHA-256 collision, and reports
 the fault of the earliest range that holds one. A directory of older snapshots, which carry no replay
@@ -576,7 +577,8 @@ state, still splits the log: there, what a whole replay carries across a checkpo
 is reset at every checkpoint, such as the seal chain, or recomputed from the ranges' own results in
 log order, such as the checkpoints that typed withdrawal authorizations name and the approvals
 deferred before a range, and the replay does not compute the running digest of every instruction or
-the checkpoint accounting. A snapshot crafted so that building its indexes or its root overflows the
+the checkpoint accounting. Without that digest a `pq` seal covers only its checkpoint interval, so each
+range checks in full each signer's last `pq` seal of every interval. A snapshot crafted so that building its indexes or its root overflows the
 engine's arithmetic stops the replay with a panic rather than an error; it never passes.
 
 With `[archive]`, a trading server uploads each daily snapshot to the bucket as soon as it publishes it,
@@ -2172,8 +2174,8 @@ pair holds while either half holds.
   that ends before the log's end must end on a seal, its runs before its first seal are covered by that seal, and a
   whole replay refuses runs that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore
   a refusal, never a downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the
-  cover is unchecked when it was given no identity, and checks only each signer's last seal in full unless
-  `--every-seal` checks each, since the last covers every command before it.
+  cover is unchecked when it was given no identity or replayed the log in ranges, and checks only each signer's last
+  seal in full unless `--every-seal` checks each, since the last covers every command before it.
 - **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, and a `mac` entry stands
   right before each checkpoint entry: HMAC-SHA256 truncated to 128 bits under a key derived from the journal key,
   over the text `engine.journal.v1`, the chain id, the vault, the
@@ -2333,7 +2335,8 @@ Known limits:
 - A follower takes the tip of an operator on a release from before the seals as final, as before, until that
   signer's first seal: such a log holds none to require. Its frames' chain points cover what it receives live.
 - `engine replay --snapshots` checks each range's seals apart and leaves the commands' cover unchecked across
-  ranges.
+  ranges: a range that ends before the log does requires no signer's runs in it covered, since the seal that covers
+  them may come in a later range.
 - RustCrypto's `ml-dsa` has had no independent audit. Its two published advisories, a timing leak on
   the signing side and accepted repeated hint indices, were fixed before the pinned version. Because
   both signatures are required, a flaw that accepted a forged ML-DSA signature would still leave the

@@ -684,9 +684,9 @@ anyone can replay them.
    The command prints a line that begins `verified:` and names the number of instructions and
    checkpoints, the final root, the protocol versions, and the operator. A second line names the
    checkpoint signers, and a third says how far the signers' ML-DSA seals cover the log: `PQ-covered
-   through seq N; M commands after it`, or that the cover is unchecked when no identity was given. Lines
-   about snapshot ranges, skipped snapshots, withdrawals awaiting release and a carried genesis may
-   follow. A command that exits with an error is a failure.
+   through seq N; M commands after it`, or that the cover is unchecked when no identity was given or the
+   log was replayed in ranges from snapshots. Lines about snapshot ranges, skipped snapshots, withdrawals
+   awaiting release and a carried genesis may follow. A command that exits with an error is a failure.
 
 `replay` verifies every checkpoint's root and signature. To pin the signer as well, add
 `--signer $SIGNER --pq-key pq-key`, with the key file step 2 of [The trading server's attested key and its

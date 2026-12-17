@@ -105,14 +105,15 @@ enum Cmd {
         /// Check every instruction's seal in full, as a copy of the log does, not only each run's first and last.
         #[arg(long)]
         every_seal: bool,
-        /// Threads that check command seals ahead of the replay with `--every-seal`; one per core when unset.
+        /// Threads that check command seals ahead of the replay with `--every-seal`, each range's with `--snapshots`;
+        /// one per core when unset.
         #[arg(long, requires = "every_seal")]
         replay_workers: Option<NonZeroUsize>,
         /// A directory of daily snapshots, as `/v1/archive/snapshots/` serves them, or a node's URL, whose listed
         /// snapshots are downloaded first, from the node or the bucket it redirects to: the log, which must be a
         /// directory, is replayed in ranges from the checkpoints they name, each snapshot checked against its
-        /// checkpoint's signed root, several ranges at once.
-        #[arg(long, conflicts_with = "every_seal")]
+        /// checkpoint's signed root, several ranges at once, each range's seals checked as a whole replay checks them.
+        #[arg(long)]
         snapshots: Option<PublishedSnapshots>,
         /// How many ranges replay at once with `--snapshots`; one per two physical cores when unset.
         #[arg(long, requires = "snapshots")]

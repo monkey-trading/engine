@@ -94,14 +94,20 @@ fn replay_checks_run_ends_unless_every_seal_is_asked_for_with_its_workers() {
 }
 
 #[test]
-fn replay_in_ranges_takes_a_snapshot_directory_and_its_jobs_but_not_every_seal() {
+fn replay_in_ranges_takes_a_snapshot_directory_its_jobs_and_every_seal() {
     let cli =
         Cli::try_parse_from(["engine", "replay", "--log", "public", "--snapshots", "daily", "--jobs", "6"]).unwrap();
-    assert!(matches!(cli.cmd, Cmd::Replay { snapshots: Some(_), jobs: Some(n), .. } if n.get() == 6));
-    // Jobs are ranges at once, so they come only with snapshots, which check run ends.
-    assert!(Cli::try_parse_from(["engine", "replay", "--log", "public", "--jobs", "6"]).is_err());
     assert!(
-        Cli::try_parse_from(["engine", "replay", "--log", "public", "--snapshots", "daily", "--every-seal"]).is_err()
+        matches!(cli.cmd, Cmd::Replay { snapshots: Some(_), jobs: Some(n), every_seal: false, .. } if n.get() == 6)
+    );
+    // Jobs are ranges at once, so they come only with snapshots.
+    assert!(Cli::try_parse_from(["engine", "replay", "--log", "public", "--jobs", "6"]).is_err());
+    // Each range checks every seal with `--every-seal`, on its workers.
+    let every =
+        ["engine", "replay", "--log", "public", "--snapshots", "daily", "--every-seal", "--replay-workers", "3"];
+    let cli = Cli::try_parse_from(every).unwrap();
+    assert!(
+        matches!(cli.cmd, Cmd::Replay { snapshots: Some(_), every_seal: true, replay_workers: Some(n), .. } if n.get() == 3)
     );
 }
 

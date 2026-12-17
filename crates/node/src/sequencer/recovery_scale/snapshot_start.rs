@@ -23,7 +23,6 @@ use crate::config::HistorySection;
 use crate::daily_snapshots::{self, Bounds, NoRoots, snapshot_start, snapshot_start_against};
 use crate::history::derived::RowsStore;
 use crate::log::{LogEntry, Offset, ReplayWorkers, SealChecks, SegmentedLog};
-use crate::sequencer::Sequencer;
 use crate::sequencer::recovery_scale::flow::{Flow, Node};
 use crate::sequencer::recovery_scale::handover::{
     build_replica, copy_log, hand_over, member_config, start_from_replica,
@@ -34,6 +33,7 @@ use crate::sequencer::recovery_scale::restart::DOMAIN;
 use crate::sequencer::recovery_scale::{Base, mix};
 use crate::sequencer::replay::ranges::{Trust, replay_ranges_from};
 use crate::sequencer::replay::{Audited, remove_segments_before, replay_path_from};
+use crate::sequencer::{Identities, Sequencer};
 use crate::standby::archive::{archive_client, bootstrap_archive};
 use crate::tee::EnclaveKey;
 use crate::test_support::{capture_alerts, scratch_dir};
@@ -184,11 +184,27 @@ fn dev_scenario_snapshot_start() {
         // state checked against the fold of the range before it, and the altered one refused.
         let trust = || Trust::Pinned { domain: None, signer: Some(signer) };
         let jobs = NonZeroUsize::new(2).expect("two jobs");
-        let error = replay_ranges_from(&|| base.engine(), &archive, &snapshots, trust(), jobs).err();
+        let error = replay_ranges_from(
+            &|| base.engine(),
+            &archive,
+            &snapshots,
+            trust(),
+            (SealChecks::RunEnds, &Identities::new()),
+            jobs,
+        )
+        .err();
         let error = format!("{:#}", error.expect("the altered snapshot is refused"));
         assert!(error.contains(&format!("daily snapshot {} does not match the log", path.display())), "{error}");
         std::fs::write(&path, &written).expect("the snapshot restored");
-        let in_ranges = replay_ranges_from(&|| base.engine(), &archive, &snapshots, trust(), jobs).expect("ranges");
+        let in_ranges = replay_ranges_from(
+            &|| base.engine(),
+            &archive,
+            &snapshots,
+            trust(),
+            (SealChecks::RunEnds, &Identities::new()),
+            jobs,
+        )
+        .expect("ranges");
         let whole = Audited::from(whole);
         assert_eq!(in_ranges.ranges, listed.len() + 1, "a range from genesis and one from each snapshot");
         assert_eq!((in_ranges.commands, in_ranges.checkpoints), (whole.commands, whole.checkpoints));

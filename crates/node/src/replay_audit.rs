@@ -58,7 +58,8 @@ pub async fn replay_path_with_custody(
 }
 
 /// `replay_path_with_custody` in ranges from the daily snapshots in `snapshots`, `jobs` at once, no range
-/// starting after the vault's finalized checkpoint (`replay_ranges`).
+/// starting after the vault's finalized checkpoint (`replay_ranges`), each range's seals checked as `checks` says
+/// and held to the ML-DSA keys it names.
 /// Error cases:
 /// - as `replay_path_with_custody`, or the replay in ranges fails (`replay_ranges`)
 pub async fn replay_ranges_with_custody(
@@ -66,11 +67,26 @@ pub async fn replay_ranges_with_custody(
     snapshots: &Path,
     cfg: &NodeConfig,
     signer: AccountId,
+    checks: (SealChecks, &Identities),
     jobs: NonZeroUsize,
 ) -> anyhow::Result<Audited> {
     let (chain, domain) = custody_chain(cfg)?;
-    let AuditTrust { parent, authorities } = build_trust(path, &chain, domain, signer).await?;
-    replay_ranges(path, snapshots, Trust::Custody { domain, signer, parent, authorities }, jobs)
+    replay_ranges_with_chain(path, snapshots, (&chain, domain), signer, checks, jobs).await
+}
+
+/// `replay_with_chain_expecting` in ranges, as `replay_ranges_with_custody` says.
+/// Error cases:
+/// - as `replay_ranges_with_custody`
+async fn replay_ranges_with_chain(
+    path: &Path,
+    snapshots: &Path,
+    (chain, domain): (&impl CheckpointChain, CheckpointDomain),
+    signer: AccountId,
+    checks: (SealChecks, &Identities),
+    jobs: NonZeroUsize,
+) -> anyhow::Result<Audited> {
+    let AuditTrust { parent, authorities } = build_trust(path, chain, domain, signer).await?;
+    replay_ranges(path, snapshots, Trust::Custody { domain, signer, parent, authorities }, checks, jobs)
 }
 
 /// The read-only checkpoint chain and deployment `cfg`'s custody names.
@@ -227,7 +243,8 @@ fn checkpoint_candidates(
 
 /// `engine replay`'s replay of the log at `path` under the trust its flags give, `custody_config` with the
 /// pinned signer, else the attestations `verified`, else the pinned signer, or none, in `domain`: in ranges
-/// from a directory of daily snapshots, so many at once, or whole, its seals checked as `seals` says. With
+/// from a directory of daily snapshots, so many at once, or whole, its seals checked as `seals` says and held to the
+/// ML-DSA keys its flags name (`identities`). With
 /// `custody_config`, the log's ML-DSA halves are then checked under the pinned signer's ML-DSA key against the vault's
 /// signer epochs (`pq::check`), and the hybrid signatures of the daily snapshots its ranges went on from
 /// (`pq::check_snapshots`).
@@ -248,7 +265,9 @@ pub fn audit(
         let (signer, key) = signer.ok_or_else(|| anyhow::anyhow!("--custody-config requires --signer"))?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let replayed = match ranges {
-            Some((dir, jobs)) => runtime.block_on(replay_ranges_with_custody(path, &dir, &cfg, signer, jobs))?,
+            Some((dir, jobs)) => {
+                runtime.block_on(replay_ranges_with_custody(path, &dir, &cfg, signer, (seals, &identities), jobs))?
+            }
             None => runtime
                 .block_on(replay_path_with_custody(path, &cfg, (signer, &identities), seals))
                 .map(Audited::from)?,
@@ -261,7 +280,9 @@ pub fn audit(
     if verified.len() > 1 {
         let attested = verified.iter().map(|v| v.enclave_address).collect();
         return match ranges {
-            Some((dir, jobs)) => crate::replay_ranges_with_attested(path, &dir, domain, attested, jobs),
+            Some((dir, jobs)) => {
+                crate::replay_ranges_with_attested(path, &dir, domain, attested, (seals, &identities), jobs)
+            }
             None => crate::sequencer::replay::replay_path_with_attested_expecting(
                 path,
                 domain,
@@ -275,7 +296,7 @@ pub fn audit(
     }
     let trusted = crate::reconcile_signer(signer, verified.first())?;
     match ranges {
-        Some((dir, jobs)) => crate::replay_ranges_with_trust(path, &dir, domain, trusted, jobs),
+        Some((dir, jobs)) => crate::replay_ranges_with_trust(path, &dir, domain, trusted, (seals, &identities), jobs),
         None => crate::sequencer::replay_path_expecting(path, domain, trusted, seals, &identities).map(Audited::from),
     }
     .map(|audited| (audited, PqChecks::default()))

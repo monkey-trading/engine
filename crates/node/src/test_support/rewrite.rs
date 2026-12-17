@@ -224,6 +224,19 @@ pub fn swap_seals_for_signer_entries(dir: &std::path::Path, signer: engine_core:
     }
 }
 
+/// Puts in place of the signature of the `pq` seal of the log in `dir` that names `seq` the one `key` makes over another
+/// digest, every other line keeping its bytes, and relists its segment: a seal that only a check of its own signature
+/// refuses.
+pub fn missign_seal(dir: &std::path::Path, seq: u64, key: &crate::tee::EnclaveKey) {
+    rewrite(dir, seq, |entry| match entry {
+        LogEntry::Pq(seal) if seal.seq == seq => {
+            seal.signature = key.sign_pq([9; 32]).unwrap();
+            true
+        }
+        _ => false,
+    });
+}
+
 /// Puts `entry` before the last command of the oldest segment of the log in `dir` that holds one after its first line,
 /// every other line keeping its bytes and every later entry its offset and seal link, and relists that segment: a host
 /// that put a key of its own among the enclave's writes, before the newest segments a start's walk reads. Returns that

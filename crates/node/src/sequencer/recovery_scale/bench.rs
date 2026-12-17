@@ -106,7 +106,8 @@ fn ranges_bench() {
     for _ in 0..env("REPLAY_BENCH_RUNS", 1) {
         let (started, cpu) = (Instant::now(), cpu_secs());
         let trust = Trust::Pinned { domain: None, signer: Some(signer) };
-        let audited = replay_ranges_from(&|| base.engine(), &dir.join("log"), &snapshots, trust, jobs)
+        let checks = (SealChecks::RunEnds, &crate::sequencer::Identities::new());
+        let audited = replay_ranges_from(&|| base.engine(), &dir.join("log"), &snapshots, trust, checks, jobs)
             .expect("the log replays in ranges");
         let (took, cpu) = (started.elapsed(), cpu_secs() - cpu);
         println!(

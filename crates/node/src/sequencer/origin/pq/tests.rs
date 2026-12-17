@@ -100,7 +100,7 @@ fn a_log_whose_every_run_ends_on_a_seal_is_covered_through_its_last_seal() {
     log.command().unwrap();
     log.cover.finish().unwrap();
     let coverage = log.cover.coverage();
-    assert_eq!(coverage, Coverage { through: Some(2), after: 2, checked: true });
+    assert_eq!(coverage, Coverage { through: Some(2), after: 2, checked: true, in_ranges: false });
     assert_eq!(coverage.to_string(), "PQ-covered through seq 2; 2 commands after it");
 }
 
@@ -216,7 +216,7 @@ fn a_floating_seal_covers_the_command_it_names_and_counts_those_after_it() {
     // The seal over seq 0 comes after seqs 1 and 2.
     let seal = log.sealed(0);
     log.take(&seal).unwrap();
-    assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true });
+    assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true, in_ranges: false });
     assert_eq!(log.cover.last_command(&log.signer()).map(|command| command.seq), Some(2));
     assert_eq!(log.cover.last_command(&AccountId([9; 20])), None, "another key seals the command");
 }

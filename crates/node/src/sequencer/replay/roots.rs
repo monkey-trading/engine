@@ -244,13 +244,25 @@ impl Replay {
     /// - the last run's seal does not verify (`Origin::end_run`), or the seals do not cover the log
     ///   (`Origin::settle_cover`)
     pub(in crate::sequencer) fn settled<T>(&mut self, read: anyhow::Result<T>) -> anyhow::Result<T> {
+        self.settled_through(read, true)
+    }
+
+    /// `settled`, for a replay that reads to the log's end only when `to_end`: a range of an audit that ends before
+    /// the log does leaves its signers' runs to seals after it, which it does not read, so it does not require them
+    /// covered.
+    /// Error cases:
+    /// - as `settled`, the seals' cover only when `to_end`
+    pub(in crate::sequencer) fn settled_through<T>(
+        &mut self,
+        read: anyhow::Result<T>,
+        to_end: bool,
+    ) -> anyhow::Result<T> {
         match read {
             Err(failed) => Err(self.earlier_fault().unwrap_or(failed)),
             Ok(read) => {
                 self.roots.take_back(&mut self.engine)?;
                 self.origin.end_run()?;
-                // A range of an audit ends before the log does: its runs' cover is the next range's to settle.
-                self.origin.settle_cover(self.range.is_none())?;
+                self.origin.settle_cover(to_end)?;
                 Ok(read)
             }
         }

@@ -24,6 +24,7 @@ use crate::sequencer::recovery_scale::restart::DOMAIN;
 use crate::sequencer::recovery_scale::{Base, mix};
 use crate::sequencer::replay::ranges::{Trust, replay_ranges_from};
 use crate::sequencer::replay::{Audited, replay_path_from};
+use crate::sequencer::{Expected, Identities};
 use crate::tee::{EnclaveKey, SignerPair};
 use crate::test_support::{capture_alerts, scratch_dir};
 
@@ -44,6 +45,7 @@ fn dev_scenario_daily_snapshots() {
     let (log, snapshots) = (run.join("log"), run.join("snapshots"));
     let key = Arc::new(EnclaveKey::generate());
     let (signer, pair) = (AccountId(key.address()), key.pair());
+    let keyed = Identities::from([(signer, Expected::Key(key.pq_public_key().clone()))]);
 
     // The node publishes a snapshot at its first checkpoint, and at its first after midnight.
     let mut node = Node::publishing(base.engine(), &log, key, Some(&snapshots));
@@ -82,7 +84,7 @@ fn dev_scenario_daily_snapshots() {
 
     // The ranges replay to what the whole log replays to.
     let whole = Audited::from(replay_path_from(base.engine(), &log, signer, SealChecks::RunEnds).expect("whole"));
-    let in_ranges = ranges(&base, &log, &snapshots, signer).expect("the log replays in ranges");
+    let in_ranges = ranges(&base, &log, &snapshots, (signer, &keyed)).expect("the log replays in ranges");
     assert_eq!(in_ranges.ranges, 3);
     agree(&whole, &in_ranges);
 
@@ -92,7 +94,8 @@ fn dev_scenario_daily_snapshots() {
     std::fs::copy(snapshots.join(&listed[1].file), &past).unwrap();
     let attested = Trust::Attested { domain: None, attested: [signer].into() };
     let jobs = NonZeroUsize::new(2).unwrap();
-    let in_ranges = replay_ranges_from(&|| base.engine(), &log, &snapshots, attested, jobs).expect("attested");
+    let checks = (SealChecks::RunEnds, &keyed);
+    let in_ranges = replay_ranges_from(&|| base.engine(), &log, &snapshots, attested, checks, jobs).expect("attested");
     assert_eq!(in_ranges.ranges, 3);
     agree(&whole, &in_ranges);
     std::fs::remove_file(&past).unwrap();
@@ -109,13 +112,13 @@ fn dev_scenario_daily_snapshots() {
         let order = resting.keys().next().unwrap().clone();
         resting.remove(&order);
     });
-    agree(&whole, &ranges(&base, &log, &snapshots, signer).expect("a lost resting order is rebuilt"));
+    agree(&whole, &ranges(&base, &log, &snapshots, (signer, &keyed)).expect("a lost resting order is rebuilt"));
 
     // One of a checkpoint the log does not hold there, as a node's in a tail it set aside, starts no range.
     edit(&later, &written, |snapshot| {
         snapshot["checkpoint"]["root"] = serde_json::json!(format!("0x{}", hex::encode([3; 32])));
     });
-    let in_ranges = ranges(&base, &log, &snapshots, signer).expect("the snapshot is skipped");
+    let in_ranges = ranges(&base, &log, &snapshots, (signer, &keyed)).expect("the snapshot is skipped");
     assert_eq!((in_ranges.ranges, in_ranges.skipped.as_slice()), (2, [later.clone()].as_slice()));
     agree(&whole, &in_ranges);
 
@@ -125,7 +128,7 @@ fn dev_scenario_daily_snapshots() {
         let account = accounts.values_mut().next().unwrap();
         account["balance"] = serde_json::json!("1");
     });
-    let error = format!("{:#}", ranges(&base, &log, &snapshots, signer).err().expect("refused"));
+    let error = format!("{:#}", ranges(&base, &log, &snapshots, (signer, &keyed)).err().expect("refused"));
     assert!(error.contains("state root mismatch at seq"), "{error}");
 }
 
@@ -142,10 +145,16 @@ fn start(snapshots: &Path, log: &Path, pair: SignerPair) -> Option<u64> {
 }
 
 /// The log in `log`, written from `base`, replayed in ranges from the daily snapshots in `snapshots`, two
-/// at once, under `signer`.
-fn ranges(base: &Base, log: &Path, snapshots: &Path, signer: AccountId) -> anyhow::Result<Audited> {
+/// at once, under `signer`, its seals held to `identities`' keys.
+fn ranges(
+    base: &Base,
+    log: &Path,
+    snapshots: &Path,
+    (signer, identities): (AccountId, &Identities),
+) -> anyhow::Result<Audited> {
     let trust = Trust::Pinned { domain: None, signer: Some(signer) };
-    replay_ranges_from(&|| base.engine(), log, snapshots, trust, NonZeroUsize::new(2).unwrap())
+    let checks = (SealChecks::RunEnds, identities);
+    replay_ranges_from(&|| base.engine(), log, snapshots, trust, checks, NonZeroUsize::new(2).unwrap())
 }
 
 /// Requires the whole log's replay and the replay in ranges to agree on everything an audit reports.
