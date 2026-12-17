@@ -19,7 +19,7 @@ contract BondEscrowSlashingTest is SlashingTest {
     function setUp() public {
         _deploySlashing();
         usdc = new MockUSDC();
-        escrow = new BondEscrow(usdc, address(standIn), 5_000e6, BOND, BOND, 2_000);
+        escrow = new BondEscrow(usdc, address(standIn), 5_000e6, BOND, BOND, 2_000, 64, 30 days);
         dispute = new TestBondDispute(staking, escrow);
         standIn.name(address(dispute), true);
         _candidate(member, MIN_BOND + 1_000e18, 1);

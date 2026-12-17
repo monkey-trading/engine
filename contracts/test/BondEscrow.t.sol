@@ -5,12 +5,13 @@ import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {IDisputeContracts, Staking} from "../src/Staking.sol";
+import {DisputeVaultStandIn} from "./mocks/DisputeVaultStandIn.sol";
 import {FeeOnTransferToken} from "./mocks/FeeOnTransferToken.sol";
+import {SenderFeeToken} from "./mocks/SenderFeeToken.sol";
 import {TestBondDispute} from "./mocks/TestBondDispute.sol";
 import {BondEscrowTest} from "./helpers/BondEscrowTest.sol";
 
-/// Who may post and settle bonds, what each outcome returns and forfeits, how forfeits are paid and claimed, and
-/// how each kind's multiplier doubles and halves back.
+/// Who may post and settle bonds, what each outcome returns and forfeits, and how forfeits are paid and claimed.
 contract BondEscrowUnitTest is BondEscrowTest {
     address internal challenger = makeAddr("challenger");
     address internal publisher = makeAddr("publisher");
@@ -37,11 +38,28 @@ contract BondEscrowUnitTest is BondEscrowTest {
         this.deploy(usdc, address(standIn), 1, 1, 1, 0);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidForfeit.selector, 10_001));
         this.deploy(usdc, address(standIn), 1, 1, 1, 10_001);
+        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidMaxDoublings.selector, 0));
+        this.deployCapped(1, 0, HALVING);
+        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidMaxDoublings.selector, 65));
+        this.deployCapped(1, 65, HALVING);
+        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidHalvingPeriod.selector, 0));
+        this.deployCapped(1, 3, 0);
+        // A base bond must fit shifted by the cap the escrow is given, not by the most any escrow allows.
+        uint256 fitsThree = type(uint256).max >> 3;
+        vm.expectRevert(
+            abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Availability, fitsThree + 1)
+        );
+        this.deployCapped(fitsThree + 1, 3, HALVING);
 
         BondEscrow largest = this.deploy(usdc, address(standIn), type(uint256).max >> 64, 1, 1, 10_000);
         assertEq(largest.baseBond(BondEscrow.Kind.Availability), type(uint256).max >> 64);
+        BondEscrow capped = this.deployCapped(fitsThree, 3, 7 days);
+        assertEq(capped.baseBond(BondEscrow.Kind.Replay), fitsThree);
+        assertEq(capped.maxDoublings(), 3);
+        assertEq(capped.halvingPeriod(), 7 days);
     }
 
+    /// @dev An escrow at the interim cap and halving.
     function deploy(
         IERC20 token,
         address vault,
@@ -50,7 +68,12 @@ contract BondEscrowUnitTest is BondEscrowTest {
         uint256 replayBond,
         uint256 forfeitBps
     ) external returns (BondEscrow) {
-        return new BondEscrow(token, vault, availabilityBond, priceBond, replayBond, forfeitBps);
+        return new BondEscrow(token, vault, availabilityBond, priceBond, replayBond, forfeitBps, MAX_DOUBLINGS, HALVING);
+    }
+
+    /// @dev An escrow with every base bond `base`, a 20% forfeit, `maxDoublings` and `halving`.
+    function deployCapped(uint256 base, uint256 maxDoublings, uint256 halving) external returns (BondEscrow) {
+        return new BondEscrow(usdc, address(standIn), base, base, base, 2_000, maxDoublings, halving);
     }
 
     function test_EachKindsBondStartsAtItsBase() public view {
@@ -61,6 +84,8 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(escrow.vault(), address(standIn));
         assertEq(address(escrow.usdc()), address(usdc));
         assertEq(escrow.inconclusiveForfeitBps(), 2_000);
+        assertEq(escrow.maxDoublings(), 64);
+        assertEq(escrow.halvingPeriod(), 30 days);
     }
 
     function test_OnlyTheVaultsDisputeContractsPost() public {
@@ -93,14 +118,26 @@ contract BondEscrowUnitTest is BondEscrowTest {
         prices.challenge(BondEscrow.Kind.Price);
         vm.clearMockedCalls();
 
-        // An escrow deployed before its vault exists takes nothing until the vault does.
-        BondEscrow early = new BondEscrow(usdc, makeAddr("planned vault"), 1, 1, 1, 1);
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    /// An escrow deployed before its vault, at the vault's planned address, takes nothing until the vault exists and
+    /// names the dispute contract, and then posts.
+    function test_AnEscrowDeployedBeforeItsVaultPostsOnceTheVaultNamesItsDisputeContracts() public {
+        address planned = makeAddr("planned vault");
+        BondEscrow early = this.deploy(usdc, planned, 1, 1, 1, 1);
         TestBondDispute disputeOfEarly = new TestBondDispute(Staking(address(0)), early);
-        usdc.mint(address(this), 1);
-        usdc.approve(address(disputeOfEarly), 1);
+        usdc.mint(address(this), 2);
+        usdc.approve(address(disputeOfEarly), 2);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.NotDisputeContract.selector, address(disputeOfEarly)));
         disputeOfEarly.challenge(BondEscrow.Kind.Price);
-        assertEq(usdc.balanceOf(address(escrow)), 0);
+        assertEq(usdc.balanceOf(address(early)), 0);
+
+        deployCodeTo("DisputeVaultStandIn.sol:DisputeVaultStandIn", abi.encode(makeAddr("signer"), address(0)), planned);
+        DisputeVaultStandIn(planned).name(address(disputeOfEarly), true);
+        (uint256 id,) = disputeOfEarly.challenge(BondEscrow.Kind.Price);
+        assertEq(id, 1);
+        assertEq(usdc.balanceOf(address(early)), 1);
     }
 
     /// The vault's set is read at each post, so a dispute contract the timelock adds later posts as the first ones.
@@ -112,7 +149,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
         standIn.name(address(later), true);
         (uint256 id, uint256 amount) = _challenge(later, challenger, BondEscrow.Kind.Replay);
         assertEq(amount, REPLAY_BOND);
-        (address holder,,,,,) = escrow.bonds(id);
+        (address holder,,,,,,) = escrow.bonds(id);
         assertEq(holder, address(later));
     }
 
@@ -128,11 +165,19 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(id, 1);
         assertEq(amount, PRICE_BOND);
         assertEq(escrow.bondCount(), 1);
-        (address holder, BondEscrow.Kind kind, BondEscrow.Status status, address payer, uint256 held, uint256 unpaid) =
-            escrow.bonds(id);
+        (
+            address holder,
+            BondEscrow.Kind kind,
+            BondEscrow.Status status,
+            uint8 doublings,
+            address payer,
+            uint256 held,
+            uint256 unpaid
+        ) = escrow.bonds(id);
         assertEq(holder, address(prices));
         assertEq(uint8(kind), uint8(BondEscrow.Kind.Price));
         assertEq(uint8(status), uint8(BondEscrow.Status.Open));
+        assertEq(doublings, 0);
         assertEq(payer, challenger);
         assertEq(held, PRICE_BOND);
         assertEq(unpaid, 0);
@@ -160,9 +205,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
     /// A token that keeps a fee would leave the escrow holding less than it owes, so it is refused.
     function test_AFeeOnTransferTokenIsRefused() public {
         FeeOnTransferToken token = new FeeOnTransferToken();
-        BondEscrow feeEscrow = new BondEscrow(IERC20(address(token)), address(standIn), 100e6, 100e6, 100e6, 2_000);
-        TestBondDispute dispute = new TestBondDispute(Staking(address(0)), feeEscrow);
-        standIn.name(address(dispute), true);
+        (, TestBondDispute dispute) = _escrowOf(IERC20(address(token)), 100e6, 2_000);
         token.mint(challenger, 100e6);
         // The dispute contract holds enough to send the whole bond, of which the escrow receives less.
         token.mint(address(dispute), 1e6);
@@ -181,7 +224,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
 
         assertEq(escrow.claimable(challenger), PRICE_BOND);
         assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 1);
-        (,, BondEscrow.Status status,,, uint256 unpaid) = escrow.bonds(id);
+        (,, BondEscrow.Status status,,,, uint256 unpaid) = escrow.bonds(id);
         assertEq(uint8(status), uint8(BondEscrow.Status.Settled));
         assertEq(unpaid, 0);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InsufficientForfeit.selector, 0, 1));
@@ -198,7 +241,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
         vm.expectEmit(address(escrow));
         emit BondEscrow.BondSettled(id, BondEscrow.Outcome.Lost, 0, AVAILABILITY_BOND);
         vm.expectEmit(address(escrow));
-        emit BondEscrow.MultiplierRaised(BondEscrow.Kind.Availability, 2, 2 * AVAILABILITY_BOND);
+        emit BondEscrow.MultiplierSet(BondEscrow.Kind.Availability, 2, 2 * AVAILABILITY_BOND);
         assertEq(availability.settle(id, BondEscrow.Outcome.Lost), AVAILABILITY_BOND);
         assertEq(escrow.claimable(challenger), 0);
 
@@ -206,7 +249,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
         emit BondEscrow.BondPaid(id, publisher, 300e6);
         availability.pay(id, publisher, 300e6);
         availability.pay(id, operator, AVAILABILITY_BOND - 300e6);
-        (,,,,, uint256 unpaid) = escrow.bonds(id);
+        (,,,,,, uint256 unpaid) = escrow.bonds(id);
         assertEq(unpaid, 0);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InsufficientForfeit.selector, 0, 1));
         availability.pay(id, operator, 1);
@@ -230,9 +273,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 2);
 
         // The forfeit rounds up, so a challenge never forfeits less than its share.
-        BondEscrow odd = new BondEscrow(usdc, address(standIn), 7, 7, 7, 2_000);
-        TestBondDispute dispute = new TestBondDispute(Staking(address(0)), odd);
-        standIn.name(address(dispute), true);
+        (BondEscrow odd, TestBondDispute dispute) = _escrowOf(usdc, 7, 2_000);
         usdc.mint(challenger, 7);
         vm.startPrank(challenger);
         usdc.approve(address(dispute), 7);
@@ -277,18 +318,8 @@ contract BondEscrowUnitTest is BondEscrowTest {
         prices.pay(first, publisher, PRICE_BOND);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InsufficientForfeit.selector, 0, 1));
         prices.pay(first, publisher, 1);
-        (,,,,, uint256 unpaid) = escrow.bonds(second);
+        (,,,,,, uint256 unpaid) = escrow.bonds(second);
         assertEq(unpaid, PRICE_BOND, "the second still holds all its forfeit");
-    }
-
-    /// A bond keeps the amount it was posted at, and an inconclusive one forfeits its share of that amount.
-    function test_ABondKeepsWhatItWasPostedAt() public {
-        (uint256 first,) = _challenge(prices, challenger, BondEscrow.Kind.Price);
-        _lose(prices, BondEscrow.Kind.Price);
-        assertEq(escrow.bondOf(BondEscrow.Kind.Price), 2 * PRICE_BOND);
-        assertEq(prices.settle(first, BondEscrow.Outcome.Inconclusive), PRICE_BOND / 5);
-        assertEq(escrow.claimable(challenger), PRICE_BOND - PRICE_BOND / 5);
-        assertEq(escrow.bondOf(BondEscrow.Kind.Price), 4 * PRICE_BOND);
     }
 
     /// A dispute contract the vault no longer names still settles and pays out the bonds it holds.
@@ -298,50 +329,6 @@ contract BondEscrowUnitTest is BondEscrowTest {
         prices.settle(id, BondEscrow.Outcome.Lost);
         prices.pay(id, publisher, PRICE_BOND);
         assertEq(escrow.claimable(publisher), PRICE_BOND);
-    }
-
-    function test_TheMultiplierDoublesAfterEachLossAndHalvesBackAfterThirtyDaysWithNone() public {
-        BondEscrow.Kind kind = BondEscrow.Kind.Replay;
-        _lose(prices, kind);
-        _lose(prices, kind);
-        uint256 raised = block.timestamp;
-        assertEq(escrow.multiplierOf(kind), 4);
-        assertEq(escrow.bondOf(kind), 4 * REPLAY_BOND);
-
-        vm.warp(raised + 30 days - 1);
-        assertEq(escrow.multiplierOf(kind), 4);
-        vm.warp(raised + 30 days);
-        assertEq(escrow.multiplierOf(kind), 2);
-        // A loss 20 days into the next period doubles the halved multiplier and restarts the period.
-        vm.warp(raised + 50 days);
-        _lose(prices, kind);
-        assertEq(escrow.multiplierOf(kind), 4);
-        vm.warp(raised + 79 days);
-        assertEq(escrow.multiplierOf(kind), 4);
-        vm.warp(raised + 80 days);
-        assertEq(escrow.multiplierOf(kind), 2);
-        vm.warp(raised + 110 days);
-        assertEq(escrow.multiplierOf(kind), 1);
-        vm.warp(raised + 1_000 days);
-        assertEq(escrow.bondOf(kind), REPLAY_BOND);
-        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 1, "the other kinds keep their multipliers");
-    }
-
-    function test_TheMultiplierStopsAtItsMostDoublings() public {
-        BondEscrow cheap = new BondEscrow(usdc, address(standIn), 1, 1, 1, 10_000);
-        TestBondDispute dispute = new TestBondDispute(Staking(address(0)), cheap);
-        standIn.name(address(dispute), true);
-        for (uint256 i = 0; i < 66; ++i) {
-            uint256 bond = cheap.bondOf(BondEscrow.Kind.Price);
-            usdc.mint(address(this), bond);
-            usdc.approve(address(dispute), bond);
-            (uint256 id,) = dispute.challenge(BondEscrow.Kind.Price);
-            dispute.settle(id, BondEscrow.Outcome.Lost);
-        }
-        assertEq(cheap.multiplierOf(BondEscrow.Kind.Price), 1 << 64);
-        assertEq(cheap.bondOf(BondEscrow.Kind.Price), 1 << 64);
-        vm.warp(block.timestamp + 30 days);
-        assertEq(cheap.multiplierOf(BondEscrow.Kind.Price), 1 << 63);
     }
 
     function test_AClaimPaysItsRecipientOnce() public {
@@ -357,5 +344,59 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(usdc.balanceOf(publisher), 0);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.NothingToClaim.selector, challenger));
         escrow.claim(challenger);
+    }
+
+    /// A claim pays out only an exact transfer: one its recipient receives less of, or one that takes more from the
+    /// escrow, is refused, and the credit and every balance stay as they were for a later claim.
+    function test_AClaimThatMovesOtherThanTheCreditIsRefusedAndKeepsIt() public {
+        // A fee taken from what the recipient receives: two 50-unit bonds move with no fee, their 100-unit return
+        // loses one.
+        FeeOnTransferToken shortToken = new FeeOnTransferToken();
+        (BondEscrow shortEscrow, TestBondDispute shortDispute) = _escrowOf(IERC20(address(shortToken)), 50, 2_000);
+        _returnTwice(IERC20(address(shortToken)), shortEscrow, shortDispute);
+        vm.expectRevert(BondEscrow.InexactTransfer.selector);
+        shortEscrow.claim(challenger);
+        assertEq(shortEscrow.claimable(challenger), 100);
+        assertEq(shortToken.balanceOf(address(shortEscrow)), 100);
+        assertEq(shortToken.balanceOf(challenger), 0);
+
+        // A fee taken from the sender on top: the escrow, holding a stray unit, would lose 101 for a 100-unit claim.
+        SenderFeeToken overToken = new SenderFeeToken();
+        (BondEscrow overEscrow, TestBondDispute overDispute) = _escrowOf(IERC20(address(overToken)), 50, 2_000);
+        _returnTwice(IERC20(address(overToken)), overEscrow, overDispute);
+        overToken.mint(address(overEscrow), 1);
+        vm.expectRevert(BondEscrow.InexactTransfer.selector);
+        overEscrow.claim(challenger);
+        assertEq(overEscrow.claimable(challenger), 100);
+        assertEq(overToken.balanceOf(address(overEscrow)), 101);
+        assertEq(overToken.balanceOf(challenger), 0);
+    }
+
+    /// A transfer the token refuses, as for a blocked recipient, leaves the credit to claim once it goes through.
+    function test_ARefusedClaimKeepsItsCreditForALaterClaim() public {
+        (uint256 id,) = _challenge(prices, challenger, BondEscrow.Kind.Price);
+        prices.settle(id, BondEscrow.Outcome.Won);
+        vm.mockCallRevert(address(usdc), abi.encodeCall(IERC20.transfer, (challenger, PRICE_BOND)), "blocked");
+        vm.expectRevert("blocked");
+        escrow.claim(challenger);
+        assertEq(escrow.claimable(challenger), PRICE_BOND);
+        assertEq(usdc.balanceOf(address(escrow)), PRICE_BOND);
+        vm.clearMockedCalls();
+        assertEq(escrow.claim(challenger), PRICE_BOND);
+        assertEq(usdc.balanceOf(challenger), PRICE_BOND);
+    }
+
+    /// @dev Has `challenger` post two bonds of the price kind through `dispute`, each returned.
+    function _returnTwice(IERC20 token, BondEscrow other, TestBondDispute dispute) private {
+        uint256 bond = other.bondOf(BondEscrow.Kind.Price);
+        for (uint256 i = 0; i < 2; ++i) {
+            (bool minted,) = address(token).call(abi.encodeWithSignature("mint(address,uint256)", challenger, bond));
+            assertTrue(minted);
+            vm.startPrank(challenger);
+            token.approve(address(dispute), bond);
+            (uint256 id,) = dispute.challenge(BondEscrow.Kind.Price);
+            vm.stopPrank();
+            dispute.settle(id, BondEscrow.Outcome.Won);
+        }
     }
 }

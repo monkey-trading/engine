@@ -33,6 +33,7 @@ contract BondEscrowHandler is Test {
 
     uint256[] internal ids;
     mapping(uint256 id => TestBondDispute) internal holderOf;
+    mapping(uint256 id => uint256) internal postedMultiple;
     mapping(uint256 id => uint256) internal forfeitOf;
     mapping(uint256 id => uint256) internal paidOf;
 
@@ -69,6 +70,7 @@ contract BondEscrowHandler is Test {
         address payer = payers[payerSeed % 3];
         TestBondDispute holder = disputes[disputeSeed % 2];
         uint256 bond = escrow.bondOf(kind);
+        uint256 multiple = multiplierNow(uint256(kind));
         usdc.mint(payer, bond);
         vm.startPrank(payer);
         usdc.approve(address(holder), bond);
@@ -76,6 +78,7 @@ contract BondEscrowHandler is Test {
         vm.stopPrank();
         ids.push(id);
         holderOf[id] = holder;
+        postedMultiple[id] = multiple;
         posted += amount;
         open += amount;
     }
@@ -83,21 +86,22 @@ contract BondEscrowHandler is Test {
     function settle(uint256 bondSeed, uint256 outcomeSeed) external {
         if (ids.length == 0) return;
         uint256 id = ids[bondSeed % ids.length];
-        (, BondEscrow.Kind kind, BondEscrow.Status status,, uint256 amount,) = escrow.bonds(id);
+        (, BondEscrow.Kind kind, BondEscrow.Status status,,, uint256 amount,) = escrow.bonds(id);
         if (status != BondEscrow.Status.Open) return;
         TestBondDispute holder = holderOf[id];
         try _other(holder).settle(id, BondEscrow.Outcome.Won) {
             ++breaches;
         } catch {}
         BondEscrow.Outcome outcome = BondEscrow.Outcome(outcomeSeed % 3);
-        uint256 multiple = multiplierNow(uint256(kind));
         uint256 forfeit = holder.settle(id, outcome);
         open -= amount;
         forfeited += forfeit;
         returned += amount - forfeit;
         forfeitOf[id] = forfeit;
-        if (outcome != BondEscrow.Outcome.Won) {
-            setMultiple[uint256(kind)] = multiple << 1;
+        // A loss sets the multiplier to twice the one its bond was posted at, unless the one in force is higher.
+        uint256 raised = postedMultiple[id] << 1;
+        if (outcome != BondEscrow.Outcome.Won && raised >= multiplierNow(uint256(kind))) {
+            setMultiple[uint256(kind)] = raised;
             setAt[uint256(kind)] = block.timestamp;
         }
     }
@@ -105,7 +109,7 @@ contract BondEscrowHandler is Test {
     function pay(uint256 bondSeed, uint256 winnerSeed, uint256 amount) external {
         if (ids.length == 0) return;
         uint256 id = ids[bondSeed % ids.length];
-        (,, BondEscrow.Status status,,, uint256 unpaid) = escrow.bonds(id);
+        (,, BondEscrow.Status status,,,, uint256 unpaid) = escrow.bonds(id);
         if (status != BondEscrow.Status.Settled) return;
         TestBondDispute holder = holderOf[id];
         address winner = winners[winnerSeed % 3];
@@ -179,7 +183,7 @@ contract BondEscrowInvariantTest is BondEscrowTest {
         uint256 unpaid;
         for (uint256 i = 0; i < handler.bondCount(); ++i) {
             (uint256 id, uint256 forfeit, uint256 paidOut) = handler.bondAt(i);
-            (,, BondEscrow.Status status,, uint256 amount, uint256 left) = escrow.bonds(id);
+            (,, BondEscrow.Status status,,, uint256 amount, uint256 left) = escrow.bonds(id);
             assertLe(forfeit, amount);
             if (status == BondEscrow.Status.Settled) assertEq(left + paidOut, forfeit);
             unpaid += left;

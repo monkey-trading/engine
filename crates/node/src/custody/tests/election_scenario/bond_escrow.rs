@@ -65,11 +65,14 @@ async fn dev_scenario_a_dispute_contract_escrows_bonds_and_pays_its_winners_from
     ];
 
     // 1. The registry follows a stand-in vault, which names a test dispute contract; the escrow over that vault takes
-    //    bonds of $5,000 for availability and $25,000 for price and replay, and forfeits 20% of an inconclusive one.
+    //    bonds of $5,000 for availability and $25,000 for price and replay, forfeits 20% of an inconclusive one, and
+    //    halves a multiplier after 30 days with no loss, which it lets double up to 64 times.
     let verifier: Address = chain.view(chain.vault, pqVerifierCall {}).await;
     let args = (owner, verifier).abi_encode_params();
     let stand_in = deploy(&chain.provider, owner, "DisputeVaultStandIn.sol/DisputeVaultStandIn.json", &args).await;
-    let args = (chain.usdc, stand_in, usdc(5_000), usdc(25_000), usdc(25_000), U256::from(2_000)).abi_encode_params();
+    let values = (U256::from(2_000), U256::from(64), U256::from(30 * 86_400));
+    let args = (chain.usdc, stand_in, usdc(5_000), usdc(25_000), usdc(25_000), values.0, values.1, values.2)
+        .abi_encode_params();
     let escrow = deploy(&chain.provider, owner, "BondEscrow.sol/BondEscrow.json", &args).await;
     let args = (chain.staking, escrow).abi_encode_params();
     let dispute = deploy(&chain.provider, owner, "TestBondDispute.sol/TestBondDispute.json", &args).await;

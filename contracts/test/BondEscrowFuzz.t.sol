@@ -2,7 +2,6 @@
 pragma solidity 0.8.36;
 
 import {BondEscrow} from "../src/BondEscrow.sol";
-import {Staking} from "../src/Staking.sol";
 import {TestBondDispute} from "./mocks/TestBondDispute.sol";
 import {BondEscrowTest} from "./helpers/BondEscrowTest.sol";
 
@@ -21,9 +20,8 @@ contract BondEscrowFuzzTest is BondEscrowTest {
         base = bound(base, 1, type(uint256).max >> 64);
         bps = bound(bps, 1, 10_000);
         BondEscrow.Outcome outcome = BondEscrow.Outcome(outcomeSeed % 3);
-        escrow = new BondEscrow(usdc, address(standIn), base, base, base, bps);
-        TestBondDispute dispute = new TestBondDispute(Staking(address(0)), escrow);
-        standIn.name(address(dispute), true);
+        TestBondDispute dispute;
+        (escrow, dispute) = _escrowOf(usdc, base, bps);
         (uint256 id, uint256 amount) = _challenge(dispute, challenger, BondEscrow.Kind.Replay);
         assertEq(amount, base);
 
@@ -37,7 +35,7 @@ contract BondEscrowFuzzTest is BondEscrowTest {
             assertGe(forfeited * 10_000, amount * bps);
             assertLt((forfeited - 1) * 10_000, amount * bps);
         }
-        (,,,,, uint256 unpaid) = escrow.bonds(id);
+        (,,,,,, uint256 unpaid) = escrow.bonds(id);
         assertEq(unpaid, forfeited);
         assertEq(usdc.balanceOf(address(escrow)), amount);
     }

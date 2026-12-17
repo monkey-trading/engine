@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {Test} from "forge-std/Test.sol";
 
 import {BondEscrow} from "../../src/BondEscrow.sol";
@@ -10,14 +11,17 @@ import {DisputeVaultStandIn} from "../mocks/DisputeVaultStandIn.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {TestBondDispute} from "../mocks/TestBondDispute.sol";
 
-/// @notice An escrow at #1675's interim bonds over a stand-in vault that names two test dispute contracts, which
+/// @notice An escrow at #1675's interim values over a stand-in vault that names two test dispute contracts, which
 /// take no stake.
 abstract contract BondEscrowTest is Test {
-    /// #1675's interim bonds, in USDC base units, and the inconclusive forfeit.
+    /// #1675's interim bonds, in USDC base units, the inconclusive forfeit, no cap on the multiplier short of the
+    /// escrow's own, and 30 days to each halving.
     uint256 internal constant AVAILABILITY_BOND = 5_000e6;
     uint256 internal constant PRICE_BOND = 25_000e6;
     uint256 internal constant REPLAY_BOND = 25_000e6;
     uint256 internal constant FORFEIT_BPS = 2_000;
+    uint256 internal constant MAX_DOUBLINGS = 64;
+    uint256 internal constant HALVING = 30 days;
 
     MockUSDC internal usdc;
     DisputeVaultStandIn internal standIn;
@@ -28,9 +32,22 @@ abstract contract BondEscrowTest is Test {
     function _deployEscrow() internal {
         usdc = new MockUSDC();
         standIn = new DisputeVaultStandIn(makeAddr("stand-in signer"), PqVerifier(address(0)));
-        escrow = new BondEscrow(usdc, address(standIn), AVAILABILITY_BOND, PRICE_BOND, REPLAY_BOND, FORFEIT_BPS);
+        escrow = new BondEscrow(
+            usdc, address(standIn), AVAILABILITY_BOND, PRICE_BOND, REPLAY_BOND, FORFEIT_BPS, MAX_DOUBLINGS, HALVING
+        );
         availability = _named();
         prices = _named();
+    }
+
+    /// @dev An escrow over the stand-in with every kind's base bond `base`, forfeit `bps`, the interim cap and halving,
+    /// and a test dispute contract the stand-in names.
+    function _escrowOf(IERC20 token, uint256 base, uint256 bps)
+        internal
+        returns (BondEscrow other, TestBondDispute dispute)
+    {
+        other = new BondEscrow(token, address(standIn), base, base, base, bps, MAX_DOUBLINGS, HALVING);
+        dispute = new TestBondDispute(Staking(address(0)), other);
+        standIn.name(address(dispute), true);
     }
 
     /// @dev A test dispute contract the stand-in names.

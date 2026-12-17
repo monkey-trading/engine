@@ -143,8 +143,8 @@ struct ParameterVote {
     fast_window: u64,
 }
 
-/// `BondEscrow`'s base bonds, in USDC base units, and the share of an inconclusive challenge's bond it forfeits, in
-/// basis points.
+/// `BondEscrow`'s base bonds, in USDC base units, the share of an inconclusive challenge's bond it forfeits, in basis
+/// points, the most its multiplier doubles, and the seconds after which the multiplier halves.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BondEscrow {
@@ -152,6 +152,8 @@ struct BondEscrow {
     price_bond: u64,
     replay_bond: u64,
     inconclusive_forfeit_bps: u64,
+    max_doublings: u64,
+    halving_period: u64,
 }
 
 /// The vault's ML-DSA-65 verifier as deployed: each part's address and the commit that built it.
@@ -183,6 +185,9 @@ const CANDIDATE_LIMIT: u64 = 100;
 const BPS: u64 = 10_000;
 /// `ParameterVote.MAX_WINDOW`.
 const MAX_VOTE_WINDOW: u64 = 30 * DAY;
+/// One whole USDC in base units, and `BondEscrow.MAX_DOUBLINGS`.
+const USDC: u64 = 1_000_000;
+const MAX_BOND_DOUBLINGS: u64 = 64;
 
 fn text() -> String {
     fs::read_to_string(INPUTS).unwrap()
@@ -451,32 +456,36 @@ fn the_runbooks_record_the_vote_and_the_fault_proof_in_the_schedules_governance_
     assert!(moving.contains("TARGETS=\"[$VAULT,$RECORD]\""), "the move's batch C is not to the record");
 }
 
-/// One whole USDC in base units.
-const USDC: u64 = 1_000_000;
-
 #[test]
 fn every_bond_escrow_value_is_1675s_interim_value() {
-    let BondEscrow { availability_bond, price_bond, replay_bond, inconclusive_forfeit_bps } = inputs().bond_escrow;
-    // Availability $5,000, price and replay $25,000, and an inconclusive challenge forfeits 20% of its bond, until
-    // the watcher calibration (#1683) sizes them.
-    assert_eq!((availability_bond, price_bond, replay_bond), (5_000 * USDC, 25_000 * USDC, 25_000 * USDC));
-    assert_eq!(inconclusive_forfeit_bps, 2_000);
+    let escrow = inputs().bond_escrow;
+    // Availability $5,000, price and replay $25,000, an inconclusive challenge forfeits 20% of its bond, the bond
+    // doubles with no cap short of the escrow's own and halves back after 30 days, until the watcher calibration
+    // (#1683) sizes them.
+    let bonds = (escrow.availability_bond, escrow.price_bond, escrow.replay_bond);
+    assert_eq!(bonds, (5_000 * USDC, 25_000 * USDC, 25_000 * USDC));
+    assert_eq!(escrow.inconclusive_forfeit_bps, 2_000);
+    assert_eq!((escrow.max_doublings, escrow.halving_period), (MAX_BOND_DOUBLINGS, 30 * DAY));
 }
 
 #[test]
 fn the_bond_escrow_accepts_its_values() {
-    let BondEscrow { availability_bond, price_bond, replay_bond, inconclusive_forfeit_bps } = inputs().bond_escrow;
-    // The constructor's `InvalidBond` and `InvalidForfeit`: nonzero bonds, whose largest multiple fits (a u64 shifted
-    // by `MAX_DOUBLINGS`, 64, always does), and a share from 1 to 10,000 basis points.
-    assert!([availability_bond, price_bond, replay_bond].iter().all(|&bond| bond > 0));
-    assert!((1..=BPS).contains(&inconclusive_forfeit_bps));
+    let escrow = inputs().bond_escrow;
+    // The constructor: a cap from 1 to `MAX_DOUBLINGS`, nonzero bonds whose largest multiple fits (a u64 shifted by at
+    // most 64 always does), a share from 1 to 10,000 basis points and a nonzero halving period.
+    assert!((1..=MAX_BOND_DOUBLINGS).contains(&escrow.max_doublings));
+    assert!([escrow.availability_bond, escrow.price_bond, escrow.replay_bond].iter().all(|&bond| bond > 0));
+    assert!((1..=BPS).contains(&escrow.inconclusive_forfeit_bps));
+    assert!(escrow.halving_period > 0);
 }
 
 #[test]
 fn the_runbooks_bond_escrow_deployment_carries_the_inputs() {
-    let BondEscrow { availability_bond, price_bond, replay_bond, inconclusive_forfeit_bps } = inputs().bond_escrow;
+    let BondEscrow { availability_bond, price_bond, replay_bond, .. } = inputs().bond_escrow;
+    let BondEscrow { inconclusive_forfeit_bps: bps, max_doublings, halving_period, .. } = inputs().bond_escrow;
     let args = format!(
-        "--constructor-args $USDC $VAULT {availability_bond} {price_bond} {replay_bond} {inconclusive_forfeit_bps}"
+        "--constructor-args $USDC $VAULT {availability_bond} {price_bond} {replay_bond} {bps} {max_doublings} \
+         {halving_period}"
     );
     let runbook = fs::read_to_string(RUNBOOK).unwrap();
     let line = runbook

@@ -2928,9 +2928,12 @@ escrow has no owner and no reserve, and holds only bonds: a dispute's winners ar
 the stake it slashes through the staking contract, which sends the MONKEY to the dispute's recipient directly.
 
 Each kind of dispute, availability, price and replay, has a base bond fixed at deployment. The bond in force is the
-base bond times a multiplier for that kind, shared by every challenger, which doubles after each lost or inconclusive
-challenge of the kind and halves after each 30 days without one. A challenger that keeps losing pays twice as much
-each time, whatever addresses it uses. A challenge posts the bond in force when it opens and keeps that amount.
+base bond times a multiplier for that kind, shared by every challenger. A challenge posts the bond in force when it
+opens and keeps that amount. When it is lost or inconclusive, the multiplier becomes twice the one it was posted at,
+unless the multiplier in force is already higher, and the multiplier halves after each 30 days without such a loss.
+So each doubling takes a loss of the bond then in force: challenges opened together raise it once, not once each, and
+a challenger that keeps losing pays twice as much each time, whatever addresses it uses. The multiplier's cap and the
+halving period are fixed at deployment.
 
 Known limits:
 
@@ -2938,11 +2941,13 @@ Known limits:
   should approve only the bond it posts.
 - A bond whose dispute contract never settles it, and a forfeit that it never pays out, stay in the escrow: nothing
   else can move them.
-- Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a loss. Raising it k
-  times costs at least the forfeits of k challenges at the doubling bond.
+- Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a doubling. Raising it
+  k times costs at least the forfeits of k challenges, one at each bond from the base to 2^(k-1) times it, and holding
+  it there costs a loss at the bond in force every 30 days.
 - The escrow trusts each dispute contract its vault names to settle and pay by its own rules, including a contract the
   timelock adds after deployment.
-- The multiplier stops doubling at 2^64, past any bond that can be paid.
+- The multiplier stops doubling at the cap the escrow was deployed with, 2^64 at most, past which a challenger's
+  losses no longer raise the bond.
 
 ## The log watcher
 
