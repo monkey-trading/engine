@@ -32,32 +32,38 @@ contract BondEscrowUnitTest is BondEscrowTest {
         this.deploy(usdc, address(standIn), 0, 1, 1, 1);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Price, 0));
         this.deploy(usdc, address(standIn), 1, 0, 1, 1);
-        uint256 tooLarge = (type(uint256).max >> 64) + 1;
-        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Replay, tooLarge));
-        this.deploy(usdc, address(standIn), 1, 1, tooLarge, 1);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidForfeit.selector, 0));
         this.deploy(usdc, address(standIn), 1, 1, 1, 0);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidForfeit.selector, 10_001));
         this.deploy(usdc, address(standIn), 1, 1, 1, 10_001);
-        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidMaxDoublings.selector, 0));
-        this.deployCapped(1, 0, HALVING);
-        vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidMaxDoublings.selector, 65));
-        this.deployCapped(1, 65, HALVING);
+        // The cap is a power of two from 2 to 2^64.
+        uint256[5] memory badCaps = [uint256(0), 1, 12, 1 << 65, (1 << 64) + 1];
+        for (uint256 i = 0; i < badCaps.length; ++i) {
+            vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidMaxMultiple.selector, badCaps[i]));
+            this.deployCapped(1, badCaps[i], HALVING);
+        }
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.InvalidHalvingPeriod.selector, 0));
-        this.deployCapped(1, 3, 0);
-        // A base bond must fit shifted by the cap the escrow is given, not by the most any escrow allows.
-        uint256 fitsThree = type(uint256).max >> 3;
+        this.deployCapped(1, 8, 0);
+        // A base bond must fit at the cap the escrow is given.
+        uint256 fitsEight = type(uint256).max >> 3;
         vm.expectRevert(
-            abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Availability, fitsThree + 1)
+            abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Availability, fitsEight + 1)
         );
-        this.deployCapped(fitsThree + 1, 3, HALVING);
+        this.deployCapped(fitsEight + 1, 8, HALVING);
+        uint256 fitsMost = type(uint256).max >> 64;
+        vm.expectRevert(
+            abi.encodeWithSelector(BondEscrow.InvalidBond.selector, BondEscrow.Kind.Availability, fitsMost + 1)
+        );
+        this.deployCapped(fitsMost + 1, 1 << 64, HALVING);
 
-        BondEscrow largest = this.deploy(usdc, address(standIn), type(uint256).max >> 64, 1, 1, 10_000);
-        assertEq(largest.baseBond(BondEscrow.Kind.Availability), type(uint256).max >> 64);
-        BondEscrow capped = this.deployCapped(fitsThree, 3, 7 days);
-        assertEq(capped.baseBond(BondEscrow.Kind.Replay), fitsThree);
-        assertEq(capped.maxDoublings(), 3);
+        BondEscrow largest = this.deployCapped(fitsMost, 1 << 64, HALVING);
+        assertEq(largest.baseBond(BondEscrow.Kind.Availability), fitsMost);
+        assertEq(largest.maxMultiple(), 1 << 64);
+        BondEscrow capped = this.deployCapped(fitsEight, 8, 7 days);
+        assertEq(capped.baseBond(BondEscrow.Kind.Replay), fitsEight);
+        assertEq(capped.maxMultiple(), 8);
         assertEq(capped.halvingPeriod(), 7 days);
+        assertEq(this.deployCapped(1, 2, HALVING).maxMultiple(), 2);
     }
 
     /// @dev An escrow at the interim cap and halving.
@@ -69,12 +75,12 @@ contract BondEscrowUnitTest is BondEscrowTest {
         uint256 replayBond,
         uint256 forfeitBps
     ) external returns (BondEscrow) {
-        return new BondEscrow(token, vault, availabilityBond, priceBond, replayBond, forfeitBps, MAX_DOUBLINGS, HALVING);
+        return new BondEscrow(token, vault, availabilityBond, priceBond, replayBond, forfeitBps, MAX_MULTIPLE, HALVING);
     }
 
-    /// @dev An escrow with every base bond `base`, a 20% forfeit, `maxDoublings` and `halving`.
-    function deployCapped(uint256 base, uint256 maxDoublings, uint256 halving) external returns (BondEscrow) {
-        return new BondEscrow(usdc, address(standIn), base, base, base, 2_000, maxDoublings, halving);
+    /// @dev An escrow with every base bond `base`, a 20% forfeit, `maxMultiple` and `halving`.
+    function deployCapped(uint256 base, uint256 maxMultiple, uint256 halving) external returns (BondEscrow) {
+        return new BondEscrow(usdc, address(standIn), base, base, base, 2_000, maxMultiple, halving);
     }
 
     function test_EachKindsBondStartsAtItsBase() public view {
@@ -85,7 +91,7 @@ contract BondEscrowUnitTest is BondEscrowTest {
         assertEq(escrow.vault(), address(standIn));
         assertEq(address(escrow.usdc()), address(usdc));
         assertEq(escrow.inconclusiveForfeitBps(), 2_000);
-        assertEq(escrow.maxDoublings(), 64);
+        assertEq(escrow.maxMultiple(), 8);
         assertEq(escrow.halvingPeriod(), 30 days);
     }
 

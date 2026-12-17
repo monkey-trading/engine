@@ -1042,7 +1042,8 @@ an index: load only the rule whose hint matches the current action.
   (`pay`, never past that bond's forfeit); returns and payments are credits anyone pays out to their recipient
   (`claim`); each kind's (availability, price, replay) bond is its base bond shifted by doublings that a lost or
   inconclusive settlement sets to one more than its bond was posted at, unless already higher, up to the constructor's
-  `maxDoublings` (at most 64), and that fall by one at each `halvingPeriod` since, so bonds open at once raise it once
+  `maxMultiple` (a power of two, at most 2^64), restarting the halving clock at every such settlement, and that fall by
+  one at each `halvingPeriod` since (owner, 2026-12-17, on #1689), so bonds open at once raise it once
   (`test/BondEscrow.t.sol`, `BondEscrowMultiplier.t.sol`, `BondEscrowFuzz.t.sol`, `BondEscrowInvariant.t.sol`,
   `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it and the registry inherit, counts and hashes the events the
   engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
@@ -1874,7 +1875,8 @@ an index: load only the rule whose hint matches the current action.
   day's start, and `OperatorSchedule`'s constructor, the owner's heartbeat rule of 2026-11-21 (140 s,
   40 s tolerance, three misses, a two-slot take window) with its switch budget, held-head blocks and
   bounds, and `ParameterVote`'s windows, all decided on #1175, and `BondEscrow`'s base bonds and inconclusive
-  forfeit, cap on doubling and halving period, #1675's interim values until #1683 sizes them, with a test that holds each to the decision
+  forfeit, #1675's interim values, and its 8x cap and 30-day halving period, the owner's interim values on #1689, until
+  #1683 sizes them, with a test that holds each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
   bond escrow deployments to the file.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests (and the node's

@@ -2930,10 +2930,11 @@ the stake it slashes through the staking contract, which sends the MONKEY to the
 Each kind of dispute, availability, price and replay, has a base bond fixed at deployment. The bond in force is the
 base bond times a multiplier for that kind, shared by every challenger. A challenge posts the bond in force when it
 opens and keeps that amount. When it is lost or inconclusive, the multiplier becomes twice the one it was posted at,
-unless the multiplier in force is already higher, and the multiplier halves after each 30 days without such a loss.
-So each doubling takes a loss of the bond then in force: challenges opened together raise it once, not once each, and
-a challenger that keeps losing pays twice as much each time, whatever addresses it uses. The multiplier's cap and the
-halving period are fixed at deployment.
+unless the multiplier in force is already higher, and its 30-day halving period restarts, whatever level the bond was
+posted at; the multiplier halves after each 30 days with no lost or inconclusive challenge. So each doubling takes a
+bond forfeited at the level below it: challenges opened together raise it once, not once each, and a challenger that
+keeps losing pays twice as much each time, whatever addresses it uses. The bond reaches at most eight times its base.
+The cap and the halving period are fixed at deployment.
 
 Known limits:
 
@@ -2942,12 +2943,13 @@ Known limits:
 - A bond whose dispute contract never settles it, and a forfeit that it never pays out, stay in the escrow: nothing
   else can move them.
 - Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a doubling. Raising it
-  k times costs at least the forfeits of k challenges, one at each bond from the base to 2^(k-1) times it, and holding
-  it there costs a loss at the bond in force every 30 days.
+  k times costs at least the forfeits of k challenges, one at each bond from the base to 2^(k-1) times it. Any lost or
+  inconclusive challenge holds the multiplier for another 30 days, so holding it costs one such loss every 30 days;
+  since a challenge settles within about a day of opening, that is a bond posted at about the level in force.
 - The escrow trusts each dispute contract its vault names to settle and pay by its own rules, including a contract the
   timelock adds after deployment.
-- The multiplier stops doubling at the cap the escrow was deployed with, 2^64 at most, past which a challenger's
-  losses no longer raise the bond.
+- The multiplier stops doubling at the cap the escrow was deployed with, eight times the base bond, past which a
+  challenger's losses hold the bond there but no longer raise it.
 
 ## The log watcher
 

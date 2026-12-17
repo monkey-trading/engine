@@ -14,13 +14,13 @@ import {TestBondDispute} from "../mocks/TestBondDispute.sol";
 /// @notice An escrow at #1675's interim values over a stand-in vault that names two test dispute contracts, which
 /// take no stake.
 abstract contract BondEscrowTest is Test {
-    /// #1675's interim bonds, in USDC base units, the inconclusive forfeit, no cap on the multiplier short of the
-    /// escrow's own, and 30 days to each halving.
+    /// The interim values: #1675's bonds, in USDC base units, and inconclusive forfeit, and the owner's cap of 8 times
+    /// the base bond and 30 days to each halving.
     uint256 internal constant AVAILABILITY_BOND = 5_000e6;
     uint256 internal constant PRICE_BOND = 25_000e6;
     uint256 internal constant REPLAY_BOND = 25_000e6;
     uint256 internal constant FORFEIT_BPS = 2_000;
-    uint256 internal constant MAX_DOUBLINGS = 64;
+    uint256 internal constant MAX_MULTIPLE = 8;
     uint256 internal constant HALVING = 30 days;
 
     MockUSDC internal usdc;
@@ -33,7 +33,7 @@ abstract contract BondEscrowTest is Test {
         usdc = new MockUSDC();
         standIn = new DisputeVaultStandIn(makeAddr("stand-in signer"), PqVerifier(address(0)));
         escrow = new BondEscrow(
-            usdc, address(standIn), AVAILABILITY_BOND, PRICE_BOND, REPLAY_BOND, FORFEIT_BPS, MAX_DOUBLINGS, HALVING
+            usdc, address(standIn), AVAILABILITY_BOND, PRICE_BOND, REPLAY_BOND, FORFEIT_BPS, MAX_MULTIPLE, HALVING
         );
         availability = _named();
         prices = _named();
@@ -45,7 +45,7 @@ abstract contract BondEscrowTest is Test {
         internal
         returns (BondEscrow other, TestBondDispute dispute)
     {
-        other = new BondEscrow(token, address(standIn), base, base, base, bps, MAX_DOUBLINGS, HALVING);
+        other = new BondEscrow(token, address(standIn), base, base, base, bps, MAX_MULTIPLE, HALVING);
         dispute = new TestBondDispute(Staking(address(0)), other);
         standIn.name(address(dispute), true);
     }

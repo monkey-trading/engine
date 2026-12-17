@@ -139,16 +139,16 @@ fast_window = 3600 # 1 hour
 
 # `BondEscrow`'s constructor (deploy-and-rollback.md, "Deploy the bond escrow"), after the USDC token and the launch
 # vault: each kind of dispute's base bond, in USDC base units; the share of an inconclusive challenge's bond that it
-# forfeits, in basis points; the most times each kind's multiplier doubles; and the seconds with no lost or
-# inconclusive challenge after which it halves. These are #1675's interim values, decided by the owner on 2026-12-16,
-# with no cap on the doubling short of the escrow's own 64; they stand until the watcher calibration study (#1683)
-# sizes them, and cannot change once the escrow is deployed.
+# forfeits, in basis points; the most a kind's multiplier reaches, a power of two; and the seconds with no lost or
+# inconclusive challenge after which it halves. The bonds and forfeit are #1675's interim values (owner, 2026-12-16),
+# and the cap and halving period the owner's interim values of 2026-12-17 on #1689; all stand until the watcher
+# calibration study (#1683) sizes them, and none can change once the escrow is deployed.
 [bond_escrow]
 availability_bond = 5000000000 # 5,000 USDC
 price_bond = 25000000000 # 25,000 USDC
 replay_bond = 25000000000 # 25,000 USDC
 inconclusive_forfeit_bps = 2000 # 20%
-max_doublings = 64 # the most the escrow takes
+max_multiple = 8 # each bond reaches at most eight times its base
 halving_period = 2592000 # 30 days
 
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of

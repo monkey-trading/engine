@@ -98,10 +98,13 @@ contract BondEscrowHandler is Test {
         forfeited += forfeit;
         returned += amount - forfeit;
         forfeitOf[id] = forfeit;
-        // A loss sets the multiplier to twice the one its bond was posted at, unless the one in force is higher.
-        uint256 raised = postedMultiple[id] << 1;
-        if (outcome != BondEscrow.Outcome.Won && raised >= multiplierNow(uint256(kind))) {
-            setMultiple[uint256(kind)] = raised;
+        // A loss sets the multiplier to twice the one its bond was posted at, up to the cap, unless the one in force is
+        // higher, and restarts the halving period either way.
+        if (outcome != BondEscrow.Outcome.Won) {
+            uint256 raised = postedMultiple[id] << 1;
+            if (raised > escrow.maxMultiple()) raised = escrow.maxMultiple();
+            uint256 inForce = multiplierNow(uint256(kind));
+            setMultiple[uint256(kind)] = raised > inForce ? raised : inForce;
             setAt[uint256(kind)] = block.timestamp;
         }
     }

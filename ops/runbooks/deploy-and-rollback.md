@@ -814,24 +814,24 @@ escrow over it would take nothing. **Changes the live system.** The owner must a
 values are in [production-deployment.toml](production-deployment.toml).
 
 The escrow has no owner and nothing can change it once it is deployed: its token, its vault, each kind of dispute's
-base bond, the share of its bond that an inconclusive challenge forfeits, the most its multiplier doubles and the time
+base bond, the share of its bond that an inconclusive challenge forfeits, the most its multiplier reaches and the time
 after which the multiplier halves are fixed. Each kind's bond in force is its base bond times a multiplier. A lost or
 inconclusive challenge sets the multiplier to twice the one its bond was posted at, unless the one in force is higher,
-and the multiplier halves after each halving period without such a challenge. The dispute contracts read the bond in
-force from the escrow.
+and restarts the halving period; the multiplier halves after each halving period with no lost or inconclusive
+challenge. The dispute contracts read the bond in force from the escrow.
 
 Run the command from `contracts/` in a checkout of the release's commit, with `<deployer>` the keystore name of the
 account that deploys the launch contracts. The arguments are, in order: `$USDC`, the USDC token the launch vault holds;
 `$VAULT`, the launch vault; the `[bond_escrow]` values `availability_bond`, `price_bond` and `replay_bond`, in USDC
-base units; `inconclusive_forfeit_bps`; `max_doublings`; and `halving_period`, in seconds. The vault may be deployed
+base units; `inconclusive_forfeit_bps`; `max_multiple`; and `halving_period`, in seconds. The vault may be deployed
 after the escrow, at its planned address, because the escrow asks it about each bond only when the bond is posted.
 
 ```shell
-forge create src/BondEscrow.sol:BondEscrow --rpc-url $RPC --account <deployer> --broadcast --constructor-args $USDC $VAULT 5000000000 25000000000 25000000000 2000 64 2592000
+forge create src/BondEscrow.sol:BondEscrow --rpc-url $RPC --account <deployer> --broadcast --constructor-args $USDC $VAULT 5000000000 25000000000 25000000000 2000 8 2592000
 ```
 
 The constructor reverts with `ZeroAddress` when the token has no code or the vault is the zero address, with
-`InvalidMaxDoublings` for a cap of zero or above 64, with `InvalidBond` for a base bond of zero or one whose largest
+`InvalidMaxMultiple` for a cap that is not a power of two from 2 to 2^64, with `InvalidBond` for a base bond of zero or one whose largest
 multiple would not fit, with `InvalidForfeit` for a share of zero or above 10,000 basis points, and with
 `InvalidHalvingPeriod` for a period of zero. Set
 `BOND_ESCROW` to the address that the command prints, which must be the planned one, and check it:
@@ -843,7 +843,7 @@ cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 0 --rpc-url $RPC
 cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 1 --rpc-url $RPC
 cast call $BOND_ESCROW 'bondOf(uint8)(uint256)' 2 --rpc-url $RPC
 cast call $BOND_ESCROW 'inconclusiveForfeitBps()(uint256)' --rpc-url $RPC
-cast call $BOND_ESCROW 'maxDoublings()(uint256)' --rpc-url $RPC
+cast call $BOND_ESCROW 'maxMultiple()(uint256)' --rpc-url $RPC
 cast call $BOND_ESCROW 'halvingPeriod()(uint256)' --rpc-url $RPC
 ```
 

@@ -40,8 +40,8 @@ contract BondEscrowFuzzTest is BondEscrowTest {
         assertEq(usdc.balanceOf(address(escrow)), amount);
     }
 
-    /// Over losses at random times, each loss doubles the multiplier in force (to at most 2^64), and between losses
-    /// the multiplier is the one the last loss set, halved for each whole 30 days since it.
+    /// Over losses at random times, each of a bond posted at the multiplier in force, each loss doubles it, to at most
+    /// the cap, and between losses the multiplier is the one the last loss set, halved for each whole 30 days since.
     function testFuzz_TheMultiplierDoublesAtEachLossAndHalvesEveryThirtyDaysWithNone(
         uint32[12] calldata gaps,
         bool[12] calldata losses
@@ -58,7 +58,7 @@ contract BondEscrowFuzzTest is BondEscrowTest {
             assertEq(escrow.bondOf(kind), AVAILABILITY_BOND * expected);
             if (losses[i]) {
                 _lose(availability, kind);
-                set = expected << 1;
+                set = expected == MAX_MULTIPLE ? MAX_MULTIPLE : expected << 1;
                 setAt = block.timestamp;
                 assertEq(escrow.multiplierOf(kind), set);
             }

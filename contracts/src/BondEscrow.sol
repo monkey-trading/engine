@@ -16,12 +16,12 @@ import {IDisputeContracts} from "./Staking.sol";
 /// was inconclusive forfeited by `inconclusiveForfeitBps`, rounded up, with the rest returned. The dispute contract
 /// then pays the forfeited part to the dispute's winners (`pay`), up to what the bond forfeited. A return or a payment
 /// is credited to its recipient, which anyone may then pay out (`claim`).
-/// @notice Each dispute kind's bond is its base bond times a multiplier, protocol-wide, that doubles after each lost or
-/// inconclusive challenge of that kind, up to `maxDoublings` doublings, and halves back after each `halvingPeriod` with
-/// none: a challenge posts the bond in force when it opens, and its loss sets the multiplier to twice the one it posted
-/// at, unless the multiplier in force is already higher. Challenges open at once therefore raise it once, not once
-/// each, and each doubling takes a loss of the bond then in force. The dispute contracts read the bond here (`bondOf`)
-/// and keep no counter of their own.
+/// @notice Each dispute kind's bond is its base bond times a multiplier, protocol-wide, of at most `maxMultiple`. A
+/// challenge posts the bond in force when it opens. When it is lost or inconclusive, the multiplier becomes twice the
+/// one its bond was posted at, unless the multiplier in force is already higher, and its halving period restarts; the
+/// multiplier halves after each `halvingPeriod` with no lost or inconclusive challenge. Each doubling therefore takes
+/// a loss of the bond at the level below it, and challenges open at once raise it once, not once each. The dispute
+/// contracts read the bond here (`bondOf`) and keep no counter of their own.
 /// @notice A dispute's winners are paid only from what that dispute slashed: its losing bond here, and the stake a
 /// dispute contract slashes through `Staking`, which pays the MONKEY to the recipient it names and never passes here.
 /// @dev Not upgradeable, with no admin: it holds the bonds of open challenges, the forfeits their dispute contracts
@@ -75,7 +75,7 @@ contract BondEscrow is ReentrancyGuardTransient {
     }
 
     uint256 public constant BPS = 10_000;
-    /// @notice The most doublings any multiplier may be given, which keeps every bond in range.
+    /// @notice The most doublings any escrow's multiplier may be given, which keeps every bond in range.
     uint256 public constant MAX_DOUBLINGS = 64;
 
     /// @notice The token bonds are posted in: USDC.
@@ -84,10 +84,11 @@ contract BondEscrow is ReentrancyGuardTransient {
     address public immutable vault;
     /// @notice The share of an inconclusive challenge's bond it forfeits, in basis points.
     uint256 public immutable inconclusiveForfeitBps;
-    /// @notice The most doublings a kind's multiplier reaches: it is at most 2^`maxDoublings`.
-    uint256 public immutable maxDoublings;
+    /// @notice The most a kind's multiplier reaches, a power of two.
+    uint256 public immutable maxMultiple;
     /// @notice How long a kind's multiplier waits with no lost or inconclusive challenge before it halves, in seconds.
     uint256 public immutable halvingPeriod;
+    uint256 private immutable maxDoublings;
     uint256 private immutable availabilityBond;
     uint256 private immutable priceBond;
     uint256 private immutable replayBond;
@@ -108,7 +109,7 @@ contract BondEscrow is ReentrancyGuardTransient {
     /// @notice `amount` of bond `id`'s forfeit credited to `recipient`.
     event BondPaid(uint256 indexed id, address indexed recipient, uint256 amount);
     /// @notice A lost or inconclusive challenge set `kind`'s multiplier to `multiplier` from now, so its bond is now
-    /// `bond`, until it halves after `halvingPeriod` with none.
+    /// `bond`, until it halves after `halvingPeriod` with no other.
     event MultiplierSet(Kind indexed kind, uint256 multiplier, uint256 bond);
     /// @notice `amount` paid out to `recipient`.
     event Claimed(address indexed recipient, uint256 amount);
@@ -116,7 +117,7 @@ contract BondEscrow is ReentrancyGuardTransient {
     error ZeroAddress();
     error InvalidBond(Kind kind, uint256 bond);
     error InvalidForfeit(uint256 bps);
-    error InvalidMaxDoublings(uint256 doublings);
+    error InvalidMaxMultiple(uint256 multiple);
     error InvalidHalvingPeriod(uint256 period);
     error NotDisputeContract(address caller);
     error InvalidPayer(address payer);
@@ -135,7 +136,7 @@ contract BondEscrow is ReentrancyGuardTransient {
     /// @param priceBond_ The price challenge's base bond, in USDC base units.
     /// @param replayBond_ The replay challenge's base bond, in USDC base units.
     /// @param inconclusiveForfeitBps_ The share of an inconclusive challenge's bond it forfeits, from 1 to `BPS`.
-    /// @param maxDoublings_ The most doublings a kind's multiplier reaches, from 1 to `MAX_DOUBLINGS`.
+    /// @param maxMultiple_ The most a kind's multiplier reaches: a power of two from 2 to 2^`MAX_DOUBLINGS`.
     /// @param halvingPeriod_ How long a kind's multiplier waits with no lost or inconclusive challenge before it
     /// halves, in seconds, at least one.
     constructor(
@@ -145,11 +146,14 @@ contract BondEscrow is ReentrancyGuardTransient {
         uint256 priceBond_,
         uint256 replayBond_,
         uint256 inconclusiveForfeitBps_,
-        uint256 maxDoublings_,
+        uint256 maxMultiple_,
         uint256 halvingPeriod_
     ) {
         if (address(usdc_).code.length == 0 || vault_ == address(0)) revert ZeroAddress();
-        if (maxDoublings_ == 0 || maxDoublings_ > MAX_DOUBLINGS) revert InvalidMaxDoublings(maxDoublings_);
+        if (maxMultiple_ < 2 || maxMultiple_ > 1 << MAX_DOUBLINGS || (maxMultiple_ & (maxMultiple_ - 1)) != 0) {
+            revert InvalidMaxMultiple(maxMultiple_);
+        }
+        uint256 maxDoublings_ = Math.log2(maxMultiple_);
         _checkBond(Kind.Availability, availabilityBond_, maxDoublings_);
         _checkBond(Kind.Price, priceBond_, maxDoublings_);
         _checkBond(Kind.Replay, replayBond_, maxDoublings_);
@@ -163,6 +167,7 @@ contract BondEscrow is ReentrancyGuardTransient {
         priceBond = priceBond_;
         replayBond = replayBond_;
         inconclusiveForfeitBps = inconclusiveForfeitBps_;
+        maxMultiple = maxMultiple_;
         maxDoublings = maxDoublings_;
         halvingPeriod = halvingPeriod_;
     }
@@ -197,8 +202,8 @@ contract BondEscrow is ReentrancyGuardTransient {
 
     /// @notice Settles bond `id` by its challenge's `outcome`: returns it, forfeits it, or forfeits the inconclusive
     /// share and returns the rest. A lost or inconclusive challenge sets its kind's multiplier to twice the one the
-    /// bond was posted at, unless the multiplier in force is already higher. Only the dispute contract that posted the
-    /// bond may call it, once.
+    /// bond was posted at, unless the multiplier in force is already higher, and restarts its halving period. Only the
+    /// dispute contract that posted the bond may call it, once.
     /// @return forfeited What the bond forfeited, for the caller to pay out with `pay`.
     function settle(uint256 id, Outcome outcome) external returns (uint256 forfeited) {
         Bond storage bond = _held(id);
@@ -254,8 +259,8 @@ contract BondEscrow is ReentrancyGuardTransient {
         return baseBond(kind) << _doublings(kind);
     }
 
-    /// @notice `kind`'s multiplier in force: 2 to the power of the lost or inconclusive challenges of that kind not
-    /// yet halved back.
+    /// @notice `kind`'s multiplier in force: the one its last lost or inconclusive challenge set, halved for each whole
+    /// `halvingPeriod` since.
     function multiplierOf(Kind kind) external view returns (uint256) {
         return 1 << _doublings(kind);
     }
@@ -274,11 +279,10 @@ contract BondEscrow is ReentrancyGuardTransient {
     }
 
     /// @dev Sets `kind`'s doublings to one more than `posted`, those its lost or inconclusive bond was posted at, up to
-    /// `maxDoublings`, and restarts its halving period, unless the doublings in force are higher: such a loss funded
-    /// no higher bond, so it changes nothing, and a loss at the doublings in force holds them for another period.
+    /// `maxDoublings`, or keeps the doublings in force when they are higher, since that loss funded no higher bond;
+    /// either way the halving period restarts from now.
     function _raise(Kind kind, uint256 posted) private {
-        uint256 doublings = Math.min(posted + 1, maxDoublings);
-        if (doublings < _doublings(kind)) return;
+        uint256 doublings = Math.max(Math.min(posted + 1, maxDoublings), _doublings(kind));
         multipliers[kind] = Multiplier({doublings: uint8(doublings), raisedAt: uint64(block.timestamp)});
         emit MultiplierSet(kind, 1 << doublings, baseBond(kind) << doublings);
     }

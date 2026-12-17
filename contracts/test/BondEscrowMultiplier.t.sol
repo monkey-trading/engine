@@ -7,7 +7,7 @@ import {TestBondDispute} from "./mocks/TestBondDispute.sol";
 import {BondEscrowTest} from "./helpers/BondEscrowTest.sol";
 
 /// How each kind's multiplier doubles from the bond a lost or inconclusive challenge posted, so that each doubling
-/// takes a loss of the bond then in force, how it halves back, and its cap.
+/// takes a loss of the bond at the level below it, how every such loss restarts its halving period, and its cap.
 contract BondEscrowMultiplierTest is BondEscrowTest {
     address internal challenger = makeAddr("challenger");
 
@@ -57,9 +57,9 @@ contract BondEscrowMultiplierTest is BondEscrowTest {
         assertEq(escrow.bondOf(BondEscrow.Kind.Availability), 2 * AVAILABILITY_BOND);
     }
 
-    /// A loss of a bond posted below the multiplier in force funded no higher bond: it changes nothing, and does not
-    /// hold the multiplier for another period.
-    function test_ALossBelowTheMultiplierInForceChangesNothing() public {
+    /// A loss of a bond posted below the multiplier in force funded no higher bond: it keeps the multiplier in force
+    /// and, as every lost or inconclusive challenge does, restarts its halving period.
+    function test_ALossBelowTheMultiplierInForceKeepsItAndRestartsItsPeriod() public {
         (uint256 old,) = _challenge(prices, challenger, BondEscrow.Kind.Price);
         _lose(prices, BondEscrow.Kind.Price);
         _lose(prices, BondEscrow.Kind.Price);
@@ -67,12 +67,16 @@ contract BondEscrowMultiplierTest is BondEscrowTest {
         assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 4);
 
         vm.warp(raised + 29 days);
-        vm.recordLogs();
+        vm.expectEmit(address(escrow));
+        emit BondEscrow.MultiplierSet(BondEscrow.Kind.Price, 4, 4 * PRICE_BOND);
         assertEq(prices.settle(old, BondEscrow.Outcome.Lost), PRICE_BOND);
-        assertEq(vm.getRecordedLogs().length, 1, "only BondSettled: the multiplier is not set");
         assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 4);
         vm.warp(raised + 30 days);
-        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 2, "the old loss held nothing");
+        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 4, "the old loss restarted the period");
+        vm.warp(raised + 59 days - 1);
+        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 4);
+        vm.warp(raised + 59 days);
+        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 2);
     }
 
     /// A loss of a bond posted at the multiplier in force, once others posted with it have raised it, holds that
@@ -117,22 +121,31 @@ contract BondEscrowMultiplierTest is BondEscrowTest {
 
     /// The multiplier stops at the cap the escrow was deployed with, and halves on the period it was deployed with.
     function test_TheMultiplierStopsAtItsCapAndHalvesOnItsPeriod() public {
-        BondEscrow capped = new BondEscrow(usdc, address(standIn), 1, 1, 1, 10_000, 3, 7 days);
+        BondEscrow capped = new BondEscrow(usdc, address(standIn), 1, 1, 1, 10_000, 4, 7 days);
         TestBondDispute dispute = new TestBondDispute(Staking(address(0)), capped);
         standIn.name(address(dispute), true);
         for (uint256 i = 0; i < 5; ++i) {
             _loseIn(capped, dispute);
         }
-        assertEq(capped.multiplierOf(BondEscrow.Kind.Price), 8);
-        assertEq(capped.bondOf(BondEscrow.Kind.Price), 8);
-        vm.warp(block.timestamp + 7 days - 1);
-        assertEq(capped.multiplierOf(BondEscrow.Kind.Price), 8);
-        vm.warp(block.timestamp + 1);
         assertEq(capped.multiplierOf(BondEscrow.Kind.Price), 4);
+        assertEq(capped.bondOf(BondEscrow.Kind.Price), 4);
+        vm.warp(block.timestamp + 7 days - 1);
+        assertEq(capped.multiplierOf(BondEscrow.Kind.Price), 4);
+        vm.warp(block.timestamp + 1);
+        assertEq(capped.multiplierOf(BondEscrow.Kind.Price), 2);
+    }
+
+    /// At the interim cap, losses at the bond in force take the price bond to eight times its base and no further.
+    function test_TheInterimCapStopsTheBondAtEightTimesItsBase() public {
+        for (uint256 i = 0; i < 5; ++i) {
+            _lose(prices, BondEscrow.Kind.Price);
+        }
+        assertEq(escrow.multiplierOf(BondEscrow.Kind.Price), 8);
+        assertEq(escrow.bondOf(BondEscrow.Kind.Price), 200_000e6);
     }
 
     function test_TheMultiplierStopsAtTheMostAnyEscrowAllows() public {
-        BondEscrow cheap = new BondEscrow(usdc, address(standIn), 1, 1, 1, 10_000, 64, HALVING);
+        BondEscrow cheap = new BondEscrow(usdc, address(standIn), 1, 1, 1, 10_000, 1 << 64, HALVING);
         TestBondDispute dispute = new TestBondDispute(Staking(address(0)), cheap);
         standIn.name(address(dispute), true);
         for (uint256 i = 0; i < 66; ++i) {
