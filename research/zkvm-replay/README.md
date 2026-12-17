@@ -209,7 +209,7 @@ each entry, but not the sets a command walks, nor which of an account's own entr
 - the sets outside the accounts: the markets, each a leaf keyed by its id, which no leaf lists
   although `Engine::house_nav` and the house's exposure sum over every one, each market's markout
   spreads, a leaf of their own keyed by the market's id that every command reads, and likewise the
-  sets a command walks, scans or tests for emptiness (option 4's description below classifies every
+  sets a command walks, scans or tests for emptiness (option 4's description below classifies the
   leaf kind); a witness that leaves out a market with clients' unrealised PnL changes the NAV every
   cap and the house-loss trigger read.
 
@@ -244,7 +244,7 @@ says.
 | 1. The whole state in one proof | none | about 91 billion SP1 cycles or 450 billion RISC Zero cycles | executing it passed the 8,000 MiB cap in SP1's executor and ran RISC Zero's guest out of memory under its default allocator; proving it in RISC Zero is estimated at 165,000 CPU-hours |
 | 2. Commit the derived sets to the root in key order, so a witness proves a range complete | a version per set: the close-out keys, the trigger, level and trail books, the holders, the binary holders, each owner's sub-accounts, each account's orders, and the market ids and the other sets a command walks | the pruned witness's 21 to 88 million SP1 cycles (with the subtree check, estimated), plus two paths per range | at the books' 4.5 positions and 8.2 to 8.6 resting orders an account (`book-counts.txt`), a 100,000-account book's sets add about 2.2 million leaves to today's 2.59 million (two ends of each position's close-out key, a holder per position, a trigger per order); a rollover re-keys every position, and moving a key in key order removes its old leaf and writes a new one, so about 1.8 million leaf writes beside its 100,000, and its root work grows from 0.78 s to about 15 s, twenty times, at the 7.8 µs a leaf measured here (`root_work_100k.txt`, from `tests/commands.rs` at 100,000 accounts run without `CAPTURE_DIR`, since a capture takes the post-state root itself); the index's keying rules and its keying allowance's queue become protocol |
 | 3. Bisect into the zkVM's execution: RISC Zero proves each segment from a Merkle root of the guest's memory to the next, so the game narrows a disagreement over the full-state step to one segment | none | one 2^20-cycle segment, about 21 CPU-minutes at the rate above | each side executes the full-state guest, about 450 billion RISC Zero cycles, about 64 minutes at the 118 million cycles a second its executor ran here; about 19 more halvings, up to 19 more hours at 30-minute moves; RISC Zero 3.2.0 or later; the state must fit RISC Zero's 3 GiB guest memory, which the 100,000-account state overflowed with the default allocator |
-| 4. A witness from each side: each posts the addresses it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; the market ids and a count of each set a command walks, the notes queue's head and tail among them; a count or flag for each set outside the addresses a command tests for emptiness; for the scans, a count of the legacy credited references, the legacy principals in an ordered range or counted by transaction, the custody receipts' indexes (the live receipts above the finalised frontier by deposit id with the missing-id runs and their principals, the terminal holds, and the unfinalised receipts in block order) and, for the awards, an advisory lookup keyed case-folded, the next id and a queue of those unpaid; and a test that fails on any leaf kind with no classification | the pruned witness plus up to 2N addresses, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each address, for each kind keyed by each committed market id (the market and its markout spreads), for each leaf keyed by a given entry's key, for each key a command looks up and for each committed count, flag or structure it reads, each proved present or absent | one more move in the game; every command's reads bounded by N, walks, price commands and activations alike; on the 24-core host class the costliest ordinary command measured passes the 6-hour budget even at N = 0, so option 4 needs a larger host, the binary witness or a bound on that command, with N chosen from the time left; sound only while an address outside a family-closed superset of a command's reads never changes its result |
+| 4. A witness from each side: each posts the addresses it says the command reads, at most N with their families, and the step proves their union | one version: a leaf of its own keyed by each account's address counting its resting orders, which leaves the account leaf, and so the vault's exit verifier, unchanged; the market ids and a count of each set a command walks, the notes queue's head and tail among them; a count or flag for each set outside the addresses a command tests for emptiness; for the scans, a count of the legacy credited references, the legacy principals in an ordered range or counted by transaction, the custody receipts' indexes (the live receipts above the finalised frontier by deposit id with the missing-id runs and their principals, the terminal holds, and the unfinalised receipts in block order) and, for the awards, an advisory lookup keyed case-folded, the next id and a queue of those unpaid; and a test that fails on a leaf kind with no classification, the authority on what the root commits | the pruned witness plus up to 2N addresses, about 0.9 million SP1 cycles each, plus a path for each leaf kind keyed by each address (its withdrawal approvals only at the keys a command reads or creates), for each kind keyed by each committed market id (the market and its markout spreads), for each leaf keyed by a given entry's key, for each key a command looks up and for each committed count, flag or structure it reads, each proved present or absent | one more move in the game; every command's reads bounded by N, walks, price commands and activations alike; on the 24-core host class the costliest ordinary command measured passes the 6-hour budget even at N = 0, so option 4 needs a larger host, the binary witness or a bound on that command, with N chosen from the time left; sound only while an address outside a family-closed superset of a command's reads never changes its result |
 
 Option 4 decides by the union: the honest side lists every address the command reads, an account's
 or a staker's, which it finds by replaying natively, and adding genuine addresses to that list does
@@ -265,11 +265,15 @@ sub-account leaf, and each of the owner's sub-accounts, whose addresses derive f
 indexes 0 to 9, each proven present or absent. Family members count toward N, so one listed account
 can cost eleven.
 
-Each address in the union must also be complete: the step derives the key of every leaf kind keyed
-by the address, and of its levels and open times from its counted positions, and requires each leaf
+Each address in the union must also be complete: the step derives the key of each leaf kind keyed by
+the address, and of its levels and open times from its counted positions, and requires each leaf
 given or proven absent; only its orders, keyed by a global order id, need a count, kept in a leaf of
-its own so the account leaf the vault's exit verifier rehashes stays as it is. An address need not
-hold an account: a staker with no trading account is listed by its address the same way.
+its own so the account leaf the vault's exit verifier rehashes stays as it is. Its withdrawal
+approvals, keyed by the address and a payout nonce, stay out of that: a command only creates an
+approval at a fresh nonce, so the step authenticates only the approval keys a command reads or
+creates and leaves the address's earlier approvals in opaque subtrees, or an address padded into a
+list would carry its whole withdrawal history. An address need not hold an account: a staker with no
+trading account is listed by its address the same way.
 
 Each committed market id is complete in the same way: the step derives the keys of its market leaf
 and of its markout spreads and requires each given or proven absent. Every command reads the
@@ -289,29 +293,32 @@ honest side must list one member of each such set that is not empty, which the u
 count is needed.
 
 Outside the addresses, what the step needs depends on how a command reads each leaf kind, not on the
-set. The 40 leaf kinds of `crates/core/src/merkle/` classify as follows, a kind read in several ways
-in each of its rows:
+set. A hand reading of the commands puts the leaf kinds of `crates/core/src/merkle/` in the classes
+below, a kind read in several ways in each of its rows; the reading can miss a read, and the build's
+mechanical test, not this table, decides what the step needs:
 
 | How commands read it | Leaf kinds | What the step needs |
 | --- | --- | --- |
 | Given whole | the remaining state; the exit terms; the senior notes' market leaf, written at every root | the leaf, checked against the root |
-| Keyed by an address | account, request nonce, entitlement, period result, distribution, stake, session keys, emission ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account link and note holding; by address and market, position, binary holding, open time and levels; by address and payout nonce, withdrawal approval; resting order, keyed by its order id | each derived from each address in the union, given or proven absent: positions and binary holdings against the account leaf's count, open times and levels from them, approvals from the account leaf's payout nonce, resting orders against the new count leaf |
+| Keyed by an address | account, request nonce, entitlement, period result, distribution, stake, session keys, emission ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account link and note holding; by address and market, position, binary holding, open time and levels; resting order, keyed by its order id | each derived from each address in the union, given or proven absent: positions and binary holdings against the account leaf's count, open times and levels from them, resting orders against the new count leaf |
 | Keyed by a committed market id | market; markout spreads | each derived from each market id, given or proven absent |
 | Keyed by a given entry's key | a receipt's unfinalised credit; a pending or held deposit's record | given or proven absent beside the entry |
-| Looked up by a key the command names | credited reference, staking reference, corporate reference, receipt, receipt index (by transaction), legacy principal, pending deposit, held deposit, request nonce under a session key's address | a path, present or absent |
+| Looked up or created at a key the command names or derives | credited reference, staking reference, corporate reference, receipt, receipt index (by transaction), legacy principal, pending deposit, held deposit, request nonce under a session key's address; withdrawal approval, at the fresh payout nonce a command creates it at | a path, present or absent, for that key alone |
 | Tested for emptiness | credited references, receipts, staking references, awards, legacy principals, pending deposits, held deposits; and, keyed by address, accounts, entitlements, stakes and distributions | a committed count or flag; for a set keyed by an address, one member listed by the honest side |
 | Scanned | credited references, for legacy ones; legacy principals, by transaction; receipts, through the indexes rebuilt from them; awards | a committed count of legacy credited references; the legacy principals in an ordered range, or a count a transaction; the receipts' indexes, committed; for awards, an advisory lookup keyed case-folded, the next id and a queue of those unpaid |
-| Walked | markets and their markout spreads, complete through the market ids; pending markouts; withdrawal queue; pending corporate actions; note redemptions; pending and held deposits, which the exit terms total at every root; and, keyed by address, period results, stakes, entitlements, session keys, sub-account links and note holdings | the set whole against a committed count, or for the note redemptions their queue's head and tail; the deposits' totals carried forward from the exit terms instead, adjusted by the deposits a command changes; a set keyed by an address, every member listed by the honest side |
+| Walked | markets and their markout spreads, complete through the market ids; pending markouts; withdrawal queue; pending corporate actions; note redemptions; pending and held deposits, which the exit terms total at every root and V91's activation walks to write each one's record leaf; and, keyed by address, accounts (a staking epoch close's reserve for reversals reads every account, and V22's activation sums every balance), period results, stakes, entitlements, session keys, sub-account links and note holdings | the set whole against a committed count, or for the note redemptions their queue's head and tail; for the root's bookkeeping alone, the deposits' totals carried forward from the exit terms, adjusted by the deposits a command changes, but a walk, a migration's included, needs the deposits whole against a count or range, since leaving one out keeps the totals; a set keyed by an address, every member listed by the honest side |
 
-The lookups' sets only grow, and the launch book alone holds 100,000 credited fund references, about
-2 MB, so a step must never need them whole. An unsigned operator command is refused once the
-credited references or the receipts are not empty; opening the senior notes, once the credited
-references or the accounts are not; a carried genesis, once the staking references, awards, credited
-references, receipts, pending or held deposits, accounts, entitlements, stakes or distributions are
-not; and the legacy-credit migration, once the legacy principals or the receipts are not. The senior
-notes' redemption queue is read at its ends, its first ticket to pay and its last to date the next,
-and a holding does not name its ticket, so the queue's head and tail are committed with it. The
-scans:
+The credited, staking and corporate references, the receipts, the receipt index and the withdrawal
+approvals are retained history and only grow, and the launch book alone holds 100,000 credited fund
+references, about 2 MB, so a step must never need them whole; the legacy principals and the pending
+and held deposits also lose members, by adoption, screening and reversal. An unsigned operator
+command is refused once the credited references or the receipts are not empty; opening the senior
+notes, once the credited references or the accounts are not; a carried genesis, once the staking
+references, awards, credited references, receipts, pending or held deposits, accounts, entitlements,
+stakes or distributions are not; and the legacy-credit migration, once the legacy principals or the
+receipts are not. The senior notes' redemption queue is read at its ends, its first ticket to pay
+and its last to date the next, and a holding does not name its ticket, so the queue's head and tail
+are committed with it. The scans:
 
 - Approving an award scans every award for the same advisory, compared ignoring ASCII case, and
   takes the next id from the set's length, and paying awards scans for those still owed. A lookup
@@ -324,9 +331,10 @@ scans:
   Custody credits read the same indexes and the terminal holds by transaction, and a frontier's
   advance reads the first unfinalised receipt in block order. One receipt cannot rebuild any of
   them, so they must be committed, the missing-id runs and their principals included, or a step that
-  changes no receipt and no frontier carries those fields forward from the pre-state's exit-terms
-  leaf. The live receipts grow with the receipts not yet final, the terminal holds with the receipt
-  history retained.
+  changes no receipt, no frontier and no rule that derives them carries those fields forward from
+  the pre-state's exit-terms leaf. An activation that changes such a rule, as V39 changed which
+  missing ids the unheld principal leaves out, supplies the custody data instead. The live receipts
+  grow with the receipts not yet final, the terminal holds with the receipt history retained.
 - Activating custody finality scans the credited references for legacy ones, and the legacy
   migration compares them with the credits it is given, which a committed count of legacy credited
   references settles. Every custody credit whose reference is not itself a legacy one tests whether
@@ -337,11 +345,12 @@ Each count, flag, id or queue end is a small fixed leaf written by the commands 
 advisory lookup, the award queue, the legacy principals by transaction and the receipts' indexes
 grow with what they hold. The step's cost for each is a path, or the walked set it already carries.
 
-This classification is a hand audit of each leaf kind and of the reads commands make of it, not a
-proof that it is complete. Option 4's build must check it mechanically: every leaf kind classified
-by how commands read it, the step requiring each derived key's leaf given or proven absent, and a
-test that fails on any leaf kind with no classification, as `tests/root_coverage.rs` fails on a leaf
-of the engine's encoding that the root does not bind.
+This classification is a hand audit of the leaf kinds and of the reads it found commands making of
+them, not a proof that it is complete. Option 4's build must check it mechanically: each leaf kind
+classified by how commands read it, the step requiring each derived key's leaf given or proven
+absent, and a test that fails on a leaf kind with no classification, as `tests/root_coverage.rs`
+fails on a leaf of the engine's encoding that the root does not bind. That test, not this table, is
+the authority on what the root must commit.
 
 The state outside the accounts was 95 KB in every pruned witness here at 1,000 to 100,000 accounts
 because the pruning drops each credited and staking reference that names no kept account; the senior
@@ -353,8 +362,9 @@ price that closes out, fills or fires across many accounts reads them all, and t
 20% read 977 accounts at 4,000, about 24,000 at 100,000 by the line through them. Bounding such a
 price defers the close-outs past N to later commands while the price keeps moving, which changes who
 absorbs the loss: a change to the protocol's risk, apart from the cursor splits of walks. An
-activation's migration walks the set it migrates, so a version that migrates a set larger than N
-splits its migration too.
+activation's migration walks the set it migrates, which must be complete by a committed count or
+range, not by an aggregate over it, so a version that migrates a set larger than N splits its
+migration too.
 
 ### Building engine-core as a guest
 
@@ -513,26 +523,28 @@ For the replay dispute's build, which waits on this study:
    pruned witness plus up to 2N addresses and a presence or absence proof for each leaf kind keyed
    by each address or by each committed market id (the market and its markout spreads, which every
    command reads), for each leaf keyed by a given entry's key, each key a command looks up and each
-   committed count, flag or structure it reads. The classification of the leaf kinds behind that
-   list is a hand audit, not a proof of completeness, so the build must check it mechanically: every
+   committed count, flag or structure it reads; an address's withdrawal approvals are authenticated
+   only at the keys a command reads or creates. The classification of the leaf kinds behind that
+   list is a hand audit, not a proof of completeness, so the build must check it mechanically: each
    leaf kind in `crates/core/src/merkle/` classified by how commands read it, the step requiring
-   each derived key's leaf given or proven absent, and a test that fails on any leaf kind with no
-   classification, as `tests/root_coverage.rs` fails on a leaf the root does not bind. On the
-   24-core host class the costliest ordinary command measured passes the 6-hour budget even at N =
-   0, so option 4 also needs a larger host, the binary witness (item 4) or a bound on that command,
-   with N chosen from the time left. Its soundness rests on the property that every genuine superset
-   of the addresses a command reads, closed under families, gives the same result; the build must
-   argue it for every command kind and keep a differential test for each (the union of a pruned
-   witness with random genuine accounts and their families giving the same root, and a listed
-   sub-account without its owner refused), beside a test that a witness missing one of an account's
-   or a market's entries is refused. Option 4 also needs every command's reads bounded by N, price
-   commands and activations included, which item 3 covers. Option 2 gives the same proof size on a
-   structural guarantee, at the cost of about 2.2 million more leaves, a protocol version per
-   derived set and about twenty times the rollover's root work; it is the choice if a property of
-   the engine's code is not an acceptable basis for a soundness argument. Options 1 and 3 do not
-   work at 100,000 accounts: option 1 is estimated at 165,000 CPU-hours a proof in RISC Zero, and
-   option 3 adds up to 19 hours to the hold and ties the game to RISC Zero's segment format and its
-   3 GiB guest memory, which the 100,000-account state ran out of under the default allocator.
+   each derived key's leaf given or proven absent, and a test that fails on a leaf kind with no
+   classification, as `tests/root_coverage.rs` fails on a leaf the root does not bind. That test,
+   not this list, decides what the root commits. On the 24-core host class the costliest ordinary
+   command measured passes the 6-hour budget even at N = 0, so option 4 also needs a larger host,
+   the binary witness (item 4) or a bound on that command, with N chosen from the time left. Its
+   soundness rests on the property that every genuine superset of the addresses a command reads,
+   closed under families, gives the same result; the build must argue it for every command kind and
+   keep a differential test for each (the union of a pruned witness with random genuine accounts and
+   their families giving the same root, and a listed sub-account without its owner refused), beside
+   a test that a witness missing one of an account's or a market's entries is refused. Option 4 also
+   needs every command's reads bounded by N, price commands and activations included, which item 3
+   covers. Option 2 gives the same proof size on a structural guarantee, at the cost of about 2.2
+   million more leaves, a protocol version per derived set and about twenty times the rollover's
+   root work; it is the choice if a property of the engine's code is not an acceptable basis for a
+   soundness argument. Options 1 and 3 do not work at 100,000 accounts: option 1 is estimated at
+   165,000 CPU-hours a proof in RISC Zero, and option 3 adds up to 19 hours to the hold and ties the
+   game to RISC Zero's segment format and its 3 GiB guest memory, which the 100,000-account state
+   ran out of under the default allocator.
 2. **Measure SP1's CPU proving time on a machine with at least 16 GB before choosing the zkVM, and
    choose the zkVM with the fewer CPU-hours per step on the same host, SP1 if they are close.** SP1
    runs the engine in 0.19 to 0.38 of RISC Zero's cycles here (its keccak syscall and 64-bit
