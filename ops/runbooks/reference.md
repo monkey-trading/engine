@@ -555,6 +555,12 @@ every key the vault checks then must already be in the replacement's store.
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to
    the replacement's.
 
+8. **Once it has executed,** deploy into `$NEW_PQ_KEY_STORE` the `pqPublicKey` of every `StandbyRegistered` event
+   the schedule emitted from the block of step 7's deployments through the block that executed the repoint, as
+   step 4 does: a registration that landed in between stored its blob in the old store. A key the new store already
+   holds changes nothing. Until its blob is there, a promotion of that key's member gives an epoch whose
+   checkpoints, withdrawals and binding heads fail.
+
 ## Chain finality
 
 Production custody runs on Arbitrum One, whose chain id is 42161. The trading server uses two block

@@ -14,8 +14,9 @@ use crate::tee::SignerPair;
 
 impl Standby {
     /// The first usable registration for `request`: a serving operator's own vouch, a vouch from
-    /// `operator`'s API, then from each member of the turn's set but this one, passing over any that
-    /// does not recover to its voucher or whose voucher the schedule does not take (`usable`).
+    /// `operator`'s API, then from each member of the turn's set but this one, passing over any whose
+    /// halves do not both verify under its voucher's pair or whose voucher's pair the schedule does not
+    /// take (`usable`).
     pub(super) async fn vouched(
         &self,
         request: &VouchRequest,

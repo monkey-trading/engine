@@ -1348,7 +1348,11 @@ Known limits:
   registered, which the chain does not check against an attestation, with any ML-DSA key id: the
   registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. One that accepts every ML-DSA signature
-  leaves the ECDSA check alone in force, as before the vault took the pair.
+  leaves the ECDSA check alone in force, as before the vault took the pair. The choice also decides the
+  key store that standby registrations store their blobs in and that verifies a promoted pair: a pair
+  whose blob the store in use lacks verifies nothing, so its epoch's checkpoints, withdrawals and binding
+  heads fail, until anyone deploys the key there from its registration's event. The repoint procedure
+  deploys every standby record's key into the replacement's store, before the repoint and after it.
 - The on-chain ML-DSA-65 verifier is ZKNox's, from a branch of theirs with no audit that its authors no
   longer develop, vendored unchanged and maintained as this project's own. Its agreement with three Rust
   implementations on every published and generated vector is its regression suite. Because the vault
@@ -2263,8 +2267,9 @@ pair holds while either half holds.
   schedule's registration checks both halves, ECDSA first, under the voucher's pair: the vault's signer
   epoch's, or the promotable standby key's as its own registration recorded it. Then it stores the blob in
   the key store the vault's verifier reads, which must record the vouched code hashes for the key. So
-  neither half of a vouch pairs the address with another ML-DSA-65 key or blob. A promotion installs the recorded pair as the vault's signer in a new epoch, whose
-  checkpoints, withdrawals, log heads and fault proofs need both halves, as every epoch's do.
+  neither half of a vouch pairs the address with another ML-DSA-65 key or blob. A promotion installs the
+  recorded pair as the vault's signer in a new epoch, whose checkpoints, withdrawals, log heads and fault
+  proofs need both halves, as every epoch's do.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -2847,8 +2852,8 @@ Known limits:
   instruction is, and a hold stamps nothing past them.
 - A standby key's registration is sent by the candidate's own account, so a candidate that does not
   send it is not promotable. The registration also stores the blob of the key's ML-DSA-65 key, about
-  19.3M gas the candidate pays once per key. The operator nonetheless counts that member's confirmations on the key
-  once its enclave has verified the key's attestation.
+  19.3M gas the candidate pays once per key. The operator nonetheless counts that member's confirmations
+  on the key once its enclave has verified the key's attestation.
 - The chain learns of a handover only from the taker's first head. A member that the draw or a skip
   named for a turn, took the keys and lands no head leaves the earlier holder named as the key
   holder. The promotion that follows can name the silent member ahead of the members it kept out, and
