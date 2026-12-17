@@ -7,7 +7,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// @notice Random deposits from a few actors through every entry point, tracking what the events
 /// report and checking each trader deposit names the account it was made for.
@@ -71,7 +71,7 @@ contract VaultInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         handler = new VaultHandler(usdc, vault);

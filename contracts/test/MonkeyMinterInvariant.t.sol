@@ -10,7 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @dev Two vaults, each posting roots whose entitlements grow, signers rotated and retired, and the
 /// minter moved between them whenever the timelock asks; a launch vault's growth starts from what
@@ -221,7 +221,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         Vault launch = new Vault(
             new MockUSDC(),
@@ -233,7 +233,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
         // wait for their periods to end.

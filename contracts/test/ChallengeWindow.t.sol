@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.36;
+
+import {IERC20Errors} from "@openzeppelin-contracts/interfaces/draft-IERC6093.sol";
+import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
+
+import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {Vault} from "../src/Vault.sol";
+import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
+import {TreeBuilder} from "./helpers/TreeBuilder.sol";
+import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {CHALLENGE_WINDOW, STAMP_TOLERANCE, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+
+/// Nothing proven against a checkpoint pays inside its challenge window, and withdrawals and distribution claims
+/// against checkpoints younger than a day share a cap of a tenth of what the vault would hold without them per
+/// rolling 24 hours, past which a payment waits until its checkpoint is a day old.
+contract ChallengeWindowTest is WithdrawalTest {
+    uint16 internal constant CAP_BPS = 1_000;
+    uint256 internal constant HELD = 1_000_000e6;
+    uint8 internal constant APPROVAL_LEAF = 32;
+    uint8 internal constant DISTRIBUTION_LEAF = 13;
+
+    address internal staker = makeAddr("staker");
+    CheckpointStore internal store;
+    bytes32[] internal keys;
+    bytes32[] internal values;
+
+    function setUp() public override {
+        super.setUp();
+        vault = _deploy(usdc, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR));
+        store = vault.checkpointStore();
+        usdc.mint(address(vault), HELD);
+    }
+
+    // ── The window ──
+
+    function test_aWithdrawalPaysOnlyOnceItsCheckpointsWindowHasPassed() public {
+        uint256 index = _approvalLeaf(0, 100e6);
+        _postTree(10);
+        uint256 payableFrom = block.timestamp + CHALLENGE_WINDOW;
+        assertEq(store.payableFrom(10), payableFrom);
+        vm.expectRevert(abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(10), payableFrom));
+        _withdraw(0, 100e6, 10, index);
+        vm.warp(payableFrom - 1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(10), payableFrom));
+        _withdraw(0, 100e6, 10, index);
+        assertFalse(vault.usedNonces(trader, 0), "a refused withdrawal uses no nonce");
+        vm.warp(payableFrom);
+        _withdraw(0, 100e6, 10, index);
+        assertEq(usdc.balanceOf(trader), 100e6);
+    }
+
+    function test_aDistributionClaimAndItsClaimRootWaitForTheWindow() public {
+        uint256 index = _distributionLeaf(50e6);
+        bytes32 root = _postTree(10);
+        uint256 payableFrom = block.timestamp + CHALLENGE_WINDOW;
+        bytes memory open = abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(10), payableFrom);
+        vm.expectRevert(open);
+        vault.claimRoot(10);
+        vm.expectRevert(open);
+        vault.claimDistribution(staker, 50e6, 10, TreeBuilder.proof(keys, values, index));
+        vm.warp(payableFrom);
+        assertEq(vault.claimRoot(10), root);
+        assertEq(vault.claimDistribution(staker, 50e6, 10, TreeBuilder.proof(keys, values, index)), 50e6);
+        assertEq(usdc.balanceOf(staker), 50e6);
+    }
+
+    function test_anOlderCheckpointPastItsWindowPaysWhileANewerIsInsideItsOwn() public {
+        uint256 first = _approvalLeaf(0, 1e6);
+        uint256 second = _approvalLeaf(1, 1e6);
+        _postTree(10);
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        _postTree(11);
+        vm.expectRevert(
+            abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(11), block.timestamp + CHALLENGE_WINDOW)
+        );
+        _withdraw(0, 1e6, 11, first);
+        _withdraw(0, 1e6, 10, first);
+        _withdraw(1, 1e6, 10, second);
+        assertEq(usdc.balanceOf(trader), 2e6);
+    }
+
+    // ── The cap on payments against young checkpoints ──
+
+    function test_withdrawalsAndClaimsAgainstYoungCheckpointsShareTheCapThenWaitADay() public {
+        uint256 big = _approvalLeaf(0, 60_000e6);
+        uint256 rest = _approvalLeaf(1, 40_000e6);
+        uint256 over = _approvalLeaf(2, 1e6);
+        uint256 claim = _distributionLeaf(5e6);
+        _postTree(10);
+        uint256 uncappedFrom = block.timestamp + YOUNG_FOR;
+        assertEq(store.uncappedFrom(10), uncappedFrom);
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        assertEq(store.youngCapRoom(), HELD / 10);
+        _withdraw(0, 60_000e6, 10, big);
+        // A tenth of the vault's USDC now plus what young checkpoints took, less what they took.
+        assertEq(store.youngCapRoom(), (HELD - 60_000e6 + 60_000e6) / 10 - 60_000e6);
+        _withdraw(1, 40_000e6, 10, rest);
+        assertEq(store.youngCapRoom(), 0);
+
+        bytes memory reached =
+            abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(10), uncappedFrom);
+        vm.expectRevert(reached);
+        _withdraw(2, 1e6, 10, over);
+        assertFalse(vault.usedNonces(trader, 2), "a capped withdrawal uses no nonce");
+        bytes32[] memory proof = TreeBuilder.proof(keys, values, claim);
+        vm.expectRevert(reached);
+        vault.claimDistribution(staker, 5e6, 10, proof);
+        vm.warp(uncappedFrom - 1);
+        vm.expectRevert(reached);
+        _withdraw(2, 1e6, 10, over);
+
+        // A day after its posting the checkpoint is no longer young, and nothing caps what it proves.
+        vm.warp(uncappedFrom);
+        _withdraw(2, 1e6, 10, over);
+        vault.claimDistribution(staker, 5e6, 10, proof);
+        assertEq(usdc.balanceOf(trader), 100_001e6);
+        assertEq(usdc.balanceOf(staker), 5e6);
+    }
+
+    function test_theCapRollsOverTwentyFourHourlyBuckets() public {
+        // 1_800_000_000 is a whole hour since the Unix epoch.
+        uint256 start = block.timestamp;
+        assertEq(start % 1 hours, 0);
+        uint256 first = _approvalLeaf(0, 100_000e6);
+        uint256 small = _approvalLeaf(1, 1e6);
+        _postTree(10);
+        vm.warp(start + CHALLENGE_WINDOW);
+        _withdraw(0, 100_000e6, 10, first);
+        assertEq(store.youngCapRoom(), 0);
+
+        // A young checkpoint 23 hours on: the first hour's payment still counts while 24 hours hold it.
+        vm.warp(start + 23 hours);
+        _postTree(11);
+        vm.warp(start + 25 hours - 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(11), start + 23 hours + YOUNG_FOR)
+        );
+        _withdraw(1, 1e6, 11, small);
+        // The hour of that payment leaves the 24 hourly buckets as the 25th hour from it starts.
+        vm.warp(start + 25 hours);
+        assertEq(store.youngCapRoom(), (HELD - 100_000e6) / 10);
+        _withdraw(1, 1e6, 11, small);
+        assertEq(store.youngCapRoom(), (HELD - 100_000e6) / 10 - 1e6);
+    }
+
+    function test_aDepositRaisesTheCapAndAPaymentAgainstAnOldCheckpointLowersItUncounted() public {
+        uint256 old = _approvalLeaf(0, 300_000e6);
+        uint256 young = _approvalLeaf(1, 50_000e6);
+        _postTree(10);
+        vm.warp(block.timestamp + YOUNG_FOR);
+        _postTree(11);
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        assertEq(store.youngCapRoom(), HELD / 10);
+
+        address payer = makeAddr("payer");
+        usdc.mint(payer, 100_000e6);
+        vm.startPrank(payer);
+        usdc.approve(address(vault), 100_000e6);
+        vault.depositToHouse(100_000e6);
+        vm.stopPrank();
+        assertEq(store.youngCapRoom(), (HELD + 100_000e6) / 10);
+
+        _withdraw(1, 50_000e6, 11, young);
+        uint256 balance = HELD + 100_000e6 - 50_000e6;
+        assertEq(store.youngCapRoom(), (balance + 50_000e6) / 10 - 50_000e6);
+        // Checkpoint 10 is a day old: its payment is not capped and not counted, but the vault holds less.
+        _withdraw(0, 300_000e6, 10, old);
+        balance -= 300_000e6;
+        assertEq(store.youngCapRoom(), (balance + 50_000e6) / 10 - 50_000e6);
+    }
+
+    function test_aPaymentTheVaultCannotCoverFailsAtItsTransferNotTheCap() public {
+        MockUSDC token = new MockUSDC();
+        Vault small = _deploy(token, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR));
+        token.mint(address(small), 10e6);
+        uint256 short = _approvalLeaf(0, 11e6);
+        uint256 capped = _approvalLeaf(1, 2e6);
+        bytes32 root = TreeBuilder.root(keys, values);
+        postNextCheckpoint(small, 10, root, KEY);
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        vm.expectRevert(
+            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, address(small), 10e6, 11e6)
+        );
+        _withdrawFrom(small, 0, 11e6, 10, short);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Vault.YoungCheckpointCapReached.selector, uint64(10), small.checkpointStore().uncappedFrom(10)
+            )
+        );
+        _withdrawFrom(small, 1, 2e6, 10, capped);
+    }
+
+    function test_onlyTheVaultSpends() public {
+        _approvalLeaf(0, 1e6);
+        _postTree(10);
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        vm.expectRevert(CheckpointStore.NotVault.selector);
+        store.spend(10, 1e6);
+        vm.expectRevert(CheckpointStore.UnknownCheckpoint.selector);
+        vm.prank(address(vault));
+        store.spend(11, 1e6);
+    }
+
+    function test_theTimesAreZeroForACheckpointNeverPosted() public view {
+        assertEq(store.payableFrom(10), 0);
+        assertEq(store.uncappedFrom(10), 0);
+    }
+
+    // ── The terms ──
+
+    function test_theTermsAreHeldWithinTheirBounds() public {
+        CheckpointStore.Terms[6] memory refused = [
+            CheckpointStore.Terms(STAMP_TOLERANCE, 0, CAP_BPS, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours + 1, CAP_BPS, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 0, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 10_001, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, 7 days + 1)
+        ];
+        for (uint256 i; i < refused.length; ++i) {
+            vm.expectRevert(CheckpointStore.InvalidChallengeTerms.selector);
+            _deploy(usdc, refused[i]);
+        }
+        CheckpointStore.Terms[3] memory taken = [
+            CheckpointStore.Terms(STAMP_TOLERANCE, 1, 1, 2),
+            CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours, 10_000, 7 days),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW + 1)
+        ];
+        for (uint256 i; i < taken.length; ++i) {
+            CheckpointStore built = _deploy(usdc, taken[i]).checkpointStore();
+            assertEq(
+                abi.encode(built.challengeWindow(), built.youngCapBps(), built.youngFor()),
+                abi.encode(taken[i].challengeWindow, taken[i].youngCapBps, taken[i].youngFor)
+            );
+            assertEq(address(built.usdc()), address(usdc));
+        }
+    }
+
+    function test_theExitPeriodMustOutlastTheWindow() public {
+        address[] memory roles = new address[](0);
+        TimelockController quick = new TimelockController(1 hours, roles, roles, address(0));
+        CheckpointStore.Terms memory terms = CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR);
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), quick, multisig, 2 hours, 1, 1, terms);
+        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), quick, multisig, 2 hours + 1, 1, 1, terms);
+    }
+
+    // ── The exit's checkpoint ──
+
+    /// @notice The checkpoint the store gives the exit is the latest posting at least a window old, however the
+    /// postings fall: several in one block, gaps of every length, and queries before, between and after them.
+    function testFuzz_latestPastWindowIsTheLatestPostingAWindowOld(uint256 seed, uint8 postings, uint32 after_) public {
+        uint256 count = bound(postings, 0, 40);
+        uint64[] memory seqs = new uint64[](count);
+        uint64[] memory times = new uint64[](count);
+        for (uint256 i; i < count; ++i) {
+            // Gaps of none, under a window, and over one.
+            uint256 gap = uint256(keccak256(abi.encode(seed, i))) % 3 == 0
+                ? 0
+                : uint256(keccak256(abi.encode(seed, i, "gap"))) % (2 * CHALLENGE_WINDOW);
+            vm.warp(block.timestamp + gap);
+            seqs[i] = uint64(10 + i);
+            times[i] = uint64(block.timestamp);
+            postNextCheckpoint(vault, seqs[i], keccak256(abi.encode(seqs[i])), KEY);
+        }
+        vm.warp(block.timestamp + bound(after_, 0, 3 * CHALLENGE_WINDOW));
+        (bool found, uint64 seq, bytes32 root, uint64 since) = store.latestPastWindow();
+        bool expected;
+        uint256 at;
+        for (uint256 i; i < count; ++i) {
+            if (uint256(times[i]) + CHALLENGE_WINDOW <= block.timestamp) (expected, at) = (true, i);
+        }
+        assertEq(found, expected);
+        if (expected) {
+            assertEq(abi.encode(seq, root, since), abi.encode(seqs[at], keccak256(abi.encode(seqs[at])), times[at]));
+        } else {
+            assertEq(abi.encode(seq, root, since), abi.encode(uint64(0), bytes32(0), store.deployedAt()));
+        }
+    }
+
+    // ── Helpers ──
+
+    function _deploy(MockUSDC token, CheckpointStore.Terms memory terms) internal returns (Vault) {
+        return new Vault(
+            token,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER,
+            terms
+        );
+    }
+
+    /// @dev Adds the trader's approval at `nonce` for `amount`, approved at seq 10, and returns its index.
+    function _approvalLeaf(uint64 nonce, uint256 amount) internal returns (uint256 index) {
+        index = keys.length;
+        keys.push(keccak256(abi.encodePacked(APPROVAL_LEAF, trader, nonce)));
+        values.push(keccak256(abi.encode(trader, amount, nonce, uint64(10))));
+    }
+
+    /// @dev Adds the staker's cumulative distribution of `entitled` and returns its index.
+    function _distributionLeaf(uint256 entitled) internal returns (uint256 index) {
+        index = keys.length;
+        keys.push(keccak256(abi.encodePacked(DISTRIBUTION_LEAF, staker)));
+        values.push(keccak256(abi.encode(entitled)));
+    }
+
+    /// @dev Posts the tree as checkpoint `seq` of the vault, leaving the block's time where it is.
+    function _postTree(uint64 seq) internal returns (bytes32 root) {
+        root = TreeBuilder.root(keys, values);
+        postNextCheckpoint(vault, seq, root, KEY);
+    }
+
+    function _withdraw(uint64 nonce, uint256 amount, uint64 checkpointSeq, uint256 index) internal {
+        _withdrawFrom(vault, nonce, amount, checkpointSeq, index);
+    }
+
+    /// @dev Pays the trader's approval at `nonce` from `target` against checkpoint `checkpointSeq`, under an
+    /// authorization of the first signer epoch issued now. It calls nothing before `withdraw`, which an expected
+    /// revert takes as the next call.
+    function _withdrawFrom(Vault target, uint64 nonce, uint256 amount, uint64 checkpointSeq, uint256 index) internal {
+        Vault.Withdrawal memory withdrawal =
+            Vault.Withdrawal(trader, amount, nonce, 10, 1, uint64(block.timestamp), uint64(block.timestamp + 1 days));
+        bytes32[] memory proof = TreeBuilder.proof(keys, values, index);
+        target.withdraw(withdrawal, checkpointSeq, proof, _sign(target, withdrawal, KEY), "");
+    }
+}

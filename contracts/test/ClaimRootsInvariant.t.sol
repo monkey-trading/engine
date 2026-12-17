@@ -10,7 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, pastWindow, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @dev Posts checkpoints whose cumulative amounts only grow, claims at any recorded one, emissions
 /// through a minter that follows the vault, and changes the signer. A claim the vault should refuse is
@@ -64,6 +64,7 @@ contract ClaimRootsHandler is GovernanceTest {
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(seq);
         bytes32 root = TreeBuilder.root(keys, values);
         postNextCheckpoint(vault, seq, root, signerKey);
+        pastWindow();
     }
 
     /// @dev Claims at a recorded checkpoint, whichever signer's it is, relayed by anyone.
@@ -165,7 +166,7 @@ contract ClaimRootsInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));

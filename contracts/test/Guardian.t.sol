@@ -6,7 +6,7 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// The guardian, the deployment's multisig acting without the timelock's delay, may pause
 /// withdrawals for a week and retire the signer, and nothing else.
@@ -27,7 +27,7 @@ contract GuardianTest is WithdrawalTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 

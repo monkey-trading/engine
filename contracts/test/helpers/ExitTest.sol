@@ -7,7 +7,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, postNextCheckpoint} from "./CheckpointSigning.sol";
+import {checkpointTerms, pastWindow, postNextCheckpoint} from "./CheckpointSigning.sol";
 
 /// @notice A vault with short exit timings and a state tree the test fills leaf by leaf, encoded as
 /// `crates/core/src/merkle/` lays the leaves out, then posts as a checkpoint.
@@ -42,7 +42,7 @@ abstract contract ExitTest is GovernanceTest {
             PERIOD,
             WINDOW,
             STALE,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 
@@ -156,10 +156,11 @@ abstract contract ExitTest is GovernanceTest {
         return leaf;
     }
 
-    /// @dev Posts the tree as the next checkpoint and returns its root.
+    /// @dev Posts the tree as the next checkpoint, moves past its challenge window and returns its root.
     function _post() internal returns (bytes32 root) {
         root = TreeBuilder.root(keys, values);
         postNextCheckpoint(vault, ++seq, root, KEY);
+        pastWindow();
     }
 
     /// @dev The siblings proving the leaf at `key` in the tree as it stands.

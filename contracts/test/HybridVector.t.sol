@@ -7,7 +7,7 @@ import {Vault} from "../src/Vault.sol";
 import {MlDsa65Harness} from "./helpers/MlDsa65Harness.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
-import {STAMP_TOLERANCE, checkpointPreimage} from "./helpers/CheckpointSigning.sol";
+import {CHALLENGE_WINDOW, checkpointPreimage, checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// `test/fixtures/hybrid.json` is the vector the node's hybrid signer and this vault share: the first
 /// `engine.checkpoint.v3` checkpoint at `test/fixtures/withdrawal.json`'s root and that file's withdrawal, each signed
@@ -48,7 +48,7 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         deployCodeTo(
             "Vault.sol:Vault",
             abi.encode(
-                usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER, STAMP_TOLERANCE
+                usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER, checkpointTerms()
             ),
             at
         );
@@ -108,7 +108,8 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         Signed memory paid = signed(".withdrawal");
         assertEq(target.withdrawalDigest(withdrawal), paid.digest, "the vault's digest is the node's");
         usdc.mint(address(target), withdrawal.amount);
-        vm.warp(withdrawal.issuedAt);
+        // Within the authorization's day, past the checkpoint's challenge window.
+        vm.warp(withdrawal.issuedAt + CHALLENGE_WINDOW);
 
         bytes[3] memory refused = [flipped(paid.pqSignature), bytes(""), checkpoint.pqSignature];
         for (uint256 i = 0; i < refused.length; i++) {

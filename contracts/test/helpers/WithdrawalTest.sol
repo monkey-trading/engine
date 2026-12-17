@@ -5,7 +5,7 @@ import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, postNextCheckpoint} from "./CheckpointSigning.sol";
+import {checkpointTerms, pastWindow, postNextCheckpoint} from "./CheckpointSigning.sol";
 
 abstract contract WithdrawalTest is GovernanceTest {
     uint256 internal constant KEY = 0x1234;
@@ -27,7 +27,7 @@ abstract contract WithdrawalTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         usdc.mint(address(vault), 1_000_000e6);
@@ -85,8 +85,11 @@ abstract contract WithdrawalTest is GovernanceTest {
         }
     }
 
+    /// @dev Posts the checkpoint at `seq` with `root` to `target`, signed by `key`, and moves past its challenge
+    /// window, so what it proves pays.
     function _post(Vault target, uint64 seq, bytes32 root, uint256 key) internal {
         postNextCheckpoint(target, seq, root, key);
+        pastWindow();
     }
 
     function _postApproval(Vault.Withdrawal memory withdrawal) internal {

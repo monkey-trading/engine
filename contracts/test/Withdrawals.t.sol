@@ -9,7 +9,7 @@ import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {FeeOnTransferToken} from "./mocks/FeeOnTransferToken.sol";
 import {WithdrawalToken} from "./mocks/WithdrawalToken.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// Signed withdrawals: replay, time and epoch boundaries, signature tampering, fee tokens, failure
 /// rollback and reentrancy.
@@ -84,6 +84,8 @@ contract WithdrawalsTest is WithdrawalTest {
     function test_TimeBoundsIncludeIssueAndExcludeExpiry() public {
         Vault.Withdrawal memory withdrawal = _approval(0, 1);
         _postApproval(withdrawal);
+        // Issued once the checkpoint's window has passed, as the leaf binds no time.
+        (withdrawal.issuedAt, withdrawal.expiresAt) = (uint64(block.timestamp), uint64(block.timestamp + 1 days));
         uint64 issuedAt = withdrawal.issuedAt;
         withdrawal.issuedAt++;
         withdrawal.expiresAt++;
@@ -113,12 +115,13 @@ contract WithdrawalsTest is WithdrawalTest {
     }
 
     function testFuzz_Exact24HourValidityWindow(uint64 issueSeed, uint32 deltaSeed) public {
-        uint64 issuedAt = uint64(bound(issueSeed, 1, type(uint64).max - 86400));
-        uint256 delta = bound(deltaSeed, 0, 86400);
         Vault.Withdrawal memory withdrawal = _approval(0, 1);
+        _postApproval(withdrawal);
+        // Issued from the end of the checkpoint's challenge window on.
+        uint64 issuedAt = uint64(bound(issueSeed, block.timestamp, type(uint64).max - 86400));
+        uint256 delta = bound(deltaSeed, 0, 86400);
         withdrawal.issuedAt = issuedAt;
         withdrawal.expiresAt = issuedAt + 86400;
-        _postApproval(withdrawal);
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.warp(uint256(issuedAt) + delta);
         if (delta == 86400) {
@@ -173,7 +176,7 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         bytes memory wrongVault = _sign(other, withdrawal, KEY);
@@ -216,7 +219,7 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         token.mint(address(target), 100e6);
@@ -244,7 +247,7 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         token.mint(address(target), 100e6);
@@ -274,7 +277,7 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         token.mint(address(target), 100e6);

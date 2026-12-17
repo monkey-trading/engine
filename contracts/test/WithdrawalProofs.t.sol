@@ -4,7 +4,7 @@ pragma solidity 0.8.36;
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
-import {nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {nextCheckpoint, postNextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 /// Approval proofs: retained roots, fork parents the fence refuses, and proof and signature tampering.
@@ -26,7 +26,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
         _postApproval(withdrawal);
         bytes32 rightfulRoot = vault.latestRoot();
         for (uint64 seq = 11; seq <= 42; ++seq) {
-            _post(vault, seq, bytes32(uint256(seq)), KEY);
+            postNextCheckpoint(vault, seq, bytes32(uint256(seq)), KEY);
         }
         assertEq(vault.checkpointStore().checkpointRoots(10), rightfulRoot);
         vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");

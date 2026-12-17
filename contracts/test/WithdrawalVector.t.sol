@@ -5,7 +5,7 @@ import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {CHALLENGE_WINDOW, checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// `test/fixtures/withdrawal.json` is the vector the Rust signer and this vault share: the exact domain
 /// and type, the approval leaf's key and value, four ordered siblings, the accepted root, the hashes,
@@ -52,7 +52,7 @@ contract WithdrawalVectorTest is WithdrawalTest {
                 EXIT_PERIOD,
                 CLAIM_WINDOW,
                 STALE_AFTER,
-                STAMP_TOLERANCE
+                checkpointTerms()
             ),
             verifier
         );
@@ -68,7 +68,8 @@ contract WithdrawalVectorTest is WithdrawalTest {
         uint64 checkpointSeq = uint64(vm.parseJsonUint(fixture, ".checkpointSeq"));
         _post(target, checkpointSeq, root, KEY);
         usdc.mint(verifier, withdrawal.amount);
-        vm.warp(withdrawal.issuedAt);
+        // Within the authorization's day, past the checkpoint's challenge window.
+        vm.warp(withdrawal.issuedAt + CHALLENGE_WINDOW);
         target.withdraw(withdrawal, checkpointSeq, siblings, signature, "");
         assertEq(usdc.balanceOf(withdrawal.account), withdrawal.amount);
         assertTrue(target.usedNonces(withdrawal.account, withdrawal.nonce));

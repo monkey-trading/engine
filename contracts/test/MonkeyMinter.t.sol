@@ -9,7 +9,13 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {
+    CHALLENGE_WINDOW,
+    checkpointTerms,
+    nextCheckpoint,
+    pastWindow,
+    signCheckpoint
+} from "./helpers/CheckpointSigning.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 
 /// A contract under the timelock that is no vault: it answers `governance()` but not `checkpointSigner()`.
@@ -59,7 +65,7 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         minter = new MonkeyMinter(governance, BUDGET, START);
         monkey = minter.monkey();
@@ -121,7 +127,7 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(MonkeyMinter.InvalidVault.selector);
         vm.prank(address(governance));
@@ -161,7 +167,7 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.SignerLive.selector, vm.addr(KEY)));
         vm.prank(address(governance));
@@ -212,6 +218,22 @@ contract MonkeyMinterTest is GovernanceTest {
         Claim memory other = load(".other");
         minter.claimEmissions(other.account, other.entitled, other.seq, other.siblings);
         assertEq(monkey.balanceOf(other.account), other.entitled);
+    }
+
+    /// The minter proves against the vault's `claimRoot`, which waits for the checkpoint's challenge window.
+    function testAClaimWaitsForItsCheckpointsChallengeWindow() public {
+        Claim memory first = load(".first");
+        CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, first.seq, first.root);
+        vault.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(vault), checkpoint, KEY), "");
+        uint256 payableFrom = block.timestamp + CHALLENGE_WINDOW;
+        bytes memory open = abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, first.seq, payableFrom);
+        vm.expectRevert(open);
+        minter.claimEmissions(first.account, first.entitled, first.seq, first.siblings);
+        vm.warp(payableFrom - 1);
+        vm.expectRevert(open);
+        minter.claimEmissions(first.account, first.entitled, first.seq, first.siblings);
+        vm.warp(payableFrom);
+        assertEq(minter.claimEmissions(first.account, first.entitled, first.seq, first.siblings), first.entitled);
     }
 
     function testALargerEntitlementMintsOnlyTheIncrement() public {
@@ -329,9 +351,11 @@ contract MonkeyMinterTest is GovernanceTest {
         return keccak256(abi.encodePacked(bytes1(0x00), key(account), keccak256(abi.encode(entitled))));
     }
 
+    /// @dev Posts checkpoint `seq` with `root` over the parent named, and moves past its challenge window.
     function post(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot) private {
         CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(vault, seq, root);
         (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (hasParent, parentSeq, parentRoot);
         vault.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(vault), checkpoint, KEY), "");
+        pastWindow();
     }
 }
