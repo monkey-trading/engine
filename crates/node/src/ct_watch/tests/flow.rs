@@ -207,6 +207,11 @@ async fn a_mock_attestation_is_refused_unless_the_watcher_allows_it() {
     let refusing = AttestationSource::new(&cfg.node, false).unwrap().poll().await;
     let Poll::Rejected(err) = refusing else { panic!("{refusing:?}") };
     assert!(format!("{err:#}").contains("mock quote never verifies"), "{err:#}");
+    // A v1 bundle, which binds no ML-DSA key, is refused even where mock quotes are allowed.
+    h.node.attest_bundle(PINNED, [5; 32], None);
+    let v1 = AttestationSource::new(&cfg.node, true).unwrap().poll().await;
+    let Poll::Rejected(err) = v1 else { panic!("{v1:?}") };
+    assert!(format!("{err:#}").contains("v1 bundle, which binds no ML-DSA key"), "{err:#}");
 }
 
 #[tokio::test]

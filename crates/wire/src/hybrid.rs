@@ -5,11 +5,8 @@
 //! key. It checks ECDSA first, so a flaw that makes the ML-DSA check accept a forgery still leaves the
 //! ECDSA check standing.
 //!
-//! Whether the ML-DSA half is required follows from the identity the verifier holds, never from the
-//! answer: an answer whose ML-DSA signature was stripped is refused, not read as classical. An
-//! identity without an ML-DSA key exists only for the alpha deployment, whose releases attest the
-//! address alone, and only where a caller configured for it asks for it by name
-//! (`Signer::classical_only`); nothing an attestation or an answer carries selects it.
+//! Every identity holds an ML-DSA key, so an answer whose ML-DSA signature was stripped is refused,
+//! never read as classical.
 //!
 //! The PQ key id, which an attestation bundle binds, is keccak-256 of the 1,952-byte public key. Keys
 //! and ML-DSA signatures travel as standard base64 with padding; ECDSA signatures stay `0x` hex.
@@ -48,11 +45,11 @@ pub struct PqPublicKey {
 }
 
 /// The identity an answer must be signed by, which a verifier fixes before it reads the answer: an
-/// enclave's address and, unless the caller asked for the legacy path by name, its ML-DSA-65 key.
+/// enclave's address and its ML-DSA-65 key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signer {
     address: [u8; 20],
-    pq: Option<PqPublicKey>,
+    pq: PqPublicKey,
 }
 
 /// The ML-DSA check: RustCrypto's in every build, and a stand-in in the tests that show the ECDSA
@@ -130,13 +127,7 @@ impl PqPublicKey {
 impl Signer {
     /// An enclave's hybrid identity: answers verify only with both signatures.
     pub fn hybrid(address: [u8; 20], pq: PqPublicKey) -> Self {
-        Self { address, pq: Some(pq) }
-    }
-
-    /// The alpha deployment's identity, whose answers carry only ECDSA. Only a caller configured for
-    /// the alpha takes it; nothing an attestation or an answer carries selects it.
-    pub fn classical_only(address: [u8; 20]) -> Self {
-        Self { address, pq: None }
+        Self { address, pq }
     }
 
     /// The address the ECDSA half must recover.
@@ -144,9 +135,9 @@ impl Signer {
         self.address
     }
 
-    /// The key the ML-DSA half must verify under; `None` only for a classical-only identity.
-    pub fn pq_key(&self) -> Option<&PqPublicKey> {
-        self.pq.as_ref()
+    /// The key the ML-DSA half must verify under.
+    pub fn pq_key(&self) -> &PqPublicKey {
+        &self.pq
     }
 }
 
@@ -175,11 +166,11 @@ pub fn decode_pq_signature(pq: &str) -> Result<Vec<u8>, Error> {
 }
 
 /// Checks that `ecdsa` (`0x` hex) and `pq` (base64) are `signer`'s over `digest`: ECDSA first, then
-/// ML-DSA under the signer's key. A classical-only signer reads no `pq`.
+/// ML-DSA under the signer's key.
 /// Error cases:
 /// - the ECDSA signature is malformed, or not the signer's address's over `digest`
-/// - the signer carries an ML-DSA key and `pq` is absent, is not 3,309 bytes of base64, or is not that
-///   key's signature over `engine.hybrid.v1 ‖ digest`
+/// - `pq` is absent, is not 3,309 bytes of base64, or is not the signer's ML-DSA signature over
+///   `engine.hybrid.v1 ‖ digest`
 pub fn verify_hybrid(signer: &Signer, digest: &[u8; 32], ecdsa: &str, pq: Option<&str>) -> Result<(), Error> {
     verify_with(&MlDsa65Verifier, signer, digest, ecdsa, pq)
 }
@@ -195,8 +186,7 @@ pub(crate) fn verify_with(
     pq: Option<&str>,
 ) -> Result<(), Error> {
     check_ecdsa(&signer.address, digest, ecdsa)?;
-    let Some(key) = &signer.pq else { return Ok(()) };
-    check_pq_with(verifier, key, digest, pq.ok_or(Error::MissingPqSignature)?)
+    check_pq_with(verifier, &signer.pq, digest, pq.ok_or(Error::MissingPqSignature)?)
 }
 
 /// Checks the ML-DSA half alone: that `pq` (base64) is `key`'s signature over `engine.hybrid.v1 ‖ digest`.
@@ -206,6 +196,14 @@ pub(crate) fn verify_with(
 /// - `pq` is not 3,309 bytes of base64, or not that key's signature
 pub fn verify_pq(key: &PqPublicKey, digest: &[u8; 32], pq: &str) -> Result<(), Error> {
     check_pq_with(&MlDsa65Verifier, key, digest, pq)
+}
+
+/// Checks the ECDSA half alone: that `ecdsa` (`0x` hex) is `address`'s signature over `digest`. For a signature whose
+/// ML-DSA half its verifier checks apart, or a key its protocol binds to no ML-DSA key.
+/// Error cases:
+/// - see `check_ecdsa`
+pub fn verify_ecdsa(address: &[u8; 20], digest: &[u8; 32], ecdsa: &str) -> Result<(), Error> {
+    check_ecdsa(address, digest, ecdsa)
 }
 
 /// `verify_pq` with `verifier` as the ML-DSA check.

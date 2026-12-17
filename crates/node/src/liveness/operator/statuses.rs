@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
-use engine_wire::Signer;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
@@ -140,11 +139,8 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
                 // Both halves once this enclave holds the key's verified ML-DSA key, asked of a link that answered
                 // no attestation question before with its first status; the schedule's ECDSA key alone only until
                 // then (`attested`).
-                let key = match self.status_pq(&member).await {
-                    Some(pq) => Signer::hybrid(key.0, pq),
-                    None => Signer::classical_only(key.0),
-                };
-                let status = verified_status(reply, deployment, member.candidate, &key, &nonce)?;
+                let pq = self.status_pq(&member).await;
+                let status = verified_status(reply, deployment, member.candidate, (key, pq.as_ref()), &nonce)?;
                 anyhow::ensure!(status.epoch == epoch, "the status names epoch {}", status.epoch);
                 anyhow::Ok((member.candidate, status))
             };

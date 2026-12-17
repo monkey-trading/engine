@@ -3,10 +3,8 @@
 //!
 //! A release attests bundle v2, which binds the enclave's hybrid identity: its address and the PQ key
 //! id of its ML-DSA-65 key, whose public key the attestation serves beside it. Bundle v1, which binds
-//! the address alone, is what the alpha deployment's releases attest. Whether a verifier takes one is
-//! its deployment's to say (`Bundles`), never the served bundle's: every deployment but the alpha's
-//! refuses it, so a server cannot serve an earlier v1 attestation of an address to drop the ML-DSA
-//! half.
+//! the address alone, decodes so a verifier can name it, and no verifier takes one, so a server cannot
+//! serve an earlier v1 attestation of an address to drop the ML-DSA half.
 
 use anyhow::{bail, ensure};
 use engine_wire::PqPublicKey;
@@ -21,41 +19,6 @@ const BUNDLE_TAG_V2: &[u8] = b"engine.attestation.v2";
 
 /// What a mock quote starts with, before the report data.
 pub const MOCK_QUOTE_MARKER: &[u8] = b"MOCK-ATTESTATION-NOT-A-TEE:";
-
-/// Which attestation bundles a verifier takes, which the deployment it verifies for fixes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bundles {
-    /// A v2 bundle alone, binding the enclave's ML-DSA key: every deployment but the alpha's.
-    Hybrid,
-    /// A v1 bundle too: the alpha deployment's, whose releases attest the address alone and whose
-    /// answers verify with ECDSA alone. Only a verifier configured for the alpha takes this.
-    AlphaClassical,
-}
-
-/// The refusal of a v1 bundle by a verifier that takes v2 alone (`Bundles::Hybrid`), which a caller names its own
-/// setting for the alpha deployment on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClassicalBundle;
-
-impl std::fmt::Display for ClassicalBundle {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(
-            "the attestation is a v1 bundle, which binds no ML-DSA key: only a verifier configured for the alpha \
-             deployment takes one",
-        )
-    }
-}
-
-impl std::error::Error for ClassicalBundle {}
-
-/// `error`, naming `setting` where it is a `ClassicalBundle` refusal: the caller's own setting for the alpha deployment,
-/// a CLI flag, a config key or an argument.
-pub fn naming_alpha_setting(error: anyhow::Error, setting: &str) -> anyhow::Error {
-    if error.downcast_ref::<ClassicalBundle>().is_none() {
-        return error;
-    }
-    error.context(format!("a v1 bundle verifies only with {setting}, which is for the alpha deployment alone"))
-}
 
 /// What an attestation vouches for. Its encoding is the domain tag followed by each field, at fixed
 /// widths and in this order, then for v2 the PQ key id; report data bytes 0..32 are the SHA-256 of

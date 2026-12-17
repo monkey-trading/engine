@@ -56,7 +56,6 @@ const { processor, root, cases } = JSON.parse(text(fixtures, 'cases.json'));
 let attested;
 let attestedPq;
 let attestedPqId;
-const keyOf = (v) => (v.pqKeyId === undefined ? 'no ML-DSA key (bundle v1)' : `ML-DSA key ${v.pqKeyId}`);
 for (const c of cases) {
   const verdict = wasmVerdict(() => {
     const v = wasm.verifyAttestation(
@@ -65,7 +64,6 @@ for (const c of cases) {
       text(fixtures, c.collateral),
       Date.now(),
       text(fixtures, root),
-      c.classical === true,
     );
     if (v.mock) throw new Error('verifyAttestation reported a mock');
     if (c.attestation === 'attestation.json') {
@@ -73,22 +71,19 @@ for (const c of cases) {
       attestedPq ??= v.pqPublicKey;
       attestedPqId ??= v.pqKeyId;
     }
-    return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ${keyOf(v)}, config ${v.configName}`;
+    return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ML-DSA key ${v.pqKeyId}, config ${v.configName}`;
   });
-  // A v1 bundle's refusal names each side's own setting for the alpha: the package's argument, the CLI's flag.
-  const browser = 'err' in verdict ? { err: verdict.err.replace('with alphaClassical,', 'with --classical-only,') } : verdict;
   // The CLI takes one release: with several, the first it verifies against is the one to name.
   // A case where the CLI refuses every release of several has no CLI message to compare.
   const runs = c.releases.map((release) =>
     cli(['verify-attestation', '--attestation', join(fixtures, c.attestation), '--release', join(fixtures, release),
-      '--processor', processor, '--root', join(fixtures, root), '--collateral', join(fixtures, c.collateral),
-      ...(c.classical === true ? ['--classical-only'] : [])]));
+      '--processor', processor, '--root', join(fixtures, root), '--collateral', join(fixtures, c.collateral)]));
   const native = runs.length === 1 ? runs[0] : runs.find((run) => 'ok' in run);
   if (native === undefined) {
     failures.push(`attestation: ${c.name}: every release refuses, so the CLI gives no message to compare`);
     continue;
   }
-  check(`attestation: ${c.name}`, native, browser, c.verifies);
+  check(`attestation: ${c.name}`, native, verdict, c.verifies);
 }
 
 // 2. Signed answers, under the identity the attestation verified to.
@@ -103,8 +98,8 @@ const unattested = '0x' + '11'.repeat(20);
 // An ML-DSA-65 key nothing signed with: 1,952 bytes of 0x5e, the attestation fixtures' stand-in.
 const unattestedPq = Buffer.alloc(1952, 0x5e).toString('base64');
 
-// Checks response vector `v` under `signer` and the ML-DSA key `pq`, or ECDSA alone when `pq` is null.
-function response(name, v, signer, pq, expected) {
+// Checks response vector `v` under `signer` and the ML-DSA key `pq`.
+function response(name, v, signer, pq) {
   const dir = join(work, `response-${compared}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'request'), v.request_body);
@@ -112,26 +107,22 @@ function response(name, v, signer, pq, expected) {
   const pqHeader = v.pq_signature === null ? '' : `x-engine-signature-pq: ${v.pq_signature}\r\n`;
   writeFileSync(join(dir, 'headers'), `HTTP/1.1 ${v.status} X\r\nx-engine-signature: ${v.signature}\r\n${pqHeader}`
     + `x-engine-time: ${v.time_ms}\r\nx-engine-seq: ${v.head_seq}\r\nx-engine-challenge: ${v.challenge}\r\n\r\n`);
-  writeFileSync(join(dir, 'pq-key'), pq ?? '');
-  const key = pq === null ? ['--classical-only'] : ['--pq-key', join(dir, 'pq-key')];
-  const native = cli(['verify-response', ...answerArgs(signer, v), ...key, '--method', v.method,
+  writeFileSync(join(dir, 'pq-key'), pq);
+  const native = cli(['verify-response', ...answerArgs(signer, v), '--pq-key', join(dir, 'pq-key'), '--method', v.method,
     '--path', v.path_and_query, '--request-body', join(dir, 'request'), '--headers', join(dir, 'headers'),
     '--body', join(dir, 'body')]);
   const browser = wasmVerdict(() => {
-    const expected = pq === null
-      ? wasm.ExpectedSigner.classicalOnly(signer, BigInt(v.chain_id), v.vault, v.challenge)
-      : new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
+    const expected = new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
     const r = wasm.verifyResponse(expected, v.method, v.path_and_query, bytes(v.request_body), v.status,
       v.signature, v.pq_signature, String(v.time_ms), String(v.head_seq), v.challenge, bytes(v.body));
-    const by = pq === null ? 'ECDSA alone' : `ML-DSA key ${attestedPqId}`;
-    return `verified: status ${r.status}, signed by ${signer} and ${by} at ${r.timeMs} ms, log head seq ${r.headSeq}`;
+    return `verified: status ${r.status}, signed by ${signer} and ML-DSA key ${attestedPqId} at ${r.timeMs} ms, log head seq ${r.headSeq}`;
   });
-  check(name, native, browser, expected ?? (signer === attested && pq === attestedPq && v.error === null));
+  check(name, native, browser, signer === attested && pq === attestedPq && v.error === null);
 }
 
-// Checks connection vector `v` under `signer` and the ML-DSA key `pq`, or ECDSA alone when `pq` is null,
-// each frame at its recorded arrival from a server of the vector's heartbeat interval.
-function connection(name, v, signer, pq, expected) {
+// Checks connection vector `v` under `signer` and the ML-DSA key `pq`, each frame at its recorded arrival from a
+// server of the vector's heartbeat interval.
+function connection(name, v, signer, pq) {
   const dir = join(work, `connection-${compared}`);
   mkdirSync(dir, { recursive: true });
   const lines = v.frames.map((frame) => JSON.stringify(frame));
@@ -140,15 +131,12 @@ function connection(name, v, signer, pq, expected) {
   const arrivals = v.point ? [...v.arrivals, v.point_arrival] : v.arrivals;
   writeFileSync(join(dir, 'frames'), [...lines, ...point].join('\n') + '\n');
   writeFileSync(join(dir, 'arrivals'), arrivals.join('\n') + '\n');
-  writeFileSync(join(dir, 'pq-key'), pq ?? '');
-  const key = pq === null ? ['--classical-only'] : ['--pq-key', join(dir, 'pq-key')];
-  const native = cli(['verify-frames', ...answerArgs(signer, v), ...key, '--path', v.path_and_query,
+  writeFileSync(join(dir, 'pq-key'), pq);
+  const native = cli(['verify-frames', ...answerArgs(signer, v), '--pq-key', join(dir, 'pq-key'), '--path', v.path_and_query,
     '--frames', join(dir, 'frames'), '--arrivals', join(dir, 'arrivals'),
     '--heartbeat-interval-ms', String(v.heartbeat_interval_ms)]);
   const browser = wasmVerdict(() => {
-    const signed = pq === null
-      ? wasm.ExpectedSigner.classicalOnly(signer, BigInt(v.chain_id), v.vault, v.challenge)
-      : new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
+    const signed = new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
     const frames = new wasm.FrameVerifier(signed, v.path_and_query, v.heartbeat_interval_ms);
     lines.forEach((line, index) => {
       try {
@@ -167,12 +155,12 @@ function connection(name, v, signer, pq, expected) {
       }
     });
     const last = lines.length - 1;
-    const by = pq === null ? 'ECDSA alone' : `ML-DSA key ${attestedPqId}`;
+    const by = `ML-DSA key ${attestedPqId}`;
     const confirmed = frames.confirmed === undefined ? 'none confirmed' : `confirmed through n ${frames.confirmed}`;
     const unconfirmed = frames.unconfirmedFrom === undefined ? '' : `, n ${frames.unconfirmedFrom} to ${last} unconfirmed`;
     return `verified: ${lines.length} frames, n 0 to ${last}, signed by ${signer} and ${by}; ${confirmed}${unconfirmed}`;
   });
-  check(name, native, browser, expected ?? (signer === attested && pq === attestedPq && v.error === null));
+  check(name, native, browser, signer === attested && pq === attestedPq && v.error === null);
 }
 
 for (const v of vectors.responses) response(`response: ${v.name}`, v, attested, attestedPq);
@@ -180,14 +168,8 @@ for (const v of vectors.connections) connection(`connection: ${v.name}`, v, atte
 const valid = (list) => list.find((v) => v.error === null);
 response('response: an unattested signer', valid(vectors.responses), unattested, attestedPq);
 response('response: an unattested ML-DSA key', valid(vectors.responses), attested, unattestedPq);
-// The legacy path, named by the caller, reads a response without its ML-DSA signature.
-const stripped = vectors.responses.find((v) => v.error === 'missing_pq_signature');
-response('response: a classical-only signer, named', stripped, attested, null, true);
 connection('connection: an unattested signer', valid(vectors.connections), unattested, attestedPq);
 connection('connection: an unattested ML-DSA key', valid(vectors.connections), attested, unattestedPq);
-// The legacy path, named by the caller, reads frames whose points were removed, and needs none.
-const unpointed = vectors.connections.find((v) => v.name === 'a point stripped past its deadline');
-connection('connection: a classical-only signer, named', unpointed, attested, null, true);
 
 // 3. The development entry point reads a mock attestation and says so; nothing else reads through it.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));

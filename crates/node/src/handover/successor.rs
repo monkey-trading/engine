@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, bail, ensure};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
-use engine_wire::{Signer, verify_hybrid};
+use engine_wire::{Signer, verify_ecdsa, verify_hybrid};
 use sha2::Digest as _;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -322,23 +322,27 @@ pub(super) async fn confirm(
     address: &str,
 ) -> anyhow::Result<()> {
     let confirmed = async {
-        let (confirm, identity) = match signatures {
+        let confirm = match signatures {
             Signatures::Hybrid => {
                 let signed = sign_confirm(enclave, domain, request)?;
-                let identity = Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
-                (Confirm { signature: signed.ecdsa, pq_signature: Some(signed.pq) }, identity)
+                Confirm { signature: signed.ecdsa, pq_signature: Some(signed.pq) }
             }
             Signatures::Classical => {
-                let signature = sign_confirm_classical(enclave, domain, request);
-                (Confirm { signature, pq_signature: None }, Signer::classical_only(enclave.address()))
+                Confirm { signature: sign_confirm_classical(enclave, domain, request), pq_signature: None }
             }
         };
         send(stream, &confirm).await?;
         match timeout(MESSAGE_TIMEOUT, receive(stream)).await?? {
             Reply::Confirmed { signature, pq_signature } => {
                 let digest = confirmed_digest(domain, request);
-                verify_hybrid(&identity, &digest, &signature, pq_signature.as_deref())
-                    .map_err(|e| anyhow::anyhow!("the acknowledgement is not the signing key's: {e}"))
+                match signatures {
+                    Signatures::Hybrid => {
+                        let identity = Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
+                        verify_hybrid(&identity, &digest, &signature, pq_signature.as_deref())
+                    }
+                    Signatures::Classical => verify_ecdsa(&enclave.address(), &digest, &signature),
+                }
+                .map_err(|e| anyhow::anyhow!("the acknowledgement is not the signing key's: {e}"))
             }
             Reply::Keys { .. } | Reply::Secrets { .. } => bail!("the predecessor answered the confirmation with keys"),
             Reply::Refused { reason } | Reply::Missed { reason, .. } => {

@@ -4,8 +4,8 @@
 # address and ML-DSA-65 key, and check every fixture and vector with both the package under Node and
 # the `engine` CLI:
 #   1. the test-signed report verifies and names its release and ML-DSA key, also from a list that
-#      starts with the previous release, and a v1 bundle of the address alone verifies naming no key;
-#      a v2 bundle served without its ML-DSA key or with another, a mock quote, a version 2 report,
+#      starts with the previous release; a v1 bundle of the address alone, a v2 bundle served without
+#      its ML-DSA key or with another, a mock quote, a version 2 report,
 #      an unlisted configuration hash, an altered
 #      measurement, a corrupted report signature, a CPU model the release does not list, a CPUID
 #      outside its VCEK's product line, a VCEK or an intermediate naming another product, a TCB
@@ -15,8 +15,7 @@
 #   2. the verified identity is the vectors' signer: each signed response, under both signatures,
 #      and stream connection ends as its vector records, so a response whose ML-DSA signature is
 #      stripped, altered, swapped from another response or another key's fails, and answers from any
-#      other key, an unattested signer or ML-DSA key, fail, while the legacy classical-only signer,
-#      named by the caller, reads a response without its ML-DSA signature;
+#      other key, an unattested signer or ML-DSA key, fail;
 #   3. a mock attestation reads only through the development entry point, which says it is a mock.
 # Every verdict and message must match the CLI's. Passes with
 # `PASS: wasm and native verdicts match on N fixtures`.

@@ -17,9 +17,7 @@
 //! the last frame it sent, which needs no new time, so no frame stays unconfirmed into the halt. A client
 //! resumes a connection after the offset of the last log message a point confirmed
 //! (`FrameVerifier::confirmed_offset`), and takes what the new connection sends again in place of what it
-//! showed after it. Whether a point is required follows from the identity the verifier holds, never from
-//! the frames: a `Signer::classical_only` verifier, for the alpha deployment's releases alone, reads no
-//! `pq` and holds every frame as confirmed once its ECDSA signature verifies.
+//! showed after it. Every identity holds an ML-DSA key, so a point is required whatever the frames carry.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -32,9 +30,6 @@ use crate::{Deployment, Error, Signer, request_hash};
 pub const FRAME_TAG: &[u8] = b"engine.frame.v1";
 /// The envelope version this server's frames carry in `v`, with `pq` at chain points.
 pub const FRAME_VERSION: u8 = 2;
-/// The envelope version of a release from before chain points, whose frames carry ECDSA alone: the
-/// alpha deployment's, which only a classical-only verifier takes.
-pub const CLASSICAL_FRAME_VERSION: u8 = 1;
 /// The longest heartbeat interval a server may run: a verifier that does not know a deployment's
 /// interval assumes it.
 pub const MAX_HEARTBEAT_INTERVAL_MS: u64 = 5_000;
@@ -190,19 +185,16 @@ impl FrameVerifier {
     /// chain point, the signer's ML-DSA signature, which confirms it and every frame before it.
     /// Error cases:
     /// - an earlier frame failed, or the oldest unconfirmed frame's deadline passed before `now_ms`
-    /// - the frame's version is not `FRAME_VERSION`, or for a classical-only signer neither it nor
-    ///   `CLASSICAL_FRAME_VERSION`
+    /// - the frame's version is not `FRAME_VERSION`
     /// - its `n` is not the next place: a frame was dropped, repeated, or reordered
     /// - its ECDSA signature is malformed, or not the signer's over this deployment, connection,
     ///   previous frame, place, time, and message
-    /// - for a hybrid signer, its `pq` is not 3,309 bytes of base64 or not the signer's ML-DSA signature
-    ///   over the same digest, or it carries none and the frames waiting for a point reach
-    ///   `PQ_FRAME_BUDGET`
+    /// - its `pq` is not 3,309 bytes of base64 or not the signer's ML-DSA signature over the same digest,
+    ///   or it carries none and the frames waiting for a point reach `PQ_FRAME_BUDGET`
     pub fn verify(&mut self, frame: &SignedFrame, now_ms: u64) -> Result<(), Error> {
         self.check(now_ms)?;
         let expected = self.next.take().ok_or(Error::ConnectionFailed)?;
-        let hybrid = self.signer.pq_key();
-        if frame.v != FRAME_VERSION && (hybrid.is_some() || frame.v != CLASSICAL_FRAME_VERSION) {
+        if frame.v != FRAME_VERSION {
             return Err(Error::UnsupportedVersion(frame.v));
         }
         if frame.n != expected {
@@ -210,19 +202,17 @@ impl FrameVerifier {
         }
         let digest = frame_digest(&self.deployment, &self.connection, &self.previous, frame.n, frame.time, &frame.msg);
         check_ecdsa(&self.signer.address(), &digest, &frame.sig)?;
-        match (hybrid, &frame.pq) {
-            (Some(key), Some(pq)) => {
-                verify_pq(key, &digest, pq)?;
+        match &frame.pq {
+            Some(pq) => {
+                verify_pq(self.signer.pq_key(), &digest, pq)?;
                 (self.confirmed, self.waiting) = (Some(frame.n), None);
             }
-            (Some(_), None) => {
+            None => {
                 let (oldest, _) = *self.waiting.get_or_insert((frame.n, now_ms));
                 if frame.n - oldest + 1 >= PQ_FRAME_BUDGET {
                     return Err(Error::PqFrameBudget { oldest });
                 }
             }
-            // A classical-only signer reads no `pq`.
-            (None, _) => self.confirmed = Some(frame.n),
         }
         (self.previous, self.last) = (digest, Some(frame.n));
         if let Some(offset) = offset_of(&frame.msg) {
@@ -235,23 +225,21 @@ impl FrameVerifier {
         Ok(())
     }
 
-    /// Checks a bare chain point, which arrived at `now_ms` on the caller's monotonic clock: for a
-    /// hybrid signer, the signer's ML-DSA signature over the digest of the last frame verified, which
-    /// confirms it and every frame before it. A classical-only signer reads no `pq`.
+    /// Checks a bare chain point, which arrived at `now_ms` on the caller's monotonic clock: the signer's
+    /// ML-DSA signature over the digest of the last frame verified, which confirms it and every frame
+    /// before it.
     /// Error cases:
     /// - an earlier frame failed, or the oldest unconfirmed frame's deadline passed before `now_ms`
     /// - the point names another frame than the last verified, or none was
-    /// - for a hybrid signer, its `pq` is not 3,309 bytes of base64 or not the signer's ML-DSA signature
-    ///   over that frame's digest
+    /// - its `pq` is not 3,309 bytes of base64 or not the signer's ML-DSA signature over that frame's
+    ///   digest
     pub fn confirm(&mut self, point: &BarePoint, now_ms: u64) -> Result<(), Error> {
         self.check(now_ms)?;
         if self.last != Some(point.n) {
             self.next = None;
             return Err(Error::MisplacedPoint { got: point.n });
         }
-        if let Some(key) = self.signer.pq_key() {
-            verify_pq(key, &self.previous, &point.pq).inspect_err(|_| self.next = None)?;
-        }
+        verify_pq(self.signer.pq_key(), &self.previous, &point.pq).inspect_err(|_| self.next = None)?;
         (self.confirmed, self.waiting) = (Some(point.n), None);
         self.offsets.1.clone_from(&self.offsets.0);
         Ok(())
@@ -314,8 +302,7 @@ impl FrameVerifier {
         }
     }
 
-    /// The last frame the verifier's identity vouches for in full, with every frame before it: the
-    /// last a chain point covered, or for a classical-only signer the last verified; `None` before one.
+    /// The last frame a chain point covered, with every frame before it; `None` before one.
     pub fn confirmed(&self) -> Option<u64> {
         self.confirmed
     }

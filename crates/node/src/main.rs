@@ -15,10 +15,10 @@ use engine_node::exit::{ExitSubject, exit_bundle};
 use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
-    AnswerArgs, Bundles, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SavedFrames,
+    AnswerArgs, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SavedFrames,
     SentRequest, VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
-    load_relayed_collateral, naming_alpha_setting, parse_launch_digest, run_dedicated, verify_attestation_files,
-    verify_frames_file, verify_response_files,
+    load_relayed_collateral, parse_launch_digest, run_dedicated, verify_attestation_files, verify_frames_file,
+    verify_response_files,
 };
 
 #[derive(Subcommand)]
@@ -74,12 +74,12 @@ enum Cmd {
         #[arg(long, requires = "chain_id")]
         vault: Option<AccountId>,
         /// Pin an enclave signer obtained from a verified attestation or the vault, with its ML-DSA key from
-        /// `--pq-key` or `--attestation`, or `--classical-only` for the alpha. Signed withdrawals need one.
+        /// `--pq-key` or `--attestation`. Signed withdrawals need one.
         #[arg(long)]
         signer: Option<AccountId>,
         /// The `--signer`'s ML-DSA-65 key in base64, as `/v1/attestation` serves it: its `pq` seals must cover the log,
         /// and with `--custody-config` the log's ML-DSA halves are checked against the vault's signer epochs.
-        #[arg(long, requires = "signer", conflicts_with_all = ["classical_only", "attestation"])]
+        #[arg(long, requires = "signer", conflicts_with = "attestation")]
         pq_key: Option<PathBuf>,
         /// Verify historical signers against this deployment's finalized vault history.
         #[arg(long, requires = "signer", conflicts_with_all = ["chain_id", "vault", "attestation"])]
@@ -95,9 +95,6 @@ enum Cmd {
         /// or Siena processor (Turin is not supported yet). The quote's VCEK must name it.
         #[arg(long, requires = "attestation")]
         processor: Option<String>,
-        /// Take an attestation's v1 bundle, or a `--signer`, with no ML-DSA key: for the alpha deployment only.
-        #[arg(long)]
-        classical_only: bool,
         /// The vendor key-distribution service's base URL; the vendor's service unless overridden.
         #[arg(long, default_value_t = KDS_BASE_URL.to_owned())]
         kds: String,
@@ -181,10 +178,6 @@ enum Cmd {
         /// or Siena processor (Turin is not supported yet). The quote's VCEK must name it.
         #[arg(long)]
         processor: String,
-        /// Take a v1 bundle, which binds no ML-DSA key: for the alpha deployment only, whose releases
-        /// attest one. Every other deployment's attestation must bind the key.
-        #[arg(long)]
-        classical_only: bool,
         /// The vendor key-distribution service's base URL; the vendor's service unless overridden.
         #[arg(long, default_value_t = KDS_BASE_URL.to_owned())]
         kds: String,
@@ -305,7 +298,6 @@ fn main() -> anyhow::Result<()> {
             attestation,
             release,
             processor,
-            classical_only,
             kds,
             root,
             every_seal,
@@ -336,11 +328,9 @@ fn main() -> anyhow::Result<()> {
             let verified = attestation
                 .iter()
                 .zip(&release)
-                .map(|(attestation, release)| {
-                    verify(attestation, release, &processor, (&kds, root.as_deref(), None), bundles(classical_only))
-                })
+                .map(|(attestation, release)| verify(attestation, release, &processor, (&kds, root.as_deref(), None)))
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            let signer = engine_node::replay_signer(signer, (pq_key.as_deref(), classical_only), &verified)?;
+            let signer = engine_node::replay_signer(signer, pq_key.as_deref(), &verified)?;
             let log = path.local_filled(seq.zip(state_root), archive_config.as_deref())?;
             let snapshots = snapshots.map(|snapshots| snapshots.local(log.path())).transpose()?;
             let jobs = jobs.unwrap_or_else(engine_node::default_jobs);
@@ -420,15 +410,16 @@ fn main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string_pretty(&bundle)?);
             Ok(())
         }
-        Cmd::VerifyAttestation { attestation, release, processor, classical_only, kds, root, collateral } => {
+        Cmd::VerifyAttestation { attestation, release, processor, kds, root, collateral } => {
             init_logging("info")?;
             let sources = (kds.as_str(), root.as_deref(), collateral.as_deref());
-            let verified = verify(&attestation, &release, &Some(processor), sources, bundles(classical_only))?;
-            let key = verified.pq_public_key.as_ref().map(|key| hex::encode(key.key_id()));
-            let key = key.map_or_else(|| "no ML-DSA key (bundle v1)".to_owned(), |id| format!("ML-DSA key 0x{id}"));
+            let verified = verify(&attestation, &release, &Some(processor), sources)?;
             println!(
-                "verified: release {}, enclave {} and {key}, config {}",
-                verified.release_name, verified.enclave_address, verified.config_name
+                "verified: release {}, enclave {} and ML-DSA key 0x{}, config {}",
+                verified.release_name,
+                verified.enclave_address,
+                hex::encode(verified.pq_public_key.key_id()),
+                verified.config_name
             );
             Ok(())
         }
@@ -438,11 +429,13 @@ fn main() -> anyhow::Result<()> {
             let request = SentRequest { method: &method, path_and_query: &path, body: request_body };
             let expected = answer.expected(pq.signer(answer.signer)?);
             let verified = verify_response_files(&expected, &request, &headers, &body)?;
-            let key = expected.signer.pq_key().map(|key| hex::encode(key.key_id()));
-            let key = key.map_or_else(|| "ECDSA alone".to_owned(), |id| format!("ML-DSA key 0x{id}"));
             println!(
-                "verified: status {}, signed by {} and {key} at {} ms, log head seq {}",
-                verified.status, answer.signer, verified.time_ms, verified.head_seq
+                "verified: status {}, signed by {} and ML-DSA key 0x{} at {} ms, log head seq {}",
+                verified.status,
+                answer.signer,
+                hex::encode(expected.signer.pq_key().key_id()),
+                verified.time_ms,
+                verified.head_seq
             );
             Ok(())
         }
@@ -470,11 +463,10 @@ fn verify(
     release: &std::path::Path,
     processor: &Option<String>,
     (kds, root, collateral): (&str, Option<&std::path::Path>, Option<&str>),
-    bundles: Bundles,
 ) -> anyhow::Result<VerifiedAttestation> {
     let processor = processor.as_deref().context("--processor is required with --attestation")?;
     let root_pem = root.map(std::fs::read_to_string).transpose()?;
-    let options = VerifyOptions { processor, kds_base: kds, root_pem: root_pem.as_deref(), collateral: None, bundles };
+    let options = VerifyOptions { processor, kds_base: kds, root_pem: root_pem.as_deref(), collateral: None };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -487,12 +479,6 @@ fn verify(
             let options = VerifyOptions { collateral: relayed.as_ref(), ..options };
             verify_attestation_files(attestation, release, &options).await
         })
-        .map_err(|e| naming_alpha_setting(e, "--classical-only"))
-}
-
-/// The bundles an attestation may be: v1 too only where `--classical-only` names the alpha deployment.
-fn bundles(classical_only: bool) -> Bundles {
-    if classical_only { Bundles::AlphaClassical } else { Bundles::Hybrid }
 }
 
 #[cfg(test)]

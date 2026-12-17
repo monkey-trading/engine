@@ -4,8 +4,7 @@
 //! rather than reading as classical:
 //! - a `--standby` node, which runs no enclave, takes the key whose id `[standby].pq_key_id` names, from
 //!   the same verified attestation as `[standby].enclave`; each stint takes the key the operator's
-//!   `/v1/attestation` serves and holds it to that id. A standby of the alpha deployment, whose
-//!   releases attest no ML-DSA key, follows by ECDSA alone, only as `[standby].alpha_classical` says;
+//!   `/v1/attestation` serves and holds it to that id;
 //! - a rotation-set member takes the key the operator's attestation binds once its own enclave's checks
 //!   pass: the quote binds the bundle, under the member's provider, `[[tee.cpu_models]]` and guest
 //!   policy, as a handover's evidence does (`handover::evidence`); the bundle names the followed enclave,
@@ -63,8 +62,6 @@ pub(crate) struct OperatorKeys {
 enum Source {
     /// The key whose id `[standby].pq_key_id` names.
     Named(B256),
-    /// None: `[standby].alpha_classical`, the alpha deployment's ECDSA alone.
-    Classical,
     /// The key an attestation binds once this enclave's own checks, on this platform, pass.
     Attested(Box<Attested>),
     /// A key a test fixes, taken after a delay a test sets.
@@ -124,12 +121,6 @@ impl OperatorKeys {
         Self { source: Source::Named(id) }
     }
 
-    /// No key: frames verify by ECDSA alone, for a standby of the alpha deployment only
-    /// (`[standby].alpha_classical`).
-    pub(crate) fn classical() -> Self {
-        Self { source: Source::Classical }
-    }
-
     /// The key an attestation binds once `checks`, this enclave's provider, CPU models and platform,
     /// pass, held in `keys`, which the member's other key sources share: a rotation-set member's.
     pub(crate) fn attested(checks: PeerChecks, keys: HeldKeys) -> Self {
@@ -165,7 +156,6 @@ impl OperatorKeys {
     /// - by attestation: the chain cannot be read, or a check fails (see `Attested::key`)
     pub(crate) async fn signer(&mut self, cfg: &impl Deployed, followed: &Followed) -> anyhow::Result<Signer> {
         let key = match &mut self.source {
-            Source::Classical => return Ok(Signer::classical_only(followed.enclave.0)),
             Source::Named(id) => named_key(followed, *id).await?,
             Source::Attested(attested) => {
                 let node = cfg.node().context("a key read through the chain needs the node's own config")?;

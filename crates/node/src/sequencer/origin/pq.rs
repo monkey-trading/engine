@@ -33,7 +33,7 @@ pub enum Expected {
     Key(PqPublicKey),
     /// The key's id, the key coming from the log's `signer` entry.
     KeyId([u8; 32]),
-    /// No ML-DSA key: the alpha deployment's, named so by the caller.
+    /// No ML-DSA key: an outgoing signer's identity a promotion sealed with none (`KeySet::promotion_outgoing`).
     Classical,
     /// The enclave's own key, in its own recovery: its seals verify under it, and from its first seal on each of its
     /// runs ends on one, but its runs before its first seal need no seal to come, as a log a release from before the
@@ -118,7 +118,7 @@ pub struct Coverage {
     pub after: u64,
     /// Whether every seal verified under a key the replay expected; otherwise the cover is unchecked.
     pub checked: bool,
-    /// Whether the replay was given identities, and none names an ML-DSA key: the alpha deployment's.
+    /// Whether the replay was given identities, and none names an ML-DSA key.
     pub classical: bool,
 }
 

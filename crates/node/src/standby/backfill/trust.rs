@@ -28,15 +28,10 @@ pub(crate) struct Trust {
 }
 
 /// What a standby's replays of its copy expect of `operator`'s ML-DSA key, from `[standby]` and never from the copy:
-/// the key its `signer` entry gives under `pq_key_id`, or none for the alpha deployment's classical operator. A node
-/// with no `[standby]` expects none.
+/// the key its `signer` entry gives under `pq_key_id`. A node with no `[standby]` expects none.
 pub(in crate::standby) fn identities(cfg: &NodeConfig, operator: AccountId) -> Identities {
     let Some(standby) = cfg.standby.as_ref() else { return Identities::new() };
-    let expected = match standby.pq_key_id {
-        Some(id) => Expected::KeyId(id.0),
-        None => Expected::Classical,
-    };
-    [(operator, expected)].into()
+    [(operator, Expected::KeyId(standby.pq_key_id.0))].into()
 }
 
 /// What a check of the copy in `dir` trusts, read from `chain` for `operator`: the signers, and the daily

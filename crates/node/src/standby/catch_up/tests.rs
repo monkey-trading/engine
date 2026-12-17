@@ -267,8 +267,7 @@ async fn refusing_operator_after(dir: &Path, mirrors: Vec<String>) -> Followed {
         operator: serve(dir, refuses).await,
         mirrors,
         enclave: enclave(),
-        pq_key_id: Some(crate::tee::EnclaveKey::test_key().pq_public_key().key_id().into()),
-        alpha_classical: false,
+        pq_key_id: crate::tee::EnclaveKey::test_key().pq_public_key().key_id().into(),
         poll_interval: Duration::from_millis(50),
         danger_accept_invalid_certs: false,
     };

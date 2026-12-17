@@ -48,11 +48,21 @@ impl StubNode {
 
     /// Serves a mock attestation of `tls_key_sha256` by `enclave`.
     pub(super) fn attest_by(&self, enclave: [u8; 20], tls_key_sha256: [u8; 32]) {
+        self.attest_bundle(enclave, tls_key_sha256, Some(crate::tee::EnclaveKey::test_key().pq_public_key().clone()));
+    }
+
+    /// Serves a mock attestation of `tls_key_sha256` by `enclave`, binding `pq_public_key`: a v1 bundle with none.
+    pub(super) fn attest_bundle(
+        &self,
+        enclave: [u8; 20],
+        tls_key_sha256: [u8; 32],
+        pq_public_key: Option<engine_wire::PqPublicKey>,
+    ) {
         let bundle = AttestationBundle {
             enclave_address: enclave,
             config_sha256: [2; 32],
             tls_public_key_sha256: tls_key_sha256,
-            pq_public_key: None,
+            pq_public_key,
         };
         let attestation = attest_bundle(&MockAttestor, &bundle).unwrap();
         *self.answer.lock().unwrap() = (StatusCode::OK, serde_json::to_string(&attestation).unwrap());

@@ -27,8 +27,8 @@ use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 /// The dev scenario: a hand-built log whose checkpoints and signed withdrawal one enclave key
 /// signed replays through the `engine replay` binary with `--attestation` and no `--signer`, and
-/// the same command with a mismatched `--signer` fails, as does the alpha's v1 attestation without
-/// `--classical-only`, which then verifies with it. Runs without hardware or vendor access;
+/// the same command with a mismatched `--signer` fails, as does a v1 attestation, which binds no ML-DSA
+/// key. Runs without hardware or vendor access;
 /// `scripts/dev-attestation-verifier.sh` runs it, and CI runs the script. The scenario loads its
 /// attestation and manifest from files, the same path the CLI takes.
 #[tokio::test]
@@ -57,8 +57,8 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
     entries.push(LogEntry::Checkpoint(first));
     entries.push(LogEntry::Withdrawal(payout(&engine, &key, domain, 1)?));
 
-    // The attestation binds the key's address and ML-DSA key, for a configuration the release lists; the alpha's v1
-    // bundle binds the address alone.
+    // The attestation binds the key's address and ML-DSA key, for a configuration the release lists; a v1 bundle
+    // binds the address alone.
     let bundle = key.attestation_bundle([0xc0; 32], [0x71; 32]);
     let classical = AttestationBundle { pq_public_key: None, ..bundle.clone() };
     let chip_id = [0x9d; 64];
@@ -123,24 +123,14 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
         mismatched.status
     );
 
-    // The alpha's v1 attestation verifies only with `--classical-only`, which the refusal names.
+    // A v1 attestation binds no ML-DSA key, and is refused.
     let refused =
         replay_command(&binary, &log_path, &classical_path, &release_path, &stub.base, &root_path, &[]).await?;
     let stderr = String::from_utf8_lossy(&refused.stderr);
     ensure!(
-        !refused.status.success() && stderr.contains("a v1 bundle verifies only with --classical-only"),
-        "a v1 attestation must be refused without --classical-only: status {:?}, stderr {stderr}",
+        !refused.status.success() && stderr.contains("the attestation is a v1 bundle, which binds no ML-DSA key"),
+        "a v1 attestation must be refused: status {:?}, stderr {stderr}",
         refused.status
-    );
-    let alpha = ["--classical-only"];
-    let verified =
-        replay_command(&binary, &log_path, &classical_path, &release_path, &stub.base, &root_path, &alpha).await?;
-    let stdout = String::from_utf8_lossy(&verified.stdout);
-    ensure!(
-        verified.status.success() && stdout.contains("attestation verified") && stdout.contains(&key.address_hex()),
-        "a v1 attestation must verify with --classical-only: status {:?}, stdout {stdout}, stderr {}",
-        verified.status,
-        String::from_utf8_lossy(&verified.stderr)
     );
     Ok(())
 }

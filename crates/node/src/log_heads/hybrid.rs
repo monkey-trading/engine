@@ -37,17 +37,14 @@ pub(crate) fn pq_hash(pq: &str) -> anyhow::Result<[u8; 32]> {
 }
 
 /// Checks that `ecdsa` (`0x` hex) and `pq` (base64) are `signer`'s pair over a head of digest `digest`: the ECDSA
-/// half, first, over the digest bound to `pq`, then the ML-DSA half over the digest. A signer that carries no
-/// ML-DSA key, an identity configured for the alpha deployment, whose release signs a head with ECDSA alone, is held
-/// to an ECDSA half over the digest itself, and `pq` is not read.
+/// half, first, over the digest bound to `pq`, then the ML-DSA half over the digest.
 /// Error cases:
-/// - the ECDSA half is malformed or not the signer's over the bound digest, or over the digest for a classical signer
+/// - the ECDSA half is malformed or not the signer's over the bound digest
 /// - `pq` is not the signer's ML-DSA signature over `digest`
 pub(crate) fn verify(signer: &Signer, digest: [u8; 32], ecdsa: &str, pq: &str) -> anyhow::Result<()> {
-    let Some(key) = signer.pq_key() else { return ecdsa_half(signer, digest, ecdsa) };
     ecdsa_half(signer, hybrid_head_digest(digest, pq_hash(pq)?), ecdsa)
         .context("the ECDSA half does not cover the head bound to its ML-DSA half")?;
-    engine_wire::verify_pq(key, &digest, pq).context("a head's ML-DSA half is not the signer's")
+    engine_wire::verify_pq(signer.pq_key(), &digest, pq).context("a head's ML-DSA half is not the signer's")
 }
 
 /// Checks that `ecdsa` (`0x` hex) is `signer`'s ECDSA signature over `digest`.
@@ -114,8 +111,8 @@ mod tests {
         assert_ne!(hybrid_head_digest(digest, pq_hash), hybrid_head_digest([0x12; 32], pq_hash));
     }
 
-    /// The enclave's pair verifies; the same ECDSA half with any other ML-DSA half, and either half under another
-    /// head's digest, does not; a classical-only signer, the alpha's, takes an ECDSA half over the digest alone.
+    /// The enclave's pair verifies; the same ECDSA half with any other ML-DSA half, either half under another head's
+    /// digest, and an ECDSA half over the digest alone do not.
     #[test]
     fn a_head_pair_verifies_only_as_its_signer_bound_it() {
         let key = EnclaveKey::test_key();
@@ -127,9 +124,6 @@ mod tests {
             assert!(verify(&signer(&key), digest, &pair.ecdsa, pq).is_err(), "another ML-DSA half: {pq:.12}");
         }
         assert!(verify(&signer(&key), [0x5b; 32], &pair.ecdsa, &pair.pq).is_err(), "another head");
-        let classical = Signer::classical_only(key.address());
-        verify(&classical, digest, &key.sign_chained(digest), "").unwrap();
-        assert!(verify(&classical, digest, &pair.ecdsa, &pair.pq).is_err(), "a bound ECDSA half is not the alpha's");
         assert!(verify(&signer(&key), digest, &key.sign_chained(digest), "").is_err(), "ECDSA alone for a hybrid key");
         let stranger = EnclaveKey::generate();
         assert!(verify(&signer(&stranger), digest, &pair.ecdsa, &pair.pq).is_err(), "another signer");

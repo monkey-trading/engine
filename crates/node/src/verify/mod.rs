@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 use engine_verify::SnpReport;
-pub use engine_verify::{Bundles, RelayedCollateral, ReleaseManifest, naming_alpha_setting};
+pub use engine_verify::{RelayedCollateral, ReleaseManifest};
 use engine_wire::PqPublicKey;
 
 use crate::tee::Attestation;
@@ -44,9 +44,6 @@ pub struct Options<'a> {
     /// the key-distribution service. It is checked exactly as fetched collateral is: against the
     /// pinned roots, so where it came from adds no trust.
     pub collateral: Option<&'a RelayedCollateral>,
-    /// Whether a v1 bundle is taken: `Hybrid` for every deployment but the alpha's, which the caller,
-    /// never the attestation, says.
-    pub bundles: Bundles,
 }
 
 /// What a verified attestation proves, for pinning a replay's checkpoint signers to it.
@@ -55,9 +52,9 @@ pub struct VerifiedAttestation {
     pub release_name: String,
     /// The enclave address the report data binds, which signs checkpoints and withdrawals.
     pub enclave_address: AccountId,
-    /// The enclave's ML-DSA-65 key, whose id a v2 bundle binds and whose signature every answer then
-    /// carries; `None` for a v1 bundle, of a release before the hybrid identity.
-    pub pq_public_key: Option<PqPublicKey>,
+    /// The enclave's ML-DSA-65 key, whose id the bundle binds and whose signature every answer then
+    /// carries.
+    pub pq_public_key: PqPublicKey,
     /// The published configuration the enclave's config file hash matches.
     pub config_name: String,
     /// SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS key, which the report data binds.
@@ -148,7 +145,6 @@ pub async fn verify_attestation(
         collateral,
         options.root_pem,
         now,
-        options.bundles,
     )?;
     ensure!(
         engine_verify::product_line(&verified.product_name) == options.processor,

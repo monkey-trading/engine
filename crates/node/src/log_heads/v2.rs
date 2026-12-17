@@ -119,9 +119,7 @@ pub(crate) struct SignedHead {
     pub head: HeadV2,
     /// The ECDSA half: 65-byte `r || s || v`, 0x hex.
     pub signature: String,
-    /// The ML-DSA-65 half over `engine.hybrid.v1 ‖ digest`, standard base64; absent from the alpha deployment's
-    /// heads, which its release signs with ECDSA alone.
-    #[serde(default)]
+    /// The ML-DSA-65 half over `engine.hybrid.v1 ‖ digest`, standard base64.
     pub pq_signature: String,
 }
 

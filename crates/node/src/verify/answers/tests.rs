@@ -76,9 +76,6 @@ fn a_response_without_its_signature_headers_or_with_one_twice_is_refused() {
     }
     let err = verify_saved_response(&expected(), &order(ORDER), &without(PQ_SIGNATURE_HEADER), BODY).unwrap_err();
     assert_eq!(format!("{err:#}"), "no ML-DSA signature, which the attested identity requires");
-    // Only the named legacy path reads a response without its ML-DSA half.
-    let classical = Expected { signer: Signer::classical_only(EnclaveKey::test_key().address()), ..expected() };
-    assert!(verify_saved_response(&classical, &order(ORDER), &without(PQ_SIGNATURE_HEADER), BODY).is_ok());
     let twice = headers.replacen(TIME_HEADER, &format!("{TIME_HEADER}: 1\r\n{TIME_HEADER}"), 1);
     let err = verify_saved_response(&expected(), &order(ORDER), &twice, BODY).unwrap_err();
     assert!(format!("{err:#}").contains("appears twice"), "{err:#}");
@@ -146,25 +143,14 @@ fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_
     let err = verify(&forged.join("\n"), None).unwrap_err();
     assert_eq!(format!("{err:#}"), "line 4: the ML-DSA signature is not the attested key's over these bytes");
 
-    // The alpha's frames, version 1 with no points, verify only for a caller that names the alpha.
-    let alpha: Vec<String> = unpointed
+    // Frames of version 1, with no points, are refused.
+    let earlier: Vec<String> = unpointed
         .lines()
         .map(|line| SignedFrame { v: 1, pq: None, ..serde_json::from_str(line).unwrap() })
         .map(|frame| serde_json::to_string(&frame).unwrap())
         .collect();
-    let alpha = alpha.join("\n");
-    let err = verify(&alpha, None).unwrap_err();
+    let err = verify(&earlier.join("\n"), None).unwrap_err();
     assert_eq!(format!("{err:#}"), "line 1: frame version 1 is not 2");
-    let classical = Expected { signer: Signer::classical_only(EnclaveKey::test_key().address()), ..expected() };
-    let all = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
-    assert_eq!(verify_saved_frames(&classical, STREAM, &alpha, None, 1_000).unwrap(), all);
-    let none = VerifiedFrames { count: 2, confirmed: None, unconfirmed: Some((0, 1)) };
-    assert_eq!(
-        none.summary(&classical),
-        format!(
-            "verified: 2 frames, n 0 to 1, signed by {signer} and ECDSA alone; none confirmed, n 0 to 1 unconfirmed"
-        )
-    );
 }
 
 #[test]
@@ -175,23 +161,21 @@ fn arrivals_are_one_decimal_number_a_line() {
 }
 
 #[test]
-fn the_ml_dsa_key_comes_from_a_key_file_an_attestation_or_the_named_legacy_path() {
+fn the_ml_dsa_key_comes_from_a_key_file_or_an_attestation() {
     let dir = scratch_dir("verify-pq-key");
     std::fs::create_dir_all(&dir).unwrap();
     let key = EnclaveKey::test_key();
     let address = AccountId(key.address());
-    let args = |pq_key: Option<&str>, attestation: Option<&str>, classical_only| PqKeyArgs {
+    let args = |pq_key: Option<&str>, attestation: Option<&str>| PqKeyArgs {
         pq_key: pq_key.map(|name| dir.join(name)),
         attestation: attestation.map(|name| dir.join(name)),
-        classical_only,
     };
     std::fs::write(dir.join("key"), format!("{}\n", key.pq_public_key().to_base64())).unwrap();
     let hybrid = Signer::hybrid(key.address(), key.pq_public_key().clone());
-    assert_eq!(args(Some("key"), None, false).signer(address).unwrap(), hybrid);
+    assert_eq!(args(Some("key"), None).signer(address).unwrap(), hybrid);
     let attested = attest_bundle(&MockAttestor, &key.attestation_bundle([1; 32], [2; 32])).unwrap();
     std::fs::write(dir.join("v2.json"), serde_json::to_vec(&attested).unwrap()).unwrap();
-    assert_eq!(args(None, Some("v2.json"), false).signer(address).unwrap(), hybrid);
-    assert_eq!(args(None, None, true).signer(address).unwrap(), Signer::classical_only(key.address()));
+    assert_eq!(args(None, Some("v2.json")).signer(address).unwrap(), hybrid);
 
     let classical = AttestationBundle { pq_public_key: None, ..key.attestation_bundle([1; 32], [2; 32]) };
     let v1 = attest_bundle(&MockAttestor, &classical).unwrap();
@@ -200,11 +184,12 @@ fn the_ml_dsa_key_comes_from_a_key_file_an_attestation_or_the_named_legacy_path(
     std::fs::write(dir.join("swapped.json"), serde_json::to_vec(&swapped).unwrap()).unwrap();
     std::fs::write(dir.join("not-a-key"), "0x00").unwrap();
     for (what, args, address, refusal) in [
-        ("a v1 bundle", args(None, Some("v1.json"), false), address, "only the alpha deployment's answers"),
-        ("another enclave", args(None, Some("v2.json"), false), AccountId([0x11; 20]), "not --signer"),
-        ("a swapped key", args(None, Some("swapped.json"), false), address, "not the one the bundle binds"),
-        ("a malformed key file", args(Some("not-a-key"), None, false), address, "is not an ML-DSA-65 key"),
-        ("no key named", args(None, None, false), address, "exactly one"),
+        ("a v1 bundle", args(None, Some("v1.json")), address, "v1 bundle binds no ML-DSA key"),
+        ("another enclave", args(None, Some("v2.json")), AccountId([0x11; 20]), "not --signer"),
+        ("a swapped key", args(None, Some("swapped.json")), address, "not the one the bundle binds"),
+        ("a malformed key file", args(Some("not-a-key"), None), address, "is not an ML-DSA-65 key"),
+        ("no key named", args(None, None), address, "exactly one"),
+        ("both named", args(Some("key"), Some("v2.json")), address, "exactly one"),
     ] {
         let err = args.signer(address).unwrap_err();
         assert!(format!("{err:#}").contains(refusal), "{what}: {err:#}");

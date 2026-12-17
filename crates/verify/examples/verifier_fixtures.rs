@@ -1,7 +1,7 @@
 //! Writes the attestation fixtures `scripts/dev-wasm-verifier.sh` checks with both the CLI and the
 //! browser build: test-signed SEV-SNP reports of versions 2, 3, 5 and 6 for the enclave identity
 //! given, its address and ML-DSA-65 key, in v2 bundles, and one in a v1 bundle of the address alone,
-//! from the CPU model the release lists and from others, the release manifests and collateral to
+//! which every verifier refuses, from the CPU model the release lists and from others, the release manifests and collateral to
 //! verify them with, and the cases that must pass or fail.
 //!
 //! Usage: `verifier_fixtures <out-dir> <enclave address> <ML-DSA-65 public key, base64>`
@@ -153,22 +153,14 @@ fn cases() -> serde_json::Value {
             "verifies": verifies,
         })
     };
-    // A case verified as the alpha deployment's verifier does, which takes a v1 bundle.
-    let classical = |name: &str, attestation: &str, releases: &[&str], collateral: &str, verifies: bool| {
-        let mut case = case(name, attestation, releases, collateral, verifies);
-        case["classical"] = true.into();
-        case
-    };
     let release = &["release.toml"][..];
     serde_json::json!({
         "processor": PROCESSOR,
         "root": "root.pem",
         "cases": [
             case("the test-signed report", "attestation.json", release, "collateral.json", true),
-            case("a v1 bundle, which a hybrid deployment refuses", "attestation-classical.json", release,
-                "collateral.json", false),
-            classical("a v1 bundle, which the alpha deployment takes", "attestation-classical.json", release,
-                "collateral.json", true),
+            case("a v1 bundle, which no verifier takes", "attestation-classical.json", release, "collateral.json",
+                false),
             case("a v2 bundle served without its ML-DSA key", "pq-key-stripped.json", release, "collateral.json",
                 false),
             case("a v2 bundle served with another ML-DSA key", "pq-key-swapped.json", release, "collateral.json",

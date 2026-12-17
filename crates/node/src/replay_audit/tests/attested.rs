@@ -64,18 +64,22 @@ fn attested_replay_refuses_a_tail_no_attested_signer_authenticated() {
 /// attestations name none: the first's key would be held to another enclave's seals.
 #[test]
 fn a_signer_none_of_several_attestations_names_is_refused() {
+    let key = |byte: u8| engine_wire::PqPublicKey::from_bytes(&[byte; engine_wire::PQ_PUBLIC_KEY_BYTES]).unwrap();
     let attested = |byte: u8| crate::VerifiedAttestation {
         release_name: "test-release".into(),
         enclave_address: AccountId([byte; 20]),
-        pq_public_key: None,
+        pq_public_key: key(byte),
         config_name: "node.toml".into(),
         tls_public_key_sha256: [byte; 32],
     };
     let verified = [attested(1), attested(2)];
-    let named = replay_signer(Some(AccountId([2; 20])), (None, false), &verified).unwrap();
-    assert_eq!(named.map(|(signer, _)| signer), Some(AccountId([2; 20])));
-    let refused = replay_signer(Some(AccountId([3; 20])), (None, false), &verified).unwrap_err();
+    let named = replay_signer(Some(AccountId([2; 20])), None, &verified).unwrap();
+    assert_eq!(named, Some((AccountId([2; 20]), key(2))));
+    let refused = replay_signer(Some(AccountId([3; 20])), None, &verified).unwrap_err();
     assert!(refused.to_string().contains(&AccountId([3; 20]).to_string()), "{refused:#}");
     // One attestation is the audit's to reconcile with `--signer` (`reconcile_signer`).
-    assert!(replay_signer(Some(AccountId([3; 20])), (None, false), &verified[..1]).is_ok());
+    assert!(replay_signer(Some(AccountId([3; 20])), None, &verified[..1]).is_ok());
+    // With no attestation, `--signer` needs its key named.
+    let unnamed = replay_signer(Some(AccountId([3; 20])), None, &[]).unwrap_err();
+    assert!(unnamed.to_string().contains("--pq-key or --attestation"), "{unnamed:#}");
 }

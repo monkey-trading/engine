@@ -43,10 +43,9 @@ replaces a failed operator within minutes, as
 The copy a standby or a rotation-set member goes on from stands only under the outgoing operator's identity as
 its own followers checked it, never as the copy alone shows it. With the operator's trading server's ML-DSA key
 checked, the copy must hold that operator's `pq` seals, and one that holds none is refused: its seals were stripped, or the
-operator failed before its first. With an identity checked that names no ML-DSA key, the alpha deployment's,
-the copy's last command stands as it did before the seals. With no identity checked, a promoted member builds
-its copy again under the key a follower of it checked, and refuses the promotion, under Critical
-`promotion_start_refused`, when it holds none; the next promotion passes it. A member seals the key its followers
+operator failed before its first. With no identity checked, a promoted member builds its copy again under the key a
+follower of it checked, and refuses the promotion, under Critical `promotion_start_refused`, when it holds none; the
+next promotion passes it. A member seals the key its followers
 checked with its standby keys, so a member restarted while the operator is down still holds it, until the vault's
 signer epoch moves past it to an epoch other than the one the member's own promotion opened.
 
@@ -96,10 +95,6 @@ trading server or with the operator.
    poll_interval = "30s"
    ```
 
-   For the alpha deployment alone, whose releases attest no ML-DSA key, leave `pq_key_id` out and
-   set `alpha_classical = true`: the standby then follows by ECDSA alone. Never set it for another
-   deployment.
-
    A production build refuses `standby.danger_accept_invalid_certs`.
 
    With `operator.rotation_enabled = true`, the standby does not keep to `operator` and `enclave`.
@@ -131,11 +126,8 @@ trading server or with the operator.
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin) describes.
    `verify-attestation` exits with status 0 and prints
    `verified: release …, enclave 0x… and ML-DSA key 0x…, config …`: the key id goes in `pq_key_id`. The
-   last command prints the enclave address to put in `enclave`. For the alpha deployment, whose releases from before the hybrid identity attest v1
-   bundles, add `--classical-only`. Never add it for another deployment, whose attestations are v2
-   bundles: the flag lets a server drop its ML-DSA key by serving an earlier attestation of the same
-   address. **Keep `op.json` and the release manifest.** A replay across a change of signer needs one
-   attestation per signer.
+   last command prints the enclave address to put in `enclave`. **Keep `op.json` and the release
+   manifest.** A replay across a change of signer needs one attestation per signer.
 
 3. Start the standby. On this ordinary host, the webhook URLs come from the environment.
 
@@ -318,10 +310,7 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
 
     `new.json` is the new enclave's attestation, `release.toml` is your release's manifest, and `<name>`
     is the product under which AMD's key distribution service issues the host's certificates: `Milan`, or
-    `Genoa` for a Genoa, Bergamo or Siena host. The replay ends with `verified:`. For the alpha
-    deployment, whose releases from before the hybrid identity attest v1 bundles, add `--classical-only`.
-    Never add it for another deployment, whose attestations are v2 bundles: the flag lets a server drop
-    its ML-DSA key by serving an earlier attestation of the same address.
+    `Genoa` for a Genoa, Bergamo or Siena host. The replay ends with `verified:`.
 
 11. Take over the admin key. From the promotion's effective time, the seven-day notice plus the
     finality margin, your admin key is the operator's. Until then, administrative instructions stay
@@ -481,8 +470,8 @@ operator's admin key, and the people who can sign the timelock calls.
    cap.
 
 4. Boot the fallback on its own host, with the published log from a standby's copy or a mirror, and
-   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, or
-   `setSigner($NEW)` on the alpha vault, as steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
+   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, as
+   steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
 
    **Changes the live system.** The owner must approve the deployment and the contract call.
 

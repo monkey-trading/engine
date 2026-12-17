@@ -54,9 +54,8 @@ fn a_tagged_log_head_message_from_the_followed_enclave_is_taken() {
     assert_eq!(link.signed(), Some(signed), "the stream's head is kept for relaying");
 }
 
-/// A head whose ML-DSA half is missing or is another head's is refused, and nothing of it is kept: only an
-/// identity configured for the alpha deployment takes a head its release signed with ECDSA alone, with no ML-DSA
-/// half.
+/// A head whose ML-DSA half is missing or is another head's, or that its signer signed with ECDSA alone, is refused,
+/// and nothing of it is kept.
 #[test]
 fn a_log_head_whose_ml_dsa_half_is_not_the_followed_enclaves_is_refused() {
     let cfg = config();
@@ -71,15 +70,14 @@ fn a_log_head_whose_ml_dsa_half_is_not_the_followed_enclaves_is_refused() {
         assert!(format!("{refused:#}").contains("is not the followed enclave"), "{refused:#}");
         assert_eq!(link.signed(), None, "a refused head is not kept");
     }
-    // The alpha's release signs the head's digest with ECDSA alone and sends no ML-DSA half.
+    // A head signed over its digest with ECDSA alone, and sent with no ML-DSA half, is refused.
     let vault = Address::from(cfg.custody.vault.parse::<AccountId>().unwrap().0);
     let mut classical = message.clone();
     classical["signature"] =
         EnclaveKey::test_key().sign_digest(signed.head.digest(cfg.custody.chain_id, vault, 2)).into();
     classical.as_object_mut().unwrap().remove("pq_signature");
     let link = crate::liveness::link::Copy::default();
-    let alpha = Signer::classical_only(EnclaveKey::test_key().address());
-    signed_head(&link, classical.clone(), &cfg, (&followed, &alpha)).unwrap();
-    assert_eq!(link.signed().map(|kept| kept.head), Some(signed.head), "the alpha's identity reads ECDSA alone");
-    assert!(signed_head(&link, classical, &cfg, (&followed, &signer())).is_err(), "a hybrid identity refuses it");
+    let refused = signed_head(&link, classical, &cfg, (&followed, &signer())).unwrap_err();
+    assert!(format!("{refused:#}").contains("no signed head"), "{refused:#}");
+    assert_eq!(link.signed(), None, "a refused head is not kept");
 }

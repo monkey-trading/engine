@@ -111,7 +111,7 @@ fn late_config(dir: &std::path::Path, bucket: &StandIn) -> crate::watch::WatchCo
     (cfg.custody.chain_id, cfg.custody.vault) = (DOMAIN.chain_id, DOMAIN.vault.to_string());
     cfg.follow.operators = vec!["https://127.0.0.1:9".to_owned()];
     cfg.follow.bucket = Some(bucket.url.to_string());
-    cfg.follow.pq_key_id = Some(B256::from(EnclaveKey::test_key().pq_public_key().key_id()));
+    cfg.follow.pq_key_id = B256::from(EnclaveKey::test_key().pq_public_key().key_id());
     cfg.log_grace = Duration::ZERO;
     cfg
 }

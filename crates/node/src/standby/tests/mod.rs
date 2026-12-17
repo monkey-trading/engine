@@ -330,8 +330,7 @@ fn standby_section(port: u16) -> StandbySection {
         operator: format!("http://127.0.0.1:{port}"),
         mirrors: Vec::new(),
         enclave: enclave(),
-        pq_key_id: Some(engine_core::eip712::B256::from(EnclaveKey::test_key().pq_public_key().key_id())),
-        alpha_classical: false,
+        pq_key_id: engine_core::eip712::B256::from(EnclaveKey::test_key().pq_public_key().key_id()),
         poll_interval: Duration::from_millis(50),
         danger_accept_invalid_certs: false,
     }

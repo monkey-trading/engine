@@ -140,8 +140,7 @@ fn following(copy: &std::path::Path, bucket: &StandIn, failed: bool) -> Followin
         operators: vec!["https://127.0.0.1:9".to_owned()],
         mirrors: Vec::new(),
         bucket: None,
-        pq_key_id: None,
-        alpha_classical: true,
+        pq_key_id: B256::from(EnclaveKey::test_key().pq_public_key().key_id()),
         danger_accept_invalid_certs: true,
     };
     let deployment = Deployment { chain_id: 31_337, vault: engine_core::types::AccountId([0; 20]) };

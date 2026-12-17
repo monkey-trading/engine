@@ -138,7 +138,7 @@ impl Following {
         let mut keys = keys(follow);
         let expect =
             match keys.signer(&deployment, &followed(follow, &follow.operators[0], enclave, bucket.as_ref())).await {
-                Ok(signer) => vec![(enclave, signer.pq_key().cloned())],
+                Ok(signer) => vec![(enclave, Some(signer.pq_key().clone()))],
                 Err(e) => {
                     warn!("the operator's ML-DSA key could not be read, so the replica takes it from the log: {e:#}");
                     Vec::new()
@@ -327,19 +327,12 @@ fn followed(follow: &FollowSection, origin: &str, enclave: AccountId, bucket: Op
     }
 }
 
-/// What a check of the copy expects of the operator's ML-DSA key: the configured id, or none for the alpha.
+/// What a check of the copy expects of the operator's ML-DSA key: the configured id.
 fn identities(follow: &FollowSection, enclave: AccountId) -> Identities {
-    let expected = match follow.pq_key_id {
-        Some(id) => Expected::KeyId(id.0),
-        None => Expected::Classical,
-    };
-    [(enclave, expected)].into()
+    [(enclave, Expected::KeyId(follow.pq_key_id.0))].into()
 }
 
-/// Where the operators' ML-DSA key comes from: the id the config names, or none for the alpha.
+/// Where the operators' ML-DSA key comes from: the id the config names.
 fn keys(follow: &FollowSection) -> OperatorKeys {
-    match follow.pq_key_id {
-        Some(id) => OperatorKeys::named(id),
-        None => OperatorKeys::classical(),
-    }
+    OperatorKeys::named(follow.pq_key_id)
 }
