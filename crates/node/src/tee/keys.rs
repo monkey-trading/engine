@@ -134,13 +134,12 @@ impl SealedEnd {
     }
 }
 
-/// A signer's identity as a promotion confirmed it: its address and ML-DSA-65 public key in standard base64, or none
-/// for a classical identity.
+/// A signer's identity as a promotion confirmed it: its address and ML-DSA-65 public key in standard base64.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SealedIdentity {
     pub signer: AccountId,
-    pub pq_public_key: Option<String>,
+    pub pq_public_key: String,
 }
 
 /// An operator's ML-DSA-65 key a member's follower checked, in standard base64, with the vault's signer and signer
@@ -276,16 +275,16 @@ impl KeySet {
 }
 
 impl SealedIdentity {
-    /// `signer`'s identity, with its ML-DSA-65 key `key`, or none for a classical identity.
-    pub(crate) fn of(signer: AccountId, key: Option<&PqPublicKey>) -> Self {
-        Self { signer, pq_public_key: key.map(PqPublicKey::to_base64) }
+    /// `signer`'s identity, with its ML-DSA-65 key `key`.
+    pub(crate) fn of(signer: AccountId, key: &PqPublicKey) -> Self {
+        Self { signer, pq_public_key: key.to_base64() }
     }
 
-    /// The ML-DSA-65 key the identity names, or none for a classical identity.
+    /// The ML-DSA-65 key the identity names.
     /// Error cases:
     /// - the key is not 1,952 bytes of standard base64
-    pub(crate) fn key(&self) -> anyhow::Result<Option<PqPublicKey>> {
-        let key = self.pq_public_key.as_deref().map(PqPublicKey::from_base64).transpose();
+    pub(crate) fn key(&self) -> anyhow::Result<PqPublicKey> {
+        let key = PqPublicKey::from_base64(&self.pq_public_key);
         key.with_context(|| format!("the sealed ML-DSA-65 key of {}", self.signer))
     }
 }
@@ -365,19 +364,22 @@ mod tests {
         keys.promotion_end = Some(SealedEnd { seq, index: 2, link, lines: link });
         let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
         assert_eq!(restored.promotion_end, keys.promotion_end);
-        // And the outgoing signer's identity, its ML-DSA-65 key or none.
+        // And the outgoing signer's identity, with its ML-DSA-65 key.
         assert!(encoded.get("promotion_outgoing").is_none(), "a set with no outgoing identity names one: {encoded}");
         let outgoing = EnclaveKey::test_key();
         let (signer, key) = (AccountId(outgoing.address()), outgoing.pq_public_key());
-        for identity in [SealedIdentity::of(signer, Some(key)), SealedIdentity::of(signer, None)] {
-            keys.promotion_outgoing = Some(identity.clone());
-            let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
-            assert_eq!(restored.promotion_outgoing, Some(identity));
-        }
-        let restored = restored_key(&keys);
-        assert_eq!(restored, None, "a classical identity names no key");
-        keys.promotion_outgoing = Some(SealedIdentity::of(signer, Some(key)));
-        assert_eq!(restored_key(&keys).as_ref(), Some(key));
+        let identity = SealedIdentity::of(signer, key);
+        keys.promotion_outgoing = Some(identity.clone());
+        let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
+        assert_eq!(restored.promotion_outgoing, Some(identity));
+        assert_eq!(&restored_key(&keys), key);
+        // An outgoing identity that names no ML-DSA key is none a promotion seals: a set holding one does not open.
+        let mut keyless = serde_json::to_value(&keys).unwrap();
+        keyless["promotion_outgoing"]["pq_public_key"] = serde_json::Value::Null;
+        assert!(
+            serde_json::from_value::<KeySet>(keyless).is_err(),
+            "a set whose outgoing identity names no key opened"
+        );
         // And the operator key a member's follower checked.
         assert!(encoded.get("held_operator_key").is_none(), "a set with no checked key names one: {encoded}");
         let checked = SealedOperatorKey { enclave: signer, epoch: 3, pq_public_key: key.to_base64() };
@@ -387,7 +389,7 @@ mod tests {
     }
 
     /// The ML-DSA-65 key the outgoing identity sealed with `keys` names, once they are sealed and opened again.
-    fn restored_key(keys: &KeySet) -> Option<PqPublicKey> {
+    fn restored_key(keys: &KeySet) -> PqPublicKey {
         let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(keys).unwrap()).unwrap();
         restored.promotion_outgoing.expect("an outgoing identity").key().unwrap()
     }

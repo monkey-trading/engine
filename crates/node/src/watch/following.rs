@@ -138,7 +138,7 @@ impl Following {
         let mut keys = keys(follow);
         let expect =
             match keys.signer(&deployment, &followed(follow, &follow.operators[0], enclave, bucket.as_ref())).await {
-                Ok(signer) => vec![(enclave, Some(signer.pq_key().clone()))],
+                Ok(signer) => vec![(enclave, signer.pq_key().clone())],
                 Err(e) => {
                     warn!("the operator's ML-DSA key could not be read, so the replica takes it from the log: {e:#}");
                     Vec::new()

@@ -178,7 +178,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // the promotion, so the restart keeps the copy. The outgoing signer's identity, which no entry of the copy
         // binds, is sealed beside it for every restart. Lines a read could not know (`journal::lines`) bind nothing.
         if let Some((at, link)) = follower.replica().end() {
-            let sealed = identity.as_ref().map(|(signer, key)| SealedIdentity::of(*signer, key.as_ref()));
+            let sealed = identity.as_ref().map(|(signer, key)| SealedIdentity::of(*signer, key));
             let lines = follower.lines().unwrap_or(B256::ZERO);
             keys.end_promotion_at(SealedEnd { seq: at.seq, index: at.index, link, lines }, sealed);
         }

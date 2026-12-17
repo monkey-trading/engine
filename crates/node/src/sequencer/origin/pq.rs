@@ -13,8 +13,8 @@
 //! of the log no MAC of the enclave's binds, an archive's or a copy another signer wrote, is a candidate that never
 //! verifies a seal, so it is never adopted, never conflicts with the identity, and blocks no genuine one, which waits
 //! beside it. A snapshot a replay goes on from carries the keys adopted and the candidates waiting at its checkpoint,
-//! the adopted ones meeting the identity expected (`meets`); a signer whose identity names no ML-DSA key is
-//! classical, and one the replay was given no identity for is unchecked.
+//! the adopted ones meeting the identity expected (`meets`), and a signer the replay was given no identity for is
+//! unchecked.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -33,8 +33,6 @@ pub enum Expected {
     Key(PqPublicKey),
     /// The key's id, the key coming from the log's `signer` entry.
     KeyId([u8; 32]),
-    /// No ML-DSA key: an outgoing signer's identity a promotion sealed with none (`KeySet::promotion_outgoing`).
-    Classical,
     /// The enclave's own key, in its own recovery: its seals verify under it, and from its first seal on each of its
     /// runs ends on one, but its runs before its first seal need no seal to come, as a log a release from before the
     /// seals handed over, or a start that stopped within a second of its first command, holds.
@@ -118,16 +116,11 @@ pub struct Coverage {
     pub after: u64,
     /// Whether every seal verified under a key the replay expected; otherwise the cover is unchecked.
     pub checked: bool,
-    /// Whether the replay was given identities, and none names an ML-DSA key.
-    pub classical: bool,
 }
 
 impl std::fmt::Display for Coverage {
-    /// "PQ-covered through seq N; M commands after it", or that the cover is unchecked or not required.
+    /// "PQ-covered through seq N; M commands after it", or that the cover is unchecked.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.classical {
-            return f.write_str("PQ cover not required: the identities given name no ML-DSA key");
-        }
         if !self.checked {
             return f.write_str("PQ cover unchecked: no expected ML-DSA key for the log's signers");
         }
@@ -209,14 +202,14 @@ impl Cover {
     pub(crate) fn expected_keys(&self) -> BTreeMap<AccountId, PqPublicKey> {
         let keys = self.expected.iter().filter_map(|(signer, expected)| match expected {
             Expected::Key(key) | Expected::Own(key) => Some((*signer, key.clone())),
-            Expected::KeyId(_) | Expected::Classical => None,
+            Expected::KeyId(_) => None,
         });
         keys.collect()
     }
 
-    /// Whether the replay was given an identity for `signer` that requires its seals.
+    /// Whether the replay was given an identity for `signer`, which requires its seals.
     fn requires(&self, signer: &AccountId) -> bool {
-        matches!(self.expected.get(signer), Some(Expected::Key(_) | Expected::KeyId(_) | Expected::Own(_)))
+        self.expected.contains_key(signer)
     }
 
     /// The key `signer`'s seals verify under: the expected one, or the log's under the expected id or, with no
@@ -224,18 +217,14 @@ impl Cover {
     fn key(&self, signer: &AccountId) -> Option<&PqPublicKey> {
         match self.expected.get(signer) {
             Some(Expected::Key(key) | Expected::Own(key)) => Some(key),
-            Some(Expected::Classical) => None,
             Some(Expected::KeyId(_)) | None => self.keys.get(signer),
         }
     }
 
-    /// What the replay was given for `signer`: `Some(Some(key))` for an ML-DSA key, the expected one or the log's under
-    /// the expected id, `Some(None)` for a classical identity, `None` for none.
-    pub(crate) fn expected(&self, signer: &AccountId) -> Option<Option<PqPublicKey>> {
-        match self.expected.get(signer)? {
-            Expected::Classical => Some(None),
-            Expected::Key(_) | Expected::KeyId(_) | Expected::Own(_) => Some(self.key(signer).cloned()),
-        }
+    /// The ML-DSA key the replay was given for `signer`: the expected one, or the log's under the expected id once a
+    /// seal adopted it; `None` with no identity for `signer`, or none adopted under its id.
+    pub(crate) fn expected(&self, signer: &AccountId) -> Option<PqPublicKey> {
+        self.expected.contains_key(signer).then(|| self.key(signer).cloned()).flatten()
     }
 
     /// Takes a command at `seq`, sealed by `sealer` in `domain`, whose seal link is `link` and stamp `ts`, ending the
@@ -403,10 +392,9 @@ impl Cover {
 
     /// The cover so far, for a replay that goes on.
     pub(crate) fn coverage(&self) -> Coverage {
-        let required = self.expected.keys().any(|signer| self.requires(signer));
+        let required = !self.expected.is_empty();
         let checked = required && self.unchecked == 0 && self.sealed_by.keys().all(|signer| self.requires(signer));
-        let classical = !self.expected.is_empty() && !required;
-        Coverage { through: self.sealed.map(|sealed| sealed.seq), after: self.after, checked, classical }
+        Coverage { through: self.sealed.map(|sealed| sealed.seq), after: self.after, checked }
     }
 
     /// The last seal `signer` wrote in the log, for its next seal's `previous`.

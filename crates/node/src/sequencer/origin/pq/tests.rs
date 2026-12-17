@@ -100,7 +100,7 @@ fn a_log_whose_every_run_ends_on_a_seal_is_covered_through_its_last_seal() {
     log.command().unwrap();
     log.cover.finish().unwrap();
     let coverage = log.cover.coverage();
-    assert_eq!(coverage, Coverage { through: Some(2), after: 2, checked: true, classical: false });
+    assert_eq!(coverage, Coverage { through: Some(2), after: 2, checked: true });
     assert_eq!(coverage.to_string(), "PQ-covered through seq 2; 2 commands after it");
 }
 
@@ -168,20 +168,6 @@ fn a_replay_with_no_identity_requires_nothing_and_reports_its_cover_unchecked() 
 }
 
 #[test]
-fn a_classical_identity_requires_no_seal() {
-    let mut log = Log::new(Some(Expected::Classical));
-    log.command().unwrap();
-    log.cover.checkpoint().unwrap();
-    log.command().unwrap();
-    let coverage = log.cover.finish().unwrap();
-    assert_eq!(coverage.to_string(), "PQ cover not required: the identities given name no ML-DSA key");
-    // A `signer` entry is a candidate the classical identity never adopts, and conflicts with nothing.
-    log.signer_entry().unwrap();
-    log.seal().unwrap();
-    assert!(log.cover.keys().is_empty(), "a classical signer's key was adopted");
-}
-
-#[test]
 fn an_expected_id_takes_the_key_from_the_signer_entry_and_requires_it() {
     let id = EnclaveKey::test_key().pq_public_key().key_id();
     let mut log = Log::new(Some(Expected::KeyId(id)));
@@ -230,7 +216,7 @@ fn a_floating_seal_covers_the_command_it_names_and_counts_those_after_it() {
     // The seal over seq 0 comes after seqs 1 and 2.
     let seal = log.sealed(0);
     log.take(&seal).unwrap();
-    assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true, classical: false });
+    assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true });
     assert_eq!(log.cover.last_command(&log.signer()).map(|command| command.seq), Some(2));
     assert_eq!(log.cover.last_command(&AccountId([9; 20])), None, "another key seals the command");
 }
@@ -248,7 +234,6 @@ fn an_expectation_stands_only_on_what_the_cover_took_under_its_key() {
     let own = log.key.pq_public_key().clone();
     assert!(!log.cover.expect(log.signer(), Expected::Key(other.clone())), "another key stood");
     assert_eq!(log.cover.expected(&log.signer()), None, "a key that stands nowhere was set");
-    assert!(!log.cover.expect(log.signer(), Expected::Classical), "a classical identity stood over seals");
     assert!(log.cover.expect(log.signer(), Expected::Key(own.clone())), "the entry's own key did not stand");
     // Seals taken with no key to verify them under stand under none.
     let mut log = Log::new(None);
@@ -339,8 +324,8 @@ fn a_resumed_replay_verifies_the_next_seal_under_the_key_its_snapshot_carries() 
 }
 
 /// A key a snapshot carries must meet the identity the replay expects of its signer, whether that is set before the
-/// replay goes on from the snapshot or after: another key, a key with another id, and any key for a classical signer
-/// are refused, the expected key stands, and a later `signer` entry with another key is no candidate at all.
+/// replay goes on from the snapshot or after: another key and a key with another id are refused, the expected key
+/// stands, and a later `signer` entry with another key is no candidate at all.
 #[test]
 fn a_carried_key_meets_the_identity_expected_before_or_after_the_resume() {
     let key = EnclaveKey::test_key().pq_public_key().clone();
@@ -353,7 +338,6 @@ fn a_carried_key_meets_the_identity_expected_before_or_after_the_resume() {
         (Expected::Key(other.clone()), "is not the expected"),
         (Expected::Own(other.clone()), "is not the expected"),
         (Expected::KeyId(other.key_id()), "is not the expected"),
-        (Expected::Classical, "names none of"),
     ];
     for (expected, said) in refusals {
         let refused = resume(&mut Log::new(Some(expected.clone()))).unwrap_err();

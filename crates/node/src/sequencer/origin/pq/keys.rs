@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
 
@@ -29,9 +29,6 @@ impl Cover {
     pub(crate) fn key_for(&self, seal: &PqSeal) -> Option<PqPublicKey> {
         if let Some(key) = self.key(&seal.signer) {
             return Some(key.clone());
-        }
-        if matches!(self.expected.get(&seal.signer), Some(Expected::Classical)) {
-            return None;
         }
         let candidates: Vec<&PqPublicKey> = self.candidates_of(&seal.signer).collect();
         match candidates[..] {
@@ -92,10 +89,9 @@ pub(crate) fn evicted(signers: &[AccountId]) -> usize {
 }
 
 /// Whether `key` meets `expected`, the identity expected of `signer` from outside the log: the expected key itself,
-/// or a key with the expected id, and for a classical identity none at all.
+/// or a key with the expected id.
 /// Error cases:
 /// - `key` is another key than the expected one, or its id another than the expected id
-/// - the identity names no ML-DSA key
 pub(super) fn meets(signer: &AccountId, expected: &Expected, key: &PqPublicKey) -> anyhow::Result<()> {
     match expected {
         Expected::Key(expected) | Expected::Own(expected) => ensure!(
@@ -110,7 +106,6 @@ pub(super) fn meets(signer: &AccountId, expected: &Expected, key: &PqPublicKey) 
             hex::encode(key.key_id()),
             hex::encode(id)
         ),
-        Expected::Classical => bail!("{signer} has an ML-DSA key, which its identity names none of"),
     }
     Ok(())
 }

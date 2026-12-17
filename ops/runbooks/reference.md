@@ -383,8 +383,9 @@ from the key itself, so a blob it holds is that key's and no other's.
    again, and deploy and check the key, as steps 2 and 3 do, in the store of any `setPqVerifier` scheduled since.
    Once it executes, `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC` prints `$PQ_KEY_ID`.
 
-A promotion by the operator schedule installs a standby key's address alone, and its epoch checks ECDSA
-alone, until standby keys carry an ML-DSA half.
+A promotion by the operator schedule installs the promoted standby key's pair, its address and the PQ key id
+its registration recorded, whose blob the registration stored; `promoteSigner` reverts with `NoPqKey` for a zero
+key id, as `setSigner` does.
 
 ## List the timelock's pending calls
 
