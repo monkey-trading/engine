@@ -251,4 +251,6 @@ fn regular_open(windows: &[Window], closed_dates: &[NaiveDate], t: NaiveDateTime
 }
 
 #[cfg(test)]
+mod opens_tests;
+#[cfg(test)]
 mod tests;

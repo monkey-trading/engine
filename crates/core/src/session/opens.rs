@@ -1,9 +1,9 @@
 //! The first open ahead of a shut market, found from the instants a schedule can turn open rather than minute by
-//! minute, so a span of a day costs a handful of checks.
+//! minute, so a span of a day costs a few checks a day of it.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDateTime, NaiveTime, Offset, TimeZone, Utc};
 
-use super::{MINUTES_PER_DAY, Schedule};
+use super::{MINUTES_PER_DAY, MS_PER_MINUTE, Schedule};
 use crate::types::Millis;
 
 impl Schedule {
@@ -11,14 +11,23 @@ impl Schedule {
     /// `None` if there is none, or for a schedule that is always open. A schedule turns open at a weekly window's open
     /// on its day, at a local midnight (where a closed date ends), at the end of a closure and at the start of a
     /// special session, so only those instants are checked: a few for each day of the span, whatever its length in
-    /// minutes. An open inside a local hour the clocks skip is not one of them.
+    /// minutes. Where the clocks change inside the span a venue can also turn open at the change itself, so that span
+    /// is walked a minute at a time, as `next_change` does.
     pub(crate) fn next_open_after(&self, after: Millis, limit: Millis) -> Option<Millis> {
         let Schedule::Weekly { tz, windows, closures, special_sessions, .. } = self else { return None };
         let local =
             |ts: Millis| DateTime::<Utc>::from_timestamp_millis(ts).map(|utc| utc.with_timezone(tz).naive_local());
+        let offset =
+            |ts: Millis| DateTime::<Utc>::from_timestamp_millis(ts).map(|utc| utc.with_timezone(tz).offset().fix());
+        if offset(after)? != offset(limit)? {
+            return (after.div_euclid(MS_PER_MINUTE) + 1..=limit.div_euclid(MS_PER_MINUTE))
+                .map(|minute| minute * MS_PER_MINUTE)
+                .find(|at| self.is_open(*at) && !self.is_open(*at - 1));
+        }
         let (first, last) = (local(after)?.date() - Duration::days(1), local(limit)?.date() + Duration::days(1));
+        let near = |at: &NaiveDateTime| (first..=last).contains(&at.date());
         let mut candidates: Vec<NaiveDateTime> =
-            closures.iter().map(|p| p.to).chain(special_sessions.iter().map(|p| p.from)).collect();
+            closures.iter().map(|p| p.to).chain(special_sessions.iter().map(|p| p.from)).filter(near).collect();
         let mut day = first;
         while day <= last {
             candidates.push(day.and_time(NaiveTime::MIN));
