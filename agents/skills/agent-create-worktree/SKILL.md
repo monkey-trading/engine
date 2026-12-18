@@ -62,7 +62,7 @@ elif [ -n "$PR" ]; then
 else
   DEFAULT="$(git -C "$REPO_ROOT" symbolic-ref --quiet --short refs/remotes/origin/HEAD \
     || echo "origin/$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)")"
-  git -C "$REPO_ROOT" worktree add -b "$BRANCH" "$WT_PATH" "${BASE:-$DEFAULT}"   # new branch
+  git -C "$REPO_ROOT" worktree add --no-track -b "$BRANCH" "$WT_PATH" "${BASE:-$DEFAULT}"   # new branch, tracking nothing
   rm -f "$REPO_ROOT/agents/.processes/fixes/$BRANCH.md"                          # no stale fix notes (git-workflow)
 fi
 ```
@@ -110,6 +110,9 @@ git -C "$REPO_ROOT" worktree prune
 - Never overwrite an existing worktree path, and never force a branch that is checked out
   elsewhere. The one reuse is moving a clean, detached review tree to the PR's new head.
 - Base a new branch on the repo's default branch unless told otherwise.
+- A new branch tracks nothing (`--no-track`), so it needs no `git branch --unset-upstream`. Change a
+  branch's settings only as `git -C "$WT_PATH" ...`, never after a `cd`: a `cd` that fails leaves the
+  command in the main checkout, where it changes `main`.
 - Never point `CARGO_TARGET_DIR` at a directory another worktree builds into. Cargo names each
   workspace member's artifacts by its path relative to the workspace root and judges a crate fresh
   when its sources are older than its artifact, so a worktree checked out before another's build
