@@ -706,7 +706,8 @@ least value closed.
 If none would, the engine looks at your equity less the close-out level. For each position or group,
 it calculates how much closing that position or group would change this amount, for each dollar of
 value closed. It closes the one that raises the amount most for each dollar closed. When every one
-would lower the amount, it closes the one that lowers it least for each dollar closed.
+would lower the amount, the engine closes the one that lowers the amount least for each dollar
+closed.
 
 The positions in a group are closed together while all of them can be traded. A position in a market
 that is closed or has no price waits until the market can be traded again. Meanwhile, the other
