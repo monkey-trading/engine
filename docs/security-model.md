@@ -1264,9 +1264,12 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The disk figures are for the operator, who runs the host. No engine rule, checkpoint, client
   answer or signature depends on them. A host that fills or stalls the log's disk is caught by
   `log_sync_held`, not by these figures.
-- Four writes run on the thread that processes instructions, outside the 5-second limit. They are
-  the snapshot capture's sync, the checkpoint's catalog maintenance, a rotation's catalog fold, and
-  a handover's segment seal. A hold there also stops sequencing, and raises `sequencer_stalled`.
+- Four writes run on the thread that processes instructions, outside the 5-second limit. A hold
+  there also stops sequencing, and raises `sequencer_stalled`. The four writes are these:
+  - the snapshot capture's sync;
+  - the checkpoint's catalog maintenance;
+  - a rotation's catalog fold;
+  - a handover's segment seal.
 - What a hold can gain the host is limited as its ordinary trading is. Its instructions are still
   priced at their timestamps under the size, stress and toxicity rules. The house's exposure caps
   still limit what it can open.
@@ -2287,8 +2290,14 @@ approves an award. The engine rejects the command that approves one, or that mov
 when the operator signs it or the trading server sends it. It rejects it in every state, and the
 fast path rejects both.
 
-An award's amount must be the scale's amount for its severity: 250,000 USDC for Critical, 50,000 for
-High, 10,000 for Medium and 1,000 for Low.
+An award's amount must be the scale's amount for its severity:
+
+| Severity | Award |
+| --- | --- |
+| Critical | 250,000 USDC |
+| High | 50,000 USDC |
+| Medium | 10,000 USDC |
+| Low | 1,000 USDC |
 
 Each staking period's close that distributes pays the queue of awards first, oldest first. It pays
 up to the lesser of 5% of its distributable excess and 50,000 USDC. A vote may move that cap to
@@ -2673,14 +2682,17 @@ Known limits:
 
 ## The enclave and its keys
 
-The trading server runs inside an SEV-SNP enclave built from a reproducible image. Its attestation
-report binds four values: the enclave's signing address, the id of its ML-DSA-65 key, the SHA-256
-hash of its configuration file, and the hash of its TLS key. An attestation report produced for a
-peer is also called a quote.
+The trading server runs inside an SEV-SNP enclave built from a reproducible image. The enclave's
+attestation report binds four values:
 
-`engine verify-attestation`, and the browser build of the same code, check a report against a
-release manifest. They check its certificate chain, measurement, policy, CPU model, firmware
-versions and configuration.
+- the enclave's signing address;
+- the id of its ML-DSA-65 key;
+- the SHA-256 hash of its configuration file;
+- the hash of its TLS key.
+
+An attestation report produced for a peer is also called a quote. `engine verify-attestation`, and
+the browser build of the same code, check a report against a release manifest. They check its
+certificate chain, measurement, policy, CPU model, firmware versions and configuration.
 
 ### CPU models and firmware
 
@@ -3225,8 +3237,13 @@ key. The ML-DSA-65 half signs the text `engine.hybrid.v1` and that digest.
 Each file carries the ML-DSA-65 public key. A verifier takes it only as the key of an id that it
 fixed before reading the file.
 
-Four readers take a daily snapshot only under the pair that the vault records for its checkpoint: a
-start, a member's replica, a standby's copy and a handover successor's copy.
+Four readers take a daily snapshot only under the pair that the vault records for its checkpoint:
+
+- a start;
+- a member's replica;
+- a standby's copy;
+- a handover successor's copy.
+
 [The published log](#the-published-log) describes this. A trading server's start takes a recovery
 file only under a `[snapshots]` pin, which names the pair.
 
