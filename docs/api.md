@@ -501,10 +501,10 @@ describes.
 ### When an answer is unsigned
 
 The server signs its time only while that time is trustworthy. It takes its clock from signed
-readings from independent Roughtime servers and checks it against them. While the latest reading is
-more than 60 seconds old, or while its clock is more than `time.max_drift` from it, the server signs
-nothing. Its answers then go out without `X-Engine-Signature` or `X-Engine-Signature-PQ`, and its
-signed stream connections close.
+readings from independent Roughtime servers and checks it against them. The server signs nothing
+while the latest reading is more than 60 seconds old. It also signs nothing while its clock is more
+than `time.max_drift` from that reading. Its answers then go out without `X-Engine-Signature` or
+`X-Engine-Signature-PQ`, and its signed stream connections close.
 
 Some answers are produced before the signing step and are never signed:
 
@@ -548,9 +548,10 @@ proxy that the operator lists under `[api.proxy_protocol]`, the client is the ad
 proxy's PROXY protocol v2 header names.
 
 A credited account's request rate depends on its volume tier, which depends on the volume it has
-traded over the last 30 days. Each of its buckets holds the number of seconds of its rate that
-`api.request_bursts` sets. The production template sets 2 seconds, and a production build refuses
-more than 5. The production trading settings set these rates:
+traded over the last 30 days. Each of the account's buckets holds as many requests as its rate
+allows in the number of seconds that `api.request_bursts` sets. The production template sets 2
+seconds, and a production build refuses more than 5. The production trading settings set these
+rates:
 
 | Volume tier | Signed requests a second |
 | --- | --- |
@@ -844,8 +845,8 @@ window for a reopening price. Each entry gives the reason and source counts of t
 `pricing`.
 
 While the server's time is not trustworthy, it signs nothing, so the answer to this route arrives
-unsigned. A client takes an unsigned `/v1/status`, or a signed stream that closes, as that state,
-and reads the unsigned body for the cause.
+unsigned. A client takes an unsigned `/v1/status`, or a signed stream that closes, as a sign that
+the server's time is not trustworthy, and reads the unsigned body for the cause.
 
 ### Status notice
 
@@ -1089,10 +1090,10 @@ Each event carries its `cursor`, the sequence number of the command that produce
 index among that command's events, written `<seq>:<index>`. It also carries `ts`, the time at which
 the command was processed, and then the event's own fields.
 
-`retained_from_ms` is where the history begins: the index holds every event from that time on, and
-none before it. It is the time of the newest command the index holds less `history.retention`, so it
-moves forward as commands arrive, and it is `null` until the index holds a command. A log younger
-than the retention holds no event before its first command, so its history begins there.
+`retained_from_ms` is where the history begins. The index holds every event from that time on, and
+none before it. It is the time of the newest command that the index holds, less `history.retention`.
+It therefore moves forward as commands arrive. It is `null` until the index holds a command. A log
+younger than the retention holds no event before its first command, so its history begins there.
 
 | Parameter | Meaning |
 | --- | --- |
@@ -1140,8 +1141,8 @@ past every event that the command logged and past its `financing` events.
 
 Each `binary_filled` and `binary_payout` event also carries `question`, which names the bet the row
 is on, so a client can show it once the strike has settled and left `GET /v1/binaries`. The server
-keeps each strike's terms from its `binary_listed` event, for a strike that settled before it
-started as for one that is open.
+keeps each strike's terms from its `binary_listed` event, for a strike that settled before the
+server started, as for one that is open.
 
 | Field | Meaning |
 | --- | --- |
@@ -1157,10 +1158,10 @@ the enclave holds, chained to the line before it. A line that the host changed i
 served. The server drops it, with the lines after it, and reads them again from the log.
 
 The question reads "does `underlying`'s index settle at or above `strike` at `expiry_ms`". The row
-gives the side it is on. `binary_payout`'s `qty` is positive for yes and negative for no.
-`binary_filled`'s `held` is the contracts held after the fill, with the same sign, and its `side` is
-the order's side. `question` is `null` when the server holds no terms for the strike, as for a
-strike listed before the history it keeps begins.
+gives the side that the holder is on. `binary_payout`'s `qty` is positive for yes and negative for
+no. `binary_filled`'s `held` is the contracts held after the fill, with the same sign, and its
+`side` is the order's side. `question` is `null` when the server holds no terms for the strike, as
+for a strike listed before the history it keeps begins.
 
 The index keeps events for the period that `history.retention` sets, counted back from the newest
 command. That period is 30 days in production. The log keeps every event, so an older event is in
@@ -1195,9 +1196,9 @@ A proof holds:
 leaf and node hashes.
 
 The route answers only once the command is durable in the log. The server keeps in memory the
-charges of the newest sixteen commands that ran a rollover or paid binary holders. That is a week of
-each while no expiry takes more than one command to pay. It stores older charges for the period that
-`history.retention` sets.
+charges of the newest sixteen commands that ran a rollover or paid binary holders. Sixteen commands
+cover a week of rollovers and settlements, provided that each expiry is paid in one command. It
+stores older charges for the period that `history.retention` sets.
 
 The route answers 404 for a command that is not yet durable, that charged nothing, or whose charges
 the server no longer holds. After a start from a daily snapshot, it also answers 404 for a command
@@ -1431,11 +1432,14 @@ rejection reason:
 {"type": "multi_order_rejected", "account": "0x…", "leg": 1, "reason": {"kind": "slippage", "quoted": "4000", "live": "3999.6", "slippage_bps": 1}}
 ```
 
-A rejected order leaves the account, its markets and the house as they were: no leg fills and
-nothing a leg changed stays. A request that the server refuses before it reaches the log uses no
-nonce. Nor does one that the engine rejects for a nonce that is not the signing key's next, or for
-the protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any other
-`multi_order_rejected` in the log has used its nonce, including an expiry or screening rejection.
+A rejected order leaves the account, its markets and the house as they were. No leg fills, and
+nothing that a leg changed stays.
+
+A request that the server refuses before it reaches the log uses
+no nonce. Nor does one that the engine rejects for a nonce that is not the signing key's next, or
+for the protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any
+other `multi_order_rejected` in the log has used its nonce, including an expiry or screening
+rejection.
 
 ### Closing positions
 
@@ -1636,8 +1640,9 @@ the index at the order's execution.
 The index that a trailing stop follows is the one at which the market trades. A high or low made
 while the market is shut, unpriced or without its FX price therefore moves no stop.
 
-A market holds at most 100,000 trailing stops. It refuses a new one while the record of its prices
-holds 10,000 entries for the stop's side, and the index is not at or beyond the newest.
+A market holds at most 100,000 trailing stops. It also rejects a new trailing stop when two things
+hold together. The market's record of prices holds 10,000 entries for the stop's side, and the index
+is not at or beyond the newest entry.
 
 A limit or stop order may find the market full when it fills, or find no valid price for its first
 stop. The order then takes effect without its trailing stop. `position_levels_removed` names
@@ -1736,10 +1741,9 @@ registered for a sub-account trades for that sub-account only. A sub-account's r
 deposits to its address are screened as its owner's, and `/v1/accounts/{address}/eligibility`
 answers the owner's class for it.
 
-A sub-account cannot withdraw: the owner moves its cash to the
-main account and withdraws there. A deposit to a sub-account's address is credited to it once that
-sub-account is open; until then it waits as a pending deposit, which the opening lets the server
-retry.
+A sub-account cannot withdraw. The owner moves its cash to the main account and withdraws there. A
+deposit to a sub-account's address is credited to it once that sub-account is open. Until then the
+deposit waits as a pending deposit, and the opening lets the server retry it.
 
 A sub-account's standing is its owner's. The account endpoint's `volume` and `toxicity` for a
 sub-account are its owner's, counted across every account of the owner. The owner alone holds the
@@ -1946,9 +1950,10 @@ by minutes. An authorisation that waits out the cap therefore has those minutes 
 checkpoint is a day old.
 
 Once an authorisation expires, its account asks for a new one. The new one proves against the same
-checkpoint and is not capped, unless the server has restarted or a daily turn has handed over since.
-A start proves every unpaid approval again at the start's own checkpoint. The new authorisation then
-waits for that checkpoint's window and, past the cap, until that checkpoint is a day old.
+checkpoint and is not capped. That changes after a restart of the server, or after a daily turn has
+handed over. A start proves every unpaid approval again at the start's own checkpoint. The new
+authorisation then waits for that checkpoint's window and, past the cap, until that checkpoint is a
+day old.
 
 A client compares `uncapped_from` with the authorisation's `expires_at`. Block time may run ahead of
 the server's time, so an authorisation can expire before its checkpoint is a day old. It is then
@@ -1977,11 +1982,11 @@ field takes one of three values, and a client should treat any other value as a 
   `null` while no check of such a checkpoint is due yet, as before such a checkpoint is written.
   It is also `null` while the check of an earlier checkpoint is asked for first.
 
-  The check usually lands while that checkpoint is on its way to the vault. The approval is then
+  The check usually completes while that checkpoint is on its way to the vault. The approval is then
   signed as soon as the vault holds the checkpoint.
 - `boundary`: nobody has taken the current turn yet, or this server does not hold it. It names the
   `turn` whose start will check the approval, and that turn's `boundary_ms`.
-- `installation`: rotation is off, no turn after the last drawn `turn` is assigned, and this server
+- `installation`: rotation is off, and the last drawn `turn` is the last turn assigned. This server
   does not hold that turn. No check that this server asks for therefore covers the approval. It
   waits for the timelock's installation of an operator, which ends the turns.
 
@@ -2142,8 +2147,8 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 - `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown. It also holds
   `remirror` while a log whose genesis carried another log's state is still mirroring the staking
   contract's events again. `remirror` names `through_block`, the frontier to which the log mirrors
-  them, and `staked_total`, the total staked that it reaches there. Until then, the stake figures
-  are partial and no epoch closes.
+  them, and `staked_total`, the total staked that it reaches there. Until the mirroring reaches that
+  frontier, the stake figures are partial and no staking period closes.
 - `distribution`: the distribution schedule, the house's net asset value, its liquidity floor,
   `excess_usd`, and the current `epoch`. `excess_usd` is the amount the engine would distribute at
   the last account scan.
@@ -2382,7 +2387,7 @@ bucket, in US dollars, summed. It is positive when they paid the house more than
 and negative when they received more.
 
 Each rollover counts at the time it charged for. A rollover logged under protocol versions up to V79
-is the exception: it counts at the time of the command that applied it. A bucket with no rollover
+is the exception. It counts at the time of the command that applied it. A bucket with no rollover
 has no entry. The sum covers the rows that the rollover charged, so a market with no open positions
 at a rollover has no entry for it.
 
@@ -2735,8 +2740,7 @@ chain point.
 
 A message of 64 KiB or more goes alone. The server first sends a bare chain point over
 the frames before it, as described below, and the message's own frame is a chain point. However
-slow the client's link, no frame therefore waits behind a long transfer for its point. No frame
-waits for one.
+slow the client's link, no frame therefore waits behind a long transfer for its point.
 
 A client may show a frame as soon as its ECDSA signature verifies, and holds it as confirmed once a
 chain point covers it. The client requires chain points because the attestation it verified names
@@ -2773,7 +2777,8 @@ bare point, in milliseconds on one monotonic clock. The file holds one arrival a
 of the saved lines, and the deadline is checked against them. `--heartbeat-interval-ms` gives the
 server's heartbeat interval, 5,000 by default.
 
-Without `--arrivals`, only the chain points and the 512-frame budget are checked. It prints
+Without `--arrivals`, only the chain points and the 512-frame budget are checked.
+`engine verify-frames` prints
 `verified: <count> frames, n 0 to <last>, signed by 0x… and ML-DSA key 0x…; confirmed through n <c>`,
 followed by `, n <first> to <last> unconfirmed` when the saved connection ends after its last chain
 point.
