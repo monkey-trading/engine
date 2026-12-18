@@ -317,8 +317,9 @@ The limits follow, by subject.
   part already held counts as no older than the last holding time of the curve that the log launched
   with. This holds whatever curve is current.
 - The volume tier table changes only after seven days' notice, and it keeps its launch tiers. A
-  tier's day divisor is the number of days over which its threshold must be traded. Its best-price
-  share sets where an account's first spread band ends, as a share of the market's own first band.
+  tier's day divisor is the least number of trading days over which its threshold can be reached.
+  Its best-price share sets where an account's first spread band ends, as a share of the market's
+  own first band.
 - No volume threshold or day divisor falls below its launch value, and no best-price share rises
   above its launch value.
 - At every tier and position size, each market's spread stays between that tier's launch spread and
