@@ -83,3 +83,5 @@ to `main` and the nightly run each run every job.
 - Read every check result before pushing. Never chain checks and the push in one command: a
   pipeline or a grep over a log can exit zero on a failed run.
 - Force-push only your own unreviewed history, and only with `--force-with-lease`.
+- Push a new branch the first time with `git push -u origin HEAD`, which tracks its own remote
+  branch.
