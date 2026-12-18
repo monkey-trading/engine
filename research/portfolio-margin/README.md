@@ -11,7 +11,7 @@ US100 and US30. At volume tier 2, a hedged pair's initial requirement falls by 2
 
 The study leaves crypto and US shares out, because a hedged pair there would save only 10%, below
 the 15% at which a group is worth its parameters. A position that offsets nothing keeps exactly the
-margin it has today. Every value here is proposed. The trading server computes the portfolio
+margin it has now. Every value here is proposed. The trading server computes the portfolio
 requirement and shows it on the account read, but nothing the engine decides depends on it, and the
 production configuration lists no group.
 
@@ -236,7 +236,7 @@ Consider a close-out level of 25%, half the launch level. The first band of per-
 falls short of the market's close-spread ceiling for 10 markets (`ceiling_shortfall.csv`). They are
 BTC-USD, ETH-USD, the four FX majors and four indices. BTC-USD's band then gives 25 bps against a
 30-bp ceiling. At 50% and 75%, no market falls short. The rule never raises a requirement above
-per-position margin, so it leaves these markets exactly as they are today.
+per-position margin, so it leaves these markets exactly as they are now.
 
 ### Other requirements compared
 
@@ -378,7 +378,7 @@ closed. For a single position, only the unmatched part of a market with a weeken
 leg pays the bands' spreads, and the 10% profit fee on its realised gain. An account that survives
 the week is closed at its end on the same terms. Any loss past the balance is the house's.
 
-A weekend gap starts at the last open hour before a closure of 40 hours or more. Under today's
+A weekend gap starts at the last open hour before a closure of 40 hours or more. Under the current
 bands, the weekend close-out runs only for a market with a weekend rate.
 
 The floor shares rest on hedged books:
@@ -420,7 +420,7 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - **Below one hour, the horizon is an approximation for every market but BTC-USD, ETH-USD and
   SOL-USD.** For the others, the hour's quantile is scaled by the square root of time or by the
   crypto grids' ratio. The 60-second behaviour of index, FX and metal markets is not measured.
-- **The standard is far inside today's bands.** The 60-second standard does not discipline the floor
+- **The standard is far inside the current bands.** The 60-second standard does not discipline the floor
   share. The floor shares rest instead on the simulator's hourly check, and on the allowance of 2
   times, which is the study's choice.
 - The hourly check reads each hour as one jump, which overstates loss past the balance several times
