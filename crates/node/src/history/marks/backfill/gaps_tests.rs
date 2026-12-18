@@ -22,11 +22,11 @@ const MIN: Millis = 60_000;
 #[test]
 fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     let (now, depth) = (NOW, 600 * MIN);
-    let held = |oldest, newest| Some(Span { oldest, newest });
+    let held = |oldest, newest| Some(Span { oldest, newest, seeded: true });
     let m1 = |held: Option<Span>| lacking(held.as_ref(), Resolution::M1, depth, now);
 
     let whole = m1(None);
-    assert_eq!((whole.ranges, whole.whole), (vec![(now - depth, now)], true));
+    assert_eq!((whole.ranges, whole.expects_bars), (vec![(now - depth, now)], true));
     // It reaches the depth and the present, or the bucket before it.
     assert!(m1(held(now - depth, now)).ranges.is_empty());
     assert!(m1(held(now - depth + MIN, now - MIN)).ranges.is_empty());
@@ -41,7 +41,11 @@ fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     );
     // A cache whose newest bucket is older than the depth lacks the whole of it, not more.
     let stale = m1(held(now - 2 * depth, now - depth - 5 * MIN));
-    assert_eq!((stale.ranges, stale.whole), (vec![(now - depth, now)], true));
+    assert_eq!((stale.ranges, stale.expects_bars), (vec![(now - depth, now)], true));
+    // A gap in a cache no provider seeded is a first fetch, so bars are expected of it; in a seeded one they may not be.
+    let live = Some(Span { oldest: now - 50 * MIN, newest: now, seeded: false });
+    assert!(lacking(live.as_ref(), Resolution::M1, depth, now).expects_bars);
+    assert!(!m1(held(now - 50 * MIN, now - 30 * MIN)).expects_bars);
 }
 
 /// A plan names each resolution's ranges, leaves out one that lacks nothing and holds a depth to the retention.
@@ -53,13 +57,13 @@ fn a_plan_leaves_out_a_resolution_that_lacks_nothing_and_asks_no_further_back_th
         (Resolution::H1, Duration::from_secs(3 * 3_600)),
         (Resolution::D1, Duration::ZERO),
     ];
-    let held = Held::from([(Resolution::M1, Span { oldest: now - 600_000, newest: now })]);
+    let held = Held::from([(Resolution::M1, Span { oldest: now - 600_000, newest: now, seeded: true })]);
     let planned = plan(&held, &depths, None, now).unwrap();
     let resolutions: Vec<_> = planned.iter().map(|lacking| lacking.resolution).collect();
     assert_eq!(resolutions, [Resolution::H1, Resolution::D1], "the 1m cache lacks nothing");
 
     let keeps = Retentions { s1: 0, m1: 100 * MIN, h1: 3_600_000, d1: None };
-    let held = Held::from([(Resolution::M1, Span { oldest: now - 100 * MIN, newest: now })]);
+    let held = Held::from([(Resolution::M1, Span { oldest: now - 100 * MIN, newest: now, seeded: true })]);
     let deep = [(Resolution::M1, Duration::from_secs(600 * 60))];
     assert!(plan(&held, &deep, Some(keeps), now).unwrap().is_empty(), "a depth past its retention asks for no more");
 }

@@ -1,6 +1,6 @@
 //! The provider backfill of a member that follows (#884). It holds no enclave key, so it cannot write
 //! the cache's authenticated rows; but the candles it fetches need nothing from its turn. A task
-//! fetches each listed market's depth while the member follows and stages the rows beside the folded
+//! fetches what the cache lacks of each listed market's depth while the member follows and stages the rows beside the folded
 //! marks (`MarkFold::stage`), and the marks task seeds them with the rest of the member's history,
 //! so the first answer after its start already holds the depth the operator it succeeds served.
 
@@ -22,6 +22,7 @@ use crate::history::marks::backfill::{
 };
 use crate::history::marks::run::coverage;
 use crate::history::marks::store::{Coverage, Seed, held_in_file};
+use crate::node::marks::prior_cache;
 use crate::node::secrets::Delivered;
 
 /// How often the task looks for a listed market still to fetch.
@@ -38,7 +39,7 @@ pub(crate) struct Done {
     pub coverage: Coverage,
 }
 
-/// The provider history fetched while following, whole markets only.
+/// The provider history fetched while following, for whole markets only: a market part way is dropped.
 #[derive(Debug, Default)]
 pub(crate) struct Staged {
     pub rows: Vec<Seed>,
@@ -74,7 +75,7 @@ impl Following {
             return Ok(None);
         }
         let providers = Providers::new(&backfill, keys)?;
-        let cache = crate::node::marks::prior_cache(&cfg.history.dir);
+        let cache = prior_cache(&cfg.history.dir);
         Ok(Some(Self::spawn(providers, backfill, sources, Retentions::of(marks)?, cache)))
     }
 

@@ -14,6 +14,8 @@ use crate::history::marks::{Resolution, Retentions};
 pub struct Span {
     pub oldest: Millis,
     pub newest: Millis,
+    /// Whether any of its buckets came from a provider, which a market that was fetched before has.
+    pub seeded: bool,
 }
 
 /// What a cache holds of one market, by resolution; a resolution with no bucket is absent.
@@ -27,8 +29,9 @@ pub struct Lacking {
     pub depth: Millis,
     /// Newest first.
     pub ranges: Vec<(Millis, Millis)>,
-    /// Whether the cache holds nothing of the depth, so the whole of it is asked for.
-    pub whole: bool,
+    /// Whether the provider is expected to answer with bars: the cache holds nothing a provider seeded, so this is
+    /// the market's first fetch and an answer with none is a plan or a ticker the provider does not serve.
+    pub expects_bars: bool,
 }
 
 /// The ranges `resolution` lacks of the `depth` before `now`, given what the cache `held` of it: the stretch from the
@@ -38,7 +41,7 @@ pub struct Lacking {
 pub(super) fn lacking(held: Option<&Span>, resolution: Resolution, depth: Millis, now: Millis) -> Lacking {
     let (width, wanted) = (resolution.ms(), resolution.bucket(now.saturating_sub(depth)));
     let Some(held) = held.filter(|held| held.newest >= wanted) else {
-        return Lacking { resolution, depth, ranges: vec![(wanted, now)], whole: true };
+        return Lacking { resolution, depth, ranges: vec![(wanted, now)], expects_bars: true };
     };
     let mut ranges = Vec::new();
     // The newest bucket held may have been cut short when it was written, and a seed never replaces a bucket, so the
@@ -49,7 +52,7 @@ pub(super) fn lacking(held: Option<&Span>, resolution: Resolution, depth: Millis
     if held.oldest > wanted + width {
         ranges.push((wanted, held.oldest - width));
     }
-    Lacking { resolution, depth, ranges, whole: false }
+    Lacking { resolution, depth, ranges, expects_bars: !held.seeded }
 }
 
 /// What each resolution of `depths` lacks, given what the cache `held`, each depth held to its resolution's retention,

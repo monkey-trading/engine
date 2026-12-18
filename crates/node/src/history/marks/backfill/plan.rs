@@ -63,7 +63,7 @@ pub(crate) fn listings(engine: &engine_core::Engine) -> BTreeMap<MarketId, Listi
 /// The seed rows of the stretches `lacking` names, from `source`'s provider, none past `now`.
 /// Error cases:
 /// - a request fails, a futures market has no listing to follow, a roll's gap cannot be measured, or the
-///   provider answers with no bar in the market's hours for a series whose whole depth is asked for
+///   provider answers with no bar in the market's hours for a series of a market it has not seeded before
 pub(super) async fn rows(
     providers: &Providers,
     (source, listing): (&Source, &Listing),
@@ -76,46 +76,55 @@ pub(super) async fn rows(
         _ => providers.alpaca.as_ref(),
     }
     .context("no backfill client for the venue")?;
+    // The providers read a window half-open, so each range, which ends at the start of its last bucket, is read to the
+    // end of that bucket, and one that runs to `now` to `now`.
+    let windows: Vec<(Resolution, Vec<(Millis, Millis)>)> = lacking
+        .iter()
+        .map(|lacking| {
+            let width = lacking.resolution.ms();
+            let ranges = lacking.ranges.iter().map(|&(from, to)| (from, if to >= now { now } else { to + width }));
+            (lacking.resolution, ranges.collect())
+        })
+        .collect();
     let mut seeds = Vec::new();
     if matches!(source.kind, Kind::Futures | Kind::Stock) {
         // The minute bars of every stretch, fetched once over the ranges joined, and cut into each series from there.
-        let joined = merged(lacking.iter().flat_map(|lacking| lacking.ranges.iter().copied()).collect());
+        let joined = merged(windows.iter().flat_map(|(_, ranges)| ranges.iter().copied()).collect());
         let mut minutes = Vec::new();
         for window in joined {
-            minutes.extend(self::minutes(vendor, source, listing, window, &mut between).await?);
+            minutes.extend(self::minutes(vendor, source, listing, (window, now), &mut between).await?);
         }
         minutes.retain(|bar| listing.hours.is_open(bar.ts));
-        for lacking in lacking {
-            let within = |bar: &Candle| lacking.ranges.iter().any(|&(from, to)| bar.ts >= from && bar.ts <= to);
+        for (resolution, ranges) in &windows {
+            let within = |bar: &Candle| ranges.iter().any(|&(from, end)| bar.ts >= from && bar.ts < end);
             let bars: Vec<Candle> = minutes.iter().filter(|bar| within(bar)).cloned().collect();
-            seeds.extend(aggregate(market, lacking.resolution, now, bars));
+            seeds.extend(aggregate(market, *resolution, now, bars));
         }
-        return deepest_served(source, lacking, seeds);
+        return first_served(source, lacking, seeds);
     }
-    for lacking in lacking {
-        let step = if lacking.resolution == Resolution::M1 { Step::Minute } else { Step::Hour };
-        for &window in &lacking.ranges {
+    for (resolution, ranges) in &windows {
+        let step = if *resolution == Resolution::M1 { Step::Minute } else { Step::Hour };
+        for &window in ranges {
             let mut bars = massive::bars(vendor, (source.kind, &source.symbol), step, window, &mut between).await?;
             bars.retain(|bar| listing.hours.is_open(bar.ts));
-            seeds.extend(aggregate(market, lacking.resolution, now, bars));
+            seeds.extend(aggregate(market, *resolution, now, bars));
         }
     }
-    deepest_served(source, lacking, seeds)
+    first_served(source, lacking, seeds)
 }
 
-/// `seeds` once the deepest series is known to have a bar, when its whole depth was asked for: a shorter series, or
-/// a stretch of the deepest one, may fall wholly in a closure, but an empty whole depth is a plan or a ticker the
-/// provider does not serve, not history of nothing.
+/// `seeds` once the deepest series is known to have a bar, when the provider is expected to answer with bars: a
+/// shorter series, or a stretch past a cache's newest bucket, may fall wholly in a closure, but nothing at all for a
+/// market the provider has not seeded before is a plan or a ticker it does not serve, not history of nothing.
 /// Error cases:
-/// - the deepest series was asked for whole and has no seed
-fn deepest_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyhow::Result<Vec<Seed>> {
-    let deepest =
-        lacking.iter().max_by_key(|lacking| (lacking.depth, lacking.resolution)).map(|lacking| lacking.resolution);
-    let Some(deepest) = deepest else { return Ok(seeds) };
-    let whole = lacking.iter().any(|lacking| lacking.resolution == deepest && lacking.whole);
+/// - the deepest series is expected to have bars and has no seed
+fn first_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyhow::Result<Vec<Seed>> {
+    let deepest = lacking.iter().max_by_key(|lacking| (lacking.depth, lacking.resolution));
+    let Some(deepest) = deepest.filter(|deepest| deepest.expects_bars) else { return Ok(seeds) };
+    let resolution = deepest.resolution;
     ensure!(
-        !whole || seeds.iter().any(|seed| seed.resolution == deepest),
-        "{} returned no bars of {} in the market's hours for the {deepest:?} depth",
+        seeds.iter().any(|seed| seed.resolution == resolution),
+        "{} returned no bars of {} in the market's hours for the {resolution:?} depth",
         source.venue.name(),
         source.symbol
     );
@@ -129,11 +138,11 @@ async fn minutes(
     vendor: &Vendor,
     source: &Source,
     listing: &Listing,
-    window: (Millis, Millis),
+    (window, now): ((Millis, Millis), Millis),
     between: &mut impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Candle>> {
     match (source.venue, source.kind) {
-        (Venue::Massive, Kind::Futures) => futures(vendor, listing, window, between).await,
+        (Venue::Massive, Kind::Futures) => futures(vendor, listing, (window, now), between).await,
         (Venue::Massive, kind) => massive::bars(vendor, (kind, &source.symbol), Step::Minute, window, between).await,
         _ => alpaca::bars(vendor, &source.symbol, Step::Minute, window, between).await,
     }
@@ -145,15 +154,21 @@ async fn minutes(
 async fn futures(
     vendor: &Vendor,
     listing: &Listing,
-    (oldest, end): (Millis, Millis),
+    ((from, end), now): ((Millis, Millis), Millis),
     between: &mut impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Candle>> {
     let roll = listing.roll.as_ref().context("the futures market's listing is unknown")?;
-    let (segments, mut parts) = (roll::segments(roll, oldest, end), Vec::new());
+    // The contracts from the window's start to now, since a roll after the window moves the adjustment its bars take,
+    // though only the window's own bars are read.
+    let (segments, mut parts) = (roll::segments(roll, from, now.max(end)), Vec::new());
     for segment in &segments {
-        let window = (segment.from, segment.to);
-        let bars =
-            massive::bars(vendor, (Kind::Futures, &segment.contract), Step::Minute, window, &mut *between).await?;
+        let window = (segment.from.max(from), segment.to.min(end));
+        let bars = match window.0 < window.1 {
+            true => {
+                massive::bars(vendor, (Kind::Futures, &segment.contract), Step::Minute, window, &mut *between).await?
+            }
+            false => Vec::new(),
+        };
         parts.push((segment.clone(), bars));
     }
     let mut gaps = Vec::new();

@@ -835,7 +835,8 @@ replays the log for them. The marks history it folds starts at the snapshot, so 
 provider backfill does not cover it serves log-derived marks from there until a whole replay at its
 next start. A member that follows fetches that backfill only for the stretches its marks cache lacks, read from
 the cache file without its key: a host that alters the file can make the member fetch more or less than it
-lacks, which costs the member some of the provider history its cache would have held and nothing that the log proves. A failure of the snapshot or of the copy raises the Warning alert
+lacks. What the member did not fetch, the start's backfill fetches, so the first answers after the start may lack that
+stretch until it finishes. The log proves nothing less. A failure of the snapshot or of the copy raises the Warning alert
 `snapshot_start_refused`, and the replica replays the whole copy instead, which refuses a faulty copy
 for itself. What the member trusts is the state at the
 snapshot's checkpoint, on the word of the vault-recorded key that signed that checkpoint and the

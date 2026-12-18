@@ -90,7 +90,7 @@ pub(super) fn step_of(span: &str) -> i64 {
 
 /// Massive's custom bars: every bucket in the window at `price(t)`, a second page named by `next_url` when the
 /// request is the first of a minute series.
-fn aggs(seen: Seen, base: Arc<Mutex<String>>) -> axum::Router {
+pub(super) fn aggs(seen: Seen, base: Arc<Mutex<String>>) -> axum::Router {
     let handler = |State((seen, base)): State<(Seen, Arc<Mutex<String>>)>,
                    Path(p): Path<Vec<String>>,
                    Query(q): Query<BTreeMap<String, String>>,

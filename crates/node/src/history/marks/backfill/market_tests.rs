@@ -268,3 +268,48 @@ fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
     let nothing = sources(&feeds, &config(None, None), &Keys::default());
     assert_eq!(nothing.keys().copied().collect::<Vec<_>>(), [1], "only Coinbase's crypto needs no key");
 }
+
+/// A stretch before the cache's oldest bucket that ends before a later roll is shifted by the adjustment less that roll's
+/// gap, as a fetch to the present is, not by the adjustment in force now.
+#[tokio::test]
+async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
+    let roll_at = NOW - 110 * MINUTE;
+    let url = serve(futures_app(Seen::default(), roll_at, None)).await;
+    let mut section = vendor(&url);
+    section.depth_1m = Duration::from_secs(6 * 3_600);
+    let cfg = config(Some(section), None);
+    let providers = Providers::new(&cfg, keys()).unwrap();
+    let roll = Roll {
+        contracts: vec![("ESH7".into(), 0), ("ESM7".into(), roll_at)],
+        front: "ESM7".into(),
+        adjustment: fixed("2"),
+    };
+    let listing = Listing { roll: Some(roll), hours: Schedule::AlwaysOpen, underlying: None };
+    let src = source(Venue::Massive, "ESM7", Kind::Futures);
+    let mut store = Store::open_in(&scratch_dir("vendor-futures-before"), Retentions::defaults(), [0x42; 32]).unwrap();
+    let price = fixed("50000");
+    let seed = |resolution: Resolution, ts: i64| crate::history::marks::store::Seed {
+        market: 20,
+        resolution,
+        ts,
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+    };
+    // The minutes from an hour before the roll to now are held, and the hours and days the depths ask for.
+    let oldest = roll_at - HOUR;
+    let mut held: Vec<_> = buckets(oldest, NOW, MINUTE).map(|ts| seed(Resolution::M1, ts)).collect();
+    held.extend(buckets(NOW - 3 * HOUR, NOW, HOUR).map(|ts| seed(Resolution::H1, ts)));
+    held.extend(buckets(NOW - 2 * DAY, NOW, DAY).map(|ts| seed(Resolution::D1, ts)));
+    store.seed(&held, NOW).unwrap();
+    let (_tx, rx) = tokio::sync::mpsc::channel(8);
+    let mut live = Live::new(rx);
+    assert!(seed_market(&providers, &src, 20, (&cfg, &listing), NOW, &mut store, &mut live).await.unwrap() > 0);
+    let minutes = store.reader().page(20, Resolution::M1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
+    let close_at = |ts: i64| minutes.entries.iter().find(|e| e.ts == ts).map(|e| e.close).unwrap();
+    // ESH7's close four hours before the roll, less 240 minutes of its drift, shifted as a fetch to now shifts it.
+    assert_eq!(close_at(roll_at - 4 * HOUR), fixed("50000") - fixed("240") + fixed("2") + fixed("10"));
+    // The bucket just below the oldest held is whole.
+    assert!(minutes.entries.iter().any(|e| e.ts == oldest - MINUTE));
+}

@@ -314,6 +314,8 @@ fn service_live(live: &mut Live, store: &mut Store) -> anyhow::Result<()> {
 #[cfg(test)]
 mod gaps_tests;
 #[cfg(test)]
+mod gaps_vendor_tests;
+#[cfg(test)]
 mod market_tests;
 #[cfg(test)]
 mod tests;
