@@ -21,6 +21,7 @@ from pathlib import Path
 
 # The pages rewritten to the standard. A page joins in the pull request that rewrites it, and stays.
 PAGES = [
+    "docs/trading-rules.md",
     "research/zkvm-replay/README.md",
 ]
 
