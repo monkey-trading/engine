@@ -244,9 +244,9 @@ The bounds follow, by subject.
   The holder reads that id where it reads the address: in the named operator's pair, or in the
   turn's member's candidacy.
 - A holder asks a successor for an admission's ML-DSA-65 signature when its configuration names the
-  operator's ML-DSA-65 key or an operator registry. While no configuration names one, `engine admin`
-  may sign from a key file alone. The challenge, the admissions, the secrets bundles and the
-  instructions then read as the release before reads them.
+  operator's ML-DSA-65 key or an operator registry. The challenge, the admissions, the secrets
+  bundles and the instructions keep the form that the release before reads while two conditions
+  hold. No configuration names either of them, and `engine admin` signs from a key file alone.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108. V108 does not activate before the id is recorded.
 - The engine records the id only beside the address that it names. It records it only while that
@@ -471,10 +471,11 @@ The bounds follow, by subject.
   instruction, benchmark snapshot or secrets bundle. The engine refuses `rotate-operator` while
   operator rotation is on, or while daily turns name the operator. A rotation needs both halves of
   the current pair.
-- Under protocol version V111 and later, the next election or turn to another candidate hands the
-  log's key to that candidate's pair. While rotation is off, the timelock's installation names a new
-  pair, which signs seven days after its mirror is logged. The log has no working admin key until
-  then.
+- Under protocol version V111 and later, the log's key moves on from an operator that has lost a
+  half of its pair in two ways. The next election or turn to another candidate hands the key to that
+  candidate's pair. While rotation is off, the timelock's installation names a new pair, which signs
+  seven days after its mirror is logged. The log has no working admin key until one of these
+  happens.
 - Under protocol versions up to V110, elections, installations and turns name an admin key by its
   address alone. None of them therefore moves the key on a log that records the operator's ML-DSA-65
   key id.
@@ -690,11 +691,13 @@ further 65,536-byte chunk is then hashed onto the digest before it with SHA-256.
 therefore rehash a command larger than a transaction one chunk at a time, with the SHA-256
 precompile. Commands with an earlier seal keep the one-shot digest under `engine.log.command.v1`.
 
-A checkpoint also signs a root over prefix points. A prefix point is the prefix after the last
-command. A new point is taken after every 1,000 commands or 1 MiB of entries since the last point,
-whichever comes first, and every checkpoint entry is a point. A checkpoint's points start at its
-parent's and end at its own. A dispute can therefore name a stretch of the log between two signed
-prefixes without the commands before it.
+A checkpoint also signs a root over prefix points. A prefix point is a sequence number with the
+cumulative command prefix after that command. The checkpoint's last command is a point. A new point
+is also taken after every 1,000 commands or 1 MiB of entries since the last point, whichever comes
+first, and every checkpoint entry is a point.
+
+A checkpoint's points start at its parent's and end at its own. A dispute can therefore name a
+stretch of the log between two signed prefixes without the commands before it.
 
 ### Checks against the vault
 
@@ -1004,8 +1007,8 @@ there on.
 A rotation member or a standby whose copy trails that instruction is refused too. It then fetches
 the completed segments past its copy's head from the public archive and its mirrors. It takes each
 entry after the head only once its seal and link continue the copy, as a streamed entry's must. A
-member's replica applies such an entry first. The member then follows the stream again from the new
-head. A segment of 10,000 instructions brings that head within the checked range.
+member's replica applies such an entry first. The member or the standby then follows the stream
+again from the new head. A segment of 10,000 instructions brings that head within the checked range.
 
 The archive, whose answers are not signed, serves the segments as the host holds them, which anyone
 checks by a replay. A rotation member's or a standby's copy fetched from an archive mirror may hold
@@ -1363,8 +1366,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   deposit quorum does not protect that endpoint. A checkpoint signature's named signer must be
   checked against a trusted attestation or the vault's authorized signer.
 - **Snapshots and local stores.** Optional recovery snapshots require attested signer pins,
-  provisioned independently. Each pin is an enclave's address and its ML-DSA-65 key's PQ key id. The
-  snapshots authenticate the complete snapshot, its deployment and its checkpoint.
+  provisioned independently. Each pin is an enclave's address and its ML-DSA-65 key's PQ key id. A
+  signature under a pin authenticates the complete snapshot, its deployment and its checkpoint.
 - A recovery cache, a history head and a catalog head each count only when both halves of their
   signature verify under a pin. The ECDSA signature must recover the pinned address, over a digest
   that names the key id. The ML-DSA-65 signature must verify under the key that the file carries,
@@ -1990,7 +1993,8 @@ A sub-account's standing is its owner's:
 A claim mints to the owner as to any account, so `MonkeyMinter` is unchanged. The version that moves
 standing to the owner joins each sub-account's toxicity score, open period result and emission
 ledger to its owner's. An entitlement that a sub-account earned before that version stays at the
-sub-account's address. The clone there sweeps the MONKEY that a claim mints to the owner.
+sub-account's address. A claim of that entitlement mints MONKEY to the sub-account's address, and
+the clone there sweeps it to the owner.
 
 ### Recording the factory
 
@@ -2575,9 +2579,9 @@ none of the registry, schedule, vote or fault proof events there, whose referenc
 Mirroring one of them again would apply it twice.
 
 Once the stakes are mirrored again, the trading server's scan continues above that point. When the
-old log held no stake, the scan continues from the genesis. The engine refuses a staking, registry,
-schedule, vote or fault proof event from a block at or below that point. It also refuses a completed
-scan there.
+old log held no stake, the scan continues above that point from the genesis. The engine refuses a
+staking, registry, schedule, vote or fault proof event from a block at or below that point. It also
+refuses a completed scan there.
 
 ### Replaying a carried log
 
@@ -2715,11 +2719,11 @@ quote's vendor collateral before it connects, so its request follows the challen
 delivery listener holds connections the same way, and quotes for at most eight of them at once.
 
 The holder reads what names a successor's release in two ways before it stops. Its checkpoint
-endpoint, a single provider, reads these at the endpoint's finalized block:
+endpoint, a single provider, reads one of two things at the endpoint's finalized block:
 
-- the vault's current release, its generation and its fold;
 - from a daily turn's boundary, the turn that the finalised schedule names there, with the
-  registered release and admin key of the turn's member.
+  registered release and admin key of the turn's member;
+- while no such turn applies, the vault's current release, its generation and its fold.
 
 A strict majority of the custody providers must then read the same at that block. They must name the
 block by the same hash, and hold it final. Any difference refuses the request, and raises the
@@ -3116,8 +3120,9 @@ from what its own enclave verified, never from the message alone.
 - A member's standby key signs its liveness statuses. The operator requires the ML-DSA half once its
   enclave has verified the attestation of that key, and from then on.
 - Until then, the operator counts the status on the ECDSA key that the schedule lists, under Warning
-  `standby_key_unattested`. The same holds while the member's vendor collateral does not answer. The
-  operator's liveness therefore never waits on a member's collateral.
+  `standby_key_unattested`. The operator also counts the ECDSA key while the member's vendor
+  collateral does not answer, but only before the first verification. The operator's liveness
+  therefore never waits on a member's collateral.
 - A member keeps the latest attestation beside its sealed standby key. Its member link serves that
   attestation, or one quoted at its open, from its first answer.
 - The operator asks a link that did not answer its attestation question again, with that link's
