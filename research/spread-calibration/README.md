@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Spread, fee and toxicity calibration
 
 This study sets the prices that keep an operator from profiting by attacking the house, while
