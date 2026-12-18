@@ -1002,7 +1002,7 @@ an index: load only the rule whose hint matches the current action.
   the host's own figures, an operator's alert and no protocol input), and alert routing to webhooks with a bounded
   durable outbox outside the public log. Its
   `production` cargo feature refuses mock TEE, custody, and feed providers, an API without
-  `[api.tls.acme]`, a genesis market fewer venues quote than its `min_sources` (but for a futures contract a later one replaced at or before `[feeds.venues] quoted_from`, which serves only the price history's backfill), and a secret read
+  `[api.tls.acme]`, a genesis market fewer venues quote than its `min_sources` (except a futures contract that a later one replaced at or before `[feeds.venues] quoted_from`, which serves only the price history's backfill), and a secret read
   from the environment, at config load, and does not compile with the development-only `short-turns`
   feature, whose five-minute turns every turn timing in the node follows (the seed relay's schedule,
   the liveness rule's boundaries, the handover's turn ends), and whose staking mirror refuses a

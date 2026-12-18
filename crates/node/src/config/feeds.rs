@@ -76,9 +76,9 @@ pub struct FeedsSection {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VenuesSection {
-    /// The time before which no contract that a later one has replaced is quoted: a futures market's contract whose
-    /// successor's roll time is at or before it serves only the price history's backfill, so a production build asks
-    /// no venue of it (`NodeConfig::refuse_unmet_min_sources`). A contract replaced later, or never, needs its venues
+    /// The cutoff of the production build's check that a venue quotes each contract (`NodeConfig::refuse_unmet_min_sources`):
+    /// a futures market's contract whose successor's roll time is at or before it serves only the price history's
+    /// backfill, so the check asks no venue of it. A contract replaced later, or never, needs its venues
     /// as ever. It reads no clock, so it must be no later than the time the log's genesis is sequenced at: a contract
     /// in force then and exempt here would have no price.
     #[serde(default)]

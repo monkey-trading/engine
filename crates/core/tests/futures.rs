@@ -252,6 +252,7 @@ fn earlier_contracts_with_passed_roll_times_never_serve_the_index() {
         let ev = h.cmd(prices(&h, earlier, &["5000", "5001"]));
         assert!(!ev.iter().any(|e| matches!(e, Event::MarketRolled { .. })), "{earlier}: {ev:?}");
         assert!(h.engine.markets()[&US500].quotes.is_empty(), "{earlier} is not the front's");
+        assert!(h.engine.markets()[&US500].futures.as_ref().expect("futures").next_quotes.is_empty(), "{earlier}");
     }
     h.cmd(prices(&h, "ESH7", &["6000", "6001"]));
     assert_eq!(index(&h), Ok(f("6000.5")));

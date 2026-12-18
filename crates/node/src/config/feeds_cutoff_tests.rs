@@ -33,6 +33,9 @@ fn a_production_build_asks_a_venue_only_of_the_contracts_in_force_at_the_cutoff_
     assert!(!err.contains("ESU6") && err.contains("ESZ6") && err.contains("ESH7"), "{err}");
     let err = unmet(Some(250));
     assert!(!err.contains("ESU6") && !err.contains("ESZ6") && err.contains("ESH7"), "{err}");
+    // A cutoff at a roll time counts that roll as made: ESZ6 is in force at 100, and ESU6 is behind it.
+    let err = unmet(Some(100));
+    assert!(!err.contains("ESU6") && err.contains("ESZ6") && err.contains("ESH7"), "{err}");
     // A cutoff before every roll exempts none.
     let err = unmet(Some(-1));
     assert!(err.contains("ESU6") && err.contains("ESZ6") && err.contains("ESH7"), "{err}");
