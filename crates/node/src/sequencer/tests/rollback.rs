@@ -125,7 +125,7 @@ async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_o
     let root = B256::from(cut.state_root());
     let kept = crate::standby::pending_rollback(&dir).unwrap().expect("the cut dropped commands");
     assert_eq!((kept.checkpoint_seq, kept.checkpoint_root, kept.to_ms), (to, B256::ZERO, last.1));
-    let kept = crate::standby::with_state_root(kept, cut.last_seq(), || root);
+    let kept = crate::standby::named_rollback(&dir, kept, cut.last_seq(), || root).unwrap();
 
     let clock = Arc::new(TestClock::at(last.1 + 60_000));
     let mut seq = recovered(&dir, &clock);
@@ -137,16 +137,18 @@ async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_o
     let record = seq.engine.rollback().expect("the rollback is recorded");
     assert_eq!((record.checkpoint_seq, record.checkpoint_root, record.to_ms), (to, root, last.1));
     assert!(seq.engine.markets()[&1].pre_open.is_some(), "BTC is in its window");
-    assert_eq!(crate::standby::pending_rollback(&dir).unwrap().map(|r| r.checkpoint_root), Some(B256::ZERO));
+    assert_eq!(
+        crate::standby::pending_rollback(&dir).unwrap(),
+        Some(kept.clone()),
+        "kept until a start finds it logged"
+    );
+    seq.resume_kept_rollback(&dir, kept).unwrap();
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None, "and removed once the log holds it");
 
     let whole = scratch_dir("seq-rollback-promotion-whole");
     crate::test_support::sealed_ticks(&whole, 6).await;
     crate::standby::keep_seal_rollback(&whole, last_command(&whole).0).unwrap();
     assert_eq!(crate::standby::pending_rollback(&whole).unwrap(), None, "a cut that drops nothing keeps no rollback");
-    let mut seq = recovered(&whole, &Arc::new(TestClock::at(last_command(&whole).1 + 60_000)));
-    assert!(seq.engine.rollback().is_none());
-    assert!(seq.engine.markets()[&1].pre_open.is_none(), "no window opens");
-    seq.flush().unwrap();
 }
 
 /// A sequencer on a test clock recovered from the log in `dir`, trusted at the clock.

@@ -951,8 +951,8 @@ Known limits:
   gap owes, or, on a log whose version does not record one yet, right after the activation that
   brings that version, and every market then reopens through its pre-open window, in which nothing
   executes. The file is removed by a later start once the log records
-  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, or a
-  `pq` seal at its seq where a promotion's cut names no checkpoint, the
+  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, or, where
+  it holds no checkpoint at its seq, as after a promotion's cut, a `pq` seal there, the
   instruction there carries its stamp, and only the trading server's own administrative instructions
   follow; a host that forges one can hold the markets in their windows, as stopping the server would,
   and name that span in the notice, and one that deletes it before the start leaves the rollback
@@ -961,8 +961,10 @@ Known limits:
   the few seconds of acknowledged ones (see Log heads, confirmations and promotions), the member keeps
   the rollback beside the copy before the cut runs, naming the seal's instruction in place of a
   checkpoint and no root, and records it as its first instruction with the state root its own replica
-  stands at, so every market reopens through its window. A record that names no root is honoured on
-  a seal at its seq, so a host that forges one still can only hold the windows and name the span. A promotion whose cut drops nothing
+  stands at, kept beside the copy for every later start, so every market reopens through its window.
+  Where the log holds no checkpoint at the record's seq, the record stands on a seal there and a root,
+  which a later start takes from the file: a host that changes the file can hold the windows, name the
+  span and name another root in the notice. A promotion whose cut drops nothing
   records none.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key

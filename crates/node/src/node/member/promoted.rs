@@ -146,6 +146,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     }
                     rebuilt => rebuilt?,
                 };
+            // The copy read again from disk holds exactly the commands the live replica held under that seal.
             if let Err(changed) = read_back(follower.replica(), &clean) {
                 return Err(refuse_start(standby, &promotion, changed).await);
             }

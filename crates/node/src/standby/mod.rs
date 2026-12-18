@@ -41,7 +41,7 @@ pub(crate) mod chain;
 mod cut;
 pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
 pub(crate) use cut::{Standing, clear_rollback, keep_rollback, pending_rollback, rollback_standing};
-pub(crate) use cut::{keep_seal_rollback, with_state_root};
+pub(crate) use cut::{keep_seal_rollback, named_rollback};
 pub(crate) mod deployment;
 mod follow;
 use chain::{Chain, rollback_of};

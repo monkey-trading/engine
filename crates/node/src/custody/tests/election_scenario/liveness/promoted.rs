@@ -14,6 +14,7 @@
 //! authorization under the promotion's epoch, which pays once while A's reverts; and that its log replays across the
 //! change of signer.
 
+mod claims;
 mod nodes;
 mod registered;
 mod rollback;
@@ -45,14 +46,13 @@ use crate::custody::tests::election_scenario::chain::{
 };
 use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B, dev_parameters, monkey};
 use crate::log::CheckpointDomain;
-use crate::sequencer::SignedWithdrawal;
 use crate::sequencer::replay_path_with_attested;
 use crate::sequencer::withdrawal_scenario::client::User;
-use crate::sequencer::withdrawal_scenario::rpc::{Withdrawal, withdrawCall};
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::{KeyStore, MockSealer};
+use claims::{claim, claim_unchecked};
 use nodes::{Deployment, Seat, now_s};
 
 alloy::sol! {
@@ -115,8 +115,15 @@ async fn run() -> anyhow::Result<()> {
     let mut seats = Vec::new();
     for (i, (name, digest)) in [("A", DIGEST_A), ("B", DIGEST_B), ("C", DIGEST_C)].into_iter().enumerate() {
         let caller = chain.impersonated(&format!("promoted-caller-{name}")).await;
-        let deployment =
-            Deployment { chain: &chain, services: &services, schedule, log_heads, staking_start_ms, relayers: None };
+        let deployment = Deployment {
+            chain: &chain,
+            services: &services,
+            schedule,
+            log_heads,
+            staking_start_ms,
+            relayers: None,
+            hybrid: true,
+        };
         seats.push(Seat::new(name, (chain.accounts[2 + i], KEYS[i], digest), caller, &deployment)?);
     }
     adopt(&mut chain, &seats, schedule, &signing).await;
@@ -467,34 +474,4 @@ async fn until<T>(
     })
     .await
     .with_context(|| format!("waiting for {what}"))?
-}
-
-/// The vault call paying `signed`, checked against `signer`.
-/// Error cases:
-/// - the authorization does not verify, or is malformed
-fn claim(vault: Address, signed: &SignedWithdrawal, signer: AccountId) -> anyhow::Result<withdrawCall> {
-    crate::withdrawals::verify(signed, CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) }, signer)?;
-    claim_unchecked(signed)
-}
-
-/// The vault call paying `signed`, unchecked.
-/// Error cases:
-/// - the authorization is malformed
-fn claim_unchecked(signed: &SignedWithdrawal) -> anyhow::Result<withdrawCall> {
-    let auth = signed.authorization.as_ref().context("a typed authorization")?;
-    Ok(withdrawCall {
-        withdrawal: Withdrawal {
-            account: Address::from(signed.account.0),
-            amount: crate::withdrawals::token_units(signed.amount)?,
-            nonce: signed.nonce,
-            approvedSeq: signed.approved_seq.context("approval seq")?,
-            signerEpoch: auth.signer_epoch,
-            issuedAt: auth.issued_at,
-            expiresAt: auth.expires_at,
-        },
-        checkpointSeq: auth.checkpoint_seq,
-        siblings: auth.siblings.clone(),
-        signature: hex::decode(signed.signature.trim_start_matches("0x"))?.into(),
-        pqSignature: crate::sequencer::withdrawal_scenario::rpc::pq_bytes(signed.pq_signature.as_deref())?.into(),
-    })
 }
