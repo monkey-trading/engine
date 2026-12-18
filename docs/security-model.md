@@ -140,10 +140,15 @@ Known limits:
 ## Account screening
 
 Before an account's first deposit is credited, or its first order is accepted, the account must sign
-an eligibility declaration. Declarations, orders, requests to close positions, withdrawals and
-payout reissues each need a fresh decision of the screening source that the log records. The
-decision is about the account and the client's network address. It must be signed by the authority
-that the log records, and it must name the account.
+an eligibility declaration. These requests each need a fresh decision of the screening source that
+the log records:
+
+- declarations;
+- orders and requests to close positions;
+- withdrawals and payout reissues.
+
+The decision is about the account and the client's network address. It must be signed by the
+authority that the log records, and it must name the account.
 
 The engine accepts a decision only while its observation time is within the recorded freshness
 limit of the timestamp that the trading server gives the request. The observation time may be no
@@ -200,7 +205,7 @@ Known limits:
     or withdrawing cash it has.
   - Refreshes never take the reserve, nor the last slot outside it.
 
-  A client with enough addresses and credited accounts can still hold every slot while the source is
+A client with enough addresses and credited accounts can still hold every slot while the source is
   answering. At the production values, with a source that takes its full 2 seconds, that is 68
   accounts behind 34 addresses, two of the accounts holding a position or withdrawable cash.
 - The trading server keeps decisions for at most 50,000 pairs of an account and a client at once.
@@ -425,14 +430,17 @@ A classical release, below, is a release that does not support the operator's ML
   - the premium slope;
   - the gap budget.
 
-  The cap on the market's share of the worst-case loss never rises above its launch value.
+The cap on the market's share of the worst-case loss never rises above its launch value.
 - The house caps the shortfall on the guaranteed stops it holds at each market's gap budget, in each
   market and in total. The caps sit below the headroom that stress level 1's utilisation trigger
   leaves. The house rejects a stop, or an added fill, that would pass a cap. A gap past the budget
   costs the house more than the cap.
 - A knock-out market is held at listing to its underlying's terms, and its terms never change after
-  listing. The terms are the underlying's schedule, price rules, quote currency, financing,
-  contracts, spread bands, minimum level distance and guaranteed-stop values.
+  listing. The terms are these:
+  - the underlying's schedule, price rules and quote currency;
+  - its financing and contracts;
+  - its spread bands and minimum level distance;
+  - its guaranteed-stop values.
 - A knock-out position is the underlying's position, long for a bull and short for a bear. Its
   guaranteed stop is the trader's level, so the same fill, cap and exit paths apply. Its
   close-spread ceiling is its own, and is adopted beside its underlying's, as the operator runbook
@@ -464,7 +472,7 @@ A classical release, below, is a release that does not support the operator's ML
     scheduling and its previous close. That previous close falls at least one day after scheduling
     for each trading day beyond the first.
 
-  A dividend scheduled by a vote is not held to the 10% limit, and a split scheduled by a vote does
+A dividend scheduled by a vote is not held to the 10% limit, and a split scheduled by a vote does
   not need seven days' notice. The ratio limit, the trading-day rule and the order after pending
   dividends still apply to both. A corporate action already pending when these limits first applied
   to a log keeps the rules it was scheduled under. A corporate action applied outside these limits
@@ -659,9 +667,11 @@ Known limits:
   times a minute. The mid of a locked book is therefore a real price on those feeds.
 - On those feeds, a faulty stream that shows equal sides is priced, not rejected. Only the market's
   divergence check against its other sources limits it.
-- Every other feed is one venue's book, a blend of providers rather than an NBBO, or both. The
-  single-venue books are Coinbase, Kraken, Bitstamp, CME and Massive's futures. The blend is
-  Massive's forex.
+- Every other feed is one venue's book, a blend of providers rather than an NBBO, or both. The blend
+  is Massive's forex. These are the single-venue books:
+  - Coinbase, Kraken and Bitstamp;
+  - CME;
+  - Massive's futures.
 - On those feeds, equal sides mean a broken stream. A Coinbase or Kraken connection keeps its book
   from earlier messages, and resyncs on such a stream.
 - A crossed book, whose bid is above its ask, is rejected on every feed. Which feeds are
@@ -669,10 +679,10 @@ Known limits:
   endpoint that the attested config names.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
-- A venue sends a book, or a vendor a quote, only when it changes. On a Coinbase, Kraken, Bitstamp,
-  Massive or Alpaca connection, a ping reply may come with no change to a symbol's quote since a
-  read before the ping went out. The reply then processes that quote's mid price again, which
-  re-dates it.
+- A venue sends a book, or a vendor a quote, only when it changes. On a connection to Coinbase,
+  Kraken, Bitstamp, Massive or Alpaca, a ping reply may come with no change to a symbol's quote
+  since a read before the ping went out. The reply then processes that quote's mid price again,
+  which re-dates it.
 - The re-dated book is timestamped no later than the venue's clock, or the trading server's, when
   the ping went out. It is held to that ping's deadline. It therefore keeps the same limit, and a
   host that delays the reply only ages it.
@@ -1314,8 +1324,11 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   hold of the log's disk alone is raised within 5 seconds.
 - The log's batch syncs also wait behind other writers' buffered data on their disk. A flush of
   hundreds of megabytes held them for 200 ms to over a second. A production build therefore rejects
-  a log directory on the same device as the history index, the marks cache, the recovery caches or
-  the daily snapshots.
+  a log directory on the same device as any of these:
+  - the history index;
+  - the marks cache;
+  - the recovery caches;
+  - the daily snapshots.
 - The check reads device ids at load, so it does not see two volumes that share one physical drive.
 - The alert's webhook notification is first written to the alert outbox, on the same disk. A hold of
   the whole disk therefore delays the notification, and a kill during the hold loses it.
@@ -1857,8 +1870,8 @@ Known limits:
 ## Withdrawals and the exit
 
 A checkpoint is signed as `engine.checkpoint.v3`, with both halves of the hybrid signature. It signs
-the vault, the sequence number, the state root, and the parent's sequence number and root. With them
-it signs these values:
+the vault, the sequence number and the state root. It also signs the parent's sequence number and
+root, and these values:
 
 - the cumulative command prefix after its last command, and a root over the prefix points through
   its interval. These commit the checkpoint to the log that produced its root;
@@ -1892,9 +1905,14 @@ superseded one again. A checkpoint is superseded only once a finalized block sho
 can no longer take it. Supersession is therefore recorded one finality delay after the checkpoint's
 timestamp falls outside the tolerance.
 
-`engine replay` checks each such checkpoint's prefix, points root, timestamp, inputs digest, seal
-link, epoch and assignment against its replay. With `--custody-config`, it also checks them against
-the store's stored fields.
+`engine replay` checks these fields of each such checkpoint against its replay:
+
+- the prefix and the points root;
+- the timestamp and the inputs digest;
+- the seal link;
+- the epoch and the assignment.
+
+With `--custody-config`, it also checks them against the store's stored fields.
 
 The vault pays a withdrawal only when all of these hold:
 
@@ -1936,8 +1954,8 @@ Anyone can start the permanent exit once the latest checkpoint past its challeng
 an exit period ago. The exit period is 14 days at launch. The exit runs against that checkpoint's
 root. A checkpoint still inside its window neither becomes the exit's root nor holds the exit off.
 
-The exit ends signed withdrawals, checkpoints, deposits and distribution claims. It registers claims
-proven against that root during the claim window.
+The exit ends signed withdrawals and distribution claims, and it ends checkpoints and deposits. It
+registers claims proven against that root during the claim window.
 
 The exit adds a deposit's unfinalised principal to a claim only where the vault's own record of the
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
@@ -1953,8 +1971,10 @@ Known limits:
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
-- Every USDC payout that the vault makes depends on USDC's issuer. The payouts are withdrawals,
-  distribution claims, exit claims, deposit refunds and the release of the house remainder.
+- Every USDC payout that the vault makes depends on USDC's issuer. The payouts are these:
+  - withdrawals and distribution claims;
+  - exit claims and deposit refunds;
+  - the release of the house remainder.
 - Each payout reverts unless the vault's balance falls, and the recipient's rises, by exactly the
   amount sent. The token address is immutable. If the issuer adds a transfer fee, pauses the token
   or blocks the vault's address, every payout reverts, including the exit's.
@@ -2327,9 +2347,9 @@ registry they are `RotationChanged`, `Elected` and `OperatorInstalled`.
 
 Each contract keeps the count, a running keccak-256 hash over a record of each event, and each
 event's block time (`InputRecords`). A checkpoint's claim about which of them its state consumed can
-therefore be checked against the contract's own storage. A record is the event's topic0, its block
-number and timestamp, and its fields. The block number is Arbitrum's own, the one that the logs
-carry. The engine shares the encoding and its vectors.
+therefore be checked against the contract's own storage. A record holds the event's topic0, its
+block number and timestamp, and its fields. The block number is Arbitrum's own, the one that the
+logs carry. The engine shares the encoding and its vectors.
 
 The staking contract also records each account's stake, pending unstake and self-bond, and the
 totals, at every change, keyed by block. A read gives the value at the end of a block before the
@@ -2454,8 +2474,8 @@ volatility level is the one input that the operator supplies.
 What the engine guarantees:
 
 - Each ladder is computed in integers, with its strikes, prices, caps and settlement. The inputs are
-  the index that the price feeds set, the sequenced time, the protocol parameters and the current
-  level. A replay of the log reproduces every strike, fill and payout.
+  the index that the price feeds set and the sequenced time. They also include the protocol
+  parameters and the current level. A replay of the log reproduces every strike, fill and payout.
 - Each settled strike logs the root over its holders' payouts. A holder therefore checks its own
   payout against the log with the server's proof, without the other holders' rows.
 - The operator sets a level only within these limits:
@@ -2464,15 +2484,15 @@ What the engine guarantees:
   - no further from the level that applied when the hour began than a per-hour step;
   - at least 5 seconds after its last set.
 
-  The steps are read over any rolling minute and hour. A level prices only while it is younger than
+The steps are read over any rolling minute and hour. A level prices only while it is younger than
   the underlying's staleness.
 - The operator can therefore move prices only through the level, and only that fast. It can stop
   them only by letting the level lapse, or by not setting one.
 - The operator has no instruction that sets a price, lists or removes a strike, moves a strike's
   expiry, changes a settlement, or touches a holding. Its influence on a settlement is the host's,
   and the noticed price-rule change that the limits below state.
-- The limits, steps, spreads, floors and caps move after a notice of seven days or a vote. A cap or
-  ceiling that is lowered may take effect at once.
+- The limits and steps, the spreads and floors, and the caps move after a notice of seven days or a
+  vote. A cap or ceiling that is lowered may take effect at once.
 - A fill executes at the quote at the sequenced time, or at the order's own limit, and never turns a
   holding across zero. Its cost leaves the trader's cash, so a holder cannot lose more than it paid.
 - The house's loss on a strike and on an expiry is limited by the caps, which are checked after
@@ -2590,8 +2610,11 @@ What the engine guarantees:
   effect.
 - Each holding is a position in the state tree, at entry 0, in a market marked at a note's value.
   The vault's exit therefore pays it from the exit's root, with no contract change.
-- No market can be listed at that market's id. No pricing, margin, close-out, exposure, financing,
-  toxicity, volume or corporate action path reads the notes.
+- No market can be listed at that market's id. None of these paths reads the notes:
+  - pricing, margin and close-outs;
+  - exposure and financing;
+  - toxicity and volume;
+  - corporate actions.
 - `engine carry` rejects a log in which any notes are held, so a move to a new vault cannot lose
   them.
 
@@ -2632,8 +2655,13 @@ contract, and the old log's total staked. The new log then mirrors the kept stak
 events again, from its deployment to that point, as it mirrors any events.
 
 Only the trading server sequences a carried genesis, in its genesis. It does so after staking is
-initialised, and before anything is credited, staked, entitled or awarded. Distributions, balances,
-positions, orders, approvals and deposits are not carried. Each carried award owes its whole amount.
+initialised, and before anything is credited, staked, entitled or awarded. These are not carried:
+
+- distributions and balances;
+- positions and orders;
+- approvals and deposits.
+
+Each carried award owes its whole amount.
 
 ### Proofs and completeness
 
@@ -2769,8 +2797,13 @@ attestation report binds four values:
 - the hash of its TLS key.
 
 An attestation report produced for a peer is also called a quote. `engine verify-attestation`, and
-the browser build of the same code, check a report against a release manifest. They check its
-certificate chain, measurement, policy, CPU model, firmware versions and configuration.
+the browser build of the same code, check a report against a release manifest. They check these
+parts of it:
+
+- its certificate chain;
+- its measurement and policy;
+- its CPU model and firmware versions;
+- its configuration.
 
 ### CPU models and firmware
 
@@ -2972,8 +3005,11 @@ Known limits:
   configured key. The same holds under daily turns, until an installation ends them, whether or not
   rotation is still on.
 - The image's kernel takes input from the host that the launch measurement does not cover, and does
-  not limit it. That input is the data disk's filesystem, the ACPI tables, the emulated devices and
-  the network configuration.
+  not limit it. That input is the following:
+  - the data disk's filesystem;
+  - the ACPI tables;
+  - the emulated devices;
+  - the network configuration.
 - The trading server relays the vendor's certificate chain and revocation list for verifiers that
   cannot reach the vendor. A verifier pins the vendor's root certificates itself. A host that blocks
   the trading server's fetches delays a revocation until the served list's `nextUpdate`.
@@ -3613,8 +3649,8 @@ registration then stores the blob in the key store that the vault's verifier rea
 record the vouched code hashes for the key.
 
 Neither half of a vouch therefore pairs the address with another ML-DSA-65 key or blob. A promotion
-installs the recorded pair as the vault's signing key in a new epoch. That epoch's checkpoints,
-withdrawals, log heads and fault proofs need both halves, as every epoch's do.
+installs the recorded pair as the vault's signing key in a new epoch. That epoch's checkpoints and
+withdrawals need both halves, as every epoch's do. So do its log heads and fault proofs.
 
 ### Libraries
 
@@ -3745,8 +3781,12 @@ These parts are outside the trading server's control, and stay classical until t
 | The console's WalletConnect transport | X25519 and Ed25519 | None. It moves with WalletConnect. |
 
 The symmetric primitives, at the sizes that the trading server uses, are not affected. They are
-AES-256-GCM for the sealed keys, ChaCha20-Poly1305, HMAC-SHA256, and the keccak-256 and SHA-256 hash
-trees and chains.
+these:
+
+- AES-256-GCM for the sealed keys;
+- ChaCha20-Poly1305;
+- HMAC-SHA256;
+- the keccak-256 and SHA-256 hash trees and chains.
 
 ## Elections and daily turns
 
@@ -3757,8 +3797,8 @@ key id of its ML-DSA-65 key.
 ### Registering an admin key pair
 
 A candidate registers the pair only with both halves' signatures over one EIP-712 digest. The digest
-names the candidate, the address, the PQ key id, and the key's next authorisation nonce. No ECDSA
-authorisation can therefore be paired with another ML-DSA-65 key.
+names the candidate and the address. It also names the PQ key id, and the key's next authorisation
+nonce. No ECDSA authorisation can therefore be paired with another ML-DSA-65 key.
 
 The registry checks the ECDSA half first. It then checks the ML-DSA-65 half through the verifier
 that the vault names (`Vault.pqVerifier`), which only the vault's timelock repoints. It rejects an
@@ -4298,7 +4338,8 @@ chain outage across a boundary gives the member a fresh window.
 
 Skips and promotions act once Arbitrum's sequencer confirms them. The key holder admits, and the
 member named takes, the assignment that the custody quorum's latest agreed block shows. The
-assignment is bound to the signer epoch, the turn, the assignment's position and its generation.
+assignment is bound to the signer epoch and the turn. It is also bound to the assignment's position
+and its generation.
 
 The holder reads the assignment again before it stops, and before the keys go. The member reads it
 again before it seals them. A reassignment in between therefore leaves the keys with the holder,
@@ -4710,9 +4751,9 @@ these:
 A weakness in them is in scope if a production configuration can reach it. It is also in scope if
 whoever runs an attested enclave can switch them on.
 
-A production configuration uses hardware attestation, on-chain custody, live prices and signed
-requests. A `production` build rejects every mock provider. Every request that acts for an account
-requires its signature, whatever the providers.
+A production configuration uses hardware attestation and on-chain custody. It also uses live prices
+and signed requests. A `production` build rejects every mock provider. Every request that acts for
+an account requires its signature, whatever the providers.
 
 The development configurations name a published signing key for the mock enclave, which real
 attestation rejects. [`config/test-keys.toml`](../config/test-keys.toml) lists every key whose
