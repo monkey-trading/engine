@@ -219,4 +219,22 @@ range() {
 range pull_request base...head
 range merge_group origin/main...group
 range push ""
+# The test jobs: the workspace's tests run as two jobs side by side, each on the Rust area, each with a cancel
+# companion that watches it and each a need of ci-passed with the Rust area in its table; no job `test` remains.
+wf="$root/.github/workflows/ci.yaml"
+workflow_case() {
+  local name=$1 got=$2 want=$3
+  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
+}
+passed_script="$(yq '.jobs."ci-passed".steps[0].run' "$wf")"
+for job in test-core test-rest; do
+  workflow_case "$job runs on the rust area" "$(yq ".jobs.\"$job\".if" "$wf")" "needs.changes.outputs.rust == 'true'"
+  workflow_case "cancel-$job watches $job" "$(yq ".jobs.\"cancel-$job\".needs" "$wf")" "$job"
+  workflow_case "$job is a need of ci-passed" "$(yq ".jobs.\"ci-passed\".needs | contains([\"$job\"])" "$wf")" "true"
+  workflow_case "ci-passed maps $job to the rust area" "$(grep -c "\"$job\": \"rust\"" <<<"$passed_script")" "1"
+done
+workflow_case "no job named test remains" "$(yq '.jobs | has("test") or has("cancel-test")' "$wf")" "false"
+workflow_case "the two halves split engine-core from the rest" \
+  "$(yq '[.jobs."test-core".steps[-1].run, .jobs."test-rest".steps[-1].run] | join(" | ")' "$wf")" \
+  "cargo test -p engine-core --locked | cargo test --workspace --exclude engine-core --locked"
 exit "$failed"

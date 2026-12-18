@@ -1660,7 +1660,7 @@ an index: load only the rule whose hint matches the current action.
   `check-reference-logs.sh`, which fails a branch that changes a committed reference log;
   `check-merge-approved.sh`, the merge queue's approval gate, with `check-merge-approved-test.sh`
   running it against a stubbed GitHub API;
-  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths;
+  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths and holds the test jobs' wiring (their area, cancel companions and place in `ci-passed`);
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
   (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
@@ -1987,7 +1987,7 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, with a test that holds each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
   bond escrow deployments to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests (and the node's
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in two parallel jobs, `engine-core`'s (`test-core`) and every other crate's (`test-rest`), (and the node's
   production-build tests), the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
