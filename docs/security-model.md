@@ -2011,17 +2011,17 @@ A sub-account's standing is its owner's:
   and limits.
 - Each account's markouts score the owner's one toxicity score, whose add-on prices every account of
   the owner.
-- Each account's realised results and write-offs join the owner's emission period result. The
+- Each account's realised results and write-offs join the owner's result for the reward period. The
   owner's one ledger therefore takes a sub-account's write-off as its own debt, and the owner alone
   holds the entitlement.
-- The owner's weight is forfeited for a period that ends while any of its accounts holds negative
-  cash.
+- The owner's weight is forfeited for a reward period that ends while any of its accounts holds
+  negative cash.
 
 A claim mints to the owner as to any account, so `MonkeyMinter` is unchanged. The version that moves
-standing to the owner joins each sub-account's toxicity score, open period result and emission
-ledger to its owner's. An entitlement that a sub-account earned before that version stays at the
-sub-account's address. A claim of that entitlement mints MONKEY to the sub-account's address, and
-the clone there sweeps it to the owner.
+standing to the owner joins each sub-account's toxicity score, open reward period result and
+emission ledger to its owner's. An entitlement that a sub-account earned before that version stays
+at the sub-account's address. A claim of that entitlement mints MONKEY to the sub-account's address,
+and the clone there sweeps it to the owner.
 
 ### Recording the factory
 
@@ -2172,13 +2172,18 @@ Known limits:
 distributions. Each pays against entitlements proven against the root of any recorded checkpoint of
 the current signer epoch, less what the account has already claimed.
 
+MONKEY is allocated for each reward period, which lasts ten minutes. The engine calls a reward
+period an emission period. USDC is distributed for each staking period, which lasts a day at launch.
+The staking contract calls a staking period an epoch.
+
 The minter proves against the roots of the vault that it follows. It counts what it has minted each
 account across every vault that it has followed. An entitlement that a later vault's log carries
 therefore mints only what was not minted before.
 
 The minter never mints more in total than the emission schedule has released by the block's time.
-That is the budget of each period that has ended, the most that the engine can have allocated by
-then. It is counted from the start and the period budget with which the minter was deployed.
+That is the budget of each reward period that has ended, the most that the engine can have allocated
+by then. It is counted from the start and the reward period budget with which the minter was
+deployed.
 
 The trading server reads that budget and start through the custody quorum, at a final block. It
 rejects an emission schedule with another budget or start before it sequences one. It rejects a log
@@ -2194,10 +2199,10 @@ the configured registry records as the one it deployed. It checks `InitStaking`'
 against that contract alone. A configuration therefore cannot name a contract that merely answers as
 the registry's own.
 
-The staking mirror's references to those events, and the anchors that record how far it has
-scanned, are part of the state root. The mirror's frontier is the latest finalised block that it has
-mirrored. A distribution epoch closes only once that frontier has passed the epoch's end. No epoch's
-close therefore pays a stake set that the mirror has not brought up to the epoch's end.
+The staking mirror's references to those events, and the anchors that record how far it has scanned,
+are part of the state root. The mirror's frontier is the latest finalised block that it has
+mirrored. A staking period closes only once that frontier has passed the period's end. No staking
+period's close therefore pays a stake set that the mirror has not brought up to the period's end.
 
 The mirror reads a window of finalised blocks in one log read over its range. A strict majority of
 the custody providers must agree on it, together with their header at the window's end. A window
@@ -2220,14 +2225,14 @@ backend that lags cannot drop one from a block where it returns another.
 
 ### Epoch closes
 
-Epochs close in turn. When the mirror falls behind and then catches up, each epoch whose end it has
-passed closes in order. Each closes at the stake set that the mirror held when it passed that end,
-and no epoch is skipped. A holder that stakes after the mirror's first completed scan past an
-epoch's end is therefore paid nothing for that epoch.
+Staking periods close in turn. When the mirror falls behind and then catches up, each staking period
+whose end it has passed closes in order. Each closes at the stake set that the mirror held when it
+passed that end, and no staking period is skipped. A holder that stakes after the mirror's first
+completed scan past a staking period's end is therefore paid nothing for that period.
 
-The operator's share of an epoch is split among operators by their sequenced time in office up to
-the epoch's end, however late the close runs. The next epoch counts time in office from that end. An
-operator that holds back the mirror therefore gains no share by doing so.
+The operator's share of a staking period is split among operators by their sequenced time in office
+up to the period's end, however late the period's close runs. The next staking period counts time in
+office from that end. An operator that holds back the mirror therefore gains no share by doing so.
 
 ### Input records
 
@@ -2280,17 +2285,17 @@ fast path rejects both.
 An award's amount must be the scale's amount for its severity: 250,000 USDC for Critical, 50,000 for
 High, 10,000 for Medium and 1,000 for Low.
 
-Each close that distributes pays the queue of awards first, oldest first. It pays up to the lesser
-of 5% of its distributable excess and 50,000 USDC. A vote may move that cap to between 5% and 20%,
-and between 50,000 and 250,000 USDC. An award that a close does not finish stays at the front of the
-queue.
+Each staking period's close that distributes pays the queue of awards first, oldest first. It pays
+up to the lesser of 5% of its distributable excess and 50,000 USDC. A vote may move that cap to
+between 5% and 20%, and between 50,000 and 250,000 USDC. An award that one close does not finish
+stays at the front of the queue.
 
 An advisory is awarded once. The engine keeps each awarded advisory identifier in its state. It
 rejects a second award that names one, in any letter case, when its vote applies.
 
 The operator's fifth and the stakers' shares come from what the awards leave. The stakers and the
-operator therefore keep at least 80% of every close. Each payment is added to the recipient's
-cumulative distribution, which the vault pays as it pays a staker's.
+operator therefore keep at least 80% of every staking period's distribution. Each payment is added
+to the recipient's cumulative distribution, which the vault pays as it pays a staker's.
 
 In the vault's exit, the part of an award already credited ranks with the stakers' distributions.
 The part still in the queue when the exit starts is lost.
@@ -2310,10 +2315,11 @@ Known limits:
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.
 - The host can delay a distribution by holding back the mirror. The excess that a delayed close pays
-  is the amount that the house holds above its floor when the close runs. It therefore includes what
-  the house earned during the delay, and it is paid to the stake set of the epoch that closes.
+  is the amount that the house holds above its floor when the period's close runs. It therefore
+  includes what the house earned during the delay, and it is paid to the stake set of the staking
+  period that closes.
 - The stake set of a delayed close also includes the stakes that the mirror's first scan past the
-  epoch's end delivered, as it does for a prompt close.
+  period's end delivered, as it does for a prompt close.
 - The operator's share of each distribution is split among operators by their sequenced time in
   office. An incumbent whose host delays an elected successor's takeover therefore keeps earning the
   share through that delay.
@@ -2331,16 +2337,16 @@ Known limits:
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
   meantime. An award can therefore be approved, or the cap moved, while rotation is off. The queue
   is paid whether or not rotation is on.
-- An award is paid only by closes that distribute. While the house's net asset value is at or below
-  the liquidity floor, or nobody is staked, the queue waits.
+- An award is paid only by staking period closes that distribute. While the house's net asset value
+  is at or below the liquidity floor, or nobody is staked, the queue waits.
 - The minter counts released emissions by the block's time, and the engine allocates them by its
-  sequenced time. A claim of a period's allocation, in a block whose time is before that period's
-  end, waits for a later block.
+  sequenced time. A claim of a reward period's allocation, in a block whose time is before that
+  period's end, waits for a later block.
 - That wait happens only while Arbitrum's block time trails the engine's trusted time by more than
   it takes to post and claim the checkpoint.
 - Arbitrum's sequencer may set block times ahead of the engine's, within the limit that the chain
-  allows it. The minter then releases the periods that end in that lead before the engine allocates
-  them, and a false root could mint them early.
+  allows it. The minter then releases the reward periods that end in that lead before the engine
+  allocates them, and a false root could mint them early.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. A
   strict majority of providers may have log backends that lag behind their own header at the
   window's end. If all of them return the same range without some block's every event, the mirror
@@ -2442,7 +2448,8 @@ Limits:
 Under protocol version V95 and later, outside USDC can enter the house as senior notes. A note is a
 claim in USD that grows by a coupon. The house's junior equity is its net asset value less the
 notes' value. A note takes losses only after the junior equity is gone. Notes earn no MONKEY and no
-share of profit.
+share of profit. In the formulas below, `NAV` is the house's net asset value, and `claims` is the
+total of every holder's claim.
 
 What the engine guarantees:
 
@@ -2450,25 +2457,25 @@ What the engine guarantees:
   a screening. It moves that cash to house cash at par, so it changes neither the junior equity nor
   the cash that a staker can be paid.
 - A subscription is rejected while staking is not initialised, since the coupon accrues only at
-  staking epochs' ends.
+  staking periods' ends.
 - A note's value is `min(1, max(0, NAV) / claims)`. Notes therefore lose only once the junior equity
   is gone, and then in proportion to their claims. A holding is worth its claim at that value,
   rounded down.
 - NAV here, as for the junior equity and the capacity, leaves out the house's own deposits still
   awaiting finality, which a reorganisation could reverse.
-- An epoch close measures its distributable excess after what the notes are owed out of net asset
-  value. It does so from net asset value and from cash alike. It does so after the coupon has
-  accrued into every holding to the epoch's end, however late the staking mirror lets the epoch
-  close.
+- A staking period's close measures its distributable excess after what the notes are owed out of
+  net asset value. It does so from net asset value and from cash alike. It does so after the coupon
+  has accrued into every holding to the period's end, however late the staking mirror lets the
+  period close.
 - What the notes are owed is exactly `min(max(NAV, 0), claims)`, as the junior equity reads it. The
   rounding of a written-down note's value therefore never reaches stakers. No note principal or
   accrued coupon is distributed, to stakers, the operator or bug bounty awards.
-- The coupon accrues in commands that each take at most four epochs' ends. A command timestamped
-  past more of them accrues four and is deferred. A long gap with no command therefore cannot hold
-  the sequencer on one pass over every holder. The trading server's ticks that follow accrue the
-  rest, as they catch up rollovers.
-- A change of terms waiting to apply takes effect at its time, as the accrual passes it. No
-  distribution epoch closes before every ended epoch has accrued.
+- The coupon accrues in commands that each take at most four staking periods' ends. A command
+  timestamped past more of them accrues four and is deferred. A long gap with no command therefore
+  cannot hold the sequencer on one pass over every holder. The trading server's ticks that follow
+  accrue the rest, as they catch up rollovers.
+- A change of terms waiting to apply takes effect at its time, as the accrual passes it. No staking
+  period closes before every ended staking period has accrued.
 - An activation, a turn taken and a rejected benchmark snapshot are not deferred. An applied
   snapshot reports its outcome with the deferral.
 - New claims, with the coupon that the subscriber's holding has accrued, stay within k times the
@@ -2559,7 +2566,7 @@ While the stakes are mirrored again, these hold:
 - the new log's mirror reads only the staking contract's events, names no turn, and goes no further
   than the old log's point;
 - no registry, schedule, vote or fault event mirrors, as those blocks hold the old log's history;
-- no distribution epoch closes.
+- no staking period closes.
 
 The mirror reaches the old log's point only at its block hash, and only with the stakes summing to
 the old log's total staked. The old log's stakes come from those same events, in the same order. The
@@ -2590,8 +2597,8 @@ must be the one that the registry records as the one it deployed, whose events t
 `MonkeyMinter` must mint the token that that contract holds.
 
 A configuration author therefore cannot carry from an older root of the old vault, nor continue the
-carried stakes on another staking contract. The carried emission schedule must have the period
-budget and start with which `MonkeyMinter` was deployed.
+carried stakes on another staking contract. The carried emission schedule must have the reward
+period budget and start with which `MonkeyMinter` was deployed.
 
 ### Emissions and the scan
 
@@ -2599,9 +2606,9 @@ budget and start with which `MonkeyMinter` was deployed.
 it has followed. An account can therefore claim from the new vault only what its carried entitlement
 adds to what it has claimed already.
 
-No emission period before the new log's first instruction after its genesis allocates MONKEY. The
-first instruction past the carried period closes that period with no weight. It also cancels every
-later period up to its own.
+No reward period before the new log's first instruction after its genesis allocates MONKEY. The
+first instruction past the carried reward period closes that period with no weight. It also cancels
+every later reward period up to its own.
 
 The old log mirrored every staking and registry event up to the carried point. The new log mirrors
 none of the registry, schedule, vote or fault proof events there, whose references it does not hold.
@@ -2635,9 +2642,9 @@ Known limits:
   A verifier compares it with the old vault's `checkpointRoots` there, and its `latestSeq`.
 - The old log must stay published for good. Without it, a replayer can check the carried values
   against the logged root, but cannot tie that root to the old log's history.
-- A carry loses the old log's open emission period. The tooling rejects an old log whose open period
-  has results, and the old log is frozen before its final checkpoint. The engine cannot check that
-  the period was empty, because the period's results are not carried.
+- A carry loses the old log's open reward period. The tooling rejects an old log whose open reward
+  period has results, and the old log is frozen before its final checkpoint. The engine cannot check
+  that the period was empty, because the period's results are not carried.
 - A carry loses any award vote that passed in the old log and has not applied. It also loses any
   distribution that the old vault has not paid, and the old log's cap on award payments. The old
   vault's exit pays its unpaid distributions in its own currency.
@@ -2653,8 +2660,8 @@ Known limits:
   new log reads them from the staking contract's deployment block, which its configuration names.
   The first window checks that the contract has no code before that block.
 - A window that still misses an event leaves the stakes short of the old log's total. The mirror
-  then never reaches the old log's point, and no epoch closes. Such a log must be abandoned before
-  anything is deposited to it.
+  then never reaches the old log's point, and no staking period closes. Such a log must be abandoned
+  before anything is deposited to it.
 - Every one-unit stake stays in the new log's state, and is mirrored again into its first segments,
   at the cost of the gas that staked it.
 
@@ -3671,8 +3678,8 @@ handover alerts follow the first election that names another operator.
 ### Daily turns
 
 Once the registry names a schedule, the operator rotates daily among the members of a rotation set.
-When an election closes, it adopts a rotation set, which takes effect seven days plus the finality
-margin later.
+Anyone can close an election period once it ends, and that call is an election close. An election
+close adopts a rotation set, which takes effect seven days plus the finality margin later.
 
 Each daily turn begins at a boundary at 22:30 UTC. The turn's draw deadline is one day before its
 boundary. From the draw deadline until the boundary, anyone can draw the turn from the set that
@@ -3756,20 +3763,20 @@ Known limits:
 - A member's listing and admin key are read when the draw lands. A deregistration, or a withdrawal
   of approval, may land within the draw window. The drawer can then choose the outcome by ordering
   the draw around it.
-- A close's eligibility share and quorum count only the votes for listed candidates. Stake that
-  votes for no listed candidate therefore moves no close.
+- An election close's eligibility share and quorum count only the votes for listed candidates. Stake
+  that votes for no listed candidate therefore affects no election close.
 - Votes for a listed candidate without a promotable standby key count towards the quorum's total.
-  They are no part of the votes of which any eligibility share is taken. Enough of them hold closes
-  below the quorum.
-- Each such close adopts no one by votes. It keeps the latest set, less the members no longer listed
-  under their adopted keys, bonded under the minimum, or with no votes. It keeps the rest at weights
-  no higher than their votes.
-- Such a close adds no candidate, until that candidate holds a key or the votes move.
-- A close reads the votes at the moment it runs, so stake delegated only through one close counts in
-  full.
-- Enough such stake behind one candidate can make the quorum for a close that takes that candidate
-  by votes. That close then puts the other candidates under the eligibility share, so that candidate
-  can be the whole set for as long as that set applies.
+  They are not part of the total from which a candidate's eligibility share is measured. Enough of
+  them keep election closes below the quorum.
+- Each such election close adopts no one by votes. It keeps the latest set, less the members no
+  longer listed under their adopted keys, bonded under the minimum, or with no votes. It keeps the
+  rest at weights no higher than their votes.
+- Such an election close adds no candidate, until that candidate holds a key or the votes move.
+- An election close reads the votes at the moment it runs, so stake delegated only for one election
+  close counts in full.
+- Enough such stake behind one candidate can make the quorum for an election close that adopts that
+  candidate by votes. That election close then puts the other candidates under the eligibility
+  share, so that candidate can be the whole set for as long as that set applies.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality. So does the handover
