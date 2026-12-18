@@ -210,7 +210,7 @@ The bounds follow, by subject.
   launch rate.
 - The spread charged on reducing or closing a position never exceeds the market's closing spread
   cap. A cap is installed or adopted only at or above what closing a position in the first band pays
-  at the widest stress level allowed. That holds under both the parameters in force and those the
+  at the widest stress level allowed. That holds under both the current parameters and those the
   market launched with. After listing, a cap can only be lowered.
 - The close-out level moves only after seven days' notice, and only within 50% either side of its
   launch value.
@@ -250,7 +250,7 @@ The bounds follow, by subject.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108. V108 does not activate before the id is recorded.
 - The engine records the id only beside the address that it names. It records it only while that
-  address is the operator in effect with no rotation pending, so the two halves never belong to
+  address is the current operator with no rotation pending, so the two halves never belong to
   different keys.
 - The trading server first applies any handover that has come due, with a command of its own at the
   same time. That handover may move the key or leave a rotation pending. The server then records the
@@ -268,7 +268,7 @@ The bounds follow, by subject.
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
   signs nothing.
 - Once the log records the operator's ML-DSA-65 key id, a rotation names a pair: an address and a
-  nonzero ML-DSA-65 key id, other than the pair in effect. A rotation can therefore keep the address
+  nonzero ML-DSA-65 key id, other than the current pair. A rotation can therefore keep the address
   and replace only the ML-DSA-65 key.
 - Before the log records the id, the admin route and `engine admin` keep out of the log a signed
   rotation that names an ML-DSA-65 key id. The release before would read such a rotation without
@@ -284,7 +284,7 @@ The bounds follow, by subject.
 - Under protocol version V111 and later, the registry names every admin key as a pair, which an
   election, an installation or a turn hands over. Only a handover that the log mirrored under
   protocol versions up to V110 therefore names an address alone.
-- When such a handover is refused, the pair in effect stays, and so do the seated candidate and its
+- When such a handover is refused, the current pair stays, and so do the seated candidate and its
   time in office. A refused installation still ends the drawn turns and unseats the elected
   candidate, as the registry does on chain. The operator's share then follows the operator's address
   until an election seats a candidate.
@@ -470,7 +470,7 @@ The bounds follow, by subject.
 - An operator that loses either half of its pair, with no copy, can sign no administrative
   instruction, benchmark snapshot or secrets bundle. The engine refuses `rotate-operator` while
   operator rotation is on, or while daily turns name the operator. A rotation needs both halves of
-  the pair in effect.
+  the current pair.
 - Under protocol version V111 and later, the next election or turn to another candidate hands the
   log's key to that candidate's pair. While rotation is off, the timelock's installation names a new
   pair, which signs seven days after its mirror is logged. The log has no working admin key until
@@ -1762,7 +1762,7 @@ it signs these values:
 - the assignment that it was signed under, described below;
 - the command seal chain's link at its last command.
 
-The assignment is the taken turn and its position, while that turn is the one in effect. It comes
+The assignment is the taken turn and its position, while that turn is the current one. It comes
 with the release and generation in which the enclave's keys are sealed, as a log head binds them.
 Otherwise the assignment is zeros. A replay checks the turn and position. The release and generation
 are the schedule's to hold.
@@ -1964,7 +1964,7 @@ Neither contract has an admin or an upgrade.
 
 The owner's key signs every request for a sub-account, with the sub-account's address as the signed
 `account`, on the sub-account's own nonce sequence. A signature for one of the owner's accounts
-therefore never passes for another. The operator key in effect signs for no sub-account, as for no
+therefore never passes for another. The current operator key signs for no sub-account, as for no
 account.
 
 A sub-account is screened, and checked for a declaration, as its owner. A transfer moves at most
@@ -2042,7 +2042,7 @@ configuration hash as the current release. Nothing else changes that release the
 Turning rotation off leaves the vault naming the release that its keys are on. Once an installation
 ends the drawn turns, the vault names no release until the timelock names one.
 
-While rotation is on, the timelock approves releases for the operator in effect. That operator's
+While rotation is on, the timelock approves releases for the current operator. That operator's
 candidate account moves the vault's current release to one of them, withdrawing the approval of the
 release it leaves.
 
@@ -2053,7 +2053,7 @@ candidate but its own.
 ### The signer
 
 The timelock installs the vault's signer, a pair of the enclave's address and its ML-DSA-65 key's
-id. While rotation is on, it can install only the enclave address that the operator in effect
+id. While rotation is on, it can install only the enclave address that the current operator
 registered.
 
 The vault also moves its signer, with no timelock, to a member's vouched standby key pair when the
@@ -2101,7 +2101,7 @@ exit that starts first rules that checkpoint out.
 Known limits:
 
 - The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install
-  any signer. While rotation is on, it can install the enclave address that the operator in effect
+  any signer. While rotation is on, it can install the enclave address that the current operator
   registered, with any ML-DSA key id. The chain does not check that address against an attestation,
   and the registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
@@ -2139,7 +2139,7 @@ Known limits:
 
 `MonkeyMinter` mints each account its MONKEY emissions, and the vault pays each staker its USDC
 distributions. Each pays against entitlements proven against the root of any recorded checkpoint of
-the signer epoch in force, less what the account has already claimed.
+the current signer epoch, less what the account has already claimed.
 
 The minter proves against the roots of the vault that it follows. It counts what it has minted each
 account across every vault that it has followed. An entitlement that a later vault's log carries
@@ -2331,8 +2331,8 @@ What the engine guarantees:
   payout against the log with the server's proof, without the other holders' rows.
 - The operator sets a level only within these limits:
   - inside the underlying's bounds;
-  - no further from the level in force when the minute began than a per-minute step;
-  - no further from the level in force when the hour began than a per-hour step;
+  - no further from the current level when the minute began than a per-minute step;
+  - no further from the current level when the hour began than a per-hour step;
   - at least 5 seconds after its last set.
 
   The steps are read over any rolling minute and hour. A level prices only while it is younger than
@@ -2443,8 +2443,8 @@ What the engine guarantees:
   it counts only as far as house capital given with no claim since the notes started covers it.
 - An account with a redemption queued cannot subscribe. No subscription is therefore paid out
   without its own notice.
-- A redemption is paid in ticket order, no earlier than the notice in force when it was asked for.
-  It is paid at a note's value when it is paid, and only from house cash.
+- A redemption is paid in ticket order, no earlier than the redemption notice that applied when it
+  was asked for. It is paid at a note's value when it is paid, and only from house cash.
 - A redemption that falls due while house cash cannot pay it waits, with the queue behind it. It
   keeps the coupon that it earns while it waits.
 - A payment takes the claim as last accrued, and accrues nothing, as every other claim stands in a
@@ -2452,7 +2452,7 @@ What the engine guarantees:
 - Only a passed normal vote sets the terms after genesis. The operator's own commands, the trading
   server's own commands and the fast path are refused in every state. Each term stays within bounds
   that the protocol version fixes.
-- While notes are outstanding, a change worse for holders waits out the cut notice in force, which
+- While notes are outstanding, a change worse for holders waits out the current cut notice, which
   is always longer than the redemption notice. It also waits until the last queued redemption is
   due. A holder who asks to redeem as the vote applies is therefore due before it.
 - Each holding is a position in the state tree, at entry 0, in a market marked at a note's value.
@@ -2745,7 +2745,7 @@ proves that an enclave of the release holds it. The credentials are these:
 - its alert webhook URLs.
 
 The operator's tool checks the quote against the release manifest before it encrypts the bundle. The
-bundle must carry the signature of the operator key in effect. For an operator with an ML-DSA-65 key
+bundle must carry the signature of the current operator key. For an operator with an ML-DSA-65 key
 id, that is both halves of its pair, and a bundle signed with ECDSA alone is refused. A bundle moved
 to a new release is held to the operator that the new release's configuration names, in the same
 way.
@@ -2822,7 +2822,7 @@ Known limits:
 - A host that restores an older sealed file of delivered secrets gets the older bundle, whose
   version the enclave's attested status shows. Nothing bounds such a restore more tightly, so the
   operator revokes a rotated credential at its provider.
-- Until the log is recovered, the operator key in effect for a delivery is the one that the attested
+- Until the log is recovered, the current operator key for a delivery is the one that the attested
   configuration names. That can be a key from which the log has since rotated away. Once the trading
   server serves, it is the key that the log records.
 - While the registry elects operators, each trading server takes bundles only from its own
@@ -2973,7 +2973,7 @@ Known limits:
 - A trading server on a release with hybrid TLS refuses to follow one on an earlier release, to
   vouch with it, or to read its archive. One on an earlier release still follows one on a release
   with it, since the API serves a client without ML-KEM.
-- A release that brings hybrid TLS in therefore goes to the operator in effect first, then to every
+- A release that brings hybrid TLS in therefore goes to the current operator first, then to every
   member and standby.
 - A CA's TLS-ALPN-01 validation of the API's domain gets the group that the CA's validator prefers.
 - The trading server's own TLS key and its certificates are ECDSA, as the web PKI issues them. A
@@ -3583,7 +3583,7 @@ trees and chains.
 
 ## Elections and daily turns
 
-The operator registry elects the operator, and the operator in effect is the one that the registry
+The operator registry elects the operator, and the current operator is the one that the registry
 currently names. Each admin key that the registry names is a pair: its secp256k1 address, and the PQ
 key id of its ML-DSA-65 key.
 
@@ -3605,7 +3605,7 @@ it vouches for the enclave key that it installs with `setSigner`.
 Under protocol version V111 and later, the admin key pair that signs the operator's instructions
 follows the registry's elections. The engine mirrors the elections from finalised chain events.
 
-While rotation is on, the vault's current release follows the operator in effect. An elected release
+While rotation is on, the vault's current release follows the current operator. An elected release
 takes the enclave's keys and the log from the incumbent's enclave, from the election's effective
 time.
 
@@ -3614,7 +3614,7 @@ election while the one before it still waits for the mirror to pass its effectiv
 election then takes effect after the earlier one. The earlier winner's key signs from its own
 effective time until the later winner's, however many elections a catch-up mirrors at once.
 
-While rotation is on, an election may hand the key over, or name the key in effect. The node then
+While rotation is on, an election may hand the key over, or name the current key. The node then
 takes secret deliveries from its own operator's key only, whichever election is waiting. Its
 handover alerts follow the first election that names another operator.
 
@@ -3625,7 +3625,7 @@ When an election closes, it adopts a rotation set, which takes effect seven days
 margin later.
 
 Each daily turn begins at a boundary at 22:30 UTC. The turn's draw deadline is one day before its
-boundary. From the draw deadline until the boundary, anyone can draw the turn from the set in effect
+boundary. From the draw deadline until the boundary, anyone can draw the turn from the current set
 at the draw deadline, with a seed relayed from Ethereum.
 
 A turn's admin key signs from its boundary only when a set mirrored at least seven days earlier
@@ -4099,7 +4099,7 @@ The deployment sets the switch budget to cover the measured switch. It adds the 
 successor's reads of the turn's latest assignment after the stop. Each read takes ten round trips to
 the custody providers in turn, or eleven while a provider's tip is past the agreed block.
 
-The take window and the heartbeat rule in force always leave the first skip's member time to take
+The take window and the current heartbeat rule always leave the first skip's member time to take
 the turn before the promotion for an untaken turn could pass. That promotion waits out the take
 window of any skip that names the current assignment, however late the skip lands. The member can
 sign its first head before its trading server stops, which happens 15 seconds ahead of any
@@ -4335,14 +4335,14 @@ The escrow has no owner and no reserve, and holds only bonds. A dispute's winner
 losing bond, and from the stake that it slashes through the staking contract. The staking contract
 sends the MONKEY to the dispute's recipient directly.
 
-### The bond in force
+### The current bond
 
 Each kind of dispute has a base bond fixed at deployment. The kinds are availability, price and
-replay. The bond in force is the base bond times a multiplier for that kind, shared by every
-challenger. A challenge posts the bond in force when it opens, and keeps that amount.
+replay. The current bond is the base bond times a multiplier for that kind, shared by every
+challenger. A challenge posts the current bond when it opens, and keeps that amount.
 
 When a challenge is lost or inconclusive, the multiplier becomes twice the one at which it was
-posted. The exception is when the multiplier in force is already higher. Either way, its 30-day
+posted. The exception is when the current multiplier is already higher. Either way, its 30-day
 halving period restarts. The multiplier halves after each 30 days with no lost or inconclusive
 challenge.
 
@@ -4364,7 +4364,7 @@ Known limits:
   the base to 2^(k-1) times it.
 - Any lost or inconclusive challenge holds the multiplier for another 30 days. Holding it therefore
   costs one such loss every 30 days. A challenge settles within about a day of opening, so that is a
-  bond posted at about the level in force.
+  bond posted at about the current level.
 - The escrow trusts each dispute contract that its vault names to settle and pay by its own rules.
   That includes a contract that the timelock adds after deployment.
 - The multiplier stops doubling at the cap with which the escrow was deployed, eight times the base
@@ -4373,7 +4373,7 @@ Known limits:
 ## The log watcher
 
 `engine watch` runs outside any enclave, holds no key of the operator's, and sends no transaction.
-It follows the operator in effect's signed stream and public archive into a copy of the log, as a
+It follows the current operator's signed stream and public archive into a copy of the log, as a
 standby does.
 
 A frame verifies under the enclave that the vault names, with its ML-DSA chain points under the key
