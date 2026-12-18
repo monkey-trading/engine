@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git diff` stubbed: the areas
 # each event and path sets, from test-only modules, scenario scripts, contracts, the node's module
-# families and the shared foundations to the workflow itself, a failed diff, and the events that run every job, and the range each event diffs.
-# Prints one line per case and exits 1 if any case fails. Needs yq.
+# families and the shared foundations to the workflow itself, a failed diff, and the events that run every job, and the range each event diffs,
+# and that every page the prose check lists runs it. Prints one line per case and exits 1 if any case fails. Needs yq and Python 3.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
@@ -23,7 +23,7 @@ prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protoc
   snapshot_restart signed_api production_secrets log_heads watch"
 node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
-every="rust contracts image agent_scripts merge_approval ci_changes snp_host release $node wasm_verifier"
+every="rust contracts image agent_scripts merge_approval ci_changes snp_host prose release $node wasm_verifier"
 
 failed=0
 export RANGE_FILE="$tmp/range"
@@ -44,8 +44,13 @@ case_() {
   fi
 }
 
-case_ pull_request "" README.md agents/AGENTS.md research/launch-caps/run.py
-case_ pull_request "" docs/trading-rules.md docs/a-new-page.md SECURITY.md
+case_ pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
+case_ pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
+case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/a-new-crate/README.md
+case_ pull_request "rust prose" ops/runbooks/alerts.md
+case_ pull_request "contracts prose" contracts/README.md
+case_ pull_request "prose ci_changes" scripts/check-prose.py
+case_ pull_request "prose" scripts/check-prose-test.sh
 case_ pull_request "rust $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
@@ -183,12 +188,19 @@ case_ merge_group "rust contracts snp_host" scripts/snp-launch.sh
 case_ pull_request "$every" .github/workflows/ci.yaml
 case_ pull_request "$every" a-path-no-arm-names
 DIFF_FAILS=1 case_ pull_request "$every" README.md
-case_ merge_group "rust contracts" README.md
+case_ merge_group "rust contracts prose" README.md
 case_ merge_group "rust contracts $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "rust contracts scenario_tests" crates/node/src/standby/tls/archive_tests.rs
 case_ push "$every" README.md
 case_ schedule "$every" README.md
 case_ workflow_dispatch "$every" README.md
+# Every page the prose check lists runs it when a pull request changes the page.
+while read -r page; do
+  : > "$tmp/output"
+  FILES="$page" PATH="$tmp/bin:$PATH" EVENT=pull_request BASE=base HEAD=head SHA=group \
+    GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null
+  if grep -qx "prose=true" "$tmp/output"; then echo "ok   $page runs prose"; else echo "FAIL $page does not run prose"; failed=1; fi
+done < <(python3 -I "$root/scripts/check-prose.py" --list)
 # range <event> <expected range, or nothing for no diff>
 range() {
   case_ "$1" "$every" a-path-no-arm-names > /dev/null

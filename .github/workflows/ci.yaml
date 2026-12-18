@@ -45,6 +45,7 @@ jobs:
       merge_approval: ${{ steps.classify.outputs.merge_approval }}
       ci_changes: ${{ steps.classify.outputs.ci_changes }}
       snp_host: ${{ steps.classify.outputs.snp_host }}
+      prose: ${{ steps.classify.outputs.prose }}
       engine_build: ${{ steps.classify.outputs.engine_build }}
       vault_deposits: ${{ steps.classify.outputs.vault_deposits }}
       sub_accounts: ${{ steps.classify.outputs.sub_accounts }}
@@ -100,7 +101,7 @@ jobs:
           api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts"
           node="$prebuilt $lib_tests acme"
           scenarios="$node wasm_verifier"
-          all="rust contracts image agent_scripts merge_approval ci_changes snp_host release $scenarios"
+          all="rust contracts image agent_scripts merge_approval ci_changes snp_host prose release $scenarios"
           areas=$all
           case "$EVENT" in
             pull_request) range="$BASE...$HEAD" ;;
@@ -140,10 +141,15 @@ jobs:
                 # The cap study's market mix deals out the launch book's holdings.
                 research/cap-calibration/data/derived/market_mix.csv)
                   areas+=" rust scenario_tests node_load soak recovery_scale" ;;
+                # The prose check and its test; the check's list of pages is in the script, which the classifier's
+                # test reads to hold every listed page to the arms below.
+                scripts/check-prose.py) areas+=" prose ci_changes" ;;
+                scripts/check-prose-test.sh) areas+=" prose" ;;
+                # The public pages, any of which the prose check may list, and which nothing else reads.
+                README.md | SECURITY.md | docs/* | research/*/README.md | image/README.md | crates/*/README.md)
+                  areas+=" prose" ;;
                 # Read by no build, test, scenario, or image.
-                agents/* | AGENTS.md | CLAUDE.md | README.md | SECURITY.md | docs/* | research/* | image/README.md \
-                  | crates/core/README.md | crates/node/README.md | crates/verify/README.md \
-                  | crates/verify-wasm/README.md | crates/wire/README.md | scripts/seed-relay-fixtures.sh \
+                agents/* | AGENTS.md | CLAUDE.md | research/* | scripts/seed-relay-fixtures.sh \
                   | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
                 # The contracts' tests read the engine's proof vectors, its released emission vectors, the
                 # sub-account derivation vectors, the withdrawal, log-head and standby vouch signature vectors and
@@ -320,12 +326,14 @@ jobs:
                 # The node load scenario's connections, limits and screening slots are the template's, and
                 # the launch values scenario reads its ticker.
                 ops/runbooks/production-node.toml) areas+=" rust node_load soak vault_deposits" ;;
+                ops/runbooks/*.md) areas+=" rust prose" ;;
                 ops/*) areas+=" rust" ;;
                 rustfmt.toml | deny.toml | scripts/check-file-loc.sh | scripts/check-reference-logs.sh) areas+=" rust" ;;
                 # The scenarios on Anvil deploy the contracts and their mocks; the contracts' own tests
                 # stay with the contracts job.
                 contracts/test/mocks/*) areas+=" contracts $anvil production_secrets log_heads watch" ;;
-                contracts/test/* | contracts/README.md) areas+=" contracts" ;;
+                contracts/README.md) areas+=" contracts prose" ;;
+                contracts/test/*) areas+=" contracts" ;;
                 contracts/*) areas+=" contracts $anvil production_secrets log_heads watch" ;;
                 # Each scenario's scripts, and the helpers they run.
                 scripts/dev-vault-deposits.sh | scripts/dev-checkpoints.sh | scripts/dev-monkey-emissions.sh \
@@ -1729,6 +1737,20 @@ jobs:
       - name: Test the SEV-SNP launch command on a fixture image
         run: ./scripts/snp-launch-test.sh
 
+  prose:
+    needs: changes
+    if: needs.changes.outputs.prose == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the prose check on fixture pages
+        run: ./scripts/check-prose-test.sh
+      - name: Check the prose of the pages held to the standard
+        run: python3 -I scripts/check-prose.py
+
   # Each job above but `changes` has a `cancel-` companion that runs only on a pull request or a
   # merge group, and only when that job itself fails (`failure()` alone is also true for a failed
   # ancestor such as `changes`). It cancels the run, so the first failed job stops the rest from
@@ -2539,6 +2561,23 @@ jobs:
           gh run cancel ${{ github.run_id }} \
             || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
 
+  cancel-prose:
+    needs: prose
+    if: failure() && needs.prose.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
   cancel-release-dry-run:
     needs: release-dry-run
     if: failure() && needs.release-dry-run.result == 'failure'
@@ -2578,7 +2617,7 @@ jobs:
   # `changes` set its area false. Add every new job to `needs`, and a gated one to `$area` below.
   ci-passed:
     if: always()
-    needs: [changes, fmt, file-loc, clippy, test, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host]
+    needs: [changes, fmt, file-loc, clippy, test, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -2605,7 +2644,7 @@ jobs:
                "dev-acme": "acme", "wasm-verifier": "wasm_verifier", "wasm-verifier-compare": "wasm_verifier", image: "image",
                "image-compare": "image", "release-dry-run": "release", "release-checks": "release",
                "review-delta": "agent_scripts", "merge-approval": "merge_approval",
-               "ci-changes": "ci_changes", "snp-host": "snp_host"} as $area
+               "ci-changes": "ci_changes", "snp-host": "snp_host", prose: "prose"} as $area
             | ["wasm-verifier-compare", "image-compare"] as $compare
             | ($ENV.EVENT == "pull_request" or $ENV.EVENT == "merge_group") as $change
             | all(to_entries[]; .value.result == "success"

@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Checks scripts/check-prose.py on fixture pages: a page that meets the standard passes, with its front
+# matter, code blocks, tables, headings, comments, code spans, links and plain version facts left alone,
+# and each rule fails a page that breaks it, at the line where it breaks, with no other finding. Prints
+# one line per case and exits 1 if any case fails. Needs only Python 3; touches nothing outside a
+# temporary directory.
+#
+# Usage: scripts/check-prose-test.sh
+
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+check=(python3 -I "$root/scripts/check-prose.py")
+failures=0
+
+# expect <case> <exit status> <the one finding, without its path, or empty> <page text>
+expect() {
+  local name=$1 status=$2 finding=$3 page="$work/$1.md" got=0
+  printf '%s\n' "$4" > "$page"
+  "${check[@]}" "$page" > "$work/out" 2>&1 || got=$?
+  if [[ "$got" -ne "$status" ]]; then
+    echo "FAIL $name: exit $got, not $status"; sed 's/^/     /' "$work/out"; failures=1
+  elif [[ -n "$finding" ]] && [[ "$(cat "$work/out")" != "$page:$finding" ]]; then
+    echo "FAIL $name: want '$page:$finding'"; sed 's/^/     got: /' "$work/out"; failures=1
+  else
+    echo "ok   $name"
+  fi
+}
+
+# Thirty words, the most a sentence may hold, and twenty-nine.
+words="two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+words+=" seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five"
+words+=" twenty-six twenty-seven twenty-eight twenty-nine"
+twenty_nine="One $words"
+thirty="$twenty_nine thirty"
+
+expect clean 0 "" "---
+title: Front matter that runs on far past thirty words is left out, because front matter is not prose, so it doesn't count here at all, from V90, at 3d2fdb356.
+---
+
+# A heading that runs on for well over thirty words is left alone, because a heading is not a sentence that a reader takes in as prose, so it isn't counted
+
+The study measured its proofs at commit [3d2fdb356](https://github.com/monkey-trading/engine/commit/3d2fdb356)
+and protocol version V111. Logs at protocol version V98 and later share a family's volume tier. The
+address is 0x4242424242424242 and the link is https://example.com/deadbeef1234567/page. Words such as
+facade and deadbeef are not hashes, nor are 1000000 and the decimals 0.9 and 14.4, as e.g. here.
+$thirty.
+
+- A list item, with SP1's proofs, the users' orders and \`a code span that holds it's and from V90\`.
+- $thirty.
+
+\`\`\`shell
+echo \"a code block that doesn't count, from V90, at 3d2fdb356, and runs on for well over thirty words of shell\"
+\`\`\`
+
+~~~
+another fence that isn't prose either, from V90
+~~~
+
+| A table | It's left out, from V90, at 3d2fdb356, with a row that runs on for well over thirty words in its cell |
+| --- | --- |
+
+<!-- A comment that isn't prose,
+from V90. -->
+
+> A quotation of five lines is prose.
+> It is the second line.
+> It is the third line.
+> It is the fourth line.
+> It is the fifth line."
+
+expect sentence 1 "5: sentence of 31 words, over 30: One two three four five six ..." "# Title
+
+Prose.
+
+$thirty \`a code span counts as one word\`."
+
+expect sentence-split 1 "1: sentence of 31 words, over 30: One two three four five six ..." "Short. $thirty extra."
+
+expect sentence-end 0 "" "$thirty. $thirty! $thirty? ($thirty.) Next."
+
+expect url-end 0 "" "Read the [audits](https://example.com/audits). $thirty. See https://example.com/x. $thirty."
+
+expect abbreviation 1 "1: sentence of 31 words, over 30: One two three four five six ..." "$twenty_nine e.g. Two."
+
+expect paragraph 1 "3: paragraph of 6 lines, over 5" "Intro.
+
+One.
+Two.
+Three.
+Four.
+Five.
+Six."
+
+expect list-item 1 "1: paragraph of 6 lines, over 5" "- One.
+  Two.
+  Three.
+  Four.
+  Five.
+  Six.
+- Seven."
+
+expect quote 1 "1: paragraph of 6 lines, over 5" "> One.
+> Two.
+> Three.
+> Four.
+> Five.
+> Six."
+
+for contraction in "it's" "don't" "can't" "won't" "you'd" "we're" "I'm" "you'll" "they've" "that's" "isn’t"; do
+  expect "contraction-$contraction" 1 "2: contraction: $contraction" "First line.
+The rule $contraction apply."
+done
+
+expect hash 1 "2: commit hash that is not a link: 3d2fdb356" "First line.
+Measured at commit 3d2fdb356 on the host."
+expect hash-in-code 1 "1: commit hash that is not a link: d5cd3f64a" "Measured at commit \`d5cd3f64a\`."
+expect hash-full 1 "1: commit hash that is not a link: 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9" \
+  "At 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9."
+
+for phrase in "from V113" "since \`V90\`" "From protocol version V98" "before protocol versions V110" "until V40" \
+  "as of V55" "prior to V22" "starting with V60" "pre-V90" "post-V90" "V90 onwards" "V39 changed"; do
+  flat="${phrase//\`/}"
+  expect "history-${flat// /-}" 1 "1: protocol version told as history: $flat" "The rule applies $phrase here."
+done
+
+missing=0
+"${check[@]}" "$work/no-such-page.md" > /dev/null 2>&1 || missing=$?
+if [[ "$missing" -eq 2 ]]; then echo "ok   missing page"; else echo "FAIL missing page: exit $missing, not 2"; failures=1; fi
+
+pages=$("${check[@]}" --list)
+if [[ -n "$pages" ]] && (while read -r page; do [[ -f "$root/$page" ]] || exit 1; done <<< "$pages"); then
+  echo "ok   every listed page exists"
+else
+  echo "FAIL a listed page does not exist"; failures=1
+fi
+
+exit "$failures"

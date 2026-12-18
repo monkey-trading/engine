@@ -1532,6 +1532,8 @@ an index: load only the rule whose hint matches the current action.
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
+  `check-prose.py`, readme-writing's mechanical rules on the public pages listed in its `PAGES`, each
+  added once rewritten, with `check-prose-test.sh` running it on fixtures;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
   whole replay gives, a member's replica from it taking the node's turn, an altered snapshot passed over, the ranges
@@ -1992,7 +1994,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2005,7 +2007,7 @@ an index: load only the rule whose hint matches the current action.
   builds and boots the dev image; the second builds and the two compare jobs run on pushes to
   `main`, nightly, and on manual runs. The first job, `changes`, sorts the changed files from an
   explicit path list into the Rust, contracts, image, agent-script, merge-approval,
-  classifier-test, SEV-SNP host script and release areas and one area per scenario job, and each job runs only when its area changed. A PR's files are its diff
+  classifier-test, SEV-SNP host script, prose and release areas and one area per scenario job, and each job runs only when its area changed. A PR's files are its diff
   against its base; a merge group's are its diff against `main`, since the queue merges every entry
   under a head group that passes, and a merge group always runs the Rust and contracts jobs.
   Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`) build
@@ -2022,9 +2024,10 @@ an index: load only the rule whose hint matches the current action.
   run the scenarios on Anvil, and a scenario's scripts run it alone. `agents/` (but for the review-delta helper in
   `agents/skills/agent-code-review/scripts/`), `research/` (but for the close-spread study's
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
-  `data/derived/market_mix.csv`, which `engine-core` tests read), `docs/`, the root `README.md`,
-  `SECURITY.md`, `AGENTS.md`, and `CLAUDE.md`, the `README.md` of `image/` and of each crate, and
-  `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` change none. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and `release-build.yaml` (the `release` area), a failed diff, or
+  `data/derived/market_mix.csv`, which `engine-core` tests read), `AGENTS.md`, `CLAUDE.md`, and
+  `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` change none; the public pages (`docs/`, the
+  root `README.md`, `SECURITY.md`, each research study's and crate's `README.md`, and `image/`'s) run only
+  `prose`, and the runbooks' and contracts' pages run it beside their own areas. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and `release-build.yaml` (the `release` area), a failed diff, or
   any path the list does not name runs every job, so whatever a PR or a group skipped runs once it
   lands. When a
   push to `main` or the nightly run fails, `main-failure-issue` opens a `bug` issue titled "CI
@@ -2099,6 +2102,8 @@ Run from the repo root:
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File line cap: `./scripts/check-file-loc.sh`
+- Prose check: `python3 -I scripts/check-prose.py [page ...]` (the listed pages, or those named), and its test
+  `scripts/check-prose-test.sh` (needs only Python 3)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and
   `cargo test -p engine-node --test reference_logs` replays the node's, events included;
   `./scripts/check-reference-logs.sh [base]` checks none changed since `base` (default
@@ -2790,5 +2795,5 @@ skills: section 14 of [development-checklist](rules/development-checklist.md) fo
 - [skills/agent-review-pr/SKILL.md](skills/agent-review-pr/SKILL.md) — review or re-review a GitHub PR via `agent-code-review` (multi-agent on request) and post its in-scope findings — Low confidence rechecked or dropped, points already in the discussion skipped or added as replies — as a PENDING review only after a yes to "Push the draft comments?"; a re-review runs the same flow and also rechecks your earlier threads; never submits; load for "review PR" / "draft review" / "review the PR but don't submit" / "re-check my review".
 - [skills/agent-address-pr-comments/SKILL.md](skills/agent-address-pr-comments/SKILL.md) — answer a PR's open threads and actionable comments: verify, agree the triage with the user, fix what is true and in scope, update the PR description, and post the approved replies as one `COMMENT` review; never approves, requests changes, or resolves; load for "address the PR comments" / "address review feedback" / "reply to the review".
 - [skills/agent-create-worktree/SKILL.md](skills/agent-create-worktree/SKILL.md) — create a worktree under the sibling `<repo>-worktrees/`, named after the branch, clearing a new branch's leftover fix notes; detached at the head SHA to review a PR; load for "create a worktree" / "spin up a working tree".
-- [skills/readme-writing/SKILL.md](skills/readme-writing/SKILL.md) — write or edit any README or other public document (SECURITY.md, docs/, runbooks, research), modelled on go-ethereum's: one line of identity, status, how it works today, getting it, what you get, running it case by case with commands run from a fresh clone, talking to it, contributing and licence; crate READMEs of 40–150 lines under the same five headings with a module table, never a file inventory; moved internals to module docs, NatSpec, runbooks or `docs/`; "the trading server" in prose; no version history, accretion, issue numbers, project process or unbacked claims; load before writing or editing any README or public document.
+- [skills/readme-writing/SKILL.md](skills/readme-writing/SKILL.md) — write or edit any README or other public document (SECURITY.md, docs/, runbooks, research), modelled on go-ethereum's: one line of identity, status, how it works today, getting it, what you get, running it case by case with commands run from a fresh clone, talking to it, contributing and licence; crate READMEs of 40–150 lines under the same five headings with a module table, never a file inventory; moved internals to module docs, NatSpec, runbooks or `docs/`; "the trading server" in prose; no version history, accretion, issue numbers, project process or unbacked claims; every public page held to the console's interface-copy standard, with the owner's examples, a words-to-use table and `scripts/check-prose.py`; load before writing or editing any README or public document.
 - [skills/agent-security-fix/SKILL.md](skills/agent-security-fix/SKILL.md) — fix, land or record a confirmed security finding: a draft repository security advisory only after an independent reproduction, every artefact kept private (no fix branch on `origin` and no public PR, issue or comment before the fix is ready to land, files only in your own worktree and read back before a `gh` write, one `private-<GHSA prefix>` remote per fork), the fix built in the advisory's private fork with one open PR per advisory, exploit tests kept as regression tests, local checks and review, then the coordinator alone lands it through the public merge queue with full CI and the owner's `merge-approved`, never the advisory's merge button or a bypass (before launch once the fix is ready, the private CI mirror optional; after launch once its release is live, the owner having contained the live system first and the timelock approved the release, with a public tag of the release's commit at activation), with disclosure once the release is current; load when fixing, landing or recording a security finding that must not be public before its fix lands.
