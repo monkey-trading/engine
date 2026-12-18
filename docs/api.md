@@ -276,7 +276,7 @@ Every signed request body, except a withdrawal reissue, carries an `auth` object
 | `nonce` | The signing key's next nonce. |
 | `expires_at` | The latest time at which the server may process the request, in milliseconds since the Unix epoch. |
 | `signature` | The 65-byte secp256k1 signature `r ‖ s ‖ v`, with `v` equal to 27 or 28, as wallets return it. |
-| `pq` | Taken only by `POST /v1/admin`, as [Operator routes](#operator-routes) describes. No account key has an ML-DSA-65 half, so a client request that carries `pq` is refused with 401 `invalid signature`, and its nonce is not used. |
+| `pq` | Taken only by `POST /v1/admin`, as [Operator routes](#operator-routes) describes. No account key has an ML-DSA-65 half. A client request that carries `pq` is therefore refused with 401 `invalid signature`, and its nonce is not used. |
 
 ### Nonces
 
@@ -376,9 +376,9 @@ Before a signed request reaches the log, the server checks it in the following w
 - A sub-account's request is screened as its owner's, and takes its owner's share of the screening
   capacity.
 
-A request refused by any of these checks never reaches the log and uses no nonce, so it remains
-valid until its expiry. When the engine processes a request, it checks the signature, the nonce and
-the expiry again.
+A request refused by any of these checks never reaches the log, and uses no nonce. It therefore
+remains valid until its expiry. When the engine processes a request, it checks the signature, the
+nonce and the expiry again.
 
 When two copies of one signed request arrive together, both can pass these checks. The engine then
 processes one copy and rejects the other with the reason `invalid_nonce`. A copy that arrives while
@@ -439,8 +439,8 @@ that the answer echoes.
 
 | Header | Content |
 | --- | --- |
-| `X-Engine-Signature` | The enclave's secp256k1 ECDSA signature over the digest below: 65 bytes, `r`, `s` and `v` with `v` 27 or 28, as `0x` hexadecimal. |
-| `X-Engine-Signature-PQ` | The enclave's ML-DSA-65 signature (FIPS 204, with an empty context) over the ASCII text `engine.hybrid.v1` followed by the digest below: 3,309 bytes as standard base64 with padding, 4,412 characters. |
+| `X-Engine-Signature` | The enclave's secp256k1 ECDSA signature over the digest below. It is 65 bytes, `r`, `s` and `v` with `v` 27 or 28, as `0x` hexadecimal. |
+| `X-Engine-Signature-PQ` | The enclave's ML-DSA-65 signature (FIPS 204, with an empty context) over the ASCII text `engine.hybrid.v1` followed by the digest below. It is 3,309 bytes as standard base64 with padding, 4,412 characters. |
 | `X-Engine-Time` | The server's time when it answered, in milliseconds since the Unix epoch. |
 | `X-Engine-Seq` | The sequence number of the last command that the log had stored when the server answered, or 0 before the first. |
 | `X-Engine-Challenge` | The challenge the answer is signed under, as lower-case hexadecimal. |
@@ -710,13 +710,13 @@ specification and its state.
 | `schedule` | The market's trading hours. |
 | `margin_tiers` | The margin bands. Each band's rate in basis points, `bps`, applies to the part of a position's value up to `up_to` US dollars. The last band's `up_to` is `null`. |
 | `spread_tiers` | The spread bands. Each band's rate in tenths of a basis point, `tenth_bps`, applies to the part of a position's value up to `up_to` US dollars. |
-| `price_rules` | How the market is priced: `min_sources` venues must have quoted within `max_age_ms`, and agree to within `max_divergence_bps`. |
+| `price_rules` | How the market is priced. At least `min_sources` venues must have quoted within `max_age_ms`, and their quotes must agree to within `max_divergence_bps`. |
 | `max_slippage_bps` | The furthest a market order's execution price may be from the price the client was quoted. |
 | `financing` | The benchmark rate the market's financing follows, its markup in basis points a year, and its day basis. |
 | `house_cap_bps`, `house_cap_floor` | The cap on the house's net exposure in the market, as a share of its net asset value with a floor in US dollars. |
 | `min_order_notional` | The smallest value, in US dollars, of an order that opens or increases a position. |
 | `contracts` | For a market priced from futures, the contracts it rolls through. |
-| `markout_floor_bps` | The least value, in basis points as a decimal string, of the typical short-term price move in whose units the toxicity score measures trades. |
+| `markout_floor_bps` | The least value, in basis points as a decimal string, of the market's markout spread. The markout spread is the typical short-term price move, and the toxicity score measures each trade's markout in units of it. |
 | `weekend_margin_bps`, `weekend_margin` | The margin rate over the market's weekend gap, and when it next applies, as described below. Both are absent for a market without a weekend margin. The production trading settings give no market a weekend margin. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
 | `guaranteed_stop` | Present only for a market that offers guaranteed stops. The list after this table gives its fields. |
@@ -771,7 +771,7 @@ From `until`, the market reopens at its first price, called its reopening price.
 orders, and the working orders and levels that the reopening price reaches, are processed against
 that price. They are processed in the order that
 [the trading rules](trading-rules.md#pre-open-window-and-reopening) give. Each executes as it would
-at any other price, so its spread applies, and a guaranteed stop executes at its level.
+at any other price, so its spread applies. A guaranteed stop executes at its level.
 
 A market without a price at `until` keeps `pre_open`, and `open` stays `false`, until its first
 price. A window can end while the market's exchange is closed. The market then accepts no market
@@ -801,13 +801,13 @@ last processed time, `as_of_ms`.
 - `out_of_range`, when a futures market's adjusted price is outside its valid range.
 
 `divergence_bps` gives the spread of the fresh quotes once there are enough of them. A closed market
-holds no quotes, so it always reads `too_few_sources`, and a client therefore reads `open` first.
+holds no quotes, so it always shows `too_few_sources`. A client therefore reads `open` first.
 
 Each source's `state` is one of the following:
 
 | State | Meaning |
 | --- | --- |
-| `counts` | The source's quote is fresh and inside the reference price. |
+| `counts` | The source's quote is fresh, and it counts towards the reference price. |
 | `diverging` | The quote is fresh, but it is one of the two extremes that disagree too far. |
 | `stale` | The newest quote is older than `max_age_ms`, and the connection reports nothing wrong. |
 | `silent` | The connection is up but has sent no fresh quote for this market. |
@@ -835,8 +835,8 @@ bucket's start, `ts`, its prices as decimal strings, and its `provenance`.
 
 `log_derived` marks a bucket computed from the public log. `seeded_from_provider` marks a bucket
 that the server fetched from a market-data provider's bar history, to cover the time before its log
-began. The provider is not named, and the public log does not prove such a bucket. A bucket that the
-log later marks becomes `log_derived`.
+began. The provider is not named, and the public log does not prove such a bucket. When the log
+later records a price for a seeded bucket, the bucket becomes `log_derived`.
 
 A window wider than one page continues by passing `next` as `from_ms`. A market that has no history
 yet answers an empty page. While a server that has just taken over is still loading its earlier
@@ -1181,10 +1181,10 @@ contracts held in `qty`, positive for yes and negative for no, and the `payout` 
 account's cash. The server derives those events from the settlement, and gives each one an index
 past every event that the command logged and past its `financing` events.
 
-Each `binary_filled` and `binary_payout` event also carries `question`, which names the bet the row
-is on, so a client can show it once the strike has settled and left `GET /v1/binaries`. The server
-keeps each strike's terms from its `binary_listed` event, for a strike that settled before the
-server started, as for one that is open.
+Each `binary_filled` and `binary_payout` event also carries `question`, which names the bet that the
+row is on. A client can therefore show the bet after the strike has settled and left
+`GET /v1/binaries`. The server keeps each strike's terms from its `binary_listed` event, for a
+strike that settled before the server started, as for one that is open.
 
 | Field | Meaning |
 | --- | --- |
@@ -1365,7 +1365,7 @@ The most common rejection reasons are these:
 | `weekend_margin` | The trade would leave equity below the weekend margin that applies now. |
 | `reduce_only` | The market or the order allows only trades that reduce a position. |
 | `house_capacity` | The trade would take the house's exposure past its cap. |
-| `close_spread_ceiling` | A reversal's spread would exceed the market's closing spread cap. Closing the position alone stays possible. |
+| `close_spread_ceiling` | The spread for reversing the position would exceed the market's closing spread cap. Closing the position alone stays possible. |
 | `tier_order_limit`, `too_many_orders` | The account already has as many working orders as its volume tier, or the trading settings, allow. A pair of linked orders needs two places free. |
 | `trail_out_of_range` | A trailing stop's `trail_bps` is below the market's minimum distance or above 5,000. The rejection gives `bps`, `min_bps` and `max_bps`. |
 | `too_many_trails` | The market already holds the most trailing stops that it allows. The other case is that the record of its highs or lows has no room for a stop that attaches short of its newest entry. `max` gives the limit reached. |
@@ -2371,7 +2371,7 @@ The cases of `notes_refused` are these:
 | `terms` | The current terms, or `null` before the notes are initialised. The list after this table gives its fields. |
 | `waiting` | A change of terms that a vote applied and that waits out the cut notice, with the time it `applies_at`. Present only when one waits. |
 | `claims` | Every holding's claim, summed, in USD. |
-| `value` | What a note is worth as a share of its claim: 1 while the junior equity is positive. |
+| `value` | What a note is worth as a share of its claim. It is 1 while the junior equity is positive. |
 | `notes_value` | The claims at that value. |
 | `nav` | The house's net asset value with the notes' cash, which the exposure caps read. |
 | `junior_nav` | The junior equity, which staking period closes distribute above the liquidity floor. A note's `value` uses the same figure. The text after this table gives its calculation. |
@@ -2871,7 +2871,7 @@ Because each frame names the one before it and the request that opened the conne
 only in its own place on its own connection. A client closes the connection at the first frame that
 fails to verify.
 
-**Chain points.** Some frames also carry `pq`: the enclave's ML-DSA-65 signature over the text
+**Chain points.** Some frames also carry `pq`. It is the enclave's ML-DSA-65 signature over the text
 `engine.hybrid.v1` and the same digest, as `X-Engine-Signature-PQ` carries it. Since each digest
 hashes the one before it, a frame with `pq` is a chain point that confirms itself and every frame
 before it on the connection.
@@ -2997,9 +2997,9 @@ spread that the account's toxicity adds to every price in the message.
 
 `close` is the side, quantity and price of closing the account's whole position, or of 1,000,000,000
 units of a larger one. It is `null` when the account holds no position. It carries `declined` when
-an order making that close would be rejected, which a close-all of the market would not be. When the
-market has no price, `unavailable` gives the reason as a rejection reason, and `ask` and `bid` are
-empty.
+an order that closes the position this way would be rejected. A close-all request for the market
+would not be rejected. When the market has no price, `unavailable` gives the reason as a rejection
+reason, and `ask` and `bid` are empty.
 
 A quote does not include screening, so an order can still be rejected by screening at its quoted
 price. A subscription that the server cannot serve, such as one for an account never credited, an
@@ -3081,7 +3081,9 @@ The answer has these fields:
 - `vouch`, the 65-byte ECDSA signature as `0x` hex;
 - `pq_vouch`, the ML-DSA-65 signature in standard base64.
 
-Both signatures sign the schedule's `engine.standby-vouch.v2` digest. The digest names these values:
+Both signatures sign the schedule's `engine.standby-vouch.v2` digest. On chain, an ML-DSA-65 key is
+kept in an expanded form, its blob, as the code of two contracts in the key store. The digest names
+these values:
 
 - the chain, the vault, the registry and the schedule;
 - the candidate, and the standby key's address;
