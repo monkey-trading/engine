@@ -1,26 +1,28 @@
 <!-- prose-check -->
 # Benchmark rate cap
 
-Financing is charged once a day, at the daily rollover. A position held open at the rollover pays or
-receives financing at a benchmark interest rate. The operator runs the trading server. The operator
-signs each day's rate and sends it to the engine, the part of the trading server that applies the
-trading rules.
+This study asks whether the trading server's limit on the daily move of a benchmark interest rate
+would ever have rejected a rate that a publisher actually published. Over the whole published daily
+history of the five benchmarks used at launch, the limit would have rejected 185 rates. All of them
+are rates of AONIA, the Australian benchmark, published between 1976 and 10 June 1988.
+
+The daily rollover is the time each day at which financing is charged. A position held open at the
+rollover pays or receives financing at a benchmark interest rate. The operator runs the trading
+server. The operator signs each day's rate and sends it to the engine, the part of the trading
+server that applies the trading rules.
 
 The engine rejects a signed rate that moves more than 300 basis points (bps) a day from the last
-rate that it applied. One basis point is one hundredth of one percent. This limit is the cap.
+rate that it applied. That limit of 300 bps a day is the cap. One basis point is one hundredth of
+one percent.
 
-The launch benchmarks are the five rates at which markets are financed when the trading server
-launches. They are the following:
+The launch benchmarks are the five rates that set the financing of positions when the trading
+server launches. They are the following:
 
 - SOFR, the Secured Overnight Financing Rate, in US dollars;
 - €STR, the euro short-term rate, in euros;
 - SONIA, the Sterling Overnight Index Average, in pounds sterling;
-- AONIA, the overnight rate in Australian dollars;
+- AONIA, the AUD Overnight Index Average, in Australian dollars;
 - TONA, the Tokyo Overnight Average Rate, in Japanese yen.
-
-This study asks whether the cap would ever have rejected a rate that a launch benchmark's publisher
-actually published.
-
 
 Across the whole published daily history of the five launch benchmarks, the cap rejects 185 rates.
 All of them are rates of AONIA published between 1976 and 10 June 1988. The cap rejects no rate of
@@ -37,9 +39,9 @@ SOFR, €STR, SONIA or TONA, and no rate of AONIA published after 10 June 1988.
 | TONA | 7,064 | 1998-01-05 | 2026-10-29 | 0 | 1998-03-30 0.39% to 1998-03-31 0.7%: 31 bps of 300 |
 
 Since 10 June 1988, the closest any benchmark has come to the cap is SOFR on 17 September 2019. That
-day, rates in the US repo market spiked. The repo market is the market for overnight loans against
-Treasury securities. SOFR rose 282 bps that day, which is 94% of the cap, and fell 270 bps the next
-day.
+day, rates in the US repo market spiked. The repo market is the market for short-term loans secured
+by securities. SOFR measures the cost of overnight loans secured by US Treasury securities. SOFR
+rose 282 bps that day, which is 94% of the cap, and fell 270 bps the next day.
 
 The 185 rejected AONIA rates fall in these years:
 
@@ -48,9 +50,13 @@ The 185 rejected AONIA rates fall in these years:
 | Rejected | 7 | 18 | 13 | 12 | 29 | 11 | 19 | 59 | 8 | 6 | 1 | 1 | 1 |
 
 Among the rejected rates, the largest change from one published rate to the next is 66 percentage
-points in a day, from 85% to 19% on 9 March 1983. June 1985 holds two such changes of about 15
-percentage points each. Every rejected rate predates the Reserve Bank of Australia's cash rate
-target, whose series in the bank's daily history workbook starts on 2 August 1990.
+points in a day, from 85% to 19% on 9 March 1983. June 1985 holds two published changes of about 15
+percentage points each. The cap rejects the rise on 12 June. It accepts the fall on 17 June, because
+it measures that rate from the rate last applied on 11 June.
+
+Every rejected rate predates the Reserve Bank of Australia's cash rate target, whose series in the
+bank's daily history workbook starts on 2 August 1990. That workbook holds the bank's daily rates up
+to 2010.
 
 The operator's worker is the program that reads each publisher's rate and signs it for the engine.
 The endpoint from which the worker reads AONIA starts in 2011, so that endpoint holds none of the
@@ -69,8 +75,8 @@ not change the rate from which the next one is measured.
 - the move;
 - the limit.
 
-`check.py` writes `results/summary.md`. That file holds the table under Results as the check writes
-it, together with the second count.
+`check.py`, the study's replay script, writes `results/summary.md`. That file holds the first table
+under Results, in the script's own format, with the second count as an extra column.
 
 ## Method
 
@@ -88,8 +94,9 @@ limit grows with the longer gap.
 A benchmark's first observation has no earlier rate. The engine accepts it anywhere between -100%
 and +100% a year, and every published rate lies inside that range.
 
-The engine's test `crates/core/tests/benchmark_cap_history.rs` replays `fixtures/` through
-`split_by_cap` itself. The test requires the engine to reject exactly the rates that
+`derive.py` reduces each publisher's file to one dated rate a line, in one file for each benchmark
+in `fixtures/`. The engine's test `crates/core/tests/benchmark_cap_history.rs` replays `fixtures/`
+through `split_by_cap` itself. The test requires the engine to reject exactly the rates that
 `results/refused.csv` lists, so the study's arithmetic and the engine's must agree. If the cap or
 the data changes, the test fails and shows the rates whose treatment by the cap changed.
 
@@ -128,8 +135,8 @@ five sources were reached on 2 November 2026. Each series holds one daily rate, 
 ## Re-running
 
 The scripts need Python 3.7 or later, and `xlrd` 2.0.1 to read the workbook. They were last run with
-Python 3.14. The engine's test needs the latest stable Rust toolchain, as the [root
-README](../../README.md) describes.
+Python 3.14. The engine's test needs the latest stable Rust toolchain, as the
+[root README](../../README.md) describes.
 
 A Python virtual environment is an isolated set of packages. Create one outside the repository. Then
 install the requirements and run the study, all from the repository root:
@@ -148,10 +155,14 @@ cargo test -p engine-core --test benchmark_cap_history --locked
 `results/summary.md`. The test checks that the engine rejects exactly the listed rates. It also
 checks that every listed rate is AONIA's, and that the last is dated 10 June 1988.
 
+`derive.py` prints the number of observations for each benchmark, and `check.py` prints the summary
+table. With the committed data, both tests in `benchmark_cap_history` pass.
+
 Running `fetch.py` again adds later observations, so `fixtures/`, `results/` and the test's
-expectations change together. A rejection after 10 June 1988 fails that second check. Such a
-rejection means that the cap would have rejected a real published rate. Open an issue with the rate
-and its date, and do not change the date that the test expects.
+expectations change together. A rejection after 10 June 1988 fails the test's check that the last
+listed rate is dated 10 June 1988. No rate published after that date has been rejected so far, so
+such a rejection is new. Open an issue with the rate and its date, and do not change the date that
+the test expects.
 
 The scripts never execute fetched content, and `derive.py` keeps only a date and a decimal from each
 row.
