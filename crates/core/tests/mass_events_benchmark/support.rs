@@ -58,7 +58,8 @@ pub fn report_held(name: &str, us: u128, events: &[Event], extra: &str) {
 fn report_limited(name: &str, us: u128, events: &[Event], extra: &str, limit_us: u128) {
     println!("MASS {name} us={us} events={} {} {extra}", events.len(), tally(events));
     noted(name, us, BAR_US);
-    if us > limit_us {
+    // A case whose units are being proved from their witnesses is timed with the proofs, so no limit holds it.
+    if us > limit_us && !crate::common::reads::proving() {
         OVER_GUARD.with_borrow_mut(|over| over.push(format!("{name} took {us}us against {limit_us}us")));
     }
 }

@@ -219,11 +219,13 @@ impl Engine {
         let mut paid = Fixed::ZERO;
         let counted = self.protocol_version >= ProtocolVersion::V113;
         for account in paying {
+            // The holding is read first: the index may name an account whose holdings a witness left out.
+            let holding = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied();
             let state = self.markets.get_mut(&market).expect("a due market is listed");
             if state.binary_holders.remove(&account) && counted {
                 state.count_holders(-1);
             }
-            let Some(holding) = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied() else {
+            let Some(holding) = holding else {
                 continue;
             };
             // The market's book keeps the holders left, for the house's NAV and the exit.

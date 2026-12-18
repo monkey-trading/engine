@@ -191,6 +191,9 @@ impl Engine {
             .iter()
             .map(|(id, market)| {
                 let mut market = market.clone();
+                // Indexes the step rebuilds from the accounts it is given.
+                market.resting.clear();
+                market.binary_holders.clear();
                 if !keep.peaks.contains(id) {
                     market.trail_peaks.elide(*id);
                 }

@@ -1456,7 +1456,8 @@ strike, its contracts. A step that holds only some members of a set reads its si
 
 A step may leave out an account's bet holdings, a market's trailing-stop peaks and the pending markouts of accounts
 it does not list. The account leaf still counts the bets, and the market leaf still counts the stops the peaks cover.
-If the step then reads what was left out, it ends without a result.
+If the step then reads what was left out, it ends without a result. A binary settlement treats an account whose bets
+were left out as a possible holder of every strike, so it reads those bets, and ends, when it reaches the account.
 
 The witness proves each part against the claim's root with the part of the state tree on the paths to its keys.
 Every subtree off those paths is given by its two children's hashes. A single leaf hashes differently from a
@@ -1502,8 +1503,9 @@ under families, gives the same result. The argument differs by the kind of step.
   listed until none is left. Both read the count in the market's leaf. Whether a market holds any take-profit or
   stop-loss levels decides whether a price first brings the market's stress level to its inputs. That test reads the
   account of the market's first holder of levels, so the honest list names a holder and the index the union rebuilds
-  holds at least one. A test runs every unit of every mass event on a small book, and every unit of the latest
-  reference log, from its witness and requires the claim the whole state reaches.
+  holds at least one. Tests run every unit of each mass event's own commands on a small book, of the latest
+  reference log and of an operator's change to a held market from its witness, and require the claim the whole state
+  reaches.
 - **The emission close's weighing pass, one account a step.** The step takes the account with the least address
   that still has a period result. The honest list names that account, and any listed address below it has no period
   result, which the witness proves absent. The union therefore yields the same account, and the number left comes

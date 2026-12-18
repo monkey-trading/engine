@@ -295,10 +295,11 @@ an index: load only the rule whose hint matches the current action.
   leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves, and the remaining
   state, which names the market ids and each counted set's size (`merkle/sets.rs`, a sparse map's length the
   committed one); a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
-  the stops they cover and its holders, a binary strike's its contracts' (read from `V113` by every test of a market for
-  positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
-  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); bets, peaks and pending
-  markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree (`witness/part.rs`,
+  the stops they cover and its holders, a binary strike's its contracts' (read from `V113` by every test of a market
+  for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
+  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); bets, peaks and
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`; each strike's holder index names an
+  account whose bets are left out, so a settlement reaching it reads them); the part of the tree (`witness/part.rs`,
   `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step` checks the part
   against the claim's root, every leaf the given engine encodes and every leaf the closure, the markets and the lists
   need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`: whole, address-keyed,

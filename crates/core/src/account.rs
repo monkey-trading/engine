@@ -141,6 +141,11 @@ impl Bets {
         &self.held
     }
 
+    /// Whether a micro-step's witness left the holdings out.
+    pub(crate) fn is_elided(&self) -> bool {
+        self.elided.is_some()
+    }
+
     /// Leaves `account`'s holdings out, keeping their count, as a micro-step's witness does.
     pub(crate) fn elide(&mut self, account: AccountId, count: u32) {
         self.held.clear();

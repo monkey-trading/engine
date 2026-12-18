@@ -76,6 +76,14 @@ pub fn proved_units() -> Proved {
     PROVING.take().unwrap_or_default()
 }
 
+/// Whether units are being proved, since `prove_units`.
+pub fn proving() -> bool {
+    let proved = PROVING.take();
+    let on = proved.is_some();
+    PROVING.set(proved);
+    on
+}
+
 /// Runs `work`, the part of a case its measure times, whose commands `prove_units` proves.
 pub fn measured<T>(work: impl FnOnce() -> T) -> T {
     let outer = MEASURED.replace(true);

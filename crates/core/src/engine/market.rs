@@ -166,9 +166,18 @@ impl Engine {
     pub fn rebuild_resting(&mut self) {
         let mut rebuilt = self.orders_by_market();
         let mut holders: BTreeMap<MarketId, std::collections::BTreeSet<AccountId>> = BTreeMap::new();
+        let strikes: Vec<MarketId> =
+            self.markets.values().filter(|m| m.spec.binary.is_some()).map(|m| m.spec.id).collect();
         for (account, held) in self.accounts.iter() {
-            for market in held.binaries.held().keys() {
-                holders.entry(*market).or_default().insert(*account);
+            // An account whose holdings a micro-step's witness left out may hold any strike, so each strike's index
+            // names it, and a settlement that reaches it reads its holdings, which ends the step (`witness`).
+            let markets: Vec<MarketId> = if held.binaries.is_elided() {
+                strikes.clone()
+            } else {
+                held.binaries.held().keys().copied().collect()
+            };
+            for market in markets {
+                holders.entry(market).or_default().insert(*account);
             }
         }
         for (id, market) in self.markets.iter_mut() {

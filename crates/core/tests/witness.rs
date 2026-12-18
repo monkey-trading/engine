@@ -16,6 +16,7 @@ use common::sub_accounts::{factory, open, rest_for, sub, trade, transfer, withdr
 use common::witness::{Unit, prove_log, quiet_missing};
 use common::{BTC, Client, ETH, Harness};
 use engine_core::command::AdminCommand;
+use engine_core::event::Event;
 use engine_core::machine::Phase;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Side};
@@ -88,6 +89,34 @@ fn every_unit_of_the_latest_reference_log_under_v113_proves_from_its_witness() {
         .collect();
     let proved = prove_log(&log, |_| {});
     assert!(proved.sparse > 100, "{proved:?}");
+}
+
+#[test]
+fn a_held_markets_operator_check_proves_from_its_count_with_no_holder_listed() {
+    let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
+    let client = Client::new(11);
+    attest(&mut h, &client);
+    fund(&mut h, &client, "50000");
+    h.price(BTC, "100000");
+    close_spread::trade(&mut h, &client, BTC, Side::Buy, "0.1", "100000");
+    let first = AdminCommand::SetBenchmarkRate { benchmark: "FRESH".into(), annual_bps: 10_000 };
+    assert_eq!(h.operate(first).last(), Some(&Event::AdminApplied));
+    let moved = |h: &mut Harness, market| {
+        let mut spec = h.engine.markets()[&market].spec.clone();
+        spec.financing.benchmark = "FRESH".into();
+        h.operate(AdminCommand::UpsertMarket(spec))
+    };
+    let held = moved(&mut h, BTC);
+    assert!(close_spread::rejected(&held).contains("has open positions"), "{held:?}");
+    assert_eq!(moved(&mut h, ETH).last(), Some(&Event::AdminApplied));
+    let mut refused = 0;
+    let proved = prove_log(&h.log, |unit| {
+        if unit.outcome.report.events.iter().any(|e| matches!(e, Event::AdminRejected { .. })) {
+            assert!(!unit.list.contains(&Listed::Account(client.account)), "the step reads no holder");
+            refused += 1;
+        }
+    });
+    assert_eq!(refused, 1, "{proved:?}");
 }
 
 #[test]
