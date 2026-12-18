@@ -59,7 +59,7 @@ and ML-DSA-65. A client accepts the response only when both signatures verify, a
 the response, and a challenge that the client chose. A client that sends a fresh challenge can
 therefore tell a forged, replayed or substituted response from a genuine one.
 
-The enclave signs only while its clock is within the bound of its trusted time, which it takes from
+The enclave signs only while its clock is within the limit of its trusted time, which it takes from
 public Roughtime servers.
 
 On a stream connection opened with `signed=1` and a challenge, the enclave
@@ -86,7 +86,7 @@ Known limits:
   - a browser's preflight;
   - a refusal by the origin check, the rate limiter or the body read;
   - a refusal of a malformed `X-Engine-Challenge`;
-  - every response while the trading server's clock is not within the bound of trusted time;
+  - every response while the trading server's clock is not within the limit of trusted time;
   - every response while the operator's enclave is fenced before a possible
     [promotion](#liveness-and-promotion).
 - While responses are unsigned, a signed stream connection closes. A connection that carries
@@ -96,7 +96,7 @@ Known limits:
 - The time that a response carries is the trading server's clock, which signed Roughtime readings
   discipline, as [the enclave's clock](#the-enclaves-clock) describes. It is signed only while it
   lies within `time.max_drift` of trusted time, which is 15 seconds in production. It is therefore
-  accurate to that bound.
+  accurate to that limit.
 - A contract account cannot sign a request, so it cannot trade, withdraw or declare its eligibility.
   A deposit made for a contract account is therefore never credited. It stays pending, and the
   [exit](#withdrawals-and-the-exit) refunds it to its payer. A report of this alone is not a new
@@ -114,27 +114,27 @@ the client's network address. It must be signed by the authority that the log re
 name the account.
 
 The engine accepts a decision only while its observation time is within the recorded freshness
-bound of the time that the trading server stamps on the request. The observation time may be no
-older than that bound, and no more than a second later than the stamp.
+limit of the time that the trading server stamps on the request. The observation time may be no
+older than that limit, and no more than a second later than the stamp.
 
 The trading server keeps one decision for each account and client, and attaches it to each of that
 pair's requests while it is fresh. A client is its address, or for IPv6 its /64, as the API's limits
 count it. The trading server asks the source again before the decision runs out, for a pair that
-sent a request within the bound.
+sent a request within the limit.
 
 A deposit's decision instead names the deposit that it screens, and backs only that deposit. A
 deposit from a payer confirmed as sanctioned is held uncredited, and the trading server publishes
 the evidence for the hold.
 
 A request's decision proves that the recorded source classified the account and a client address as
-the decision says. It proves this at an observation time within the bound before the request's
+the decision says. It proves this at an observation time within the limit before the request's
 stamp. Unless the decision names the request, it does not prove that the source was asked about
 that request. This has three consequences:
 
 - A change in the source's classification reaches an account's requests only when the trading
   server next receives a decision for it. Examples are a new sanction, or a client in a restricted
   region. Until then, the earlier decision keeps backing the account's requests, for at most the
-  bound after its observation time.
+  limit after its observation time.
 - The host can delay or drop the trading server's calls to the source. It can therefore hold back a
   newer decision for as long.
 - A refused decision is reused in the same way. An account therefore stays refused until the trading
@@ -148,16 +148,16 @@ Known limits:
 - A deposit for an account that has not declared stays pending and uncredited until the account
   declares. Meanwhile the trading server re-screens it only for a confirmed sanction.
 - When the source returns an unknown classification or fails, the deposit stays pending and
-  uncredited, and the trading server retries it automatically. The retries are bounded in rate, not
+  uncredited, and the trading server retries it automatically. The retries are limited in rate, not
   in number.
 - A wallet can declare and manage its session keys before its first deposit. A wallet with no funds
-  can therefore add to the public log and to the state. The fresh-account rate budgets bound what it
+  can therefore add to the public log and to the state. The fresh-account rate budgets limit what it
   can add, not the cost of a deposit.
 - Each client address holds a share of the shared fresh-account budget that is smaller than the
   whole. A client with several addresses can still exhaust the shared budget, and new wallets are
   then refused until it refills. A wallet with a pending deposit declares outside those budgets,
   against a budget of its own.
-- The API's screening slots are shared in the same way. They bound the calls to the source that the
+- The API's screening slots are shared in the same way. They limit the calls to the source that the
   trading server makes, both when a request finds no fresh decision and when the server refreshes
   one.
   - Each account and each client address holds at most its share.
@@ -176,7 +176,7 @@ Known limits:
 - A hold for a confirmed sanction has no automatic release or refund.
 - Jurisdiction screening uses the address of the connection's peer. Behind a configured pass-through
   proxy, it uses the client address in the proxy's PROXY protocol header. The host's network
-  supplies both addresses, so neither is bounded against a host that relays or translates client
+  supplies both addresses, so neither is protected against a host that relays or translates client
   connections.
 - The log carries no client address, so a replay cannot check which address a decision was made
   for. The trading server attaches a decision only to requests from the client that it asked the
@@ -191,16 +191,16 @@ Known limits:
 ## Trading rules and the operator's bounds
 
 The engine applies the trading rules as code. The house, the engine's own account, takes the other
-side of every trade. The operator's key can move a trading setting only within the bounds below,
+side of every trade. The operator's key can move a trading setting only within the limits below,
 which the engine enforces. While [parameter votes](#parameter-votes) govern, a vote takes the place
-of a notice, within the same bounds, and a fast-path vote can tighten some settings at once.
+of a notice, within the same limits, and a fast-path vote can tighten some settings at once.
 
 Sequenced time, used below, is the time that the trading server stamps on each instruction it
 processes. A notice can be used from its time until seven days after it, in sequenced time. After
 that, a change that it names needs a new notice. No notice therefore stays armed for the operator to
 use at a moment of its choosing.
 
-The bounds follow, by subject.
+The limits follow, by subject.
 
 ### Spreads, margins and notices
 
@@ -331,7 +331,7 @@ The bounds follow, by subject.
   beyond the market's launch rules.
 - Rules under which a market that holds positions would have no price are refused, whether the
   market is reduce-only or not, and whether the change is noticed or voted. A change outside a vote
-  with no notice is in scope, and so are price rules loosened beyond these bounds.
+  with no notice is in scope, and so are price rules loosened beyond these limits.
 - A futures market's contracts, from the one it prices from onwards, change only after seven days'
   notice. A contract can be added after the last at once, to a market that holds no positions. A
   contract renamed, dropped or moved outside a vote with no notice is in scope. So is a contract
@@ -351,8 +351,8 @@ The bounds follow, by subject.
 - A calendar change by the operator cannot close a listed market within seven days, at any time that
   its current calendar has it open. That holds whatever the market's weekend margin, and whether or
   not it holds positions.
-- The bound does not hold back a change that only adds trading hours. Nor does it hold back a change
-  that closes the market only from seven days after it is logged. The weekend closure bound below,
+- The limit does not hold back a change that only adds trading hours. Nor does it hold back a change
+  that closes the market only from seven days after it is logged. The weekend closure limit below,
   and a pending dividend or split, still apply to such a change.
 - A market's first listing may name any calendar. A vote's calendar change waits the vote's seven
   days, and then may close the market at once. A calendar change outside a vote that closes a listed
@@ -397,9 +397,9 @@ The bounds follow, by subject.
 
 ### Corporate actions and weekend margins
 
-- A dividend or split stays within the corporate bounds in the parameters. Those bounds move only
+- A dividend or split stays within the corporate limits in the parameters. Those limits move only
   after seven days' notice, and never beyond their launch values. While votes govern, only a vote
-  can schedule a dividend or split. At launch, the bounds are:
+  can schedule a dividend or split. At launch, the limits are:
     - the cash dividends that a market pays with less than seven days' notice total at most 10% of
       the share's reference price within any seven days. The units are counted as held at each
       dividend's capture;
@@ -411,8 +411,8 @@ The bounds follow, by subject.
 
   A dividend scheduled by a vote is not held to the 10% limit, and a split scheduled by a vote does
   not need seven days' notice. The ratio limit, the trading-day rule and the order after pending
-  dividends still apply to both. A corporate action already pending when these bounds first applied
-  to a log keeps the rules it was scheduled under. A corporate action applied outside these bounds
+  dividends still apply to both. A corporate action already pending when these limits first applied
+  to a log keeps the rules it was scheduled under. A corporate action applied outside these limits
   is in scope.
 - The production settings give no market a weekend margin, so margins do not change with the time
   of day or week. A weekend margin is a higher margin over a market's weekend closures, which are
@@ -422,7 +422,7 @@ The bounds follow, by subject.
   a weekend closure that starts within seven days.
 - A weekend margin applies to new positions and withdrawals from two hours before a weekend closure
   until the market reopens. An account below it when the closure starts is closed out in that market
-  at the market's last price. A weekend margin change beyond these bounds is in scope, and so is a
+  at the market's last price. A weekend margin change beyond these limits is in scope, and so is a
   position held across a closure below its weekend margin.
 
 ### The house loss trigger and portfolio margin
@@ -432,7 +432,7 @@ The bounds follow, by subject.
   the house loss trigger sets.
 - The stress levels keep that trigger at its launch level or above, with a threshold no higher than
   its launch value. A trade or close-out executed below that level while the house is behind on the
-  day is in scope, and so is a change beyond this bound.
+  day is in scope, and so is a change beyond this limit.
 - While the parameters name offset groups, close-outs read each account's portfolio requirement.
   That is its per-position requirement at the market's bands, less each group's credit. A group's
   credit is on the exposure that its positions on one side match on the other.
@@ -446,8 +446,8 @@ The bounds follow, by subject.
   tier, each as the group's earlier trades leave it.
 - Every account that a trade, a triggered order or a level fills is checked for close-out once the
   instruction's trades are done.
-- The groups, their members, loadings and bounds are fixed at launch. Each residual shock and floor
-  share moves only up, within its bound, after seven days' notice or by a vote. A fast-path vote may
+- The groups, their members, loadings and limits are fixed at launch. Each residual shock and floor
+  share moves only up, within its limit, after seven days' notice or by a vote. A fast-path vote may
   raise a floor share. The grid's shocks are the same at every time.
 - A market given a weekend margin raises only its own bands over its weekend closures, and each
   group keeps its credit. An account below that whole requirement when such a closure starts is
@@ -463,7 +463,7 @@ The bounds follow, by subject.
   - an account left open below its close-out level after an instruction;
   - a close-out of an account above that level;
   - a fill or withdrawal that leaves equity below the initial requirement that it is held to;
-    - a requirement or grid beyond these bounds.
+    - a requirement or grid beyond these limits.
 
 ### Known limits of the trading rules
 
@@ -481,16 +481,16 @@ The bounds follow, by subject.
   key id.
 - The house loss trigger caps how fast the house loses, not what a fast client takes from the
   house's income. [The loss-rate trigger study](../research/loss-rate-trigger/README.md) gives the
-  bound and the kinds of trading it leaves open.
+  limit and the kinds of trading it leaves open.
 - The profit fee follows each position's own holding time, and nothing links one account to another.
   Opposite positions held in two accounts can each age past the fee curve's last holding time. A
   client may then close one leg as the price moves, and the other moments later. That client pays
   the base fee on a gain that the curve would otherwise have taken.
 - Offsetting positions in correlated markets within one account do the same, at some basis risk. The
-  toxicity score's spreads and the house loss trigger bound what such trading takes.
+  toxicity score's spreads and the house loss trigger limit what such trading takes.
 - Margins stay the same across a market's closures, and no market carries a weekend margin. The
   house therefore bears any loss beyond an account's equity when a market reopens at a different
-  price. The exposure caps bound the house's net position in each market, but not that loss.
+  price. The exposure caps limit the house's net position in each market, but not that loss.
 - A pair of opposite positions in two accounts leaves the house's net position unchanged, so no cap
   limits it. Across a reopening, one account keeps its gain while the house bears the other's loss
   beyond its equity.
@@ -502,7 +502,7 @@ The bounds follow, by subject.
   pair at any tier.
 - A host that delays or drops a market's quotes lowers that market's markout spread, the unit of the
   toxicity score. That inflates every account's score in the market. The markout floor that each
-  listing names bounds this, and the floor cannot change once the market is listed. Each launch
+  listing names limits this, and the floor cannot change once the market is listed. Each launch
   floor is the market's markout spread over a year.
 - A position opened and closed at the same reference price within the five-second horizon adds
   nothing to the toxicity score on either trade. One held across a price move counts on both.
@@ -516,8 +516,8 @@ The bounds follow, by subject.
 - An option series' mark is derived from its underlying's price, the time, and the volatility
   surface that the operator sets for its expiry. The operator's signature alone moves the surface,
   whether or not votes govern.
-- The surface moves only inside the bounds that the parameters name, which change only by a notice
-  of seven days or a vote. The bounds are a level range, a skew and a curvature range, and a speed.
+- The surface moves only inside the limits that the parameters name, which change only by a notice
+  of seven days or a vote. The limits are a level range, a skew and a curvature range, and a speed.
   The speed is the whole step across one surface lifetime, so no run of commands outpaces it.
 - A surface older than its lifetime stops repricing the series. Nothing trades a series yet, so
   these marks value no position. Once one does, the exit pays at them, and the operator's surface is
@@ -535,7 +535,7 @@ compares the market's `min_sources` with the venues that quote the market, and w
 quote each futures contract that its listing names.
 
 Every production market needs fresh quotes from two venues, except the seven CME-traded futures
-markets and the four foreign exchange markets. A delay beyond the bounds below on either venue
+markets and the four foreign exchange markets. A delay beyond the limits below on either venue
 therefore leaves the market without a price.
 
 The seven CME-traded markets are US500, US100, US30, JP225, XAU-USD, XAG-USD and WTI. They take
@@ -553,9 +553,9 @@ the price while the other fails.
 
 The host carries every byte to and from the enclave, including the Roughtime replies that set the
 trading server's clock. A host could hold back a venue's stream and delay those replies to move the
-clock back to match. The venue's timestamps would then still look fresh. The drift bound on the
+clock back to match. The venue's timestamps would then still look fresh. The drift limit on the
 clock alone would then let prices run up to `time.max_drift` plus `max_age_ms` behind the market.
-The age of a price is therefore bounded on the enclave's monotonic clock instead:
+The age of a price is therefore measured and limited on the enclave's monotonic clock instead:
 
 - Each venue connection sends a ping every `feeds.venues.ping_interval`. A TLS stream is ordered, so
   the venue's reply to a ping arrives only after every frame the venue sent before it. Any frame
@@ -596,7 +596,7 @@ Known limits:
   exchanges. In a liquid share, the best bid on one exchange equals the best ask on another many
   times a minute. The mid of a locked book is therefore a real price on those feeds.
 - On those feeds, a faulty stream that shows equal sides is priced, not refused. Only the market's
-  divergence check against its other sources bounds it.
+  divergence check against its other sources limits it.
 - Every other feed is one venue's book, a blend of providers rather than an NBBO, or both. The
   single-venue books are Coinbase, Kraken, Bitstamp, CME and Massive's futures. The blend is
   Massive's forex.
@@ -612,7 +612,7 @@ Known limits:
   read before the ping went out. The reply then processes that quote's mid price again, which
   re-dates it.
 - The re-dated book is stamped no later than the venue's clock, or the trading server's, when the
-  ping went out. It is held to that ping's deadline. It therefore keeps the same bound, and a host
+  ping went out. It is held to that ping's deadline. It therefore keeps the same limit, and a host
   that delays the reply only ages it.
 - A Massive or Alpaca quote with a side that quotes nothing ends the re-dating of that symbol's
   earlier quote, until a two-sided quote arrives.
@@ -646,7 +646,7 @@ Known limits:
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
   quote, and a connection whose stream is past `max_delay` re-dates nothing. A vendor quiet for
   longer than 5 seconds plus `max_age_ms` leaves its market without a price until it sends again.
-- The ping bound holds against the host, which cannot make a ping reply overtake what the venue sent
+- The ping limit holds against the host, which cannot make a ping reply overtake what the venue sent
   before it. It does not hold against a venue that lags upstream of its own send queue. Coinbase has
   served one product's book from a source minutes behind its own. It answered pings at once and kept
   the connection's other products current meanwhile.
@@ -660,7 +660,7 @@ Known limits:
 - The product is resubscribed alone on its connection where the venue allows that, and on a new
   connection if it stays stale. The server resubscribes again after each further 2 seconds of such
   books, with backoff.
-- Every part of this bound rests on the rate of the monotonic clock, as
+- Every part of this limit rests on the rate of the monotonic clock, as
   [the enclave's clock](#the-enclaves-clock) describes.
 
 ## The published log
@@ -717,7 +717,7 @@ post. The store refuses a checkpoint in three cases:
 - its epoch is not the vault's current signer epoch;
 - its stamp is earlier than its parent's;
 - its stamp lies more than the store's tolerance from the block's time, either way. The tolerance is
-  15 minutes at launch. It is set when the vault is deployed, and bounded between a minute and 30
+  15 minutes at launch. It is set when the vault is deployed, and limited to between a minute and 30
   days.
 
 ### Seals
@@ -1044,7 +1044,7 @@ At 10,000 accounts, an hour of flow replayed whole in 78 seconds. It replayed in
 seven jobs in 32 seconds, on a shared machine.
 
 Each range holds an engine of its own. Seven ranges at 10,000 accounts peaked at 0.9 GB together, so
-a range at 100,000 accounts holds about 1.3 GB. Memory therefore bounds `--jobs` as cores do.
+a range at 100,000 accounts holds about 1.3 GB. Memory therefore limits `--jobs` as cores do.
 
 With `--custody-config`, the replay first scans the log for the checkpoints to ask the vault about.
 It reads the log's segments one per core at a time, and parses only the entries that are not
@@ -1245,10 +1245,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The disk figures are for the operator, who runs the host. No engine rule, checkpoint, client
   answer or signature depends on them. A host that fills or stalls the log's disk is caught by
   `log_sync_held`, not by these figures.
-- Four writes run on the thread that processes instructions, outside the 5-second bound: the
+- Four writes run on the thread that processes instructions, outside the 5-second limit: the
   snapshot capture's sync, the checkpoint's catalog maintenance, a rotation's catalog fold, and a
   handover's segment seal. A hold there also stops sequencing, and raises `sequencer_stalled`.
-- What a hold can gain the host is bounded as its ordinary trading is. Its instructions are still
+- What a hold can gain the host is limited as its ordinary trading is. Its instructions are still
   priced at their stamps under the size, stress and toxicity rules. The house's exposure caps still
   limit what it can open.
 - A hold lasts only as long as the host stalls every reply and every new stream entry, which every
@@ -1283,7 +1283,7 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   than the minute after which the alert for a stopped trading server fires. That does keep
   `log_head_stalled` quiet. Blocked submissions still raise `log_head_post_failed`, and every start
   is logged.
-- While no signer epoch of this key holds a head, the bound on a cut is the bound of the
+- While no signer epoch of this key holds a head, the limit on a cut is the limit of the
   vault-finalized checkpoint, as without `[log_heads]`. A restart then counts from the newest such
   checkpoint. Restarts spaced more closely than the number of posting intervals that the alarm
   counts therefore keep it quiet while checkpoints finalize.
@@ -1461,7 +1461,7 @@ A listed segment that the host no longer holds is redirected to the bucket's obj
 that holds its first sequence number.
 
 A reader works out each key it needs from the sequence numbers it needs. It checks each range that
-it reads: the range must decompress within a bound, and it must hold its own sequence numbers in
+it reads: the range must decompress within a limit, and it must hold its own sequence numbers in
 order, from the first. A segment rebuilt from the ranges is taken only if its length and SHA-256
 equal its manifest line, as for a segment that a trading server or a mirror serves.
 
@@ -1775,7 +1775,7 @@ block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpo
 claim a time that the chain contradicts. The store also refuses a stamp earlier than its parent's,
 and an epoch that is not the vault's current one.
 
-The bound applies to the last command's stamp only. The stamps of earlier commands are known only to
+The limit applies to the last command's stamp only. The stamps of earlier commands are known only to
 be no later than it.
 
 The vault may refuse a checkpoint for good, because the finalized block's time is past its stamp by
@@ -1785,7 +1785,7 @@ checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
 
 The trading server's next checkpoint is signed over the same parent, and a restart never posts the
 superseded one again. A checkpoint is superseded only once the refusing block is finalized. It
-therefore lands a finality delay after the stamp bound passes.
+therefore lands a finality delay after the stamp limit passes.
 
 `engine replay` checks each such checkpoint's prefix, points root, stamp, inputs digest, seal link,
 epoch and assignment against its replay. With `--custody-config`, it also checks them against the
@@ -1885,7 +1885,7 @@ checkpoint is a day old. From then on, nothing caps what the checkpoint proves. 
 vault's USDC cannot cover fails at its transfer, whatever the cap.
 
 The window, the cap's share and the day are constructor values. The checkpoint store holds them to
-bounds, and nothing changes them after deployment:
+limits, and nothing changes them after deployment:
 
 - the window is from a second to 12 hours;
 - the share is from one basis point to the whole;
@@ -1930,9 +1930,9 @@ Known limits:
 - Censoring watchers for the day that forced inclusion takes ends the cap's day the same way. So
   does holding block time back and then moving it forward. After that the checkpoint pays uncapped.
   A longer day at deployment raises what that takes.
-- The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives
+- The cap limits only what leaves before a checkpoint is a day old. A false checkpoint that survives
   its window and every challenge pays everything that it proves once it is a day old.
-- The cap counts neither MONKEY minting, which the minter bounds by the emissions released, nor the
+- The cap counts neither MONKEY minting, which the minter limits by the emissions released, nor the
   exit's payouts. The exit's payouts ignore withdrawal pauses by design.
 - The vault names no dispute contract yet, so nothing holds payments against a challenged
   checkpoint. Within the window, the guardian's pause and its retirement of the signer are what stop
@@ -2272,7 +2272,7 @@ Known limits:
 - The staking contract keeps each staker's delegations as amounts, to at most 128 candidates, more
   than the registry lists. An unstake or a slash larger than the staker's undelegated stake reduces
   every delegation in one transaction.
-- The bound keeps that transaction to about 3.4 million gas at most, when it empties every
+- The limit keeps that transaction to about 3.4 million gas at most, when it empties every
   delegation. That is under a fifth of Arbitrum One's block gas limit, so no staker can make its
   stake too costly to slash.
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash,
@@ -2310,7 +2310,7 @@ Known limits:
   end, waits for a later block.
 - That wait happens only while Arbitrum's block time trails the engine's trusted time by more than
   it takes to post and claim the checkpoint.
-- Arbitrum's sequencer may set block times ahead of the engine's, within the bound that the chain
+- Arbitrum's sequencer may set block times ahead of the engine's, within the limit that the chain
   allows it. The minter then releases the periods that end in that lead before the engine allocates
   them, and a false root could mint them early.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. A
@@ -2334,7 +2334,7 @@ What the engine guarantees:
 - Each settled strike logs the root over its holders' payouts. A holder therefore checks its own
   payout against the log with the server's proof, without the other holders' rows.
 - The operator sets a level only within these limits:
-  - inside the underlying's bounds;
+  - inside the underlying's limits;
   - no further from the level that applied when the minute began than a per-minute step;
   - no further from the level that applied when the hour began than a per-hour step;
   - at least 5 seconds after its last set.
@@ -2346,11 +2346,11 @@ What the engine guarantees:
 - The operator has no instruction that sets a price, lists or removes a strike, moves a strike's
   expiry, changes a settlement, or touches a holding. Its influence on a settlement is the host's,
   and the noticed price-rule change that the limits below state.
-- The bounds, steps, spreads, floors and caps move after a notice of seven days or a vote. A cap or
+- The limits, steps, spreads, floors and caps move after a notice of seven days or a vote. A cap or
   ceiling that is lowered may take effect at once.
-- A fill pays the quote at the sequenced time, or the order's own bound, and never turns a holding
+- A fill pays the quote at the sequenced time, or the order's own limit, and never turns a holding
   across zero. Its cost leaves the trader's cash, so a holder cannot lose more than it paid.
-- The house's loss on a strike and on an expiry is bounded by the caps, which are checked after
+- The house's loss on a strike and on an expiry is limited by the caps, which are checked after
   every fill, including a sale back. Each strike's cap counts the winning side's contracts, less the
   premiums that side's holders paid. A hedger leaving therefore cannot raise it.
 - A fill passes unless it raises a loss measure past its cap. That keeps every holder able to leave.
@@ -2380,7 +2380,7 @@ Limits:
   of a crypto options venue, and signs it, clamped to what a set may take now.
 - A level set too low or too high prices bets cheaply or dearly until it is corrected, within its
   step limits. A stale or missing level stops trading in the underlying's strikes. The trading
-  server raises `binary_vol_stale` for it, whether or not strikes are listed. The caps bound the
+  server raises `binary_vol_stale` for it, whether or not strikes are listed. The caps limit the
   house's loss from a mispricing, but do not eliminate it.
 - Settlement depends on the price feeds, and the host that runs the system controls when its feeds
   reach it. It can make the index missing for up to a sixth of the settlement window, which changes
@@ -2395,7 +2395,7 @@ Limits:
   A host that withholds feeds can change a settlement, within those two outcomes.
 - An outage of the index through more than a sixth of the window voids the expiry rather than
   settling it. A feed that is wrong through the window is wrong in the average. The security model's
-  [price feeds](#price-feeds) section states what bounds a price's age and source.
+  [price feeds](#price-feeds) section states what limits a price's age and source.
 - The caps are shares of the house's capital at the time of a fill. A fall in capital therefore does
   not shrink what is already held.
 - The vault's exit and the house's net asset value value a held bet at the yes price's mid. They do
@@ -2454,7 +2454,7 @@ What the engine guarantees:
 - A payment takes the claim as last accrued, and accrues nothing, as every other claim stands in a
   note's value. Holders redeeming together are therefore paid pro rata.
 - Only a passed normal vote sets the terms after genesis. The operator's own commands, the trading
-  server's own commands and the fast path are refused in every state. Each term stays within bounds
+  server's own commands and the fast path are refused in every state. Each term stays within limits
   that the protocol version fixes.
 - While notes are outstanding, a change worse for holders waits out the current cut notice, which
   is always longer than the redemption notice. It also waits until the last queued redemption is
@@ -2537,7 +2537,7 @@ the old log's total staked. The old log's stakes come from those same events, in
 new log then holds the old log's stake set, which `--carry-source` checks account by account.
 
 The stakes add nothing to the carry. No number of stakers, one-unit stakes included, can therefore
-make a source impossible to carry. The carry file is bounded at 1 GiB, about 700,000 entitlements
+make a source impossible to carry. The carry file is limited to 1 GiB, about 700,000 entitlements
 with their proofs.
 
 The genesis spreads over log segments that a member fetches whole. An archive reader takes a range
@@ -2808,7 +2808,7 @@ Known limits:
   keys. The vault accepts one copy's checkpoint, and the other copy stops on the conflict. Until it
   stops, its signed API answers still verify.
 - A release taking over the keys checks the running release's certificates against the host's clock.
-  The vault's naming of the key bounds this.
+  The vault's naming of the key limits this.
 - Peers on many addresses can open new connections faster than a new release quotes. They can then
   keep it from the keys, and from a delivery, for as long as they keep it up. Where the host's
   forwarding hides peers' addresses, so that the guest sees them all as one, a single peer can.
@@ -2824,7 +2824,7 @@ Known limits:
   can therefore stall a handover. A strict majority of the custody providers is trusted for what it
   reads, as it is for deposits.
 - A host that restores an older sealed file of delivered secrets gets the older bundle, whose
-  version the enclave's attested status shows. Nothing bounds such a restore more tightly, so the
+  version the enclave's attested status shows. Nothing limits such a restore more tightly, so the
   operator revokes a rotated credential at its provider.
 - Until the log is recovered, the current operator key for a delivery is the one that the attested
   configuration names. That can be a key from which the log has since rotated away. Once the trading
@@ -2833,15 +2833,15 @@ Known limits:
   configured key. The same holds under daily turns, until an installation ends them, whether or not
   rotation is still on.
 - The image's kernel takes input from the host that the launch measurement does not cover, and does
-  not yet bound it. That input is the data disk's filesystem, the ACPI tables, the emulated devices
-  and the network configuration.
+  not limit it. That input is the data disk's filesystem, the ACPI tables, the emulated devices and
+  the network configuration.
 - The trading server relays the vendor's certificate chain and revocation list for verifiers that
   cannot reach the vendor. A verifier pins the vendor's root certificates itself. A host that blocks
   the trading server's fetches delays a revocation until the served list's `nextUpdate`.
 
 ## The enclave's clock
 
-Every bound on time rests on the rate of the enclave's monotonic clock. So do the Roughtime round
+Every limit on time rests on the rate of the enclave's monotonic clock. So do the Roughtime round
 trips that place trusted time and, with them, `time.max_drift`. The enclave image launches with
 Secure TSC.
 
@@ -2881,16 +2881,16 @@ sample, and every 10 seconds between them.
   through each sample's whole second puts true time, at a rate within 0.5% of monotonic time's.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`.
-- After a gap longer than the 60-second grace, sequencing has halted. The bound then widens by 1.25%
+- After a gap longer than the 60-second grace, sequencing has halted. The limit then widens by 1.25%
   of the time since the clock last took a sample. That is as far as the clock's projection can have
   drifted. Monotonic time runs within 0.5% of true time's rate, the fitted rate adds up to as much
   again, and the slew adds 0.25%.
-- A sample within the widened bound sets the clock, so an honest outage recovers without a restart.
+- A sample within the widened limit sets the clock, so an honest outage recovers without a restart.
   A sample beyond it halts sequencing.
 - The host cannot forge a sample. By delaying replies, it can move the clock within the samples'
   uncertainty.
 - While samples keep arriving, the host can steer both the fitted rate and the slew. The clock then
-  runs at most 0.75% faster or slower than monotonic time. Monotonic time, on which the bounds above
+  runs at most 0.75% faster or slower than monotonic time. Monotonic time, on which the limits above
   rest, is not disciplined by the network.
 
 [The enclave guest](enclave.md#the-guests-clock) describes the guest's clock in full.
@@ -2902,7 +2902,7 @@ Known limits:
   SEV-SNP hardware.
 - On that host, the guest kernel's TSC frequency is 0.2% below the frequency at which the guest's
   counter runs. Monotonic time therefore runs 0.2% fast, past the 0.1% that the frequency check
-  bounds. Every bound kept in monotonic time therefore runs out 0.2% sooner in true time there.
+  limits. Every limit kept in monotonic time therefore runs out 0.2% sooner in true time there.
 - Roughtime readings carry whole seconds, which the servers round down. The clock is slewed towards
   times within the newest sample's second, and within half a second of every time that the samples
   agree on.
@@ -3222,7 +3222,7 @@ At least every 5 seconds, a batch's end therefore asks for a seal over its last 
 the commands stamped while it signs, and appends them after it.
 
 Prices are stamped and applied throughout. Only the batches held wait for their sync, for about a
-signing's time. The 5 seconds bound how far a log head, a member's confirmation and a promotion's
+signing's time. The 5 seconds limit how far a log head, a member's confirmation and a promotion's
 start trail the log under flow. That is well inside the liveness rule's heartbeat interval.
 
 A `signer` entry carries the ML-DSA public key in each segment, before the signer's first seal
@@ -3684,7 +3684,8 @@ A handover that no turn names binds the successor the same way:
 - An election's handover before a schedule is named needs an admission by the admin key of the
   operator that the registry names, for the release that the registry names. The custody quorum
   reads both at the checkpoint endpoint's block.
-- An upgrade while rotation is off, and its move of the delivered secrets, need an admission by the operator key that the incumbent's log holds as current. Once the log records its ML-DSA-65 key id,
+- An upgrade while rotation is off, and its move of the delivered secrets, need an admission by the
+  operator key that the incumbent's log holds as current. Once the log records its ML-DSA-65 key id,
   the admission is signed with both halves of its pair.
 
 The host carries the admission to the successor, and can only withhold it, because it names a key
@@ -3704,7 +3705,7 @@ boundary or at its mirror, if that is later.
 Known limits:
 
 - Elections are mirrored from finalised events, so the incumbent's host can delay an elected key's
-  takeover. Only the custody watcher's stall alerts bound that delay.
+  takeover. Only the custody watcher's stall alerts limit that delay.
 - Whoever can withhold every seed relay until a turn's draw deadline chooses between that turn's
   relayed seed and its fallback, as [the seed relay](#the-seed-relay) describes.
 - A member's listing and admin key are read when the draw lands. A deregistration, or a withdrawal
@@ -3866,7 +3867,7 @@ Known limits:
   copy of the keys that a host restores, record only the handovers that they themselves saw.
 - A check binds a release, not a host. A host that also runs another member's release can feed that
   enclave the branch that it withholds, and have it verified.
-- The rule bounds neither delay nor censorship. A host may keep its trading server from asking, or
+- The rule limits neither delay nor censorship. A host may keep its trading server from asking, or
   members may not answer. Payouts then wait until one answers, or until the next handover, and
   `log_check_pending` is raised after 30 minutes.
 - A check stays on its checkpoint until a member verifies it, or the turn changes. Approvals after
@@ -3910,8 +3911,8 @@ Known limits:
 - Instructions other than withdrawals stay exposed to a branch that the host withholds. They stay
   exposed for at most one heartbeat interval past the newest sequence number that another member
   confirmed.
-- With a one-member set, or with no turn that applies, as once an installation ends the turns, only the
-  posted roots gate payouts.
+- With a one-member set, or with no turn that applies, as once an installation ends the turns, only
+  the posted roots gate payouts.
 - After rotation is turned off, no turn is drawn past those already drawn. The holder of the last
   drawn turn keeps asking for checks within it.
 - A trading server may hold an approval while it does not hold that last turn, as before the log
@@ -3957,7 +3958,7 @@ until the turn's first head has been sent or its send has failed.
 The pace of a head that it posted before the turn does not hold that head back. The head goes out at
 the first of those reads after the chain names the turn and a member has confirmed the log. It waits
 only for any send that the relayer still has pending from before the turn to land, as the next
-paragraphs bound it.
+paragraphs limit it.
 
 Under the tightest rule, at 49-second slots, that is within half an interval of the boundary. The
 exception is when the agreed block and the confirmation together trail the boundary by about 23
@@ -3984,7 +3985,7 @@ its heads, and the members' relays carry them.
 
 ### The heartbeat rule
 
-The schedule's deployment sets these values, within bounds that the contract enforces:
+The schedule's deployment sets these values, within limits that the contract enforces:
 
 - the heartbeat interval;
 - the number of missed slots before a promotion (`heartbeatMisses`);
@@ -3993,7 +3994,7 @@ The schedule's deployment sets these values, within bounds that the contract enf
 At launch, the interval is 140 seconds, and a live head's signing time may differ from its block's
 by up to 40 seconds. A promotion needs three missed slots, and the take window is two slots.
 
-The deployment fixes the bounds within which the timelock can later move these values:
+The deployment fixes the limits within which the timelock can later move these values:
 
 - 90 to 140 seconds for the interval;
 - 30 to 60 seconds for the tolerance;
@@ -4027,7 +4028,7 @@ standby key pair, in a new signer epoch, with no timelock.
 
 Detection takes `heartbeatMisses` to `heartbeatMisses + 1` intervals after the last head that
 landed. That is 7 to 9.3 minutes at the launch values, and at most 10 minutes under the deployment
-bounds. Each promotion adds the promoted member's start. Each member in the order that fails to
+limits. Each promotion adds the promoted member's start. Each member in the order that fails to
 start adds one more detection window.
 
 A promotion names the first member in the order that has a promotable standby key and never held the
@@ -4095,7 +4096,7 @@ turn on from a promoted member. No skip happens while the guardian has retired t
 because no head can latch then.
 
 The deployment's minimum take window exceeds the handover's switch budget, plus one interval, plus a
-head's inclusion, which the head tolerance bounds. That holds at every interval that the bounds
+head's inclusion, which the head tolerance limits. That holds at every interval that the limits
 allow.
 
 The deployment sets the switch budget to cover the measured switch. It adds the holder's and the
@@ -4171,7 +4172,7 @@ The last drawn turn's member stays named until the installation. The vault there
 member's release until the batch, and the fallback's release from it. It never names the release
 that it named before rotation turned on.
 
-The fallback takes at most the 10-minute detection bound, plus the timelock's delay, plus up to two
+The fallback takes at most the 10-minute detection limit, plus the timelock's delay, plus up to two
 turns for the drawn turns to end. At launch values, that is below the 14-day exit period.
 
 ### The promoted member
@@ -4222,7 +4223,7 @@ Known limits:
 - Two copies of one key, which only a host keeping or restoring a sealed copy can run, can serve
   together until the losing copy reads the conflicting posted head.
 - If the host blocks the losing copy's reads, the two copies can serve together until the stop time
-  that copy last computed. One interval therefore does not bound the overlap.
+  that copy last computed. One interval therefore does not limit the overlap.
 - A host may roll its member back within the unposted window, keeping the answering members from
   seeing what the member signed. It can then make the member sign a second history over at most that
   window. That is the member's fault, and [fault proofs](#fault-proofs) make it provable.
@@ -4291,8 +4292,8 @@ only while the record that it last read names no other.
 Known limits:
 
 - A schedule may keep no record, as one deployed before schedules made one does. Its record may also
-  be unfilled by the timelock. The configured fault proof contract is then bound only by its own
-  `vault()` answer.
+  be unfilled by the timelock. The configured fault proof contract is then checked only against its
+  own `vault()` answer.
 - A configuration that names a contract answering with the vault then has its faults mirrored. Such
   a configuration must be one that the timelock approved, or a rotation member's own.
 - Every member that holds office within one signer epoch signs with that epoch's key, which
@@ -4469,15 +4470,16 @@ A vote is weighed by the weight that its set snapshotted. The constructor theref
 longer than the staking cooldown. No member can unstake, withdraw and still vote on a proposal that
 is open.
 
-Votes govern only while a rotation set with members applies, since only its members can
-propose. From rotation's start until the first set takes effect, and while an empty set applies, the operator keeps its bounded instructions. A drawn turn keeps votes governing from its
-boundary until an installation.
+Votes govern only while a rotation set with members applies, since only its members can propose.
+From rotation's start until the first set takes effect, and while an empty set applies, the operator
+keeps its instructions, within their limits. A drawn turn keeps votes governing from its boundary
+until an installation.
 
 Each mirrored staking frontier carries the registry's turn state at that finalised block, read
 through the custody quorum. That state includes a drawn turn that has yet to start.
 
 The vote contract carries no limits. The engine holds each voted change to each field's validation,
-and to these bounds:
+and to these limits:
 
 - the close-out level within 50% either side of its launch value;
 - closing spread caps lowered only, and kept at or above the market's launch closing charge;
@@ -4496,9 +4498,9 @@ and to these bounds:
 - each tier's order limit and request rate named, and at or below its launch value where the launch
   values set one;
 - each tier's fee discount, financing discount and emissions boost at or below its launch value;
-- loosened price rules within the launch rules, and corporate bounds no looser than their launch
+- loosened price rules within the launch rules, and corporate limits no looser than their launch
   values;
-- a corporate action within those bounds, except for the limit on a dividend's share of the
+- a corporate action within those limits, except for the limit on a dividend's share of the
   reference price and the notice for a split;
 - each market's minimum take profit and stop loss distance between its launch value and twice it.
 
@@ -4510,7 +4512,7 @@ Known limits:
 - A fast-path proposal applies at once, but only as a restriction that moves fields towards lower
   risk. It lapses at the recorded lifetime, at most seven days. Another fast-path vote for the same
   instruction renews it.
-- A fast-path margin raise is bounded only by each band's validation. It can therefore close out
+- A fast-path margin raise is limited only by each band's validation. It can therefore close out
   leveraged positions at once, with no notice.
 - The trading server sequences a normal change once its notice has run. A host that withholds
   instructions can therefore delay the change, as it delays any instruction.
@@ -4520,7 +4522,8 @@ Known limits:
 - In a log that holds rotation sets when votes first govern by set, rotation counts as on until the
   first mirrored staking frontier.
 - A schedule may keep no record, or its record may be unfilled by the timelock. The configured vote
-  contract is then bound only by its own `schedule()` answer, as for the fault proof contract.
+  contract is then checked only against its own `schedule()` answer, as for the fault proof
+  contract.
 
 ## Development settings
 
