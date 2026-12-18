@@ -357,12 +357,7 @@ fn verdict_covers(metrics: &str, after: u64) -> bool {
         .is_some_and(|seq| seq >= after)
 }
 
-/// Reserves an unused loopback TCP port for a subsequently spawned process.
-/// Error cases:
-/// - the operating system cannot allocate a loopback listener
-pub(super) fn free_port() -> anyhow::Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
-}
+pub(super) use crate::sequencer::withdrawal_scenario::ports::free_port;
 
 /// Rewrites only a fresh local config, then lets `edit` change it; all custody and API paths still
 /// use ordinary validation.
