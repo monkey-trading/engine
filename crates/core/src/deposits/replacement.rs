@@ -6,7 +6,7 @@ use crate::Fixed;
 use crate::access::{CreditScreening, UncreditedReceipt};
 use crate::deposits::{DepositReceipt, DepositReject, DepositStatus};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::Events;
 use crate::protocol::ProtocolVersion;
 
 impl Engine {
@@ -27,7 +27,7 @@ impl Engine {
         replacement: &DepositReceipt,
         replacement_reversed_at_seq: Option<u64>,
         screening: CreditScreening<'_>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), DepositReject> {
         if !self.check_replacement(orphan, observed_at_seq, replacement, replacement_reversed_at_seq)? {
             return Ok(());
@@ -112,7 +112,7 @@ impl Engine {
         replacement: &DepositReceipt,
         old: Option<UncreditedReceipt>,
         screening: CreditScreening<'_>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), DepositReject> {
         let new = self.replacement_refusal(orphan, replacement, screening);
         if old.is_none() != new.is_none() {

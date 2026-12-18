@@ -368,7 +368,7 @@ fn legacy_credit_without_migration_evidence_is_never_grandfathered_as_final() {
     let mut e = engine();
     let d = receipt(0, 100);
     let reference = format!("{}:{}", d.tx_hash, d.log_index);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     e.deposit(TRADER, d.amount, &reference, &mut events);
     assert_eq!(reject(&mut e, DepositUpdate::Credit { receipt: d.clone() }), DepositReject::ConflictingReceipt);
     assert!(e.recorded_deposit(&d.reference()).is_none());
@@ -420,10 +420,10 @@ fn apply(e: &mut Engine, mut update: DepositUpdate) -> Vec<Event> {
     let before = cash_total(e);
     observe(e, &mut update);
     e.last_seq = Some(e.last_seq.unwrap() + 1);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     e.apply_deposit_update(&update, CreditScreening::default(), &mut events).unwrap();
     assert_principal_delta(e, before, &events);
-    events
+    events.into_vec()
 }
 
 pub(super) fn cash_total(e: &Engine) -> Fixed {
@@ -442,7 +442,7 @@ pub(super) fn assert_principal_delta(e: &Engine, before: Fixed, events: &[Event]
 }
 
 fn reject(e: &mut Engine, update: DepositUpdate) -> DepositReject {
-    e.apply_deposit_update(&update, CreditScreening::default(), &mut Vec::new()).unwrap_err()
+    e.apply_deposit_update(&update, CreditScreening::default(), &mut Events::default()).unwrap_err()
 }
 
 /// Copies the revision a custody reader observed before sequencing its conditional update.

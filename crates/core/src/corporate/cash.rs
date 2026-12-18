@@ -5,7 +5,7 @@
 use crate::Fixed;
 use crate::corporate::{Adjustment, CorporateEntitlement};
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::fixed::Rounding;
 use crate::market::QuoteCurrency;
 
@@ -16,7 +16,7 @@ impl Engine {
     pub(super) fn apply_corporate_dividend(
         &mut self,
         pending: &CorporateEntitlement,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         let action = &pending.instruction;
         let Adjustment::Dividend { gross_per_unit: gross, withholding_rate } = action.adjustment else {

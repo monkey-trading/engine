@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::command::Command;
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::fixed::Rounding;
+use crate::machine::is_admin;
 use crate::params::{ProtocolParams, StressLevel, StressTrigger};
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
@@ -47,6 +48,16 @@ pub struct StressState {
     /// bucket. Left out of the encoding while empty, so earlier roots do not change.
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pub move_window: VecDeque<MoveBucket>,
+}
+
+/// The refresh of every market's stress level under way across a command's units: the house NAV each market reads,
+/// and the admin outcome it re-appends once every market is refreshed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StressRefresh {
+    pub(crate) nav: Fixed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) outcome: Option<Event>,
 }
 
 /// The lowest and highest index mid a market had from `from` to `to`.
@@ -97,13 +108,7 @@ impl Engine {
 
     /// Before `V13`: recomputes a market's automatic stress level from the latest index, then its
     /// effective level. A raised automatic level steps down only after the cooldown.
-    pub(crate) fn update_stress(
-        &mut self,
-        market_id: MarketId,
-        mid: Fixed,
-        divergence_bps: i64,
-        events: &mut Vec<Event>,
-    ) {
+    pub(crate) fn update_stress(&mut self, market_id: MarketId, mid: Fixed, divergence_bps: i64, events: &mut Events) {
         let cap = self.market_cap(&self.markets[&market_id].spec, self.house_nav());
         let now = self.now;
         let global_floor = self.floor_held_for(market_id);
@@ -136,7 +141,7 @@ impl Engine {
     /// only after the cooldown. A market that is closed, or has no index or no live FX index, keeps
     /// its level, since nothing fills there but a weekend close-out, which from `V67` pays at least the level the
     /// house's loss sets (`close_out_stress_level`). From `V62` the readings include the house's loss at `nav`.
-    pub(crate) fn refresh_stress(&mut self, market_id: MarketId, nav: Fixed, events: &mut Vec<Event>) {
+    pub(crate) fn refresh_stress(&mut self, market_id: MarketId, nav: Fixed, events: &mut Events) {
         let Some(reading) = self.stress_reading(market_id, nav, &[]) else { return };
         let params = self.params.as_ref().expect("a reading needs parameters");
         // Only a market with a reading is handed out for change, so the state root rehashes no other.
@@ -197,23 +202,18 @@ impl Engine {
         Some(StressReading { mid: index.mid, readings, global_floor })
     }
 
-    /// From `V13`: re-evaluates every market's stress level after `cmd`, at one house NAV, since any
-    /// command can move a stress input: time, prices, exposure, house NAV, or the rules; from `V62`
-    /// after recording the house's trading result at that NAV. An admin command's outcome stays its
-    /// last event.
-    pub(crate) fn refresh_all_stress(&mut self, cmd: &Command, events: &mut Vec<Event>) {
+    /// From `V13`, opens the re-evaluation of every market's stress level after `cmd`, at one house NAV, since any
+    /// command can move a stress input: time, prices, exposure, house NAV, or the rules; from `V62` after recording
+    /// the house's trading result at that NAV. An admin command's outcome is taken back, to stay its last event once
+    /// each market's level is refreshed (`refresh_stress`, in market order). None before `V13`.
+    pub(crate) fn open_stress_refresh(&mut self, cmd: &Command, events: &mut Events) -> Option<StressRefresh> {
         if self.protocol_version < ProtocolVersion::V13 {
-            return;
+            return None;
         }
-        let admin = matches!(cmd, Command::Admin(_) | Command::SignedAdmin(_) | Command::ApplyProposal(_));
-        let outcome = if admin { events.pop() } else { None };
+        let outcome = if is_admin(cmd) { events.take_last() } else { None };
         let nav = self.house_nav();
         self.record_house_loss(nav, events);
-        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
-        for market_id in ids {
-            self.refresh_stress(market_id, nav, events);
-        }
-        events.extend(outcome);
+        Some(StressRefresh { nav, outcome })
     }
 
     /// Sets the operator's stress floor in `market`, or in every market, starting from `V46` its time
@@ -243,7 +243,7 @@ impl Engine {
 
     /// When `V46` activates: a floor above `MAX_OPERATOR_STRESS_FLOOR` drops to it, and every floor
     /// in force starts its time to lapse from now, since no earlier rule recorded when it was set.
-    pub(crate) fn bound_stress_floors(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn bound_stress_floors(&mut self, events: &mut Events) {
         let now = self.now;
         let held: Vec<MarketId> =
             self.markets.iter().filter(|(_, market)| market.stress.floor > 0).map(|(id, _)| *id).collect();
@@ -262,9 +262,9 @@ impl Engine {
     /// From `V46`: drops each floor whose `STRESS_FLOOR_LAPSE_MS` has run by the engine's time, leaving
     /// the automatic level. The corporate timeline runs it at each boundary it walks and at the
     /// command's own time, before the command acts, so a boundary before the lapse is priced with the
-    /// floor. The bound on the work is the listed markets, which `refresh_all_stress` walks for every
+    /// floor. The bound on the work is the listed markets, which the stress refresh (`open_stress_refresh`) walks for every
     /// command anyway.
-    pub(crate) fn lapse_stress_floors(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn lapse_stress_floors(&mut self, events: &mut Events) {
         if self.protocol_version < ProtocolVersion::V46 {
             return;
         }
@@ -289,7 +289,7 @@ impl Engine {
     }
 
     /// Recomputes every market's effective stress level after a floor or parameter change.
-    pub(crate) fn restress_all(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn restress_all(&mut self, events: &mut Events) {
         let Some(params) = &self.params else { return };
         let max_level = params.stress_levels.len() - 1;
         // A knock-out market's floor reads its underlying's too, as the stress reading does.
@@ -385,7 +385,7 @@ fn set_stress_level(
     market: &mut MarketState,
     global_floor: usize,
     max_level: usize,
-    events: &mut Vec<Event>,
+    events: &mut Events,
 ) {
     let stress = &mut market.stress;
     let level = stress.auto.max(stress.floor).max(global_floor).min(max_level);

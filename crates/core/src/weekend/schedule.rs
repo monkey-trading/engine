@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::Events;
 use crate::market::MarketSpec;
 use crate::operator_bounds::NOTICE_MS;
 use crate::protocol::ProtocolVersion;
@@ -17,7 +17,7 @@ impl Engine {
     /// From `V60`, after the listings of `markets` apply, sets each one's weekend gap under its calendar
     /// (`relisted_gap`), then closes out, at the marks, every market among them that entered a gap the
     /// gap kept before had not closed out, together, so markets relisted into one gap close as one.
-    pub(crate) fn relist_weekends(&mut self, markets: &[MarketId], events: &mut Vec<Event>) {
+    pub(crate) fn relist_weekends(&mut self, markets: &[MarketId], events: &mut Events) {
         let entered: BTreeSet<MarketId> = markets.iter().copied().filter(|market| self.relisted_gap(*market)).collect();
         if !entered.is_empty() {
             self.weekend_close_outs(&entered, self.now, events);

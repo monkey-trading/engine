@@ -129,6 +129,7 @@ pub mod inputs;
 pub mod knock_out;
 pub mod levels;
 pub mod listing_bounds;
+pub mod machine;
 pub mod market;
 mod markouts;
 pub use markouts::index_markout_bps;

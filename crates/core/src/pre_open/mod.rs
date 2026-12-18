@@ -26,7 +26,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 
@@ -97,7 +97,7 @@ impl Engine {
     /// session window enters one ending at the open, marked or not; one in its session that read as shut, was in no
     /// window and has been marked before enters one that has already ended, so it reopens through it. A market
     /// listed afresh and never marked, found in its session, opens as it always has.
-    pub(crate) fn refresh_pre_open(&mut self, market: MarketId, scheduled: bool, events: &mut Vec<Event>) -> bool {
+    pub(crate) fn refresh_pre_open(&mut self, market: MarketId, scheduled: bool, events: &mut Events) -> bool {
         let state = &self.markets[&market];
         let (now, was_open) = (self.now, state.open);
         let mut until = state.pre_open.map(|window| window.until);
@@ -147,7 +147,7 @@ impl Engine {
     /// From `V112`, opens each market whose pre-open window has ended for its reopening, once it is in its session
     /// and has an index to reopen at, emitting the open: until then it reads as shut, so a level is measured from its
     /// mark and nothing fills. Its reopening runs as it is processed at that index (`Engine::reopen`).
-    pub(crate) fn open_reopenings(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn open_reopenings(&mut self, events: &mut Events) {
         if self.protocol_version < ProtocolVersion::V112 {
             return;
         }
@@ -172,7 +172,7 @@ impl Engine {
     /// through one, observed or not. Called as the sessions are refreshed, at a command's time or at a boundary it
     /// walks to, so a boundary before the closure finds the market as it was. A derived mark takes no window, as at an
     /// observed open.
-    pub(crate) fn enter_crossed_closures(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn enter_crossed_closures(&mut self, events: &mut Events) {
         let now = self.now;
         let Some(since) = self.sessions_at.filter(|since| *since < now) else { return };
         if self.pre_open_windows().is_none() {
@@ -196,7 +196,7 @@ impl Engine {
 
     /// Runs `market`'s pre-open window to at least `until`, from the sequenced time if it is in none, emitting the
     /// window's end when it moves: windows that overlap run to the later end, from the first one's start.
-    pub(crate) fn extend_pre_open(&mut self, market: MarketId, until: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn extend_pre_open(&mut self, market: MarketId, until: Millis, events: &mut Events) {
         let held = self.markets[&market].pre_open;
         if held.is_some_and(|window| window.until >= until) {
             return;

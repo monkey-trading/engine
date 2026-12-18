@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::Events;
 use crate::fixed::Rounding;
 use crate::markouts::MAX_MARKOUT_BPS;
 use crate::price::SourceQuote;
@@ -187,7 +187,7 @@ impl Engine {
         &mut self,
         market: MarketId,
         quotes: &[SourceQuote],
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> bool {
         self.end_unpriced_interval(market);
         let stored = self.store_quotes(market, quotes, events);

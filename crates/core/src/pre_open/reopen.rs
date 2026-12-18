@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::Fixed;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
-use crate::event::{CancelReason, Event, Reject};
+use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::PriceGuard;
 use crate::levels::FillCause;
 use crate::types::{AccountId, MarketId, OrderId};
@@ -16,7 +16,7 @@ impl Engine {
     /// market's reopening: it rests as an order of its own kind, checked as a resting order is (`check_rests`),
     /// and fills at the reopening price. A guaranteed stop is not set while the market cannot trade, so an order
     /// naming one is refused. Emits acceptance or rejection.
-    pub(crate) fn wait_for_reopening(&mut self, req: &OrderRequest, events: &mut Vec<Event>) {
+    pub(crate) fn wait_for_reopening(&mut self, req: &OrderRequest, events: &mut Events) {
         let checked = match req.guaranteed_stop {
             true => Err(Reject::GuaranteedStopUnavailable {
                 reason: "the market is in its pre-open window: a guaranteed stop is set once it trades".into(),
@@ -43,7 +43,7 @@ impl Engine {
     /// within reach takes its place among the closes left before the next order, and once more after the last
     /// order, as a price fires levels after its orders. Its guaranteed stops have fired before, as on every price,
     /// and its close-outs run after, at the same price.
-    pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Events) {
         let Some(mid) = self.trigger_mid(market) else { return };
         self.markets.get_mut(&market).expect("listed").pre_open = None;
         events.push(Event::MarketReopened { market, index: mid });
@@ -66,7 +66,7 @@ impl Engine {
 
     /// Fills `closes` in sequence order: its reduce-only orders left and the levels the price reaches that it has not
     /// fired, counted again whenever a fill moves the stress level.
-    fn fill_closes(&mut self, market: MarketId, mid: Fixed, closes: &mut Closes, events: &mut Vec<Event>) {
+    fn fill_closes(&mut self, market: MarketId, mid: Fixed, closes: &mut Closes, events: &mut Events) {
         'round: loop {
             // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
             let mut due: Vec<(OrderId, Option<OrderId>, AccountId)> =
@@ -106,7 +106,7 @@ impl Engine {
     }
 
     /// Brings `market`'s stress level to its inputs after a fill, and whether that moved it from `level`.
-    fn stress_moved(&mut self, market: MarketId, level: usize, events: &mut Vec<Event>) -> bool {
+    fn stress_moved(&mut self, market: MarketId, level: usize, events: &mut Events) -> bool {
         let nav = self.house_nav();
         self.refresh_stress(market, nav, events);
         self.markets[&market].stress.level != level
@@ -138,7 +138,7 @@ impl Engine {
     /// order at the reopening price whatever its quote, cancelled as unfillable if it cannot fill, and a limit or
     /// stop as `mid` triggers it. A waiting reversal its close-spread ceiling refuses closes the position and cancels
     /// the rest, as a triggered one does: no client is at hand at the reopening to send the close the refusal asks for.
-    fn fill_at_reopening(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Vec<Event>) {
+    fn fill_at_reopening(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Events) {
         let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
             return;
         };

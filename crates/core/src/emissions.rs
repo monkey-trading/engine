@@ -41,7 +41,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::params::MAX_RATE_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
@@ -80,6 +80,31 @@ pub struct Emissions {
     pub entitled: TokenUnits,
     /// Base units cancelled across every finalised period: empty budgets and allocation remainders.
     pub cancelled: TokenUnits,
+}
+
+/// The close of a period under way across a command's units: the accounts weighed so far with their weights' total,
+/// and the budget allocated so far.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EmissionClose {
+    /// The period closing.
+    pub(crate) open: u64,
+    /// The period the sequenced time is in.
+    pub(crate) current: u64,
+    pub(crate) budget: TokenUnits,
+    /// Each account with weight, in account order.
+    pub(crate) weights: Vec<(AccountId, Fixed)>,
+    pub(crate) total: U256,
+    pub(crate) allocated: TokenUnits,
+}
+
+impl EmissionClose {
+    /// Whether the allocation of the weight at `at`, and the close after the last, stay within the budget: each
+    /// weight positive and at most the total, and no more allocated than the budget.
+    pub(crate) fn allocatable(&self, at: usize) -> bool {
+        let fits = |weight: &Fixed| weight.is_positive() && weight_units(*weight) <= self.total;
+        self.weights.get(at).is_none_or(|(_, weight)| fits(weight)) && self.allocated.0 <= self.budget.0
+    }
 }
 
 /// An account's emission ledger from `V32`.
@@ -340,53 +365,67 @@ impl Engine {
         }
     }
 
-    /// Whether a command stamped `ts` would close the open period (`finalise_emissions`).
+    /// Whether a command stamped `ts` would close the open period (`open_emission_close`).
     pub(crate) fn emission_close_due(&self, ts: Millis) -> bool {
         self.emissions
             .as_ref()
             .is_some_and(|emissions| emissions.schedule.period_at(ts).is_some_and(|current| current > emissions.period))
     }
 
-    /// Finalises the open period once the sequenced time has reached its end: allocates its budget
-    /// to the accounts with weight at their cash now, cancels the remainder, and cancels every later
-    /// period the time has passed with no command. Runs before anything else the command does.
-    pub(crate) fn finalise_emissions(&mut self, events: &mut Vec<Event>) {
-        let Some(emissions) = &self.emissions else { return };
+    /// The close of the open period, once the sequenced time has passed its end: it allocates the period's budget to
+    /// the accounts with weight at their cash now (`weigh_emission`, `allocate_emission`), cancels the remainder and
+    /// every later period the time has passed with no command (`close_emission`). It runs before anything else the
+    /// command does.
+    pub(crate) fn open_emission_close(&self) -> Option<EmissionClose> {
+        let emissions = self.emissions.as_ref()?;
         let (schedule, open) = (emissions.schedule, emissions.period);
-        let Some(current) = schedule.period_at(self.now).filter(|current| *current > open) else { return };
+        let current = schedule.period_at(self.now).filter(|current| *current > open)?;
+        let budget = TokenUnits(schedule.budget(open));
+        Some(EmissionClose { open, current, budget, weights: Vec::new(), total: U256::ZERO, allocated: TokenUnits(0) })
+    }
 
-        let budget = schedule.budget(open);
+    /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`.
+    pub(crate) fn weigh_emission(&mut self, account: AccountId, result: &PeriodResult, close: &mut EmissionClose) {
         let version = self.protocol_version;
-        let v32 = version >= ProtocolVersion::V32;
-        let mut weights: Vec<(AccountId, Fixed)> = Vec::new();
-        for (account, result) in self.period_results.take_all() {
-            // From `V98` an owner's weight is forfeited while any of its accounts holds negative cash.
-            let negative_cash = self.standing_negative_cash(account);
-            // Weight forfeited for negative cash pays no debt, while a new write-off still adds to it.
-            let weight = if negative_cash { Fixed::ZERO } else { result.weight(version) };
-            let weight = if v32 { self.settle_emission_ledger(account, &result, weight) } else { weight };
-            let weight = self.boosted(account, weight, schedule.period_end(open));
-            if weight.is_positive() {
-                weights.push((account, weight));
-            }
+        let period_end = self.emissions.as_ref().expect("a close is open").schedule.period_end(close.open);
+        // From `V98` an owner's weight is forfeited while any of its accounts holds negative cash.
+        let negative_cash = self.standing_negative_cash(account);
+        // Weight forfeited for negative cash pays no debt, while a new write-off still adds to it.
+        let weight = if negative_cash { Fixed::ZERO } else { result.weight(version) };
+        let weight =
+            if version >= ProtocolVersion::V32 { self.settle_emission_ledger(account, result, weight) } else { weight };
+        let weight = self.boosted(account, weight, period_end);
+        if weight.is_positive() {
+            close.total += weight_units(weight);
+            close.weights.push((account, weight));
         }
-        // Weights are positive `i128`s, so their sum fits 2^160 and its product with a budget 2^256.
-        let units = |weight: Fixed| U256::from(weight.raw().unsigned_abs());
-        let total: U256 = weights.iter().map(|(_, weight)| units(*weight)).sum();
-        let mut allocated = 0;
-        for (account, weight) in weights {
-            // At most `budget`, as each weight is at most the total.
-            let amount: u128 = (U256::from(budget) * units(weight) / total).to();
-            let entitled = self.entitlements.entry(account).or_default();
-            entitled.0 += amount;
-            allocated += amount;
-            events.push(Event::EmissionAllocated { account, period: open, weight, amount: TokenUnits(amount) });
-        }
-        let dust = budget - allocated;
+    }
+
+    /// Allocates `account`'s share of the closing period's budget by its `weight` of `close`'s total. Returns the
+    /// amount, at most the budget, as the weight is at most the total.
+    pub(crate) fn allocate_emission(
+        &mut self,
+        account: AccountId,
+        weight: Fixed,
+        close: &EmissionClose,
+        events: &mut Events,
+    ) -> u128 {
+        let amount: u128 = (U256::from(close.budget.0) * weight_units(weight) / close.total).to();
+        self.entitlements.entry(account).or_default().0 += amount;
+        events.push(Event::EmissionAllocated { account, period: close.open, weight, amount: TokenUnits(amount) });
+        amount
+    }
+
+    /// Closes the period `close` allocated: cancels what it left and every later period the time passed with no
+    /// command, and moves the open period on.
+    pub(crate) fn close_emission(&mut self, close: &EmissionClose, events: &mut Events) {
+        let schedule = self.emissions.as_ref().expect("a close is open").schedule;
+        let (open, current, allocated) = (close.open, close.current, close.allocated.0);
+        let dust = close.budget.0 - allocated;
         let skipped = schedule.budgets(open + 1, current);
         events.push(Event::EmissionPeriodClosed {
             period: open,
-            budget: TokenUnits(budget),
+            budget: close.budget,
             allocated: TokenUnits(allocated),
             cancelled: TokenUnits(dust),
         });
@@ -402,4 +441,10 @@ impl Engine {
         emissions.entitled.0 += allocated;
         emissions.cancelled.0 += dust + skipped;
     }
+}
+
+/// A positive weight as an unsigned integer: weights are positive `i128`s, so their sum fits 2^160 and its product
+/// with a budget 2^256.
+fn weight_units(weight: Fixed) -> U256 {
+    U256::from(weight.raw().unsigned_abs())
 }

@@ -1,7 +1,8 @@
 //! Reference logs: every committed log in `tests/reference/` replays through `Engine::apply` to the
 //! state root it recorded after each command. One log is committed per protocol version and never
 //! regenerated, so a change that alters any root fails here, naming the first diverging seq. The
-//! replay checks the close-out index against a full assessment at every check site.
+//! replay checks the close-out index against a full assessment at every check site. Each log also
+//! replays unit by unit (`Engine::step`), to the same roots, events and entry digests.
 
 mod common;
 
@@ -10,6 +11,7 @@ use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+use common::micro::{entry_digest, step_through};
 use common::reference::{ReferenceEntry, root_hex};
 use common::{BTC, Harness, acct};
 use engine_core::command::Command;
@@ -25,6 +27,30 @@ fn every_reference_log_replays_to_its_committed_roots() {
         .filter_map(|path| verify_roots(&read(path)).err().map(|e| format!("{}: {e}", name(path))))
         .collect();
     assert!(failures.is_empty(), "reference logs no longer replay to their committed roots:\n{}", failures.join("\n"));
+}
+
+/// Every reference log replays unit by unit, each unit resumed from the continuation's encoding on an engine whose
+/// every transient field was dropped and rebuilt, to the roots, events and entry digests the whole replay gives:
+/// the continuation and the state the root commits are all a unit reads. Odd seqs hash their entries in chunks.
+#[test]
+fn every_reference_log_replays_unit_by_unit() {
+    let logs = reference_logs();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(path) = logs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    if let Err(e) = verify_units(&read(path)) {
+                        failures.lock().unwrap().push(format!("{}: {e}", name(path)));
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "reference logs diverge unit by unit:\n{}", failures.join("\n"));
 }
 
 /// The logs reach every part of the close-out index the oracle counts, so the replay's check of it
@@ -149,6 +175,32 @@ fn verify_roots(entries: &[ReferenceEntry]) -> Result<(), String> {
         let replayed = root_hex(engine.state_root());
         if replayed != entry.root {
             return Err(format!("root diverges at seq {seq}: committed {}, replay gives {replayed}", entry.root));
+        }
+        Ok(())
+    })
+}
+
+/// Replays `entries` whole and unit by unit on fresh engines, comparing each command's events, root and entry digest.
+/// Error cases:
+/// - a command's units release other events than the whole replay, reach another root, or halt at another digest
+fn verify_units(entries: &[ReferenceEntry]) -> Result<(), String> {
+    let (mut whole, mut stepped) = (Engine::new(), Engine::new());
+    entries.iter().try_for_each(|entry| {
+        let seq = entry.sequenced.seq;
+        let events = whole.apply(&entry.sequenced).map_err(|e| format!("seq {seq} refused: {e}"))?;
+        let chunked = seq % 2 == 1;
+        let units =
+            panic::catch_unwind(AssertUnwindSafe(|| step_through(&mut stepped, &entry.sequenced, None, chunked, true)))
+                .map_err(|payload| format!("seq {seq} panicked unit by unit: {}", panic_message(payload.as_ref())))?;
+        if units.events != events {
+            return Err(format!("seq {seq}: units release {:?}, the whole replay {events:?}", units.events));
+        }
+        let root = root_hex(stepped.state_root());
+        if root != entry.root {
+            return Err(format!("seq {seq}: units reach {root}, committed {}", entry.root));
+        }
+        if units.digest != entry_digest(&entry.sequenced, &events, None, chunked) {
+            return Err(format!("seq {seq}: HALT's digest is not the entry's"));
         }
         Ok(())
     })

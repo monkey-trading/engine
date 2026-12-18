@@ -37,7 +37,7 @@ fn initialisation_needs_v25_and_a_config_valid_at_the_sequenced_time() {
 fn stake_and_unstake_mirror_events_once_with_balance_checks() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(500), 1, "0xstake:0", &mut events);
     engine.stake(AccountId([1; 20]), TokenUnits(300), 1, "0xstake:1", &mut events);
     assert_eq!(engine.staked(AccountId([1; 20])), TokenUnits(800));
@@ -53,7 +53,7 @@ fn stake_and_unstake_mirror_events_once_with_balance_checks() {
 #[test]
 fn stake_and_unstake_refuse_until_initialised() {
     let mut engine = engine(1_000);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(500), 1, "0xstake:0", &mut events);
     assert!(matches!(events.last(), Some(Event::StakingRejected { reason: Reject::StakingNotInitialised, .. })));
     engine.unstake(AccountId([1; 20]), TokenUnits(500), 1, "0xunstake:0", &mut events);
@@ -70,7 +70,7 @@ fn the_distributable_excess_is_what_the_next_close_reports_and_none_before_staki
     engine.house_cash = Fixed::from_int(1_000);
     let predicted = engine.distributable_excess().unwrap();
     assert_eq!(predicted, Fixed::from_int(900));
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
     assert!(
@@ -85,7 +85,7 @@ fn an_epoch_above_the_floor_pays_stakers_pro_rata_and_reduces_house_cash() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
     engine.house_cash = Fixed::from_int(1_000);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(1), 1, "0xa:0", &mut events);
     engine.stake(AccountId([2; 20]), TokenUnits(3), 1, "0xa:1", &mut events);
     engine.now = config(1_000).epoch_end(0);
@@ -104,7 +104,7 @@ fn an_epoch_at_or_below_the_floor_pays_nothing_and_keeps_house_cash() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
     engine.house_cash = Fixed::from_int(100);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(1), 1, "0xa:0", &mut events);
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
@@ -120,7 +120,7 @@ fn an_epoch_with_no_stakers_pays_nothing_and_keeps_house_cash() {
     engine.init_staking(&config(1_000)).unwrap();
     engine.house_cash = Fixed::from_int(1_000);
     engine.now = config(1_000).epoch_end(0);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.finalise_staking(&mut events);
     assert_eq!(engine.house_cash, Fixed::from_int(1_000));
     assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { excess, allocated, .. }
@@ -132,7 +132,7 @@ fn unwitnessed_epochs_are_skipped_and_only_the_latest_closes() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
     engine.house_cash = Fixed::from_int(1_000);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(1), 1, "0xa:0", &mut events);
     // Jump straight past the ends of epochs 0, 1, and 2.
     engine.now = config(1_000).epoch_end(2);
@@ -150,7 +150,7 @@ fn sub_usdc_excess_allocates_nothing() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
     engine.house_cash = Fixed::from_int(100) + Fixed::from_raw(999);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(1), 1, "0xa:0", &mut events);
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
@@ -165,7 +165,7 @@ fn per_staker_flooring_leaves_the_dust_with_the_house() {
     engine.init_staking(&config(1_000)).unwrap();
     // 1,000.002999 in the house: a 900.002999 excess, 900_000_002 whole USDC units.
     engine.house_cash = Fixed::from_int(1_000) + Fixed::from_raw(2_999);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.stake(AccountId([1; 20]), TokenUnits(1), 1, "0:a", &mut events);
     engine.stake(AccountId([2; 20]), TokenUnits(2), 1, "0:b", &mut events);
     engine.now = config(1_000).epoch_end(0);
@@ -200,7 +200,7 @@ fn distribution_keeps_the_floor_as_house_liquidity() {
     engine.staked.insert(AccountId([1; 20]), TokenUnits(1));
     assert!(engine.house_nav() > engine.house_cash + Fixed::from_int(9_000));
 
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
     // Only the excess house cash actually holds above the floor pays: 1,000 − 100, even
@@ -220,7 +220,7 @@ fn unfinalised_house_principal_stays_locked_from_distributions() {
     engine.house_cash = Fixed::from_int(1_000);
     engine.unfinalised_house_deposits = Fixed::from_int(900);
     engine.staked.insert(AccountId([1; 20]), TokenUnits(1));
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
     assert_eq!(engine.distribution(AccountId([1; 20])), UsdcUnits(0));
@@ -233,7 +233,7 @@ fn unfinalised_house_principal_stays_locked_from_distributions() {
 fn a_stake_sum_past_u128_is_refused_without_mutation() {
     let mut engine = engine(1_000);
     engine.init_staking(&config(1_000)).unwrap();
-    let mut events = Vec::new();
+    let mut events = Events::default();
     let account = AccountId([1; 20]);
     engine.stake(account, TokenUnits(u128::MAX - 1), 1, "0xmax:0", &mut events);
     engine.stake(account, TokenUnits(2), 1, "0xmax:1", &mut events);
@@ -260,7 +260,7 @@ fn gains_on_unfinalised_trader_deposits_stay_undistributed() {
         ..Default::default()
     };
     engine.accounts.insert(AccountId([2; 20]), account);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.now = config(1_000).epoch_end(0);
     engine.finalise_staking(&mut events);
     assert_eq!(engine.distribution(AccountId([1; 20])), UsdcUnits(0));
@@ -291,7 +291,7 @@ fn negative_cash_and_reversal_reserves_saturate_without_overflow_or_distributing
             engine.accounts.get_mut(&account).unwrap().unfinalised_deposits = Fixed::from_raw(i128::MAX);
         }
         engine.now = config(1_000).epoch_end(0);
-        let mut events = Vec::new();
+        let mut events = Events::default();
         engine.finalise_staking(&mut events);
         assert_eq!(engine.distribution(AccountId([1; 20])), UsdcUnits(0));
         assert_eq!(engine.house_cash.raw(), cash);
@@ -320,7 +320,7 @@ fn v31_activation_rejects_unrepresentable_inherited_reserves_without_mutation() 
         let result = engine.admin(
             &crate::command::AdminCommand::ActivateProtocol { version: ProtocolVersion::V31 },
             false,
-            &mut Vec::new(),
+            &mut Events::default(),
         );
         assert!(result.is_err(), "{result:?}");
         assert_eq!(engine.protocol_version, ProtocolVersion::V30);
@@ -338,7 +338,7 @@ fn v31_reserves_exact_fixed_value_of_usdc_allocations() {
     engine.withdrawal_cash = Some(Fixed::from_int(300));
     engine.staked.insert(AccountId([1; 20]), TokenUnits(1));
     engine.now = config(1_000).epoch_end(0);
-    engine.finalise_staking(&mut Vec::new());
+    engine.finalise_staking(&mut Events::default());
     assert_eq!(engine.distribution(AccountId([1; 20])), UsdcUnits(1_000_001));
     assert_eq!(engine.house_cash, Fixed::from_int(100));
     assert_eq!(engine.withdrawal_cash, Some(Fixed::from_raw(298_999_999_000)));
@@ -353,7 +353,7 @@ fn v31_distribution_cannot_consume_cash_already_reserved_for_immutable_approvals
     engine.withdrawal_cash = Some(Fixed::from_raw(49_123_456_789));
     engine.staked.insert(AccountId([1; 20]), TokenUnits(1));
     engine.now = config(1_000).epoch_end(0);
-    engine.finalise_staking(&mut Vec::new());
+    engine.finalise_staking(&mut Events::default());
     assert_eq!(engine.distribution(AccountId([1; 20])), UsdcUnits(48_123_456));
     assert_eq!(engine.withdrawal_cash, Some(Fixed::from_raw(1_000_000_789)));
     assert_eq!(engine.house_cash, Fixed::from_raw(951_876_544_000));
@@ -441,7 +441,7 @@ fn from_v83_a_close_the_mirror_holds_walks_no_account_and_the_closes_it_releases
     let walks = || super::excess::RESERVE_WALKS.get();
     let start = walks();
     // Past the ends of epochs 0 and 1 with no frontier: nothing closes, and no account is walked.
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.now = config(1_000).epoch_end(1);
     engine.finalise_staking(&mut events);
     assert!(events.is_empty(), "{events:?}");

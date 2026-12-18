@@ -12,7 +12,7 @@ use crate::Fixed;
 use crate::account::Position;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::types::{AccountId, MarketId, Side};
 
@@ -66,7 +66,7 @@ impl Engine {
     }
 
     /// Fills the order `req` in a binary market, emitting its acceptance and fill or its refusal.
-    pub(crate) fn fill_binary(&mut self, req: &OrderRequest, events: &mut Vec<Event>) {
+    pub(crate) fn fill_binary(&mut self, req: &OrderRequest, events: &mut Events) {
         match self.book_binary(req, false) {
             Ok(filled) => {
                 let order_id = self.alloc_order_id();
@@ -203,7 +203,7 @@ impl Engine {
 
     /// Sells back every holding of `account` at the quote, as a close-out does before it writes a debt off, and
     /// emits the sales made: a holding in a market past its cut-off or with no quote is left to settle.
-    pub(crate) fn sell_back_binaries(&mut self, account: AccountId, events: &mut Vec<Event>) {
+    pub(crate) fn sell_back_binaries(&mut self, account: AccountId, events: &mut Events) {
         let holdings: Vec<(MarketId, Position)> = self
             .accounts
             .get(&account)

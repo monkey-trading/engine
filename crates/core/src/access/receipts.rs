@@ -11,7 +11,7 @@ use crate::access::{AccessDeposit, AccessEvidence, CreditScreening, HeldDeposit,
 use crate::deposits::{DepositBeneficiary, DepositReceipt, DepositReject, DepositStatus, DepositUpdate};
 use crate::eip712::deposit_screening_hash;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -37,7 +37,7 @@ impl Engine {
         receipt: &DepositReceipt,
         payer: Option<AccountId>,
         evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         if !self.protocol_version.supports_access() {
             events.push(Event::CustodyDepositRejected {
@@ -63,7 +63,7 @@ impl Engine {
         update: &DepositUpdate,
         payer: Option<AccountId>,
         evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         if self.protocol_version < ProtocolVersion::V26 || !matches!(update, DepositUpdate::Replace { .. }) {
             events.push(Event::CustodyDepositRejected {
@@ -159,7 +159,7 @@ impl Engine {
         &self,
         receipt: &DepositReceipt,
         uncredited: UncreditedReceipt,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let deposit = receipt_access_deposit(receipt, uncredited.payer);
         if uncredited.reason.holds_deposit() {
@@ -177,12 +177,7 @@ impl Engine {
 
     /// Screens a pending receipt again: clear evidence credits it, locked until finality while the
     /// receipt is unfinalised; a confirmed sanction holds it; any other refusal leaves it pending.
-    pub(crate) fn rescreen_receipt(
-        &mut self,
-        deposit: &AccessDeposit,
-        evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
-    ) {
+    pub(crate) fn rescreen_receipt(&mut self, deposit: &AccessDeposit, evidence: &AccessEvidence, events: &mut Events) {
         let recorded = self.deposits.get(&deposit.chain_ref).cloned().expect("a pending receipt is recorded");
         let pending = recorded.uncredited.expect("a pending receipt is uncredited");
         let hash = deposit_screening_hash(deposit);

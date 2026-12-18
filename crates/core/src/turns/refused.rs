@@ -4,7 +4,7 @@
 //! over. Turns due together are each taken, or refused, in turn order.
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::turns::{TurnAssignment, TurnReason, turn_end};
 use crate::types::{AccountId, Millis};
@@ -14,12 +14,7 @@ impl Engine {
     /// turn order, as each would have been taken at its own time: one naming the operator's address alone takes
     /// effect, the pair kept, one naming another address alone is refused (`refuse_due_turn`), each with its own
     /// event, and from `V111` one naming a pair takes effect with it. The assignments up to `due` are then dropped.
-    pub(super) fn apply_due_turns_keeping_the_pair(
-        &mut self,
-        due: TurnAssignment,
-        ts: Millis,
-        events: &mut Vec<Event>,
-    ) {
+    pub(super) fn apply_due_turns_keeping_the_pair(&mut self, due: TurnAssignment, ts: Millis, events: &mut Events) {
         let assigned = self.daily_turns.assigned.range(..=due.turn).map(|(_, assigned)| *assigned);
         let due_turns: Vec<TurnAssignment> = assigned.filter(|assigned| assigned.applies_at <= ts).collect();
         for turn in due_turns {
@@ -44,7 +39,7 @@ impl Engine {
 
     /// Refuses `due`, a turn whose time has come, as `TurnRefused`: the turn in effect stays, and from `V72` its set is
     /// kept for the turn's promotion, as at a mirror's refusal.
-    fn refuse_due_turn(&mut self, due: TurnAssignment, events: &mut Vec<Event>) {
+    fn refuse_due_turn(&mut self, due: TurnAssignment, events: &mut Events) {
         // The schedule can promote a turn no later turn in effect superseded, from the set that drew it.
         let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= due.turn);
         if self.protocol_version >= ProtocolVersion::V72 && promotable {

@@ -17,7 +17,7 @@ use crate::Fixed;
 use crate::access::{AccessEvidence, CreditScreening, UncreditedReceipt};
 use crate::deposits::{DepositReceipt, DepositReject, DepositStatus, DepositUpdate};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -65,7 +65,7 @@ struct Planned<'a> {
 impl Engine {
     /// Applies a reorganisation's moves together, or none of them, reporting a refusal against the move
     /// that failed its checks.
-    pub(crate) fn reorganise_deposits(&mut self, moves: &[ReceiptMove], events: &mut Vec<Event>) {
+    pub(crate) fn reorganise_deposits(&mut self, moves: &[ReceiptMove], events: &mut Events) {
         let Some(first) = moves.first() else {
             events.push(Event::AdminRejected { reason: "a reorganisation moves at least one receipt".into() });
             return;
@@ -91,7 +91,7 @@ impl Engine {
     fn apply_reorganisation<'a>(
         &mut self,
         moves: &'a [ReceiptMove],
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), (&'a ReceiptMove, DepositReject)> {
         self.ensure_hot_indexes();
         let refused = |move_: &'a ReceiptMove, reason| (move_, reason);

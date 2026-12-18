@@ -7,7 +7,7 @@ use crate::auth::RequestScope;
 use crate::command::{OrderKind, OrderRequest, PositionLevelsRequest};
 use crate::eip712::position_levels_hash;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::execution::Priced;
 use crate::fixed::Rounding;
 use crate::guaranteed_stop::moves_further;
@@ -38,10 +38,10 @@ impl Engine {
         &mut self,
         req: &PositionLevelsRequest,
         evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let account = req.account;
-        let reject = |reason, events: &mut Vec<Event>| {
+        let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id: 0, reason });
         };
         if self.protocol_version < ProtocolVersion::V79 {
@@ -314,7 +314,7 @@ impl Engine {
         market: MarketId,
         side: Side,
         named: Option<PositionLevels>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let Some(levels) = named else { return };
         let qty = self.accounts[&account].position(market).qty;
@@ -338,13 +338,7 @@ impl Engine {
 
     /// Sets the levels of `account`'s position in `market` to `levels`, removing the entry when neither is
     /// set, re-indexes them and emits `PositionLevelsSet`.
-    fn write_levels(
-        &mut self,
-        account: AccountId,
-        market: MarketId,
-        mut levels: PositionLevels,
-        events: &mut Vec<Event>,
-    ) {
+    fn write_levels(&mut self, account: AccountId, market: MarketId, mut levels: PositionLevels, events: &mut Events) {
         let held = self.accounts[&account].levels.get(&market).copied().unwrap_or_default();
         if held.trail.is_some() || levels.trail.is_some() {
             let long = self.accounts[&account].position(market).qty.is_positive();
@@ -402,7 +396,7 @@ impl Engine {
         held: Fixed,
         left: Fixed,
         cause: FillCause,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let reason = if left.is_zero() {
             cause.removal()
@@ -421,7 +415,7 @@ impl Engine {
         account: AccountId,
         market: MarketId,
         reason: LevelsRemoved,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let Some(levels) = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).copied() else {
             return;

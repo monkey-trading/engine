@@ -14,7 +14,7 @@ use crate::auth::auth_failure;
 use crate::command::{AdminCommand, AdminRequest};
 use crate::deposits::legacy_chain_reference;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::params::{DEFAULT_MAX_RESTING_ORDERS, MAX_BENCHMARK_BPS};
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -111,7 +111,7 @@ impl Engine {
     /// A `voted` command is a passed vote's, whose seven days' notice replaces the parameter, markup
     /// and ceiling notices. From `V56` new parameters and listings set the baseline, and the values in
     /// force stay the stricter of it and the restrictions (`governance`).
-    pub(crate) fn admin(&mut self, cmd: &AdminCommand, voted: bool, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn admin(&mut self, cmd: &AdminCommand, voted: bool, events: &mut Events) -> Result<(), String> {
         match cmd {
             AdminCommand::ScheduleCorporateAction(action) => self.schedule_corporate_action(action, voted, events)?,
             AdminCommand::SetAccessPolicy(policy) => {
@@ -420,7 +420,7 @@ impl Engine {
     /// - from `V56`, while rotation is on, a command only a vote applies (see
     ///   `Engine::refused_outside_vote`)
     /// - any error case of `admin`
-    pub(crate) fn unsigned_admin(&mut self, cmd: &AdminCommand, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn unsigned_admin(&mut self, cmd: &AdminCommand, events: &mut Events) -> Result<(), String> {
         if self.refused_outside_vote(cmd) {
             return Err("while rotation is on, only a passed vote applies this command".into());
         }
@@ -459,7 +459,7 @@ impl Engine {
     /// - from `V56`, while rotation is on, a command only a vote applies (see
     ///   `Engine::refused_outside_vote`)
     /// - any error case of `admin`
-    pub(crate) fn signed_admin(&mut self, req: &AdminRequest, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn signed_admin(&mut self, req: &AdminRequest, events: &mut Events) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V8 {
             return Err("signed admin commands need protocol V8".into());
         }
@@ -483,6 +483,6 @@ pub(crate) fn admin_event(result: Result<(), String>) -> Event {
 }
 
 /// Pushes the outcome of an admin command to `events`.
-pub(crate) fn push_admin_event(result: Result<(), String>, events: &mut Vec<Event>) {
+pub(crate) fn push_admin_event(result: Result<(), String>, events: &mut Events) {
     events.push(admin_event(result));
 }

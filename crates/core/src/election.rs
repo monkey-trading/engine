@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::Operator;
 use crate::eip712::B256;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::operator_bounds::{NOTICE_MS, PendingRotation};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
@@ -207,7 +207,7 @@ impl Engine {
         election_cancelled: bool,
         block: u64,
         chain_ref: &str,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {
             let last = self.operator_election.last.filter(|last| !last.cancelled);
@@ -265,7 +265,7 @@ impl Engine {
     /// as `waiting`, with its pending rotation, and the successor's rotation waits for it
     /// (`settle_operator_candidate`). From `V51` an election is refused once the log holds a
     /// rotation set (`turns`).
-    pub(crate) fn elect_operator(&mut self, election: &RegistryElection, events: &mut Vec<Event>) {
+    pub(crate) fn elect_operator(&mut self, election: &RegistryElection, events: &mut Events) {
         let RegistryElection { epoch, candidate, admin_key, admin_pq_key_id, effective_at, block, ref chain_ref } =
             *election;
         let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
@@ -333,7 +333,7 @@ impl Engine {
     /// pending rotation to its key when that is not the key in effect, replacing any pending
     /// rotation. The registry installs at once, behind the timelock's delay, so the handover takes
     /// effect seven days after it is logged and waits no finalised frontier.
-    pub(crate) fn install_operator(&mut self, installation: &RegistryInstallation, events: &mut Vec<Event>) {
+    pub(crate) fn install_operator(&mut self, installation: &RegistryInstallation, events: &mut Events) {
         let RegistryInstallation { candidate, admin_key, admin_pq_key_id, block, ref chain_ref } = *installation;
         let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {

@@ -2,7 +2,7 @@
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::{Event, GuaranteedStopFill};
+use crate::event::{Event, Events, GuaranteedStopFill};
 use crate::fixed::Rounding;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -42,7 +42,7 @@ impl Engine {
         market: MarketId,
         order_id: OrderId,
         close: GuaranteedClose,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let GuaranteedClose { qty, level, closing_price, premium } = close;
         let better = if qty.is_positive() { level - closing_price } else { closing_price - level };

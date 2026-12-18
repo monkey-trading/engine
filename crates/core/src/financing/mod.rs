@@ -13,7 +13,7 @@ pub use commitment::{
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::fixed::Rounding;
 use crate::operator_bounds::rollover::financing_over;
 use crate::params::MAX_RATE_BPS;
@@ -35,7 +35,7 @@ impl Engine {
     /// its charges at once, and house cash takes each in turn. Before `V80` each charge is an
     /// `Event::Financing`; from it the rollover's one `Event::FinancingApplied`, when anything is
     /// charged, with the rows derived.
-    pub(crate) fn charge_at_terms(&mut self, span: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn charge_at_terms(&mut self, span: Millis, events: &mut Events) {
         let at = self.next_rollover.expect("charging a scheduled rollover");
         let terms = self.financing_terms(at);
         let engine = &*self;

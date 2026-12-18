@@ -6,11 +6,11 @@ use crate::auth::RequestScope;
 use crate::command::NotesRequest;
 use crate::eip712::{B256, Eip712Domain, notes_redemption_hash, notes_subscription_hash};
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::notes::{
-    HeldRedemption, MAX_NOTE_EPOCHS_PER_COMMAND, MAX_PAYMENTS_PER_COMMAND, MIN_NOTES, NoteHolding, NoteRedemption,
-    NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed, YEAR_MS, refused, worth,
+    HeldRedemption, MAX_NOTE_EPOCHS_PER_COMMAND, MIN_NOTES, NoteHolding, NoteRedemption, NotesAccrued, NotesRedeemed,
+    NotesRedemptionQueued, NotesSubscribed, YEAR_MS, refused, worth,
 };
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
@@ -40,7 +40,7 @@ impl Engine {
     /// - a redemption of the account's queued, which would otherwise take the subscription without its notice
     /// - claims, with the coupon the account's holding has accrued, past the capacity (`Engine::notes_capacity`),
     ///   which is none while k is zero
-    pub(crate) fn subscribe_notes(&mut self, req: &NotesRequest, evidence: &AccessEvidence, events: &mut Vec<Event>) {
+    pub(crate) fn subscribe_notes(&mut self, req: &NotesRequest, evidence: &AccessEvidence, events: &mut Events) {
         let NotesRequest { account, amount, whole, .. } = *req;
         if let Err(reason) = self
             .notes_supported()
@@ -76,7 +76,7 @@ impl Engine {
     /// - the signature, nonce or expiry fails (`Engine::authorise`), or screening refuses the account
     /// - the notes not initialised, no holding, or a redemption of the account's already queued
     /// - an amount out of range, or below `MIN_NOTES` and below the claim as last accrued
-    pub(crate) fn redeem_notes(&mut self, req: &NotesRequest, evidence: &AccessEvidence, events: &mut Vec<Event>) {
+    pub(crate) fn redeem_notes(&mut self, req: &NotesRequest, evidence: &AccessEvidence, events: &mut Events) {
         let NotesRequest { account, amount, whole, .. } = *req;
         let checked = self
             .notes_supported()
@@ -103,38 +103,33 @@ impl Engine {
         events.push(Event::NotesRedemptionQueued(NotesRedemptionQueued { account, ticket, amount, due }));
     }
 
-    /// From `V95`, after every command: puts a waiting change of terms in force once its time has come, then pays the
-    /// due redemptions in ticket order, at most `MAX_PAYMENTS_PER_COMMAND`, each at a note's value then, stopping at
-    /// the first not yet due or that house cash does not cover. A payment takes the claim as last accrued, as every
-    /// other claim stands in a note's value, and accrues nothing: so holders redeeming together are paid pro rata, and
-    /// an attempt that stops changes nothing.
-    pub(crate) fn process_notes(&mut self, events: &mut Vec<Event>) {
-        if self.protocol_version < ProtocolVersion::V95 || self.notes.is_none() {
-            return;
+    /// From `V95`, after every command and the change of terms whose time has come (`apply_waiting_terms`): pays the
+    /// due redemption at the queue's head at a note's value then, unless it is not yet due or house cash does not
+    /// cover it. A command pays at most `MAX_PAYMENTS_PER_COMMAND` in ticket order (`machine`). A payment takes the
+    /// claim as last accrued, as every other claim stands in a note's value, and accrues nothing: so holders redeeming
+    /// together are paid pro rata, and an attempt that stops changes nothing. Returns whether it paid one.
+    pub(crate) fn pay_note_head(&mut self, events: &mut Events) -> bool {
+        let Some(head) = self.due_head() else { return false };
+        let DueHead { ticket, queued, amount, value, paid } = head;
+        if paid > self.payable_cash() {
+            return false;
         }
-        self.apply_waiting_terms(self.now, events);
-        for _ in 0..MAX_PAYMENTS_PER_COMMAND {
-            let Some(head) = self.due_head() else { break };
-            let DueHead { ticket, queued, amount, value, paid } = head;
-            if paid > self.payable_cash() {
-                break;
-            }
-            let notes = self.notes.as_mut().expect("checked above");
-            notes.queue.remove(&ticket);
-            notes.claims -= amount;
-            let holding = notes.holdings.get_mut(&queued.account).expect("read above");
-            holding.claim -= amount;
-            holding.redeeming = Fixed::ZERO;
-            let left = holding.claim;
-            if left.is_zero() {
-                notes.holdings.remove(&queued.account);
-            }
-            self.house_cash -= paid;
-            self.accounts.get_mut(&queued.account).expect("a holder has an account").balance += paid;
-            self.note_house_capital(-paid);
-            let redeemed = NotesRedeemed { account: queued.account, ticket, amount, value, paid, claim: left };
-            events.push(Event::NotesRedeemed(redeemed));
+        let notes = self.notes.as_mut().expect("a due head is the notes'");
+        notes.queue.remove(&ticket);
+        notes.claims -= amount;
+        let holding = notes.holdings.get_mut(&queued.account).expect("read above");
+        holding.claim -= amount;
+        holding.redeeming = Fixed::ZERO;
+        let left = holding.claim;
+        if left.is_zero() {
+            notes.holdings.remove(&queued.account);
         }
+        self.house_cash -= paid;
+        self.accounts.get_mut(&queued.account).expect("a holder has an account").balance += paid;
+        self.note_house_capital(-paid);
+        let redeemed = NotesRedeemed { account: queued.account, ticket, amount, value, paid, claim: left };
+        events.push(Event::NotesRedeemed(redeemed));
+        true
     }
 
     /// The head of the queue if it is due: its ticket and redemption, the claim it takes, a note's value now and what
@@ -157,7 +152,7 @@ impl Engine {
     }
 
     /// The head of the redemption queue while it is due and house cash cannot pay it, which holds every ticket behind
-    /// it: what `process_notes` stops at.
+    /// it: what `pay_note_head` stops at.
     pub fn notes_redemption_held(&self) -> Option<HeldRedemption> {
         if self.protocol_version < ProtocolVersion::V95 {
             return None;
@@ -179,7 +174,7 @@ impl Engine {
     /// then wait, as each remaining epoch accrues under those in force at its end, and `Engine::apply` closes nothing
     /// and defers the command (`Event::CatchUpDeferred`), though a turn taken, an activation or a refused benchmark
     /// batch still applies, as they do ahead of a rollover catch-up.
-    pub(crate) fn settle_notes(&mut self, events: &mut Vec<Event>) -> bool {
+    pub(crate) fn settle_notes(&mut self, events: &mut Events) -> bool {
         let now = self.now;
         let limit = if self.protocol_version >= ProtocolVersion::V100 { MAX_NOTE_EPOCHS_PER_COMMAND } else { u64::MAX };
         let behind = self.accrue_note_epochs_within(now, limit, events);
@@ -194,12 +189,12 @@ impl Engine {
     /// force at its time on the way, and emits `NotesAccrued` for each that gained anything. So the coupon compounds at
     /// every epoch's end however late the staking mirror lets the epoch close, a close measures its excess after it,
     /// and each accrual reads its tier before a later command can settle the holder's volume past it.
-    pub(crate) fn accrue_note_epochs(&mut self, by: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn accrue_note_epochs(&mut self, by: Millis, events: &mut Events) {
         self.accrue_note_epochs_within(by, u64::MAX, events);
     }
 
     /// `accrue_note_epochs` for at most `limit` epochs; whether epochs that ended by `by` remain unaccrued.
-    fn accrue_note_epochs_within(&mut self, by: Millis, limit: u64, events: &mut Vec<Event>) -> bool {
+    fn accrue_note_epochs_within(&mut self, by: Millis, limit: u64, events: &mut Events) -> bool {
         if self.protocol_version < ProtocolVersion::V95 {
             return false;
         }
@@ -226,11 +221,10 @@ impl Engine {
 
     /// From `V100`, the events of a command deferred because the notes have epochs left to accrue to: those it made so
     /// far, `Event::CatchUpDeferred` naming the next epoch's end, and the outcome of a benchmark batch it had applied.
-    pub(crate) fn defer_notes_catch_up(&self, mut events: Vec<Event>, early_outcome: Option<Event>) -> Vec<Event> {
+    pub(crate) fn defer_notes_catch_up(&self, events: &mut Events, early_outcome: Option<Event>) {
         let due = self.next_note_epoch_end().expect("epochs remain only with staking and notes");
         events.push(Event::CatchUpDeferred { due });
         events.extend(early_outcome);
-        events
     }
 
     /// How many staking epochs' ends by `by` the notes have yet to accrue to.

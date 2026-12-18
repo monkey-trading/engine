@@ -19,7 +19,7 @@ use crate::Fixed;
 use crate::account::Position;
 use crate::closeout_index::Valuation;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::execution::{Exec, PriceGuard};
 use crate::fixed::Rounding;
 use crate::levels::FillCause;
@@ -31,20 +31,20 @@ impl Engine {
     /// Closes out every account holding a position in `market_id` that has fallen below the
     /// close-out level, in account order. The close-out index names them (`closeout_index`), so the
     /// holders at or above their level are not valued.
-    pub(crate) fn check_closeouts(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn check_closeouts(&mut self, market_id: MarketId, events: &mut Events) {
         let accounts = self.closeout_accounts(Some(market_id));
         self.close_out_each(accounts, events);
     }
 
     /// Closes out every account holding any position that has fallen below the close-out level, in
     /// account order, as the close-out index names them.
-    pub(crate) fn check_all_closeouts(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn check_all_closeouts(&mut self, events: &mut Events) {
         let accounts = self.closeout_accounts(None);
         self.close_out_each(accounts, events);
     }
 
     /// Checks executable positions after a custody reversal, then settles a flat shortfall.
-    pub(crate) fn close_out_after_balance_change(&mut self, account: AccountId, events: &mut Vec<Event>) {
+    pub(crate) fn close_out_after_balance_change(&mut self, account: AccountId, events: &mut Events) {
         if let Some(params) = &self.params {
             self.close_out(account, params.closeout_level_bps, events);
         } else {
@@ -55,7 +55,7 @@ impl Engine {
     /// Writes off a flat account's negative balance against the house, once it holds no bet, and from `V19` records the
     /// write-off in the account's emission period result, and from `V83` counts it towards the account's
     /// reversed deposits (`deposits::write_offs`).
-    pub(crate) fn settle_bad_debt(&mut self, account: AccountId, events: &mut Vec<Event>) {
+    pub(crate) fn settle_bad_debt(&mut self, account: AccountId, events: &mut Events) {
         let Some(acct) = self.accounts.get(&account) else { return };
         // From `V107` an account's bets pay its debt first: they are sold back at the quote, and any the quote cannot
         // sell, past their cut-off, wait for their settlement, which pays the debt before anything else.
@@ -74,7 +74,7 @@ impl Engine {
     }
 
     /// Closes out each of `accounts`, in turn.
-    fn close_out_each(&mut self, accounts: Vec<AccountId>, events: &mut Vec<Event>) {
+    fn close_out_each(&mut self, accounts: Vec<AccountId>, events: &mut Events) {
         let level_bps = self.params.as_ref().expect("callers check params are set").closeout_level_bps;
         for account in accounts {
             #[cfg(feature = "closeout-oracle")]
@@ -88,7 +88,7 @@ impl Engine {
     /// Closes the account's positions, largest loser first, while it is below `level_bps` of its
     /// margin requirement, then settles any bad debt; from `V81`, while a grid applies, step by step
     /// under portfolio margin (`Engine::close_out_portfolio`).
-    fn close_out(&mut self, account: AccountId, level_bps: i64, events: &mut Vec<Event>) {
+    fn close_out(&mut self, account: AccountId, level_bps: i64, events: &mut Events) {
         if self.portfolio_rules().is_some() {
             return self.close_out_portfolio(account, CloseoutContext::Price { level_bps }, events);
         }

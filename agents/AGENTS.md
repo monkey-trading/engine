@@ -274,7 +274,19 @@ an index: load only the rule whose hint matches the current action.
   versions over a copy-on-write arena in `merkle/tree/`, which an engine keeps one version of inline, or hands to a node
   (`Engine::detach_tree`) to feed in parts, `take_root_delta` and `commit_inputs`, with the same roots and proofs,
   and takes back (`Engine::attach_tree`), `tests/root_deltas.rs`). It does no IO and uses no clocks,
-  randomness, or floats. `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
+  randomness, or floats. From #1866 a command runs as a fixed sequence of phases of resumable units (`machine/`):
+  `Engine::apply` runs every unit in one call, `Engine::step` one unit from the state the root commits and a
+  `Continuation` (the phase and walk cursor, `apply`'s locals, the accounts a fill touched, I and its read position,
+  the entry digest's chain value and SHA-256 midstate, the event stream's pending segments and held-back events, the
+  unit count), each input chunk proven against I (`machine/input.rs`), at most 64 KiB of event bytes a unit with a
+  long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
+  the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
+  continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
+  stress refresh's markets, withdrawal approvals and note payments, every other walk one unit; every field the root
+  leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
+  reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
+  whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`, and
+  `tests/reference_logs.rs` replays every log unit by unit). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
   with house NAV and exposure caps in `engine/house.rs`, per-market state in `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
@@ -456,7 +468,9 @@ an index: load only the rule whose hint matches the current action.
   place), `engine exit-proof` (`exit/`: the exit's proofs and vault calls from a published
   log, or with `--deposit` the refund of the vault's deposit at an id through the receipt the root holds there),
   `engine carry` (`carry/`: the carry file of a source log's published checkpoint, refusing a source a carry would
-  lose state of), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
+  lose state of), `engine replay --micro-steps` (`micro_steps/`: every command of a published log run again unit by unit,
+  as a replay dispute dissects it, to its logged events, its entry's digest and each checkpoint's root, each command's
+  units and largest read printed), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
   piece's legs, each a market, by id or by the symbol it had when the piece was published, and a fill side, drew from its publication on, against the same legs' fills in the window
   before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), with the toxicity score's own
   `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
@@ -1556,6 +1570,10 @@ an index: load only the rule whose hint matches the current action.
   `dev-flow-report.sh`, the flow report on a dev node's log: BTC and ETH fills before and after a publication with the index
   set at each horizon, the report's markouts against the hand-worked ones from the log's directory and its archive URL,
   and no account in it;
+  `dev-micro-steps.sh`, the micro-steps on a dev node on deterministic time: 2,000 accounts losing through a MONKEY period,
+  a refused multi-order and a malformed quote naming a 200 KiB source, `engine replay --micro-steps` running every command
+  of the log unit by unit to its logged events, its entry's digest and each checkpoint's root, and claims inside the period
+  close and the multi-order agreeing when computed twice;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -1971,7 +1989,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -2140,7 +2158,8 @@ Run from the repo root:
   the release manifest and requires every checkpoint signer to be the enclave address it names, and its v2 bundle's
   ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`;
   the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
-  the first and last of each run; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
+  the first and last of each run; `--micro-steps` then runs every command again unit by unit, to its logged events, its
+  entry's digest and each checkpoint's root, printing each command's units and largest read; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
   `TMPDIR` through the node and the bucket it redirects to, `--jobs` ranges at once (one per two physical cores,
   `default_jobs`), each range's seals checked and held to the keys as a whole replay's, with `--every-seal` on its own
@@ -2175,6 +2194,9 @@ Run from the repo root:
   BTC and ETH fills before and after a piece's publication with the index set at each horizon, and `engine flow-report`
   over its log directory and over its archive's URL gives the markouts worked out by hand at 5 s, 1 h and 1 d, the
   baseline from before publication and no account, and refuses to overwrite its output)
+- Micro-steps dev scenario: `./scripts/dev-micro-steps.sh` (needs only Cargo; a dev node on deterministic time with 2,000
+  accounts losing through a MONKEY period, a refused multi-order and a malformed quote naming a 200 KiB source, then
+  `engine replay --micro-steps`'s pass over its log, which every command meets unit by unit, and claims computed twice)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

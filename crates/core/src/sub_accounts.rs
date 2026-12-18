@@ -19,7 +19,7 @@ use crate::access::AccessEvidence;
 use crate::auth::{RequestAuth, RequestScope};
 use crate::eip712::{Eip712Domain, open_sub_account_hash, transfer_hash};
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::merkle::keccak;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
@@ -183,7 +183,7 @@ impl Engine {
         &mut self,
         request: &OpenSubAccountRequest,
         evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let (account, index) = (request.account, request.index);
         events.push(match self.try_open_sub_account(request, evidence) {
@@ -250,12 +250,7 @@ impl Engine {
     /// Authorises and screens an owner's transfer, then moves the cash, emitting `FundsTransferred` for the
     /// source and `FundsReceived` for the destination, or the rejection. A request whose signature and
     /// nonce pass uses its nonce even if it is then refused.
-    pub(crate) fn transfer_funds(
-        &mut self,
-        request: &TransferRequest,
-        evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
-    ) {
+    pub(crate) fn transfer_funds(&mut self, request: &TransferRequest, evidence: &AccessEvidence, events: &mut Events) {
         let (account, to, amount) = (request.account, request.to, request.amount);
         if let Err(reason) = self.try_transfer_funds(request, evidence) {
             events.push(Event::TransferRejected(TransferRejected { account, to, amount, reason }));

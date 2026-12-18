@@ -5,7 +5,7 @@ use crate::Fixed;
 use crate::account::RestingOrder;
 use crate::command::OrderKind;
 use crate::engine::Engine;
-use crate::event::{CancelReason, Event, Reject};
+use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::{Exec, PriceGuard};
 use crate::guaranteed_stop::NamedStop;
 use crate::levels::{FillCause, PositionLevels};
@@ -16,7 +16,7 @@ impl Engine {
     /// price or, from `V74`, the mid where the market's least fill rate first lets it fill. While a
     /// market is closed, or its FX market has no price, nothing triggers, so the first fresh price
     /// after that fills everything that gapped through, at that price.
-    pub(crate) fn trigger_resting(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn trigger_resting(&mut self, market_id: MarketId, events: &mut Events) {
         let Some(mid) = self.trigger_mid(market_id) else { return };
         self.ensure_hot_indexes();
         self.key_triggers(market_id);
@@ -39,7 +39,7 @@ impl Engine {
     /// Fills one resting order if `mid` has reached its trigger. A limit the spread keeps out of
     /// reach stays resting; any other failure cancels it, and from `V40` a reversal the market's
     /// close-spread ceiling refuses fills its closing slice before the cancel.
-    pub(crate) fn trigger_order(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Vec<Event>) {
+    pub(crate) fn trigger_order(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Events) {
         let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
             return;
         };
@@ -105,7 +105,7 @@ impl Engine {
         order_id: OrderId,
         order: &RestingOrder,
         guard: PriceGuard,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let pos_qty = self.accounts.get(&account).map(|acct| acct.position(order.market).qty.abs()).unwrap_or_default();
         let fill = if pos_qty.is_zero() {

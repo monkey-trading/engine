@@ -8,7 +8,7 @@ use crate::command::OrderKind;
 use crate::corporate::CorporateAction;
 use crate::corporate::cash::{usd_down, valuation_fx};
 use crate::engine::Engine;
-use crate::event::{CancelReason, Event};
+use crate::event::{CancelReason, Event, Events};
 use crate::fixed::Rounding;
 use crate::levels::{LevelsRemoved, PositionLevels, Trail};
 use crate::protocol::ProtocolVersion;
@@ -65,7 +65,7 @@ impl Engine {
         action: &CorporateAction,
         new: u32,
         old: u32,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         let market_price = |value| positive_price(value, old, new, Rounding::TowardZero);
         let mut market = self.markets[&action.market].clone();

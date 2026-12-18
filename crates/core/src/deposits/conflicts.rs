@@ -3,7 +3,7 @@
 use crate::Fixed;
 use crate::deposits::{DepositReceipt, DepositReject, DepositStatus};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::Events;
 use crate::protocol::ProtocolVersion;
 
 impl Engine {
@@ -38,7 +38,7 @@ impl Engine {
         &mut self,
         receipt: &DepositReceipt,
         exclude: Option<&str>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), DepositReject> {
         if self.protocol_version < ProtocolVersion::V38
             || self.custody_checkpoint.is_some_and(|checkpoint| receipt.block <= checkpoint.block)
@@ -69,7 +69,7 @@ impl Engine {
     /// id, and the rest reverse.
     /// Error cases:
     /// - a duplicate is finalised, or a duplicate's credited principal can no longer be removed
-    pub(crate) fn reverse_duplicate_live_receipts(&mut self, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn reverse_duplicate_live_receipts(&mut self, events: &mut Events) -> Result<(), String> {
         self.ensure_hot_indexes();
         let duplicates: Vec<Vec<String>> = self
             .hot_indexes
@@ -98,7 +98,7 @@ impl Engine {
     /// Reverses the live recorded receipt at `reference`, unwinding its credit or hold.
     /// Error cases:
     /// - the receipt is finalised, or its credited principal can no longer be removed
-    fn reverse_live_receipt(&mut self, reference: &str, events: &mut Vec<Event>) -> Result<(), DepositReject> {
+    fn reverse_live_receipt(&mut self, reference: &str, events: &mut Events) -> Result<(), DepositReject> {
         let recorded = self.deposits.get(reference).expect("an indexed receipt is recorded").clone();
         if recorded.status != DepositStatus::Unfinalised {
             return Err(DepositReject::ConflictingReceipt);

@@ -13,7 +13,7 @@ use crate::auth::{RequestAuth, RequestScope};
 use crate::deposits::legacy_chain_reference;
 use crate::eip712::withdrawal_hash;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::operator_bounds::rollover::financing_over;
 use crate::protocol::ProtocolVersion;
@@ -22,7 +22,7 @@ use crate::withdrawal::{MIN_WITHDRAWAL, whole_usdc};
 
 impl Engine {
     /// Credits legacy or mock cash once; receipt-finality rules refuse the legacy EVM route.
-    pub(crate) fn deposit(&mut self, account: AccountId, amount: Fixed, chain_ref: &str, events: &mut Vec<Event>) {
+    pub(crate) fn deposit(&mut self, account: AccountId, amount: Fixed, chain_ref: &str, events: &mut Events) {
         let reason = if !amount.is_valid_input() {
             Some(Reject::InvalidAmount)
         } else if self.deposit_finality_enabled() && legacy_chain_reference(chain_ref).is_some() {
@@ -76,7 +76,7 @@ impl Engine {
         amount: Fixed,
         auth: Option<&RequestAuth>,
         access: Option<(&AccessEvidence, bool)>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let authorised = self.authorise(account, auth, RequestScope::Funds, |domain, auth| {
             withdrawal_hash(domain, account, amount, auth.nonce, auth.expires_at)
@@ -126,7 +126,7 @@ impl Engine {
     /// Moves house capital in (positive) or out (negative), at most once per chain reference, and
     /// never leaving house NAV at or below zero. From `V4`, a zero amount records its reference and
     /// moves nothing, so a genesis that starts the house with no capital still records its credit.
-    pub(crate) fn house_capital(&mut self, amount: Fixed, chain_ref: &str, events: &mut Vec<Event>) {
+    pub(crate) fn house_capital(&mut self, amount: Fixed, chain_ref: &str, events: &mut Events) {
         let recorded_zero = amount == Fixed::ZERO && self.protocol_version >= ProtocolVersion::V4;
         let reason = if !recorded_zero && !amount.abs().is_valid_input() {
             Some("house capital amount out of range")
@@ -166,7 +166,7 @@ impl Engine {
     /// Charges financing for every rollover the sequenced time has passed. After downtime each
     /// missed day is charged in turn, at the marks the engine holds. From `V6`, each day's charges
     /// are followed by a close-out check of every account.
-    pub(crate) fn run_rollovers(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn run_rollovers(&mut self, events: &mut Events) {
         while self.next_rollover.is_some_and(|at| at <= self.now) {
             self.run_one_rollover(events);
         }
@@ -174,7 +174,7 @@ impl Engine {
 
     /// Applies exactly the scheduled rollover, for chronological corporate-action catch-up. From `V76`
     /// it charges a day's financing per day of the time since the last rollover (`Engine::rollover_span`).
-    pub(crate) fn run_one_rollover(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn run_one_rollover(&mut self, events: &mut Events) {
         let params = self.params.as_ref().expect("scheduled rollover has parameters");
         let rollover = params.rollover.clone();
         let at = self.next_rollover.expect("caller checks scheduled rollover");
@@ -194,7 +194,7 @@ impl Engine {
     /// recorded with the markets that use it, which accrue nothing. From `V18` the charge reads each
     /// market's terms once (`Engine::charge_at_terms`), with the markup less the account's tier's
     /// financing discount from `V68`, the tier read at the rollover.
-    fn charge_financing(&mut self, span: Millis, events: &mut Vec<Event>) {
+    fn charge_financing(&mut self, span: Millis, events: &mut Events) {
         if self.protocol_version >= ProtocolVersion::V18 {
             self.benchmark_status(
                 self.benchmark_date(self.next_rollover.expect("charging a scheduled rollover")),
@@ -287,7 +287,7 @@ mod tests {
             ..Engine::default()
         };
         assert!(engine.deposit_finality_enabled(), "V20 activation enables deposit finality");
-        let mut events = Vec::new();
+        let mut events = Events::default();
         engine.house_capital(-Fixed::ONE, "overflowing-house-debit", &mut events);
         assert_eq!(
             events,

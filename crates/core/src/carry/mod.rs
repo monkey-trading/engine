@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::awards::Award;
 use crate::emissions::{Emissions, TokenUnits};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::Events;
 use crate::merkle::Witness;
 use crate::protocol::ProtocolVersion;
 use crate::staking::StakingCheckpoint;
@@ -175,7 +175,7 @@ impl Engine {
     /// Error cases:
     /// - before `V90`, or under a passed vote
     /// - any error case of the part's own check (`Engine::carry_begin` and the others in `carry::apply`)
-    pub(crate) fn carry_state(&mut self, part: &CarryPart, voted: bool, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn carry_state(&mut self, part: &CarryPart, voted: bool, events: &mut Events) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V90 {
             return Err(format!("a carried genesis needs protocol {:?}", ProtocolVersion::V90));
         }

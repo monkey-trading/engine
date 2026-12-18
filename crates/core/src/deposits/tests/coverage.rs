@@ -37,13 +37,13 @@ fn historical_reference_tombstones_are_not_canonical_coverage_or_finality() {
     let mut e = engine();
     let d = receipt(0, 100);
     let reference = format!("{}:{}", d.tx_hash, d.log_index);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     let command = Command::Deposit { account: TRADER, amount: d.amount, chain_ref: reference };
     if let Command::Deposit { account, amount, chain_ref } = &command {
         e.deposit(*account, *amount, chain_ref, &mut events);
     }
     let old = LegacyDeposit::from_command(&command, &events).unwrap();
-    e.deposit(TRADER, amount(50), "dev:untouched", &mut Vec::new());
+    e.deposit(TRADER, amount(50), "dev:untouched", &mut Events::default());
     e.lock_legacy_deposits(&[old]).unwrap();
     e.custody_checkpoint = Some(CustodyCheckpoint { block: 9, block_hash: B256::repeat_byte(9), deposit_count: 0 });
     assert_eq!(e.custody_deposit_coverage(), Some(0));

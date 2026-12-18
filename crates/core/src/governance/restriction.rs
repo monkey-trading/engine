@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use crate::Fixed;
 use crate::command::AdminCommand;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::governance::{Limit, MAX_RESTRICTIONS, MarketBaseline, ParamsBaseline, Restriction, command_hash};
 use crate::market::{MarketSpec, Tier};
 use crate::operator_bounds::within_half;
@@ -91,7 +91,7 @@ impl Engine {
         &mut self,
         proposal: u64,
         command: &AdminCommand,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         let command_hash = command_hash(command);
         // The command that set a restriction renews it, whatever the baseline has become since.
@@ -136,7 +136,7 @@ impl Engine {
 
     /// Drops each restriction whose lifetime has run by the engine's time, restoring the baseline
     /// where no other restriction holds. Only ever less strict, so no close-out follows.
-    pub(crate) fn lapse_restrictions(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn lapse_restrictions(&mut self, events: &mut Events) {
         let now = self.now;
         let lapsed: Vec<u64> = self
             .governance

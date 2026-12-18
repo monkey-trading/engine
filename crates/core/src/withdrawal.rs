@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::merkle::withdrawal_approval_key;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
@@ -118,7 +118,7 @@ impl Engine {
     }
 
     /// Debits the entire reservation from trading cash before any part can be approved.
-    pub(crate) fn reserve_withdrawal(&mut self, account: AccountId, amount: Fixed, events: &mut Vec<Event>) {
+    pub(crate) fn reserve_withdrawal(&mut self, account: AccountId, amount: Fixed, events: &mut Events) {
         let requested_seq = self.last_seq.expect("a withdrawal is sequenced");
         self.accounts.get_mut(&account).expect("a funded withdrawal has an account").balance -= amount;
         let ticket = self.withdrawal_next_ticket;
@@ -128,41 +128,41 @@ impl Engine {
         events.push(Event::WithdrawalQueued { account, amount, requested_seq });
     }
 
-    /// Approves at most a fixed number of FIFO heads, partially when physical cash is short; from
-    /// V34 a part below `MIN_WITHDRAWAL` waits unless it settles the request.
-    /// Trading changes ledger ownership but never manufactures physical payout capacity.
-    pub(crate) fn process_withdrawal_queue(&mut self, events: &mut Vec<Event>) {
-        for _ in 0..MAX_WITHDRAWAL_APPROVALS_PER_COMMAND {
-            let Some((&requested_seq, &head)) = self.withdrawal_queue.first_key_value() else { break };
-            let cash = self.withdrawal_cash.expect("V22 initializes physical cash on activation");
-            let amount = head.remaining.min(whole_usdc(cash.max(Fixed::ZERO)));
-            if !amount.is_positive() {
-                break;
-            }
-            // A part below the minimum waits for more cash unless it settles the request.
-            if self.protocol_version >= ProtocolVersion::V34 && amount < head.remaining && amount < MIN_WITHDRAWAL {
-                break;
-            }
-            let acct = self.accounts.get_mut(&head.account).expect("a queued account exists");
-            acct.withdrawal_nonce = acct.withdrawal_nonce.checked_add(1).expect("payout nonce cannot exhaust");
-            let approval = WithdrawalApproval {
-                account: head.account,
-                amount,
-                nonce: acct.withdrawal_nonce,
-                approved_seq: self.last_seq.expect("approval follows a command"),
-            };
-            let key = withdrawal_approval_key(approval.account, approval.nonce);
-            assert!(self.withdrawal_approvals.insert(key, approval).is_none(), "payout nonces are unique");
-            self.withdrawal_cash = Some(cash - amount);
-            let remaining = head.remaining - amount;
-            if remaining.is_zero() {
-                self.withdrawal_queue.remove(&requested_seq);
-            } else {
-                self.withdrawal_queue.get_mut(&requested_seq).expect("the FIFO head exists").remaining = remaining;
-            }
-            events.push(Event::WithdrawalApproved { account: approval.account, amount, nonce: approval.nonce });
-            events.push(Event::WithdrawalQueueUpdated { account: approval.account, requested_seq, remaining });
+    /// Approves the FIFO head, partially when physical cash is short; from V34 a part below `MIN_WITHDRAWAL` waits
+    /// unless it settles the request. A command approves at most `MAX_WITHDRAWAL_APPROVALS_PER_COMMAND` heads
+    /// (`machine`). Trading changes ledger ownership but never manufactures physical payout capacity. Returns
+    /// whether it approved one.
+    pub(crate) fn approve_withdrawal_head(&mut self, events: &mut Events) -> bool {
+        let Some((&requested_seq, &head)) = self.withdrawal_queue.first_key_value() else { return false };
+        let cash = self.withdrawal_cash.expect("V22 initializes physical cash on activation");
+        let amount = head.remaining.min(whole_usdc(cash.max(Fixed::ZERO)));
+        if !amount.is_positive() {
+            return false;
         }
+        // A part below the minimum waits for more cash unless it settles the request.
+        if self.protocol_version >= ProtocolVersion::V34 && amount < head.remaining && amount < MIN_WITHDRAWAL {
+            return false;
+        }
+        let acct = self.accounts.get_mut(&head.account).expect("a queued account exists");
+        acct.withdrawal_nonce = acct.withdrawal_nonce.checked_add(1).expect("payout nonce cannot exhaust");
+        let approval = WithdrawalApproval {
+            account: head.account,
+            amount,
+            nonce: acct.withdrawal_nonce,
+            approved_seq: self.last_seq.expect("approval follows a command"),
+        };
+        let key = withdrawal_approval_key(approval.account, approval.nonce);
+        assert!(self.withdrawal_approvals.insert(key, approval).is_none(), "payout nonces are unique");
+        self.withdrawal_cash = Some(cash - amount);
+        let remaining = head.remaining - amount;
+        if remaining.is_zero() {
+            self.withdrawal_queue.remove(&requested_seq);
+        } else {
+            self.withdrawal_queue.get_mut(&requested_seq).expect("the FIFO head exists").remaining = remaining;
+        }
+        events.push(Event::WithdrawalApproved { account: approval.account, amount, nonce: approval.nonce });
+        events.push(Event::WithdrawalQueueUpdated { account: approval.account, requested_seq, remaining });
+        true
     }
 }
 

@@ -12,13 +12,13 @@ use crate::command::Command;
 use crate::deposits::legacy_chain_reference;
 use crate::eip712::{self, B256, Eip712Domain, deposit_screening_hash, eligibility_hash};
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::types::{AccountId, Millis};
 
 impl Engine {
     /// Dispatches the access-screened commands and, from `V24`, wraps raw funding ingress without
     /// a payer as payer-less access deposits. Returns false for every other command.
-    pub(crate) fn access_dispatch(&mut self, cmd: &Command, events: &mut Vec<Event>) -> bool {
+    pub(crate) fn access_dispatch(&mut self, cmd: &Command, events: &mut Events) -> bool {
         match cmd {
             Command::AttestEligibility { request, evidence } => self.attest_eligibility(request, evidence, events),
             Command::RetryDepositScreening { chain_ref, evidence } => {
@@ -180,7 +180,7 @@ impl Engine {
         &mut self,
         request: &EligibilityRequest,
         evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let result = self.accept_eligibility(request, evidence);
         match result {
@@ -315,7 +315,7 @@ impl Engine {
         &mut self,
         deposit: &AccessDeposit,
         evidence: Option<&AccessEvidence>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         if !deposit.amount.is_valid_input() {
             match deposit.account {
@@ -348,12 +348,7 @@ impl Engine {
     }
 
     /// Rechecks only an immutable pending input; held and credited references cannot be released.
-    pub(crate) fn retry_deposit_screening(
-        &mut self,
-        reference: &str,
-        evidence: &AccessEvidence,
-        events: &mut Vec<Event>,
-    ) {
+    pub(crate) fn retry_deposit_screening(&mut self, reference: &str, evidence: &AccessEvidence, events: &mut Events) {
         let Some(deposit) =
             self.pending_deposits.get(reference).cloned().filter(|_| self.protocol_version.supports_access())
         else {
@@ -368,7 +363,7 @@ impl Engine {
 
     /// Moves a screened input between pending, held and credited custody states. Only a confirmed
     /// sanction or a missing payer holds it; every curable refusal leaves it pending for a retry.
-    fn screen_deposit(&mut self, deposit: &AccessDeposit, evidence: Option<&AccessEvidence>, events: &mut Vec<Event>) {
+    fn screen_deposit(&mut self, deposit: &AccessDeposit, evidence: Option<&AccessEvidence>, events: &mut Events) {
         let reason = if !self.protocol_version.supports_access() {
             Some(AccessReject::ProtocolInactive)
         } else if self.held_deposits.contains_key(&deposit.chain_ref) {

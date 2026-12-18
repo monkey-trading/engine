@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -28,7 +28,7 @@ pub struct StakeSlash {
 impl Engine {
     /// Mirrors a staking contract's `Slashed` event: removes its amount from the account's stake under its chain
     /// reference, credited once, as `unstake` does, refusing it before `V110`.
-    pub(crate) fn slash_stake(&mut self, slash: &StakeSlash, events: &mut Vec<Event>) {
+    pub(crate) fn slash_stake(&mut self, slash: &StakeSlash, events: &mut Events) {
         let StakeSlash { account, amount, block, ref chain_ref } = *slash;
         if self.protocol_version < ProtocolVersion::V110 {
             let reason = Reject::SlashUnsupported;

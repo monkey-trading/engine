@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
@@ -151,7 +151,7 @@ impl Engine {
     /// Mirrors the fault proof contract's `FaultProven` event: the member's haircut restarts at the
     /// penalty from now, once `V70` is in force and the contract is recorded; before then the fault is
     /// credited and refused.
-    pub(crate) fn prove_fault(&mut self, fault: &ProvenFault, events: &mut Vec<Event>) {
+    pub(crate) fn prove_fault(&mut self, fault: &ProvenFault, events: &mut Events) {
         let refusal = self
             .registry_mirror_refusal(&fault.chain_ref, fault.block)
             .or_else(|| (fault.member == AccountId([0; 20])).then(|| "a fault names no member".to_owned()));

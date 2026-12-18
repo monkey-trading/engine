@@ -17,6 +17,7 @@ use crate::common::rerun::rerun_once;
 use crate::common::{AAPL, BTC, CHAIN_ID, Client, DE40, EURUSD, Harness, USDJPY, VAULT, ny};
 use crate::corporate::{Adjustment, CorporateAction};
 use crate::event::Event;
+use crate::event::Events;
 use crate::listing_bounds::ListingNotice;
 use crate::market::MarketSpec;
 use crate::protocol::ProtocolVersion;
@@ -415,7 +416,7 @@ fn the_level_path_of_a_price_reaching_no_level_at_100k_levels_measured() {
                     h.price(market, mids[sample % 2]);
                 }
             }
-            let mut events = Vec::new();
+            let mut events = Events::default();
             let began = std::time::Instant::now();
             h.engine.trigger_levels(market, &mut events);
             times.push(began.elapsed().as_micros());

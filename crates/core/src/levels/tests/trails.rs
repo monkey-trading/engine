@@ -3,6 +3,7 @@
 //! rebuild from state gives after every step.
 
 use super::*;
+use crate::event::Events;
 use crate::levels::{LevelKind, PositionLevels, Trail, TrailPeaks};
 
 #[test]
@@ -433,7 +434,7 @@ fn measured() {
     let time = |h: &mut Harness, mid: Fixed| {
         h.advance(1);
         h.price(BTC, &mid.to_string());
-        let mut events = Vec::new();
+        let mut events = Events::default();
         let began = std::time::Instant::now();
         h.engine.trigger_levels(BTC, &mut events);
         (began.elapsed().as_micros(), events)

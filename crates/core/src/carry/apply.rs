@@ -12,7 +12,7 @@ use crate::carry::{
 };
 use crate::emissions::{Emissions, MAX_PERIOD_BUDGET, TokenUnits};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::merkle::{
     award_key, entitlement_hash, entitlement_key, globals_key, json_hash, keccak, staked_hash, staked_key, verify,
     verify_absent,
@@ -325,7 +325,7 @@ impl Engine {
     /// - any error case of `carry_at`
     /// - awards not closed by the proof of the next id
     /// - entitlements, or before `V93` stakes, that do not sum to the source's totals
-    pub(super) fn carry_end(&mut self, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(super) fn carry_end(&mut self, events: &mut Events) -> Result<(), String> {
         let progress = self.carry_at(CarryStage::AwardsClosed)?;
         if progress.stage != CarryStage::AwardsClosed {
             return Err("the carried awards end with the proof that the source holds none at the next id".into());

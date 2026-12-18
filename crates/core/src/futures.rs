@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::market::MarketSpec;
 use crate::operator_bounds::NOTICE_MS;
 use crate::price::{Index, PriceError, SourceQuote, compute_index};
@@ -279,7 +279,7 @@ impl Engine {
     /// the front has had no index for `MARK_ROLL_WAIT_MS` and the market has a mark to take the gap
     /// from. A roll adds the gap to the adjustment, and the next contract's quotes become the market's.
     /// From `V87` it also records when the front's index lapsed (`FuturesState::front_unpriced_since`).
-    pub(crate) fn roll_futures(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn roll_futures(&mut self, events: &mut Events) {
         let now = self.now;
         let ids: Vec<MarketId> =
             self.markets.iter().filter(|(_, market)| market.next_contract().is_some()).map(|(id, _)| *id).collect();

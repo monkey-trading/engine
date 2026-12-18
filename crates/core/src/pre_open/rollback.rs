@@ -7,7 +7,7 @@ use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 
@@ -42,7 +42,7 @@ impl Engine {
     /// Records `rollback`, replacing any earlier one, and runs every market's pre-open window to the parameters'
     /// rollback window from now, as a command alone: nothing else runs in it, so nothing fills or is marked
     /// before the markets are in their windows. Emits the record, or its refusal.
-    pub(crate) fn resume_after_rollback(&mut self, rollback: &Rollback, events: &mut Vec<Event>) {
+    pub(crate) fn resume_after_rollback(&mut self, rollback: &Rollback, events: &mut Events) {
         if let Err(reason) = self.check_rollback(rollback) {
             return events.push(Event::RollbackRefused { reason });
         }

@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::account::{Account, Position};
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::execution::{Exec, PriceGuard};
 use crate::fixed::Rounding;
 use crate::levels::FillCause;
@@ -189,7 +189,7 @@ impl Engine {
     /// margin requirement with the weekend margins that apply then is closed out on those markets,
     /// largest loser first, at their marks, until it meets it; then the reopening of each market whose
     /// closed-out gap ends then, which moves its gap on (`Engine::move_weekend_gap_on`).
-    pub(crate) fn run_weekend_boundaries(&mut self, at: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn run_weekend_boundaries(&mut self, at: Millis, events: &mut Events) {
         let due = |closed_out: bool| -> BTreeSet<MarketId> {
             self.markets
                 .iter()
@@ -212,7 +212,7 @@ impl Engine {
     /// requirement with the weekend margins that apply then (`Engine::weekend_close_out`).
     /// The close-out index names them (`Engine::weekend_closeout_accounts`), so the holders it shows
     /// meeting that requirement are not valued.
-    fn weekend_close_outs(&mut self, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Vec<Event>) {
+    fn weekend_close_outs(&mut self, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Events) {
         let accounts = self.weekend_closeout_accounts(closing);
         #[cfg(feature = "closeout-oracle")]
         self.oracle_weekend_site(closing, at, &accounts);
@@ -225,13 +225,7 @@ impl Engine {
     /// equity is below its margin requirement with the weekend margins that apply at `at`, then
     /// settles any bad debt; from `V81`, while a grid applies, step by step under portfolio margin in
     /// its weekend context (`Engine::close_out_portfolio`).
-    fn weekend_close_out(
-        &mut self,
-        account: AccountId,
-        closing: &BTreeSet<MarketId>,
-        at: Millis,
-        events: &mut Vec<Event>,
-    ) {
+    fn weekend_close_out(&mut self, account: AccountId, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Events) {
         let discount_bps = self.gap_margin(account, at).discount_bps;
         if self.portfolio_rules().is_some() {
             return self.close_out_portfolio(account, CloseoutContext::Weekend { at, closing, discount_bps }, events);

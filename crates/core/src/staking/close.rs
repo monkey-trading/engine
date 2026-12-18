@@ -4,7 +4,7 @@ use alloy_primitives::U256;
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::staking::{StakingConfig, USDC_SCALE, UsdcUnits};
 use crate::types::{AccountId, Millis};
@@ -26,7 +26,7 @@ impl Engine {
     /// From `V75` the latest epoch closes that the staking mirror's completed frontier has passed too,
     /// within `CLOSE_HORIZON_MS` of its end (`mirrored_close`). From `V83` every epoch whose end both
     /// have passed closes in turn, oldest first, and none is skipped.
-    pub(crate) fn finalise_staking(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn finalise_staking(&mut self, events: &mut Events) {
         let Some(staking) = &self.staking else { return };
         let (config, open) = (staking.config, staking.epoch);
         let elapsed = config.epochs_elapsed(self.now);
@@ -60,13 +60,7 @@ impl Engine {
 
     /// Closes epoch `closed`, distributing the excess as `finalise_staking` describes, with the accounts'
     /// part of it `reserves` (`account_reserves`), and opens the next.
-    fn close_epoch(
-        &mut self,
-        config: &StakingConfig,
-        closed: u64,
-        reserves: (i128, i128, i128),
-        events: &mut Vec<Event>,
-    ) {
+    fn close_epoch(&mut self, config: &StakingConfig, closed: u64, reserves: (i128, i128, i128), events: &mut Events) {
         // From `V95` the notes' coupon to the epoch's end is owed before the excess is measured (`notes`); the
         // command's own start has accrued it already.
         self.accrue_note_epochs(config.epoch_end(closed), events);
