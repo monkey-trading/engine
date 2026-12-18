@@ -103,7 +103,8 @@ impl Scenario {
     /// `account`'s proof from the API against the root the vault holds, once the worker's next read
     /// of the vault has told the node it holds it and its challenge window has passed.
     pub(super) async fn posted_proof(&self, account: AccountId) -> EntitlementProof {
-        let proof = self.just_posted_proof(account).await;
+        self.checkpoint_posted().await;
+        let proof = self.proof_at_latest(account).await;
         self.past_window(proof.seq).await;
         proof
     }
@@ -113,9 +114,16 @@ impl Scenario {
         crate::test_support::past_window(&self.provider, AccountId(self.vault.into()), seq).await;
     }
 
-    /// `posted_proof` as soon as the node holds it, inside its checkpoint's challenge window.
+    /// `account`'s proof at a checkpoint posted for it now, as soon as the node holds it, so inside the checkpoint's
+    /// challenge window: an earlier checkpoint's may have passed.
     pub(super) async fn just_posted_proof(&self, account: AccountId) -> EntitlementProof {
-        self.checkpoint_posted().await;
+        self.later_checkpoint().await;
+        self.proof_at_latest(account).await
+    }
+
+    /// `account`'s proof from the API at the vault's latest checkpoint, once the node holds it, its answer naming when
+    /// the checkpoint's window ends.
+    async fn proof_at_latest(&self, account: AccountId) -> EntitlementProof {
         let latest = self.view(self.vault, latestSeqCall {}).await;
         let body = crate::test_support::wait_for("the node to read the vault's latest checkpoint", async {
             loop {

@@ -47,8 +47,8 @@ pub const DEV_STAMP_TOLERANCE: u64 = 900;
 pub const WARPED_STAMP_TOLERANCE: u64 = 30 * 86_400;
 
 /// The vault's last constructor argument, its checkpoint store's terms, in `CheckpointStore.Terms`'s order: the
-/// stamp tolerance, the challenge window and the age a checkpoint stops being young, in seconds, and the cap's share
-/// of the vault's USDC in basis points.
+/// stamp tolerance and the challenge window in seconds, the cap's share of the vault's USDC in basis points, and the
+/// age a checkpoint stops being young in seconds.
 pub type CheckpointTerms = (u64, u64, u16, u64);
 
 /// The checkpoint store's terms for local scenarios that do not exercise the window or the cap, with a stamp

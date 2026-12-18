@@ -36,10 +36,10 @@ pub(super) async fn window_and_cap() -> anyhow::Result<()> {
     node.wait_withdrawals_enabled(last_seq(&node.dir.join("log"))?).await?;
     let mut stream = node.client.stream().await?;
 
-    // Within the cap, 5 of the vault's 100 USDC: refused inside the window, which the payouts read names, and paid
-    // once it has passed.
-    node.client.request_withdrawal(&node.client.withdrawal(&trader, "5").await?).await?;
-    let first = stream.payout(trader.account, 5).await?;
+    // The least withdrawal, 10 of the vault's 100 USDC, within the cap of a tenth: refused inside the window, which
+    // the payouts read names, and paid once it has passed.
+    node.client.request_withdrawal(&node.client.withdrawal(&trader, "10").await?).await?;
+    let first = stream.payout(trader.account, 10).await?;
     let (payable_from, uncapped_from) = named_times(&node, &trader, first.nonce).await?;
     let seq = checkpoint_seq(&first)?;
     ensure!(node.chain.checkpoint_times(seq).await? == (payable_from, uncapped_from), "the read names the store's");
@@ -50,10 +50,10 @@ pub(super) async fn window_and_cap() -> anyhow::Result<()> {
     pay(&node, &first).await?;
     println!("PASS: a withdrawal waits for its checkpoint's {WINDOW} s challenge window, then pays");
 
-    // 20 more takes the payments against young checkpoints past a tenth of the vault's USDC now plus what they
+    // 15 more takes the payments against young checkpoints past a tenth of the vault's USDC now plus what they
     // took, 10: refused until its checkpoint is a day old, here a minute, and then paid.
-    node.client.request_withdrawal(&node.client.withdrawal(&trader, "20").await?).await?;
-    let second = stream.payout(trader.account, 20).await?;
+    node.client.request_withdrawal(&node.client.withdrawal(&trader, "15").await?).await?;
+    let second = stream.payout(trader.account, 15).await?;
     let (payable_from, uncapped_from) = named_times(&node, &trader, second.nonce).await?;
     let seq = checkpoint_seq(&second)?;
     node.chain.wait_time(payable_from).await?;

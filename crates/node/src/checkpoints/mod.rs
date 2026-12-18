@@ -366,7 +366,7 @@ impl<R: CheckpointChain> Poster<R> {
                             if self.chain.exit_started().await.unwrap_or(false) {
                                 let error = anyhow::anyhow!("the vault's exit has started");
                                 span.in_scope(|| error!(alert = "vault_exit_started", "no checkpoint can follow the vault's exit: {error:#}"));
-                                return Err(error.context("the vault's exit against the last posted root has started"));
+                                return Err(error.context("the vault's exit has started, against the latest checkpoint past its window"));
                             }
                             unconfirmed = false;
                             (posted, (health != Health::Unvalidated).then_some(health), lifecycle)
@@ -381,7 +381,7 @@ impl<R: CheckpointChain> Poster<R> {
                         }
                         Err(error) if self.chain.exit_started().await.unwrap_or(false) => {
                             span.in_scope(|| error!(alert = "vault_exit_started", "no checkpoint can follow the vault's exit: {error:#}"));
-                            return Err(error.context("the vault's exit against the last posted root has started"));
+                            return Err(error.context("the vault's exit has started, against the latest checkpoint past its window"));
                         }
                         Err(error) => {
                             unconfirmed |= error.is::<Conflict>();

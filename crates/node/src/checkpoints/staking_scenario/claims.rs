@@ -83,14 +83,22 @@ impl Scenario {
     /// `account`'s distribution proof from the API against the root the vault holds, once the
     /// worker's next read of the vault has told the node it holds it and its challenge window has passed.
     pub(super) async fn posted_distribution_proof(&self, account: AccountId) -> DistributionProof {
-        let proof = self.just_posted_distribution_proof(account).await;
+        self.checkpoint_posted().await;
+        let proof = self.distribution_proof_at_latest(account).await;
         self.past_window(proof.seq).await;
         proof
     }
 
-    /// `posted_distribution_proof` as soon as the node holds it, inside its checkpoint's challenge window.
+    /// `account`'s distribution proof at a checkpoint posted for it now, as soon as the node holds it, so inside the
+    /// checkpoint's challenge window: an earlier checkpoint's may have passed.
     pub(super) async fn just_posted_distribution_proof(&self, account: AccountId) -> DistributionProof {
-        self.checkpoint_posted().await;
+        self.later_checkpoint().await;
+        self.distribution_proof_at_latest(account).await
+    }
+
+    /// `account`'s distribution proof from the API at the vault's latest checkpoint, once the node holds it, its answer
+    /// naming when the checkpoint's window ends.
+    async fn distribution_proof_at_latest(&self, account: AccountId) -> DistributionProof {
         let body = self.answer_at_latest(&format!("/v1/accounts/{account}/distributions")).await;
         let answer = serde_json::from_value::<crate::sequencer::ClaimAnswer<DistributionProof>>(body).unwrap();
         let proof = answer.proof;

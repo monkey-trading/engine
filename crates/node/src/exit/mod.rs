@@ -281,8 +281,8 @@ fn start(terms: &ExitTermsProof) -> ExitCall {
     };
     let calldata = startExitCall { terms: exit_terms, siblings: terms.siblings.clone() }.abi_encode();
     call(
-        "startExit: once no checkpoint has been posted for the exit period; refused with ExitActive once \
-         anyone has started it",
+        "startExit: once the exit period has passed since the posting of the latest checkpoint whose challenge \
+         window has passed; refused with ExitActive once anyone has started it",
         calldata,
     )
 }
