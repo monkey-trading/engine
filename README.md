@@ -42,7 +42,7 @@ monkeytrading has not launched and holds no real funds.
 | FX, index, commodity and share prices | Tested against local stand-ins for Massive and Alpaca; the vendor accounts are not yet in place |
 | Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains; no contract has been deployed |
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
-| Enclave | The SEV-SNP image builds reproducibly, boots on an AMD EPYC 8224P test host and attests there; key handovers and secret delivery have not yet run on SEV-SNP hardware |
+| Enclave | The image for AMD's SEV-SNP confidential-computing hardware builds reproducibly, boots on an AMD EPYC 8224P test host and attests there; key handovers and secret delivery have not yet run on SEV-SNP hardware |
 
 ## How it works
 
@@ -85,8 +85,8 @@ cancelled.
 
 You can attach a take profit and a stop loss to a position. Either closes the whole position when
 the price at which the position would close, including the spread, reaches its level. A stop loss
-may be executed at a worse price than its level if the market gaps, and it can also trail the price
-at a fixed distance.
+may be executed at a worse price than its level if the market gaps. A stop loss can also trail the
+price at a fixed distance.
 
 ### Costs
 
@@ -121,22 +121,22 @@ market sets its margin as a percentage of position value, rising in bands as the
 
 On BTC-USD and ETH-USD, the margin on the first $2 million is 1%, which allows leverage of 100 times
 at tier 0. Markets that move together, such as the US index futures, form offset groups. Within a
-group, the part of your long positions that your short positions offset, and the reverse, receives
-a credit. The credit is never more than a set share of that part's margin, and the part that offsets
-nothing keeps its full margin.
+group, your long and short positions offset each other. The part of each side that the other side
+matches receives a credit. The credit is never more than a set share of that part's margin, and the
+part that offsets nothing keeps its full margin.
 
 Your total margin after these credits is called the portfolio requirement. The close-out level is
-half of it, at each market's own margin bands. If your equity falls below that level, the engine
-closes one position or group at a time, until your equity is back at the level or above. Any loss
-beyond your balance is borne by the house, not by you.
+half of the portfolio requirement, at each market's margin bands with no tier discount. If your
+equity falls below that level, the engine closes one position or group at a time, until your equity
+is back at the level or above. Any loss beyond your balance is borne by the house, not by you.
 
 [The trading rules](docs/trading-rules.md#margin-and-close-out) set out the order in which a
 close-out closes positions, and how an order that closes one leg of a hedge is checked.
 
-When you open or add to a position, or make a withdrawal, your equity must meet the portfolio
-requirement at the initial margin bands. There, a higher volume tier takes a share off each band: 5%
-at tier 1, 10% at tier 2 and 15% at tier 3. Each band also stays at least the tier's margin floor,
-which is zero at launch.
+When you open or add to a position, or make a withdrawal, your equity must meet the initial
+requirement. The initial requirement is the portfolio requirement with your volume tier's discount
+taken off each margin band. The discount is 5% at tier 1, 10% at tier 2 and 15% at tier 3. Each band
+also stays at least the tier's margin floor, which is zero at launch.
 
 Margins do not change with the time of day or week. They do not rise before a weekend or holiday
 closure, and no position is closed out because its market is about to close. When a market reopens
@@ -149,11 +149,14 @@ credited or its first order is accepted, the account must sign an eligibility de
 
 Withdrawals join a public first-in, first-out queue. The vault pays each withdrawal once the enclave
 has signed an authorisation for it. The authorisation carries a proof against a checkpoint that the
-enclave posted to the vault. Anyone may dispute that checkpoint for 60 minutes after its posting,
-its challenge window, and the vault pays only after that window.
+enclave posted to the vault.
 
-Withdrawals against checkpoints younger than a day share a cap, a tenth of the vault's USDC in any
-24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
+The vault pays only once 60 minutes have passed since that checkpoint was posted. This period is the
+checkpoint's challenge window. Within it, the vault's guardian can stop a false checkpoint from
+paying, as [the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
+
+Withdrawals against checkpoints younger than a day share a cap. The cap is a tenth of the vault's
+USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
 
 If the enclave stops posting checkpoints for 14 days, anyone can start the vault's exit. The exit
 pays each account what it is owed in the latest checkpoint whose challenge window has ended.
@@ -184,7 +187,7 @@ You need Linux or macOS, with these tools:
 
 - the latest stable Rust toolchain;
 - Python 3.11 or later, for the tests;
-- `curl` and `jq`, for the examples;
+- `curl` and `jq`, any current release, for the examples;
 - Foundry 1.8.3, for the local-chain example;
 - for the browser verifier: rustup with Rust 1.99.1 and its `wasm32-unknown-unknown` target,
   wasm-bindgen-cli 0.2.129, and Node.js 18 or later.
@@ -206,15 +209,15 @@ node.
 | `engine run` | Runs the trading server, which processes instructions, writes and publishes the log, signs checkpoints and serves the API. Example: `engine run --config config/dev.toml` |
 | `engine replay` | Replays a published log and checks the state fingerprint and signature at every checkpoint. Example: `engine replay --log data/dev/log` |
 | `engine verify-attestation` | Checks an enclave's attestation against a release manifest. Example: `engine verify-attestation --attestation attestation.json --release release.toml --processor Genoa` |
-| `engine verify-response`, `engine verify-frames` | Check a signed API response, or a signed stream connection, against the attested key. [A signed answer](#a-signed-answer) shows `verify-response` |
-| `engine exit-proof` | Builds, from a published log, the proofs an account needs to recover its funds through the vault's exit. `<seq>` is the exit's checkpoint, which [the log archive runbook](ops/runbooks/log-archive.md#read-the-log-from-the-bucket-alone) shows how to read. Example: `engine exit-proof --log data/dev/log --seq <seq> --account <address>` |
-| `engine carry` | Writes the carry file for a move to a new vault, from a published log's checkpoint. The file holds each account's MONKEY entitlement, the emission schedule, the staking records' frontier and total, and every bug bounty award, unpaid. The new vault's first log starts from it. It carries no balance, position or distribution. Example: `engine carry --log data/dev/log --out carry.json` |
-| `engine flow-report` | Writes a static JSON report, from a published log, of the trades in the markets that a research piece covers, after its publication and before it. For each trade, it gives the markout, the move of the reference price in the trade's favour in basis points. It gives it 5 seconds, 1 hour and 1 day after the trade. Example: `engine flow-report --log data/dev/log --published <time> --leg BTC-USD:buy` |
-| `engine watch` | Follows the operator's log through its archive and signed stream, and replays it. It raises an alert when a checkpoint or a log head that is posted on chain does not match the replay. Example: `engine watch --config config/watch.toml --allow-mock` |
+| `engine verify-response`, `engine verify-frames` | Check a signed API response, or a signed stream connection, against the attested key. [A signed answer](docs/verifying.md#a-signed-answer) shows `verify-response` |
+| `engine exit-proof` | Builds, from a published log, the proofs an account needs to recover its funds through the vault's exit. Example: `engine exit-proof --log data/dev/log --seq <seq> --account <address>`, where `<seq>` is the exit's checkpoint, which [the log archive runbook](ops/runbooks/log-archive.md#read-the-log-from-the-bucket-alone) shows how to read, and `<address>` is the account's address |
+| `engine carry` | Writes a carry file from a checkpoint of a published log, for a move to a new vault, whose first log starts from it. The file holds each account's MONKEY entitlement, the emission schedule, the total staked and the last block of staking events that the old log recorded. It also holds every bug bounty award at the full amount still owed. It carries no balance, position or distribution. Example: `engine carry --log data/dev/log --out carry.json` |
+| `engine flow-report` | Writes a static JSON report, from a published log, of the trades in the markets that a research piece covers. The report compares the trades made after the piece was published with those made before it, as a baseline. A trade's markout is the move of the reference price in the trade's favour, in basis points, and the report gives each trade's markout 5 seconds, 1 hour and 1 day after the trade. Example: `engine flow-report --log data/dev/log --published <time> --leg BTC-USD:buy`, where `<time>` is the publication time as an RFC 3339 time or in Unix milliseconds |
+| `engine watch` | Follows the operator's log through its archive and signed stream, and replays it. It raises a Critical alert when a checkpoint or a log head that is posted on chain does not match the replay. Example: `engine watch --config config/watch.toml --allow-mock` |
 | `engine admin`, `engine ct-watch` | The operator's tools, which sign administrative instructions and watch Certificate Transparency logs for a certificate that no attestation names |
 | [`contracts`](contracts/README.md) | The vault, the MONKEY token, staking and the operator registry, as a Foundry project |
 | [`crates/core`](crates/core/README.md) | The engine itself, a deterministic state machine that enforces the trading rules |
-| [`crates/verify-wasm`](crates/verify-wasm/README.md) | The browser verifier, a WebAssembly build of the same checks that a web page calls, published as an npm package. Its README shows how to build it, check it against the command-line tools, and call it |
+| [`crates/verify-wasm`](crates/verify-wasm/README.md) | The browser verifier, published as an npm package. It is the same Rust code that `engine verify-attestation`, `engine verify-response` and `engine verify-frames` run, built to WebAssembly for a web page. Its README shows how to build it, check it against the command-line tools, and call it |
 | [`image`](image/README.md) | The reproducible SEV-SNP enclave image |
 
 ## Running it
@@ -255,10 +258,10 @@ AAPL shows `false` outside New York Stock Exchange hours. This server does not a
 orders, because both require a screening source that `config/dev.toml` does not configure. Press
 Ctrl-C to stop the server.
 
-**The genesis is the set of markets and settings with which a log starts, which the config's
-`[genesis]` section names. A server refuses to start on a log whose genesis differs from its config.
-If you edit that section, remove `data/dev` before you start the server again. Removing it deletes
-the local log and history.**
+**The genesis is the set of markets and settings with which a log starts. The config's `[genesis]`
+section names it. A server refuses to start on a log whose genesis differs from its config. If you
+edit that section, remove `data/dev` before you start the server again. Removing it deletes the
+local log and history.**
 
 ### With live crypto prices
 
@@ -308,112 +311,29 @@ every endpoint and request body.
 
 ## Verifying it
 
-### The log
+Anyone can check the trading server without trusting whoever runs it.
+[Verifying the trading server](docs/verifying.md) gives each check in full, with its commands and
+their output.
 
-Replay applies every instruction in a log with this repository's code, and checks the
-state fingerprint and signature at each checkpoint. If a server reports a state that its own log
-does not produce, replay exposes the difference.
+- **The log.** Replay applies every instruction in a log with this repository's code, and checks the
+  state fingerprint and signature at each checkpoint. If a server reports a state that its own log
+  does not produce, replay exposes the difference.
+- **The archive.** A running server publishes its log's archive, so the whole log can be replayed
+  from the server's URL.
+- **The vault's checkpoints.** `engine watch` replays the operator's log as it is published, and
+  raises a Critical alert when a checkpoint or log head posted on chain does not match the replay.
+- **The enclave.** `engine verify-attestation` checks which code holds the signing key.
+- **A signed answer.** `engine verify-response` checks that an answer carries both of the enclave's
+  signatures, over the request, its challenge and the answer.
+
+This command replays the local server's log:
 
 ```shell
 cargo run -p engine-node -- replay --log data/dev/log
 ```
 
 Replay prints `verified: <n> commands, <n> checkpoints, final root 0x…`, followed by the keys that
-signed the checkpoints. With `--attestation`, replay also requires every checkpoint to be signed by
-a key that a verified attestation names.
-
-### The archive
-
-A running server publishes its log's archive, so the whole log can be replayed from
-the server's URL. The log is stored in segments, files of consecutive instructions that a manifest
-lists. Replay checks each segment against its manifest line before it replays the log. It downloads
-each segment from the server, or from the public storage bucket that keeps the older ones, as
-[the log archive runbook](ops/runbooks/log-archive.md#how-the-archive-works) describes:
-
-```shell
-cargo run -p engine-node -- replay --log https://<server>
-```
-
-`<server>` is the server's public hostname. Its TLS certificate must be issued by a public
-certificate authority, as it is on a server configured with `[api.tls.acme]`. The download goes to
-the system's temporary directory, which `TMPDIR` sets, and needs room for the whole log.
-`engine exit-proof --log` and `engine carry --log` take the same URL.
-
-The bucket alone holds the log up to the vault's latest checkpoint. You can therefore replay the log
-and build exit proofs with no server running, using the commands in
-[Read the log from the bucket alone](ops/runbooks/log-archive.md#read-the-log-from-the-bucket-alone).
-
-### The vault's checkpoints
-
-A checkpoint is only as good as the log behind it. Anyone can run
-`engine watch`, outside any enclave and with no key, to replay the operator's log as it is
-published. It raises the Critical alert `watch_root_mismatch` when a checkpoint that the vault
-accepted does not match the replay.
-
-A log head is the sequence number of the server's newest instruction and a running digest of every
-instruction up to it, which the server signs and posts on chain. The watcher also compares each log
-head that the `LogHeads` contract holds with the replay, and raises an alert of its own when one
-does not match. The watcher sends no transaction, and it does not yet start a challenge. To run a
-watcher, use this command:
-
-```shell
-cargo run -p engine-node -- watch --config <config>
-```
-
-`<config>` names the chain, the vault, three or more RPC providers and the operators to follow.
-[config/watch.toml](config/watch.toml) is a config for a local chain, which the watcher reads only
-with `--allow-mock`. [Running a watcher](ops/runbooks/watcher.md) says what a watcher costs and
-needs.
-
-### The enclave
-
-The attestation shows which code holds the signing key.
-
-```shell
-curl -sk https://127.0.0.1:8080/v1/attestation > attestation.json
-cargo run -p engine-node -- verify-attestation --attestation attestation.json \
-  --release release.toml --processor Genoa
-```
-
-`release.toml` is the manifest that each [release](image/README.md#release) publishes. `--processor`
-names the product under which AMD's key distribution service issues the host's certificates. It is
-`Milan`, or `Genoa` for a Genoa, Bergamo or Siena host.
-
-The launch measurement is the hash of the image that the processor started. The check passes only
-when AMD's certificate chain signed the report, and the report meets every condition that
-[the image's README](image/README.md#attestation) lists.
-
-Among those conditions, the launch measurement must match the release's image. The report must also
-bind the signing key, the id of the enclave's ML-DSA-65 key, and a configuration that the release
-lists. Anyone can [rebuild the image](image/README.md) to confirm its measurement. Against the local
-server, which simulates its enclave, the command prints
-`the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
-
-### A signed answer
-
-Each answer carries two signatures, an ECDSA signature and a post-quantum
-ML-DSA-65 signature, and verifies only with both. The local server runs on chain 31337 with the zero
-vault address. The following commands send a request with a fresh challenge and verify the answer
-against the address and the ML-DSA-65 key that the attestation names:
-
-```shell
-API=https://127.0.0.1:8080
-CHALLENGE=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-curl -sk -D headers -o body -H "X-Engine-Challenge: $CHALLENGE" $API/v1/markets
-cargo run -p engine-node -- verify-response \
-  --signer "$(jq -r .enclave_address attestation.json)" --attestation attestation.json \
-  --chain-id 31337 --vault 0x0000000000000000000000000000000000000000 \
-  --challenge $CHALLENGE --path /v1/markets --headers headers --body body
-```
-
-The final command prints
-`verified: status 200, signed by 0x… and ML-DSA key 0x… at <time> ms, log head seq <seq>`. The time
-is the server's clock when it answered, in milliseconds since the Unix epoch. The last number is the
-sequence number of the latest instruction the server had recorded in its log.
-
-[Verifying an answer](docs/api.md#verifying-an-answer) gives the error for an answer whose body has
-changed. Against a live server, take the `--signer` address and the ML-DSA-65 key from an
-attestation that you have verified with `engine verify-attestation`, never from the server's answer.
+signed the checkpoints. The log calls each recorded instruction a command.
 
 **A signature cannot prevent someone between you and the server from delaying an answer, or from
 sending your request to the server first. Before you treat an order or withdrawal as rejected,

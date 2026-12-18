@@ -2104,7 +2104,9 @@ an index: load only the rule whose hint matches the current action.
   `enclave.md`, what the enclave guest takes from the host and how its clock is protected; keep it
   in step with `image/` and `crates/node/src/tee/clock.rs`. `security-model.md`, what each component
   guarantees and its known limits, one section per component, which `SECURITY.md` links; keep each
-  limit in step with the code.
+  limit in step with the code. `verifying.md`, each check anyone can run against the trading server
+  (the log, its archive, the vault's checkpoints, the enclave and a signed answer) with its commands
+  and output, which the README's "Verifying it" links; keep its commands in step with `engine`'s.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
