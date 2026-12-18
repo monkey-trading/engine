@@ -38,7 +38,7 @@ foreign one.
 
    The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not
    name: its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. If
-   that address is the vault's signer, after a promotion or a timelock `setSigner`, add it to
+   that address is the vault's signing key, after a promotion or a timelock `setSigner`, add it to
    `node.enclaves` and restart the watcher:
 
    ```shell

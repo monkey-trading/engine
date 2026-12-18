@@ -43,7 +43,7 @@ answered it.
   `Genoa`.
 - **The release accepts one CPU model: Siena.** AMD numbers each firmware and microcode security
   version per CPU model. A release therefore lists each model that it accepts with that model's own
-  minimum, and refuses a quote from any other. Siena reports CPUID family 19h, model A0h and
+  minimum, and rejects a quote from any other. Siena reports CPUID family 19h, model A0h and
   stepping 2 (the A2 stepping of AMD's bulletins). Its VCEK names the product `Genoa`, the product
   line alone with no stepping, and the release lists that name beside the CPUID.
 - **The launch measurement does not depend on the host's processor generation.** The digest in
@@ -55,7 +55,7 @@ answered it.
   each guest's report carries the digest in `measurement.json`.
 - **A Turin server (EPYC 9005, which OVHcloud's Scale 2026 range uses) cannot be verified today.**
   `engine verify-attestation` implements the certificate layout of Milan, Genoa and Siena only, and
-  refuses Turin's. Do not order a Scale 2026 server for this work.
+  rejects Turin's. Do not order a Scale 2026 server for this work.
 - **No QEMU release can launch a guest with Secure TSC.** The `secure-tsc` property of QEMU's
   `sev-snp-guest` object is in the 11.2.0 release candidates, from `v11.2.0-rc0` to `v11.2.0-rc2`,
   and in no release up to 11.1.3. Ubuntu 26.04 ships QEMU 10.2.1, so [Build QEMU](#build-qemu)
@@ -73,7 +73,7 @@ answered it.
   that it measured reported a firmware version below that service's minimum.
 - **The Advance-5's BIOS 2.03.OV05** carries SEV firmware 1.58 build 2. Its SNP security version,
   0x1C, is one below the floor that AMD's bulletins set for EPYC 8004 processors. A release that
-  holds this server to that floor refuses its guests until OVHcloud ships a BIOS with a newer
+  holds this server to that floor rejects its guests until OVHcloud ships a BIOS with a newer
   firmware.
 - **Check the version.** Read the version that the host reports in
   [Check SEV-SNP on the host](#check-sev-snp-on-the-host), and compare it with AMD's latest SEV
@@ -83,27 +83,27 @@ answered it.
   unpublished version 4, which SEV firmware 1.55.31 issues, as version 3. SEV firmware 1.58 issues
   version 5.
 - **What a report names.** From version 3, a report names the processor's CPUID family, model and
-  stepping. The verifier refuses version 2, which names none. It refuses every family but 19h,
+  stepping. The verifier rejects version 2, which names none. It rejects every family but 19h,
   which covers Milan, Genoa, Bergamo and Siena.
-- **The signing key.** The verifier also refuses a report signed with a VLEK or with the
+- **The signing key.** The verifier also rejects a report signed with a VLEK or with the
   chip-secret VCEK. Only the VCEK that AMD's key distribution service issues can be checked.
   [Verify each guest's attestation](#verify-each-guests-attestation) prints the version and the
   family.
 - **A later report version.** A guest reads its own report before it opens its keys. Firmware that
   issues a later version therefore stops every guest at its next start. **Before a BIOS update on a
   host that runs guests, check the SEV-SNP API version of the firmware that it carries. Above 1.59,
-  it may issue a report version that the release refuses.**
+  it may issue a report version that the release rejects.**
 - **A guest with real attestation reaches the chain only over HTTPS, with a certificate that a
-  public authority issued.** The trading server refuses plain HTTP to any address other than its own
+  public authority issued.** The trading server rejects plain HTTP to any address other than its own
   loopback, and it trusts only the public roots compiled into it. The local chain therefore sits
   behind a TLS proxy on the host, under a public DNS name for the host.
 - **The host's name.** The name that OVHcloud gives the server, of the form
   `ns<number>.ip-<a>-<b>-<c>.eu`, already resolves to its address. It therefore serves without a
   DNS change.
-- **A guest with real attestation refuses the keys that the repository publishes for
+- **A guest with real attestation rejects the keys that the repository publishes for
   development.** The operator key is therefore a fresh key for each guest. The local screening
   source signs with a published key, so a guest runs without screening, and the trading server
-  refuses the actions that screening would clear, such as orders. A guest still seals its keys,
+  rejects the actions that screening would clear, such as orders. A guest still seals its keys,
   serves its attestation, prices its markets and signs checkpoints that the vault accepts.
 - **Three operators on one host share that host's failures.** One power, network or host fault
   stops all three guests at once. That is acceptable for this work, which measures and attests.
@@ -118,7 +118,7 @@ Advance-5 configurator:
 - [ ] **Storage:** at least 2 × 1.92 TB NVMe. Each guest's log goes on one drive. Its derived
   stores, which are the history index, the marks cache, the recovery caches and the daily
   snapshots, go on the other. Their buffered writes hold the log's batch syncs when they share its
-  disk. A production build refuses a log directory on the device of any of them.
+  disk. A production build rejects a log directory on the device of any of them.
 
   The confidential computing page lists 2 × 960 GB to 8 × 7.68 TB. Which sizes the configurator
   offers for this server is **UNVERIFIED**. The host whose outputs this runbook quotes has less than
@@ -732,7 +732,7 @@ same real attestation, key sealing and launch flags as the production variant.
 `scripts/snp-local-chain.sh prepare` does these things:
 
 - It deploys a mock USDC, a timelock with a one-second delay, the ML-DSA-65 verifier with its key
-  store and `PqVerifier`, and a vault whose signer pair is a placeholder.
+  store and `PqVerifier`, and a vault whose signing key pair is a placeholder.
 - It writes the guest's `node.toml` from `config/anvil.toml`, with real attestation, paths under
   `/data` and the chain at `$CHAIN_HOST`.
 - It has the timelock name the release, which is the image's launch digest and the SHA-256 of
@@ -880,9 +880,9 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    Any of these needs a change before step 3 can pass. If any of them holds, record the values and
    stop.
 
-   - The verifier refuses a version below `03000000` or above `06000000`.
-   - It refuses a family byte other than `19`.
-   - It refuses a key byte that names a VLEK, the chip-secret VCEK or no key.
+   - The verifier rejects a version below `03000000` or above `06000000`.
+   - It rejects a family byte other than `19`.
+   - It rejects a key byte that names a VLEK, the chip-secret VCEK or no key.
    - A CPUID other than `19a002` is not a Siena part, and the release does not accept it.
    - A digest that differs from `measurement.json` means that `sev-snp-measure` and this QEMU
      disagree about the launch.
@@ -902,7 +902,7 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
 
    The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
-   last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
+   last, and answers requests for that VCEK that come at least ten seconds apart. Run a rejected
    check again after the pause.
 
    A run that fails with `the quote's VCEK names product <name>, not the Genoa the release lists`
@@ -936,7 +936,7 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
 
 ### Register each guest's key and confirm it runs
 
-1. Have each guest's timelock install the signer pair that its verified attestation names, the
+1. Have each guest's timelock install the signing key pair that its verified attestation names, the
    enclave address and its ML-DSA key, whose blob the step deploys first:
 
    **Changes the host:** the step sends timelock calls on the local chain.
@@ -994,7 +994,7 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
 
    A trading server fetches its collateral only once the vault names its key, and before that it
    serves only `/v1/attestation`, so this step follows the registration. Three guests that are
-   registered together ask AMD's service for the same VCEK at once, and one of them can be refused
+   registered together ask AMD's service for the same VCEK at once, and one of them can be rejected
    with `429 Too Many Requests`. Until its next attempt, five minutes later, that guest answers
    with this error:
 
@@ -1014,9 +1014,9 @@ Record the host's processor and SEV firmware version too. On the Advance-5, that
 
 ## Boot the production variant
 
-The production variant refuses simulated prices and needs a certificate from an ACME authority for
+The production variant rejects simulated prices and needs a certificate from an ACME authority for
 its API, so it cannot run on this local setup. Boot it with `config/dev.toml`, as
-`scripts/check-image.sh` does under plain QEMU, to show that it launches under SEV-SNP and refuses
+`scripts/check-image.sh` does under plain QEMU, to show that it launches under SEV-SNP and rejects
 the simulated providers:
 
 **Changes the host.**
@@ -1030,7 +1030,7 @@ sudo QEMU=/opt/qemu/bin/qemu-system-x86_64 scripts/snp-launch.sh \
 grep -E 'SEV: Status|a production build refuses mock providers' $SNP/production-console.log
 ```
 
-The guest prints its `SEV: Status` line with `SecureTSC`, refuses the simulated providers, and
+The guest prints its `SEV: Status` line with `SecureTSC`, rejects the simulated providers, and
 powers off, which ends QEMU:
 
 ```text
@@ -1287,11 +1287,11 @@ The host is ready, and the image is proven on it, when each of these holds:
   product name and AMD's floor for EPYC 8004.
 - Each guest, once registered, serves its whole API and has a checkpoint accepted by its vault, and
   a restarted guest opens its sealed keys.
-- The production variant launches and refuses the simulated providers.
+- The production variant launches and rejects the simulated providers.
 - The benchmark figures are recorded for the guest and the host.
 
 On the Advance-5 with BIOS 2.03.OV05, every item holds but two. Its reported TCB is below AMD's
-floor for EPYC 8004, so a release that carries the floor refuses its guests, and the benchmark
+floor for EPYC 8004, so a release that carries the floor rejects its guests, and the benchmark
 figures wait for [Measure inside the guest](#measure-inside-the-guest).
 
 Escalate to the owner, with the step and its output, when any of these holds:
@@ -1335,7 +1335,7 @@ Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26, and 
   https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/cpufeatures.h
 - Linux v6.18, the KVM device attribute that reports the SEV features KVM accepts:
   https://github.com/torvalds/linux/blob/v6.18/Documentation/virt/kvm/x86/amd-memory-encryption.rst
-- Linux v6.18, the AMD IOMMU's refusal of SEV-SNP in passthrough mode:
+- Linux v6.18, the AMD IOMMU's rejection of SEV-SNP in passthrough mode:
   https://github.com/torvalds/linux/blob/v6.18/drivers/iommu/amd/init.c
 - QEMU, the commit that adds `secure-tsc` (committed 2026-08-17), in `v11.2.0-rc0` (2026-11-10),
   `v11.2.0-rc1` (2026-11-18) and `v11.2.0-rc2` (2026-11-25) and not in `v11.1.3`:

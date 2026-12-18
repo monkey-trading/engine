@@ -54,22 +54,22 @@ computer that recovered the secp256k1 key from its public key therefore still co
 - **One that names an address alone.** An election, installation or turn that the log mirrored in
   versions up to V110 names an address alone. So does a turn from a rotation set adopted in those
   versions.
-- **The refusal.** In V108 and later, the engine refuses each such one that names another address
+- **The rejection.** In V108 and later, the engine rejects each such one that names another address
   when it comes due, and keeps the current pair. It raises a Warning: `election_refused`,
   `installation_refused` or `turn_refused`. [Alerts](alerts.md) says what to do for each.
-- **What a refusal leaves.** The candidate seated before a refused election keeps its seat, its
-  share and its time in office. A refused installation still ends the drawn turns and unseats the
+- **What a rejection leaves.** The candidate seated before a rejected election keeps its seat, its
+  share and its time in office. A rejected installation still ends the drawn turns and unseats the
   elected candidate, as the registry does on chain. The operator's share then follows the operator's
   address until an election seats a candidate.
 - **Signing before the log records the id.** Until the log records the id, the engine takes the
-  secp256k1 signature alone and refuses an ML-DSA-65 signature. `engine admin` and the workers read
+  secp256k1 signature alone and rejects an ML-DSA-65 signature. `engine admin` and the workers read
   `pq_key_id` from `GET /v1/operator` before each instruction, and sign with the ML-DSA-65 key only
   once it is set.
 - **What the pair signs.** Both halves sign every administrative instruction, including those of the
   benchmark and binary options workers. They also sign every secrets bundle, and the admissions that
   the operator signs, as [Deliver secrets and sign admissions](#deliver-secrets-and-sign-admissions)
   describes.
-- **What a start checks.** The trading server refuses to start, with `log_recovery_failed`, in three
+- **What a start checks.** The trading server will not start, with `log_recovery_failed`, in three
   cases:
   - on a log that records another id than its configuration names;
   - on a log past V107, under a configuration that names no ML-DSA-65 key;
@@ -84,7 +84,7 @@ Use this procedure before a configuration first names the key, and to make the n
 encrypted under a passphrase that you choose. The passphrase derives the encryption key through
 scrypt, which takes 256 MiB of memory and about a second, and AES-256-GCM encrypts the seed. The
 file also holds the public key and its id in clear, so that a configuration and a rotation can read
-them without the passphrase. A wrong passphrase and an altered file are refused alike.
+them without the passphrase. A wrong passphrase and an altered file are rejected alike.
 
 1. Choose a passphrase of at least 12 characters.
 
@@ -101,9 +101,9 @@ them without the passphrase. A wrong passphrase and an altered file are refused 
    `--pq-passphrase-file <file>` before `pq-keygen`, where `<file>` holds the passphrase on its
    first line.
 
-   The command writes `operator-pq.json` readable by you alone, and refuses to overwrite a file that
+   The command writes `operator-pq.json` readable by you alone, and will not overwrite a file that
    exists. It prints three lines: where it wrote the file, the key's id after `ML-DSA-65 key id:`,
-   and the line `pq_public_key = "…"` that a configuration's `[operator]` table takes. It refuses a
+   and the line `pq_public_key = "…"` that a configuration's `[operator]` table takes. It rejects a
    passphrase shorter than 12 characters, and two entries that differ.
 
 3. Back up the file and the passphrase before anything names the key, as
@@ -115,9 +115,9 @@ Use this procedure to make a deployment's log record the key.
 
 **A deployment that runs daily turns names the key from its log's genesis.** The rotation sets of a
 log that records no id name their members' admin addresses alone. Once the id were recorded, the
-engine would therefore refuse every turn to another member.
+engine would therefore reject every turn to another member.
 
-A trading server whose configuration names the key therefore refuses to start on a log that runs
+A trading server whose configuration names the key therefore will not start on a log that runs
 daily turns and records no id, and names this section. Such a deployment starts a new log, with a
 registry and schedule whose admin keys are pairs (V111). Every member's configuration names the key
 from that log's genesis.
@@ -133,7 +133,7 @@ from that log's genesis.
 
 3. For a running log, deliver the secrets bundle again as soon as the new release starts, signed
    with both halves, as [Deliver secrets](key-recovery.md#deliver-secrets) describes with
-   `--pq-key-file`. The new release refuses the running release's bundle, which the secp256k1 key
+   `--pq-key-file`. The new release rejects the running release's bundle, which the secp256k1 key
    alone signed. Until the delivery, it holds on its delivery listener, and `secret_missing` says
    that the bundle is signed with the ECDSA key alone.
 
@@ -165,11 +165,11 @@ in `OPERATOR_KEY`.
    the feature, because the enclave never signs as the operator.
 
 2. Connect the Ledger, unlock it, and open its Ethereum app. In the app's settings, turn on blind
-   signing. The app signs the operator's typed data from two hashes, which it shows, and refuses to
+   signing. The app signs the operator's typed data from two hashes, which it shows, and will not
    sign them while blind signing is off.
 
 `engine admin --ledger` reads the key at the derivation path `m/44'/60'/0'/0/0`. Give another path
-with `--ledger-path`. The command refuses to sign when the Ledger's key there is not the key that
+with `--ledger-path`. The command will not sign when the Ledger's key there is not the key that
 `operator.public_key` names.
 
 ### Sign an administrative instruction
@@ -241,7 +241,7 @@ backups of the key file.
 `deliver-secrets` signs a secrets bundle with both halves, with the same key flags as an
 instruction, and [Deliver secrets](key-recovery.md#deliver-secrets) gives the procedure.
 
-The enclave refuses a bundle signed with ECDSA alone when the operator that it expects has an
+The enclave rejects a bundle signed with ECDSA alone when the operator that it expects has an
 ML-DSA-65 key id. Before the trading server has recovered its log, that operator is the one that the
 attested configuration names. Afterwards, it is the pair that the log records, or the pair of a
 rotation that is due. A bundle signed with ECDSA alone is taken only for an operator without an id.
@@ -354,11 +354,11 @@ effect.
 
 `rotate-operator` names the new pair: an address and the new ML-DSA-65 key's id. The rotation
 takes effect seven days after it is logged, and the old pair then signs nothing. The address can
-stay the same, which replaces only the ML-DSA-65 key. The engine refuses `rotate-operator` while
+stay the same, which replaces only the ML-DSA-65 key. The engine rejects `rotate-operator` while
 operator rotation is on, and while daily turns name the operator.
 
 Until the log records the operator's id, a rotation names an address alone. `engine admin` and the
-trading server both refuse `--new-pq-key-file` then, and nothing reaches the log.
+trading server both reject `--new-pq-key-file` then, and nothing reaches the log.
 
 1. Write the new key file, as [Generate the key](#generate-the-key) describes, to a new path such
    as `operator-pq-new.json`, and back it up before step 2.
@@ -376,7 +376,7 @@ trading server both refuse `--new-pq-key-file` then, and nothing reaches the log
    to replace it as well. The command asks for the new file's passphrase, or reads it from the first
    line of `--new-pq-passphrase-file <file>`. It opens the file, and checks that the key signs.
 
-   It refuses to name a key that does not open, so a rotation never names a key that you cannot
+   It will not name a key that does not open, so a rotation never names a key that you cannot
    use. It signs with the key file that `OPERATOR_PQ_KEY_FILE` names, which is the current one,
    and asks for that passphrase too.
 
@@ -407,15 +407,16 @@ trading server both refuse `--new-pq-key-file` then, and nothing reaches the log
    new release. When the rotation keeps the address, deploy that release before `effective_at`.
 
    While the rotation is pending, a start under the new configuration is the rotation's successor.
-   Once the rotation applies, a start under the old configuration is refused, because it names
+   Once the rotation applies, a start under the old configuration is rejected, because it names
    another ML-DSA-65 key for the address that the log records.
 
    **Keep the old key file and its passphrase until that release runs.** Until the trading server
    has recovered its log, a restarted enclave takes a secrets bundle only from the pair that its
    attested configuration names, which is the old pair.
 
-**If the new key file is lost before `effective_at`.** Sign another rotation with the current pair, naming a key that you hold. It replaces the pending one, and its seven days start again.
-After `effective_at`, follow
+**If the new key file is lost before `effective_at`.** Sign another rotation with the current pair,
+naming a key that you hold. It replaces the pending one, and its seven days start again. After
+`effective_at`, follow
 [If the key or its passphrase is lost](#if-the-key-or-its-passphrase-is-lost).
 
 **How to tell it is resolved.** After `effective_at`, `pending_rotation` reads `null`, and an
