@@ -244,6 +244,10 @@ pub struct Engine {
     /// From `V112`, the sequenced time every market's session was last brought up to (`refresh_all_sessions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sessions_at: Option<Millis>,
+    /// From `V113`'s activation until its last unit, how far it has written the accounts' count leaves
+    /// (`merkle::counts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) counts_walk: Option<crate::merkle::CountsWalk>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

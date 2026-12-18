@@ -357,6 +357,9 @@ impl Engine {
                     self.touch_deposit_records();
                 }
                 self.start_rule_sets(*version);
+                let starts_witness = self.protocol_version < ProtocolVersion::V113 && *version >= ProtocolVersion::V113;
+                // Before `V23` an activation applies in the command's dispatch, after its early phase has run.
+                let in_dispatch = self.protocol_version < ProtocolVersion::V23;
                 let counts_office = self.protocol_version < ProtocolVersion::V50 && *version >= ProtocolVersion::V50;
                 let inherits_office = self.protocol_version < ProtocolVersion::V83 && *version >= ProtocolVersion::V83;
                 self.set_protocol_version(*version);
@@ -374,6 +377,12 @@ impl Engine {
                     self.ensure_hot_indexes();
                 }
                 self.rebuild_closeout_index();
+                // From `V113` the leaves a step's witness is complete against, the accounts' counts walked one a unit.
+                if starts_witness {
+                    self.start_witness_leaves();
+                    // One that applies in the dispatch has no later early units to walk in, so it walks them all now.
+                    while in_dispatch && self.write_next_counts() {}
+                }
             }
             AdminCommand::InitEmissions(schedule) => self.init_emissions(schedule)?,
             AdminCommand::InitStaking(config) => self.init_staking(config)?,

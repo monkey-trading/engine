@@ -1,0 +1,86 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// Every kind byte `merkle` gives a key, read from its source, is a classified kind's: a version that adds a kind of
+/// leaf fails here until the kind is classed.
+#[test]
+fn every_kind_of_leaf_in_the_tree_is_classed() {
+    let classed: BTreeSet<u8> = LeafKind::ALL.iter().map(|kind| kind.byte()).collect();
+    let unclassed: Vec<String> = kind_constants(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/merkle"))
+        .into_iter()
+        .filter(|(_, byte)| !classed.contains(byte))
+        .map(|(name, byte)| format!("{name} = {byte}"))
+        .collect();
+    assert!(unclassed.is_empty(), "leaf kinds with no class: {unclassed:?}");
+}
+
+#[test]
+fn every_kind_has_a_class_and_every_class_a_mode() {
+    for kind in LeafKind::ALL {
+        assert!(!kind.classes().is_empty(), "{kind}");
+        assert!(kind.classes().iter().all(|class| !class.modes().is_empty()), "{kind}");
+    }
+    let listed: BTreeSet<LeafKind> = LeafKind::ALL.into_iter().collect();
+    assert_eq!(listed.len(), LeafKind::ALL.len(), "each kind is listed once");
+}
+
+#[test]
+fn a_kind_read_only_by_key_allows_no_walk() {
+    assert_eq!(LeafKind::Counts.modes(), [ReadMode::Key]);
+    assert!(!LeafKind::WithdrawalApproval.modes().contains(&ReadMode::Iteration));
+    assert!(LeafKind::PeriodResult.modes().contains(&ReadMode::First));
+    assert_eq!(collection_kind("markouts"), Some(LeafKind::Markout));
+    assert_eq!(collection_kind("no_such_collection"), None);
+}
+
+#[test]
+fn the_source_scan_finds_a_kind_constant() {
+    let dir = std::env::temp_dir().join(format!("witness-kinds-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("new.rs"), "const NEW_KIND: u8 = 99;\nconst LEAF_PREFIX: u8 = 0x00;\n").unwrap();
+    let found = kind_constants(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(found, vec![("NEW_KIND".to_owned(), 99)]);
+}
+
+// ── Helpers ──
+
+/// Each `const NAME: u8 = N;` in the Rust files under `dir` but the leaf and node prefixes, with its value.
+fn kind_constants(dir: &Path) -> Vec<(String, u8)> {
+    let mut found = Vec::new();
+    for file in rust_files(dir) {
+        let text = fs::read_to_string(&file).unwrap();
+        for line in text.lines() {
+            let line = line.trim().trim_start_matches("pub(super) ").trim_start_matches("pub(crate) ");
+            let Some(rest) = line.strip_prefix("const ") else { continue };
+            let Some((name, value)) = rest.split_once(": u8 = ") else { continue };
+            if name.ends_with("_PREFIX") {
+                continue;
+            }
+            let value = value.trim_end_matches(';');
+            let byte = match value.strip_prefix("0x") {
+                Some(hex) => u8::from_str_radix(hex, 16),
+                None => value.parse(),
+            };
+            found.push((name.to_owned(), byte.unwrap_or_else(|_| panic!("{}: {line}", file.display()))));
+        }
+    }
+    found
+}
+
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}

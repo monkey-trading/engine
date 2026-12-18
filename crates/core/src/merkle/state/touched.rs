@@ -14,6 +14,11 @@ pub(crate) struct Changed {
     pub(crate) markouts: BTreeSet<u64>,
     pub(crate) positions: BTreeSet<(AccountId, MarketId)>,
     pub(crate) orders: BTreeSet<(AccountId, OrderId)>,
+    /// From `V113`, the accounts whose resting orders, pending markouts or open bet holdings may have changed in
+    /// number (`merkle::counts`).
+    pub(crate) counts: BTreeSet<AccountId>,
+    /// From `V113`, the markets whose trailing-stop peaks changed (`merkle::peaks`).
+    pub(crate) peaks: BTreeSet<MarketId>,
 }
 
 /// What computing a state root hashed.
@@ -149,6 +154,8 @@ impl crate::engine::Engine {
             + self.changed.markouts.len()
             + self.changed.positions.len()
             + self.changed.orders.len()
+            + self.changed.counts.len()
+            + self.changed.peaks.len()
     }
 
     /// Drops the record of what changed since the last root, for an engine that never computes a
@@ -197,13 +204,21 @@ impl crate::engine::Engine {
                 .unwrap_or_default(),
             note_queue: self.notes.as_ref().map(|notes| notes.queue.keys().copied().collect()).unwrap_or_default(),
             changed: Changed {
-                markouts: (self.markout_base..).take(self.markouts.len()).collect(),
+                // A place a micro-step's witness left empty is no leaf it gives (`witness`).
+                markouts: (*self.markouts)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, markout)| !markout.elided)
+                    .map(|(position, _)| self.markout_base + position as u64)
+                    .collect(),
                 positions: accounts()
                     .flat_map(|(id, acct)| {
-                        acct.positions.keys().chain(acct.binaries.keys()).map(|market| (*id, *market))
+                        acct.positions.keys().chain(acct.binaries.held().keys()).map(|market| (*id, *market))
                     })
                     .collect(),
                 orders: accounts().flat_map(|(id, acct)| acct.orders.keys().map(|order_id| (*id, *order_id))).collect(),
+                counts: self.counted_accounts(),
+                peaks: self.peaked_markets(),
             },
         }
     }
@@ -243,7 +258,7 @@ impl Touched {
             corporate_refs,
             note_holdings,
             note_queue,
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, counts, peaks },
         } = other;
         self.eligibility.extend(eligibility);
         self.holds.extend(holds);
@@ -277,6 +292,8 @@ impl Touched {
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
+        self.changed.counts.extend(counts);
+        self.changed.peaks.extend(peaks);
     }
 }
 
@@ -321,6 +338,8 @@ impl crate::engine::Engine {
         };
         let markouts = take_first(&mut self.changed.markouts, &mut left);
         let orders = take_first(&mut self.changed.orders, &mut left);
+        let counts = take_first(&mut self.changed.counts, &mut left);
+        let peaks = take_first(&mut self.changed.peaks, &mut left);
         // Every set is named, so a kind added to `Touched` fails to compile until a part takes it.
         Touched {
             eligibility,
@@ -352,7 +371,7 @@ impl crate::engine::Engine {
             note_holdings,
             note_queue,
             markets: BTreeSet::new(),
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, counts, peaks },
         }
     }
 
@@ -389,7 +408,7 @@ impl crate::engine::Engine {
             corporate_refs,
             note_holdings,
             note_queue,
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, counts, peaks },
         } = touched;
         self.eligibility.touched_mut().extend(eligibility);
         self.held_deposits.touched_mut().extend(holds);
@@ -425,6 +444,8 @@ impl crate::engine::Engine {
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
+        self.changed.counts.extend(counts);
+        self.changed.peaks.extend(peaks);
     }
 }
 

@@ -30,6 +30,7 @@ mod guaranteed_stops;
 mod knock_outs;
 pub(super) mod oco_scenario;
 mod trailing_scenario;
+mod witness;
 
 use std::num::NonZeroU32;
 
@@ -294,11 +295,16 @@ pub(super) async fn binary_node(name: &str) -> (Node, Genesis) {
 }
 
 /// `levels_node` over `genesis`, the dev genesis with edits.
-pub(super) async fn levels_node_from(name: &str, mut genesis: Genesis) -> (Node, Genesis) {
+pub(super) async fn levels_node_from(name: &str, genesis: Genesis) -> (Node, Genesis) {
+    levels_node_at(name, genesis, ProtocolVersion::LATEST).await
+}
+
+/// `levels_node_from` with its log starting under `version`.
+pub(super) async fn levels_node_at(name: &str, mut genesis: Genesis, version: ProtocolVersion) -> (Node, Genesis) {
     for (tier, orders) in genesis.params.volume_tiers.iter_mut().zip(ACTIVATION_MAX_RESTING_ORDERS) {
         tier.max_resting_orders = orders;
     }
-    let mut node = Node::start_from(name, true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    let mut node = Node::start_from(name, true, true, false, &genesis, version).await;
     let burst = NonZeroU32::new(10_000).unwrap();
     node.state.limits = Arc::new(ApiLimits::with_quota(
         &dev_config().api,

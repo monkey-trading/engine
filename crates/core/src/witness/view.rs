@@ -1,0 +1,292 @@
+//! The engine as a witness gives it: every field the remaining state holds, every market, and of each keyed
+//! collection only the entries a step needs (`Keep`). It encodes as the engine does, so a step decodes it as an
+//! `Engine`. It names every engine field, so a field added to `Engine` does not compile until a witness carries it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use alloy_primitives::B256;
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Serialize, Serializer};
+
+use crate::account::Account;
+use crate::engine::{Engine, MarketState};
+use crate::notes::SeniorNotes;
+use crate::types::{AccountId, MarketId};
+
+/// The entries of each keyed collection a witness gives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// The addresses whose entries are given, closed over their families.
+    pub accounts: BTreeSet<AccountId>,
+    /// The request nonces given of addresses that hold no account here, such as session keys.
+    pub nonces: BTreeSet<AccountId>,
+    pub credited_refs: BTreeSet<String>,
+    pub staking_refs: BTreeSet<String>,
+    pub corporate_refs: BTreeSet<String>,
+    pub deposits: BTreeSet<String>,
+    pub deposit_transactions: BTreeSet<String>,
+    pub legacy_deposits: BTreeSet<String>,
+    pub withdrawal_queue: BTreeSet<u64>,
+    pub withdrawal_approvals: BTreeSet<B256>,
+    pub held_deposits: BTreeSet<String>,
+    pub pending_deposits: BTreeSet<String>,
+    pub awards: BTreeSet<u64>,
+    pub note_queue: BTreeSet<u64>,
+    /// The pending markouts given, by queue index.
+    pub markouts: BTreeSet<u64>,
+    /// The markets whose trailing-stop peaks are given; every other market's are left out.
+    pub peaks: BTreeSet<MarketId>,
+    /// The accounts whose bet holdings are given; every other account's are left out with their count.
+    pub bets: BTreeSet<AccountId>,
+}
+
+/// A keyed collection's entries whose keys `keep` holds, encoded as the map.
+struct Picked<'a, K, V> {
+    map: &'a BTreeMap<K, V>,
+    keep: &'a BTreeSet<K>,
+}
+
+/// A set's values that `keep` holds, encoded as the set.
+struct PickedSet<'a, T> {
+    set: &'a BTreeSet<T>,
+    keep: &'a BTreeSet<T>,
+}
+
+impl<K: Ord + Serialize, V: Serialize> Serialize for Picked<'_, K, V> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        for key in self.keep {
+            if let Some(value) = self.map.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+impl<T: Ord + Serialize> Serialize for PickedSet<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        for value in self.keep.iter().filter(|value| self.set.contains(*value)) {
+            seq.serialize_element(value)?;
+        }
+        seq.end()
+    }
+}
+
+/// The senior notes with the holdings of the accounts given and the redemptions given.
+#[derive(Serialize)]
+struct NotesView<'a> {
+    terms: &'a crate::notes::NoteTerms,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting: &'a Option<crate::notes::WaitingTerms>,
+    claims: crate::Fixed,
+    donated: crate::Fixed,
+    next_ticket: u64,
+    accrued_epochs: u64,
+    holdings: Picked<'a, AccountId, crate::notes::NoteHolding>,
+    queue: Picked<'a, u64, crate::notes::NoteRedemption>,
+}
+
+impl Engine {
+    /// The witness's encoding of this engine: the entries `keep` names, the accounts' with their bets left out but for
+    /// those `keep.bets` names, and every market with its trailing-stop peaks left out but for those `keep.peaks`
+    /// names. The queue's markouts are given apart, at their indices (`Witness`).
+    pub(crate) fn witness_encoding(&self, keep: &Keep) -> Vec<u8> {
+        // Every field is named, so a field added to `Engine` fails to compile until a witness carries it.
+        let Engine {
+            params,
+            markets,
+            accounts,
+            house_cash,
+            benchmarks,
+            credited_refs,
+            staking_refs,
+            global_stress_floor,
+            next_order_id,
+            next_rollover,
+            markouts: _,
+            last_seq,
+            now,
+            protocol_version,
+            client_auth,
+            request_nonces,
+            operator,
+            global_reduce_only,
+            markout_base,
+            benchmark_history,
+            emissions,
+            period_results,
+            entitlements,
+            corporate_actions,
+            corporate_refs,
+            emission_ledgers,
+            custody_checkpoint,
+            deposits,
+            deposit_transactions,
+            legacy_deposits,
+            unfinalised_house_deposits,
+            reversed_deposits,
+            withdrawal_cash,
+            withdrawal_queue,
+            withdrawal_next_ticket,
+            withdrawal_approvals,
+            staking,
+            staked,
+            distributions,
+            operator_bounds,
+            operator_election,
+            daily_turns,
+            governance,
+            operator_faults,
+            notice,
+            options,
+            binaries,
+            awards,
+            award_cap,
+            notes,
+            carried_from,
+            carry,
+            close_spread_ceilings,
+            pending_ceiling,
+            session_keys,
+            toxicity_scores,
+            markout_spreads,
+            volumes,
+            house_loss,
+            sub_account_factory,
+            sub_accounts,
+            rollback,
+            sessions_at,
+            counts_walk,
+            access_policy,
+            eligibility,
+            held_deposits,
+            pending_deposits,
+            // Not encoded.
+            changed: _,
+            hot_indexes: _,
+            closeout_index: _,
+            filled_accounts: _,
+            tree: _,
+            command_ms: _,
+            derived: _,
+            fill_times: _,
+            markouts_seq: _,
+        } = self;
+        let given: BTreeMap<AccountId, Account> = keep
+            .accounts
+            .iter()
+            .filter_map(|id| (**accounts).get(id).map(|acct| (*id, acct)))
+            .map(|(id, acct)| {
+                let mut acct = acct.clone();
+                if !keep.bets.contains(&id) {
+                    let count = u32::try_from(acct.binaries.count()).expect("an account's bets are counted");
+                    acct.binaries.elide(id, count);
+                }
+                (id, acct)
+            })
+            .collect();
+        let markets: BTreeMap<MarketId, MarketState> = (**markets)
+            .iter()
+            .map(|(id, market)| {
+                let mut market = market.clone();
+                if !keep.peaks.contains(id) {
+                    market.trail_peaks.elide(*id);
+                }
+                (*id, market)
+            })
+            .collect();
+        let nonces: BTreeSet<AccountId> = keep.accounts.union(&keep.nonces).copied().collect();
+        let all_actions: BTreeSet<String> = corporate_actions.keys().cloned().collect();
+        let notes = notes.as_ref().map(|notes: &SeniorNotes| NotesView {
+            terms: &notes.terms,
+            waiting: &notes.waiting,
+            claims: notes.claims,
+            donated: notes.donated,
+            next_ticket: notes.next_ticket,
+            accrued_epochs: notes.accrued_epochs,
+            holdings: Picked { map: &notes.holdings, keep: &keep.accounts },
+            queue: Picked { map: &notes.queue, keep: &keep.note_queue },
+        });
+        let mut out = serde_json::Map::new();
+        let mut put = |name: &str, value: serde_json::Result<serde_json::Value>| {
+            out.insert(name.to_owned(), value.expect("engine state serialises"));
+        };
+        put("params", serde_json::to_value(params));
+        put("markets", serde_json::to_value(&markets));
+        put("accounts", serde_json::to_value(&given));
+        put("house_cash", serde_json::to_value(house_cash));
+        put("benchmarks", serde_json::to_value(benchmarks));
+        put("credited_refs", serde_json::to_value(PickedSet { set: credited_refs, keep: &keep.credited_refs }));
+        put("staking_refs", serde_json::to_value(PickedSet { set: staking_refs, keep: &keep.staking_refs }));
+        put("global_stress_floor", serde_json::to_value(global_stress_floor));
+        put("next_order_id", serde_json::to_value(next_order_id));
+        put("next_rollover", serde_json::to_value(next_rollover));
+        put("markouts", Ok(serde_json::Value::Array(Vec::new())));
+        put("last_seq", serde_json::to_value(last_seq));
+        put("now", serde_json::to_value(now));
+        put("protocol_version", serde_json::to_value(protocol_version));
+        put("client_auth", serde_json::to_value(client_auth));
+        put("request_nonces", serde_json::to_value(Picked { map: request_nonces, keep: &nonces }));
+        put("operator", serde_json::to_value(operator));
+        put("global_reduce_only", serde_json::to_value(global_reduce_only));
+        put("markout_base", serde_json::to_value(markout_base));
+        put("benchmark_history", serde_json::to_value(benchmark_history));
+        put("emissions", serde_json::to_value(emissions));
+        put("period_results", serde_json::to_value(Picked { map: period_results, keep: &keep.accounts }));
+        put("entitlements", serde_json::to_value(Picked { map: entitlements, keep: &keep.accounts }));
+        put("corporate_actions", serde_json::to_value(Picked { map: corporate_actions, keep: &all_actions }));
+        put("corporate_refs", serde_json::to_value(PickedSet { set: corporate_refs, keep: &keep.corporate_refs }));
+        put("emission_ledgers", serde_json::to_value(Picked { map: emission_ledgers, keep: &keep.accounts }));
+        put("custody_checkpoint", serde_json::to_value(custody_checkpoint));
+        put("deposits", serde_json::to_value(Picked { map: deposits, keep: &keep.deposits }));
+        put(
+            "deposit_transactions",
+            serde_json::to_value(Picked { map: deposit_transactions, keep: &keep.deposit_transactions }),
+        );
+        put("legacy_deposits", serde_json::to_value(Picked { map: legacy_deposits, keep: &keep.legacy_deposits }));
+        put("unfinalised_house_deposits", serde_json::to_value(unfinalised_house_deposits));
+        put("reversed_deposits", serde_json::to_value(Picked { map: reversed_deposits, keep: &keep.accounts }));
+        put("withdrawal_cash", serde_json::to_value(withdrawal_cash));
+        put("withdrawal_queue", serde_json::to_value(Picked { map: withdrawal_queue, keep: &keep.withdrawal_queue }));
+        put("withdrawal_next_ticket", serde_json::to_value(withdrawal_next_ticket));
+        put(
+            "withdrawal_approvals",
+            serde_json::to_value(Picked { map: withdrawal_approvals, keep: &keep.withdrawal_approvals }),
+        );
+        put("staking", serde_json::to_value(staking));
+        put("staked", serde_json::to_value(Picked { map: staked, keep: &keep.accounts }));
+        put("distributions", serde_json::to_value(Picked { map: distributions, keep: &keep.accounts }));
+        put("operator_bounds", serde_json::to_value(operator_bounds));
+        put("operator_election", serde_json::to_value(operator_election));
+        put("daily_turns", serde_json::to_value(daily_turns));
+        put("governance", serde_json::to_value(governance));
+        put("operator_faults", serde_json::to_value(operator_faults));
+        put("notice", serde_json::to_value(notice));
+        put("options", serde_json::to_value(options));
+        put("binaries", serde_json::to_value(binaries));
+        put("awards", serde_json::to_value(Picked { map: awards, keep: &keep.awards }));
+        put("award_cap", serde_json::to_value(award_cap));
+        put("notes", serde_json::to_value(&notes));
+        put("carried_from", serde_json::to_value(carried_from));
+        put("carry", serde_json::to_value(carry));
+        put("close_spread_ceilings", serde_json::to_value(close_spread_ceilings));
+        put("pending_ceiling", serde_json::to_value(pending_ceiling));
+        put("session_keys", serde_json::to_value(Picked { map: session_keys, keep: &keep.accounts }));
+        put("toxicity_scores", serde_json::to_value(Picked { map: toxicity_scores, keep: &keep.accounts }));
+        put("markout_spreads", serde_json::to_value(&**markout_spreads));
+        put("volumes", serde_json::to_value(Picked { map: volumes, keep: &keep.accounts }));
+        put("house_loss", serde_json::to_value(house_loss));
+        put("sub_account_factory", serde_json::to_value(sub_account_factory));
+        put("sub_accounts", serde_json::to_value(Picked { map: sub_accounts, keep: &keep.accounts }));
+        put("rollback", serde_json::to_value(rollback));
+        put("sessions_at", serde_json::to_value(sessions_at));
+        put("counts_walk", serde_json::to_value(counts_walk));
+        put("access_policy", serde_json::to_value(access_policy));
+        put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
+        put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));
+        put("pending_deposits", serde_json::to_value(Picked { map: pending_deposits, keep: &keep.pending_deposits }));
+        serde_json::to_vec(&out).expect("engine state serialises")
+    }
+}

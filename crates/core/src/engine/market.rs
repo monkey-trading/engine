@@ -84,6 +84,15 @@ pub struct MarketState {
     /// it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_open: Option<PreOpen>,
+    /// From `V113`, the accounts holding a position in the market, which its leaf commits so a step tests the market
+    /// for positions without reading the accounts (`merkle::sets`). Left out of the encoding while zero.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub holders: u32,
+}
+
+/// Whether a count is zero, for the encoding to leave it out.
+fn is_zero_count(count: &u32) -> bool {
+    *count == 0
 }
 
 impl MarketState {
@@ -111,6 +120,7 @@ impl MarketState {
             binary_no_paid: Fixed::ZERO,
             binary_holders: std::collections::BTreeSet::new(),
             pre_open: None,
+            holders: 0,
         }
     }
 
@@ -151,7 +161,7 @@ impl Engine {
         let mut rebuilt = self.orders_by_market();
         let mut holders: BTreeMap<MarketId, std::collections::BTreeSet<AccountId>> = BTreeMap::new();
         for (account, held) in self.accounts.iter() {
-            for market in held.binaries.keys() {
+            for market in held.binaries.held().keys() {
                 holders.entry(*market).or_default().insert(*account);
             }
         }

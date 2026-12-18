@@ -24,7 +24,7 @@ fn mass_emission_period_close() {
     held("mass_emission_period_close", mass_emission_period_close_measured);
 }
 
-fn mass_emission_period_close_measured() {
+pub(crate) fn mass_emission_period_close_measured() {
     let mix = Mix {
         origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: 24 * 3_600_000 }),
         period_losses: true,
@@ -52,7 +52,7 @@ fn mass_staking_epoch_close() {
     held("mass_staking_epoch_close", mass_staking_epoch_close_measured);
 }
 
-fn mass_staking_epoch_close_measured() {
+pub(crate) fn mass_staking_epoch_close_measured() {
     let stakers = STAKERS.min(accounts() / 10);
     let mix = Mix {
         origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
@@ -110,7 +110,7 @@ fn mass_note_epoch_accrual() {
 const GAP_EPOCHS: u64 = 10;
 
 /// The accrual after `epochs` epochs with no command, printed as `name`: its commands' slowest.
-fn accrual_after(name: &str, epochs: u64) {
+pub(crate) fn accrual_after(name: &str, epochs: u64) {
     let mix = Mix {
         origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
         note_holders: true,

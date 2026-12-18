@@ -10,13 +10,14 @@ use crate::engine::Engine;
 use crate::fixed::Rounding;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
+use crate::tracked::Slot;
 use crate::types::{AccountId, MarketId, Millis, Side};
 
 /// Clamp on a single markout, so one wild print cannot dominate an account's toxicity score.
 pub(crate) const MAX_MARKOUT_BPS: i64 = 1_000;
 
 /// A fill waiting to be marked against the index once its horizon has passed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Markout {
     pub due: Millis,
     pub account: AccountId,
@@ -44,6 +45,35 @@ pub(crate) struct Markout {
     /// Left out of the encoding while zero.
     #[serde(default, skip_serializing_if = "Fixed::is_zero")]
     pub closed: Fixed,
+    /// Whether this is a place a micro-step's witness leaves empty: a markout it does not give, which a unit never
+    /// reads (`witness`). Never set outside a step, and never encoded.
+    #[serde(skip)]
+    pub(crate) elided: bool,
+}
+
+impl Slot for Markout {
+    fn elided(&self) -> bool {
+        self.elided
+    }
+}
+
+impl Markout {
+    /// The place of a markout a micro-step's witness leaves out of the queue (`witness`).
+    pub(crate) fn placeholder() -> Self {
+        Markout {
+            due: 0,
+            account: AccountId([0; 20]),
+            market: 0,
+            side: Side::Buy,
+            price: Fixed::ZERO,
+            notional: Fixed::ZERO,
+            qty: Fixed::ZERO,
+            matched: Fixed::ZERO,
+            open: Fixed::ZERO,
+            closed: Fixed::ZERO,
+            elided: true,
+        }
+    }
 }
 
 impl Engine {

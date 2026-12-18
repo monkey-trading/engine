@@ -65,7 +65,9 @@ impl Engine {
                 let horizon_ms = self.params.as_ref().expect("callers check params are set").toxicity.horizon_ms;
                 let (due, price, zero) = (self.now + horizon_ms, mark.price, Fixed::ZERO);
                 let (qty, matched, open, closed) = (zero, zero, zero, zero);
-                let markout = Markout { due, account, market, side, price, notional, qty, matched, open, closed };
+                let elided = false;
+                let markout =
+                    Markout { due, account, market, side, price, notional, qty, matched, open, closed, elided };
                 self.record_markout(markout);
             }
             return Fixed::ZERO;
@@ -84,7 +86,20 @@ impl Engine {
         let (matched, open, closed) =
             (closed_matched + opened_matched, opening - opened_matched, closing - closed_matched);
         let newest = self.markouts.back().is_none_or(|last| last.due <= due);
-        self.record_markout(Markout { due, account, market, side, price, notional, qty, matched, open, closed });
+        let elided = false;
+        self.record_markout(Markout {
+            due,
+            account,
+            market,
+            side,
+            price,
+            notional,
+            qty,
+            matched,
+            open,
+            closed,
+            elided,
+        });
         self.index_markout(newest);
         closed_matched
     }

@@ -29,3 +29,24 @@ mod closes;
 mod corporate;
 #[path = "mass_events_benchmark/protocol.rs"]
 mod protocol;
+
+/// Every mass event, on a small book, reads the state only in the ways the classes of the kinds of leaf it reads
+/// allow (`engine_core::witness::classes`), as the reference logs' commands do (`read_classes`).
+#[test]
+fn every_mass_event_reads_only_as_its_kinds_classes_allow() {
+    support::small_book(400);
+    common::reads::classify_reads();
+    closes::mass_emission_period_close_measured();
+    closes::mass_staking_epoch_close_measured();
+    closes::accrual_after("note_epoch_accrual", 1);
+    closeouts::mass_crash_measured();
+    closeouts::mass_weekend_gap_start_measured();
+    closeouts::mass_stress_level_change_measured();
+    corporate::mass_split_two_for_one_measured();
+    corporate::mass_cash_dividend_measured();
+    binaries::mass_binary_settlement_measured();
+    protocol::mass_activation();
+    protocol::mass_rekey_launch_book_measured();
+    let unclassed = common::reads::unclassed_reads();
+    assert!(unclassed.is_empty(), "reads no class allows:\n{}", unclassed.join("\n"));
+}

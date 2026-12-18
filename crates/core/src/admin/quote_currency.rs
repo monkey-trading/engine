@@ -35,7 +35,13 @@ impl Engine {
         }
         let changed =
             self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency != spec.quote_currency);
-        if changed && self.accounts.values().any(|acct| acct.positions.contains_key(&spec.id)) {
+        // From `V113` the market's leaf counts its holders, so the test reads no account.
+        let held = if self.protocol_version >= ProtocolVersion::V113 {
+            self.markets.get(&spec.id).is_some_and(|market| market.holders > 0)
+        } else {
+            self.accounts.values().any(|acct| acct.positions.contains_key(&spec.id))
+        };
+        if changed && held {
             return Err(format!("market {} has open positions, so its quote currency cannot change", spec.id));
         }
         Ok(())

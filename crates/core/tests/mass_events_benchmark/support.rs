@@ -9,9 +9,21 @@ use crate::common::launch_book::{Book, benchmark_batch};
 use crate::common::rerun::{rerun_once, runner_permille, scaled_with};
 use crate::report::noted;
 
-/// The proposal's book size; `MASS_ACCOUNTS` runs a smaller one.
+thread_local! {
+    /// A book size this thread's cases take in place of the proposal's, for the check of their reads.
+    static SMALL_BOOK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The proposal's book size; `MASS_ACCOUNTS` runs a smaller one, and `small_book` one on this thread.
 pub fn accounts() -> usize {
-    std::env::var("MASS_ACCOUNTS").ok().map_or(100_000, |n| n.parse().expect("a count"))
+    SMALL_BOOK
+        .get()
+        .unwrap_or_else(|| std::env::var("MASS_ACCOUNTS").ok().map_or(100_000, |n| n.parse().expect("a count")))
+}
+
+/// Runs this thread's cases on a book of `accounts`.
+pub fn small_book(accounts: usize) {
+    SMALL_BOOK.set(Some(accounts));
 }
 
 /// #904's bar for any single command, the largest budget today (microseconds), and the guard CI holds a

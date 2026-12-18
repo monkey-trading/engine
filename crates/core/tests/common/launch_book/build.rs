@@ -9,6 +9,7 @@ use engine_core::command::{AdminCommand, Command, OrderKind, Sequenced};
 use engine_core::emissions::{PeriodResult, TokenUnits};
 use engine_core::event::Event;
 use engine_core::market::QuoteCurrency;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, MarketId, Side};
 use engine_core::volume_tier::{AccountVolume, DayVolume, MIN_HOLD_MS, WINDOW_DAYS, day_of};
 use engine_core::{Engine, Fixed};
@@ -89,7 +90,7 @@ impl Book {
     /// kept: the book's log stops where the book begins.
     pub fn apply(&mut self, cmd: Command) -> Vec<Event> {
         let seq = self.h.engine.last_seq().map_or(0, |seq| seq + 1);
-        self.h.engine.apply(&Sequenced { seq, ts: self.h.ts, cmd }).expect("in sequence")
+        crate::common::reads::apply(&mut self.h.engine, &Sequenced { seq, ts: self.h.ts, cmd })
     }
 
     /// `command` signed by the operator with its next nonce, applied as `apply` does.
@@ -300,6 +301,8 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
         market_weights(&ids.iter().map(|id| (*id, h.engine.markets()[id].spec.symbol.clone())).collect::<Vec<_>>());
     let mut resting: BTreeMap<MarketId, String> = BTreeMap::new();
     let mut quantity: BTreeMap<MarketId, (Fixed, Fixed)> = BTreeMap::new();
+    // From `V113` each market's leaf counts its holders.
+    let mut holders: BTreeMap<MarketId, u64> = BTreeMap::new();
     for id in &ids {
         let mut text = String::from("{");
         for (order, account) in state["markets"][id.to_string()]["resting"].as_object().into_iter().flatten() {
@@ -351,6 +354,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
             let held = quantity.get_mut(market).expect("listed");
             held.0 += position.qty;
             held.1 += position.cost();
+            *holders.entry(*market).or_default() += 1;
         }
         if let Some(weak) = weak {
             account.balance = weak_cash(&h.engine, &account, weak.market, &weak.kind, tiers[tier].margin_discount_bps);
@@ -457,6 +461,10 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
         let base_cost: Fixed = market["client_cost"].as_str().expect("cost").parse().unwrap();
         market["client_qty"] = json!(base_qty + qty);
         market["client_cost"] = json!(base_cost + cost);
+        if h.engine.protocol_version() >= ProtocolVersion::V113 {
+            let base = market["holders"].as_u64().unwrap_or(0);
+            market["holders"] = json!(base + holders.get(id).copied().unwrap_or(0));
+        }
         market["resting"] = json!(format!("@resting{id}@"));
         placeholders.push((format!("\"@resting{id}@\""), resting.remove(id).expect("listed") + "}"));
     }

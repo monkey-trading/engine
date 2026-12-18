@@ -1,0 +1,199 @@
+//! A micro-step's complete witness (`engine_core::witness`), from `V113`: every unit of a log runs from the witness of
+//! an honest side's list to the claim the whole engine reaches; padding the lists with genuine accounts before and after
+//! the ones listed, with addresses no account holds and with whole families gives the same claim; and a witness that
+//! leaves out any member it gives of a set its unit reads is refused or reaches the same claim.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use common::close_spread::{self, attest, fund};
+use common::levels::{open_with, trailing};
+use common::notes::{governed, holder, redeem, set_terms, subscribe, terms};
+use common::session_keys::funded_at;
+use common::sub_accounts::{factory, open, rest_for, sub, trade, transfer, withdraw_as};
+use common::witness::{Unit, prove_log, quiet_missing};
+use common::{BTC, Client, ETH, Harness};
+use engine_core::command::AdminCommand;
+use engine_core::machine::Phase;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::types::{AccountId, Side};
+use engine_core::witness::{Builder, Listed};
+
+#[test]
+fn every_unit_of_a_session_with_a_family_resting_orders_markouts_and_a_trail_proves_from_its_witness() {
+    let (h, _) = family_session(ProtocolVersion::LATEST);
+    let proved = prove_log(&h.log, |_| {});
+    assert!(proved.sparse > 100, "{proved:?}");
+    assert!(proved.custody > 0, "the funding deposits change custody state, which waits for its committed indexes");
+}
+
+#[test]
+fn every_unit_of_an_emission_close_and_a_withdrawal_walk_proves_from_its_witness() {
+    let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
+    let clients: Vec<Client> = (11..16).map(Client::new).collect();
+    for client in &clients {
+        attest(&mut h, client);
+        fund(&mut h, client, "50000");
+    }
+    h.price(BTC, "100000");
+    for client in &clients {
+        close_spread::trade(&mut h, client, BTC, Side::Buy, "0.1", "100000");
+    }
+    h.price(BTC, "99000");
+    for client in &clients {
+        close_spread::trade(&mut h, client, BTC, Side::Sell, "0.1", "99000");
+    }
+    for client in &clients[..3] {
+        withdraw_as(&mut h, client, client.account, "1000", client.account);
+    }
+    let end = h.engine.emissions().expect("initialised").schedule.period_end(0);
+    h.advance_to(end);
+    h.cmd(engine_core::command::Command::Tick);
+    let mut phases = BTreeSet::new();
+    let proved = prove_log(&h.log, |unit| {
+        phases.insert(unit.outcome.report.phase);
+    });
+    assert!(proved.sparse > 50, "{proved:?}");
+    for phase in [Phase::EmissionWeigh, Phase::EmissionAllocate, Phase::StressMarkets, Phase::Withdrawals] {
+        assert!(phases.contains(&phase), "no {phase:?} unit proved from its witness: {phases:?}");
+    }
+}
+
+#[test]
+fn every_unit_of_senior_notes_redeemed_one_a_unit_proves_from_its_witness() {
+    let mut h = governed(ProtocolVersion::LATEST, "90000000");
+    set_terms(&mut h, 1, terms(30_000));
+    for seed in 0x80..0x83 {
+        let lp = holder(&mut h, seed, "10");
+        subscribe(&mut h, &lp, "10");
+        redeem(&mut h, &lp, "10");
+    }
+    h.advance(28 * 86_400_000);
+    h.cmd(engine_core::command::Command::Tick);
+    let mut payments = 0;
+    let proved = prove_log(&h.log, |unit| payments += u32::from(unit.outcome.report.phase == Phase::NotePayments));
+    assert!(proved.sparse > 0 && payments >= 3, "{proved:?}: {payments} payment units");
+}
+
+#[test]
+fn padding_the_honest_list_with_genuine_accounts_absent_addresses_and_families_gives_the_same_claim() {
+    let (h, owner) = family_session(ProtocolVersion::LATEST);
+    let genuine: Vec<AccountId> = h.engine.accounts().keys().copied().collect();
+    let mut padded = 0;
+    prove_log(&h.log, |unit| {
+        for padding in paddings(unit, &genuine, owner) {
+            let lists = [unit.list.to_vec(), padding.clone()];
+            let (_, outcome) = Builder::new(unit.engine)
+                .prove(unit.continuation, unit.input, lists, unit.keep.clone())
+                .unwrap_or_else(|e| panic!("padded with {padding:?}: {e}"));
+            assert_eq!(outcome.claim, unit.outcome.claim, "padded with {padding:?}");
+            assert_eq!(outcome.weights[0], unit.outcome.weights[0], "padding one list weighs nothing on the other");
+            padded += 1;
+        }
+    });
+    assert!(padded > 300, "{padded} padded units");
+}
+
+#[test]
+fn a_witness_missing_any_member_it_gives_is_refused_or_reaches_the_same_claim() {
+    quiet_missing();
+    let (h, _) = family_session(ProtocolVersion::LATEST);
+    let (mut dropped, mut refused) = (0, 0);
+    prove_log(&h.log, |unit| {
+        // Each unit that walks, scans, counts or tests a set, and the dispatch of each command, which reads accounts.
+        if !matches!(
+            unit.outcome.report.phase,
+            Phase::Dispatch | Phase::Markouts | Phase::StressMarkets | Phase::Prices
+        ) {
+            return;
+        }
+        for path in unit.witness.members() {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let Some(pruned) = unit.witness.without(&path) else { continue };
+            dropped += 1;
+            match catch_unwind(AssertUnwindSafe(|| pruned.step(unit.input))) {
+                Ok(Ok(outcome)) => assert_eq!(outcome.claim, unit.outcome.claim, "without {path:?}"),
+                Ok(Err(_)) | Err(_) => refused += 1,
+            }
+        }
+    });
+    assert!(dropped > 100 && refused * 10 > dropped * 9, "{refused} of {dropped} omissions refused");
+}
+
+#[test]
+fn v113s_activation_writes_each_accounts_counts_one_account_a_unit_from_witnesses() {
+    let (mut h, _) = family_session(ProtocolVersion::V112);
+    let counted = h.engine.accounts().len();
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V113 });
+    let mut walked = 0;
+    let proved = prove_log(&h.log, |unit| {
+        if unit.continuation.frames()[0].phase == Phase::Early && unit.outcome.report.phase == Phase::Early {
+            walked += 1;
+        }
+    });
+    assert!(proved.sparse > 0, "{proved:?}");
+    // One unit an account with orders, markouts or bets, and the one that finds none is left.
+    assert!(walked >= 2 && walked <= counted + 1, "{walked} walk units for {counted} accounts");
+}
+
+// ── Helpers ──
+
+/// An owner with two sub-accounts, one funded by a transfer, trading BTC from each, resting an ETH limit, holding a
+/// trailing stop, and the prices that fill, mark and move the trail; a second client trades beside them. Returns the
+/// owner's address.
+fn family_session(version: ProtocolVersion) -> (Harness, AccountId) {
+    let (mut h, owner, _) = funded_at(version);
+    h.admin(AdminCommand::SetSubAccountFactory(factory()));
+    let other = Client::new(9);
+    attest(&mut h, &other);
+    fund(&mut h, &other, "50000");
+    h.price(ETH, "3000");
+    for index in 0..2 {
+        open(&mut h, &owner, index);
+    }
+    let first = sub(&owner, 0);
+    transfer(&mut h, &owner, owner.account, first, "20000");
+    trade(&mut h, &owner, first, Side::Buy, "0.1", "100000");
+    trade(&mut h, &owner, owner.account, Side::Sell, "0.05", "100000");
+    trade(&mut h, &other, other.account, Side::Buy, "0.2", "100000");
+    rest_for(&mut h, &owner, owner.account, (ETH, Side::Buy, "1"), "2900");
+    rest_for(&mut h, &other, other.account, (ETH, Side::Sell, "1"), "3100");
+    open_with(&mut h, &owner, BTC, Side::Buy, "0.02", "100000", trailing(None, Some(100)));
+    h.advance(1_000);
+    h.price(BTC, "100500");
+    h.advance(6_000);
+    h.price(ETH, "2890");
+    h.price(BTC, "99000");
+    h.advance(6_000);
+    h.price(BTC, "99500");
+    (h, owner.account)
+}
+
+/// The paddings a unit's list must prove the same claim under: the genuine accounts just before and after each it
+/// lists, addresses no account holds, and the family of `owner`.
+fn paddings(unit: &Unit<'_>, genuine: &[AccountId], owner: AccountId) -> Vec<Vec<Listed>> {
+    let listed: BTreeSet<AccountId> = unit
+        .list
+        .iter()
+        .filter_map(|listed| if let Listed::Account(account) = listed { Some(*account) } else { None })
+        .collect();
+    let neighbours: BTreeSet<AccountId> = listed
+        .iter()
+        .flat_map(|account| {
+            let before = genuine.iter().rev().find(|other| *other < account && !listed.contains(other));
+            let after = genuine.iter().find(|other| *other > account && !listed.contains(other));
+            before.into_iter().chain(after).copied()
+        })
+        .collect();
+    let absent = [AccountId([0x01; 20]), AccountId([0xfe; 20])];
+    [
+        neighbours.into_iter().map(Listed::Account).collect(),
+        absent.into_iter().map(Listed::Account).collect(),
+        vec![Listed::Account(owner)],
+    ]
+    .into_iter()
+    .filter(|padding: &Vec<Listed>| !padding.is_empty())
+    .collect()
+}

@@ -1,7 +1,10 @@
 //! `engine replay --micro-steps`: a published log's commands run again unit by unit (`Engine::step`), each from
 //! INIT to HALT. A command's units must release the events the log holds and halt at the entry's identity in the
 //! log's command prefix (`log::command_digest`), and the state at each checkpoint must have the checkpoint's root.
-//! Each command's units and the most entries one of its units read are reported.
+//! Each command's units and the most entries one of its units read are reported. With `--witness` each unit from
+//! `V113` on also runs from a pruned witness (`witness`).
+
+pub mod witness;
 
 use std::fs;
 use std::path::Path;
