@@ -6,6 +6,8 @@
 //! Prices and sizes arrive as JSON numbers (FX and stocks) or as JSON strings holding a decimal
 //! (futures, `"27576.75"`). Either is read from its raw text, never through a float.
 
+use std::collections::BTreeSet;
+
 use engine_core::Fixed;
 use serde::Deserialize;
 use serde_json::json;
@@ -20,6 +22,8 @@ pub(super) struct Session {
     /// `C` on the FX feed, `Q` on the futures and stocks feeds.
     channel: &'static str,
     symbols: Vec<String>,
+    /// The symbols whose latest quote had a side with no price, so no top stands (see `tops`).
+    withdrawn: BTreeSet<String>,
 }
 
 /// One event of a message: a status or a quote, by `ev`.
@@ -54,7 +58,17 @@ impl Session {
     pub(super) fn new(url: &str, key: &str, symbols: &[&str]) -> Self {
         let path = url.parse::<Uri>().map(|uri| uri.path().to_owned()).unwrap_or_default();
         let channel = if path == "/forex" { "C" } else { "Q" };
-        Session { key: key.to_owned(), channel, symbols: symbols.iter().map(|s| (*s).to_owned()).collect() }
+        Session {
+            key: key.to_owned(),
+            channel,
+            symbols: symbols.iter().map(|s| (*s).to_owned()).collect(),
+            withdrawn: BTreeSet::new(),
+        }
+    }
+
+    /// Whether `symbol`'s latest quote has both sides, so a book it showed before still stands.
+    pub(super) fn tops(&self, symbol: &str) -> bool {
+        !self.withdrawn.contains(symbol)
     }
 
     /// The authentication message a connection opens with.
@@ -94,7 +108,17 @@ impl Session {
                     let message = event.message.unwrap_or_default();
                     return Err(Refusal::Message(format!("venue status {status:?}: {message}")));
                 }
-                ("C" | "Q", _) => books.extend(quote(&event).map_err(Refusal::Message)?),
+                ("C" | "Q", _) => {
+                    let (symbol, book) = quote(&event).map_err(Refusal::Message)?;
+                    // Only a subscribed symbol is kept, so the set cannot grow with the vendor's input.
+                    if self.symbols.contains(&symbol) {
+                        match book {
+                            Some(_) => self.withdrawn.remove(&symbol),
+                            None => self.withdrawn.insert(symbol),
+                        };
+                    }
+                    books.extend(book);
+                }
                 (other, _) => return Err(Refusal::Message(format!("unexpected event {other}"))),
             }
         }
@@ -105,11 +129,11 @@ impl Session {
     }
 }
 
-/// The book an FX (`C`) or futures and stock (`Q`) quote carries, or none while a side is missing,
+/// The symbol and book an FX (`C`) or futures and stock (`Q`) quote carries, no book while a side is missing,
 /// as around the pre-market open.
 /// Error cases:
 /// - no symbol or time, or a price or size that does not parse, or a size out of range
-fn quote(event: &Event) -> Result<Option<Book>, String> {
+fn quote(event: &Event) -> Result<(String, Option<Book>), String> {
     let (symbol, bid, ask) = match event.ev {
         "C" => (event.p.map(|pair| pair.replace('/', "-")), event.b, event.a),
         _ => (event.sym.map(str::to_owned), event.bp, event.ap),
@@ -121,8 +145,9 @@ fn quote(event: &Event) -> Result<Option<Book>, String> {
             check_size(&symbol, side, number(&symbol, size)?)?;
         }
     }
-    let (Some(bid), Some(ask)) = (bid, ask) else { return Ok(None) };
-    Ok(Some(Book { bid: number(&symbol, bid)?, ask: number(&symbol, ask)?, symbol, ts }))
+    let (Some(bid), Some(ask)) = (bid, ask) else { return Ok((symbol, None)) };
+    let book = Book { bid: number(&symbol, bid)?, ask: number(&symbol, ask)?, symbol: symbol.clone(), ts };
+    Ok((symbol, Some(book)))
 }
 
 /// A JSON number, or a JSON string holding a plain decimal, read exactly as its text.

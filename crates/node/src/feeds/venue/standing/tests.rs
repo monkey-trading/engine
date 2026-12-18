@@ -396,12 +396,12 @@ fn a_redated_quote_dated_ahead_of_a_stepped_back_host_clock_is_refused_and_its_b
 }
 
 #[test]
-fn only_venues_measured_to_answer_pings_in_order_redate() {
-    let measured = [Venue::Bitstamp, Venue::Coinbase, Venue::Kraken];
-    // Every other venue: Alpaca's, CME's, Coinbase Exchange's, Massive's and TraderMade's pongs are
-    // not measured (#543).
-    let others = [Venue::Alpaca, Venue::Cme, Venue::CoinbaseExchange, Venue::Massive, Venue::Tradermade];
-    measured.into_iter().for_each(|venue| assert!(redates(venue), "{venue:?}"));
+fn only_the_crypto_venues_measured_and_the_vendors_taken_to_answer_in_order_redate() {
+    // Measured to write a pong behind what they sent: Bitstamp, Coinbase and Kraken. Massive and
+    // Alpaca are taken to (#1854). CME's, Coinbase Exchange's and TraderMade's are not (#543).
+    let redating = [Venue::Alpaca, Venue::Bitstamp, Venue::Coinbase, Venue::Kraken, Venue::Massive];
+    let others = [Venue::Cme, Venue::CoinbaseExchange, Venue::Tradermade];
+    redating.into_iter().for_each(|venue| assert!(redates(venue), "{venue:?}"));
     others.into_iter().for_each(|venue| assert!(!redates(venue), "{venue:?}"));
 }
 

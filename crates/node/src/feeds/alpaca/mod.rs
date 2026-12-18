@@ -54,6 +54,8 @@ pub(super) struct Session {
     key_id: String,
     secret_key: String,
     symbols: BTreeSet<String>,
+    /// The symbols whose latest quote had a side with no price, so no top stands (see `tops`).
+    withdrawn: BTreeSet<String>,
 }
 
 /// One message of an array: a control message or a quote, by `T`. Its strings are borrowed from the
@@ -91,7 +93,12 @@ impl Session {
     /// A session logging in as `key_id` with `secret_key` and subscribing to the quotes of `symbols`.
     pub(super) fn new(key_id: &str, secret_key: &str, symbols: &[&str]) -> Self {
         let symbols = symbols.iter().map(|symbol| (*symbol).to_owned()).collect();
-        Session { key_id: key_id.to_owned(), secret_key: secret_key.to_owned(), symbols }
+        Session { key_id: key_id.to_owned(), secret_key: secret_key.to_owned(), symbols, withdrawn: BTreeSet::new() }
+    }
+
+    /// Whether `symbol`'s latest quote has both sides, so a book it showed before still stands.
+    pub(super) fn tops(&self, symbol: &str) -> bool {
+        !self.withdrawn.contains(symbol)
     }
 
     /// The login message a connection opens with.
@@ -164,12 +171,13 @@ impl Session {
     }
 
     /// The book a quote carries for a symbol this session subscribed to, stamped with its time, or
-    /// none while a side quotes nothing.
+    /// none while a side quotes nothing. A quote that gives no book, or is refused, leaves no top
+    /// standing for its symbol (see `tops`).
     /// Error cases:
     /// - a message other than a quote, or a quote for a symbol this session did not subscribe to
     /// - a quote without its time, or one that is not RFC 3339, or a side that does not check (see
     ///   `side`)
-    fn quote(&self, message: &Message) -> Result<Option<Book>, String> {
+    fn quote(&mut self, message: &Message) -> Result<Option<Book>, String> {
         if message.kind != "q" {
             return Err(unexpected(&message.kind));
         }
@@ -177,7 +185,18 @@ impl Session {
             .symbol
             .as_deref()
             .and_then(|symbol| self.symbols.get(symbol))
-            .ok_or("a quote for a symbol the connection did not subscribe to")?;
+            .ok_or("a quote for a symbol the connection did not subscribe to")?
+            .clone();
+        let book = Self::book(&symbol, message);
+        match &book {
+            Ok(Some(_)) => self.withdrawn.remove(&symbol),
+            _ => self.withdrawn.insert(symbol),
+        };
+        book
+    }
+
+    /// `symbol`'s book from its quote `message`, none while a side quotes nothing.
+    fn book(symbol: &str, message: &Message) -> Result<Option<Book>, String> {
         let time = message.t.as_deref().ok_or_else(|| format!("{symbol} quote without a time"))?;
         let ts = DateTime::parse_from_rfc3339(time)
             .map_err(|_| format!("{symbol} quote time is not RFC 3339"))?
@@ -185,7 +204,7 @@ impl Session {
         let bid = side(symbol, "bid", message.bp, message.bs)?;
         let ask = side(symbol, "ask", message.ap, message.size_ask)?;
         let (Some(bid), Some(ask)) = (bid, ask) else { return Ok(None) };
-        Ok(Some(Book { symbol: symbol.clone(), bid, ask, ts }))
+        Ok(Some(Book { symbol: symbol.to_owned(), bid, ask, ts }))
     }
 }
 

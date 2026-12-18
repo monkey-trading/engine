@@ -95,13 +95,16 @@ impl Adapter {
     }
 
     /// Whether the book kept for `symbol` still tops out at `mid`. A message that leaves a kept book
-    /// with an empty side yields no book, so only the kept book shows that its top has gone. Any
-    /// other adapter reads each top whole, so the last book it read is its top.
+    /// with an empty side yields no book, so only the kept book shows that its top has gone. Alpaca
+    /// and Massive keep only whether each symbol's latest quote had both sides. Any other adapter
+    /// reads each top whole, so the last book it read is its top.
     pub(super) fn tops_at(&self, symbol: &str, mid: Fixed) -> bool {
         let top = match self {
             Adapter::Coinbase(books) => books.top(symbol),
             Adapter::CoinbaseExchange(books) => books.top(symbol),
             Adapter::Kraken(books) => books.top(symbol),
+            Adapter::Alpaca(session) => return session.tops(symbol),
+            Adapter::Massive(session) => return session.tops(symbol),
             _ => return true,
         };
         top.is_some_and(|(bid, ask)| mid_of(bid, ask) == mid)

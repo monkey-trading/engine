@@ -19,6 +19,7 @@ mod locked;
 mod loss_trigger;
 mod mock;
 mod quiet;
+mod quiet_vendors;
 mod reconnect;
 mod redate;
 mod redundant;
