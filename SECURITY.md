@@ -68,10 +68,11 @@ before we fix it:
   through the flaw.
 - **Medium and low:** we contain nothing, and the fix follows at the normal pace.
 
-We keep containment in place until the fix is live. A release is a reproducible build of the
-trading server. The vault names one current release, the only release that may hold the trading
-server's signing key. The vault's timelock is a contract that delays each change it makes, and it
-approves each release.
+We keep containment in place until the fix is live. A release is a reproducible build of the trading
+server. The vault names one current release, the only release authorised to take the trading
+server's signing key. A superseded release that is still running keeps signing until it hands over
+its keys, as [the enclave and its keys](docs/security-model.md#the-enclave-and-its-keys) describes.
+The vault's timelock is a contract that delays each change it makes, and it approves each release.
 
 A fix to the engine or the trading server is live once its release is the vault's current release.
 A deployed contract cannot be changed, so a fix to a contract is a new contract. That fix is live
@@ -241,8 +242,8 @@ describes.
 
 - Volumetric denial of service, meaning attacks that work only by flooding the API or the network
   with traffic.
-- Taking every connection that the API allows, which a few client addresses can do, as the
-  paragraph after this list explains.
+- Holding every connection or every subscriber place that the API allows. A few client addresses
+  can do this, as the paragraphs after this list explain.
 - Social engineering of anyone involved with the project.
 - Reorganisations of Arbitrum One that undo a block finalised on Ethereum, which is what the chain's
   `finalized` tag reports.
@@ -251,11 +252,14 @@ describes.
   owners. How the engine handles what these services send it, including a venue that quotes a false
   price, is in scope.
 
+Each stream connection holds a subscriber place. So does each request for the benchmark schedule,
+which lists the coming financing rollovers for the operator's benchmark worker. Such a request can
+wait up to 5 seconds for the schedule to change, and it holds its place until it is answered.
+
 The production configuration lets one client address hold 32 connections. Sixteen addresses can
-therefore hold all 512 connections, and 8 can hold all 256 subscriber places. Each stream connection
-holds a subscriber place, and so does each request for the benchmark schedule while it waits. A few
-addresses can then keep every other client out of the API for as long as they hold their connections
-and places. An IPv6 client is counted by its /64 network.
+therefore hold all 512 connections, and 8 can hold all 256 subscriber places. A few addresses can
+then keep every other client out of the API for as long as they hold their connections and places.
+An IPv6 client is counted by its /64 network.
 
 The trading server raises the Warning alert `api_connections_full` while all 512 connections are
 taken. It raises `api_subscribers_full` while all 256 subscriber places are taken.
