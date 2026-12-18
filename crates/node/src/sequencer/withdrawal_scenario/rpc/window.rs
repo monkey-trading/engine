@@ -54,12 +54,28 @@ impl Chain {
         .with_context(|| format!("no block stamped at {time} was mined"))?
     }
 
-    /// The revert data of calling the vault with `input` from the payer at the latest block.
+    /// The latest mined block's number and time in Unix seconds.
+    /// Error cases:
+    /// - the read fails or the block has no number or time
+    pub async fn latest_block(&self) -> anyhow::Result<(u64, u64)> {
+        let block: Value = self.request("eth_getBlockByNumber", json!(["latest", false])).await?;
+        let hex = |name: &str| {
+            let text = block[name].as_str().with_context(|| format!("the latest block's {name}"))?;
+            anyhow::Ok(u64::from_str_radix(text.trim_start_matches("0x"), 16)?)
+        };
+        Ok((hex("number")?, hex("timestamp")?))
+    }
+
+    /// The revert data of calling the vault with `input` from the payer as of mined block `block`, which Anvil runs
+    /// at that block's own time: the answer holds whatever the runner's clock reads meanwhile, as a call at `latest`,
+    /// which Anvil runs at the time of the call, does not.
     /// Error cases:
     /// - the call does not revert, or its error carries no data
-    pub async fn revert_data(&self, input: Vec<u8>) -> anyhow::Result<Vec<u8>> {
-        let call =
-            json!([{ "from": self.payer, "to": self.vault, "data": format!("0x{}", hex::encode(input)) }, "latest"]);
+    pub async fn revert_data_at(&self, input: Vec<u8>, block: u64) -> anyhow::Result<Vec<u8>> {
+        let call = json!([
+            { "from": self.payer, "to": self.vault, "data": format!("0x{}", hex::encode(input)) },
+            format!("0x{block:x}")
+        ]);
         let response: Value = self
             .client
             .post(&self.url)

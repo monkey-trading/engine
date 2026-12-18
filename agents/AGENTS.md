@@ -1904,7 +1904,7 @@ an index: load only the rule whose hint matches the current action.
   pre-log crash, unpaid redelivery, FIFO liquidity, a checkpoint stamped past the store's tolerance refused while the
   node's next waits and once it was sent, every stored field as the log holds it, the node's own checkpoint superseded
   once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, on a vault
-  with a 30 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
+  with a 60 s challenge window and a 10% cap a withdrawal refused, each refusal read as of a mined block inside the window, inside its checkpoint's window and paid after it and
   one past the cap refused until its checkpoint is no longer young and then paid, the payouts read's times checked
   against the store (`withdrawal_scenario/window.rs`), and guardian
   pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
