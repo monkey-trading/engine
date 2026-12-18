@@ -639,8 +639,8 @@ Known limits:
   newer quote read from behind the re-dated one keeps its own earlier timestamp. The engine would
   therefore hold the re-dated quote until it aged out.
 - Massive's futures and forex feeds price eleven markets with no second source, so no divergence
-  check would catch such a re-dating. Measuring Massive's and Alpaca's ping replies against their
-  quotes on a live connection under load is open. The TraderMade, CME and Coinbase Exchange
+  check would catch such a re-dating. Nobody has measured Massive's and Alpaca's ping replies
+  against their quotes on a live connection under load. The TraderMade, CME and Coinbase Exchange
   connections re-date nothing.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
@@ -667,14 +667,16 @@ Known limits:
 
 The trading server sequences instructions, which means that it orders them, timestamps them and
 applies them to the engine. It publishes every instruction, together with the events that the
-instruction produced. At regular intervals, called checkpoints, the enclave signs a root over the
-entire state and posts it to the vault. Anyone can replay the log with this repository's code, and
-check the signed root at each checkpoint.
+instruction produced. At regular intervals, called checkpoints, the enclave signs the state root and
+posts it to the vault. The state root is a fingerprint of the entire state. It is the top hash of a
+tree whose leaves each hold one part of the state, such as an account or a market. Anyone can replay
+the log with this repository's code, and check the signed root at each checkpoint.
 
-A root signed before its log activates protocol V91 leaves out part of each receipt-backed pending
-or held deposit's record. It leaves out the reference that the record names inside it, and a held
-deposit's screened payer and the reason it is held. The signature over a daily snapshot's whole
-encoding binds them, as described below.
+A receipt-backed deposit is one that the engine records from the vault's deposit receipt. A root
+signed before its log activates protocol V91 leaves out part of each receipt-backed pending or held
+deposit's record. It leaves out the reference that the record names inside it, and a held deposit's
+screened payer and the reason it is held. The signature over a daily snapshot's whole encoding binds
+them, as described below.
 
 Replies, stream entries and signed withdrawals leave the trading server only once the batch that
 holds them is durable on disk.
@@ -2225,8 +2227,9 @@ block in which it opens.
 
 Only a dispute contract of the vault that the operator registry follows takes stake. The staking
 contract asks that vault `isDisputeContract`, and any failure is a refusal, including a vault
-without that view. Slashing power therefore follows the registry's custody. The alpha's vault, which
-names no dispute contract, slashes nothing.
+without that view. Slashing power therefore follows the registry's custody. The alpha is the
+deployment that runs before launch, on a vault of its own. The alpha's vault names no dispute
+contract, so it slashes nothing.
 
 A dispute contract reserves stake and pending unstake that no other reservation holds. It slashes
 only what it reserved, pending unstake first, and releases the rest. An unstake completes only past
@@ -2234,8 +2237,8 @@ its account's reservations.
 
 Under protocol version V110 and later, with the launch vault's dispute contracts, a proven fault
 slashes the member's self-bond from its bonded stake. It does so whatever any vote reserved, and the
-reservations shrink to what is left. Until then nothing calls it, because the alpha's vault names no
-dispute contract.
+reservations shrink to what is left. Nothing calls it on the alpha's vault, which names no dispute
+contract.
 
 The registry qualifies a candidate by the self-bond that the staking contract locks now. A member
 slashed below the minimum self-bond therefore stops qualifying. Each slash pays the MONKEY to the
@@ -2368,7 +2371,8 @@ What the engine guarantees:
   of the expiry. Each holder is then refunded what it paid.
 - After the cut-off, 45 minutes before expiry, nothing trades. The operator's level therefore cannot
   move a price at which a trader can still deal.
-- The expiry's holders are paid by the `tick` commands from the expiry, at most 50,000 a command. A
+- A tick is an instruction that moves the engine's time forward when nothing else happens, so that
+  scheduled events run on time. The ticks from the expiry pay its holders, at most 50,000 a tick. A
   price or an order sequenced while an expiry is being paid therefore waits behind one such batch at
   most.
 - A strike whose holders are not all paid stays listed, its market counting only the holdings left.
@@ -2725,7 +2729,9 @@ endpoint, a single provider, reads one of two things at the endpoint's finalized
 
 - from a daily turn's boundary, the turn that the finalised schedule names there, with the
   registered release and admin key of the turn's member;
-- while no such turn applies, the vault's current release, its generation and its fold.
+- while no such turn applies, the vault's current release, its generation, and whether the vault has
+  folded that release into its generation. A fold gives the release a new generation number, which
+  `setCurrentRelease` or `syncRelease` does.
 
 A strict majority of the custody providers must then read the same at that block. They must name the
 block by the same hash, and hold it final. Any difference refuses the request, and raises the
@@ -3083,8 +3089,8 @@ That is safe because the bundle must name the vault's signer. A release's code b
 keys, so only an enclave that holds the signer's keys produces such a bundle.
 
 A member holds the key for the vault's signer and signer epoch under which it checked it, since the
-signer's keys move together at a handover. It reads the epoch at every stint, and keeps the key
-across its own turns.
+signer's keys move together at a handover. It reads the epoch each time that it starts to follow an
+operator, and keeps the key across its own turns.
 
 A member that hands the signer's keys over then holds the ML-DSA key that they carry. It holds it
 for that signer, and for the vault's signer epoch that it reads right after the handover, while the
@@ -3536,9 +3542,9 @@ Known limits:
   and about a second when the log is quiet. Those are the commands after its last seal that no
   command separates from the command that it names. Its successor could not show that the operator's
   key covered them.
-- A follower takes the tip of an operator on a release from before the seals as final, as before,
-  until that signer's first seal. Such a log holds no seal to require. Its frames' chain points
-  cover what the follower receives live.
+- A follower takes the tip of an operator on a release from before the seals as final, until that
+  signer's first seal. Such a log holds no seal to require. Its frames' chain points cover what the
+  follower receives live.
 - `engine replay --snapshots` checks each range's seals apart, and leaves the commands' cover
   unchecked across ranges. A range that ends before the log does requires no signer's runs in it to
   be covered, since the seal that covers them may come in a later range.
@@ -3566,8 +3572,7 @@ Known limits:
   verified that key's attestation, as the Warning `standby_key_unattested` shows. The operator's
   trading server keeps a key that it verified across its turns, but not across a restart of its
   process.
-- A log-check answer from a member with no promotable standby key rests on its quote alone, as
-  before.
+- A log-check answer from a member with no promotable standby key rests on its quote alone.
 
 ### Parts that stay classical
 
@@ -3918,10 +3923,10 @@ Known limits:
   the posted roots gate payouts.
 - After rotation is turned off, no turn is drawn past those already drawn. The holder of the last
   drawn turn keeps asking for checks within it.
-- A trading server may hold an approval while it does not hold that last turn, as before the log
-  mirrors a promotion into it. The approval then waits for the installation that ends the turns, and
-  is then signed with no check of its range. `log_check_awaiting_installation` pages while one
-  waits.
+- A trading server may hold an approval while it does not hold that last turn, for example before
+  the log mirrors a promotion into it. The approval then waits for the installation that ends the
+  turns, and is then signed with no check of its range. `log_check_awaiting_installation` pages
+  while one waits.
 
 ## Liveness and promotion
 
@@ -4427,9 +4432,8 @@ Known limits:
 - A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
   `log_grace`.
 - A history that the signing key publishes, and that replays to its own roots, is a log like any
-  other. The watcher replays it, and finds nothing to compare it with. Whether its inputs, prices
-  and mirrored events are the world's is for the checks that the later parts of the watchers' design
-  add.
+  other. The watcher replays it, and finds nothing to compare it with. The watcher does not check
+  whether its inputs, prices and mirrored events are the world's.
 - The watcher compares each posted checkpoint with the replay at the checkpoint's own sequence
   number. It uses the log's checkpoint entry, or the root that the replica takes as it passes that
   sequence number.
