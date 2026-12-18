@@ -69,10 +69,12 @@ before we fix it:
 - **Medium and low:** we contain nothing, and the fix follows at the normal pace.
 
 We keep containment in place until the fix is live. A release is a reproducible build of the trading
-server. The vault names one current release, the only release authorised to take the trading
-server's signing key. A superseded release that is still running keeps signing until it hands over
-its keys, as [the enclave and its keys](docs/security-model.md#the-enclave-and-its-keys) describes.
-The vault's timelock is a contract that delays each change it makes, and it approves each release.
+server's image, together with the configuration that it runs with. The vault names at most one
+current release, the only release authorised to take the trading server's signing key. The vault's
+timelock is a contract that delays each change it makes, and it approves each release.
+
+A superseded release that is still running keeps signing until it hands over its keys, as
+[the enclave and its keys](docs/security-model.md#the-enclave-and-its-keys) describes.
 
 A fix to the engine or the trading server is live once its release is the vault's current release.
 A deployed contract cannot be changed, so a fix to a contract is a new contract. That fix is live
@@ -288,15 +290,14 @@ the house to the operator and the stakers after each staking period ends. A stak
 day at launch.
 
 A distribution pays out part of the house's net asset value above a reserve. That reserve is the
-liquidity floor.
-The amount that one distribution can pay out is its distributable excess.
+liquidity floor. The amount that one distribution can pay out is its distributable excess.
 [MONKEY staking and distributions](docs/security-model.md#monkey-staking-and-distributions) in the
 security model describes the distributions.
 
 Each staking period's distribution credits the award queue ahead of the operator's and stakers'
-shares, up to a cap. An award is paid only once the engine has earned it. Every award is the amount
-that the scale below states for the finding's severity. The only judgement in an award is therefore
-the severity, which we grade by the rules below.
+shares, up to a cap. An award is paid only from USDC that the engine has earned. Every award is the
+amount that the scale below states for the finding's severity. The only judgement in an award is
+therefore the severity, which we grade by the rules below.
 
 Reports go through the channels in [Reporting a vulnerability](#reporting-a-vulnerability), and
 the response times, containment and disclosure rules above apply to them unchanged.
@@ -309,7 +310,7 @@ component whose code or deployment it breaks:
 | Component | A finding in scope |
 | --- | --- |
 | `engine-core` | A way to break a trading rule, the state that an instruction produces, or a guarantee in the [security model](docs/security-model.md#trading-rules-and-the-operators-bounds). |
-| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, or to get past one of its checks. Also a way to halt it with a request that any client can send. |
+| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, or to get past one of its checks. Also a way to halt it with a request from a client. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
 | The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move the votes that stakers delegate to candidates, that the contract does not allow. |
