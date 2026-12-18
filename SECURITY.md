@@ -1,11 +1,12 @@
 # Security policy
 
 monkeytrading is designed to be trusted without trusting the people who run it. Its rules are public
-code, it is built to run inside a confidential-computing enclave, and anyone can replay the
-instructions it publishes to check the state it reports. A vulnerability can undermine any of these
-properties, so we ask you to report it privately and to give us time to fix it before it becomes
-public. This policy explains how to reach us, what you can expect from us in return, and what it
-covers.
+code, and it is built to run inside a confidential-computing enclave. Anyone can replay the
+instructions it publishes to check the state it reports.
+
+A vulnerability can undermine any of these properties. We therefore ask you to report it privately,
+and to give us time to fix it before it becomes public. This policy explains how to reach us, what
+you can expect from us in return, and what the policy covers.
 
 The [security model](docs/security-model.md) states what each component of the system guarantees,
 and its known limits.
@@ -23,9 +24,9 @@ A report is easiest to act on when it includes:
 
 - the affected component, and the commit of `main` you tested;
 - what an attacker can achieve, and what access they need first;
-- how to reproduce it. A failing test, a log of instructions that replays to a different state from
-  the one the trading server reported, or a script against a local trading server makes the
-  strongest case;
+- how to reproduce it. The strongest case is a failing test, or a script against a local trading
+  server. A log of instructions that replays to a different state from the one the trading server
+  reported is just as strong;
 - whether you have a fix in mind, and whether anyone else knows of the issue;
 - how you would like to be credited.
 
@@ -56,9 +57,10 @@ before we fix it:
 We keep containment in place until the fix is live. A fix to the engine or the trading server is
 live once its release, which the vault's timelock approves, is the vault's current release. A
 deployed contract cannot be changed, so a fix to a contract is a new contract. That fix is live once
-clients have moved to the new contract. When containment affects users, we announce it at once in
-neutral terms, such as "security maintenance", and give the full details when we publish the
-advisory.
+clients have moved to the new contract.
+
+When containment affects users, we announce it at once in neutral terms, such as "security
+maintenance". We give the full details when we publish the advisory.
 
 ### Coordinated disclosure
 
@@ -73,9 +75,10 @@ the fix is live.
 We publish an advisory in this repository when the fix is live, or at the extended deadline,
 whichever comes first. It describes the vulnerability, its impact and the fix, and it credits you by
 name unless you would rather it did not. A Critical or High finding also receives a CVE identifier
-once its advisory is published. You are free to publish your own account from the day the fix ships.
-If we conclude that a report does not describe a vulnerability, you may disclose it once we have
-told you so.
+once its advisory is published.
+
+You are free to publish your own account from the day the fix ships. If we conclude that a report
+does not describe a vulnerability, you may disclose it once we have told you so.
 
 ## Safe harbour
 
@@ -94,10 +97,11 @@ Good faith means:
 
 If you come across a vulnerability while using a live deployment, trade only from your own accounts,
 stop as soon as you have seen the problem, and report it. To limit your risk, you may then cancel
-the affected account's orders and reduce or close its positions, telling us when you do. Until we
-have agreed with you how to return what the problem gained the account, including through those
-orders, place no other orders on it, and make no withdrawal that would take its balance below that
-amount.
+the affected account's orders and reduce or close its positions, telling us when you do.
+
+We will agree with you how to return what the problem gained the account, including through those
+orders. Until we have agreed it, place no other orders on the account. Make no withdrawal that would
+take its balance below that amount.
 
 If you are unsure whether something you plan to do is covered, ask us before you do it.
 
@@ -123,9 +127,9 @@ its known limits.
 
 monkeytrading has not launched, and none of these components holds real funds. The contracts and the
 image are in scope as they are published here. No contract has been deployed, and the image has run
-on SEV-SNP hardware only on a test host, against a local chain. Crypto prices come live from Coinbase
-and Kraken. The vendors for the other markets, and the worker that signs benchmark interest rates
-from their publishers, have been tested only against local stand-ins.
+on SEV-SNP hardware only on a test host, against a local chain. Crypto prices come live from
+Coinbase and Kraken. The vendors for the other markets, and the worker that signs benchmark interest
+rates from their publishers, have been tested only against local stand-ins.
 
 ### Findings that matter most
 
@@ -153,9 +157,10 @@ limit in the security model says otherwise. Whoever runs the trading server cann
 - credit an account with funds that no deposit brought in;
 - pay out funds that the engine did not approve.
 
-A finding that needs an operator's key or credentials to be compromised first is out of scope,
-unless it breaks one of these guarantees or gets past one of the engine's checks. The operator's key
-can move trading settings only within the bounds that
+A finding that needs an operator's key or credentials to be compromised first is out of scope. It
+is in scope when it breaks one of these guarantees, or gets past one of the engine's checks.
+
+The operator's key can move trading settings only within the bounds that
 [trading rules and the operator's bounds](docs/security-model.md#trading-rules-and-the-operators-bounds)
 lists, so a change beyond those bounds is in scope too. These guarantees concern whoever runs the
 trading server. The vault trusts its timelock's choice of signer, as
@@ -182,7 +187,7 @@ trading server. The vault trusts its timelock's choice of signer, as
 
 Each section of the [security model](docs/security-model.md) states what one component guarantees,
 then its known limits. A report that rests only on a limit stated there, in an open issue or in a
-`TODO` in the code is not a new finding, although its details remain private under the disclosure
+`TODO` in the code is not a new finding. Its details still remain private under the disclosure
 timeline above. A way around a check that exists is a new finding.
 
 ## Supported versions
@@ -194,10 +199,13 @@ so please check that an issue still reproduces there before you report it.
 
 We reward valid reports of vulnerabilities in the components in scope. The rewards are paid only
 from the USDC that the engine distributes once people trade on it. The project holds no fund for
-them. An award is approved by a stake-weighted vote, queued in the engine's state, and paid by each
-epoch close ahead of the operator's and stakers' shares, up to a cap. It is paid only once the
-engine has earned it. Every award is the amount the scale below states for the finding's severity,
-so the only judgement in an award is the severity, which we grade by the rules below.
+them.
+
+An award is approved by a stake-weighted vote, and queued in the engine's state. Each epoch close
+pays the queue ahead of the operator's and stakers' shares, up to a cap. An award is paid only once
+the engine has earned it. Every award is the amount that the scale below states for the finding's
+severity. The only judgement in an award is therefore the severity, which we grade by the rules
+below.
 
 Reports go through the channels in [Reporting a vulnerability](#reporting-a-vulnerability), and
 the response times, containment and disclosure rules above apply to them unchanged.
@@ -213,8 +221,8 @@ component whose code or deployment it breaks:
 | `engine-node` | A way to make the trading server publish, sign or serve something its log does not support, to get past one of its checks, or to halt it with a client's request. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should refuse, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
-| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow: a slash or reservation by anyone but a dispute contract of the vault the registry follows, a vote's slash beyond its own reservation, any slash that takes the same stake twice, or totals, delegations, votes or a self-bond lock a slash leaves inconsistent. A fault's slash of a self-bond taking stake a vote reserved is by design. |
-| The bond escrow | A way to take or freeze a bond, or to move the bond a challenge must post, that the contract does not allow: a bond posted by anyone but a dispute contract of its vault, a bond settled or paid out by another contract, a payment beyond what a bond forfeited, or a return, forfeit or payout that leaves the escrow holding other than its open bonds, unpaid forfeits and unclaimed credits. |
+| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow. Examples are a slash or reservation by anyone but a dispute contract of the vault that the registry follows, and a vote's slash beyond its own reservation. Others are a slash that takes the same stake twice, and a slash that leaves totals, delegations, votes or a self-bond lock inconsistent. A fault's slash of a self-bond may take stake that a vote reserved, and that is by design. |
+| The bond escrow | A way to take or freeze a bond, or to move the bond that a challenge must post, that the contract does not allow. Examples are a bond posted by anyone but a dispute contract of its vault, and a bond settled or paid out by another contract. Others are a payment beyond what a bond forfeited, and a return, forfeit or payout that leaves the escrow holding anything other than its open bonds, unpaid forfeits and unclaimed credits. |
 | The operator contracts | A way to elect, draw, promote, fault or vote against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
 | The enclave image | A flaw in what the image's code and build give the enclave, such as a key, clock or disk guarantee that `docs/enclave.md` states. |
@@ -228,16 +236,18 @@ We grade a contract finding by the funds the contract is designed to hold at lau
 The [out of scope](#out-of-scope) list above applies, and so does
 [what counts as a new finding](#what-counts-as-a-new-finding). The bounty also does not cover:
 
-- a finding that rests on a known limit in the security model, an open issue or a `TODO` in the code;
+- a finding that rests on a known limit in the security model, an open issue or a `TODO` in the
+  code;
 - a finding that needs an operator's key, or another credential, to be compromised first, except as
-  [findings that start from an operator's key](#findings-that-start-from-an-operators-key) describes;
+  [findings that start from an operator's key](#findings-that-start-from-an-operators-key)
+  describes;
 - the development-only parts: the mock TEE, custody and feed providers, the `short-turns` feature,
   the dev configurations, and the keys that `config/test-keys.toml` lists as published;
 - `research/`, `agents/`, `docs/`, tests and scripts, unless a flaw there reaches a component in
   scope;
-- the output of an automated scanner with no demonstrated effect, a missing hardening measure with
-  no path to an effect, and a vulnerability in a dependency that the engine's use of it does not
-  reach.
+- the output of an automated scanner with no demonstrated effect;
+- a missing hardening measure with no path to an effect;
+- a vulnerability in a dependency that the engine's use of it does not reach.
 
 ### Who can be paid
 
@@ -259,8 +269,9 @@ A fix you send is welcome, and does not change the payout.
 ### Severity and awards
 
 We grade severity by what an attacker achieves, and not by how hard the finding was to make, using
-the same grades as the project's [code review severity guide](agents/skills/agent-code-review/references/severity.md).
-The grade is the one whose description fits the worst effect a realistic attacker can reach:
+the same grades as the project's
+[code review severity guide](agents/skills/agent-code-review/references/severity.md). The grade is
+the one whose description fits the worst effect a realistic attacker can reach:
 
 | Severity | What an attacker achieves | Award |
 | --- | --- | --- |
@@ -270,21 +281,22 @@ The grade is the one whose description fits the worst effect a realistic attacke
 | Low | A weakness with no effect on behaviour, such as a hardening gap that needs another flaw to matter. | 1,000 USDC |
 
 When a finding fits two rows, it takes the higher one. We grade a finding down one row when it needs
-a condition that an attacker cannot bring about, such as the holder of a key choosing to act against
-its own interest, and we say so in our reply.
+a condition that an attacker cannot bring about, and we say so in our reply. An example is the
+holder of a key choosing to act against its own interest.
 
-The [findings that matter most](#findings-that-matter-most) grade as follows. Taking funds, a
-reported state that differs from the replayed log, a forged or reused enclave signature, and
-reading or altering what the enclave holds are Critical. An order at a price the rules do not allow,
-and a halt by a request that any client can send, are High, unless they also take funds, which makes
-them Critical.
+The [findings that matter most](#findings-that-matter-most) grade as follows:
+
+- Critical: taking funds, a reported state that differs from the replayed log, a forged or reused
+  enclave signature, and reading or altering what the enclave holds.
+- High: an order at a price the rules do not allow, and a halt by a request that any client can
+  send. Either is Critical if it also takes funds.
 
 ### How an award is decided and paid
 
 1. We grade the finding within the ten business days that [What happens next](#what-happens-next)
    gives, and tell you the grade and the reasons for it.
-2. If you disagree, send evidence of a worse effect within ten business days, and we regrade it once.
-   Our regrade is final.
+2. If you disagree, send evidence of a worse effect within ten business days, and we regrade it
+   once. Our regrade is final.
 3. After the fix has shipped and the advisory is published, a member of the rotation set proposes
    the award on the vote contract. The proposal names your address, the final grade, the scale's
    amount for that grade and the advisory's identifier. Any member may propose an award, and we
@@ -304,18 +316,24 @@ them Critical.
    vault with a proof, as a staker claims a distribution. Nothing is paid until you claim.
 8. We credit you in the advisory as [Coordinated disclosure](#coordinated-disclosure) describes.
 
-A report is paid only from distributions that the engine has earned, and an epoch distributes
-nothing while the house's net asset value is at or below the liquidity floor or nobody is staked.
-An award waits in the queue until a close can pay it. The queue's state and each payment can be
-checked by replaying the log, and each claim against a checkpoint root.
+A report is paid only from distributions that the engine has earned. An epoch distributes nothing
+while the house's net asset value is at or below the liquidity floor, or while nobody is staked.
+An award waits in the queue until a close can pay it. Anyone can check the queue's state and each
+payment by replaying the log, and can check each claim against a checkpoint root.
 
 The vote is only as independent as its weights. At launch the rotation set's stake is largely the
-project owner's, so the owner's votes decide which reports are awarded. What the engine enforces,
-whoever votes, is the scale's amount per grade, one award for each advisory, the cap on each close,
-the queue's order and that a paid award is final.
+project owner's, so the owner's votes decide which reports are awarded. Whoever votes, the engine
+enforces these rules:
 
-If the vault's permanent exit starts, the part of an award already credited to your address ranks
-with the stakers' distributions in the exit, and you claim it as they do. The part still in the
+- each grade's award is the scale's amount;
+- each advisory has one award;
+- each close pays awards up to the cap;
+- the queue is paid in order;
+- a paid award is final.
+
+The vault's permanent exit may start while an award is unpaid. The part of the award already
+credited to your address then ranks with the stakers' distributions in the exit, and you claim it as
+they do. The part still in the
 queue when the exit starts is lost.
 
 The scale is fixed in the engine's rules. A vote may move the cap to between 5% and 20% of a
