@@ -90,6 +90,7 @@ mod tests {
                 withdrawal: None,
                 payable_from: None,
                 uncapped_from: None,
+                reproved: false,
                 check: None,
                 usable_until: None,
             }],

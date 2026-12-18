@@ -46,6 +46,9 @@ pub(super) struct Payout {
     pub recovered: bool,
     /// Its account's screened request for a fresh authorization waits to be signed.
     pub requested: bool,
+    /// The logged authorization's proof could not be reused, so the next authorization proves against the
+    /// checkpoint a start found and waits that checkpoint's window and cap again.
+    pub reproved: bool,
 }
 
 impl Payout {
@@ -60,6 +63,7 @@ impl Payout {
             observed_epoch: None,
             recovered: false,
             requested: false,
+            reproved: false,
         }
     }
 
@@ -106,14 +110,21 @@ impl Sequencer {
                 payout.authorize(latest);
             }
             gate.times.rename(None, payout.checkpoint_seq())?;
+            // A reissue proves against the checkpoint the logged authorization used, where that proof still
+            // verifies, and otherwise against the newest checkpoint, as an approval never signed does.
+            payout.proof = payout.logged_proof();
+            payout.reproved = payout.latest.is_some() && payout.proof.is_none();
             let released = payout.released;
             // A signed approval waits for rotation or a request; an unsigned one, or one signed by an
             // epoch other than the latest observed, is due. The epoch scan cannot see an approval
             // loaded behind its position.
             let retired = released.is_none_or(|(epoch, _)| gate.schedule.epoch().is_some_and(|latest| latest != epoch));
             gate.schedule.insert(payout.order, key, retired);
+            let unproved = payout.proof.is_none();
             gate.payouts.insert(key, payout);
-            gate.unproved.insert(key);
+            if unproved {
+                gate.unproved.insert(key);
+            }
             loaded.insert(key);
             gate.unswept += 1;
         }

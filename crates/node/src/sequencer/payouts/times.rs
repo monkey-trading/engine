@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use engine_core::merkle::WithdrawalApprovalProof;
 use engine_core::types::AccountId;
 
 use crate::checkpoints::{CheckpointTimes, TimesRegistry};
@@ -92,6 +93,20 @@ impl PayoutTimes {
 }
 
 impl Payout {
+    /// The proof the latest authorization carries, rebuilt from it: the approval at the checkpoint it proves against,
+    /// which a reissue proves against again, so a payout the cap held waits no more than its own checkpoint's day.
+    /// `None` before one is signed, or when its siblings do not prove the approval against its root.
+    pub fn logged_proof(&self) -> Option<WithdrawalApprovalProof> {
+        let authorization = self.latest.as_ref()?.authorization.as_ref()?;
+        let proof = WithdrawalApprovalProof {
+            seq: authorization.checkpoint_seq,
+            root: authorization.checkpoint_root,
+            approval: self.approval,
+            siblings: authorization.siblings.clone(),
+        };
+        proof.verify(proof.root).then_some(proof)
+    }
+
     /// The checkpoint its latest authorization proves against, once one is signed.
     pub(in crate::sequencer) fn checkpoint_seq(&self) -> Option<u64> {
         self.latest.as_ref()?.authorization.as_ref().map(|authorization| authorization.checkpoint_seq)
@@ -133,6 +148,7 @@ impl Sequencer {
                     withdrawal: payout.latest.clone(),
                     payable_from: times.map(|times| times.payable_from),
                     uncapped_from: times.map(|times| times.uncapped_from),
+                    reproved: payout.reproved,
                     check: usable_until.is_none().then(|| self.log_check_wait(payout.approval.approved_seq)).flatten(),
                     usable_until,
                 }
