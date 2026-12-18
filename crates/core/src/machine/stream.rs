@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn a_long_run_the_input_holds_is_kept_as_its_place_there() {
-        let source: Vec<u8> = (0..200_000).map(|i| b'a' + (i % 26) as u8 ^ (i / 7 % 3) as u8).collect();
+        let source: Vec<u8> = (0..200_000).map(|i| (b'a' + (i % 26) as u8) ^ (i / 7 % 3) as u8).collect();
         let input = [b"{\"source\":\"".as_slice(), &source, b"\"}"].concat();
         let event = [b"{\"reason\":\"malformed quote from ".as_slice(), &source, b"\"}"].concat();
         let segments = segments(event.clone(), &input);

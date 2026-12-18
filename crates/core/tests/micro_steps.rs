@@ -235,7 +235,7 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         edit(&mut value);
         Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
     };
-    let cases: [(&str, &dyn Fn(&mut serde_json::Value)); 10] = [
+    let cases: [Edit<'_>; 10] = [
         ("an input chunk past the last", &|value| value["read"] = 1.into()),
         ("a pending input segment past the input", &|value| {
             value["stream"]["pending"] = serde_json::json!([{ "input": { "at": 5, "len": 1_000_000 } }])
@@ -324,6 +324,9 @@ fn no_engine_code_rewrites_events_outside_a_declared_buffer() {
 }
 
 // ── Helpers ──
+
+/// A named change to a continuation's JSON encoding.
+type Edit<'a> = (&'a str, &'a dyn Fn(&mut serde_json::Value));
 
 /// Replays `log` whole and unit by unit on fresh engines, each unit from the continuation's encoding on an engine
 /// whose transient fields were dropped and rebuilt, checking each command's events, root and entry digest agree.

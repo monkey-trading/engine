@@ -77,8 +77,10 @@ async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
     println!("==> 4. engine replay --micro-steps runs every command unit by unit to its logged events and digest,");
     println!("       and the state at each checkpoint to its root");
     let mut stepped = BTreeMap::new();
-    let commands = micro_steps::replay(&node.dir, |command| drop(stepped.insert(command.seq, command.clone())))
-        .expect("every command replays unit by unit");
+    let commands = micro_steps::replay(&node.dir, |command| {
+        stepped.insert(command.seq, command.clone());
+    })
+    .expect("every command replays unit by unit");
     let total: u64 = stepped.values().map(|command| command.units).sum();
     println!("    {commands} commands in {total} units");
     for (name, seq) in
