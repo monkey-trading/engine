@@ -420,9 +420,9 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - **Below one hour, the horizon is an approximation for every market but BTC-USD, ETH-USD and
   SOL-USD.** For the others, the hour's quantile is scaled by the square root of time or by the
   crypto grids' ratio. The 60-second behaviour of index, FX and metal markets is not measured.
-- **The standard is far inside the current bands.** The 60-second standard does not discipline the floor
-  share. The floor shares rest instead on the simulator's hourly check, and on the allowance of 2
-  times, which is the study's choice.
+- **The standard is far inside the current bands.** The 60-second standard does not discipline the
+  floor share. The floor shares rest instead on the simulator's hourly check, and on the allowance
+  of 2 times, which is the study's choice.
 - The hourly check reads each hour as one jump, which overstates loss past the balance several times
   over for crypto's single positions. A horizon of minutes or an hour makes the grid reach
   per-position margin for most hedged books, so groups drop out instead (`sensitivity.csv`).
