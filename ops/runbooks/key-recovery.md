@@ -76,8 +76,9 @@ New keys stop signed withdrawals and checkpoints until the timelock installs the
 a delay, three days at launch, which `cast call $TIMELOCK 'getMinDelay()(uint256)' --rpc-url $RPC`
 reads. Meanwhile, the vault accepts no checkpoint, and no withdrawal authorisation is valid.
 
-**Start the clock now.** The vault's `exitPeriod`, 14 days, counts from the last accepted
-checkpoint, and once it has passed, anyone may start the permanent exit. If fewer than about five
+**Start the clock now.** The vault's `exitPeriod`, 14 days, counts from the posting of the latest
+checkpoint whose challenge window has passed, the last value the checkpoint store's `latestPastWindow()` gives,
+and once it has passed, anyone may start the permanent exit. If fewer than about five
 days remain, the owner decides whether to start the installation anyway or to let the exit run.
 
 1. **If the key may be exposed, retire the signer at once.** The guardian calls `retireSigner()`,
@@ -207,8 +208,8 @@ days remain, the owner decides whether to start the installation anyway or to le
 **How to tell it is resolved.** `signer_unregistered` and `vault_withdrawals_halted` have resolved,
 `latestSeq()` rises, and a replay across the change of signer ends with `verified:`.
 
-**When to escalate.** Tell the owner as soon as new keys are needed, with the time of the last
-accepted checkpoint, because the exit period is running.
+**When to escalate.** Tell the owner as soon as new keys are needed, with the posting time of the
+latest checkpoint past its challenge window, because the exit period is running.
 
 ### The running release stopped
 

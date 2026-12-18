@@ -1,4 +1,4 @@
-//! The exit against the last posted root, from a published log alone: the proofs an account or the
+//! The exit against the root the vault froze for it, from a published log alone: the proofs an account or the
 //! house exits with at one checkpoint, or the receipt the root holds at one vault deposit id, and the
 //! vault calls that carry them, ABI-encoded for anyone to send (`engine exit-proof`).
 

@@ -585,7 +585,10 @@ against was posted 60 minutes ago, its challenge window, so that a false checkpo
 Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a tenth of
 the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a day old, and is
 then paid whatever its size. Its authorisation expires minutes after that, since it was signed once its
-checkpoint was final; once it has, the account asks for it to be signed again. The account's payouts read
+checkpoint was final; once it has, the account asks for it to be signed again. The new authorisation proves against
+the same checkpoint, unless the trading server has restarted or handed over to the next operator since, in which
+case it proves against a newer checkpoint and waits that one's 60 minutes and, past the cap, its day, within the new
+authorisation's 24 hours. The account's payouts read
 gives both times for each authorisation.
 
 If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
@@ -703,7 +706,7 @@ fixed return rather than a share of the house's profit, which belongs to MONKEY'
   change that is worse for holders, while anyone holds notes, takes effect only after the cut notice,
   which is longer than the redemption notice, and no earlier than the last queued request is due, so
   you can redeem before it applies.
-- **The exit.** The vault's exit pays your notes at their value in the last checkpoint, with your
+- **The exit.** The vault's exit pays your notes at their value in the exit's checkpoint, with your
   other claims.
 
 The coupon, the tier boosts and the cut notice at launch are still to be set.

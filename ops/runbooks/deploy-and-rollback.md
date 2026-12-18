@@ -230,8 +230,8 @@ needs its own approval, and an approval for one step does not cover the next.
   and goes through [New keys](key-recovery.md#new-keys), never a handover. The vault's interface changed too: a
   vault deployed before it has no checkpoint store, and a node of this release reads none. The launch vault deploys
   with the store, and staging redeploys its vaults. A checkpoint's post costs about 25,000 gas more than before,
-  since the store keeps every field the enclave signs (1,836,162 gas against 1,811,321 for a cold hybrid post in
-  `contracts/snapshots/Vault.json`), so measure a post's gas with `cast receipt` on the first posts and set
+  since the store keeps every field the enclave signs (1,836,162 gas against 1,811,321 for a cold hybrid post, as
+  `contracts/snapshots/Vault.json` measured them at that release), so measure a post's gas with `cast receipt` on the first posts and set
   `checkpoints.relayer_gas.min_balance` to match.
 - **The release that brings in the challenge window changes the vault's constructor and when the vault pays.** The
   vault's last constructor argument becomes the checkpoint store's terms, and the store refuses a withdrawal or claim
@@ -241,9 +241,9 @@ needs its own approval, and an approval for one step does not cover the next.
   its payouts read gives `null` times and its claim answers no `payable_from`, and it signs as before. The launch
   vault deploys with the window and the cap, and staging redeploys its vaults. A rollback to the release before
   keeps the vault, whose window and cap stay in force; that release's payouts read names no times. Every withdrawal
-  waits the window, and one past the cap up to a day. A post costs about 44,500 gas more, as the store indexes each
-  posting for the exit's search (1,880,678 gas for a cold hybrid post), and a withdrawal against a young checkpoint
-  about 82,700 more, as it reads the cap's 24 hourly buckets (1,846,724 for a cold hybrid one), both in
+  waits the window, and one past the cap up to a day. A post costs about 44,600 gas more, as the store indexes each
+  posting for the exit's search (1,880,770 gas for a cold hybrid post), and a withdrawal against a young checkpoint
+  about 86,200 more, as it reads the cap's 25 hourly buckets (1,850,285 for a cold hybrid one), both in
   `contracts/snapshots/Vault.json`: set `checkpoints.relayer_gas.min_balance` from the first posts' receipts.
 - **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
   and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take

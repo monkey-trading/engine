@@ -1333,8 +1333,9 @@ vault refuses it with `ChallengeWindowOpen`, naming when the window ends, and th
 refuses the same way.
 
 Withdrawals and distribution claims against checkpoints younger than a day count against one cap, a tenth of the
-vault's USDC per rolling 24 hours at launch. The 24 hours are kept in hourly buckets, so a payment leaves the cap in
-the 25th hour after the hour it was made in. The cap is a share of what the vault would hold had nothing been paid
+vault's USDC per rolling 24 hours at launch. The 24 hours are kept in hourly buckets, this hour's and the 24 before
+it, so a payment counts for at least 24 hours and leaves the cap as the 25th hour after the hour it was made in
+begins. The cap is a share of what the vault would hold had nothing been paid
 against young checkpoints in those 24 hours: its USDC now plus those payments. That is its USDC at the period's start,
 but for what deposits brought in since, which raise the cap, and what payments against older checkpoints took out,
 which lower it. A payment past the cap reverts with `YoungCheckpointCapReached`, naming the time its checkpoint is a
@@ -1353,15 +1354,22 @@ Known limits:
 
 - The window adds its length to every withdrawal and claim. While a daily turn of two or more members is in effect, it
   adds to the wait for [the log check](#the-log-check-before-withdrawals).
-- A large honest withdrawal can wait a day. Anyone with capital can fill the cap with withdrawals of their own against
-  young checkpoints, and every other payment against a young checkpoint then waits until its checkpoint is a day old,
-  never longer. An authorization lasts 24 hours from its signing, which follows its checkpoint's finality by minutes,
-  so a payment past the cap has only those minutes between its checkpoint becoming a day old and its authorization's
-  expiry. Once it expires, its account asks for it to be signed again, and the new authorization proves against the
-  same checkpoint, by then not capped.
+- A large honest withdrawal can wait a day, and a little more across a restart. Anyone with capital can fill the cap
+  with withdrawals of their own against young checkpoints, and every other payment against a young checkpoint then
+  waits until its checkpoint is a day old. An authorization lasts 24 hours from its signing, which follows its
+  checkpoint's finality by minutes, so a payment past the cap has only those minutes between its checkpoint becoming a
+  day old and its authorization's expiry. Once it expires, its account asks for it to be signed again, and the new
+  authorization proves against the same checkpoint, by then not capped. A restart or a daily turn's handover proves
+  every unpaid approval again at the start's checkpoint, so a reissue after one names that checkpoint, which may be
+  inside its window or young again; its own 24 hours always outlast that checkpoint's day, as the checkpoint was
+  posted before the reissue was signed. A distribution claim past the cap pays at its refusal's `uncappedFrom` with
+  the proof it was refused with; the trading server serves a proof at the vault's newest checkpoint only, which a
+  later ask finds younger.
 - The window protects only if a watcher's proof or challenge is included within it. Arbitrum's sequencer can leave a
   watcher's transaction out, and forced inclusion through Ethereum takes about a day, longer than the window, so a
-  sequencer that censors watchers defeats the window.
+  sequencer that censors watchers defeats the window. The sequencer also sets the block times the window and the day
+  are measured in, up to an hour ahead of Ethereum's, so a sequencer working with whoever posts a false checkpoint
+  can end the window before a watcher could act, with nobody censored.
 - The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
   every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
   minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
@@ -1746,7 +1754,7 @@ What the engine guarantees:
   cut notice in force, which is always longer than the redemption notice, and until the last queued
   redemption is due, so a holder who asks to redeem as the vote applies is due before it.
 - Each holding is a position in the state tree, at entry 0, in a market marked at a note's value,
-  so the vault's exit pays it from the last posted root with no contract change. No market can be
+  so the vault's exit pays it from the exit's root with no contract change. No market can be
   listed at that market's id, and no pricing, margin, close-out, exposure, financing, toxicity,
   volume or corporate action path reads the notes.
 - `engine carry` refuses a log in which any notes are held, so a move to a new vault cannot lose them.
@@ -1766,7 +1774,7 @@ Known limits:
 - A run of redemptions is paid in ticket order as house cash allows. While house cash is short, every
   holder behind the first unpaid redemption waits, however small its own.
 - The exit pays a holding from the client pool, beside every client's equity, at the value in the
-  last posted root. When the vault holds less than the root's claims, the holding shares the
+  exit's root. When the vault holds less than the root's claims, the holding shares the
   shortfall in proportion with clients, rather than ranking after them.
 - An account's notes count in the exit's claim for the account, so they cover its own unpaid
   trading losses there, though the engine does not count them as margin.

@@ -415,7 +415,7 @@ in both cases the trading server stops itself.
   2. If there is no other copy, treat it as an integrity incident, as
      [The books look wrong](incident-response.md#the-books-look-wrong) describes.
 
-- **`vault_exit_started`.** The vault's exit against the last posted root has begun. No checkpoint
+- **`vault_exit_started`.** The vault's exit against the latest checkpoint past its challenge window has begun. No checkpoint
   can follow it, so signed withdrawals, checkpoints and distribution claims have ended for good.
   Accounts recover their funds with proofs, as
   [Checkpoints cannot resume](incident-response.md#checkpoints-cannot-resume) describes.
@@ -446,7 +446,9 @@ in both cases the trading server stops itself.
    new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs. A
    withdrawal that waited out the cap has only the minutes between its checkpoint becoming a day old
    and its authorisation's expiry; the reissued authorisation proves against the same checkpoint and
-   pays with no cap.
+   pays with no cap, unless the trading server has restarted or a daily turn has handed over since. A start
+   proves every unpaid approval again at its own checkpoint, so a reissue after it waits that checkpoint's window
+   and, past the cap, until it is a day old, within the reissue's own 24 hours.
 
 ### How long a withdrawal takes
 

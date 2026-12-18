@@ -304,8 +304,9 @@ cargo run -p engine-node -- replay --log https://<bucket's public URL>/log/<chai
   --seq <latestSeq> --state-root <latestRoot>
 ```
 
-`engine exit-proof` takes the same `--log`, `--seq` and `--state-root`, naming the exit's checkpoint: the
-vault's `exitSeq` once the exit has started, or before it the checkpoint store's `latestPastWindow()`.
+`engine exit-proof` takes the same `--log`, with `--seq` and `--state-root` naming the exit's checkpoint in
+place of the latest: the vault's `exitSeq` and `exitRoot` once the exit has started, or before it the seq and root
+that the checkpoint store's `latestPastWindow()` gives.
 
 **The vault's checkpoints.** A checkpoint is only as good as the log behind it. `engine watch` is a
 process that anyone can run, outside any enclave and with no key, that follows the operator's log into

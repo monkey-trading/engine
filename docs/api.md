@@ -1661,7 +1661,10 @@ server has read its checkpoint's times from the vault's checkpoint store:
 
 An authorisation lasts 24 hours from its signing, which follows its checkpoint's finality by minutes, so
 one that waits out the cap has those minutes to be paid once its checkpoint is a day old. Once it
-expires, its account asks for a new one, which proves against the same checkpoint and is not capped.
+expires, its account asks for a new one, which proves against the same checkpoint and is not capped, unless the
+server has restarted or a daily turn has handed over since: a start proves every unpaid approval again at its own
+checkpoint, so the new authorisation waits that checkpoint's window and, past the cap, until it is a day old, which
+is always within the new authorisation's 24 hours.
 
 A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
 `vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object
@@ -1769,7 +1772,9 @@ released by the block's time. Both refuse a claim with `ChallengeWindowOpen` unt
 challenge window has passed, and the vault refuses a distribution claim past the cap on payments against
 young checkpoints with `YoungCheckpointCapReached`, as it does a withdrawal. When `claimable` is
 true, the proof is at `accepted_seq`, the vault accepts it from `payable_from`, and its `entitled` can be
-below `newest_entitled`; a later claim pays the rest. When `claimable` is false, the proof is at the newest checkpoint, which the
+below `newest_entitled`; a later claim pays the rest. A distribution claim refused past the cap pays from the
+`uncappedFrom` its refusal names with the same proof, so the client keeps it: once the vault accepts a later
+checkpoint the server answers with a proof at that one, which is younger. When `claimable` is false, the proof is at the newest checkpoint, which the
 vault has not recorded yet, so the client asks again later rather than keeping the proof. The server
 keeps proofs for the 128 accounts that asked most recently, from their first request. An account
 gets 404 until the first checkpoint after it was allocated a share.
@@ -1809,7 +1814,8 @@ that address, and the clone's `sweep(token)`, which pays its whole balance of th
 
 The proofs serve the exit when it takes the proof's `seq`: the latest checkpoint whose challenge window
 has passed when the exit starts, which the checkpoint store's `latestPastWindow()` gives before it and the
-vault's `exitSeq()` after. The route answers
+vault's `exitSeq()` after. The route proves at the server's latest checkpoint, so when the exit takes an earlier
+one, `engine exit-proof --seq <exitSeq>` builds the proofs at it from the published log. The route answers
 for any address, with `account` set to `null` for an account that the checkpoint does not hold, and
 answers 404 before the first checkpoint. `engine exit-proof` builds the same proofs from the
 published log after the server has gone.
@@ -2161,8 +2167,9 @@ root as the vault's `latestRoot` gives it. A tail holds the ranges from the firs
 checkpoint's own, each at its first sequence number's key as a range is, and the checkpoint's own ends
 with the checkpoint's entry. With the vault's `latestSeq` and `latestRoot`, a reader takes the ranges
 until the first that the bucket lacks, then the tail's from there: the bucket alone holds the log
-through the vault's latest checkpoint. `engine replay` and `engine exit-proof` read it so with
-`--log <public URL>/log/<chain id>/<vault>/ --seq <latestSeq> --state-root <latestRoot>`.
+through the vault's latest checkpoint. `engine replay` reads it so with
+`--log <public URL>/log/<chain id>/<vault>/ --seq <latestSeq> --state-root <latestRoot>`, and `engine exit-proof`
+with the exit's checkpoint in place of the latest, `--seq <exitSeq> --state-root <exitRoot>`.
 
 ### Daily snapshots
 

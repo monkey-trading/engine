@@ -411,7 +411,8 @@ an index: load only the rule whose hint matches the current action.
   they are published, and uploaded at once, before the vault finalizes the checkpoint, create-only and read back,
   through a store narrowed to the tail's directory (`Store::within`) (`archive/uploader/tails.rs`, `archive_tail_seq`); none from a copy stalled at a range or superseded; so `engine
   replay` and `engine exit-proof` read a log's URL in the bucket, `.../log/<chain id>/<vault>/`, from the bucket alone
-  through the vault's `latestSeq` and `latestRoot`, `--seq` and `--state-root`: its ranges until the first it lacks,
+  through a checkpoint's seq and root, `--seq` and `--state-root` (the vault's `latestSeq` and `latestRoot`, or the
+  exit's `exitSeq` and `exitRoot`): its ranges until the first it lacks,
   then the tail's pieces, the checkpoint's entry holding the root (`archive/read/tail.rs`); with `[archive] local_window`,
   the log's local window (`archive/window/`) runs
   beside the uploader and, once the uploader's resume has found what the bucket holds, removes a completed segment from
@@ -1024,9 +1025,11 @@ an index: load only the rule whose hint matches the current action.
   the challenge window and the cap, constructor terms within bounds (`CheckpointStore.Terms`: a window of 1 s to 12 h,
   a share of 1 to 10,000 bps of the vault's USDC, a young age past the window and at most 7 days; production's 60
   minutes, 10% and a day): `withdraw`, `claimDistribution` and `claimRoot` (so `MonkeyMinter`) refuse a checkpoint
-  inside its window with `ChallengeWindowOpen`, and the store's `spend`, which only the vault calls, holds withdrawals
+  inside its window with `ChallengeWindowOpen`, and the store's `spend`, which only the vault calls, after every other
+  check of a withdrawal or claim (`paymentRoot` gives the root its proof checks against first), holds withdrawals
   and distribution claims against young checkpoints together to the share of the vault's USDC now plus what they took
-  in the rolling 24 hourly buckets, `YoungCheckpointCapReached` past it naming when the checkpoint is no longer young;
+  in 25 hourly buckets, each payment counted 24 to 25 hours, `YoungCheckpointCapReached` past it naming when the
+  checkpoint is no longer young;
   `startExit` freezes `latestPastWindow()`, the latest checkpoint whose window has passed (`exitSeq`), its period
   counting from that posting, every registration and refund proving against it, and deposits stop once the exit has
   started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). Withdrawals require its current signer and
@@ -2600,7 +2603,8 @@ Run from the repo root:
   <the exit's checkpoint: the vault's exitSeq, or before the exit the store's latestPastWindow> --account <address>`
   (or `--house`, or `--deposit <id>`), printing the proofs and each vault
   call ABI-encoded; the log's commands must reproduce that checkpoint's root; with a log's URL in an archive's bucket
-  for `--log`, `--state-root <the vault's latestRoot>` reads it from the bucket alone
+  for `--log`, `--state-root <that checkpoint's root: the vault's exitRoot, or the store's latestPastWindow>` reads it
+  from the bucket alone
 - Sign and submit an admin command as the operator: `cargo run -p engine-node -- admin --pin <the
   TLS key hash in the node's attested bundle> <command>`, with the key from `--key-file`,
   `OPERATOR_KEY_FILE`, or `OPERATOR_KEY`, or `--ledger` in a build with `--features ledger`, and the ML-DSA-65 key from
