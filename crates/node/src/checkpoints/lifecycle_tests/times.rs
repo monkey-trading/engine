@@ -1,8 +1,8 @@
 //! The worker reads the times of the checkpoints the sequencer names at each finalized block it observes, a
-//! bounded number a read, and hands the sequencer those the store holds.
+//! bounded number a read, and hands the sequencer those the store holds; a failed read leaves them to the next block.
 
 use super::*;
-use crate::checkpoints::{TIMES_PER_READ, TimesRegistry};
+use crate::checkpoints::{LatestCheckpoint, TIMES_PER_READ, TimesRegistry};
 
 /// Waits for the worker's next times, past any status it sends first.
 async fn next_times(status_rx: &mut mpsc::Receiver<Request>) -> Vec<CheckpointTimes> {
@@ -53,4 +53,40 @@ async fn with_nothing_named_the_worker_reads_no_times() {
     drop(work_tx);
     while status_rx.recv().await.is_some() {}
     task.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_times_read_sends_nothing_and_the_next_finalized_block_reads_them_again() {
+    let (poster, work) = fixture();
+    let chain = poster.chain.clone();
+    let held = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
+    chain.times.lock().unwrap().insert(5, held);
+    *chain.times_fail.lock().unwrap() = 1;
+    let wanted: TimesRegistry = Default::default();
+    wanted.lock().unwrap().insert(5);
+    let (work_tx, work_rx) = mpsc::channel(4);
+    let (status_tx, mut status_rx) = mpsc::channel(8);
+    work_tx.send(work).await.unwrap();
+    let task =
+        tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), Default::default(), wanted.clone()));
+    assert_eq!(next_times(&mut status_rx).await, [held], "the worker keeps running and reads them again");
+    let reads = chain.time_reads.lock().unwrap().clone();
+    assert_eq!(reads.len(), 2, "the failed read and the one after it");
+    assert_ne!(reads[0].0, reads[1].0, "each at its own finalized block");
+    assert_eq!(*wanted.lock().unwrap(), [5].into(), "the worker leaves the registry to the sequencer");
+    drop(work_tx);
+    while status_rx.recv().await.is_some() {}
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_claimable_checkpoint_whose_window_cannot_be_read_names_no_time() {
+    let (poster, _) = fixture();
+    let held = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
+    poster.chain.times.lock().unwrap().insert(5, held);
+    *poster.chain.window_fail.lock().unwrap() = 1;
+    let unread = LatestCheckpoint { seq: 5, claimable: true, payable_from: None };
+    assert_eq!(poster.vault_checkpoint().await, Some(unread), "still claimable, with no time");
+    let read = LatestCheckpoint { payable_from: Some(1_800_003_600), ..unread };
+    assert_eq!(poster.vault_checkpoint().await, Some(read));
 }

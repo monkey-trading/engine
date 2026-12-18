@@ -11,7 +11,7 @@ const ALL: usize = usize::MAX;
 
 /// The checkpoints whose times the node's gate asks the worker for.
 fn wanted(node: &Node) -> BTreeSet<u64> {
-    node.seq.gate.as_ref().unwrap().times_wanted.as_ref().unwrap().lock().unwrap().clone()
+    node.seq.gate.as_ref().unwrap().times.wanted.as_ref().unwrap().lock().unwrap().clone()
 }
 
 /// The first payout's times as the read names them.
@@ -38,13 +38,13 @@ fn a_signed_authorization_asks_for_its_checkpoints_times_and_the_read_names_them
     node.seq.checkpoint_times(vec![times, unnamed]).unwrap();
     assert!(wanted(&node).is_empty(), "a time read is asked for no more");
     assert_eq!(read_times(&node), (Some(1_800_003_600), Some(1_800_086_400)));
-    assert_eq!(node.seq.gate.as_ref().unwrap().times.keys().copied().collect::<Vec<_>>(), [seq], "none unnamed kept");
+    assert_eq!(node.seq.gate.as_ref().unwrap().times.read_seqs(), [seq], "none unnamed kept");
 
     // Paid, the authorization names nothing, and its checkpoint's times go.
     let mut paid = evidence;
     paid.approvals[0].claimed = true;
     node.seq.custody_status(Some(cp.seq), Some(Health::Healthy), Some(paid)).unwrap();
-    assert!(node.seq.gate.as_ref().unwrap().times.is_empty());
+    assert!(node.seq.gate.as_ref().unwrap().times.read_seqs().is_empty());
     assert!(wanted(&node).is_empty());
 }
 

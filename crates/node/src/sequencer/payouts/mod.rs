@@ -29,7 +29,9 @@ use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 mod backlog;
 mod times;
+
 pub(super) use crate::sequencer::payouts::backlog::Backlog;
+pub(in crate::sequencer) use times::PayoutTimes;
 
 /// A signature is delivery progress; the contract's used nonce is the payment authority.
 pub(super) struct Payout {
@@ -100,10 +102,10 @@ impl Sequencer {
                 .context("immutable approval lacks its validated event order")?;
             let mut payout = Payout::new(approval, index);
             payout.recovered = true;
-            gate.times_stale |= latest.is_some();
             if let Some(latest) = latest {
                 payout.authorize(latest);
             }
+            gate.times.rename(None, payout.checkpoint_seq())?;
             let released = payout.released;
             // A signed approval waits for rotation or a request; an unsigned one, or one signed by an
             // epoch other than the latest observed, is due. The epoch scan cannot see an approval
@@ -244,8 +246,8 @@ impl Sequencer {
             }
             if observed.claimed {
                 gate.schedule.retire(payout.order);
+                gate.times.rename(payout.checkpoint_seq(), None)?;
                 gate.payouts.remove(&key);
-                gate.times_stale = true;
                 // A recovered approval can be paid before a held checkpoint would have proved it.
                 gate.unproved.remove(&key);
                 if let Some(registry) = &gate.approvals {
@@ -316,14 +318,15 @@ impl Sequencer {
             gate.schedule.selected(order);
         }
         let batch = releases.len();
-        self.gate.as_mut().expect("checkpoint gate exists").times_stale |= batch > 0;
         for (key, approval, authorization) in releases {
             let withdrawal = self.signed_payout(approval, authorization)?;
             self.record(LogEntry::Withdrawal(withdrawal.clone()))?;
             let gate = self.gate.as_mut().expect("checkpoint gate exists");
             let payout = gate.payouts.get_mut(&key).expect("pending payout exists");
+            let named = payout.checkpoint_seq();
             payout.authorize(withdrawal);
             payout.requested = false;
+            gate.times.rename(named, payout.checkpoint_seq())?;
             info!(account = %approval.account, nonce = approval.nonce, approval_seq = approval.approved_seq, "durable withdrawal authorization issued");
         }
         // With the syncs on their own thread, the batch's sync covers these: custody and the stream

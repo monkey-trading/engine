@@ -3,62 +3,108 @@
 //! once the checkpoint is no longer young. The checkpoint worker reads both times from the vault's checkpoint store
 //! for each checkpoint an unpaid authorization names (`checkpoints::times`).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use engine_core::types::AccountId;
 
-use crate::checkpoints::CheckpointTimes;
-use crate::sequencer::checkpoints::Gate;
+use crate::checkpoints::{CheckpointTimes, TimesRegistry};
 use crate::sequencer::payouts::Payout;
 use crate::sequencer::{AccountPayouts, PayoutView, Sequencer};
 
-impl Gate {
-    /// Keeps the times of exactly the checkpoints unpaid authorizations name, and asks the worker for those it
-    /// lacks.
+/// The times of the checkpoints unpaid authorizations name, kept as each authorization changes or its payout leaves,
+/// so no change scans the payouts.
+#[derive(Default)]
+pub struct PayoutTimes {
+    /// How many unpaid authorizations name each checkpoint.
+    named: BTreeMap<u64, usize>,
+    /// The times the worker read, of named checkpoints only.
+    read: BTreeMap<u64, CheckpointTimes>,
+    /// The named checkpoints whose times the worker is asked to read, shared with it.
+    pub wanted: Option<TimesRegistry>,
+}
+
+impl PayoutTimes {
+    /// Counts an authorization naming checkpoint `to` in place of one naming `from`, either of them none: a
+    /// checkpoint no authorization names any more has its times dropped and is no longer asked for, and one newly
+    /// named is asked for.
     /// Error cases:
     /// - the times registry is poisoned
-    fn sync_times(&mut self) -> anyhow::Result<()> {
-        self.times_stale = false;
-        let named: BTreeSet<u64> = self.payouts.values().filter_map(Payout::checkpoint_seq).collect();
-        self.times.retain(|seq, _| named.contains(seq));
-        let Some(wanted) = &self.times_wanted else { return Ok(()) };
-        let mut wanted = wanted.lock().map_err(|_| anyhow::anyhow!("checkpoint times registry is poisoned"))?;
-        *wanted = named.into_iter().filter(|seq| !self.times.contains_key(seq)).collect();
+    pub fn rename(&mut self, from: Option<u64>, to: Option<u64>) -> anyhow::Result<()> {
+        if from == to {
+            return Ok(());
+        }
+        if let Some(seq) = from {
+            let count = self.named.get_mut(&seq).expect("a checkpoint an authorization names is counted");
+            *count -= 1;
+            if *count == 0 {
+                self.named.remove(&seq);
+                self.read.remove(&seq);
+                self.want(seq, false)?;
+            }
+        }
+        if let Some(seq) = to {
+            let count = self.named.entry(seq).or_default();
+            *count += 1;
+            if *count == 1 {
+                self.want(seq, true)?;
+            }
+        }
         Ok(())
     }
 
-    /// The times of the checkpoint `payout`'s latest authorization names, once read.
-    fn times_of(&self, payout: &Payout) -> Option<CheckpointTimes> {
-        payout.checkpoint_seq().and_then(|seq| self.times.get(&seq).copied())
+    /// Takes the times the worker read, keeping those of checkpoints still named.
+    /// Error cases:
+    /// - the times registry is poisoned
+    pub fn take(&mut self, times: Vec<CheckpointTimes>) -> anyhow::Result<()> {
+        for times in times {
+            if self.named.contains_key(&times.seq) {
+                self.read.insert(times.seq, times);
+                self.want(times.seq, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The times of checkpoint `seq`, once read.
+    fn of(&self, seq: u64) -> Option<CheckpointTimes> {
+        self.read.get(&seq).copied()
+    }
+
+    /// The checkpoints whose times have been read, oldest first.
+    #[cfg(test)]
+    pub fn read_seqs(&self) -> Vec<u64> {
+        self.read.keys().copied().collect()
+    }
+
+    /// Asks the worker for checkpoint `seq`'s times when `wanted`, and otherwise no longer.
+    /// Error cases:
+    /// - the times registry is poisoned
+    fn want(&self, seq: u64, wanted: bool) -> anyhow::Result<()> {
+        let Some(registry) = &self.wanted else { return Ok(()) };
+        let mut registry = registry.lock().map_err(|_| anyhow::anyhow!("checkpoint times registry is poisoned"))?;
+        if wanted {
+            registry.insert(seq);
+        } else {
+            registry.remove(&seq);
+        }
+        Ok(())
     }
 }
 
 impl Payout {
     /// The checkpoint its latest authorization proves against, once one is signed.
-    fn checkpoint_seq(&self) -> Option<u64> {
+    pub(in crate::sequencer) fn checkpoint_seq(&self) -> Option<u64> {
         self.latest.as_ref()?.authorization.as_ref().map(|authorization| authorization.checkpoint_seq)
     }
 }
 
 impl Sequencer {
-    /// Asks the worker for the times of the checkpoints unpaid authorizations name that it has not read, once a
-    /// payout's authorization changed or a payout left, so an observation that changed nothing scans no payout.
-    /// Error cases:
-    /// - the times registry is poisoned
-    pub(in crate::sequencer) fn sync_payout_times(&mut self) -> anyhow::Result<()> {
-        match &mut self.gate {
-            Some(gate) if gate.times_stale => gate.sync_times(),
-            _ => Ok(()),
-        }
-    }
-
     /// Takes the times the worker read, keeping those an unpaid authorization still names.
     /// Error cases:
     /// - the times registry is poisoned
     pub(in crate::sequencer) fn checkpoint_times(&mut self, times: Vec<CheckpointTimes>) -> anyhow::Result<()> {
         let Some(gate) = &mut self.gate else { return Ok(()) };
-        gate.times.extend(times.into_iter().map(|times| (times.seq, times)));
-        gate.sync_times()
+        gate.times.take(times)
     }
 
     /// Reads an account's unpaid payouts after nonce `after`, oldest first, at most `limit`: a range
@@ -80,7 +126,7 @@ impl Sequencer {
             .take(limit)
             .map(|(&(_, nonce), payout)| {
                 let usable_until = self.usable_until(gate, payout.released);
-                let times = gate.times_of(payout);
+                let times = payout.checkpoint_seq().and_then(|seq| gate.times.of(seq));
                 PayoutView {
                     nonce,
                     amount: payout.approval.amount,
@@ -94,5 +140,37 @@ impl Sequencer {
             .collect::<Vec<_>>();
         let next = held.next().and(payouts.last().map(|last| last.nonce));
         AccountPayouts { seq, loaded: gate.backlog.is_empty(), payouts, next }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checkpoints_times_are_kept_and_asked_for_while_any_authorization_names_it() {
+        let registry: TimesRegistry = Default::default();
+        let mut times = PayoutTimes { wanted: Some(registry.clone()), ..Default::default() };
+        let read = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
+        times.rename(None, Some(5)).unwrap();
+        times.rename(None, Some(5)).unwrap();
+        assert_eq!(*registry.lock().unwrap(), [5].into());
+        times.take(vec![read]).unwrap();
+        assert!(registry.lock().unwrap().is_empty(), "a time read is asked for no more");
+        assert_eq!(times.of(5), Some(read));
+
+        // One authorization is reissued against checkpoint 6: 5 stays while the other names it.
+        times.rename(Some(5), Some(6)).unwrap();
+        assert_eq!(times.of(5), Some(read));
+        assert_eq!(*registry.lock().unwrap(), [6].into());
+        // The other is paid: 5 goes, and a late answer for it is not kept.
+        times.rename(Some(5), None).unwrap();
+        assert_eq!(times.of(5), None);
+        times.take(vec![read]).unwrap();
+        assert_eq!(times.of(5), None);
+        assert_eq!(times.read_seqs(), Vec::<u64>::new());
+        // The reissued one is paid before its time is read: 6 is asked for no more.
+        times.rename(Some(6), None).unwrap();
+        assert!(registry.lock().unwrap().is_empty());
     }
 }

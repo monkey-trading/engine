@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
-use tracing::debug;
+use tracing::{debug, info, warn};
 
-use crate::checkpoints::{CheckpointChain, LifecycleEvidence, Poster};
+use crate::checkpoints::{CheckpointChain, LifecycleEvidence, Observation, Poster};
 use crate::sequencer::Request;
 
 /// The checkpoint seqs whose times the sequencer still lacks.
@@ -17,6 +17,12 @@ pub(crate) type TimesRegistry = Arc<Mutex<BTreeSet<u64>>>;
 
 /// Checkpoints whose times one finalized observation reads.
 pub(crate) const TIMES_PER_READ: usize = 16;
+
+/// The episode of failing reads of the checkpoint store's times, logged at its start and its end.
+pub(super) const TIMES_UNREADABLE: &str = "checkpoint_times_unreadable";
+
+/// The episode of failing reads of the claimable checkpoint's challenge window, logged at its start and its end.
+pub(super) const CLAIM_WINDOW_UNREADABLE: &str = "claim_window_unreadable";
 
 /// What the checkpoint store gives for checkpoint `seq`, in Unix seconds: the end of its challenge window, from
 /// which a withdrawal or claim proven against it pays, and when it stops being young, from which the cap on
@@ -53,13 +59,44 @@ impl<R: CheckpointChain> Poster<R> {
         let times = match self.chain.checkpoint_times(evidence, &seqs).await {
             Ok(times) => times,
             Err(error) => {
-                debug!("checkpoint times are read again at the next finalized block: {error:#}");
+                if self.episodes.open(TIMES_UNREADABLE) {
+                    warn!(
+                        "checkpoint times cannot be read from the vault's checkpoint store, so payouts name none; \
+                         read again at each finalized block: {error:#}"
+                    );
+                } else {
+                    debug!("checkpoint times are read again at the next finalized block: {error:#}");
+                }
                 return Ok(());
             }
         };
+        if self.episodes.close(TIMES_UNREADABLE) {
+            info!("checkpoint times are read from the vault's checkpoint store again");
+        }
         if times.is_empty() {
             return Ok(());
         }
         tx.send(Request::CheckpointTimes(times)).await.map_err(|_| anyhow::anyhow!("sequencer stopped"))
+    }
+
+    /// When the challenge window of checkpoint `seq`, which a claim can prove against at `at`, ends; none when the
+    /// store cannot give it, as the time is the answer's to name, not a condition of the claim.
+    pub(super) async fn claim_window(&self, at: &Observation, seq: u64) -> Option<u64> {
+        match self.chain.payable_from(at, seq).await {
+            Ok(payable_from) => {
+                if self.episodes.close(CLAIM_WINDOW_UNREADABLE) {
+                    info!("the claimable checkpoint's challenge window is read again");
+                }
+                payable_from
+            }
+            Err(error) => {
+                if self.episodes.open(CLAIM_WINDOW_UNREADABLE) {
+                    warn!("checkpoint {seq}'s challenge window cannot be read, so claim answers name none: {error:#}");
+                } else {
+                    debug!("checkpoint {seq}'s challenge window could not be read: {error:#}");
+                }
+                None
+            }
+        }
     }
 }
