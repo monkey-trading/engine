@@ -606,8 +606,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// amount, nonce and `approvedSeq` its leaf binds. `expiresAt` is exactly `WITHDRAWAL_LIFETIME`
     /// after `issuedAt`, which may not be in the future, and must be after the block's time.
     /// `checkpointSeq` must be accepted, at least `approvedSeq` and past its challenge window, and while it is
-    /// young the payment counts against the cap (`CheckpointStore.spend`). The nonce is spent before the
-    /// transfer, and an inexact transfer reverts both. `signature` and `pqSignature` are the signer's
+    /// young the payment counts against the cap (`CheckpointStore.spend`), both checked last, so a refusal no wait
+    /// ends, its proof's or its signature's, is named before them. The nonce is spent before the transfer, and an inexact transfer reverts both. `signature` and `pqSignature` are the signer's
     /// over `withdrawalDigest`, as `CheckpointStore.postCheckpoint` takes them.
     function withdraw(
         Withdrawal calldata withdrawal,
@@ -628,11 +628,12 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
                 || withdrawal.issuedAt > block.timestamp || withdrawal.expiresAt <= block.timestamp
         ) revert InvalidWithdrawalTime();
         if (checkpointSeq < withdrawal.approvedSeq) revert UnknownCheckpoint();
-        bytes32 root = checkpointStore.spend(checkpointSeq, withdrawal.amount);
+        bytes32 root = _paymentRoot(checkpointSeq, false);
         if (!_verifyApproval(withdrawal, root, siblings)) revert InvalidApprovalProof();
         bytes32 digest = withdrawalDigest(withdrawal);
         if (ECDSA.recover(digest, signature) != checkpointSigner) revert InvalidWithdrawalSigner();
         _requirePq(digest, pqSignature);
+        _spend(checkpointSeq, withdrawal.amount);
         usedNonces[withdrawal.account][withdrawal.nonce] = true;
         totalWithdrawn += withdrawal.amount;
         _pay(withdrawal.account, withdrawal.amount);
@@ -702,6 +703,18 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         _transferExact(account, amount);
     }
 
+    /// @dev The root a withdrawal, or a distribution claim when `claim`, proves against at checkpoint `seq`,
+    /// whatever its window (`CheckpointStore.paymentRoot`).
+    function _paymentRoot(uint64 seq, bool claim) private view returns (bytes32) {
+        return checkpointStore.paymentRoot(seq, claim);
+    }
+
+    /// @dev Admits a payment of `amount` against checkpoint `seq` once its other checks have passed
+    /// (`CheckpointStore.spend`).
+    function _spend(uint64 seq, uint256 amount) private {
+        checkpointStore.spend(seq, amount);
+    }
+
     /// @dev Transfers exactly `amount` to `account`, reverting on any other debit or credit.
     function _transferExact(address account, uint256 amount) private {
         uint256 vaultBefore = usdc.balanceOf(address(this));
@@ -718,7 +731,10 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Pays `account` the USDC its cumulative distribution `entitled` adds to what it was
     /// already paid, once `siblings` prove that distribution against the root of checkpoint
     /// `checkpointSeq` (see `claimRoot`), counting against the cap while that checkpoint is young
-    /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`.
+    /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`. It names, in this
+    /// order, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`, `NothingToClaim`,
+    /// `ChallengeWindowOpen` and `YoungCheckpointCapReached`: every refusal no wait ends before the two that waiting
+    /// does.
     /// @return amount The USDC base units paid.
     function claimDistribution(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -726,13 +742,13 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         returns (uint256 amount)
     {
         if (exitStartedAt != 0) revert ExitActive();
-        bytes32 root = claimRoot(checkpointSeq);
+        bytes32 root = _paymentRoot(checkpointSeq, true);
         bytes32 key = keccak256(abi.encodePacked(DISTRIBUTION_LEAF, account));
         if (!_proves(root, key, keccak256(abi.encode(entitled)), siblings)) revert InvalidEntitlementProof();
         uint256 claimed = distributionsClaimed[account];
         if (entitled <= claimed) revert NothingToClaim(entitled, claimed);
         amount = entitled - claimed;
-        checkpointStore.spend(checkpointSeq, amount);
+        _spend(checkpointSeq, amount);
         distributionsClaimed[account] = entitled;
         distributionsPaid += amount;
         emit DistributionClaimed(account, amount, entitled, checkpointSeq);

@@ -26,7 +26,8 @@ import {Vault} from "./Vault.sol";
 /// @notice Nothing proven against a checkpoint pays until its challenge window, counted from its posting, has
 /// passed, so a proof or challenge can land first. What the vault pays in withdrawals and distribution claims
 /// against checkpoints younger than `youngFor` together stays within `youngCapBps` of its USDC per rolling 24
-/// hours, kept in hourly buckets; past it, such a payment waits until its checkpoint is `youngFor` old. The exit
+/// hours, kept in hourly buckets so each payment counts for 24 to 25 hours; past it, such a payment waits until its
+/// checkpoint is `youngFor` old. The exit
 /// takes the latest checkpoint whose window has passed, and its period counts from that checkpoint's posting.
 /// @dev The vault deploys it in its constructor, right after its `ExitVerifier`, so it sits at the vault's
 /// CREATE nonce 2. There is no admin and no upgrade: the vault reference and the terms are immutable.
@@ -105,9 +106,10 @@ contract CheckpointStore {
     uint64 private constant MAX_CHALLENGE_WINDOW = 12 hours;
     uint64 private constant MAX_YOUNG_FOR = 7 days;
     uint16 private constant BPS = 10_000;
-    /// @dev The cap's rolling period, in hourly buckets.
+    /// @dev The cap's rolling period in hourly buckets: this hour's and the 24 before it, so a payment counts until
+    /// the 25th hour after the hour it was made in begins, never less than 24 hours.
     uint256 private constant CAP_BUCKET = 1 hours;
-    uint256 private constant CAP_BUCKETS = 24;
+    uint256 private constant CAP_BUCKETS = 25;
 
     /// @notice The vault that deployed this store, whose signer, epoch, PQ key and exit a post is checked
     /// against, and whose address the digest binds.
@@ -137,7 +139,7 @@ contract CheckpointStore {
     mapping(uint64 seq => Stored) private records;
     /// @dev Every posting in order, whose times never fall, for the search for the latest past its window.
     Posting[] private postings;
-    /// @dev The rolling 24 hours' payments against young checkpoints, at `hour % CAP_BUCKETS`.
+    /// @dev The rolling period's payments against young checkpoints, at `hour % CAP_BUCKETS`.
     Bucket[CAP_BUCKETS] private buckets;
 
     /// @notice Checkpoint `seq` committed `root`; `signature` is its ECDSA half.
@@ -291,8 +293,7 @@ contract CheckpointStore {
     /// a refusal no wait ends before one that waiting does.
     function claimRoot(uint64 seq) external view returns (bytes32) {
         Stored storage record = _known(seq);
-        if (record.epoch != vault.signerEpoch()) revert InvalidSignerEpoch();
-        if (vault.checkpointSigner() == address(0)) revert NoSigner();
+        _requireClaimable(record);
         _requirePastWindow(seq, record);
         return record.root;
     }
@@ -317,16 +318,28 @@ contract CheckpointStore {
         return cap > paid ? cap - paid : 0;
     }
 
-    /// @notice Admits a payment of `amount` USDC base units proven against checkpoint `seq`, and gives its root:
-    /// only the vault calls it, for each withdrawal and distribution claim, before it pays.
+    /// @notice The root a withdrawal or distribution claim proven against checkpoint `seq` checks its proof against,
+    /// whatever its window: the vault reads it first and calls `spend` once every other check has passed, so a
+    /// refusal no wait ends is named before the window and the cap. A distribution claim (`claim`) also needs the
+    /// checkpoint's signer epoch in force and a signer, as `claimRoot` does; a withdrawal's authorization answers
+    /// for both.
+    /// @dev Reverts `UnknownCheckpoint` if it was never posted, then, for a claim, `InvalidSignerEpoch` and
+    /// `NoSigner` as `claimRoot` does.
+    function paymentRoot(uint64 seq, bool claim) external view returns (bytes32) {
+        Stored storage record = _known(seq);
+        if (claim) _requireClaimable(record);
+        return record.root;
+    }
+
+    /// @notice Admits a payment of `amount` USDC base units proven against checkpoint `seq`: only the vault calls
+    /// it, for each withdrawal and distribution claim, right before it pays.
     /// @dev Reverts `NotVault` for any other caller, `UnknownCheckpoint` if the checkpoint was never posted,
     /// `ChallengeWindowOpen` inside its window, and `YoungCheckpointCapReached` past the cap (`_takeYoungCap`).
-    function spend(uint64 seq, uint256 amount) external returns (bytes32) {
+    function spend(uint64 seq, uint256 amount) external {
         if (msg.sender != address(vault)) revert NotVault();
         Stored storage record = _known(seq);
         _requirePastWindow(seq, record);
         _takeYoungCap(seq, record, amount);
-        return record.root;
     }
 
     /// @notice The checkpoint an exit starting now takes, the latest whose challenge window has passed, once
@@ -359,6 +372,13 @@ contract CheckpointStore {
         if (record.signer == address(0)) revert UnknownCheckpoint();
     }
 
+    /// @dev Reverts `InvalidSignerEpoch` once the signer epoch of the checkpoint of record `record` has ended, and
+    /// `NoSigner` while the guardian has retired the signer.
+    function _requireClaimable(Stored storage record) private view {
+        if (record.epoch != vault.signerEpoch()) revert InvalidSignerEpoch();
+        if (vault.checkpointSigner() == address(0)) revert NoSigner();
+    }
+
     /// @dev Reverts `ChallengeWindowOpen` while checkpoint `seq`, of record `record`, is inside its window.
     function _requirePastWindow(uint64 seq, Stored storage record) private view {
         uint256 payableFrom_ = uint256(record.postedAt) + challengeWindow;
@@ -366,7 +386,7 @@ contract CheckpointStore {
     }
 
     /// @dev Counts a payment of `amount` against checkpoint `seq`, of record `record`, against the cap while the
-    /// checkpoint is young. Reverts `YoungCheckpointCapReached` when it would take the rolling 24 hours' payments
+    /// checkpoint is young. Reverts `YoungCheckpointCapReached` when it would take the rolling period's payments
     /// against young checkpoints past `youngCapBps` of what the vault would hold without them: its USDC now plus
     /// those payments, which is its USDC at the period's start but for what deposits brought in and payments
     /// against older checkpoints took out since. A payment the vault's USDC cannot cover is left to its transfer
@@ -382,7 +402,7 @@ contract CheckpointStore {
         bucket.paid += uint192(amount);
     }
 
-    /// @dev What payments against young checkpoints took in the rolling 24 hours, this hour's bucket and the 23
+    /// @dev What payments against young checkpoints took in the rolling period, this hour's bucket and the 24
     /// before it, the vault's USDC now, and the cap: `youngCapBps` of the two together, rounded down.
     function _youngCap() private view returns (uint256 paid, uint256 held, uint256 cap) {
         uint256 hour = block.timestamp / CAP_BUCKET;

@@ -68,15 +68,48 @@ contract ChallengeWindowTest is WithdrawalTest {
 
     /// A claim the vault would never pay is refused for that reason first, not for a window that waiting ends.
     function test_aRetiredSignerOrAnEndedEpochIsNamedBeforeTheWindow() public {
-        _distributionLeaf(50e6);
+        uint256 index = _distributionLeaf(50e6);
         _postTree(10);
+        bytes32[] memory proof = TreeBuilder.proof(keys, values, index);
         vm.prank(multisig);
         vault.retireSigner();
         vm.expectRevert(Vault.NoSigner.selector);
         vault.claimRoot(10);
+        vm.expectRevert(Vault.NoSigner.selector);
+        vault.claimDistribution(staker, 50e6, 10, proof);
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY), TEST_PQ_KEY)));
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
         vault.claimRoot(10);
+        vm.expectRevert(Vault.InvalidSignerEpoch.selector);
+        vault.claimDistribution(staker, 50e6, 10, proof);
+    }
+
+    /// A withdrawal or distribution claim the vault would never pay, for its proof, its signer or what was already
+    /// claimed, is refused for that reason inside the window and past the cap, which only then apply.
+    function test_aPaymentsOwnRefusalIsNamedBeforeTheWindowAndTheCap() public {
+        uint256 approval = _approvalLeaf(0, 100e6);
+        uint256 claim = _distributionLeaf(50e6);
+        _postTree(10);
+        bytes32[] memory proof = TreeBuilder.proof(keys, values, claim);
+        // Inside checkpoint 10's window.
+        vm.expectRevert(Vault.InvalidApprovalProof.selector);
+        _withdraw(0, 99e6, 10, approval);
+        vm.expectRevert(Vault.InvalidEntitlementProof.selector);
+        vault.claimDistribution(staker, 49e6, 10, proof);
+
+        // Checkpoint 10 pays the claim once its window has passed; a second claim of it is refused inside the
+        // next checkpoint's window as already paid.
+        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        vault.claimDistribution(staker, 50e6, 10, proof);
+        _postTree(11);
+        vm.expectRevert(abi.encodeWithSelector(Vault.NothingToClaim.selector, 50e6, 50e6));
+        vault.claimDistribution(staker, 50e6, 11, proof);
+
+        // A retired signer is named before checkpoint 11's window.
+        vm.prank(multisig);
+        vault.retireSigner();
+        vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
+        _withdraw(0, 100e6, 11, approval);
     }
 
     function test_anOlderCheckpointPastItsWindowPaysWhileANewerIsInsideItsOwn() public {
@@ -132,27 +165,29 @@ contract ChallengeWindowTest is WithdrawalTest {
         assertEq(usdc.balanceOf(staker), 5e6);
     }
 
-    function test_theCapRollsOverTwentyFourHourlyBuckets() public {
+    function test_aPaymentCountsAgainstTheCapForAtLeastTwentyFourHours() public {
         // 1_800_000_000 is a whole hour since the Unix epoch.
         uint256 start = block.timestamp;
         assertEq(start % 1 hours, 0);
         uint256 first = _approvalLeaf(0, 100_000e6);
         uint256 small = _approvalLeaf(1, 1e6);
         _postTree(10);
-        vm.warp(start + CHALLENGE_WINDOW);
+        // The first payment in the last second of its hour.
+        uint256 paidAt = start + 2 hours - 1;
+        vm.warp(paidAt);
         _withdraw(0, 100_000e6, 10, first);
         assertEq(store.youngCapRoom(), 0);
 
-        // A young checkpoint 23 hours on: the first hour's payment still counts while 24 hours hold it.
+        // A young checkpoint 23 hours on: 24 hours after the first payment it still counts.
         vm.warp(start + 23 hours);
         _postTree(11);
-        vm.warp(start + 25 hours - 1);
+        vm.warp(paidAt + 24 hours);
         vm.expectRevert(
             abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(11), start + 23 hours + YOUNG_FOR)
         );
         _withdraw(1, 1e6, 11, small);
-        // The hour of that payment leaves the 24 hourly buckets as the 25th hour from it starts.
-        vm.warp(start + 25 hours);
+        // The hour of that payment leaves the 25 hourly buckets as the 25th hour after it starts.
+        vm.warp(paidAt + 24 hours + 1);
         assertEq(store.youngCapRoom(), (HELD - 100_000e6) / 10);
         _withdraw(1, 1e6, 11, small);
         assertEq(store.youngCapRoom(), (HELD - 100_000e6) / 10 - 1e6);
@@ -206,7 +241,7 @@ contract ChallengeWindowTest is WithdrawalTest {
     }
 
     /// Over any run of withdrawals against a young checkpoint, spread over hours and past a day, each pays or is
-    /// refused as a model of the 24 hourly buckets says, and the room the store reports is the model's.
+    /// refused as a model of the 25 hourly buckets says, and the room the store reports is the model's.
     function testFuzz_theCapHoldsOverAnyRunOfPayments(uint256 seed) public {
         uint256 count = 8;
         uint256[] memory amounts = new uint256[](count);
@@ -217,14 +252,14 @@ contract ChallengeWindowTest is WithdrawalTest {
         uint256 posted = block.timestamp;
         _postTree(10);
         vm.warp(posted + CHALLENGE_WINDOW);
-        uint256[24] memory hours_;
-        uint256[24] memory paid;
+        uint256[25] memory hours_;
+        uint256[25] memory paid;
         for (uint256 i; i < count; ++i) {
             vm.warp(block.timestamp + uint256(keccak256(abi.encode(seed, "step", i))) % (6 hours));
             uint256 hour = block.timestamp / 1 hours;
             uint256 inWindow;
-            for (uint256 b; b < 24; ++b) {
-                if (hours_[b] + 24 > hour) inWindow += paid[b];
+            for (uint256 b; b < 25; ++b) {
+                if (hours_[b] + 25 > hour) inWindow += paid[b];
             }
             uint256 held = usdc.balanceOf(address(vault));
             uint256 cap = (held + inWindow) * CAP_BPS / 10_000;
@@ -239,8 +274,8 @@ contract ChallengeWindowTest is WithdrawalTest {
             }
             _withdraw(uint64(i), amounts[i], 10, i);
             if (young) {
-                if (hours_[hour % 24] != hour) (hours_[hour % 24], paid[hour % 24]) = (hour, 0);
-                paid[hour % 24] += amounts[i];
+                if (hours_[hour % 25] != hour) (hours_[hour % 25], paid[hour % 25]) = (hour, 0);
+                paid[hour % 25] += amounts[i];
             }
         }
     }
