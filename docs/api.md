@@ -78,19 +78,22 @@ Request and answer bodies are JSON, and a request with a body must send
 ### The log, seqs and offsets
 
 The server handles every valid instruction it receives. It records the processed commands in a
-public log in the order that they are processed. Each command carries a `seq` identifier, which
-represents the order of processing and starts at 0.
+public log in the order that they are processed. Each command carries a sequence number, `seq`,
+which gives its place in the order of processing and starts at 0. Each command also carries a
+timestamp, `ts`, the time at which the server processed it, which this page calls its sequenced
+time.
 
 Each command produces events, which describe its effects. An event is a JSON
 object whose `type` names it in snake case, such as `fill` or `order_rejected`. A rejection's
 `reason` is an object whose `kind` names it, such as
 `{"kind": "insufficient_margin", "equity": "…", "required": "…"}`.
 
-At regular intervals the enclave signs a checkpoint. A checkpoint names a seq and the state root at
-that seq, which is a Merkle root over the entire state. The log also holds each withdrawal
-authorisation that the enclave signs. A message's place in the log is its offset, written
-`<seq>:<index>`. Index 0 is the command. Any checkpoint and withdrawal authorisations that the
-server wrote at the same seq take the following indexes, in the order in which it wrote them.
+At regular intervals the enclave signs a checkpoint. A checkpoint names a sequence number and the
+state root after that command. The state root is a Merkle root over the entire state, a fingerprint
+of it. The log also holds each withdrawal authorisation that the enclave signs. A message's place in
+the log is its offset, written `<seq>:<index>`. Index 0 is the command. Any checkpoint and
+withdrawal authorisations that the server wrote at the same sequence number take the following
+indexes, in the order in which it wrote them.
 
 ### Errors
 
@@ -104,7 +107,7 @@ says so. The status code tells the client what kind of refusal it is.
 | 403 | The account may not make this request yet, for example because it has never been credited. A payout reissue that screening refuses carries `{"error": "access refused", "reason": "<reason>"}`. A stream connection from a browser origin that is not allowed is also refused with 403. |
 | 404 | No such resource: an account that has never been credited, a proof that no checkpoint holds yet, or a route that this server does not offer. A path that matches no route gets 404 with an empty body. |
 | 408 | The client did not send the body within `api.read_timeout`. |
-| 409 | The nonce is not the signer's next, with the next nonce in `expected`, or a copy of the same request is still being screened. |
+| 409 | The nonce is not the signing key's next, with the next nonce in `expected`, or a copy of the same request is still being screened. |
 | 413 | The body is larger than `api.max_body_bytes`. |
 | 415 | A request with a body did not send `Content-Type: application/json`. |
 | 422 | The body is JSON but does not match the route's request, for example because of an unknown or missing field. |
@@ -138,7 +141,7 @@ maximum `limit`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/v1/health` | Answers `ok` while the server runs |
-| GET | `/v1/status` | Whether the server takes orders, and if not, why not |
+| GET | `/v1/status` | Whether the server accepts orders, and if not, why not |
 | GET | `/v1/notice` | The operator's status notice |
 | GET | `/v1/markets` | Every market but a binary option's strikes, with its specification, state and pricing |
 | GET | `/v1/markets/{id}/marks` | One market's price history |
@@ -248,7 +251,7 @@ The account's key and each of its session keys count separately. A request that 
 carries the session key's own next nonce, which the same route returns for the session key's
 address.
 
-A request whose nonce is not the signer's next is refused with 409 and
+A request whose nonce is not the signing key's next is refused with 409 and
 `{"error": "invalid nonce", "expected": <n>}`. Once a request reaches the log, it uses its nonce,
 even if the engine then rejects it, so the same signed request can never take effect twice.
 
@@ -332,7 +335,7 @@ Before a signed request reaches the log, the server checks it in the following w
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
 - The server then screens certain requests, as [Screening](#screening) describes. They are orders,
-  multi-leg orders, pairs of linked orders, close-alls, take profit and stop loss requests,
+  multi-leg orders, pairs of linked orders, close-all requests, take profit and stop loss requests,
   withdrawals, declarations, sub-account openings and transfers.
 - A sub-account's request is screened as its owner's, and takes its owner's share of the screening
   capacity.
@@ -404,7 +407,7 @@ that the answer echoes.
 | `X-Engine-Signature` | The enclave's secp256k1 ECDSA signature over the digest below: 65 bytes, `r`, `s` and `v` with `v` 27 or 28, as `0x` hexadecimal. |
 | `X-Engine-Signature-PQ` | The enclave's ML-DSA-65 signature (FIPS 204, with an empty context) over the ASCII text `engine.hybrid.v1` followed by the digest below: 3,309 bytes as standard base64 with padding, 4,412 characters. |
 | `X-Engine-Time` | The server's time when it answered, in milliseconds since the Unix epoch. |
-| `X-Engine-Seq` | The seq of the last command that the log had stored when the server answered, or 0 before the first. |
+| `X-Engine-Seq` | The sequence number of the last command that the log had stored when the server answered, or 0 before the first. |
 | `X-Engine-Challenge` | The challenge the answer is signed under, as lower-case hexadecimal. |
 | `Cache-Control` | Always `no-store`, so that no cache keeps an answer bound to one request's challenge. The signature does not cover this header. |
 
@@ -416,7 +419,7 @@ widths given:
 3. The vault's address, 20 bytes.
 4. The challenge, 32 bytes.
 5. The time, as an unsigned 64-bit big-endian integer.
-6. The seq, as an unsigned 64-bit big-endian integer.
+6. The sequence number, as an unsigned 64-bit big-endian integer.
 7. The HTTP status, as an unsigned 16-bit big-endian integer.
 8. The SHA-256 hash of the method, a zero byte, and the path and query exactly as sent.
 9. The SHA-256 hash of the request body, which is empty when the request had none.
@@ -607,9 +610,10 @@ The new vault's servers run frozen until the public opening.
 
 A frozen server answers every client `POST` and `DELETE` with 503
 `the node is frozen for a move to a new vault and takes no client request`, and the request never
-reaches the log. Orders, cancels, closes, levels, session keys, eligibility declarations,
-withdrawals, payout reissues and simulated deposits are all refused. Reads, the stream,
-`POST /v1/admin` and `POST /v1/standby/vouch` answer as before.
+reaches the log. Orders, cancellations, requests to close positions, take profit and stop loss
+requests, session keys, eligibility declarations, withdrawals, payout reissues and simulated
+deposits are all refused. Reads, the stream, `POST /v1/admin` and `POST /v1/standby/vouch` answer as
+before.
 
 ### Browser origins
 
@@ -638,7 +642,7 @@ browser, is not affected. `/v1/admin` never sends these headers, so no web page 
 | --- | --- | --- |
 | GET | `/v1/markets` | Every market, with its specification, state and pricing |
 | GET | `/v1/markets/{id}/marks` | One market's price history |
-| GET | `/v1/status` | Whether the server takes orders, and if not, why not |
+| GET | `/v1/status` | Whether the server accepts orders, and if not, why not |
 | GET | `/v1/notice` | The operator's status notice |
 | GET | `/v1/benchmarks` | Benchmark interest rates and the next financing rollover |
 | GET | `/v1/benchmarks/schedule` | The rollover schedule, for the operator's benchmark worker |
@@ -684,9 +688,9 @@ normal margin applies again.
 minutes before each opening of its session. It also enters one for 30 minutes after the server
 resumes from a rollback, as the `rollback` of [Status notice](#status-notice) records.
 
-While the market is in the window, `open` is `false`. The market takes orders, cancels and level
-changes, and nothing executes. A market order waits, listed among the account's `orders` with `kind`
-`market`, and counts as a working order.
+While the market is in the window, `open` is `false`. The market accepts orders, cancellations and
+changes to take profit and stop loss levels, and nothing executes. A market order waits, listed
+among the account's `orders` with `kind` `market`, and counts as a working order.
 
 From `until`, the market reopens at its first price, called its reopening price. The waiting market
 orders, and the working orders and levels that the reopening price reaches, are processed against
@@ -827,8 +831,8 @@ Once the server has resumed from a rollback, the answer also holds `rollback`, t
 | `from_ms`, `to_ms` | The span of trading time rolled back: from the checkpoint's time to the time of the last command the cut dropped. Every trade and request in it is undone, so an order cancelled in it may be working again. |
 | `resumed_at_ms` | When the server resumed, which started every market's pre-open window for the window after a rollback that the protocol parameters name, 30 minutes at launch. |
 
-A client compares its own record with its account read once `rollback` appears or changes. The
-`notice` frames of the stream carry the same body, `rollback` included.
+A client compares its own record with its read of the account endpoint once `rollback` appears or
+changes. The `notice` frames of the stream carry the same body, `rollback` included.
 
 ### Benchmark rates
 
@@ -945,11 +949,12 @@ holds a member. Each entry gives:
 - the `binding_direction`, the direction in which a move hurts the unmatched exposure;
 - the credit, `offset`.
 
-New risk and withdrawals must meet the portfolio `initial_margin`. It charges each band at the rate
-that the account's volume tier sets, which is the market's rate less the tier's discount, and at
-least the tier's floor. A position alone therefore keeps its tier's leverage, while a hedged book
-can exceed it. A group takes no credit in the initial margin while a member that the account holds
-cannot trade, because its market is shut or has no price.
+An order that opens or adds to a position, and a withdrawal, must meet the portfolio
+`initial_margin`. It charges each band at the rate that the account's volume tier sets, which is the
+market's rate less the tier's discount, and at least the tier's floor. A position alone therefore
+keeps its tier's leverage, while a hedged book can exceed it. A group takes no credit in the initial
+margin while a member that the account holds cannot trade, because its market is shut or has no
+price.
 
 ### Previewing an order
 
@@ -973,7 +978,7 @@ price and the requirements that the fill leaves are not known until the reopenin
 
 In the window, the preview rejects the same orders that the order route rejects while an order waits
 for a price. That covers a buy in a knock-out market, which names a guaranteed stop, and an account
-with no free resting-order slot. It does not check the minimum order notional, which the route
+with no free working-order place. It does not check the minimum order notional, which the route
 checks at the price that the order quotes. The preview of a multi-leg order rejects a leg in the
 window, as the order does.
 
@@ -1047,9 +1052,9 @@ Both fields are `null` for an account that has not declared. The route answers f
 
 `GET /v1/accounts/{address}/history` returns an account's events from the server's history index,
 newest first, as `{"events": [...], "next": <cursor or null>, "retained_from_ms": <time or null>}`.
-Each event carries its `cursor`, the seq of the command that produced it and the event's index among
-that command's events, written `<seq>:<index>`. It also carries `ts`, the time at which the command
-was processed, and then the event's own fields.
+Each event carries its `cursor`, the sequence number of the command that produced it and the event's
+index among that command's events, written `<seq>:<index>`. It also carries `ts`, the time at which
+the command was processed, and then the event's own fields.
 
 `retained_from_ms` is where the history begins: the index holds every event from that time on, and
 none before it. It is the time of the newest command the index holds less `history.retention`, so it
@@ -1379,11 +1384,11 @@ An order whose legs all fill produces `multi_order_accepted`, then one `fill` fo
 {"type": "multi_order_accepted", "account": "0x…", "group": 4211, "legs": [[0, 90], [1, 91]]}
 ```
 
-`group` is the command's seq, and `legs` pairs each leg's index in the request with the `order_id`
-of its `fill`. Positions net per market, so a leg that trades a market the account already holds
-merges into that position. A group therefore names the order that opened or closed a leg, not a
-position. A client that shows a pair groups its fills by `group`, and closes the pair with another
-multi-leg order sized to match.
+`group` is the command's sequence number, and `legs` pairs each leg's index in the request with the
+`order_id` of its `fill`. Positions net per market, so a leg that trades a market the account
+already holds merges into that position. A group therefore names the order that opened or closed a
+leg, not a position. A client that shows a pair groups its fills by `group`, and closes the pair
+with another multi-leg order sized to match.
 
 An order that is rejected produces one `multi_order_rejected`. Its `leg` is the index of the leg
 whose rejection it is, or `null` when the order as a whole is rejected, and its `reason` is a
@@ -1395,8 +1400,8 @@ rejection reason:
 
 A rejected order leaves the account, its markets and the house as they were: no leg fills and
 nothing a leg changed stays. A request that the server refuses before it reaches the log uses no
-nonce. Nor does one that the engine rejects for a nonce that is not the signer's next, or for the
-protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any other
+nonce. Nor does one that the engine rejects for a nonce that is not the signing key's next, or for
+the protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any other
 `multi_order_rejected` in the log has used its nonce, including an expiry or screening rejection.
 
 ### Closing positions
@@ -1497,8 +1502,9 @@ the price moves. A bull knock-out gains when the underlying rises and its level 
 price. A bear knock-out gains when the underlying falls and its level lies above the price.
 
 Every answer shows a knock-out as the trader made it. A buy is a buy and the position is positive,
-in a bull market and in a bear market alike. This holds for the answer to every request that
-sequences a command, and for the account endpoint, the history, the quote ladder and the preview.
+in a bull market and in a bear market alike. This holds for the answer to every request that the
+server processes as a command, and for the account endpoint, the history, the quote ladder and the
+preview.
 
 The house figures count a knock-out market's positions in the underlying's direction, as the house
 holds them, so that a bull and a bear of one underlying net. Those figures are `/v1/house` and the
@@ -1509,8 +1515,9 @@ the position of a bear knock-out is held as a short in the underlying, and the b
 knock-out is recorded as a sale. A replay of the log therefore reproduces the signed roots.
 
 To open a position, send a market order with `side` `buy` that names the level as `stop_loss` and
-sets `guaranteed_stop` to true. A knock-out market takes market orders only. An order that adds to a
-position names the level that the position already holds, and no request moves the level afterwards.
+sets `guaranteed_stop` to true. A knock-out market accepts market orders only. An order that adds to
+a position names the level that the position already holds, and no request moves the level
+afterwards.
 
 The level must lie at least as far away as each of two distances:
 
@@ -1620,7 +1627,7 @@ yes, at the yes bid. `kind.quoted` is the yes price the client expects. A fill c
 `binary_filled`. It holds the yes `price` at which the fill dealt, the change in the account's
 `cash`, and the contracts `held` after it, positive for yes and negative for no.
 
-A binary takes market orders only, with no `take_profit`, `stop_loss`, `trail_bps` or
+A binary accepts market orders only, with no `take_profit`, `stop_loss`, `trail_bps` or
 `guaranteed_stop`. It has no preview, no quote ladder and no position map, and each of those answers
 that the market is a binary. An order that the binary rules reject produces `order_rejected` with
 this reason:
@@ -1673,7 +1680,7 @@ that paid it. The engine lists a ladder with `binary_listed` for each strike.
 | `underlyings[].volatility` | The operator's level: `level_bps`, in basis points of one (4500 is 45 volatility points), `set_at_ms`, `staleness_ms`, `shortest_staleness_ms`, `prices`, whether it still prices under that model, `prices_until_ms`, and the `floor_bps` and `ceiling_bps` it is bound to. `staleness_ms` and the bounds are those of the model the underlying is quoted under: the parameters' while they name it, and after a notice dropped it the newest model a listed strike was listed with. `shortest_staleness_ms` is the least of that model's and every listed strike's own model, since a strike keeps the model it was listed with: set the level again within it for every strike to keep trading. Absent until one is set. While `prices` is false nothing on the underlying trades, and a strike listed under a shorter staleness stops at `set_at_ms + shortest_staleness_ms` while it is still true. |
 | `underlyings[].vol_range` | The least and most a set of the level may take now, `min_bps` and `max_bps`: the underlying's bounds narrowed by its steps over the last minute and the last hour. Absent while no terms or listed series name a model of the underlying. |
 | `underlyings[].expiries` | Each listed expiry, with its `kind` (`daily` or `weekly`), `expiry_ms`, `cutoff_ms`, from which nothing trades, and the settlement window's `settlement_window_start_ms` and `settlement_window_ms`. |
-| `expiries[].strikes` | Each strike's `market`, `symbol` and `strike`, its `yes` and `no` prices, each with `bid`, `ask` and `mid` in US dollars, whether it is `tradable` now and, when not, its `reason`: `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. The last means the strike or its underlying takes no new risk, by its own flag, every market's or a restriction, so only a sale of what is held trades; its prices are shown. Prices are absent while it has no quote. `capacity` gives the whole contracts a buy of `yes` and of `no` still takes under the caps, and is absent while the strike takes no buy. |
+| `expiries[].strikes` | Each strike's `market`, `symbol` and `strike`, its `yes` and `no` prices, each with `bid`, `ask` and `mid` in US dollars, whether it is `tradable` now and, when not, its `reason`: `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. The last means the strike or its underlying accepts no new risk, by its own flag, every market's or a restriction, so only a sale of what is held trades; its prices are shown. Prices are absent while it has no quote. `capacity` gives the whole contracts a buy of `yes` and of `no` still takes under the caps, and is absent while the strike takes no buy. |
 
 ## Sub-accounts
 
@@ -1703,7 +1710,7 @@ retry.
 
 A sub-account's standing is its owner's. The account endpoint's `volume` and `toxicity` for a
 sub-account are its owner's, counted across every account of the owner. The owner alone holds the
-MONKEY entitlement that its accounts' losses earn. Each account still has its own resting-order
+MONKEY entitlement that its accounts' losses earn. Each account still has its own working-order
 limit and request rate, at the owner's tier.
 
 Both routes answer 501 `sub-accounts are not available` while the log records no sub-account
@@ -1920,12 +1927,12 @@ holds the `signer`, its `signer_epoch`, `issued_at` and `expires_at` in Unix sec
 `checkpoint_seq`, `checkpoint_root` and `siblings` that prove the approval against an accepted
 checkpoint. An authorisation is valid for 24 hours.
 
-`signature` is the signer's ECDSA signature over the vault's EIP-712 digest of the withdrawal.
-`pq_signature` is the signer's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed
-by the same digest, as standard base64 with padding.
+`signature` is the signing key's ECDSA signature over the vault's EIP-712 digest of the withdrawal.
+`pq_signature` is the signing key's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1`
+followed by the same digest, as standard base64 with padding.
 
 The vault's `withdraw` takes both. It takes `signature` as its `signature`, and the 3,309 bytes that
-`pq_signature` decodes to as its `pqSignature`. It pays only when both verify under the signer
+`pq_signature` decodes to as its `pqSignature`. It pays only when both verify under the signing key
 epoch's pair. Every authorisation carries both signatures, including a reissued one.
 
 The server may run daily operator turns with more than one member. An approval whose next signature
@@ -2014,7 +2021,7 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 | `account` | The account. |
 | `entitled` | The cumulative amount at that checkpoint, in MONKEY base units or USDC base units. |
 | `siblings` | The sibling hashes from the root down to the account's leaf. |
-| `accepted_seq` | The latest checkpoint the server has seen the vault record under the current signer, or `null`. |
+| `accepted_seq` | The latest checkpoint the server has seen the vault record under the current signing key, or `null`. |
 | `newest_seq`, `newest_entitled` | The newest checkpoint, and the amount it holds. |
 | `claimable` | Whether the proof is at `accepted_seq`, so the vault accepts it from `payable_from`. |
 | `payable_from` | When `accepted_seq`'s challenge window ends, in Unix seconds, while `claimable` is true; otherwise `null`. |
@@ -2198,7 +2205,8 @@ holds `notes_subscribed`, with the holding's `claim` after it.
 A redemption queues `amount` of the claim until the redemption notice has run. `whole: true`, or an
 amount of at least the claim as last accrued, takes the whole claim. A whole redemption also takes
 the coupon of each epoch's end that it waits through. A client that means the whole claim sets
-`whole`, because an epoch's end can accrue the claim between the account read and the request.
+`whole`, because an epoch's end can accrue the claim between the read of the account endpoint and
+the request.
 
 A subscription with `whole` is refused with 400. An account with a redemption queued cannot
 subscribe until the redemption is paid. The answer holds `notes_redemption_queued`, with its
@@ -2309,7 +2317,7 @@ answers 503 with `Retry-After` until the first full scan.
 | `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps`, `guaranteed_stop` or futures `contracts`, with `effective_at`. |
 | `score_rules` | The toxicity score's fixed constants. |
 | `house_loss` | The house's loss to its clients over the trailing day, `loss`, from the start of its window, `since`, and the stress `level` that the loss sets in every market. |
-| `governance` | Present while votes of the operator rotation govern the settings. It names the vote contract, each passed change waiting with its `applies_at`, and each restriction in force with its `expires_at`. |
+| `governance` | Present while votes of the operator rotation govern the settings. It names the vote contract, each passed change waiting with its `applies_at`, and each current restriction with its `expires_at`. |
 | `pending_ceiling` | A pending change to a market's closing spread cap, with its time. |
 | `operator_faults` | The fault proof contract, its penalty, and when each penalised member's penalty started. |
 | `guaranteed_stops` | The house's guaranteed stops together: `worst_case`, their notional at their levels times each market's gap budget, in US dollars, and `cap`, the total cap it is held to. |
@@ -2387,12 +2395,12 @@ that the engine enforces.
 | `turns` | The turn history, newest first, as `records` with `next`, and `truncated` and `retained_from_seq` once older records have been dropped. |
 | `api_hostname` | The API hostname that the registry records for the current operator, with the finalised block it was read at. Clients reconnect there after a handover. Absent when it cannot be read. |
 | `enclave` | This server's enclave address, which signs every answer. |
-| `signer` | The vault's signer epoch and the key it names, where the server reads them. |
+| `signer` | The vault's signer epoch and the signing key that it names, where the server reads them. The vault starts a new signer epoch each time that it installs a signing key. |
 
-The turn history takes `before`, a seq from a previous page's `next`, and `limit`, from 1 to 100,
-with a default of 20. Each record is one mirrored assignment, with the admin key pair its set named
-in `admin_key` and `admin_pq_key_id`. A turn that the engine rejected when it came due keeps its
-record, with `refused` set and `applies_at` null.
+The turn history takes `before`, a sequence number from a previous page's `next`, and `limit`, from
+1 to 100, with a default of 20. Each record is one mirrored assignment, with the admin key pair its
+set named in `admin_key` and `admin_pq_key_id`. A turn that the engine rejected when it came due
+keeps its record, with `refused` set and `applies_at` null.
 
 `GET /v1/operators` lists the operator registry's approved candidates, at most 100, in registration
 order. Each candidate gives these fields:
@@ -2518,8 +2526,8 @@ the vault's latest checkpoint. `engine replay` reads the log this way with
 `--log <public URL>/log/<chain id>/<vault>/ --seq <latestSeq> --state-root <latestRoot>`.
 
 `engine exit-proof` reads it with the exit's checkpoint in place of the latest. Once the exit has
-started, that is `--seq <exitSeq> --state-root <exitRoot>`. Before the exit, it is the seq and root
-that the checkpoint store's `latestPastWindow()` gives.
+started, that is `--seq <exitSeq> --state-root <exitRoot>`. Before the exit, it is the sequence
+number and root that the checkpoint store's `latestPastWindow()` gives.
 
 ### Daily snapshots
 
@@ -2563,7 +2571,7 @@ every number big-endian:
 `signature` is the enclave key's 65-byte ECDSA signature over the digest, in hex. `pq_public_key` is
 the ML-DSA-65 public key in base64. `pq_signature` is its ML-DSA-65 signature, in base64, over the
 text `engine.hybrid.v1` followed by the digest. A verifier takes `pq_public_key` only when its id is
-the one it expects of the signer, as the vault's signer epoch names it.
+the one it expects of the signing key, as the vault's signer epoch names it.
 
 Older snapshots have fewer fields:
 
@@ -2579,7 +2587,7 @@ serving it.
 
 A server with `[archive]` uploads each snapshot to the bucket as soon as it is published, under
 `snapshots/<chain id>/<vault>/<file>`, with its bytes as the file holds them. The server removes a
-snapshot from its host once the bucket holds it and it is stamped more than
+snapshot from its host once the bucket holds it and it is timestamped more than
 `daily_snapshots.local_window`, 30 days, before the newest. It keeps the newest such snapshot. The
 manifest keeps listing every snapshot.
 
@@ -2610,7 +2618,7 @@ can also carry signed frames, executable quotes, the operating status and the st
 
 | Parameter | Meaning |
 | --- | --- |
-| `from` | Starts at the first message of this seq. `from=0` is the whole log. |
+| `from` | Starts at the first message of this sequence number. `from=0` is the whole log. |
 | `after` | Resumes after this offset, the `offset` of the last message received. |
 | `signed` | `1` sends each message in a signed frame, with heartbeats. It requires `challenge`. |
 | `challenge` | 64 hexadecimal characters of fresh randomness, which every frame is signed under. It requires `signed=1`. |
@@ -2623,9 +2631,9 @@ from storage from that point, then continues live. `from` and `after` together a
 as is any other value that breaks the rules above.
 
 A server may hold only the newest segments of the log, with the older ones in the archive. A `from`
-or `after` that falls before the first seq the server holds is refused with 400, naming that seq and
-the archive. The client then reads the earlier part from `/v1/archive/{file}` and resumes with
-`after`.
+or `after` that falls before the first sequence number that the server holds is refused with 400,
+naming that sequence number and the archive. The client then reads the earlier part from
+`/v1/archive/{file}` and resumes with `after`.
 
 A connection that falls behind reads from storage again rather than being dropped. Its read from
 storage may reach a segment that the server's host no longer holds, as when the server keeps only a
@@ -2639,14 +2647,14 @@ Each message carries its `offset` and a `type`:
 
 | `type` | Content |
 | --- | --- |
-| `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. A seal with an `epoch` is in the `engine.command-origin.seal.v2` format, which also signs the command's seq and that vault signer epoch. |
-| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends; `v3`, what the `engine.checkpoint.v3` digest signs beside them: the cumulative command `prefix` after `seq`, the `stamp` of the command at `seq` in milliseconds, the `inputs` digest, zero, the signer `epoch`, the `assignment` (`turn`, `position`, `release` and `generation`, zero while no turn runs), the `seal_link` after the command at `seq` and the `points` root over the prefix points from `parent`; and `pq_signature`, the enclave's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same digest `signature` signs, as standard base64 with padding: the vault's checkpoint store takes the checkpoint only when both verify under its signer epoch's pair. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
+| `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. A seal with an `epoch` is in the `engine.command-origin.seal.v2` format, which also signs the command's sequence number and that vault signer epoch. |
+| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its signing key, `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends; `v3`, what the `engine.checkpoint.v3` digest signs beside them: the cumulative command `prefix` after `seq`, the `stamp` of the command at `seq` in milliseconds, the `inputs` digest, zero, the signer `epoch`, the `assignment` (`turn`, `position`, `release` and `generation`, zero while no turn runs), the `seal_link` after the command at `seq` and the `points` root over the prefix points from `parent`; and `pq_signature`, the enclave's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same digest `signature` signs, as standard base64 with padding: the vault's checkpoint store takes the checkpoint only when both verify under its signer epoch's pair. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
 | `withdrawal` | A signed withdrawal authorisation, in the form the payouts route gives it. |
-| `pq` | The signer's ML-DSA-65 seal over the commands through `seq`: its `signer` and `domain`, the `link` of the command seal chain and the cumulative command `prefix` after that command, `previous`, the seq the signer's seal before it names, absent for its first, and the base64 `signature` over the text `engine.hybrid.v1` and the seal's digest. It may follow commands after the one it names. |
+| `pq` | The signing key's ML-DSA-65 seal over the commands through `seq`: its `signer` and `domain`, the `link` of the command seal chain and the cumulative command `prefix` after that command, `previous`, the sequence number that the signing key's seal before it names, absent for its first, and the base64 `signature` over the text `engine.hybrid.v1` and the seal's digest. It may follow commands after the one it names. |
 | `mac` | The enclave's journal MAC at the end of a batch, `tag` in hex, over its place in the log, the command seal chain's link and the bytes of every line since the `mac` line before it: only the enclave can check it, and a client copies it, and every line, as it is. |
-| `signer` | A signer's ML-DSA-65 public key in base64, `pq_public_key`, before its first seal in each segment of the log. A client takes it only under the key id it expects of the signer, from an attestation. |
+| `signer` | A signing key's ML-DSA-65 public key in base64, `pq_public_key`, before its first seal in each segment of the log. A client takes it only under the key id it expects of the signing key, from an attestation. |
 
-The first command in a log has seq 0. A command message looks like this:
+The first command in a log has `seq` 0. A command message looks like this:
 
 ```json
 {"offset": "16:0", "type": "command", "seq": 16, "ts": 1795006113530,
@@ -2759,7 +2767,7 @@ the start and whenever it changes. With `notice=1`, it receives the body of `GET
 `"type": "notice"`, in the same way. Both are checked every `api.quote_interval`.
 
 With `heads=1`, the connection also receives each signed log head as a `log_head` message, which
-members of the operator rotation relay. It carries the head, its signer `epoch`, its ECDSA
+members of the operator rotation relay. It carries the head, its signer epoch, `epoch`, its ECDSA
 `signature` in hex and its ML-DSA-65 `pq_signature` in base64. The ML-DSA signature signs the head's
 digest. The ECDSA signature signs that digest bound to the ML-DSA signature's keccak-256, so a
 member takes a head only when both verify.
