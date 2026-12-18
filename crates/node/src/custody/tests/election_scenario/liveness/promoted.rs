@@ -59,7 +59,7 @@ alloy::sol! {
     function latestSeq() external view returns (uint64);
 }
 
-/// How long a promoted member may take from the promotion to its first fill: the start budget the
+/// How long a promoted member may take from the promotion to its first order: the start budget the
 /// criterion's bound adds to the detection window.
 const START_BUDGET: Duration = Duration::from_secs(60);
 /// Boundaries closer than this when the leg starts are waited out, so the leg runs inside one turn.
@@ -241,13 +241,15 @@ async fn run() -> anyhow::Result<()> {
         seats[p].name
     );
 
-    // The promoted member serves from its copy under its standby key. Its cut dropped A's commands past A's last seal,
-    // a rollback, so every market is in its window and the order it takes waits.
+    // The promoted member serves from its copy. Its cut dropped A's commands past its last seal: every market is in a
+    // window, so the order it takes waits.
     let promoted = seats[p].client(vault)?;
     let (first_order, order_events) = timeout(START_BUDGET, async {
         loop {
             seats[p].check()?;
-            if let Ok(events) = promoted.order(&trader, Side::Sell, "1").await {
+            if let Ok(events) = promoted.order(&trader, Side::Sell, "1").await
+                && events.iter().any(|event| matches!(event, Event::OrderAccepted { .. }))
+            {
                 return anyhow::Ok((Instant::now(), events));
             }
             sleep(Duration::from_millis(250)).await;
@@ -255,20 +257,18 @@ async fn run() -> anyhow::Result<()> {
     })
     .await
     .with_context(|| format!("{} took no order within the start budget", seats[p].name))??;
-    let start = first_order - promoted_at;
     let since_head = Duration::from_secs(now_s().saturating_sub(last_head.postedAt));
     println!(
         "PASS: {}'s first order came {:.1} s after the promotion, {:.1} s after A's last head at seq {}, within \
          (misses + 1) x interval + the start budget = {:?}",
         seats[p].name,
-        start.as_secs_f64(),
+        (first_order - promoted_at).as_secs_f64(),
         since_head.as_secs_f64(),
         last_head.seq,
         window + START_BUDGET
     );
     ensure!(since_head <= window + START_BUDGET, "the first order came {since_head:?} after A's last head");
     rollback::opened_the_windows(&promoted, seats[p].name, &order_events).await?;
-
     // While finality is held it posts no checkpoint, though it trades and its relayer is funded: nothing
     // of its relayer's is in the pool, and with one block after the promotion, which is still not final,
     // nothing of its relayer's lands.

@@ -2,8 +2,9 @@
 //! a start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`), so a crash anywhere
 //! between the cut and that record, or a standby's cut before the start under the new key, still reopens every
 //! market through its rollback window. The record is host storage: it is honoured only for a checkpoint the copy
-//! holds, at the stamp its command carries, with nothing but the node's own admin commands after it, so a host that
-//! forges one can at most hold the markets in a window, as stopping the node would.
+//! holds at its root, or for a promotion's cut, which names a root of none, a seal the copy holds at its seq, at the
+//! stamp its command carries, with nothing but the node's own admin commands after it, so a host that forges one can
+//! at most hold the markets in a window and name its span, as stopping the node would.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -19,6 +20,10 @@ use crate::standby::cut::sync;
 
 /// The file beside the copy holding a rollback its log has yet to record.
 const RECORD: &str = "rollback.json";
+
+/// The root a promotion's rollback carries on disk: the cut copy's state root at the seal is not known until it
+/// replays, so the start that records the rollback takes it from its replica (`with_state_root`), never from the file.
+const ROOT_UNKNOWN: B256 = B256::ZERO;
 
 /// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
 /// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
@@ -55,13 +60,8 @@ fn dropped_span(dir: &Path, seq: u64) -> anyhow::Result<Option<(i64, i64)>> {
     Ok(Some((from_ms, to_ms)))
 }
 
-/// The root a promotion's rollback carries until the cut copy has replayed and its state root at the seal is known
-/// (`keep_seal_rollback`, `set_seal_root`).
-const ROOT_UNKNOWN: B256 = B256::ZERO;
-
 /// Keeps the rollback a promotion's cut back to the command at `seq`, its predecessor's last seal, makes beside the
-/// copy in `dir`, if the cut drops a command: called before the cut runs. The state root at `seq` is known only once
-/// the cut copy replays, so the record carries no root until `set_seal_root`.
+/// copy in `dir`, if the cut drops a command: called before the cut runs. The record carries no root (`ROOT_UNKNOWN`).
 /// Error cases:
 /// - as `dropped_span` and `mark_rollback`
 pub(crate) fn keep_seal_rollback(dir: &Path, seq: u64) -> anyhow::Result<()> {
@@ -69,17 +69,13 @@ pub(crate) fn keep_seal_rollback(dir: &Path, seq: u64) -> anyhow::Result<()> {
     mark_rollback(dir, Rollback { checkpoint_seq: seq, checkpoint_root: ROOT_UNKNOWN, from_ms, to_ms })
 }
 
-/// Sets `root`, the state root at `seq`, on the rollback a promotion's cut to `seq` kept beside the copy in `dir`, if
-/// it kept one that has no root yet.
-/// Error cases:
-/// - the record cannot be read or rewritten
-pub(crate) fn set_seal_root(dir: &Path, seq: u64, root: B256) -> anyhow::Result<()> {
-    match pending_rollback(dir)? {
-        Some(held) if held.checkpoint_seq == seq && held.checkpoint_root == ROOT_UNKNOWN => {
-            mark_rollback(dir, Rollback { checkpoint_root: root, ..held })
-        }
-        _ => Ok(()),
+/// `rollback` with the state root of the copy a promoted start resumes from, `root`, when the record names no root and
+/// the copy ends at its seq `tip`; otherwise as it is. `root` is read only then.
+pub(crate) fn with_state_root(rollback: Rollback, tip: Option<u64>, root: impl FnOnce() -> B256) -> Rollback {
+    if rollback.checkpoint_root == ROOT_UNKNOWN && tip == Some(rollback.checkpoint_seq) {
+        return Rollback { checkpoint_root: root(), ..rollback };
     }
+    rollback
 }
 
 /// Keeps the rollback cutting the log in `dir` back to `to` makes beside it (`cut_rollback`, `mark_rollback`), if
@@ -136,19 +132,19 @@ pub(crate) fn clear_rollback(dir: &Path) -> anyhow::Result<()> {
 /// How a rollback kept beside a copy stands against the log in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// The log holds its checkpoint as it names it, or a seal of its signer at the seq a promotion's cut names, with
+    /// The log holds its checkpoint as it names it, or for a record naming no root a checkpoint or seal at its seq, with
     /// only the node's own unsigned admin commands after it, which a start queues ahead of the record (an
     /// activation, a genesis): it describes the cut this log came from.
     Stands,
-    /// The log holds its checkpoint as it names it and has gone on past it without recording it, as when the
+    /// The log holds its anchor as `Stands` describes and has gone on past it without recording it, as when the
     /// resumption came under a version that records none.
     Overtaken,
-    /// The log holds no checkpoint at its seq and root, or the command there has another stamp.
+    /// The log holds no anchor `Stands` describes, or the command there has another stamp.
     Refused,
 }
 
 /// How `rollback` stands against the log in `dir`: whether the log holds its checkpoint at its seq and root, or, where
-/// it holds no checkpoint at that seq, as a promotion's cut leaves it, a `pq` seal there, the command there stamped at
+/// it names none, as a promotion's cut does, a checkpoint or a `pq` seal at its seq, the command there stamped at
 /// its start, and what follows it.
 /// Error cases:
 /// - the log cannot be read from the checkpoint's command on
@@ -157,6 +153,7 @@ pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Resu
     // Whether the log holds a checkpoint at the seq, and one at its root; whether it holds a seal there.
     let (mut checkpoint, mut root_held, mut sealed) = (false, false, false);
     let root = rollback.checkpoint_root.to_string();
+    let root_unknown = rollback.checkpoint_root == ROOT_UNKNOWN;
     SegmentedLog::open_from(dir, Offset::start_of(rollback.checkpoint_seq), |entry| {
         match entry {
             LogEntry::Command(command) if command.sequenced.seq == rollback.checkpoint_seq => {
@@ -166,14 +163,15 @@ pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Resu
                 only_admin &= matches!(command.sequenced.cmd, Command::Admin(_));
             }
             LogEntry::Checkpoint(held) if held.seq == rollback.checkpoint_seq => {
-                (checkpoint, root_held) = (true, root_held || held.root.eq_ignore_ascii_case(&root));
+                (checkpoint, root_held) = (true, root_held || root_unknown || held.root.eq_ignore_ascii_case(&root));
             }
             LogEntry::Pq(seal) if seal.seq == rollback.checkpoint_seq => sealed = true,
             _ => {}
         }
         Ok(())
     })?;
-    let anchored = if checkpoint { root_held } else { sealed };
+    // A root the record names must be a checkpoint's; one it does not, a promotion's, is anchored by either.
+    let anchored = if root_unknown { checkpoint || sealed } else { root_held };
     Ok(match (stamped && anchored, only_admin) {
         (false, _) => Standing::Refused,
         (true, true) => Standing::Stands,
@@ -223,40 +221,45 @@ mod tests {
         assert_eq!(standing, Standing::Overtaken, "a command the node did not queue first");
     }
 
-    /// A promotion's rollback keeps the span its cut drops with no root, which is set once.
+    /// A promotion's rollback keeps the span its cut drops with no root, which a start takes from the replica it
+    /// resumes from, only when the replica ends at the record's seq.
     #[test]
-    fn a_promotions_record_keeps_its_span_and_takes_its_root_once() {
+    fn a_promotions_record_keeps_its_span_and_takes_its_root_from_a_replica_at_its_seq() {
         let dir = log("rollback-record-promotion", &[], None, true);
         keep_seal_rollback(&dir, 0).unwrap();
         let kept = pending_rollback(&dir).unwrap().expect("commands follow seq 0");
         assert_eq!(kept, Rollback { checkpoint_seq: 0, checkpoint_root: B256::ZERO, from_ms: 0, to_ms: 1 });
-        set_seal_root(&dir, 1, B256::repeat_byte(3)).unwrap();
-        assert_eq!(pending_rollback(&dir).unwrap(), Some(kept.clone()), "another seq's root is not this record's");
-        set_seal_root(&dir, 0, B256::repeat_byte(3)).unwrap();
-        set_seal_root(&dir, 0, B256::repeat_byte(4)).unwrap();
-        let held = Rollback { checkpoint_root: B256::repeat_byte(3), ..kept };
-        assert_eq!(pending_rollback(&dir).unwrap(), Some(held), "a root once set stays");
-        keep_seal_rollback(&dir, 1).unwrap();
-        assert_eq!(pending_rollback(&dir).unwrap().map(|r| r.checkpoint_seq), Some(0), "no command follows seq 1");
+        let root = || B256::repeat_byte(5);
+        let named = with_state_root(kept.clone(), Some(0), root);
+        assert_eq!(named, Rollback { checkpoint_root: root(), ..kept.clone() });
+        assert_eq!(with_state_root(kept.clone(), Some(3), || panic!("read at another seq")), kept);
+        assert_eq!(with_state_root(kept.clone(), None, || panic!("read with no tip")), kept);
+        assert_eq!(with_state_root(named.clone(), Some(0), || panic!("read for a known root")), named);
         let whole = log("rollback-record-whole", &[], None, true);
         keep_seal_rollback(&whole, 1).unwrap();
         assert_eq!(pending_rollback(&whole).unwrap(), None, "a cut that drops nothing keeps nothing");
     }
 
-    /// A rollback to a log's last command stands on a checkpoint there by its root, and where the log holds none, as a
-    /// promotion's cut leaves it, on a seal there.
+    /// A rollback to a log's last command stands on a checkpoint there by its root; one naming no root, as a promotion's
+    /// does, on a checkpoint or a seal there; a root the log's checkpoint lacks is refused whatever seals it holds.
     #[test]
-    fn a_record_stands_on_a_seal_only_where_the_log_holds_no_checkpoint_at_its_seq() {
+    fn a_record_naming_no_root_stands_on_a_seal_and_one_naming_a_root_on_its_checkpoint() {
         let standing = |label: &str, sealed: Option<u64>, checkpoint: bool, root: u8| {
             let rollback = Rollback { checkpoint_root: B256::repeat_byte(root), ..rollback(1, 1, 9) };
             rollback_standing(&log(label, &[], sealed, checkpoint), &rollback).unwrap()
         };
         assert_eq!(standing("rollback-record-root", Some(1), true, 1), Standing::Stands, "the checkpoint's root");
         assert_eq!(standing("rollback-record-other-root", Some(1), true, 3), Standing::Refused, "a seal is no root");
-        assert_eq!(standing("rollback-record-seal", Some(1), false, 3), Standing::Stands, "the seal anchors it");
-        assert_eq!(standing("rollback-record-neither", None, false, 3), Standing::Refused, "no seal, no checkpoint");
         assert_eq!(
-            standing("rollback-record-other-seq", Some(0), false, 3),
+            standing("rollback-record-seal-root", Some(1), false, 3),
+            Standing::Refused,
+            "a root with no checkpoint"
+        );
+        assert_eq!(standing("rollback-record-seal", Some(1), false, 0), Standing::Stands, "the seal anchors it");
+        assert_eq!(standing("rollback-record-unknown", None, true, 0), Standing::Stands, "a checkpoint anchors it");
+        assert_eq!(standing("rollback-record-neither", None, false, 0), Standing::Refused, "no seal, no checkpoint");
+        assert_eq!(
+            standing("rollback-record-other-seq", Some(0), false, 0),
             Standing::Refused,
             "a seal at another seq"
         );

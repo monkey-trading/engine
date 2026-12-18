@@ -1,4 +1,5 @@
-//! The resumption after a rollback: a start that cut its log back to a checkpoint, dropping commands after it,
+//! The resumption after a rollback: a start that cut its log back to a checkpoint, or a promoted member's to its
+//! predecessor's last seal, dropping commands after it,
 //! sequences `ResumeAfterRollback` naming the checkpoint before any other command, so the engine records the
 //! rollback for clients and every market reopens through its pre-open window (`engine_core::pre_open`).
 
@@ -49,7 +50,9 @@ impl Sequencer {
             info!(checkpoint, "the log records the rollback kept beside it");
             return crate::standby::clear_rollback(dir);
         }
-        match crate::standby::rollback_standing(dir, &rollback)? {
+        // Held to the record as the host stores it: a promotion's names no root, which its start took from its replica.
+        let stored = crate::standby::pending_rollback(dir)?.unwrap_or_else(|| rollback.clone());
+        match crate::standby::rollback_standing(dir, &stored)? {
             Standing::Stands => return self.resume_after_rollback(rollback),
             Standing::Overtaken => info!(checkpoint, "the log went on past the rollback kept beside it, unrecorded"),
             Standing::Refused => warn!(

@@ -75,7 +75,7 @@ pub(super) async fn serve_node(
     let opened = staged(move || async move {
         // A member's start read the chain and sampled trusted time before it connected for the tail:
         // from the confirmation to its first command it reads neither (`ready`).
-        let (replica, taken, mut ready, warm) = match member_start.map(|start| *start) {
+        let (mut replica, taken, mut ready, warm) = match member_start.map(|start| *start) {
             Some(Start { replica, store, ready, moved, feeds }) => {
                 info!(after = moved.after, entries = moved.entries, bytes = moved.bytes, "starting from the replica");
                 (Some(replica), Some(store), Some(ready), feeds)
@@ -110,9 +110,9 @@ pub(super) async fn serve_node(
         let mut rollback = None;
         if replica.is_none() {
             rollback = keys::cut_to_finalized_anchor(cfg, &key).await?;
-        } else if ready.as_ref().is_some_and(|ready| ready.promoted.is_some()) {
-            // A promoted member's cut to its predecessor's last seal kept its rollback beside the copy.
-            rollback = crate::standby::pending_rollback(&cfg.node.log_dir)?;
+        } else if let Some(replica) = replica.as_mut().filter(|_| ready.as_ref().is_some_and(|r| r.promoted.is_some()))
+        {
+            rollback = super::required::promoted_rollback(cfg, replica)?;
         }
 
         // The relay fetches in the background, so the API serves the attestation while it is pending.

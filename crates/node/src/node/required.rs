@@ -1,5 +1,5 @@
 //! What a start queues before any other command: the config's toxicity weighting on an older log's parameters,
-//! the newest protocol version, the genesis, and the record of a rollback a cut back to a checkpoint made.
+//! the newest protocol version, the genesis, and the record of a rollback a cut back to a checkpoint or, for a promotion, a seal made.
 
 use anyhow::Context;
 use engine_core::emissions::EmissionSchedule;
@@ -42,4 +42,18 @@ fn resume(cfg: &NodeConfig, seq: &mut Sequencer, rollback: Option<Rollback>) -> 
     let Some(rollback) = rollback else { return Ok(()) };
     seq.resume_kept_rollback(&cfg.node.log_dir, rollback)
         .inspect_err(|e| error!(alert = "rollback_resumption_failed", "refusing to serve: {e:#}"))
+}
+
+/// The rollback a promoted member's cut to its predecessor's last seal kept beside the copy, if any, with the state root
+/// its replica stands at: the record names none, and the state the member resumes from is the replica's when it ends at
+/// the seal.
+/// Error cases:
+/// - the record cannot be read
+pub(super) fn promoted_rollback(
+    cfg: &NodeConfig,
+    replica: &mut crate::node::member::Replica,
+) -> anyhow::Result<Option<Rollback>> {
+    let Some(kept) = crate::standby::pending_rollback(&cfg.node.log_dir)? else { return Ok(None) };
+    let tip = replica.follower.replica().last_seq();
+    Ok(Some(crate::standby::with_state_root(kept, tip, || replica.follower.state_root())))
 }

@@ -22,7 +22,7 @@ use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::sequencer::withdrawal_scenario::{CHILD_ALERTS, CHILD_CONFIG, CHILD_FEED, CHILD_LAUNCH_DIGEST, CHILD_TEST};
 use crate::standby_key::StandbyKeys;
 use crate::tee::sealing::Release;
-use crate::test_support::{ANVIL_CONFIG, keep_scratch, quiet_addr, scratch_dir};
+use crate::test_support::{ANVIL_CONFIG, DEV_CONFIG, keep_scratch, quiet_addr, scratch_dir};
 
 /// How long a node gets to serve its API after it starts.
 const SERVE_WAIT: Duration = Duration::from_secs(120);
@@ -316,6 +316,9 @@ fn write_config(
     cfg["operator"]["rotation_enabled"] = true.into();
     let public = admin.verifying_key().to_sec1_point(false);
     cfg["operator"]["public_key"] = format!("0x{}", hex::encode(public.as_bytes())).into();
+    // A hybrid operator: its log reaches the versions from `V108`, which the rollback window of a promotion's cut needs.
+    let dev: toml::Value = toml::from_str(&std::fs::read_to_string(DEV_CONFIG)?)?;
+    cfg["operator"]["pq_public_key"] = serde_json::to_value(&dev["operator"]["pq_public_key"])?;
     cfg["tee"]["use_published_mock_key"] = false.into();
     cfg["tee"]["sealing"] = json!({
         "dir": path_of("keys"),

@@ -960,8 +960,9 @@ Known limits:
   rather than to the vault's checkpoint, and that cut is a rollback too: when it drops instructions,
   the few seconds of acknowledged ones (see Log heads, confirmations and promotions), the member keeps
   the rollback beside the copy before the cut runs, naming the seal's instruction in place of a
-  checkpoint and, once the cut copy replays, its state root there, and records it as its first
-  instruction, so every market reopens through its window. A promotion whose cut drops nothing
+  checkpoint and no root, and records it as its first instruction with the state root its own replica
+  stands at, so every market reopens through its window. A record that names no root is honoured on
+  a seal at its seq, so a host that forges one still can only hold the windows and name the span. A promotion whose cut drops nothing
   records none.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key

@@ -125,15 +125,3 @@ pub(super) fn cut_with_rollback(
     crate::standby::keep_seal_rollback(dir, clean.seq)?;
     crate::standby::cut_to_seal(dir, clean.seq)
 }
-
-/// Sets the state root of `follower`'s cut copy, at the seal `clean`, on the rollback its cut kept in `dir`, which the
-/// notice names: known only once the copy has replayed.
-/// Error cases:
-/// - the record cannot be read or rewritten
-pub(super) fn name_cut_root(
-    dir: &std::path::Path,
-    follower: &mut Follower,
-    clean: &crate::sequencer::journal::Sealable,
-) -> anyhow::Result<()> {
-    crate::standby::set_seal_root(dir, clean.seq, follower.state_root())
-}

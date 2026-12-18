@@ -123,9 +123,9 @@ async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_o
     crate::standby::cut_to_seal(&dir, to).unwrap();
     let mut cut = replay(&log_entries(&dir)).unwrap().engine;
     let root = B256::from(cut.state_root());
-    crate::standby::set_seal_root(&dir, to, root).unwrap();
     let kept = crate::standby::pending_rollback(&dir).unwrap().expect("the cut dropped commands");
-    assert_eq!((kept.checkpoint_seq, kept.checkpoint_root, kept.to_ms), (to, root, last.1));
+    assert_eq!((kept.checkpoint_seq, kept.checkpoint_root, kept.to_ms), (to, B256::ZERO, last.1));
+    let kept = crate::standby::with_state_root(kept, cut.last_seq(), || root);
 
     let clock = Arc::new(TestClock::at(last.1 + 60_000));
     let mut seq = recovered(&dir, &clock);
@@ -137,6 +137,7 @@ async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_o
     let record = seq.engine.rollback().expect("the rollback is recorded");
     assert_eq!((record.checkpoint_seq, record.checkpoint_root, record.to_ms), (to, root, last.1));
     assert!(seq.engine.markets()[&1].pre_open.is_some(), "BTC is in its window");
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap().map(|r| r.checkpoint_root), Some(B256::ZERO));
 
     let whole = scratch_dir("seq-rollback-promotion-whole");
     crate::test_support::sealed_ticks(&whole, 6).await;

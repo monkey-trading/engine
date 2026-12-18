@@ -67,9 +67,9 @@ Every market reopens through a pre-open window. The window runs for the five min
 opening of the market's session, daily, weekend and holiday openings alike, so it ends at the opening
 and delays nothing. After the trading server resumes from a rollback, every market enters a window of
 30 minutes. A rollback follows a restore from a checkpoint, and a standby taking over from a failed
-server, which goes on from the last instruction it holds and so drops the last seconds of trading that no
-standby had received. A crypto market, which never closes, enters one only then. When two windows overlap,
-the market stays in its window until the later one ends.
+server: the standby goes on from the last instruction the failed server confirmed and drops any after it.
+A takeover that drops none is no rollback. A crypto market, which never closes, enters one only then. When
+two windows overlap, the market stays in its window until the later one ends.
 
 In the window you can place orders, cancel them, and set or move take profits, stop losses and
 trailing stops, and nothing is executed. A market order waits for the reopening and counts as a

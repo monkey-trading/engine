@@ -276,7 +276,7 @@ mod record;
 pub(crate) use record::{Standing, clear_rollback, keep_rollback, pending_rollback, rollback_standing};
 #[cfg(test)]
 pub(crate) use record::{cut_rollback, mark_rollback};
-pub(crate) use record::{keep_seal_rollback, set_seal_root};
+pub(crate) use record::{keep_seal_rollback, with_state_root};
 
 #[cfg(test)]
 mod tests;
