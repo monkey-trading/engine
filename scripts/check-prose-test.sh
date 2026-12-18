@@ -259,7 +259,29 @@ expect history-once 1 "1: protocol version told as history: Once V98" "Once V98 
 expect activation-rule 0 "" "The activation of protocol version V39 changes which ids are missing."
 
 expect history-linked 1 "1: protocol version told as history: from V96" "Tiers apply from [V96](versions.md) on."
-expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
+expect history-in-version 1 "1: protocol version told as history: In V98" "In V98, family tiers were introduced."
+
+expect history-in-no-comma 1 "1: protocol version told as history: In V98" "In V98 account families began sharing volume."
+
+expect scope-in-later 0 "" "In V98 and later, accounts share one tier."
+
+expect activation-emphasis 0 "" "The activation of *V39* changes which ids are missing."
+
+expect contraction-indefinite 1 "1: contraction: Everything's" "Everything's ready."
+
+expect fenced-list-item 0 "" "- Run this:
+- \`\`\`shell
+  echo one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one
+  \`\`\`"
+
+expect setext-heading 0 "" "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one
+==="
+
+expect setext-heading-dash 0 "" "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one
+---"
+
+expect code-after-heading 0 "" "# Title
+    one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one"
 
 missing=0
 "${check[@]}" "$work/no-such-page.md" > /dev/null 2>&1 || missing=$?

@@ -37,6 +37,7 @@ TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 HTML = re.compile(r"^\s*</?[A-Za-z][^>]*>\s*$")
 LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 QUOTE = re.compile(r"^\s*>\s?")
 
@@ -47,7 +48,8 @@ REFERENCE_LABEL = re.compile(r"(?<=\])\[[^\]]*\]")
 URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 
 CONTRACTION = re.compile(
-    r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she)['’]s)\b"
+    r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she"
+    r"|(?:every|some|no|any)(?:thing|one|body))['’]s)\b"
 )
 HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 COMMIT = re.compile(r"(?i:\bcommits?)\s+[`*_]*([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
@@ -56,15 +58,15 @@ VERSION_HISTORY = re.compile(
     r"|(?:starting|beginning)\s+(?:at|from|with|in))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?i:\b(?:pre|post)-)V\d+\b"
-    # What an activation command does is a rule, not history: "the activation of V39 changes".
-    r"|(?<!activation of )(?<!activation of version )(?<!activation of protocol version )"
-    r"\bV\d+(?i:\s+(?:onwards?|brought|brings|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
+    r"|\bV\d+(?i:\s+(?:onwards?|brought|brings|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
     r"|(?i:\b(?:(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
-    r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\s*,"
+    r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\b"
+    r"(?!\s+(?:and|or)\s+later\b)(?!\s*(?:to|through|-|–)\s*V?\d)"
     r"|\bV\d+(?i:\s+(?:was|were|has\s+been|have\s+been|had\s+been)\s+"
     r"(?:(?:chang|add|introduc|remov|replac|mov|drop|releas|ship|launch)(?:ed|ped)))\b"
 )
+ACTIVATION = re.compile(r"(?i)\bactivation of(?: protocol)?(?: version)?\s*$")
 # A sentence may also start with a lower-case name that holds a capital, such as `macOS` or `iOS`.
 LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[a-z]+[A-Z])")
 SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
@@ -87,23 +89,44 @@ def table_lines(lines):
     return numbers
 
 
+def setext_lines(lines):
+    """The line numbers of setext headings: a paragraph at the margin and the underline below it."""
+    numbers = set()
+    for index, line in enumerate(lines[1:], 1):
+        above = lines[index - 1]
+        if (
+            SETEXT_UNDERLINE.match(line)
+            and above.strip()
+            and above[:1] not in (" ", "\t")
+            and not any(p.match(above) for p in (LIST_ITEM, HEADING, TABLE, RULE, FENCE, QUOTE))
+        ):
+            start = index - 1
+            while start > 0 and lines[start - 1].strip() and lines[start - 1][:1] not in (" ", "\t"):
+                start -= 1
+            numbers.update(range(start + 1, index + 2))
+    return numbers
+
+
 def blocks(lines, unclosed):
     """Yields each paragraph or list item of prose as a list of (line number, text).
 
     The line of a code fence still open at the end of the page is left in `unclosed`."""
     block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
     tables = table_lines(lines)
+    headings = setext_lines(lines)
     front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
     for number, line in enumerate(lines, 1):
         if front:
             front = number == 1 or line.strip() != "---"
             continue
         unquoted = QUOTE.sub("", line)
-        opened = FENCE.match(unquoted)
+        marker = LIST_ITEM.match(unquoted)
+        opened = FENCE.match(unquoted) or (marker and FENCE.match(unquoted[marker.end() :]))
         if fence:
             closed = CLOSING_FENCE.match(unquoted)
             if closed and closed.group(1)[0] == fence[0] and len(closed.group(1)) >= len(fence):
                 fence = None
+                blank = True
                 unclosed.clear()
             continue
         expanded = line.expandtabs(4)
@@ -119,10 +142,13 @@ def blocks(lines, unclosed):
         if opened:
             fence = opened.group(1)
             unclosed.append(number)
-            in_list = in_list and not outside
+            in_list = bool(marker) or (in_list and not outside)
+            if marker:
+                list_indent = marker.end()
         elif (
             line.strip()
             and number not in tables
+            and number not in headings
             and not any(p.match(unquoted) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION))
         ):
             text = QUOTE.sub("", line, count=1)
@@ -139,9 +165,12 @@ def blocks(lines, unclosed):
             if text.strip():
                 block.append((number, text[item.end() :] if item else text.strip()))
                 continue
-        elif outside:
-            # A heading, table, rule, HTML line or link definition at the margin ends a list.
-            in_list = False
+        else:
+            # Indented code may follow a heading, a table or a rule directly.
+            blank = blank or bool(line.strip())
+            if outside:
+                # A heading, table, rule, HTML line or link definition at the margin ends a list.
+                in_list = False
         if block:
             yield block
         block = []
@@ -216,6 +245,9 @@ def check(path, text):
         unlinked = shortcut.sub(lambda m: " " + m.group(1) + " " if m.group(1).lower() in labels else m.group(0), without_urls)
         emphasis = re.sub(r"[*_]", " ", mask(mask(unlinked, LINK, link_text), CODE_SPAN, version_label))
         for found in VERSION_HISTORY.finditer(emphasis):
+            # What an activation command does is a rule, not history: "the activation of V39 changes".
+            if ACTIVATION.search(" ".join(emphasis[max(0, found.start() - 48) : found.start()].split())):
+                continue
             report(found.start(), f"protocol version told as history: {' '.join(found.group(0).split())}")
         counted = mask(without_urls, CODE_SPAN, one_word)
         start = 0
