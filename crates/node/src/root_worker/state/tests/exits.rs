@@ -1,5 +1,5 @@
-//! An exit read whose account holds more exit items than a step proves: the worker lists them across
-//! steps from the last one proved, and answers what the inline engine proves.
+//! Exit reads: an account holding more exit items than a step proves, which the worker lists across steps from the
+//! last one proved, and the checkpoint a read is answered at once the vault names the exit's.
 
 use super::*;
 use crate::checkpoints::LatestCheckpoint;
@@ -83,7 +83,6 @@ fn an_exit_read_proves_at_the_vaults_exit_checkpoint_while_a_newer_one_is_releas
     run.state.take(Message::Work(Work::Accept(latest(None))));
     assert_eq!(read(&mut run).map(|proof| proof.seq), Some(exit_seq));
     run.state.take(Message::Work(Work::Accept(latest(Some(newest)))));
-    run.state.take(Message::Work(Work::Accept(latest(Some(newest)))));
     assert_eq!(read(&mut run).map(|proof| proof.seq), Some(newest), "the exit moved to the newer checkpoint");
     while run.state.step(&run.progress).is_some() {}
     assert!(run.state.tree.at_seq(exit_seq).is_none(), "the checkpoint before the exit's is let go");
@@ -111,4 +110,27 @@ fn with_no_exit_checkpoint_named_an_exit_read_proves_at_the_newest_released_and_
     };
     assert_eq!(proof.map(|proof| proof.seq), run.released);
     assert!(run.state.tree.at_seq(first).is_none(), "the older checkpoint is let go, as before");
+}
+
+/// Past the most it keeps, the worker lets go of the oldest version after the exit's checkpoint, never the exit's own.
+#[test]
+fn at_the_most_kept_the_exits_own_checkpoint_stays() {
+    let mut run = Run::new();
+    run.take(Op::Release, &mut Coverage::default()).unwrap();
+    let exit_seq = run.released.expect("released");
+    run.state.take(Message::Work(Work::Accept(LatestCheckpoint {
+        seq: 0,
+        claimable: true,
+        payable_from: None,
+        exit_seq: Some(exit_seq),
+    })));
+    for _ in 0..MAX_KEPT + 2 {
+        run.command(1, trader(2));
+        run.take(Op::Commit, &mut Coverage::default()).unwrap();
+        run.take(Op::Release, &mut Coverage::default()).unwrap();
+    }
+    assert_eq!(run.state.kept.len(), MAX_KEPT);
+    assert!(run.state.tree.at_seq(exit_seq).is_some(), "the exit's own checkpoint is never the one let go");
+    let first_after = run.state.kept.keys().nth(1).copied().expect("another is kept");
+    assert!(first_after > exit_seq + 1, "the oldest after the exit's went instead");
 }

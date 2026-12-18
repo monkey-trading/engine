@@ -18,9 +18,9 @@ const FREE_STEP: usize = 20_000;
 /// Proofs taken in one step of a claim capture, a payout's proofs, or an exit read's items and approvals.
 const PROOF_STEP: usize = 32;
 
-/// The most released versions kept for the exit's checkpoint and those after it, beyond which the oldest go and an
-/// exit proof at one of them is refused.
-const MAX_KEPT: usize = 2_048;
+/// The most released versions kept for the exit's checkpoint and those after it, beyond which the oldest after the
+/// exit's own go, and an exit proof at one of them is refused.
+const MAX_KEPT: usize = if cfg!(test) { 4 } else { 2_048 };
 
 /// What the worker holds: the tree, and each lane's queue.
 pub(super) struct WorkerState {
@@ -264,6 +264,9 @@ impl WorkerState {
                     Some(seq) => self.tree.at_seq(seq),
                     None => self.tree.released(),
                 };
+                if at.is_none() {
+                    debug!(exit_seq = ?self.exit_seq, "no version of the exit's checkpoint is held, so an exit read has no answer");
+                }
                 let head = at.and_then(|version| {
                     let proof = self.tree.exit_head(version, account)?;
                     Some((version.id(), proof))
@@ -372,9 +375,13 @@ impl WorkerState {
         let Some(id) = self.tree.at_seq(seq).map(|version| version.id()) else { return };
         self.tree.pin(id);
         self.kept.insert(seq, id);
+        // The exit's own checkpoint is the one a read is served at, so the oldest one after it goes.
         while self.kept.len() > MAX_KEPT {
-            let (_, oldest) = self.kept.pop_first().expect("a version is kept");
-            self.tree.unpin(oldest);
+            let exit = self.exit_seq.unwrap_or(0);
+            let oldest = self.kept.range((std::ops::Bound::Excluded(exit), std::ops::Bound::Unbounded)).next();
+            let Some((&seq, _)) = oldest else { break };
+            let id = self.kept.remove(&seq).expect("a version is kept");
+            self.tree.unpin(id);
         }
         self.queue_free();
     }
@@ -383,6 +390,9 @@ impl WorkerState {
     /// each released after it, are kept. A read that found none leaves what was known.
     fn accept_exit(&mut self, exit_seq: Option<u64>) {
         let Some(seq) = exit_seq else { return };
+        if self.exit_seq != Some(seq) {
+            debug!(from = ?self.exit_seq, to = seq, "the vault's exit checkpoint moved");
+        }
         self.exit_seq = Some(seq);
         while let Some(entry) = self.kept.first_entry().filter(|entry| *entry.key() < seq) {
             self.tree.unpin(entry.remove());

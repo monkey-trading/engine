@@ -166,7 +166,7 @@ pub(crate) struct VaultState {
     pub distributions_paid: Fixed,
 }
 
-/// The vault's latest checkpoint, as a claim sees it.
+/// The vault's latest checkpoint, as a claim sees it, and the checkpoint its exit proves against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LatestCheckpoint {
     pub seq: u64,

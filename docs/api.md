@@ -1822,11 +1822,13 @@ that address, and the clone's `sweep(token)`, which pays its whole balance of th
 The proofs serve the exit when it takes the proof's `seq`: the latest checkpoint whose challenge window
 has passed when the exit starts, which the checkpoint store's `latestPastWindow()` gives before it and the
 vault's `exitSeq()` after. The route proves at that checkpoint: the vault's `exitSeq()` once the exit has started, and
-before it the checkpoint `latestPastWindow()` gives, read through the custody providers. Where the server has
-read neither, as with no checkpoint store, it proves at its latest checkpoint. The route answers for any
-address, with `account` set to `null` for an account that the checkpoint does not hold, and answers 404
-before the first checkpoint, and when the server no longer holds the tree of the exit's checkpoint, as after
-a restart that began past it. `engine exit-proof` builds the same proofs at any checkpoint from the published
+before it the checkpoint `latestPastWindow()` gives, which the server reads from the vault through its
+checkpoint endpoint. A failed read leaves the last one read in force, and where it has read none, as with no
+checkpoint store, the route proves at the server's latest checkpoint. The route answers for any address, with
+`account` set to `null` for an account that the checkpoint does not hold. It answers 404 before the first
+checkpoint, and while the server holds no state at the exit's checkpoint: after a restart or an upgrade, until
+the exit's checkpoint is one the server wrote since it started, and after a protocol activation. A wallet that has
+already kept a checked proof keeps it through such a 404 and asks again later. `engine exit-proof` builds the same proofs at any checkpoint from the published
 log, and after the server has gone, with `--seq` the vault's `exitSeq()` or the seq `latestPastWindow()` gives.
 
 ### MONKEY totals and activity

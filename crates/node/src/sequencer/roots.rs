@@ -6,7 +6,8 @@
 //! A paced checkpoint goes ahead only once that wait is within `ROOT_BOUND`, and is taken anyway, in
 //! full, under the Warning `root_backlog_held` after `ROOT_DEFER_MAX`; an unpaced one never waits.
 //! Each checkpoint's version is released once the batch that holds the checkpoint is durable, and the
-//! API's proofs and claims are read on the worker from the newest released version. A payout's first
+//! API's proofs and claims are read on the worker from the newest released version, an exit proof from the exit's
+//! checkpoint. A payout's first
 //! proof is read from the version of the checkpoint that covers it, released or not, since its
 //! signature waits for the vault to accept that checkpoint.
 
