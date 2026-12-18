@@ -28,7 +28,7 @@ genesis's format. The trading server's genesis is unchanged.
   to the protocol's 20%, the junior equity never goes below zero. The deepest shortfall below the
   floor is 29% of it, in a year with doubled volatility. The notes lose their first dollar only
   after a loss of $30.5M, which is 3.4 times that shortfall.
-- The coupon is a cost to the stakers at today's flow, and a gain at higher flow. At k = 3 and tier
+- The coupon is a cost to the stakers at current flow, and a gain at higher flow. At k = 3 and tier
   0, the notes add 0.6% to 2.0% a year to the house's income on their principal, at the target
   client's flow and the cap study's. At four times that flow they add 17% to 65%, because the
   exposure caps start to refuse trades.
