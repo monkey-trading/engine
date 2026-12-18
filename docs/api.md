@@ -610,10 +610,15 @@ The new vault's servers run frozen until the public opening.
 
 A frozen server answers every client `POST` and `DELETE` with 503
 `the node is frozen for a move to a new vault and takes no client request`, and the request never
-reaches the log. Orders, cancellations, requests to close positions, take profit and stop loss
-requests, session keys, eligibility declarations, withdrawals, payout reissues and simulated
-deposits are all refused. Reads, the stream, `POST /v1/admin` and `POST /v1/standby/vouch` answer as
-before.
+reaches the log. These requests are all refused:
+
+- orders, cancellations and requests to close positions;
+- take profit and stop loss requests;
+- session keys and eligibility declarations;
+- withdrawals and payout reissues;
+- simulated deposits.
+
+Reads, the stream, `POST /v1/admin` and `POST /v1/standby/vouch` answer as before.
 
 ### Browser origins
 
@@ -952,9 +957,10 @@ holds a member. Each entry gives:
 An order that opens or adds to a position, and a withdrawal, must meet the portfolio
 `initial_margin`. It charges each band at the rate that the account's volume tier sets, which is the
 market's rate less the tier's discount, and at least the tier's floor. A position alone therefore
-keeps its tier's leverage, while a hedged book can exceed it. A group takes no credit in the initial
-margin while a member that the account holds cannot trade, because its market is shut or has no
-price.
+keeps its tier's leverage, while a hedged book can exceed it.
+
+A group takes no credit in the initial margin while a member that the account holds cannot trade,
+because its market is shut or has no price.
 
 ### Previewing an order
 
