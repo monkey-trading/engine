@@ -78,9 +78,9 @@ The recommended floors for each target and measure are:
 
 | Target | NAV never below zero | House cash never below zero (the vault covers client balances) |
 |---|---|---|
-| 1% | $37M in total: $1M on every market (0.85%; 17 paths, bound <1.27%). Refuses 64% of launch-week opening notional, 23% over 90 days. | $37M in total: the same $1M on every market (0.85%; 17 paths, bound <1.27%). The floors where each market's refusals end ($274M) measure 3.50% (70 paths). |
-| 0.1% | $0 in total: nothing opens. The best candidate with any floor, $100k on every market, measures 0.35% (bound <0.66%). | $0 in total: nothing opens, at the same 0.35%. |
-| 0.01% | $0 in total: nothing opens. | $0 in total: nothing opens. |
+| 1% | $37M in total, $1M on every market (0.85%; 17 paths, bound <1.27%). Refuses 64% of launch-week opening notional, 23% over 90 days. | $37M in total, the same $1M on every market (0.85%; 17 paths, bound <1.27%). The floors where each market's refusals end ($274M) measure 3.50% (70 paths). |
+| 0.1% | $0 in total, so nothing opens. The best candidate with any floor, $100k on every market, measures 0.35% (bound <0.66%). | $0 in total, so nothing opens, at the same 0.35%. |
+| 0.01% | $0 in total, so nothing opens. | $0 in total, so nothing opens. |
 
 The study tests two families of candidate floors. The first sets each market's floor from that
 market run alone, at a risk level described under [Method](#calibration-of-the-floors).
@@ -927,7 +927,7 @@ Brent, which are not listed at launch. `data/derived/` keeps the bars and statis
 | Hourly OHLC, 2024-10-28 to 2026-10-12 (102 weeks) | Crypto: Binance spot klines (`data-api.binance.vision`). Everything else: Yahoo Finance chart API (`query1.finance.yahoo.com/v8/finance/chart`), which serves hourly bars for the last 730 days. |
 | Daily closes from 2016 | FRED (St. Louis Fed) where an official series exists: `DEXUSEU`, `DEXUSUK`, `DEXJPUS`, `DEXUSAL`, `SP500`, `NASDAQ100`, `DJIA`, `NIKKEI225`, `DCOILWTICO`, `DCOILBRENTEU`. Otherwise Binance daily klines (from August 2017; SOL from August 2020) or Yahoo daily bars, dividend-adjusted for shares. |
 | Benchmark rates | FRED `SOFR` (3.87%), `IUDSOIA` (SONIA, 3.73%), `ECBESTRVOLWGTTRMDMNRT` (ESTR, 2.44%), each on 2026-10-19 or the latest day before, read into `benchmarks.csv`; TONA 0.75% and AONIA 3.60% are assumptions. The model charges financing at these rates. |
-| Market mix | Hyperliquid's public info API (`api.hyperliquid.xyz/info`, daily candles 2026-09-20 to 2026-10-19): each market's mean daily notional on its Hyperliquid listing, on the main exchange or the builder-deployed `xyz` exchange. |
+| Market mix | Hyperliquid's public info API (`api.hyperliquid.xyz/info`, daily candles 2026-09-20 to 2026-10-19). The data is each market's mean daily notional on its Hyperliquid listing, on the main exchange or the builder-deployed `xyz` exchange. |
 
 `catalogue.py` names each market's stand-in series:
 
