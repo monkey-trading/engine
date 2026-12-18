@@ -160,6 +160,10 @@ pub(crate) struct Omitted {
     pub refused: u64,
 }
 
+/// A kind of member a witness gives: its name, and whether a member's path in the witness is of it.
+#[cfg(test)]
+pub(crate) type MemberKind = (&'static str, fn(&[String]) -> bool);
+
 /// Replays the log at `path` as `replay` does, and from each unit's honest witness drops, one at a time, each member
 /// whose path in the witness `kinds` matches, naming the kind; a step from a witness missing it must be refused or
 /// reach the honest claim.
@@ -168,7 +172,7 @@ pub(crate) struct Omitted {
 #[cfg(test)]
 pub(crate) fn omit_each(
     path: &Path,
-    kinds: &[(&'static str, fn(&[String]) -> bool)],
+    kinds: &[MemberKind],
 ) -> anyhow::Result<std::collections::BTreeMap<&'static str, Omitted>> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut omitted: std::collections::BTreeMap<&'static str, Omitted> = std::collections::BTreeMap::new();

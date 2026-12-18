@@ -25,7 +25,7 @@ use super::super::sub_accounts::{factory, open, transfer};
 use super::super::*;
 use super::{accepted, id, levels_node_at, restart};
 use crate::clock::Clock;
-use crate::micro_steps::witness::{Omitted, omit_each, replay};
+use crate::micro_steps::witness::{MemberKind, Omitted, omit_each, replay};
 
 const BTC: MarketId = 1;
 const ETH: MarketId = 2;
@@ -82,7 +82,7 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     assert!(proved > 100, "{proved} units from witnesses");
 
     println!("==> 5. witnesses missing an owner, an order, a markout, a spread, a bet and a withdrawal are refused");
-    let kinds: Vec<(&'static str, fn(&[String]) -> bool)> = vec![
+    let kinds: Vec<MemberKind> = vec![
         ("an owner", |path| matches!(path, [set, _] if set == "accounts")),
         ("an order", |path| matches!(path, [set, _, inner, _] if set == "accounts" && inner == "orders")),
         ("a markout", |path| matches!(path, [set, _] if set == "markouts")),
