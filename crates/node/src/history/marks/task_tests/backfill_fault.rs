@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{priced_node, prices};
 use crate::clock::Clock;
-use crate::config::{BackfillSection, Venue};
+use crate::config::BackfillSection;
 use crate::history::marks::Retentions;
 use crate::history::marks::backfill::{Source, StoreFault};
 use crate::history::marks::run;
@@ -28,6 +28,8 @@ async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
         depth_1m: Duration::from_secs(60),
         depth_1h: Duration::ZERO,
         depth_1d: Duration::ZERO,
+        massive: None,
+        alpaca: None,
     };
 
     // The engine has a time to anchor the backfill on once a command is sequenced.
@@ -43,8 +45,15 @@ async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
     // No live samples, so the only write is the backfill's.
     let (_samples, rx) = tokio::sync::mpsc::channel(run::QUEUE);
     let live = run::Live::new(rx);
-    let sources = BTreeMap::from([(1, Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() })]);
-    let task = tokio::spawn(run::run(store, node.tx.downgrade(), Some(cfg), sources, live, Default::default()));
+    let sources = BTreeMap::from([(1, Source::coinbase("BTC-USD"))]);
+    let task = tokio::spawn(run::run(
+        store,
+        node.tx.downgrade(),
+        Some(cfg),
+        (sources, Default::default()),
+        live,
+        Default::default(),
+    ));
 
     let outcome = tokio::time::timeout(Duration::from_secs(60), task).await.expect("the task stops").expect("joined");
     let err = outcome.expect_err("a cache fault ends the task with an error");

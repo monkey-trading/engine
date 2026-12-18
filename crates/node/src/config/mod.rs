@@ -53,7 +53,7 @@ mod genesis;
 pub use genesis::{Benchmark, Genesis, KnockOutListings};
 mod knock_outs;
 mod marks;
-pub use marks::{BackfillSection, MarksSection};
+pub use marks::{BackfillSection, Depths, MarksSection, VendorBackfill};
 mod stats;
 pub(crate) use marks::{default_marks_retention_1h, default_marks_retention_1m, default_marks_retention_1s};
 use stats::MIN_STATS_INTERVAL;
@@ -346,7 +346,8 @@ impl NodeConfig {
     ///   access screening slots are below the production value, their shares above theirs or the
     ///   reserve below it (see `AccessSection::refuse_dev_screening_slots`),
     ///   a genesis market is quoted by fewer venues than its `min_sources` (see
-    ///   `refuse_unmet_min_sources`), or a field reads a secret from the environment (see
+    ///   `refuse_unmet_min_sources`), an enabled vendor backfill has no keyed connection of its venue (see
+    ///   `refuse_unkeyed_backfills`), or a field reads a secret from the environment (see
     ///   `refuse_environment_secrets`)
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -358,6 +359,7 @@ impl NodeConfig {
         cfg.api.refuse_insecure_origins(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_mocks(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_unmet_min_sources(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
+        cfg.refuse_unkeyed_backfills(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_self_signed(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_unsafe_proxy(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_dev_fresh_budgets(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;

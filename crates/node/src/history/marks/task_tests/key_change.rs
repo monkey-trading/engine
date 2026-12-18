@@ -34,6 +34,8 @@ async fn a_start_under_a_new_marks_key_backfills_again() {
         depth_1m: Duration::from_secs(60),
         depth_1h: Duration::ZERO,
         depth_1d: Duration::ZERO,
+        massive: None,
+        alpaca: None,
     };
 
     let dir = scratch_dir("marks-key-change");
@@ -44,7 +46,7 @@ async fn a_start_under_a_new_marks_key_backfills_again() {
     let prior = scratch_dir("marks-key-change-prior");
     let mut earlier = Store::open_in(&prior, Retentions::defaults(), [0x43; 32]).unwrap();
     earlier.observe(&[(1, clock.now_ms(), "67000".parse().unwrap())]).unwrap();
-    let coverage = run::coverage(&cfg, Retentions::defaults()).unwrap();
+    let coverage = run::coverage(cfg.depths(Venue::Coinbase).unwrap(), Retentions::defaults()).unwrap();
     earlier.mark_backfilled(1, "coinbase", "BTC-USD", clock.now_ms(), coverage).unwrap();
     drop(earlier);
 
@@ -55,8 +57,15 @@ async fn a_start_under_a_new_marks_key_backfills_again() {
 
     let (_samples, rx) = tokio::sync::mpsc::channel(run::QUEUE);
     let live = run::Live::new(rx);
-    let sources = BTreeMap::from([(1, Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() })]);
-    let task = tokio::spawn(run::run(store, node.tx.downgrade(), Some(cfg), sources, live, Default::default()));
+    let sources = BTreeMap::from([(1, Source::coinbase("BTC-USD"))]);
+    let task = tokio::spawn(run::run(
+        store,
+        node.tx.downgrade(),
+        Some(cfg),
+        (sources, Default::default()),
+        live,
+        Default::default(),
+    ));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while asked.load(Ordering::SeqCst) == 0 {
         assert!(tokio::time::Instant::now() < deadline, "the provider was never asked for market 1's history");

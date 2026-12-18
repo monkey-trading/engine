@@ -1,5 +1,5 @@
 //! The marks task: keeps the derived cache current from the sequencer's live mark reports, and
-//! backfills provider history for listed markets the feeds map to a candles adapter. Supervised
+//! backfills provider history for listed markets the feeds map to a provider. Supervised
 //! like every other task: an error stops the node, since the cache shares the history directory's
 //! disk. Samples a slow disk drops are re-derived at the next full recovery without `[snapshots]`, never roots.
 
@@ -14,7 +14,7 @@ use tokio::time::{Instant, interval};
 use tracing::{info, warn};
 
 use crate::config::BackfillSection;
-use crate::history::marks::backfill::{self, Candles, Source};
+use crate::history::marks::backfill::{self, Keys, Listing, Providers, Source};
 use crate::history::marks::fold::MarkFold;
 use crate::history::marks::store::{Coverage, Store};
 use crate::history::marks::{Freeze, MarkSample, Report};
@@ -28,7 +28,7 @@ pub(crate) const QUEUE: usize = 4096;
 /// How often buffered samples flush, so a quiet market's latest mark reaches the cache.
 pub(crate) const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// How often a due backfill is attempted, one market at a time.
-const BACKFILL_EVERY: Duration = Duration::from_secs(10);
+const BACKFILL_EVERY: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
 /// How long after a failed backfill the market is retried.
 const RETRY_AFTER: Duration = Duration::from_secs(300);
 
@@ -66,12 +66,12 @@ pub async fn run(
     // the sequencer's marks sender to drop.
     sequencer: mpsc::WeakSender<Request>,
     backfill: Option<BackfillSection>,
-    sources: BTreeMap<MarketId, Source>,
+    (sources, keys): (BTreeMap<MarketId, Source>, Keys),
     mut live: Live,
     catch_up: CatchUp,
 ) -> anyhow::Result<()> {
     let mut store = caught_up(store, catch_up, &mut live).await?;
-    let candles = backfill.as_ref().map(|cfg| Candles::new(&cfg.base_url)).transpose()?;
+    let providers = backfill.as_ref().map(|cfg| Providers::new(cfg, keys)).transpose()?;
     let mut flush = interval(FLUSH_EVERY);
     let mut backfill_tick = interval(BACKFILL_EVERY);
     let mut retry_at: BTreeMap<MarketId, Instant> = BTreeMap::new();
@@ -98,10 +98,10 @@ pub async fn run(
                     live.flushed_at = Instant::now();
                 }
             }
-            _ = backfill_tick.tick(), if candles.is_some() && backfill.is_some() => {
+            _ = backfill_tick.tick(), if providers.is_some() && backfill.is_some() => {
                 backfill_due(
                     &mut store,
-                    candles.as_ref().expect("armed by the guard"),
+                    providers.as_ref().expect("armed by the guard"),
                     backfill.as_ref().expect("armed by the guard"),
                     &sources,
                     &sequencer,
@@ -228,7 +228,7 @@ fn write(store: &mut Store, buffered: &mut Vec<MarkSample>) -> anyhow::Result<()
 ///   cache rejects a write during the backfill
 async fn backfill_due(
     store: &mut Store,
-    candles: &Candles,
+    providers: &Providers,
     cfg: &BackfillSection,
     sources: &BTreeMap<MarketId, Source>,
     sequencer: &mpsc::WeakSender<Request>,
@@ -237,22 +237,23 @@ async fn backfill_due(
 ) -> anyhow::Result<()> {
     // The sequencer is gone (shutdown): no listing to query, and nothing else to do.
     let Some(sequencer) = sequencer.upgrade() else { return Ok(()) };
-    let (listed, engine_now) = listed_markets(&sequencer).await?;
+    let (listed, engine_now, listings) = listed_markets(&sequencer).await?;
     // No command sequenced yet (genesis waits for trusted time): no proven time to anchor on.
     if engine_now == 0 {
         return Ok(());
     }
-    let coverage = coverage(cfg, store.retentions())?;
     let done = store.backfilled().context("reading backfilled markets")?;
     for market in listed {
+        let Some((source, listing)) = backfill::resolve(sources, &listings, market) else { continue };
+        let Some(depths) = cfg.depths(source.venue) else { continue };
+        let coverage = coverage(depths, store.retentions())?;
         // A market is done when the recorded backfill covers the depths and retentions the config
         // now asks for; a wider retention re-runs it, because the original seed pruned more.
         let covered = done.get(&market).is_some_and(|recorded| *recorded == coverage);
         if covered || retry_at.get(&market).is_some_and(|at| Instant::now() < *at) {
             continue;
         }
-        let Some(source) = sources.get(&market) else { continue };
-        match backfill::seed_market(candles, source, market, cfg, engine_now, store, live).await {
+        match backfill::seed_market(providers, source, market, (cfg, listing), engine_now, store, live).await {
             Ok(seeded) => {
                 info!(market, venue = source.venue.name(), symbol = %source.symbol, seeded, "marks backfilled from the provider");
                 store
@@ -274,23 +275,32 @@ async fn backfill_due(
 /// What a backfill under `cfg` covers once `retentions` have pruned it.
 /// Error cases:
 /// - a depth is out of range
-pub(crate) fn coverage(cfg: &BackfillSection, r: crate::history::marks::Retentions) -> anyhow::Result<Coverage> {
+pub(crate) fn coverage(
+    (depth_1m, depth_1h, depth_1d): crate::config::Depths,
+    r: crate::history::marks::Retentions,
+) -> anyhow::Result<Coverage> {
     let ms =
         |depth: Duration, name: &str| Millis::try_from(depth.as_millis()).with_context(|| format!("backfill {name}"));
     Ok(Coverage {
-        depths: (ms(cfg.depth_1m, "depth_1m")?, ms(cfg.depth_1h, "depth_1h")?, ms(cfg.depth_1d, "depth_1d")?),
+        depths: (ms(depth_1m, "depth_1m")?, ms(depth_1h, "depth_1h")?, ms(depth_1d, "depth_1d")?),
         retentions: (r.s1, r.m1, r.h1, r.d1),
     })
 }
 
 /// The markets the engine lists now, in id order, with the engine's time: the admitted stamp the
-/// backfill anchors its windows and pruning on, never the host clock.
+/// backfill anchors its windows and pruning on, never the host clock, and each market's listing.
 /// Error cases:
 /// - the sequencer does not answer
-async fn listed_markets(sequencer: &mpsc::Sender<Request>) -> anyhow::Result<(Vec<MarketId>, Millis)> {
+async fn listed_markets(
+    sequencer: &mpsc::Sender<Request>,
+) -> anyhow::Result<(Vec<MarketId>, Millis, BTreeMap<MarketId, Listing>)> {
     let (reply, rx) = oneshot::channel();
     let query: Query = Box::new(move |engine: &engine_core::Engine| {
-        let _ = reply.send((engine.markets().keys().copied().collect::<Vec<_>>(), engine.now()));
+        let _ = reply.send((
+            engine.markets().keys().copied().collect::<Vec<_>>(),
+            engine.now(),
+            backfill::listings(engine),
+        ));
     });
     sequencer
         .send(Request::Query(query))

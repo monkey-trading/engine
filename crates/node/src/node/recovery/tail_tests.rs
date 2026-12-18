@@ -323,7 +323,7 @@ async fn a_successor_restarted_before_its_first_mac_recovers_the_log_it_took() {
     let sealer = MockSealer { launch_digest: [0x11; 48] };
     let store = KeyStore::create(&scratch_dir("recovery-tail-handed-keys"), &sealer, [0xc1; 32], 1, keys).unwrap();
     let (key, operator) = (Arc::new(EnclaveKey::test_key()), engine_core::types::AccountId([0; 20]));
-    let marks = crate::node::marks::startup(&cfg, key.marks_key(), false).unwrap();
+    let marks = crate::node::marks::startup(&cfg, key.marks_key(), false, &Default::default()).unwrap();
     let metrics = crate::metrics::Metrics::new();
 
     // The first start reads the log the keys came with and checks it against their checkpoint.

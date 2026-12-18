@@ -39,7 +39,14 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
     let live = run::Live::new(rx);
     let catch_up = run::CatchUp { prior: None, folded: Some(fold) };
     let (sequencer, _requests) = mpsc::channel(1);
-    let task = tokio::spawn(run::run(store, sequencer.downgrade(), None, BTreeMap::new(), live, catch_up));
+    let task = tokio::spawn(run::run(
+        store,
+        sequencer.downgrade(),
+        None,
+        (BTreeMap::new(), Default::default()),
+        live,
+        catch_up,
+    ));
     // Twice the queue is sent while the merge runs, unless it ends first, and twice the queue after.
     let (mut sent, mut while_catching_up) = (0_i64, 0);
     while sent < 2 * run::QUEUE as i64 {

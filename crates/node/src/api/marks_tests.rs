@@ -8,6 +8,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
+mod scenario;
+
 use super::marks::{MAX_LIMIT, MarksParams, marks};
 use super::tests::serve_state;
 use crate::history::marks::store::Store;

@@ -38,7 +38,7 @@ async fn a_start_from_a_daily_snapshot_answers_as_the_node_did_before_it() {
     let cfg = &written.cfg;
     remove_segments_before(&cfg.node.log_dir, snapshot.seq);
 
-    let marks = marks::startup(cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let metrics = Metrics::new();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &metrics).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), Some(snapshot.seq), "the start went on from the snapshot");
@@ -79,7 +79,7 @@ async fn an_altered_frozen_copy_starts_the_chart_history_at_the_snapshot() {
         .unwrap();
 
     let (_guard, mut alerts) = crate::test_support::capture_alerts();
-    let marks = marks::startup(cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     let alert = std::iter::from_fn(|| alerts.try_recv().ok()).find(|alert| alert["alert"] == "marks_cache_rebuilt");
     assert!(alert.is_some(), "the refusal pages");
@@ -104,7 +104,7 @@ async fn a_start_under_new_keys_keeps_the_chart_history_before_the_snapshot() {
     assert_ne!(sealed.marks_key(), written.key.marks_key());
 
     let (_guard, mut alerts) = crate::test_support::capture_alerts();
-    let marks = marks::startup(cfg, sealed.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, sealed.marks_key(), false, &Default::default()).unwrap();
     let metrics = Metrics::new();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &metrics).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), Some(snapshot.seq), "the start went on from the snapshot");
@@ -120,7 +120,7 @@ async fn a_start_under_new_keys_keeps_the_chart_history_before_the_snapshot() {
 
     let file = cfg.daily_snapshots.as_ref().unwrap().dir.join(&snapshot.file);
     resign(&file, cfg, |_, history| history.marks.as_mut().unwrap().root = None);
-    let marks = marks::startup(cfg, sealed.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, sealed.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), Some(snapshot.seq), "the start went on from the snapshot");
     assert_eq!(rebuilt(&mut alerts), 1, "the copy an earlier snapshot names is taken under new keys");
@@ -142,7 +142,7 @@ async fn a_snapshot_the_start_cannot_go_on_from_gives_way_to_a_whole_replay() {
     });
 
     let (_guard, mut alerts) = crate::test_support::capture_alerts();
-    let marks = marks::startup(cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let metrics = Metrics::new();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &metrics).await.unwrap();
     let refused =
@@ -170,7 +170,7 @@ async fn a_paired_start_with_no_cache_replays_the_whole_log() {
         trusted_signers: Vec::new(),
     });
     let cfg = &written.cfg;
-    let marks = marks::startup(cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), None, "the start replays the whole log");
     assert_eq!(recovered.stats.dump(), written.stats.dump(), "the dashboard record");
@@ -182,7 +182,7 @@ async fn a_paired_start_with_no_cache_replays_the_whole_log() {
 async fn a_snapshot_written_after_a_start_from_a_snapshot_carries_what_the_whole_log_folds() {
     let written = Written::run("snapshot-start-next-day").await;
     let cfg = &written.cfg;
-    let marks = marks::startup(cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), Some(written.snapshot.seq), "the start went on from the snapshot");
     let clock = Arc::new(TestClock::at(recovered.log.replayed.engine.now() + 1_000));
@@ -325,7 +325,14 @@ impl Written {
         seq.track_marks(marks_tx);
         let (tx, rx) = mpsc::channel(64);
         let sequencer = tokio::spawn(seq.run(rx));
-        let task = run::run(store, tx.downgrade(), None, BTreeMap::new(), run::Live::new(marks_rx), Default::default());
+        let task = run::run(
+            store,
+            tx.downgrade(),
+            None,
+            (BTreeMap::new(), Default::default()),
+            run::Live::new(marks_rx),
+            Default::default(),
+        );
         let task = tokio::spawn(task);
 
         let mut mark = 67_000;

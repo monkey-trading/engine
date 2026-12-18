@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use engine_core::Fixed;
 
-use super::{Candle, Candles, Source, StoreFault, parse_candles, seed_market, service_live, sources, windows};
+use super::candles::{parse_candles, windows};
+use super::{Candle, Candles, Keys, Listing, Providers, Source, StoreFault, seed_market, service_live, sources};
 use crate::config::{BackfillSection, FeedProvider, FeedsSection, Venue, VenueConnection, VenueSymbol};
 use crate::history::marks::run::{FLUSH_EVERY, Live, QUEUE};
 use crate::history::marks::store::Store;
@@ -85,18 +86,27 @@ fn windows_page_backwards_without_overlap() {
 
 #[test]
 fn only_coinbase_connections_backfill() {
-    let mapped = sources(&venue_feeds());
+    let mapped = sources(&venue_feeds(), &coinbase_only(), &Keys::default());
     assert_eq!(
         mapped,
-        BTreeMap::from([
-            (1, Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() }),
-            (2, Source { venue: Venue::Coinbase, symbol: "ETH-USD".to_owned() }),
-        ]),
+        BTreeMap::from([(1, Source::coinbase("BTC-USD")), (2, Source::coinbase("ETH-USD")),]),
         "the venue without a candles adapter maps nothing"
     );
     let mut mock_only = venue_feeds();
     mock_only.venues = None;
-    assert!(sources(&mock_only).is_empty());
+    assert!(sources(&mock_only, &coinbase_only(), &Keys::default()).is_empty());
+}
+
+fn coinbase_only() -> BackfillSection {
+    BackfillSection {
+        enabled: true,
+        base_url: "https://api.exchange.coinbase.com".to_owned(),
+        depth_1m: Duration::from_secs(60),
+        depth_1h: Duration::from_secs(60),
+        depth_1d: Duration::from_secs(60),
+        massive: None,
+        alpaca: None,
+    }
 }
 
 /// Feeds over two venues, one with a candles adapter and one without.
@@ -275,17 +285,20 @@ async fn a_rejected_seed_is_marked_as_the_caches_own() {
         depth_1m: Duration::from_secs(60),
         depth_1h: Duration::ZERO,
         depth_1d: Duration::ZERO,
+        massive: None,
+        alpaca: None,
     };
-    let candles = Candles::new(&cfg.base_url).unwrap();
+    let candles = Providers::new(&cfg, Keys::default()).unwrap();
     let dir = scratch_dir("backfill-rejected-seed");
     let mut store = Store::open_in(&dir, Retentions::defaults(), [0x42; 32]).unwrap();
     rusqlite::Connection::open(dir.join("marks.sqlite")).unwrap().execute("CREATE TABLE host_note (x)", []).unwrap();
     let (_tx, rx) = tokio::sync::mpsc::channel(QUEUE);
     let mut live = Live::new(rx);
-    let source = Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() };
-    let err = seed_market(&candles, &source, 1, &cfg, 1_792_489_800_000, &mut store, &mut live)
-        .await
-        .expect_err("a changed schema refuses the seed");
+    let source = Source::coinbase("BTC-USD");
+    let err =
+        seed_market(&candles, &source, 1, (&cfg, &Listing::always_open()), 1_792_489_800_000, &mut store, &mut live)
+            .await
+            .expect_err("a changed schema refuses the seed");
     assert!(err.downcast_ref::<StoreFault>().is_some(), "{err:#}");
 }
 
@@ -309,8 +322,10 @@ async fn seed_market_services_live_marks_across_its_pages() {
         depth_1m: Duration::from_secs(60),
         depth_1h: Duration::ZERO,
         depth_1d: Duration::ZERO,
+        massive: None,
+        alpaca: None,
     };
-    let candles = Candles::new(&cfg.base_url).unwrap();
+    let candles = Providers::new(&cfg, Keys::default()).unwrap();
     let mut store = Store::open_in(&scratch_dir("backfill-service-seed"), Retentions::defaults(), [0x42; 32]).unwrap();
     let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
     let mut live = Live { flushed_at: tokio::time::Instant::now() - FLUSH_EVERY, ..Live::new(rx) };
@@ -318,9 +333,9 @@ async fn seed_market_services_live_marks_across_its_pages() {
     drop(tx);
     seed_market(
         &candles,
-        &Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() },
+        &Source::coinbase("BTC-USD"),
         1,
-        &cfg,
+        (&cfg, &Listing::always_open()),
         1_792_489_800_000,
         &mut store,
         &mut live,

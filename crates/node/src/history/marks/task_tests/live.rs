@@ -21,7 +21,7 @@ async fn live_marks_reach_the_cache_and_flush_when_the_sequencer_stops() {
         store,
         node.tx.downgrade(),
         None,
-        BTreeMap::new(),
+        (BTreeMap::new(), Default::default()),
         run::Live::new(node.take_marks()),
         Default::default(),
     ));
@@ -60,7 +60,9 @@ async fn a_freeze_copies_the_marks_before_it_and_none_after() {
     live.take(Report::Sample((1, ts + 2_000, "67100".parse().unwrap())));
     drop(samples);
     let (sequencer, _) = tokio::sync::mpsc::channel(1);
-    run::run(store, sequencer.downgrade(), None, BTreeMap::new(), live, Default::default()).await.unwrap();
+    run::run(store, sequencer.downgrade(), None, (BTreeMap::new(), Default::default()), live, Default::default())
+        .await
+        .unwrap();
 
     assert!(anchors.try_recv().is_ok(), "the freeze's anchors reached the snapshot");
     let copy = crate::history::marks::store::frozen_path(&cache, offset);

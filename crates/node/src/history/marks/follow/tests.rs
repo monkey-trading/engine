@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::{Following, Staged};
 use crate::config::{BackfillSection, Venue};
-use crate::history::marks::backfill::{Candles, Source};
+use crate::history::marks::backfill::{Keys, Listing, Providers, Source};
 use crate::history::marks::fold::MarkFold;
 use crate::history::marks::run::coverage;
 use crate::history::marks::store::Store;
@@ -54,6 +54,8 @@ pub(crate) fn backfill(base_url: String) -> BackfillSection {
         depth_1m: Duration::from_secs(600),
         depth_1h: Duration::ZERO,
         depth_1d: Duration::ZERO,
+        massive: None,
+        alpaca: None,
     }
 }
 
@@ -65,10 +67,15 @@ async fn a_following_members_fetch_reaches_its_cache_at_its_first_answer() {
     let hits = Arc::new(AtomicUsize::new(0));
     let cfg = backfill(candles_server(hits.clone()).await);
     let retentions = Retentions::defaults();
-    let covers = coverage(&cfg, retentions).unwrap();
-    let source = Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() };
-    let following = Following::spawn(Candles::new(&cfg.base_url).unwrap(), cfg, BTreeMap::from([(1, source)]), covers);
-    following.list(vec![1], NOW);
+    let covers = coverage(cfg.depths(Venue::Coinbase).unwrap(), retentions).unwrap();
+    let source = Source::coinbase("BTC-USD");
+    let following = Following::spawn(
+        Providers::new(&cfg, Keys::default()).unwrap(),
+        cfg,
+        BTreeMap::from([(1, source)]),
+        retentions,
+    );
+    following.list(vec![1], NOW, BTreeMap::from([(1, Listing::always_open())]));
     // Three resolutions, a request or more each: the market is fetched whole.
     wait_for("the market's fetch", async {
         while hits.load(Ordering::SeqCst) < 3 {
@@ -111,10 +118,15 @@ async fn a_following_members_fetch_reaches_its_cache_at_its_first_answer() {
 async fn a_market_the_member_stopped_part_way_stages_nothing() {
     let hits = Arc::new(AtomicUsize::new(0));
     let cfg = backfill(candles_server(hits.clone()).await);
-    let covers = coverage(&cfg, Retentions::defaults()).unwrap();
-    let source = Source { venue: Venue::Coinbase, symbol: "BTC-USD".to_owned() };
-    let following = Following::spawn(Candles::new(&cfg.base_url).unwrap(), cfg, BTreeMap::from([(1, source)]), covers);
-    following.list(vec![1], NOW);
+    let retentions = Retentions::defaults();
+    let source = Source::coinbase("BTC-USD");
+    let following = Following::spawn(
+        Providers::new(&cfg, Keys::default()).unwrap(),
+        cfg,
+        BTreeMap::from([(1, source)]),
+        retentions,
+    );
+    following.list(vec![1], NOW, BTreeMap::from([(1, Listing::always_open())]));
     wait_for("the first request", async {
         while hits.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;

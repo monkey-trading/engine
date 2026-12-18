@@ -17,7 +17,7 @@ pub(crate) mod follow;
 pub(crate) mod run;
 pub(crate) mod store;
 
-pub(crate) use backfill::{Source, sources};
+pub(crate) use backfill::{Keys, Source, sources};
 pub use store::Reader;
 pub(crate) use store::Store;
 

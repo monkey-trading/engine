@@ -8,6 +8,8 @@ use anyhow::{Context, bail, ensure};
 use engine_core::types::Millis;
 use serde::Deserialize;
 
+use super::Venue;
+
 /// The derived marks cache a node keeps and serves: per-resolution retention for the buckets it
 /// prunes, and the optional provider backfill that seeds history a fresh log cannot have. A
 /// rotation-set member following another holder folds its marks in memory to the same retentions
@@ -28,20 +30,51 @@ pub struct MarksSection {
     /// How long 1d marks stay; absent keeps them unbounded.
     #[serde(default, with = "humantime_serde::option")]
     pub retention_1d: Option<Duration>,
-    /// Fetching historical candles from a provider's public endpoint to seed the cache before a
-    /// log has depth of its own.
+    /// Fetching historical bars from the market-data providers to seed the cache before a log has depth
+    /// of its own: Coinbase's public candles for crypto, and Massive's and Alpaca's bars with the keys
+    /// their feed connections use.
     pub backfill: Option<BackfillSection>,
 }
 
-/// Provider backfill of the marks cache from a public candles endpoint.
+/// Provider backfill of the marks cache: Coinbase's public candles endpoint here, and the vendors' bar
+/// endpoints in `massive` and `alpaca`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackfillSection {
-    /// Whether to fetch and seed; without it the cache serves log-derived history only.
+    /// Whether to fetch and seed from every provider; without it the cache serves log-derived history only.
     pub enabled: bool,
-    /// The candles endpoint's base URL. A production build accepts only `https` on the venue's own
+    /// Coinbase's candles endpoint's base URL. A production build accepts only `https` on the venue's own
     /// domain; other builds also accept an `http` loopback URL for a stand-in server.
     pub base_url: String,
+    /// How far back Coinbase's 1m series is seeded.
+    #[serde(with = "humantime_serde")]
+    pub depth_1m: Duration,
+    /// How far back Coinbase's 1h series is seeded.
+    #[serde(with = "humantime_serde")]
+    pub depth_1h: Duration,
+    /// How far back Coinbase's 1d series is seeded.
+    #[serde(with = "humantime_serde")]
+    pub depth_1d: Duration,
+    /// Massive's aggregates for the markets its forex, futures and stocks connections quote, and
+    /// for a share market no Alpaca key serves. Absent, those markets serve log-derived history.
+    #[serde(default)]
+    pub massive: Option<VendorBackfill>,
+    /// Alpaca's historical stock bars for the markets its connection quotes. Absent, shares fall
+    /// back to Massive's stock bars where there are any.
+    #[serde(default)]
+    pub alpaca: Option<VendorBackfill>,
+}
+
+/// A market-data vendor's historical bars endpoint, which authenticates with the key its feed
+/// connection uses.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VendorBackfill {
+    /// The REST base URL: `https` on the vendor's own domain, or a loopback `http` stand-in outside
+    /// a production build.
+    pub base_url: String,
+    /// The most requests a minute the plan's REST limit allows; the backfill paces under it.
+    pub requests_per_minute: u32,
     /// How far back the 1m series is seeded.
     #[serde(with = "humantime_serde")]
     pub depth_1m: Duration,
@@ -91,39 +124,85 @@ impl MarksSection {
     }
 }
 
+/// The depths a provider seeds each resolution to.
+pub type Depths = (Duration, Duration, Duration);
+
 impl BackfillSection {
-    /// Checks the depths are positive and countable in milliseconds, and the endpoint is the
+    /// The depths of the 1m, 1h and 1d series for `venue`'s markets, `None` when no backfill covers it.
+    pub fn depths(&self, venue: Venue) -> Option<Depths> {
+        match venue {
+            Venue::Coinbase => Some((self.depth_1m, self.depth_1h, self.depth_1d)),
+            Venue::Massive => self.massive.as_ref().map(|v| (v.depth_1m, v.depth_1h, v.depth_1d)),
+            Venue::Alpaca => self.alpaca.as_ref().map(|v| (v.depth_1m, v.depth_1h, v.depth_1d)),
+            _ => None,
+        }
+    }
+
+    /// The vendor section for `venue`, if it has one.
+    pub fn vendor(&self, venue: Venue) -> Option<&VendorBackfill> {
+        match venue {
+            Venue::Massive => self.massive.as_ref(),
+            Venue::Alpaca => self.alpaca.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Checks the depths are positive and countable in milliseconds, and each endpoint is the
     /// venue's own over TLS, or loopback HTTP outside a production build for a stand-in server.
     /// Error cases:
     /// - a depth is zero, or too long to count in milliseconds
-    /// - `base_url` does not parse, is not `https` on the venue's domain, or is plaintext outside
+    /// - a `base_url` does not parse, is not `https` on the venue's domain, or is plaintext outside
     ///   loopback or in a production build
+    /// - a vendor's `requests_per_minute` is zero
     pub fn validate(&self, production: bool) -> anyhow::Result<()> {
-        for (name, depth) in [("depth_1m", self.depth_1m), ("depth_1h", self.depth_1h), ("depth_1d", self.depth_1d)] {
-            ensure!(!depth.is_zero(), "history.marks.backfill.{name} must be non-zero");
-            Millis::try_from(depth.as_millis()).with_context(|| format!("history.marks.backfill.{name}"))?;
-        }
-        let url = reqwest::Url::parse(&self.base_url).context("history.marks.backfill.base_url")?;
-        let host = url.host_str().context("history.marks.backfill.base_url has no host")?;
-        match url.scheme() {
-            "https" => ensure!(
-                host == "coinbase.com" || host.ends_with(".coinbase.com"),
-                "history.marks.backfill.base_url must be on the venue's own domain"
-            ),
-            "http" => {
-                let loopback = url.host_str().is_some_and(|host| {
-                    host == "localhost"
-                        || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-                });
-                ensure!(
-                    loopback && !production,
-                    "history.marks.backfill.base_url allows plaintext HTTP only on loopback, and only outside a production build"
-                );
-            }
-            other => bail!("history.marks.backfill.base_url scheme {other:?} is not http or https"),
+        check_depths("", (self.depth_1m, self.depth_1h, self.depth_1d))?;
+        check_url("history.marks.backfill", &self.base_url, "coinbase.com", production)?;
+        for (name, vendor, domain) in
+            [("massive", &self.massive, "massive.com"), ("alpaca", &self.alpaca, "alpaca.markets")]
+        {
+            let Some(vendor) = vendor else { continue };
+            let section = format!("history.marks.backfill.{name}");
+            check_depths(&format!("{name}."), (vendor.depth_1m, vendor.depth_1h, vendor.depth_1d))?;
+            check_url(&section, &vendor.base_url, domain, production)?;
+            ensure!(vendor.requests_per_minute > 0, "{section}.requests_per_minute must be non-zero");
         }
         Ok(())
     }
+}
+
+/// Checks each of the three depths is non-zero and countable in milliseconds.
+/// Error cases:
+/// - a depth is zero or too long to count, named under `prefix`
+fn check_depths(prefix: &str, (m1, h1, d1): Depths) -> anyhow::Result<()> {
+    for (name, depth) in [("depth_1m", m1), ("depth_1h", h1), ("depth_1d", d1)] {
+        ensure!(!depth.is_zero(), "history.marks.backfill.{prefix}{name} must be non-zero");
+        Millis::try_from(depth.as_millis()).with_context(|| format!("history.marks.backfill.{prefix}{name}"))?;
+    }
+    Ok(())
+}
+
+/// Checks `base_url` is `https` on `domain`, or loopback `http` outside a production build.
+/// Error cases:
+/// - it does not parse, has no host, is on another domain, or is plaintext off loopback or in a production build
+fn check_url(section: &str, base_url: &str, domain: &str, production: bool) -> anyhow::Result<()> {
+    let url = reqwest::Url::parse(base_url).with_context(|| format!("{section}.base_url"))?;
+    let host = url.host_str().with_context(|| format!("{section}.base_url has no host"))?;
+    match url.scheme() {
+        "https" => ensure!(
+            host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')),
+            "{section}.base_url must be on the venue's own domain"
+        ),
+        "http" => {
+            let loopback =
+                host == "localhost" || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+            ensure!(
+                loopback && !production,
+                "{section}.base_url allows plaintext HTTP only on loopback, and only outside a production build"
+            );
+        }
+        other => bail!("{section}.base_url scheme {other:?} is not http or https"),
+    }
+    Ok(())
 }
 
 /// Two days of 1s marks: the finest series the cache keeps, for sub-minute timeframes.

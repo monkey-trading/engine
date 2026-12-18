@@ -19,8 +19,9 @@ use tokio::sync::mpsc;
 
 use crate::config::{BackfillSection, NodeConfig};
 use crate::history::marks::store::{Frozen, MARKS_FILE, Store, discard_file, frozen_path};
-use crate::history::marks::{Reader, Report, Retentions, Seeder, Source};
+use crate::history::marks::{Keys, Reader, Report, Retentions, Seeder, Source};
 use crate::log::Offset;
+use crate::node::secrets::Delivered;
 use crate::sequencer::{Request, Sequencer};
 
 /// What startup builds for the marks cache: the shared store recovery seeds through its replay's
@@ -35,8 +36,9 @@ pub(super) struct MarksStartup {
     created_dir: bool,
     /// The provider backfill settings, when configured and enabled.
     pub backfill: Option<BackfillSection>,
-    /// The markets the feeds map to a candles adapter, one source per market.
+    /// The markets the feeds map to a provider's bars, one source per market, and the keys they read with.
     pub sources: BTreeMap<MarketId, Source>,
+    pub keys: Keys,
     /// Whether the prior cache waits for the marks task (a member's start from its replica).
     deferred: bool,
     /// The cache an earlier run left, which `import_live` takes.
@@ -54,17 +56,23 @@ pub(crate) const PRIOR_FILE: &str = ".marks-prior";
 
 /// What activation returns: the store for the marks task, the reader the API serves from, the
 /// task's backfill settings, and the prior cache a deferred start leaves the task to take.
-pub(super) type Activated = (Store, Reader, Option<BackfillSection>, BTreeMap<MarketId, Source>, Option<PathBuf>);
+pub(super) type Activated =
+    (Store, Reader, Option<BackfillSection>, (BTreeMap<MarketId, Source>, Keys), Option<PathBuf>);
 
 /// Opens the cache on its hidden seed file in `cfg`'s history directory with its configured
 /// retentions, authenticating rows with `mac_key` (the enclave key's marks derivation), and
-/// resolves the backfill settings and the feed symbols a candles adapter serves. The seed holds
+/// resolves the backfill settings and the markets the feeds map to a provider. The seed holds
 /// nothing until recovery chooses what it starts from (`import_live`, `import_frozen`). A
 /// `deferred` start imports nothing: its readers answer not ready until the marks task has taken
 /// the prior cache (`run::CatchUp`).
 /// Error cases:
 /// - the retentions do not parse, or the cache cannot be opened
-pub(super) fn startup(cfg: &NodeConfig, mac_key: [u8; 32], deferred: bool) -> anyhow::Result<MarksStartup> {
+pub(super) fn startup(
+    cfg: &NodeConfig,
+    mac_key: [u8; 32],
+    deferred: bool,
+    delivered: &Delivered,
+) -> anyhow::Result<MarksStartup> {
     let retentions = Retentions::of(cfg.history.marks.as_ref())?;
     let created_dir = !cfg.history.dir.exists();
     // A seed file a killed startup left behind is transient: its rows are re-imported and
@@ -83,13 +91,15 @@ pub(super) fn startup(cfg: &NodeConfig, mac_key: [u8; 32], deferred: bool) -> an
     }
     let backfill =
         cfg.history.marks.as_ref().and_then(|marks| marks.backfill.clone()).filter(|backfill| backfill.enabled);
-    let sources = crate::history::marks::sources(&cfg.feeds);
+    let keys = delivered.backfill_keys(&cfg.feeds);
+    let sources = backfill.as_ref().map(|backfill| crate::history::marks::sources(&cfg.feeds, backfill, &keys));
     Ok(MarksStartup {
         shared: Some(Rc::new(RefCell::new(store))),
         dir: cfg.history.dir.clone(),
         created_dir,
         backfill,
-        sources,
+        sources: sources.unwrap_or_default(),
+        keys,
         deferred,
         prior,
         chosen: Cell::new(false),
@@ -166,7 +176,7 @@ impl MarksStartup {
             Err(_) => unreachable!("the recovery seeder is dropped with its replay"),
         };
         let backfill = self.backfill.take();
-        let sources = std::mem::take(&mut self.sources);
+        let sources = (std::mem::take(&mut self.sources), std::mem::take(&mut self.keys));
         store.checkpoint().context("checkpointing the marks cache")?;
         let from = store.path().to_owned();
         let to = self.dir.join(MARKS_FILE);
@@ -262,7 +272,7 @@ pub(super) async fn task(
     store: Store,
     sequencer: mpsc::WeakSender<Request>,
     backfill: Option<BackfillSection>,
-    sources: BTreeMap<MarketId, Source>,
+    sources: (BTreeMap<MarketId, Source>, Keys),
     live: crate::history::marks::run::Live,
     catch_up: crate::history::marks::run::CatchUp,
 ) -> (&'static str, anyhow::Result<()>) {
@@ -298,7 +308,7 @@ mod tests {
                 .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
                 .unwrap();
         }
-        let marks = startup(&cfg, key, false).unwrap();
+        let marks = startup(&cfg, key, false, &Default::default()).unwrap();
         marks.import_live().unwrap();
         let reader = marks.shared.as_ref().unwrap().borrow().reader();
         let page = reader.page(1, Resolution::M1, i64::MIN, i64::MAX, 10, 10).await.unwrap();
@@ -334,7 +344,7 @@ mod tests {
         let minutes = async |reader: &Reader| reader.page(1, Resolution::M1, i64::MIN, i64::MAX, 10, 10).await.unwrap();
 
         // A start that stops after activation, before its catch-up, leaves the prior aside.
-        let marks = startup(&cfg, key, true).unwrap();
+        let marks = startup(&cfg, key, true, &Default::default()).unwrap();
         let reader = marks.shared.as_ref().unwrap().borrow().reader();
         assert!(!reader.ready(), "a deferred start's reader is ready before its catch-up");
         assert!(minutes(&reader).await.entries.is_empty(), "the start imported the prior cache");
@@ -343,7 +353,7 @@ mod tests {
         drop(store);
 
         // The next deferred start keeps that prior, and its catch-up takes it.
-        let marks = startup(&cfg, key, true).unwrap();
+        let marks = startup(&cfg, key, true, &Default::default()).unwrap();
         let (mut store, reader, _, _, prior) = marks.activate().unwrap();
         let prior = prior.expect("the prior never taken is kept");
         store.catch_up(Some(&prior), None).unwrap();
@@ -353,9 +363,9 @@ mod tests {
         drop(store);
 
         // Set aside again and never taken, it is what a full recovery's start imports.
-        let (store, ..) = startup(&cfg, key, true).unwrap().activate().unwrap();
+        let (store, ..) = startup(&cfg, key, true, &Default::default()).unwrap().activate().unwrap();
         drop(store);
-        let marks = startup(&cfg, key, false).unwrap();
+        let marks = startup(&cfg, key, false, &Default::default()).unwrap();
         marks.import_live().unwrap();
         let (_store, reader, ..) = marks.activate().unwrap();
         assert_eq!(minutes(&reader).await.entries.len(), 2, "the next start did not import the prior set aside");
@@ -374,7 +384,7 @@ mod tests {
             let mut leftover = Store::open(&cfg.history.dir.join(SEED_FILE), Retentions::defaults(), key).unwrap();
             leftover.observe(&[(7, 1_792_489_860_000, "67000".parse().unwrap())]).unwrap();
         }
-        let marks = startup(&cfg, key, false).unwrap();
+        let marks = startup(&cfg, key, false, &Default::default()).unwrap();
         marks.import_live().unwrap();
         let reader = marks.shared.as_ref().unwrap().borrow().reader();
         let page = reader.page(7, Resolution::S1, i64::MIN, i64::MAX, 10, 10).await.unwrap();
@@ -388,7 +398,7 @@ mod tests {
         let mut cfg = crate::test_support::dev_config();
         cfg.history.dir = crate::test_support::scratch_dir("marks-activate").join("history");
         let key = crate::tee::EnclaveKey::test_key().marks_key();
-        let marks = startup(&cfg, key, false).unwrap();
+        let marks = startup(&cfg, key, false, &Default::default()).unwrap();
         marks.import_live().unwrap();
         marks
             .shared
@@ -427,7 +437,7 @@ mod tests {
             live.freeze(later).unwrap()
         };
         let minutes = async |frozen: Option<&Frozen>| {
-            let marks = startup(&cfg, key, false).unwrap();
+            let marks = startup(&cfg, key, false, &Default::default()).unwrap();
             marks.import_frozen(later, frozen);
             let reader = marks.shared.as_ref().unwrap().borrow().reader();
             reader.page(1, Resolution::M1, i64::MIN, i64::MAX, 10, 10).await.unwrap().entries.len()
