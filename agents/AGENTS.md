@@ -942,7 +942,7 @@ an index: load only the rule whose hint matches the current action.
   bounds how far behind a connection's stream can be from its pings on the monotonic clock, past
   which its frames count as no quote, `feeds/venue/standing.rs` re-sequences a quiet book on
   Coinbase, Kraken, Bitstamp, Massive and Alpaca connections for up to 5 s, stamped at the answered ping
-  (`tests/quiet_vendors.rs` measures a scripted quiet vendor's unpriced time with and without it),
+  (`tests/quiet_vendors.rs` runs a scripted quiet vendor stream through the real feeds and counts the unpriced time),
   `feeds/venue/stale.rs` raises `venue_stale` for a symbol whose books read too old to count for
   2 s, `feeds/venue/resubscribe.rs` resubscribes silent and stale symbols again with backoff until
   they quote, alone on the connection on Coinbase, and

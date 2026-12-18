@@ -310,9 +310,8 @@ impl VenueFeed {
 }
 
 /// Whether `venue`'s connections re-date quiet books: the crypto venues measured to write a pong
-/// behind what they sent before reading its ping, and Massive and Alpaca, whose feeds send a symbol
-/// only when its quote changes and are taken to do the same. TraderMade's, CME's and Coinbase
-/// Exchange's are not.
+/// behind what they sent before reading its ping, and Massive and Alpaca, taken to do the same
+/// (their pong order is not measured). TraderMade's, CME's and Coinbase Exchange's are not.
 pub(super) fn redates(venue: Venue) -> bool {
     matches!(venue, Venue::Alpaca | Venue::Bitstamp | Venue::Coinbase | Venue::Kraken | Venue::Massive)
 }

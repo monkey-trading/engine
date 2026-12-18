@@ -892,7 +892,9 @@ There is one exception, for a market with a weekend margin, and the production s
 market one. When such a market starts its weekend gap, the close-out executes at the market's last
 mark, which is the last price before the market closed, however old that price is.
 
-A market priced from two sources has no price when either source fails, or goes quiet for longer
-than `max_age_ms`. That holds for the crypto markets and for the markets that data vendors price.
-The seven futures markets (20 to 22, 25 and 30 to 32) take `min_sources = 1` and price from Massive's
-futures feed alone, so they have no price while Massive's futures connection is down, or quiet for longer than 5 seconds plus `max_age_ms`.
+A market priced from two sources has no price when either source fails or goes quiet. A source whose
+connection answers pings keeps its quote counting for about 5 seconds plus `max_age_ms` after its last
+change; one that re-dates nothing (TraderMade, CME, Coinbase Exchange) counts for `max_age_ms`. That
+holds for the crypto markets and for the markets that data vendors price. The seven futures markets
+(20 to 22, 25 and 30 to 32) take `min_sources = 1` and price from Massive's futures feed alone, so they
+have no price while Massive's futures connection is down, or quiet for longer than that.

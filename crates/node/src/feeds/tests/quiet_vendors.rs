@@ -1,7 +1,7 @@
 //! Massive's and Alpaca's quiet books re-dated by pings, against loopback vendors that send a quote
-//! only when it changes and answer pings: how long a market goes unpriced with and without the
-//! re-dating on a scripted quiet stream, that it stops when the vendor stops answering, and that it
-//! never runs into a session closure.
+//! only when it changes and answer pings: how long a market goes unpriced on a scripted quiet stream
+//! (against the gaps the vendor's own quotes leave), that re-dating stops when the vendor stops
+//! answering or quotes one side only, and that it never runs into a session closure.
 
 use std::time::Duration;
 
@@ -48,6 +48,8 @@ struct Case {
     path: &'static str,
     symbol: &'static str,
     quote: fn(Millis) -> String,
+    /// The same symbol's quote with one side quoting nothing.
+    one_sided: fn(Millis) -> String,
 }
 
 fn cases() -> [Case; 4] {
@@ -58,12 +60,14 @@ fn cases() -> [Case; 4] {
             path: "/forex",
             symbol: "EUR-USD",
             quote: |ts| format!(r#"[{{"ev":"C","p":"EUR/USD","x":44,"b":1.1,"a":1.1002,"t":{ts}}}]"#),
+            one_sided: |ts| format!(r#"[{{"ev":"C","p":"EUR/USD","x":44,"b":1.1,"t":{ts}}}]"#),
         },
         Case {
             name: "massive futures",
             venue: Venue::Massive,
             path: "/futures",
             symbol: "GCZ6",
+            one_sided: |ts| format!(r#"[{{"ev":"Q","sym":"GCZ6","bp":"4200.1","bs":10,"bt":{ts},"t":{ts}}}]"#),
             quote: |ts| {
                 format!(
                     r#"[{{"ev":"Q","sym":"GCZ6","bp":"4200.1","bs":10,"bt":{ts},"ap":"4200.3","as":"12","at":{ts},"t":{ts}}}]"#
@@ -75,6 +79,7 @@ fn cases() -> [Case; 4] {
             venue: Venue::Massive,
             path: "/stocks",
             symbol: "AAPL",
+            one_sided: |ts| format!(r#"[{{"ev":"Q","sym":"AAPL","bp":230,"bs":10,"t":{ts}}}]"#),
             quote: |ts| format!(r#"[{{"ev":"Q","sym":"AAPL","bp":230,"bs":10,"ap":230.02,"as":12,"t":{ts}}}]"#),
         },
         Case {
@@ -82,18 +87,18 @@ fn cases() -> [Case; 4] {
             venue: Venue::Alpaca,
             path: "/v2/sip",
             symbol: "AAPL",
+            one_sided: |ts| format!(r#"[{{"T":"q","S":"AAPL","bp":230,"bs":3,"ap":0,"as":0,"t":"{}"}}]"#, rfc3339(ts)),
             quote: |ts| format!(r#"[{{"T":"q","S":"AAPL","bp":230,"bs":3,"ap":230.02,"as":2,"t":"{}"}}]"#, rfc3339(ts)),
         },
     ]
 }
 
-/// The total time in `[first stamp, end]` with no quote in force, where each stamp keeps a market
-/// priced for `max_age` after it, and each gap's length.
-fn unpriced(stamps: &[Millis], end: Millis, max_age: Millis) -> Vec<Millis> {
+/// The length of each gap in `[from, end]` with no quote in force, where each stamp keeps a market
+/// priced for `max_age` after it. With no stamp the whole span is one gap.
+fn unpriced(stamps: &[Millis], from: Millis, end: Millis, max_age: Millis) -> Vec<Millis> {
     let mut sorted = stamps.to_vec();
     sorted.sort_unstable();
-    let Some(&first) = sorted.first() else { return vec![] };
-    let (mut gaps, mut priced_to) = (vec![], first + max_age);
+    let (mut gaps, mut priced_to) = (vec![], from);
     for ts in sorted {
         if ts > priced_to {
             gaps.push(ts - priced_to);
@@ -108,10 +113,11 @@ fn unpriced(stamps: &[Millis], end: Millis, max_age: Millis) -> Vec<Millis> {
 
 #[test]
 fn unpriced_counts_the_time_no_stamp_covers() {
-    assert_eq!(unpriced(&[], 10_000, 1_000), Vec::<Millis>::new());
-    assert_eq!(unpriced(&[0, 500, 1_200], 2_000, 1_000), Vec::<Millis>::new());
-    assert_eq!(unpriced(&[0, 2_200, 4_400], 5_500, 1_000), [1_200, 1_200, 100]);
-    assert_eq!(unpriced(&[4_400, 0], 5_000, 1_000), [3_400]);
+    assert_eq!(unpriced(&[], 0, 10_000, 1_000), [10_000]);
+    assert_eq!(unpriced(&[0, 500, 1_200], 0, 2_000, 1_000), Vec::<Millis>::new());
+    assert_eq!(unpriced(&[0, 2_200, 4_400], 0, 5_500, 1_000), [1_200, 1_200, 100]);
+    assert_eq!(unpriced(&[4_400, 0], 0, 5_000, 1_000), [3_400]);
+    assert_eq!(unpriced(&[300], 0, 1_000, 1_000), [300]);
 }
 
 /// Completes `case`'s login on `ws`, which its feed opened, then returns it ready to send quotes.
@@ -173,7 +179,8 @@ async fn stamps_until(rx: &mut mpsc::Receiver<Request>, end: Instant) -> Vec<Mil
 }
 
 /// One session of `case`: a quote at each of `QUOTES_AT` and nothing between, with every ping
-/// answered. Returns the unpriced gaps with the vendor's quotes alone, and as the feed sequences them.
+/// answered. Returns the unpriced gaps the vendor's quotes alone leave, and those of what the feed
+/// sequences.
 async fn session(case: &Case) -> (Vec<Millis>, Vec<Millis>) {
     let (listener, url) = listen().await;
     let (mut rx, _feed) = spawn_feed(case.venue, &format!("{url}{}", case.path), &[(1, case.symbol)], TIMING);
@@ -187,16 +194,16 @@ async fn session(case: &Case) -> (Vec<Millis>, Vec<Millis>) {
     let measured = stamps_until(&mut rx, started + Duration::from_millis(SESSION_MS as u64)).await;
     let end = first_ms + SESSION_MS;
     let sent: Vec<Millis> = QUOTES_AT.iter().map(|at| first_ms + *at as Millis).collect();
-    (unpriced(&sent, end, MAX_AGE_MS), unpriced(&measured, end, MAX_AGE_MS))
+    (unpriced(&sent, first_ms, end, MAX_AGE_MS), unpriced(&measured, first_ms, end, MAX_AGE_MS))
 }
 
 #[tokio::test]
-async fn a_quiet_vendor_book_goes_unpriced_without_re_dating_and_stays_priced_with_it() {
+async fn a_quiet_vendor_book_stays_priced_through_gaps_its_own_quotes_leave() {
     let sessions = cases().map(|case| async move { (case.name, session(&case).await) });
     let results = futures_util::future::join_all(sessions).await;
     for (name, (before, after)) in results {
         println!("{name}: unpriced before {before:?} ms, after {after:?} ms");
-        assert_eq!(before.len(), 3, "{name}: the scripted quiet stream has three gaps");
+        assert_eq!(before.len(), 3, "{name}: the scripted stream's own quotes leave three gaps");
         let after_total: Millis = after.iter().sum();
         // A ping is 50 ms apart, and a busy runner may stall a few.
         assert!(after_total <= 300, "{name}: unpriced {after:?} ms with re-dating");
@@ -229,9 +236,10 @@ async fn a_vendor_that_stops_answering_pings_is_redated_no_more() {
 async fn a_vendor_book_is_not_redated_past_its_markets_closure() {
     const AAPL: MarketId = 40;
     for case in cases().into_iter().filter(|case| case.symbol == "AAPL") {
-        // A one-second closure a little after the quote is read, set afresh for each vendor.
+        // A one-second closure well inside the 5 s re-dating window after the quote is read, set afresh
+        // for each vendor.
         let start = now_ms();
-        let closure = (start + 4_000, start + 5_000);
+        let closure = (start + 2_000, start + 3_000);
         let mut genesis = dev_config().genesis;
         genesis.markets.iter_mut().filter(|market| market.id == AAPL).for_each(|market| {
             market.schedule = around_the_clock(Some(closure));
@@ -244,7 +252,7 @@ async fn a_vendor_book_is_not_redated_past_its_markets_closure() {
         let (ws, first) = accept(&listener).await;
         let mut ws = login(&case, ws, first).await;
         let read_ts = now_ms();
-        assert!(read_ts < closure.0 - 1_000, "set up too slowly for the closure to come after the quote");
+        assert!(read_ts < start + 1_000, "set up too slowly for the closure to come after the quote");
         send(&mut ws, &[(case.quote)(read_ts)]).await;
         let _vendor = stream(ws, Vec::new);
         sleep(Duration::from_millis((closure.1 + 1_500 - now_ms()).max(0) as u64)).await;
@@ -259,5 +267,27 @@ async fn a_vendor_book_is_not_redated_past_its_markets_closure() {
             .collect();
         assert!(stamps.iter().any(|ts| *ts > read_ts), "{}: never re-dated before the closure: {stamps:?}", case.name);
         assert!(stamps.iter().all(|ts| *ts < closure.0), "{}: re-dated into the closure: {stamps:?}", case.name);
+    }
+}
+
+#[tokio::test]
+async fn a_vendor_quote_with_a_side_quoting_nothing_ends_the_redating_of_the_book_before_it() {
+    for case in cases() {
+        let (listener, url) = listen().await;
+        let (mut rx, _feed) = spawn_feed(case.venue, &format!("{url}{}", case.path), &[(1, case.symbol)], TIMING);
+        let (ws, first) = accept(&listener).await;
+        let mut ws = login(&case, ws, first).await;
+        send(&mut ws, &[(case.quote)(now_ms())]).await;
+        // The vendor answers pings, and 400 ms on sends a quote with no ask.
+        let one_sided_at = now_ms() + 400;
+        let _vendor = scripted(ws, vec![(Duration::from_millis(400), (case.one_sided)(one_sided_at))]);
+        let stamps = stamps_until(&mut rx, Instant::now() + Duration::from_millis(2_000)).await;
+        // Re-dated up to the one-sided quote, by pings sent before it, and by none after.
+        assert!(stamps.iter().any(|ts| *ts + 100 > one_sided_at), "{}: not re-dated before it: {stamps:?}", case.name);
+        assert!(
+            stamps.iter().all(|ts| *ts <= one_sided_at + 100),
+            "{}: re-dated after the one-sided quote: {stamps:?}",
+            case.name
+        );
     }
 }

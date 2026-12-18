@@ -54,6 +54,8 @@ pub(super) struct Session {
     key_id: String,
     secret_key: String,
     symbols: BTreeSet<String>,
+    /// The symbols whose latest quote had a side with no price, so no top stands (see `tops`).
+    withdrawn: BTreeSet<String>,
 }
 
 /// One message of an array: a control message or a quote, by `T`. Its strings are borrowed from the
@@ -91,7 +93,12 @@ impl Session {
     /// A session logging in as `key_id` with `secret_key` and subscribing to the quotes of `symbols`.
     pub(super) fn new(key_id: &str, secret_key: &str, symbols: &[&str]) -> Self {
         let symbols = symbols.iter().map(|symbol| (*symbol).to_owned()).collect();
-        Session { key_id: key_id.to_owned(), secret_key: secret_key.to_owned(), symbols }
+        Session { key_id: key_id.to_owned(), secret_key: secret_key.to_owned(), symbols, withdrawn: BTreeSet::new() }
+    }
+
+    /// Whether `symbol`'s latest quote has both sides, so a book it showed before still stands.
+    pub(super) fn tops(&self, symbol: &str) -> bool {
+        !self.withdrawn.contains(symbol)
     }
 
     /// The login message a connection opens with.
@@ -169,7 +176,7 @@ impl Session {
     /// - a message other than a quote, or a quote for a symbol this session did not subscribe to
     /// - a quote without its time, or one that is not RFC 3339, or a side that does not check (see
     ///   `side`)
-    fn quote(&self, message: &Message) -> Result<Option<Book>, String> {
+    fn quote(&mut self, message: &Message) -> Result<Option<Book>, String> {
         if message.kind != "q" {
             return Err(unexpected(&message.kind));
         }
@@ -184,8 +191,13 @@ impl Session {
             .timestamp_millis();
         let bid = side(symbol, "bid", message.bp, message.bs)?;
         let ask = side(symbol, "ask", message.ap, message.size_ask)?;
-        let (Some(bid), Some(ask)) = (bid, ask) else { return Ok(None) };
-        Ok(Some(Book { symbol: symbol.clone(), bid, ask, ts }))
+        let symbol = symbol.clone();
+        let (Some(bid), Some(ask)) = (bid, ask) else {
+            self.withdrawn.insert(symbol);
+            return Ok(None);
+        };
+        self.withdrawn.remove(&symbol);
+        Ok(Some(Book { symbol, bid, ask, ts }))
     }
 }
 
