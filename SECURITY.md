@@ -85,7 +85,8 @@ public record of the vulnerability.
 
 We ask you to keep the details of a vulnerability private until a fix has shipped, or until 90 days
 after you reported it, whichever comes first. Before the engine holds live funds, a fix has shipped
-when it is on `main`. After that, a fix must also be running in production.
+when it is on `main`. Once the engine holds live funds, a fix has shipped only when it is also
+running in production.
 
 If a fix cannot meet the 90-day deadline, we will tell you why before the deadline passes. We will
 then agree one extension with you in writing, of at most 30 days, and keep any containment in place
@@ -133,8 +134,11 @@ of this policy use these terms:
   posts to the vault.
 - **Attestation.** An attestation is a report, signed by the enclave hardware, that vouches for what
   the enclave runs.
-- **Signed answers.** The trading server signs most of its API's answers, and its stream's frames,
-  so that a client can check that the enclave sent them.
+- **Unattested certificate.** An unattested certificate is a certificate issued for the API's
+  domain whose key no verified attestation names.
+- **Signed answers.** The trading server signs most of its API's answers. It also signs the frames
+  of a stream connection that asks for signatures. A client can therefore check that the enclave
+  sent them.
 - **Operator registry.** The operator registry elects the operators who run the trading server. It
   follows one vault, which the timelock names.
 - **Daily turn.** Each day's assignment of one operator to run the trading server is a daily turn.
@@ -155,20 +159,21 @@ Commands, configuration keys and output call a running trading server a node.
 | Component | What it is |
 | --- | --- |
 | `engine-core` | The engine, the deterministic state machine that applies the trading rules. |
-| `engine-node` | The trading server, which processes instructions into the engine, serves the REST API and the WebSocket stream, and publishes the log of every instruction with signed checkpoints. |
+| `engine-node` | The trading server, which processes instructions into the engine, serves the REST API and the WebSocket stream, and publishes the log of every instruction that the engine processes, with signed checkpoints. |
 | `engine-wire`, `engine-verify` and the browser verifier | The checks of signed answers and of attestations, as libraries, `engine` commands and an npm package. |
-| The vault and the MONKEY token | The vault, which holds the USDC collateral, pays withdrawals and distributions and runs the [exit](docs/security-model.md#withdrawals-and-the-exit), and the token and its minter (`Vault.sol`, `PqVerifier.sol`, `pq/PqKeyStore.sol`, `pq/zknox/`, `pq/f1600/`, `sstore2/` at the contracts' root, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol` and `StateTree.sol`). |
+| The vault and the MONKEY token | The vault, the MONKEY token and the token's minter (`Vault.sol`, `PqVerifier.sol`, `pq/PqKeyStore.sol`, `pq/zknox/`, `pq/f1600/`, `sstore2/` at the contracts' root, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol` and `StateTree.sol`). |
 | The staking contract | The contract that holds staked MONKEY, its delegations and its history (`Staking.sol`). |
 | The bond escrow | The contract that holds the USDC bonds that challenges to a vault's checkpoints post (`BondEscrow.sol`). |
 | The operator contracts | The contracts that elect the operators, draw each daily turn, record log heads, promote a standby, prove operators' faults and record parameter votes (`OperatorRegistry.sol`, `OperatorSchedule.sol`, `LogHeads.sol`, `FaultProof.sol`, `ParameterVote.sol`, `RegistryLens.sol`). |
 | The seed relay | The contracts and relayer that carry each daily turn's random seed from Ethereum to Arbitrum (`SeedRelay.sol`, `SeedReceiver.sol`, `SeedSchedule.sol`, and the relayer in the trading server). |
 | The enclave image | The reproducible image that the trading server runs in on AMD's SEV-SNP confidential-computing hardware, and the attestation that vouches for it (`image/`). |
-| `engine ct-watch` | The Certificate Transparency watcher, which runs outside the enclave. |
+| `engine ct-watch` | The Certificate Transparency watcher, which runs outside the enclave and raises an alert for an unattested certificate. |
 
 Some components need more than one line:
 
-- **The vault's deposits and payments.** The vault accepts deposits, pays signed withdrawals and
-  pays USDC distributions to stakers.
+- **The vault's deposits and payments.** The vault holds the USDC collateral. It accepts deposits,
+  pays signed withdrawals and pays USDC distributions to stakers. It also runs the
+  [exit](docs/security-model.md#withdrawals-and-the-exit).
 - **The vault's signatures.** Each checkpoint and withdrawal carries two signatures, one ECDSA and
   one ML-DSA-65. The vault checks the ML-DSA-65 signature through its verifier contract. That
   verifier reads each public key from a key store. It calls a vendored, unaudited ML-DSA-65 verifier
@@ -177,8 +182,8 @@ Some components need more than one line:
   against the vault's checkpoints.
 - **The staking contract** accepts slashes only from the dispute contracts of the vault that the
   operator registry follows.
-- **The bond escrow.** When a dispute is settled, the escrow pays its winners from the bond that the
-  losing side forfeits.
+- **The bond escrow.** When a challenge is lost or inconclusive, the escrow pays the dispute's
+  winners from the part of the challenger's bond that is forfeited.
 - **The operator contracts** promote a standby when the operator in office fails.
 
 The [security model](docs/security-model.md) states what each of these components guarantees, and
@@ -246,8 +251,8 @@ therefore hold all 512 connections, and 8 can hold all 256 stream connections. A
 then keep every other client out of the API for as long as they hold their connections. An IPv6
 client is counted by its /64 network.
 
-The trading server raises the Warning alerts `api_connections_full` and `api_subscribers_full` while
-its connections or its stream connections are full.
+The trading server raises the Warning alert `api_connections_full` while all 512 connections are
+taken. It raises `api_subscribers_full` while all 256 stream connections are taken.
 
 ### What counts as a new finding
 
@@ -269,7 +274,7 @@ them.
 
 An award is approved by a stake-weighted vote, and queued in the engine's state. The house is the
 engine's own account, which takes the other side of every trade. The engine distributes USDC from
-the house to the operator and the stakers at the end of each staking period. A staking period is a
+the house to the operator and the stakers after each staking period ends. A staking period is a
 day at launch.
 
 A distribution pays out part of the house's net asset value above a reserve. That reserve is the
@@ -294,7 +299,7 @@ component whose code or deployment it breaks:
 | Component | A finding in scope |
 | --- | --- |
 | `engine-core` | A way to break a trading rule, the state that an instruction produces, or a guarantee in the [security model](docs/security-model.md#trading-rules-and-the-operators-bounds). |
-| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, get past one of its checks, or halt on a client's request. |
+| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, to get past one of its checks, or to halt it with a request that any client can send. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
 | The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow. |
@@ -308,12 +313,13 @@ Findings in the staking contract include these examples:
 
 - a slash or reservation by anyone but a dispute contract of the vault that the operator registry
   follows;
-- a slash beyond what its dispute contract reserved;
+- a slash for a vote beyond that vote's own reservation, or beyond what its dispute contract
+  reserved;
 - a slash that takes the same stake twice;
 - a slash that leaves totals, delegations, votes or a self-bond lock inconsistent.
 
 A proven fault's slash of a self-bond needs no reservation, and may take stake that a dispute
-contract reserved. Both are by design.
+contract reserved for a vote. Both are by design.
 
 Findings in the bond escrow include these examples:
 
@@ -427,7 +433,7 @@ credit it.
 
 Anyone can check the queue's state and each credit by replaying the log. Anyone can also check each
 claim against a checkpoint's state root. The state root is the fingerprint of the state that the
-checkpoint commits.
+checkpoint commits to.
 
 The vote is only as independent as its weights. At launch the rotation set's stake is largely the
 project owner's, so the owner's votes decide which reports are awarded. Whoever votes, the engine
