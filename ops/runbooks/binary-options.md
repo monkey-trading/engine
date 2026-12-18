@@ -30,13 +30,13 @@ instruction that the operator's key signs, and the public log records it.
 - The first level set on an underlying makes the engine list its daily and weekly ladders at once.
   No new ladder is listed while the level is stale, and a lapsed level stops no settlement.
 - Reduce-only on an underlying's own market, as [Make markets reduce-only](reduce-only.md)
-  describes, stops new bets on all of its binary options. Sales back go on. The market-wide switch
-  and a restriction do the same.
+  describes, stops new bets on all of its binary options. A holder can still sell a bet back. The
+  market-wide switch and a restriction do the same.
 - The strikes then show `tradable: false` with the reason `reduce_only`, their prices, and no
   capacity.
 
 While a level is older than its staleness, **every strike on that underlying rejects every order**,
-a sale back included. The strikes show `tradable: false` with the reason `stale_level` in
+including a sale back. The strikes show `tradable: false` with the reason `stale_level` in
 `GET /v1/binaries`.
 
 Expiries that have reached their settlement window still settle, since settlement reads the index
@@ -76,8 +76,8 @@ A reading beyond the steps is reached over several sets, one every 30 seconds, a
 pass runs every `interval`, and sooner when a level's staleness leaves less than three sets' time. A
 failed pass retries after one second, then two, doubling up to `interval`.
 
-The worker keeps no state of its own. The level and the time it was set are the node's, read at each
-pass, so a restarted worker resumes where the log is.
+The worker keeps no state of its own. The level and the time it was set are the trading server's,
+read at each pass, so a restarted worker resumes where the log is.
 
 The configuration is `[binary_vol]`, which `config/benchmark-publishers.toml` carries for the
 releases:
@@ -94,8 +94,8 @@ releases:
 Deploy the worker as the benchmark worker is deployed, with these parts:
 
 - its own service, on a host of its own;
-- `OPERATOR_KEY_FILE` for that process alone, and the node's pin;
-- an alert outbox of its own, in a directory named after the node's outbox directory with
+- `OPERATOR_KEY_FILE` for that process alone, and the trading server's pin;
+- an alert outbox of its own, in a directory named after the trading server's outbox directory with
   `-binary-vol-worker` added. That directory must be creatable, writable and persistent on the
   worker's host.
 
@@ -112,13 +112,14 @@ The alert resolves only when a level that prices is set, or when neither the par
 strike name the underlying. Its `market` field names the underlying. It fires at a start with no
 level set, until the worker's first set.
 
-1. Check that the node is sequencing, as [Restart and recovery](restart-and-recovery.md) describes.
-   A level cannot be set while the node is stopped or held.
+1. Check that the trading server is sequencing, as
+   [Restart and recovery](restart-and-recovery.md) describes. A level cannot be set while the trading
+   server is stopped or held.
 2. Check that the worker is running and its log. Its alerts name the cause:
 
    | Alert | Cause | What to do |
    | --- | --- | --- |
-   | `binary_vol_sync_failed` | The source, the node or the engine rejected: the message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
+   | `binary_vol_sync_failed` | The source, the trading server or the engine rejected the worker's request, and the message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
    | `binary_vol_source_implausible` | The source reads a level the worker will not sign. It signs nothing for that underlying until the source reads plausibly. | Compare the reading with the venue's own page. If the source is wrong, set the level by hand below. |
 
 3. While the source fails, set the level by hand, within the range that `GET /v1/binaries` shows.
