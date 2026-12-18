@@ -96,9 +96,9 @@ opening of the market's session, whether the opening is daily, after a weekend o
 The window therefore ends at the opening, so the market opens at its usual time.
 
 The trading server can also resume after a rollback, which undoes the most recent trading. A
-checkpoint is a signed record of the whole state, which the trading server posts to the vault
-contract. A standby server is a second trading server that follows the first and can take over from
-it.
+checkpoint is a signed record of the whole state, which the trading server posts to the vault. The
+vault is the contract on Arbitrum One that holds the USDC collateral. A standby server is a second
+trading server that follows the first and can take over from it.
 
 A rollback happens when the trading server is restored from a checkpoint, and when a standby server
 takes over from a failed one. The standby continues from the last instruction that the failed server
@@ -113,24 +113,24 @@ In the window you can place orders, cancel them, and set or move take profits, s
 trailing stops, but nothing is executed. A market order waits for the reopening, and counts as a
 working order until then. A guaranteed stop cannot be set while its market is in the window.
 
-A close-all request, which closes whole positions in the markets it names, and a pair or basket
-order execute at once, so a market in its window rejects
-them. In a market in its window, no working order, take profit or stop loss is triggered, and no
-account is closed out.
+A close-all request closes whole positions in the markets it names. A close-all request and a pair
+or basket order execute at once, so a market in its window rejects them. In a market in its window,
+no working order, take profit or stop loss is triggered, and no account is closed out.
 
 A window can end while its market is still closed. The market then rejects every new market order
 after the window's end. The orders waiting from that window execute at the market's next reopening,
 through that opening's window.
 
-At the end of the window, the market sets one reopening price. That price is its reference price at
-the end of the window, or its first reference price after that, and the market stays closed until it
-has one.
+At the end of the window, the market sets one reopening price. If the market has a reference price
+at the end of the window, that price is the reopening price. Otherwise the market stays closed, and
+its first reference price after that is the reopening price.
 
 Every waiting market order executes against that one price. So does every working order, take profit
-and stop loss that the reopening price reaches. You pay the spread of the market's current stress
-level on each execution, even at level 0.
+and stop loss that the reopening price reaches. You pay the spread of the market's current
+[stress level](#stress-levels) on each execution, even at level 0.
 
-A waiting market order executes whatever price you were quoted when you placed it. A guaranteed stop
+A waiting market order executes at the reopening price, whatever price you were quoted when you
+placed it. A guaranteed stop
 that the reopening price passes closes at its level. The executions happen in this order:
 
 1. Guaranteed stops that the price passes.
@@ -193,7 +193,8 @@ each of its legs at no more than the position you hold in that market.
 
 Your margin is checked once, after the last leg, on the positions that all the legs leave. A pair
 that adds risk is rejected if your equity would fall below the
-[initial requirement](#margin-and-close-out), the margin that new positions must leave.
+[initial requirement](#margin-and-close-out). The initial requirement is the margin that your equity
+must cover after you open or increase a position.
 
 Some markets form offset groups, whose positions can offset each other and so need less margin, as
 [Margin and close-out](#margin-and-close-out) describes. A pair that hedges itself within an offset
@@ -264,12 +265,12 @@ The rate is the market's base rate for a stop at the minimum distance. To that i
 for each basis point that the stop lies beyond that distance, as the table below gives. A stop set
 further out costs the house more, so its premium is higher.
 
-Some markets name a rise per basis point of distance. In those markets, the rate is fixed when the
+Some markets have a rise per basis point of distance. In those markets, the rate is fixed when the
 stop is set or moved. A later change to the market's values does not change it.
 
-That rate counts the stop's distance beyond the minimum distance in force when the stop is set,
-which depends on the stress level. The distance is rounded up to a whole number of basis points. In
-a market that names no rise per basis point, you pay the market's current rate.
+The rate uses the stop's distance beyond the minimum distance that applies at the stress level when
+the stop is set. That distance is rounded up to a whole number of basis points. In a market that has
+no rise per basis point, you pay the market's current rate.
 
 While a guaranteed stop is set, its premium on the position as it stands is held back. It is held
 back from the cash you can withdraw, and from the margin you can use for new positions. The
@@ -290,15 +291,15 @@ close-out level does not include it.
 - While a market is shut, or has no price, a guaranteed stop can be moved further away, made an
   ordinary stop, or removed. The stop cannot be set, or moved nearer, until the market has a price
   again.
-- Where the market names a maximum distance, a stop moved further away while the market is shut must
-  stay within that distance of the position's last price. In such a market, while it is open but has
-  no price, the stop cannot be moved further away at all.
+- Some markets have a maximum distance. In those markets, a stop moved further away while the market
+  is shut must stay within that distance of the position's last price. While such a market is open
+  but has no price, the stop cannot be moved further away at all.
 - The house caps what it could lose on guaranteed stops. It measures that loss as if each market's
   price jumped past every stop by a gap that the house sets for that market, the gap budget. There
   is a cap for each market, and a cap across all markets.
 - A guaranteed stop, or an order that adds to a guaranteed position, is rejected when it would take
   that loss past a cap. A working order whose execution would do so is cancelled when its price is
-  reached. Guaranteed stops already set stay in force.
+  reached. Guaranteed stops already set remain set.
 - A split scales a guaranteed stop's level as it scales any level.
 
 The premium rate and its rise with distance, the distances, the multiples and the caps are set for
@@ -342,7 +343,7 @@ each market. They move only after a notice of at least seven days or a vote, as 
 | ORCL | 126.6 | 0.2705 | 400 | 750 |
 
 At stress level 1 or 2, a market's minimum distance is multiplied by its asset class's multiple. A
-market at a stress level above 2 takes the level 2 multiple.
+market at a stress level above 2 uses the level 2 multiple.
 
 | Asset class | Level 1 | Level 2 |
 | --- | --- | --- |
@@ -369,27 +370,27 @@ market has gapped past it. You can therefore never lose more than the margin hel
   wider while the market is under stress. For a bull the level lies below the price, and for a bear
   above it. In either case it lies no further away than the distance at which the margin equals the
   position's value.
-- A volume tier can name a margin floor, a minimum margin rate. Where your tier names one, the level
-  must also lie at least that floor from the price at which your order opens. No tier names a margin
+- A volume tier can have a margin floor, a minimum margin rate. Where your tier has one, the level
+  must also lie at least that floor from the price at which your order opens. No tier has a margin
   floor at launch, so the guaranteed-stop distances alone limit the level.
 - Where a floor applies, the wider of the two distances applies, and an order inside it is rejected
   with a message naming your tier. The floor that applies is your tier's when you place the order.
   No floor is added to the margin, which stays the most that the position can lose.
-- An order that adds to a position names the level that the position holds. The order is rejected
-  while that level lies nearer to the order's execution price than a new level could. A new level
-  must lie at least the largest of your tier's margin floor, the market's minimum level distance and
-  its guaranteed-stop distance. To add in that case, close the position and open it again at a level
-  that meets them.
+- An order that adds to a position specifies the level that the position holds. The order is
+  rejected while that level lies nearer to the order's execution price than a new level could. A new
+  level must lie at least the largest of your tier's margin floor, the market's minimum level
+  distance and its guaranteed-stop distance. To add in that case, close the position and open it
+  again at a level that meets them.
 - The level is a guaranteed stop, so it also lies at most the market's guaranteed-stop maximum
   distance from the price. That maximum widens under stress as the minimum does, and the minimum
-  widens by the multiples that the market names for its stress levels. An order that adds to a
-  position holds the level it names to the maximum distance too.
-- A tier's margin floor may be wider than the maximum distance that the market names before any
-  widening by stress. No level can then meet both, and the order is rejected whatever the stress
+  widens by the multiples that the market has for its stress levels. The level that an order adding
+  to a position specifies must also lie within the maximum distance.
+- A tier's margin floor may be wider than the market's maximum distance before any widening by
+  stress. No level can then meet both, and the order is rejected whatever the stress
   level. A tier with a floor of 5%, for example, could open no knock-out in a market whose maximum
   distance is under 5%.
 - The premium is the market's guaranteed-stop rate on the position's value at the level. Where the
-  market names a premium that rises with distance, the rate is set when you open the position, from
+  market has a premium that rises with distance, the rate is set when you open the position, from
   the level's distance beyond the minimum. It is kept for the position, including any later
   additions.
 - You pay the premium only if the level is reached. While the position is open, the premium is held
@@ -401,10 +402,11 @@ market has gapped past it. You can therefore never lose more than the margin hel
 - Overnight financing is charged as it is on the underlying market, and your volume tier's discount
   applies.
 - The level is fixed for the life of the position. To change it, close the position and open
-  another. An order that adds to the position names the level it holds, and any other level is
-  rejected. You may set a take profit, but not a stop loss, trailing stop or guaranteed stop.
-- A knock-out trades only while its market is open. A level reached while the market is shut fills
-  at the level when the market reopens.
+  another. An order that adds to the position must specify the level that the position holds, and
+  any other level is rejected. You may set a take profit, but not a stop loss, trailing stop or
+  guaranteed stop.
+- A knock-out trades only while its market is open. The price can pass a knock-out's level while the
+  market is shut. The position then closes at the level when the market reopens.
 - What the house could lose if the market's price jumped by its gap budget counts against the same
   caps as guaranteed stops, in each market and across all markets. An order that would pass a cap is
   rejected.
@@ -421,7 +423,7 @@ moves it.
 The spread is set in bands of position size, measured as the position's value in US dollars. On each
 trade, you pay each band's rate on the part of the position that falls inside that band. The spread
 is charged both on the part of a trade that opens or increases a position and on the part that
-reduces or closes one. Opening and then closing a position therefore pays the spread twice.
+reduces or closes one. If you open and then close a position, you therefore pay the spread twice.
 
 The limits of the first band below are those of an account at volume tier 2. An account at another
 tier has a different first band, as [Volume tiers](#volume-tiers) describes.
@@ -444,13 +446,13 @@ The toxicity add-on and the stress level, described below, can widen the spread.
 charged on reducing or closing a position never exceeds the market's closing spread cap.
 
 A market order that reverses a position is rejected when its blended spread would exceed that cap.
-The blended spread is the stress and toxicity charge, plus the size spread of the part of the order
-that opens the new position, per unit of the whole order. A reduce-only order that closes the
+The blended spread is the spread that the whole order pays per unit, across both the part that
+closes the position and the part that opens the new one. A reduce-only order that closes the
 position still executes.
 
-A triggered order that the cap rejects as a reversal closes the position where it can, and the rest
-of the order is cancelled. A market order waiting for its market's reopening is handled in the same
-way.
+A triggered order that the cap rejects as a reversal still executes the part that closes the
+position, and the rest of the order is cancelled. A market order waiting for its market's reopening
+is handled in the same way.
 
 | Markets | Closing spread cap |
 | --- | --- |
@@ -474,8 +476,8 @@ your markouts, divided by the square root of the sum of the squared weights. Mar
 chance keep the score near zero. The score therefore counts how many standard errors your recent
 advantage lies above zero, where a standard error is the variation that chance alone produces.
 
-Each trade is weighted by its size, up to four times your average trade size, and the weights halve
-every seven days.
+Each trade is weighted by its size, up to four times your average trade size. Both sums decay, so a
+trade's weight in each halves every seven days.
 
 Once the score rests on at least 20 trades, a score of 4 adds 2 bps to the spread of every trade.
 A score of 8 adds 5 bps. A trade reversed at the same price within five seconds does not count
@@ -484,8 +486,8 @@ towards the score, and neither does a close-out.
 ### Stress levels
 
 Each market has a stress level, which widens its spreads during turbulent conditions. The level
-rises as soon as one of its triggers fires. A level applies for at least five minutes. After that,
-the level steps down once its triggers call for a lower level.
+rises as soon as one of its triggers fires. The level steps down once its triggers call for a lower
+level, but only after the current level has applied for at least five minutes.
 
 The operator, who runs the trading server, can hold a market at level 1 for at most 72 hours.
 
@@ -613,9 +615,9 @@ Within a group, each position counts its value times the market's loading, which
 group's moves that the market follows. The part of the long side that the short side offsets, and
 the same part of the short side, is matched.
 
-Matched exposure takes a credit off its margin. The credit is the margin less an allowance for each
-market's own move and for the cost of closing the position. The credit is never more than the margin
-less the group's floor share of it.
+A credit reduces the margin that matched exposure requires. The credit is the matched exposure's
+margin, less an allowance for each market's own move and for the cost of closing the position. The
+credit is never more than that margin less the group's floor share of it.
 
 Your portfolio requirement is the margin of all your positions at the market's bands, less every
 group's credit. Exposure that offsets nothing keeps its full margin. The portfolio requirement is
@@ -700,9 +702,10 @@ or more. No market carries one. A weekend margin can be added to a market only a
 public notice. A market given one would raise only its own margin over its closures, and each offset
 group would keep its credit.
 
-At the start of a closure, the margin of each of your positions is lowered by your volume tier's
-margin discount. The margin required ahead of the closure is lowered in the same way. The weekend
-margin itself is not lowered by the discount.
+In a market given a weekend margin, an account below that margin when the closure starts is closed
+out. That check lowers the margin of each of your positions by your volume tier's margin discount.
+The margin required ahead of the closure is lowered in the same way. The weekend margin itself is
+not lowered by the discount.
 
 ## Sub-accounts
 
@@ -761,13 +764,14 @@ A withdrawal is paid in multiples of 0.000001 USDC, the smallest unit of USDC. T
 amount you request down to such a multiple, reserves the rounded amount from your balance, and
 leaves the remainder in your balance. The rounded amount must be at least 10 USDC.
 
+The host is the machine that the trading server runs on. The enclave is the protected part of the
+trading server. The host cannot read or change the enclave's memory, and the enclave holds the
+server's signing keys.
+
 Withdrawals join a public first-in, first-out queue. If the vault holds too little USDC, the request
 at the head of the queue is paid in part. Once a checkpoint that the vault has accepted includes the
 approval, the enclave signs an authorisation for it. Anyone can submit that authorisation to the
 vault within 24 hours. An authorisation that expires unpaid is signed again when its account asks.
-
-The enclave is the protected part of the trading server, whose memory the machine it runs on, the
-host, cannot read or change. The enclave holds the server's signing keys.
 
 The vault pays a withdrawal, a USDC distribution or a MONKEY claim only once the checkpoint it is
 proven against was posted 60 minutes ago. That hour is the checkpoint's challenge window, in which a
@@ -808,8 +812,8 @@ to the vault's latest checkpoint, even with no server running.
 
 MONKEY is a token minted against the vault's checkpoints. A reward period lasts ten minutes. At the
 end of each reward period, a fixed amount of MONKEY is shared among the traders who realised a loss
-in it. Each trader's share is in proportion to the size of their losses. The amount is 100,000 MONKEY at
-launch, and it halves every 182.5 days.
+in it. Each trader's share is in proportion to the size of their losses. The amount is 100,000
+MONKEY at launch, and it halves every 182.5 days.
 
 Staked MONKEY earns a share of the house's net asset value above a reserve of $30.5 million. The
 share is paid in USDC at the end of each day, to the extent that the house's cash covers it.
@@ -819,8 +823,8 @@ the vault.
 
 The launch vault, the vault that takes deposits from launch, names dispute contracts. A dispute
 contract settles a challenge to the trading server's work. A dispute that these contracts settle
-can slash a staker's stake, which takes part of it as a penalty. The slash can include MONKEY that
-the staker has asked to unstake and that is still in its 28-day wait.
+can slash a staker's stake. A slash takes part of the stake as a penalty. The slash can include
+MONKEY that the staker has asked to unstake and that is still in its 28-day wait.
 
 An operator's self-bond is the MONKEY that the operator stakes on itself as a candidate. Under the
 same contracts, a proven fault of an operator slashes the operator's self-bond. Slashed stake earns
@@ -839,8 +843,8 @@ and how they are approved.
 
 A binary option is a yes or no bet on where BTC-USD or ETH-USD settles at a set time. The strike
 price is the level that the bet is about. Each binary market covers one strike price at one expiry,
-and is named for its underlying market, its expiry and its strike price, such as
-`BTC-USD-20261021-D-100000`.
+and this page calls each such market a strike. A strike is named for its underlying market, its
+expiry and its strike price, such as `BTC-USD-20261021-D-100000`.
 
 A yes contract pays 1 USD if the average reference price at expiry is at or above the strike price.
 A no contract pays 1 USD if that average is below it. The most you can lose is the price you pay.
@@ -876,7 +880,8 @@ A no contract pays 1 USD if that average is below it. The most you can lose is t
 - **The cut-off.** From 45 minutes before expiry, nothing trades in the expiry's strikes until they
   settle.
 - **Settlement.** A bet settles at the average of the underlying's reference price over the last 30
-  minutes before expiry. Each moment counts for as long as the reference price held at that value.
+  minutes before expiry. The average is time-weighted, so each reference price counts for as long as
+  it held.
 - **Payment.** Each winning contract pays 1 USD into your cash on the trading server's first tick
   after the expiry, or within a few ticks. A tick is a step of scheduled work, such as settlement,
   that the server runs four times a second. Each tick pays at most 50,000 holdings, by strike and
@@ -899,19 +904,19 @@ A no contract pays 1 USD if that average is below it. The most you can lose is t
 - **The level's age.** A BTC-USD level can be used to price contracts for 10 minutes after the
   operator sets it, and an ETH-USD level for 15 minutes. While the level is older, every strike on
   the underlying rejects every order, until the operator sets a new level. Settlement is not
-  affected. No ladder is listed on an underlying without a level in force, because it has none or
-  because its level is older than that.
+  affected. No ladder is listed on an underlying without a current level. A level is not current
+  when the underlying has none, or when its level is older than these limits.
 - **A strike's loss.** The most that the house stands to lose is capped. For each side, the engine
   takes the 1 USD that each of the side's contracts would pay, less the prices that the side's
   holders paid. A strike's loss is the larger of the two sides' amounts. A holder who sells back
   therefore cannot raise it.
-- **An expiry's worst settlement.** The reference price settles at one place for all of an expiry's
-  strikes. The worst settlement is the largest total loss, across the expiry's strikes, at any such
-  place.
-- **Caps.** The table gives the caps, as shares of the house's net asset value and as contracts of
-  one side of a strike.
+- **An expiry's worst settlement.** All of an expiry's strikes settle at the same settlement price.
+  The worst settlement is the largest total loss across the expiry's strikes, at any settlement
+  price.
+- **Caps.** The table gives the caps, as shares of the house's net asset value, and each strike's
+  contract limit for one side.
 
-| Expiry | Strike's loss, BTC-USD | Strike's loss, ETH-USD | Worst settlement, BTC-USD | Worst settlement, ETH-USD | Contracts of one side, BTC-USD | Contracts of one side, ETH-USD |
+| Expiry | Strike's loss, BTC-USD | Strike's loss, ETH-USD | Worst settlement, BTC-USD | Worst settlement, ETH-USD | Contract limit for one side, BTC-USD | Contract limit for one side, ETH-USD |
 | --- | --- | --- | --- | --- | --- | --- |
 | Daily | 1.536% | 1.526% | 1.152% | 1.144% | 130,000 | 130,000 |
 | Weekly | 2.255% | 2.139% | 1.691% | 1.604% | 740,000 | 410,000 |
@@ -930,10 +935,10 @@ A no contract pays 1 USD if that average is below it. The most you can lose is t
   spread above what selling the bet back would pay.
 - **An expired bet in the exit.** A bet whose expiry has passed is paid what it wins once the
   trading server has started settling after the expiry. That is 1 USD for a winning contract and
-  nothing for a losing one. Before that, and when the expiry is void, the bet is paid at its last
-  mid.
+  nothing for a losing one. Before settlement starts, the bet is paid at its last mid. When the
+  expiry is void, the bet is also paid at its last mid.
 - **Terms.** The caps, spreads, ladders and volatility limits move only after a notice of at least
-  seven days or a vote. A lowered cap or ceiling may take effect at once. A change applies to
+  seven days or a vote. A lowered cap or contract limit may take effect at once. A change applies to
   ladders listed after it, and a ladder keeps the pricing model it was listed with.
 
 ## Senior notes
@@ -945,9 +950,10 @@ fixed return rather than a share of the house's profit, which belongs to MONKEY'
   holding is a claim in USD. It is not margin, and your account's equity leaves it out. Subscribing
   is rejected until staking has been set up, because the coupon is added at the end of each staking
   period, which is a day.
-- **Coupon.** The coupon is a yearly rate of 6% at launch. Your volume tier adds a coupon boost to
-  it: none at tier 0, 0.01% at tier 1, 0.28% at tier 2 and 2.89% at tier 3. This boost is separate
-  from the tier's MONKEY weighting.
+- **Coupon.** The coupon is a yearly rate of 6% at launch. Your volume tier raises it by a coupon
+  boost, which is a share of the coupon itself. The boost is none at tier 0, 0.01% at tier 1, 0.28%
+  at tier 2 and 2.89% at tier 3. At tier 3, for example, the coupon is 6% times 1.0289, about 6.17%
+  a year. This boost is separate from the tier's MONKEY weighting.
 - **When the coupon is added.** The coupon is added to your claim at the end of each staking period,
   at the boost of the tier you hold then. The coupon is owed before anything is distributed to
   stakers, the operator or bug bounty awards.
@@ -958,8 +964,8 @@ fixed return rather than a share of the house's profit, which belongs to MONKEY'
   multiple that a vote sets. The notes are closed at launch, because k is zero until a vote raises
   it.
 - **Equity that counts.** The house's own equity counts in full above the stakers' reserve of $30.5
-  million. Below that reserve, it counts only as far as donated capital covers it. Donated capital
-  is capital given to the house, with no claim on it, since the notes started.
+  million. Below that reserve, the house's equity counts only as far as donated capital covers it.
+  Donated capital is capital given to the house, with no claim on it, since the notes started.
 - **Redeeming.** You can queue part or all of your claim, one request at a time. You cannot
   subscribe again until the request is paid. A request falls due 28 days after you make it, which is
   the redemption notice. A request never falls due before the request queued ahead of it.
