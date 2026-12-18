@@ -689,9 +689,10 @@ changes, and nothing executes. A market order waits, listed among the account's 
 `market`, and counts as a working order.
 
 From `until`, the market reopens at its first price, called its reopening price. The waiting market
-orders, and the working orders and levels that the reopening price reaches, execute at that price.
-They execute in the order that [the trading rules](trading-rules.md#pre-open-window-and-reopening)
-give.
+orders, and the working orders and levels that the reopening price reaches, are processed against
+that price. They are processed in the order that
+[the trading rules](trading-rules.md#pre-open-window-and-reopening) give. Each executes as it would
+at any other price, so its spread applies, and a guaranteed stop executes at its level.
 
 A market without a price at `until` keeps `pre_open`, and `open` stays `false`, until its first
 price. A window can end while the market's exchange is closed. The market then takes no market
@@ -972,8 +973,9 @@ price and the requirements that the fill leaves are not known until the reopenin
 
 In the window, the preview refuses what the order route refuses a waiting order without a price.
 That covers a buy in a knock-out market, which names a guaranteed stop, and an account with no free
-resting-order slot. It does not check the minimum order notional, which the route checks at the price that the
-order quotes. The preview of a multi-leg order refuses a leg in the window, as the order does.
+resting-order slot. It does not check the minimum order notional, which the route checks at the
+price that the order quotes. The preview of a multi-leg order refuses a leg in the window, as the
+order does.
 
 ```json
 {"seq": 4211, "account": "0x…", "market": 1, "side": "sell", "qty": "10", "reduce_only": true,
@@ -1509,13 +1511,18 @@ To open a position, send a market order with `side` `buy` that names the level a
 sets `guaranteed_stop` to true. A knock-out market takes market orders only. An order that adds to a
 position names the level that the position already holds, and no request moves the level afterwards.
 
-The level must lie beyond the guaranteed-stop minimum distance. The furthest it can lie from the
-price is the distance at which the position's margin equals its value, which for a bear knock-out is
-twice the price.
+The level must lie at least as far away as each of two distances:
 
-The level must also lie at least the account's volume tier margin floor from the price at which the
-order opens. The floor is 5% at tier 0 and 2% at tier 1, and the wider of the two distances applies.
-An order inside it is refused with a message naming the tier, and so is its preview.
+- the wider of the guaranteed-stop minimum distance and the market's minimum level distance,
+  measured from the closing reference price;
+- the account's volume tier margin floor, measured from the price at which the order opens.
+
+Each tier's margin floor comes from the volume tier table, and it is zero at every tier at launch.
+An order inside the tier's floor is rejected with a message naming the tier, and so is its preview.
+
+The level can lie no further from the price than the point at which the position's margin equals
+its value. For a bear knock-out, the level can therefore be at most twice the closing reference
+price.
 
 The level is a guaranteed stop, so it also lies within the market's maximum distance, and the
 minimum distance widens by the market's stress multiples. The refusals are `GuaranteedStopTooFar`
@@ -1547,7 +1554,21 @@ A request that a knock-out market does not allow is refused with this reason:
 
 | Reason | Meaning |
 | --- | --- |
-| `knock_out_unavailable` | The request breaks one of the knock-out rules above. The rejection gives a `reason` text, which is one of these: the order is not a market order; a buy is reduce-only, names no guaranteed stop loss, names a trail, or names another level than the position holds; a sell has no position to reduce, or names a level; a level lies nearer the price than the account's tier margin floor; the floor is wider than the market's maximum distance; a bear knock-out's level lies above twice the price; a levels request names a stop loss, a trail or a guarantee. |
+| `knock_out_unavailable` | The request breaks one of the knock-out rules above. The `reason` text says which rule. The list after this table gives the cases. |
+
+The cases of `knock_out_unavailable` include these:
+
+- the order is not a single market order;
+- a buy is reduce-only, names no guaranteed stop loss, names a trail, or names another level than
+  the position holds;
+- an order that adds to a position names a held level that now lies nearer the price than a new
+  level may;
+- a sell has no position to reduce, or names a level;
+- a level lies nearer the price than the account's tier margin floor;
+- the floor is wider than the market's maximum distance;
+- a bear knock-out's level lies above twice the price;
+- no level that the rules allow exists at this price, for a preview;
+- a levels request names a stop loss, a trail or a guarantee.
 
 ### Trailing stops
 
