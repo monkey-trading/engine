@@ -42,7 +42,7 @@ monkeytrading has not launched and holds no real funds.
 | FX, index, commodity and share prices | Tested against local stand-ins for Massive and Alpaca; the vendor accounts are not yet in place |
 | Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains; no contract has been deployed |
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
-| Enclave | The image for AMD's SEV-SNP confidential-computing hardware builds reproducibly, boots on an AMD EPYC 8224P test host and attests there; key handovers and secret delivery have not yet run on SEV-SNP hardware |
+| Enclave | The image builds reproducibly, and boots and attests on an AMD EPYC 8224P test host with SEV-SNP, AMD's confidential-computing hardware. Key handovers and secret delivery have not yet run on that hardware |
 
 ## How it works
 
@@ -56,7 +56,7 @@ Each market has a reference price, which the engine calculates from the quotes o
 venues. The reference price is the median of the mid prices that the market's venues have quoted
 within the last second. A venue's mid price is the midpoint between its best bid and its best offer.
 
-A market can be traded only while at least its minimum number of venues have quoted within that
+A market can be traded only while at least its minimum number of venues have quoted within the last
 second. Their quotes must also agree to within the market's divergence limit. Otherwise the market
 has no price, and no order in it can be executed. The same is true while the market's exchange is
 closed.
@@ -90,9 +90,7 @@ price at a fixed distance.
 
 ### Costs
 
-Your volume tier depends on the trading volume you have built up over the last 30 days, and every
-new wallet starts at tier 0. A higher tier extends the band in which you pay the lowest spread, and
-raises your maximum leverage. Tiers 2 and 3 also reduce the profit fee and the financing markup.
+
 
 Every trade pays a spread, which is charged when you open a position and again when you close it.
 The spread rises in bands as a position grows. On BTC-USD, for example, an account at volume tier 2
@@ -113,6 +111,10 @@ followed by price moves in their favour. A market's stress level also widens its
 turbulent conditions. Neither can raise the spread on closing a position above the market's closing
 spread cap, which ranges from 17 bps on FX to 35 bps on ETH-USD and SOL-USD.
 
+Your volume tier depends on the trading volume you have built up over the last 30 days, and every
+new wallet starts at tier 0. A higher tier extends the band in which you pay the lowest spread, and
+raises your maximum leverage. Tiers 2 and 3 also reduce the profit fee and the financing markup.
+
 ### Margin and close-out
 
 Margin is the collateral that your open positions require. Your equity is your balance plus the
@@ -125,18 +127,20 @@ group, your long and short positions offset each other. The part of each side th
 matches receives a credit. The credit is never more than a set share of that part's margin, and the
 part that offsets nothing keeps its full margin.
 
-Your total margin after these credits is called the portfolio requirement. The close-out level is
-half of the portfolio requirement, at each market's margin bands with no tier discount. If your
-equity falls below that level, the engine closes one position or group at a time, until your equity
-is back at the level or above. Any loss beyond your balance is borne by the house, not by you.
-
-[The trading rules](docs/trading-rules.md#margin-and-close-out) set out the order in which a
-close-out closes positions, and how an order that closes one leg of a hedge is checked.
+Your total margin after these credits is called the portfolio requirement.
 
 When you open or add to a position, or make a withdrawal, your equity must meet the initial
 requirement. The initial requirement is the portfolio requirement with your volume tier's discount
 taken off each margin band. The discount is 5% at tier 1, 10% at tier 2 and 15% at tier 3. Each band
 also stays at least the tier's margin floor, which is zero at launch.
+
+The close-out level is half of the portfolio requirement, at each market's margin bands with no tier
+discount. If your equity falls below that level, the engine closes one position or group at a time,
+until your equity is back at the level or above. Any loss beyond your balance is borne by the house,
+not by you.
+
+[The trading rules](docs/trading-rules.md#margin-and-close-out) set out the order in which a
+close-out closes positions, and how an order that closes one leg of a hedge is checked.
 
 Margins do not change with the time of day or week. They do not rise before a weekend or holiday
 closure, and no position is closed out because its market is about to close. When a market reopens
@@ -152,8 +156,9 @@ has signed an authorisation for it. The authorisation carries a proof against a 
 enclave posted to the vault.
 
 The vault pays only once 60 minutes have passed since that checkpoint was posted. This period is the
-checkpoint's challenge window. Within it, the vault's guardian can stop a false checkpoint from
-paying, as [the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
+checkpoint's challenge window. Within it, the vault's guardian, a multisig that can pause
+withdrawals and retire the enclave's key, can stop a false checkpoint from paying, as
+[the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
 
 Withdrawals against checkpoints younger than a day share a cap. The cap is a tenth of the vault's
 USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
@@ -161,14 +166,14 @@ USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a 
 If the enclave stops posting checkpoints for 14 days, anyone can start the vault's exit. The exit
 pays each account what it is owed in the latest checkpoint whose challenge window has ended.
 
-MONKEY is a token minted against the vault's checkpoints. Every ten minutes, a fixed amount of
-MONKEY is distributed among the traders who realised a loss in that period, in proportion to the
-size of their losses.
+MONKEY is a token that each account claims from its minter, with a proof against the vault's
+checkpoints. Every ten minutes, a fixed amount of MONKEY is distributed among the traders who
+realised a loss in that period, in proportion to the size of their losses.
 
 Staked MONKEY earns a daily share, paid in USDC, of the house's net asset value above a reserve of
-$30.5 million. Bug bounty awards that a vote approves are paid first from each day's distribution,
-within a cap, as the [security model](docs/security-model.md#monkey-staking-and-distributions)
-describes.
+$30.5 million. Bug bounty awards that a stake-weighted vote of the operators approves are paid first
+from each day's distribution, within a cap, as the
+[security model](docs/security-model.md#monkey-staking-and-distributions) describes.
 
 ### Changes to the rules
 
@@ -187,7 +192,7 @@ You need Linux or macOS, with these tools:
 
 - the latest stable Rust toolchain;
 - Python 3.11 or later, for the tests;
-- `curl` and `jq`, any current release, for the examples;
+- `curl`, and `jq` 1.6 or later, for the examples;
 - Foundry 1.8.3, for the local-chain example;
 - for the browser verifier: rustup with Rust 1.99.1 and its `wasm32-unknown-unknown` target,
   wasm-bindgen-cli 0.2.129, and Node.js 18 or later.
@@ -211,9 +216,9 @@ node.
 | `engine verify-attestation` | Checks an enclave's attestation against a release manifest. Example: `engine verify-attestation --attestation attestation.json --release release.toml --processor Genoa` |
 | `engine verify-response`, `engine verify-frames` | Check a signed API response, or a signed stream connection, against the attested key. [A signed answer](docs/verifying.md#a-signed-answer) shows `verify-response` |
 | `engine exit-proof` | Builds, from a published log, the proofs an account needs to recover its funds through the vault's exit. Example: `engine exit-proof --log data/dev/log --seq <seq> --account <address>`, where `<seq>` is the exit's checkpoint, which [the log archive runbook](ops/runbooks/log-archive.md#read-the-log-from-the-bucket-alone) shows how to read, and `<address>` is the account's address |
-| `engine carry` | Writes a carry file from a checkpoint of a published log, for a move to a new vault, whose first log starts from it. The file holds each account's MONKEY entitlement, the emission schedule, the total staked and the last block of staking events that the old log recorded. It also holds every bug bounty award at the full amount still owed. It carries no balance, position or distribution. Example: `engine carry --log data/dev/log --out carry.json` |
-| `engine flow-report` | Writes a static JSON report, from a published log, of the trades in the markets that a research piece covers. The report compares the trades made after the piece was published with those made before it, as a baseline. A trade's markout is the move of the reference price in the trade's favour, in basis points, and the report gives each trade's markout 5 seconds, 1 hour and 1 day after the trade. Example: `engine flow-report --log data/dev/log --published <time> --leg BTC-USD:buy`, where `<time>` is the publication time as an RFC 3339 time or in Unix milliseconds |
-| `engine watch` | Follows the operator's log through its archive and signed stream, and replays it. It raises a Critical alert when a checkpoint or a log head that is posted on chain does not match the replay. Example: `engine watch --config config/watch.toml --allow-mock` |
+| `engine carry` | Writes a carry file from a checkpoint of a published log, for a move to a new vault. The new vault's first log starts from that file. The file holds each account's MONKEY entitlement, the emission schedule, the total staked and the last block of staking events that the old log recorded. It also holds every bug bounty award at its whole amount, whatever the old log has already paid. It carries no balance, position or distribution. Example: `engine carry --log data/dev/log --out carry.json` |
+| `engine flow-report` | Writes a static JSON report, from a published log, of the trades in the markets that a research piece covers. The report compares the trades made after the piece was published with those made before it, as a baseline. A trade's markout is the move of the reference price in the trade's favour, in basis points. The report gives each trade's markout 5 seconds, 1 hour and 1 day after the trade. Example: `engine flow-report --log data/dev/log --published <time> --leg BTC-USD:buy`, where `<time>` is the publication time as an RFC 3339 time or in Unix milliseconds |
+| `engine watch` | Follows the operator's log through its archive and signed stream, and replays it. It raises a Critical alert when a checkpoint, or a digest of the log that the server posts on chain, does not match the replay. Example: `engine watch --config config/watch.toml --allow-mock` |
 | `engine admin`, `engine ct-watch` | The operator's tools, which sign administrative instructions and watch Certificate Transparency logs for a certificate that no attestation names |
 | [`contracts`](contracts/README.md) | The vault, the MONKEY token, staking and the operator registry, as a Foundry project |
 | [`crates/core`](crates/core/README.md) | The engine itself, a deterministic state machine that enforces the trading rules |
@@ -320,11 +325,14 @@ their output.
   does not produce, replay exposes the difference.
 - **The archive.** A running server publishes its log's archive, so the whole log can be replayed
   from the server's URL.
-- **The vault's checkpoints.** `engine watch` replays the operator's log as it is published, and
-  raises a Critical alert when a checkpoint or log head posted on chain does not match the replay.
+- **The vault's checkpoints.** A log head is the sequence number of the server's newest instruction
+  and a digest of the log up to it, which the server signs and posts on chain. `engine watch`
+  replays the operator's log as it is published, and raises a Critical alert when a checkpoint or
+  log head posted on chain does not match the replay.
 - **The enclave.** `engine verify-attestation` checks which code holds the signing key.
-- **A signed answer.** `engine verify-response` checks that an answer carries both of the enclave's
-  signatures, over the request, its challenge and the answer.
+- **A signed answer.** The enclave signs each answer twice, with ECDSA and with the post-quantum
+  ML-DSA-65, over the request, its challenge and the answer. `engine verify-response` checks both
+  signatures.
 
 This command replays the local server's log:
 

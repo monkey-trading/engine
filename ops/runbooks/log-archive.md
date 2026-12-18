@@ -523,10 +523,11 @@ failure. Nothing is lost, and clients see no change.
   a node relies on it. `engine replay`, `engine exit-proof` and `engine carry` take a server's URL
   for `--log`, download the log through the server and the bucket, and read it as a log on disk.
 
-  Once a server redirects such a download to the bucket, the command reads each later segment from
-  the bucket first, and from the server when the bucket lacks it. After the first range that the
-  bucket lacks or cannot be reached for, it asks the server first. It asks the bucket again for a
-  segment that the server does not serve.
+  A server may redirect such a download to the bucket. The command then reads each later segment from
+  the bucket first. It reads a segment from the server when the bucket lacks that segment.
+
+  The bucket may lack a range, or may not be reachable for it. From that range on, the command asks
+  the server first, and asks the bucket again only for a segment that the server does not serve.
 
   `engine replay` and `engine exit-proof` also read the log from the bucket alone, through a checkpoint
   the vault holds (the latest, or the exit's), as

@@ -1,8 +1,9 @@
 # Verifying the trading server
 
-This page shows how anyone can check the trading server without trusting whoever runs it. Each
-check runs from a clone of this repository. The [README](../README.md) shows how to build the
-`engine` binary and run a local server, against which every command below runs.
+This page shows how anyone can check the trading server without trusting whoever runs it. Each check
+runs from a clone of this repository. The [README](../README.md) shows how to build the `engine`
+binary and run a local server. The replay, enclave and signed-answer checks run against that server.
+The archive check needs a server with a public certificate, and the watcher needs a chain.
 
 ## The log
 
@@ -16,8 +17,8 @@ cargo run -p engine-node -- replay --log data/dev/log
 
 The log calls each recorded instruction a command. Replay prints
 `verified: <n> commands, <n> checkpoints, final root 0x…`, followed by the keys that signed the
-checkpoints. With `--attestation`, replay also requires every checkpoint to be signed by a key that
-a verified attestation names.
+checkpoints. With `--attestation`, `--release` and `--processor`, as in [The enclave](#the-enclave),
+replay also requires every checkpoint to be signed by a key that the verified attestation names.
 
 ## The archive
 
@@ -60,9 +61,9 @@ cargo run -p engine-node -- watch --config <config>
 ```
 
 `<config>` names the chain, the vault, three or more RPC providers and the operators to follow.
-[config/watch.toml](../config/watch.toml) is a config for a local chain, which the watcher reads
-only with `--allow-mock`. [Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs
-and needs.
+[config/watch.toml](../config/watch.toml) is a config for a local chain. The watcher takes it only
+when run with `--allow-mock`, which also lets it read plain HTTP on loopback with the certificate
+check off. [Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs and needs.
 
 ## The enclave
 
@@ -84,8 +85,10 @@ when AMD's certificate chain signed the report, and the report meets every condi
 
 Among those conditions, the launch measurement must match the release's image. The report must also
 bind the signing key, the id of the enclave's ML-DSA-65 key, and a configuration that the release
-lists. Anyone can [rebuild the image](../image/README.md) to confirm its measurement. Against the
-local server, which simulates its enclave, the command prints
+lists. Anyone can [rebuild the image](../image/README.md) to confirm its measurement.
+
+`release.toml` comes with a published release, and a fresh clone has none. Given one, against the local server,
+which simulates its enclave, the command prints
 `the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
 
 ## A signed answer
