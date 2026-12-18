@@ -2172,9 +2172,9 @@ The route takes `limit`, from 1 to 200, with a default of 50, and
 entries have been dropped, `truncated` is true and `retained_from_ms` names the time of the oldest
 entry held.
 
-`GET /v1/monkey/distributions` returns the closed distribution epochs, newest first. It takes
-`limit`, from 1 to 200, with a default of 50, and `before`, an epoch number. Each epoch gives
-these fields:
+`GET /v1/monkey/distributions` returns the staking periods that have closed, newest first. The
+answer calls each staking period an epoch. It takes `limit`, from 1 to 200, with a default of 50,
+and `before`, an epoch number. Each staking period gives these fields:
 
 - `epoch`, and the `close_seq` and `close_ms` of the command that closed it;
 - `ended_ms`, the house's `nav` and the `floor`;
@@ -2182,11 +2182,11 @@ these fields:
 - `awarded_usdc_units`, the part of the allocation paid to bug bounty awards;
 - `stakers_usdc_units`, and the number of `stakers` paid;
 - `operator_shares`, each operator paid a share, with its `amount`;
-- `skipped`, the range of earlier epochs for which the close distributed nothing.
+- `skipped`, the range of earlier staking periods for which the period's close distributed nothing.
 
-An epoch closes only once the chain's finalised staking records have passed its end, so `close_ms`
-can come well after `ended_ms`. `retained_from_epoch` names the oldest epoch held, and `truncated`
-is true once older epochs have been dropped.
+A staking period closes only once the chain's finalised staking records have passed its end, so
+`close_ms` can come well after `ended_ms`. `retained_from_epoch` names the oldest staking period
+held, and `truncated` is true once older ones have been dropped.
 
 ### Bug bounty awards
 
@@ -2194,30 +2194,31 @@ A bug bounty award is approved only by a passed vote of the rotation set, at the
 scale fixes for the finding's severity. An advisory is awarded once, and a second award naming an
 awarded advisory is rejected when its vote applies.
 
-Each epoch close that distributes pays the queue of awards first, oldest award first, up to the cap.
-It pays them before the operator's share and the stakers' shares. Each payment is added to the
-recipient's cumulative USDC distribution, which `GET /v1/accounts/{address}/distributions` proves
-and the vault's `claimDistribution` pays.
+Each staking period's close that distributes pays the queue of awards first, oldest award first, up
+to the cap. It pays them before the operator's share and the stakers' shares. Each payment is added
+to the recipient's cumulative USDC distribution, which `GET /v1/accounts/{address}/distributions`
+proves and the vault's `claimDistribution` pays.
 
 `GET /v1/awards` returns the awards as the server's durable state holds them:
 
 | Field | Meaning |
 | --- | --- |
-| `cap` | The most one close pays awards: `excess_bps` of its distributable excess, and at most `max` USDC base units. At launch these are 500 and `"50000000000"`. |
-| `queue` | The awards not yet paid in full, oldest first. Each close pays from the front. |
+| `cap` | The most that one staking period's close pays awards: `excess_bps` of its distributable excess, and at most `max` USDC base units. At launch these are 500 and `"50000000000"`. |
+| `queue` | The awards not yet paid in full, oldest first. Each staking period's close pays from the front. |
 | `paid` | The awards paid in full, oldest first. |
-| `paid_total` | What the closes have paid awards in all, in USDC base units. |
+| `paid_total` | What staking period closes have paid awards in all, in USDC base units. |
 
 Each award gives these fields:
 
 - `id`, in the order in which the votes applied the awards;
 - `proposal`, the vote that approved it, and its `recipient`;
 - `severity`, one of `critical`, `high`, `medium` or `low`, and the `advisory` it was approved for;
-- its `amount`, what the closes have `paid` of it, and what is still `owed`, all in USDC base units;
+- its `amount`, what staking period closes have `paid` of it, and what is still `owed`, all in USDC
+  base units;
 - `approved_at`, the sequenced time in milliseconds at which the vote applied it.
 
 The `award_approved` and `award_paid` events in the recipient's history record each approval and
-each payment, with the epoch that paid it.
+each payment, with the staking period that paid it.
 
 ## Senior notes
 
@@ -2283,7 +2284,7 @@ A request that the engine rejects produces `notes_rejected` with one of these re
 | `value` | What a note is worth as a share of its claim: 1 while the junior equity is positive. |
 | `notes_value` | The claims at that value. |
 | `nav` | The house's net asset value with the notes' cash, which the exposure caps read. |
-| `junior_nav` | The junior equity, which epoch closes distribute above the liquidity floor: `nav`, less the house's own deposits still awaiting finality, less the claims while that covers them, 0 while it is positive and short of them, and itself at or below zero. A note's `value` reads the same figure. |
+| `junior_nav` | The junior equity, which staking period closes distribute above the liquidity floor: `nav`, less the house's own deposits still awaiting finality, less the claims while that covers them, 0 while it is positive and short of them, and itself at or below zero. A note's `value` reads the same figure. |
 | `capacity` | The most the claims may be now: `coverage_bps` of the junior equity, counted in full from the liquidity floor up and below it only as far as donated house capital covers it; 0 while staking is not initialised. |
 | `available` | What a subscription may add now. |
 | `holders` | How many accounts hold notes. |
@@ -2295,10 +2296,10 @@ to which it is `accrued_to`, its `value` now, and the part that a queued redempt
 For a whole redemption, `redeeming` is the claim as of the request, and the coupon that the claim
 earns while it waits is paid too.
 
-Every holding accrues to each staking epoch's end before that epoch's close measures its excess.
-This happens in the first command at or after the epoch's end. After a gap of more than four epochs,
-it happens in the commands that follow. A redemption pays the claim as last accrued, and no coupon
-since.
+Every holding accrues to each staking period's end before that period's close measures its excess.
+This happens in the first command at or after the period's end. After a gap of more than four
+staking periods, it happens in the commands that follow. A redemption pays the claim as last
+accrued, and no coupon since.
 
 In the state tree, a holding is a position in market `4294967295`, at entry 0. That market is marked
 at a note's value. An account's proof, `GET /v1/accounts/{address}/proof`, and its exit proofs
