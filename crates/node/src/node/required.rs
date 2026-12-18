@@ -20,7 +20,7 @@ use crate::sequencer::Sequencer;
 /// - the config names no toxicity notional weighting
 /// - the engine refuses the weighting, an activation, a genesis command or the rollback's record, the log cannot
 ///   be written, or the rollback kept beside it cannot be read or removed
-pub(super) async fn queue(
+pub(crate) async fn queue(
     cfg: &NodeConfig,
     seq: &mut Sequencer,
     minter_schedule: Option<EmissionSchedule>,
@@ -53,7 +53,7 @@ pub(super) fn promoted_rollback(
     cfg: &NodeConfig,
     replica: &mut crate::node::member::Replica,
 ) -> anyhow::Result<Option<Rollback>> {
-    let Some(kept) = crate::standby::pending_rollback(&cfg.node.log_dir)? else { return Ok(None) };
+    let Some(kept) = crate::standby::kept_rollback(&cfg.node.log_dir)? else { return Ok(None) };
     let tip = replica.follower.replica().last_seq();
     crate::standby::named_rollback(&cfg.node.log_dir, kept, tip, || replica.follower.state_root()).map(Some)
 }

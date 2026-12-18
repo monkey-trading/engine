@@ -22,12 +22,12 @@ use crate::tee::EnclaveKey;
 /// other command (`Sequencer::resume_kept_rollback`). Returns the rollback kept, whether this start's cut or an
 /// earlier one made it, for the start to check against the log it recovers.
 /// Error cases:
-/// - a promotion's record names this key, the chain or log cannot be read, or the cut cannot complete
+/// - a promotion's record names this key, the chain or log cannot be read, the cut cannot complete, or the rollback
+///   record beside the log cannot be read (Critical `rollback_record_unreadable`)
 pub(in crate::node) async fn cut_to_finalized_anchor(
     cfg: &NodeConfig,
     key: &Arc<EnclaveKey>,
 ) -> anyhow::Result<Option<Rollback>> {
-    use crate::checkpoints::{CheckpointChain, View};
     // A promoted member's copy keeps every command the promotion fixed: it resumes from the copy
     // (`member::promoted`), and no start cuts it back to the anchor.
     if let Some(sealing) = &cfg.tee.sealing
@@ -43,18 +43,29 @@ pub(in crate::node) async fn cut_to_finalized_anchor(
     // A cut a crash interrupted is finished before anything reads the log, whether or not what it left
     // opens: the marker every open of a copy acts on never outlives its cut to cut a grown log again.
     crate::standby::finish_cut(dir)?;
-    let kept = || crate::standby::pending_rollback(dir);
-    let Some(chain) = crate::handover::vault_reader(cfg)? else { return kept() };
+    let Some(chain) = crate::handover::vault_reader(cfg)? else { return crate::standby::kept_rollback(dir) };
+    cut_against(dir, AccountId(key.address()), &chain).await
+}
+
+/// `cut_to_finalized_anchor` over the vault `chain` reads, for the log in `dir` that `ours` signs.
+/// Error cases:
+/// - as `cut_to_finalized_anchor`
+async fn cut_against(
+    dir: &Path,
+    ours: AccountId,
+    chain: &impl crate::checkpoints::CheckpointChain,
+) -> anyhow::Result<Option<Rollback>> {
+    use crate::checkpoints::View;
     let state = chain.state(View::Finalized).await?;
-    if state.signer != AccountId(key.address()) {
-        return kept();
+    if state.signer != ours {
+        return crate::standby::kept_rollback(dir);
     }
-    let Some(anchor) = state.checkpoint else { return kept() };
-    let Some(to) = cut_due(dir, state.signer, anchor)? else { return kept() };
+    let Some(anchor) = state.checkpoint else { return crate::standby::kept_rollback(dir) };
+    let Some(to) = cut_due(dir, state.signer, anchor)? else { return crate::standby::kept_rollback(dir) };
     crate::standby::keep_rollback(dir, &to)?;
     // Behind the marker every open of a copy finishes from, published and removed for good.
     crate::standby::cut_marked(dir, &to)?;
-    kept()
+    crate::standby::kept_rollback(dir)
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
@@ -148,6 +159,77 @@ mod tests {
         (cfg.node.log_dir, cfg.tee.sealing) = (dir.clone(), None);
         let key = Arc::new(EnclaveKey::test_key());
         assert_eq!(cut_to_finalized_anchor(&cfg, &key).await.unwrap(), Some(kept));
+    }
+
+    /// A vault that names `signer` and the checkpoint `anchor` as its finalized one.
+    struct Vault {
+        signer: AccountId,
+        anchor: (u64, String),
+    }
+
+    impl crate::checkpoints::CheckpointChain for Vault {
+        async fn state(&self, _view: crate::checkpoints::View) -> anyhow::Result<crate::checkpoints::VaultState> {
+            let zero = engine_core::Fixed::ZERO;
+            Ok(crate::checkpoints::VaultState {
+                height: 1,
+                signer: self.signer,
+                checkpoint: Some(self.anchor.clone()),
+                balance: zero,
+                deposits: 0,
+                deposited: zero,
+                distributions_paid: zero,
+            })
+        }
+
+        async fn post(&self, _checkpoint: &Checkpoint) -> anyhow::Result<()> {
+            anyhow::bail!("this vault takes no checkpoints")
+        }
+    }
+
+    /// A takeover start whose vault names this key and an earlier checkpoint keeps the rollback beside the log before
+    /// it cuts, and returns it: the record names the checkpoint and the span the cut drops, and the log ends there.
+    #[tokio::test]
+    async fn a_cut_to_the_vaults_checkpoint_keeps_its_rollback_before_the_cut_and_returns_it() {
+        let dir = log("takeover-wired", &[(1, OUTGOING, 1), (3, OUTGOING, 3)]);
+        let vault = Vault { signer: OURS, anchor: (1, root(1)) };
+        let returned = cut_against(&dir, OURS, &vault).await.unwrap();
+        let expected = Rollback {
+            checkpoint_seq: 1,
+            checkpoint_root: engine_core::eip712::B256::repeat_byte(1),
+            from_ms: 1,
+            to_ms: 3,
+        };
+        assert_eq!(returned, Some(expected.clone()));
+        assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), Some(expected), "kept beside the log");
+        assert!(!dir.join("takeover.json").exists(), "the cut ran to its end");
+        assert!(
+            matches!(log_entries(&dir).last(), Some(LogEntry::Checkpoint(checkpoint)) if checkpoint.seq == 1),
+            "the log ends at the vault's checkpoint"
+        );
+        // A vault that names another signer cuts nothing and returns what was kept.
+        let other = Vault { signer: OUTGOING, anchor: (1, root(1)) };
+        assert_eq!(cut_against(&dir, OURS, &other).await.unwrap(), returned);
+    }
+
+    /// A rollback record that cannot be read or does not parse stops the start under Critical
+    /// `rollback_record_unreadable` rather than resuming with no window, whether the start cuts nothing or is about
+    /// to keep a new rollback over it.
+    #[tokio::test]
+    async fn an_unreadable_rollback_record_stops_the_start_under_a_critical_alert() {
+        let (_guard, mut alerts) = crate::test_support::capture_alerts();
+        let dir = log("takeover-unreadable", &[(1, OURS, 1)]);
+        std::fs::write(dir.join("rollback.json"), b"not json").unwrap();
+        let vault = Vault { signer: OUTGOING, anchor: (1, root(1)) };
+        let error = cut_against(&dir, OURS, &vault).await.unwrap_err();
+        assert!(format!("{error:#}").contains("parsing the rollback record"), "{error:#}");
+        assert_eq!(alerts.try_recv().expect("an alert")["alert"], "rollback_record_unreadable");
+
+        let dir = log("takeover-unreadable-cut", &[(1, OUTGOING, 1), (3, OUTGOING, 3)]);
+        std::fs::write(dir.join("rollback.json"), b"not json").unwrap();
+        let vault = Vault { signer: OURS, anchor: (1, root(1)) };
+        cut_against(&dir, OURS, &vault).await.unwrap_err();
+        assert_eq!(alerts.try_recv().expect("an alert")["alert"], "rollback_record_unreadable");
+        assert!(dir.join("rollback.json").exists(), "the damaged record is left for the operator");
     }
 
     /// An ordinary restart, whose last checkpoint is its own key's, reads the log's newest segments

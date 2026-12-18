@@ -208,3 +208,27 @@ fn last_checkpoint(dir: &Path) -> Rollback {
     let checkpoint_root = checkpoint.root.parse().unwrap();
     Rollback { checkpoint_seq: checkpoint.seq, checkpoint_root, from_ms, to_ms: from_ms + 1_000 }
 }
+
+/// `queue` over the log in `dir` with `kept` beside it: the config's log directory is `dir`.
+async fn queued(dir: &Path, clock: &Arc<TestClock>, seq: &mut Sequencer, kept: Rollback) {
+    let mut cfg = dev_config();
+    cfg.node.log_dir = dir.to_path_buf();
+    crate::node::required::queue(&cfg, seq, None, clock.as_ref(), Some(kept)).await.unwrap();
+    seq.flush().unwrap();
+}
+
+/// On a log that records rollbacks the start's queue sequences the kept record.
+#[tokio::test]
+async fn a_start_queues_the_kept_record_on_a_log_that_records_rollbacks() {
+    let dir = scratch_dir("seq-rollback-queue-new");
+    let clock = Arc::new(TestClock::at(START));
+    let mut seq = start(&dir, &clock, true);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let kept = last_checkpoint(&dir);
+    crate::standby::mark_rollback(&dir, kept.clone()).unwrap();
+    let before = commands(&log_entries(&dir)).len();
+    queued(&dir, &clock, &mut seq, kept.clone()).await;
+    let logged = commands(&log_entries(&dir));
+    assert_eq!(logged[before], Command::ResumeAfterRollback(kept), "{:?}", &logged[before..]);
+}
