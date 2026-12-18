@@ -978,18 +978,22 @@ A usable snapshot meets all of these conditions:
   and that signature verifies. That address is the signing key of the checkpoint that the vault
   accepted there. Otherwise it is the signing key of the checkpoint that the vault finalized, on
   which the snapshot rests. Under mock custody, it is the trading server's own key.
-- Its own signature is by the pair that the vault records for that checkpoint. The ECDSA signature
-  must recover that address. The ML-DSA signature must verify under the key that the snapshot
-  carries. That key's id must be the PQ key id of the signer epoch under which the vault took the
-  checkpoint.
+- The snapshot's own signature is by the pair that the vault records for that checkpoint. The ECDSA
+  signature must recover that address. The ML-DSA signature must verify under the key that the
+  snapshot carries. That key's id must be the PQ key id of the signer epoch under which the vault
+  took the checkpoint.
 - Its checkpoint is at or before the checkpoint that the vault finalized. Where the vault accepted a
   root at that sequence number, the checkpoint has that root.
 - Its checkpoint is the one that the log on the host holds at the snapshot's offset.
 
-A key that the vault has since retired therefore vouches for no snapshot. Nor does an address that
-the timelock installed again under another ML-DSA key, for a checkpoint of its later epoch. Nor does
-an epoch for which the vault records no ML-DSA key. A snapshot whose ML-DSA signature is stripped or
-altered is passed over, never read as classical.
+Three keys therefore vouch for no snapshot:
+
+- a key that the vault has since retired;
+- an address that the timelock installed again under another ML-DSA key, for a checkpoint of its
+  later signer epoch;
+- the key of a signer epoch for which the vault records no ML-DSA key.
+
+A snapshot whose ML-DSA signature is stripped or altered is passed over, never read as classical.
 
 The signature is checked before the state or the replay state is decoded. The start then computes
 the root over the snapshot's state, which must be its checkpoint's root. It checks that the replay
