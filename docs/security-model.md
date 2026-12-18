@@ -521,11 +521,13 @@ The limits follow, by subject.
   surface that the operator sets for its expiry. The operator's signature alone moves the surface,
   whether or not votes govern.
 - The surface moves only inside the limits that the parameters name, which change only by a notice
-  of seven days or a vote. The limits are a level range, a skew and a curvature range, and a speed.
-  The speed is the whole step across one surface lifetime, so no run of commands outpaces it.
-- A surface older than its lifetime stops repricing the series. Nothing trades a series yet, so
-  these marks value no position. Once one does, the exit pays at them, and the operator's surface is
-  the oracle.
+  of seven days or a vote. The limits are a level range, a range for skew and curvature, and a
+  speed. A surface's lifetime is how long it stays usable after the operator sets it. The speed is
+  the most that the surface can change across one lifetime, so no run of instructions can move it
+  faster.
+- A surface older than its lifetime stops repricing the series. No option series can be traded, so
+  these marks value no position. If option positions are ever held, the exit pays them at these
+  marks, and the operator's surface is then the oracle.
 
 ## Price feeds
 
@@ -805,10 +807,10 @@ ML-DSA-65. The signature covers these values:
 - the SHA-256 of the state's encoding, of the replay state and of the anchors, each as written;
 - the PQ key id of the enclave's ML-DSA-65 key.
 
-The snapshot carries that key, and a start requires both halves, as described below. A replay in
-ranges does not rest on the signature. With `--custody-config`, the replay checks the signature
-against the vault's signer epochs, as [post-quantum cryptography](#post-quantum-cryptography)
-describes.
+The snapshot carries the enclave's ML-DSA-65 public key. A start requires both the ECDSA and the
+ML-DSA-65 signatures to verify, as described below. A replay in ranges does not rest on the
+signature. With `--custody-config`, the replay checks the signature against the vault's signer
+epochs, as [post-quantum cryptography](#post-quantum-cryptography) describes.
 
 Snapshots of the earlier formats still split the log, but no start takes one. Format 3 is signed
 with ECDSA alone, over the same parts except the key id. Format 2 is signed with ECDSA alone over
@@ -907,13 +909,13 @@ Two reads still need older segments:
 - A rebuild of the account history index re-derives its rows from the newest daily snapshot before
   each command that it takes.
 
-The log's local window keeps the segments from two checkpoints on. One is the newest snapshot's
-checkpoint. The other is the checkpoint of the newest snapshot before the history's retention whose
-file hashes as its listing says.
+The log's local window keeps every segment from the earlier of two checkpoints on. One is the newest
+snapshot's checkpoint. The other is the checkpoint of the newest snapshot that is older than the
+history index's retention period and whose file matches the hash in its listing.
 
-A new history index on a log whose oldest segments left the host starts after the latter snapshot.
-It first puts back from the archive's bucket the segments from there that the host lacks, as after
-the retention grew.
+A new history index on a log whose oldest segments left the host starts after the second of those
+snapshots. It first puts back from the archive's bucket the segments after that snapshot that the
+host lacks. It does the same after the retention period grows.
 
 A start may read the log from a posted head after which the window removed segments, as after head
 posting stalled for longer than the window. Such a start first puts back every segment that the
@@ -1534,16 +1536,17 @@ back otherwise, or that the vault's history has superseded, uploads no tail.
 
 ### The local window
 
-With `archive.local_window`, the host keeps that much of the log, in sequenced time, and leaves the
-rest to the bucket. A completed segment leaves the host, oldest first, only when all of these hold:
+`archive.local_window` is a length of sequenced time. The host keeps that length of the log, and
+leaves the rest to the bucket. A completed segment leaves the host, oldest first, only when all of
+these hold:
 
 - The bucket holds every range that the segment holds sequence numbers of, as the trading server's
   own uploader counts them.
 - Every command of the segment is older than the window. The window is counted back from the newest
   segment's first command, by the log's own timestamps and never by the host's clock.
 - The segment ends before the checkpoint of the newest daily snapshot that a start may go on from.
-  It also ends before the checkpoint of the newest snapshot timestamped before the history index's
-  retention whose file hashes as its manifest line says.
+  It also ends before the checkpoint of the newest snapshot that is older than the history index's
+  retention period and whose file matches the hash in its manifest line.
 - A read of its sequence numbers from the bucket's public origin, made just before it leaves, gives
   back the bytes that its manifest line names.
 - No reader of the log inside the trading server holds it. The removal checks this under the lock
@@ -1672,9 +1675,9 @@ forgotten. Reconciliation then moves or reverses whatever the new chain does not
 A reorganisation deeper than every stored end sends the scan back to the finalised frontier. That
 frontier's header is read each poll, and a change to it is rejected as inconsistent.
 
-One boundary read a poll therefore detects every reorganisation of blocks that the scan has read and
-that is still in place at the poll. Reading every block's header found the same reorganisations, and
-a block with no deposit changes no state.
+One read of the boundary's header per poll therefore detects every reorganisation of blocks that the
+scan has read and that is still in place at the poll. Reading every block's header found the same
+reorganisations, and a block with no deposit changes no state.
 
 The boundary read does not catch one case. A strict majority of providers may each answer one poll's
 window from a new branch. Each may then answer the boundary, read after the window in the same
@@ -1846,10 +1849,11 @@ Startup, and the release of signed withdrawals, use custody's withdrawal finalit
 of the credit tag and its confirmation depth. Inclusion in the latest block alone never authorizes a
 release.
 
-New withdrawals pause while the latest finalized checkpoint's custody prefix is unproven against
-canonical receipts. They resume once a checkpoint with proven coverage reconciles. A failed chain
-read never lifts a pause, or erases a proved divergence. A trading server with real attestation and
-EVM custody requires `[checkpoints]`, which provides this protection.
+New withdrawals pause while the deposits that the latest finalized checkpoint counts are not proven
+against the vault's canonical deposit receipts. They resume once the trading server reconciles a
+checkpoint whose deposits are proven. A failed chain read never lifts a pause, or erases a proved
+divergence. A trading server with real attestation and EVM custody requires `[checkpoints]`, which
+provides this protection.
 
 ### The exit
 
@@ -3435,12 +3439,13 @@ shown when all of these hold:
 
 A skip's mirror, and its member's own `TurnTaken`, reach the log only once the skip is final. A
 member to which a skip passes a turn therefore writes a record of it beside the keys that it seals
-for it, before its first command. It keeps a tail under that key in that turn by that record.
+for it, before its first command. A restart of that member uses the record to keep, as its own, a
+tail that it wrote under that key in that turn.
 
-A member that cannot read the keys its release sealed, or the tail's sealer, or cannot show that the
-tail was another member's, takes the tail as its own. It keeps it the same way. It reads only the
-keys that its own release sealed. A replaced operator that comes back under another release
-therefore cuts its tail as any other member does, unrecorded.
+A member also takes a tail as its own when it cannot read the keys that its release sealed, cannot
+read the tail's sealer, or cannot show that the tail was another member's. It then keeps the tail in
+the same way. It reads only the keys that its own release sealed. A replaced operator that comes
+back under another release therefore cuts its tail as any other member does, unrecorded.
 
 A promoted member whose copy, once cut, does not read back to the seal is rejected under Critical
 `promotion_start_refused`.
@@ -3541,10 +3546,10 @@ Known limits:
   liveness, never funds.
 - A client may show a frame before a chain point confirms it. A follower's copy takes each entry as
   its frame's ECDSA signature verifies, since nothing waits for a point.
-- A connection that ends, or fails, after its last chain point leaves the frames since then
-  confirmed by ECDSA alone. From an honest server, those are frames sent within a second, fewer than
-  128 and under 64 KiB of messages. That is because the server sends a bare point over its last
-  frame before trusted time halts its frames.
+- A connection that ends, or fails, after its last chain point leaves the frames since then with
+  verified ECDSA signatures, but with no ML-DSA confirmation. From an honest server, those are
+  frames sent within a second, fewer than 128 and under 64 KiB of messages. That is because the
+  server sends a bare point over its last frame before trusted time halts its frames.
 - A client resumes after the newest log message that a point confirmed, and takes the rest again. A
   forged message that a cut connection left unconfirmed is therefore replaced or contradicted.
 - A standby or member whose stream fails a chain point stops following it, but keeps the entries
@@ -4373,7 +4378,8 @@ Known limits:
 - `FaultProof` slashes no self-bond, and only records the fault. Under protocol version V110 and
   later, a self-bond is slashed only by a dispute contract of the vault that the registry follows.
   The launch vault names such contracts, and the alpha's vault names none.
-- A fault proven before the log recorded the fault proof contract is credited, and cuts nothing.
+- A fault proven before the log recorded the fault proof contract is mirrored into the log, but cuts
+  nothing from the operator's share.
 
 ## Challenge bonds
 
@@ -4554,7 +4560,8 @@ and to these limits:
 - the launch volume tiers, with no threshold or day divisor below its launch value, and no
   best-price share above it;
 - each tier's spread between its launch spread and twice it;
-- each launch house loss threshold kept at its level or above, and at most its launch value;
+- for each launch house loss threshold, a stress level at its launch level or higher whose house
+  loss threshold is no more than the launch value;
 - each tier's margin floor at or above its launch value;
 - each tier's order limit and request rate named, and at or below its launch value where the launch
   values set one;
