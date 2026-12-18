@@ -4,7 +4,7 @@
 # families and the shared foundations to the workflow itself, a failed diff, and the events that run
 # every job, and the range each event diffs, and that every page the prose check lists runs it; and the
 # wiring of every job: its cancel companion, its place in ci-passed's needs and its area entry.
-# Prints one line per case and exits 1 if any case fails. Needs yq and Python 3.
+# Prints one line per case and exits 1 if any case fails. Needs yq, Python 3 and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"

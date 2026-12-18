@@ -2112,8 +2112,8 @@ Run from the repo root:
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File line cap: `./scripts/check-file-loc.sh`
-- Prose check: `python3 -I scripts/check-prose.py [page ...]` (the listed pages, or those named), and its test
-  `scripts/check-prose-test.sh` (needs only Python 3)
+- Prose check: `python3 -I scripts/check-prose.py [page ...]` (the marked pages, or those named), and its test
+  `scripts/check-prose-test.sh` (needs Python 3 and git)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and
   `cargo test -p engine-node --test reference_logs` replays the node's, events included;
   `./scripts/check-reference-logs.sh [base]` checks none changed since `base` (default

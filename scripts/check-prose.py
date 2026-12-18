@@ -6,8 +6,9 @@
     python3 -I scripts/check-prose.py --list     # print the marked pages
 
 A page joins the check by its first line, the comment `<!-- prose-check -->`, which a rendered page
-does not show. The check finds the marked pages among the Markdown files that git tracks, so a pull
-request that rewrites a page touches only that page.
+does not show. The line holds the marker alone, with a line feed or a carriage return and line feed
+after it. The check finds the marked pages among the Markdown files that git tracks, so a pull
+request that rewrites a page touches only that page. Finding them needs git and a checkout.
 
 A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
@@ -118,10 +119,14 @@ def blocks(lines, unclosed):
     block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
     tables = table_lines(lines)
     headings = setext_lines(lines)
-    front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
+    # The marker, on the first line, comes before any front matter.
+    skip = 1 if lines[:1] == [MARKER] else 0
+    front = lines[skip : skip + 1] == ["---"] and "---" in (line.strip() for line in lines[skip + 1 :])
     for number, line in enumerate(lines, 1):
+        if number <= skip:
+            continue
         if front:
-            front = number == 1 or line.strip() != "---"
+            front = number == skip + 1 or line.strip() != "---"
             continue
         unquoted = QUOTE.sub("", line)
         marker = LIST_ITEM.match(unquoted)
@@ -274,29 +279,45 @@ def check(path, text):
 
 
 def marked_pages(root):
-    """The tracked Markdown files under `root` whose first line is the marker, sorted."""
+    """The tracked Markdown files under `root` whose first line is the marker, sorted, and a line for
+    each that cannot be read. Raises `OSError` or `subprocess.CalledProcessError` when git cannot
+    list the files."""
     tracked = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"], capture_output=True, check=True
-    ).stdout.decode("utf-8")
-    pages = []
+    ).stdout.decode("utf-8", "surrogateescape")
+    pages, unreadable = [], []
+    marker = MARKER.encode()
     for name in sorted(filter(None, tracked.split("\0"))):
         try:
-            with open(root / name, encoding="utf-8") as page:
+            with open(root / name, "rb") as page:
                 first = page.readline()
-        except (OSError, UnicodeDecodeError):
+        except OSError as error:
+            unreadable.append(f"{name}: cannot read: {error}")
             continue
-        if first.strip() == MARKER:
+        if first in (marker, marker + b"\n", marker + b"\r\n"):
             pages.append(name)
-    return pages
+    return pages, unreadable
 
 
 def main(arguments):
     root = Path(__file__).resolve().parent.parent
+    try:
+        pages, unreadable = marked_pages(root) if arguments in ([], ["--list"]) else ([], [])
+    except subprocess.CalledProcessError as error:
+        print(f"git cannot list the pages: {error.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"git cannot list the pages: {error}", file=sys.stderr)
+        return 2
     if arguments == ["--list"]:
-        print("\n".join(marked_pages(root)))
+        if pages:
+            print("\n".join(pages))
+        if unreadable:
+            print("\n".join(unreadable), file=sys.stderr)
+            return 2
         return 0
-    paths = [Path(a) for a in arguments] or [root / page for page in marked_pages(root)]
-    findings, unreadable = [], []
+    paths = [Path(a) for a in arguments] or [root / page for page in pages]
+    findings = []
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")

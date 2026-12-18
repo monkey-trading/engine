@@ -2,8 +2,9 @@
 # Checks scripts/check-prose.py on fixture pages: a page that meets the standard passes, with its front
 # matter, code blocks, tables, headings, comments, code spans, links and plain version facts left alone,
 # and each rule fails a page that breaks it, at the line where it breaks, with no other finding. Prints
-# one line per case and exits 1 if any case fails. Needs only Python 3; touches nothing outside a
-# temporary directory.
+# one line per case and exits 1 if any case fails. It also checks, in a fixture repository, which pages
+# the check finds by their marker. Needs Python 3 and git; touches nothing outside a temporary
+# directory.
 #
 # Usage: scripts/check-prose-test.sh
 
@@ -300,23 +301,61 @@ fi
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
 
+# Front matter after the marker is left out, as it is on the first line.
+expect marker-front-matter 0 "" "<!-- prose-check -->
+---
+title: \"It's metadata\"
+---
+
+# Title
+
+Fine."
+
+# In a fixture repository, the check finds the tracked Markdown files whose first line is the marker
+# alone, with a line feed or a carriage return and line feed, and checks those with no file named.
+repo="$work/repo"
+mkdir -p "$repo/scripts" "$repo/docs"
+cp "$root/scripts/check-prose.py" "$repo/scripts/"
+git -C "$repo" init -q
+printf '<!-- prose-check -->\n%s extra.\n' "$thirty" > "$repo/docs/marked.md"
+printf '<!-- prose-check -->\r\n# Title\r\n\r\nFine.\r\n' > "$repo/crlf.md"
+printf '# Title\n<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/second-line.md"
+printf '<!-- prose-check --> with text\n\nThe prover can'"'"'t finish.\n' > "$repo/more-text.md"
+printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/notes.txt"
+printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/untracked.md"
+git -C "$repo" add scripts/check-prose.py docs/marked.md crlf.md second-line.md more-text.md notes.txt
+listed=$(cd "$work" && python3 -I "$repo/scripts/check-prose.py" --list)
+if [[ "$listed" == $'crlf.md\ndocs/marked.md' ]]; then
+  echo "ok   the list is the tracked Markdown files that start with the marker"
+else
+  echo "FAIL the list is not the tracked marked pages"; printf '     got: %s\n' "$listed"; failures=1
+fi
+found=0
+(cd "$work" && python3 -I "$repo/scripts/check-prose.py") > "$work/out" 2>&1 || found=$?
+if [[ "$found" -eq 1 ]] && [[ "$(cat "$work/out")" == "docs/marked.md:2: sentence of 31 words, over 30: One two three four five six ..." ]]; then
+  echo "ok   a run with no file named checks the marked pages"
+else
+  echo "FAIL a run with no file named: exit $found"; sed 's/^/     got: /' "$work/out"; failures=1
+fi
+
+# Outside a git checkout, the check cannot find its pages, and says so.
+mkdir -p "$work/bare/scripts"
+cp "$root/scripts/check-prose.py" "$work/bare/scripts/"
+bare=0
+GIT_CEILING_DIRECTORIES="$work" python3 -I "$work/bare/scripts/check-prose.py" --list > /dev/null 2> "$work/out" || bare=$?
+if [[ "$bare" -eq 2 ]] && grep -q "git cannot list the pages" "$work/out"; then
+  echo "ok   no git checkout"
+else
+  echo "FAIL no git checkout: exit $bare"; sed 's/^/     got: /' "$work/out"; failures=1
+fi
+
 pages=$("${check[@]}" --list)
 if [[ -n "$pages" ]] && (while read -r page; do
-  [[ -f "$root/$page" ]] && [[ "$(head -n 1 "$root/$page")" == "<!-- prose-check -->" ]] || exit 1
+  [[ -f "$root/$page" ]] && [[ "$(head -n 1 "$root/$page" | tr -d '\r')" == "<!-- prose-check -->" ]] || exit 1
 done <<< "$pages"); then
   echo "ok   every listed page exists and starts with the marker"
 else
   echo "FAIL a listed page does not exist, or does not start with the marker"; failures=1
-fi
-
-# The list holds every tracked Markdown file that starts with the marker, and no other.
-marked=$(cd "$root" && git ls-files -z -- '*.md' | { xargs -0 grep -lx -- '<!-- prose-check -->' || true; } \
-  | while read -r file; do if [[ "$(head -n 1 "$file")" == "<!-- prose-check -->" ]]; then echo "$file"; fi; done \
-  | LC_ALL=C sort)
-if [[ "$marked" == "$pages" ]]; then
-  echo "ok   the list is the marked pages"
-else
-  echo "FAIL the list is not the marked pages"; failures=1
 fi
 
 exit "$failures"
