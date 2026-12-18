@@ -397,8 +397,10 @@ market has gapped past it. You can therefore never lose more than the margin hel
   back from your cash. You pay no premium for a position closed before the level, whether sold or
   closed at a take profit.
 - The margin held back is the most that the position can lose, which is its units times the distance
-  from its entry price to its level. It is held back from the cash you can withdraw, and from the
-  margin you can use for new positions.
+  from its entry price to its level. It joins your initial requirement, with the premium, so it is
+  held back from the cash you can withdraw and from the margin you can use for new positions.
+- A knock-out market's own margin band is 1 basis point of the position's value. The position
+  therefore adds almost nothing to your close-out level.
 - Overnight financing is charged as it is on the underlying market, and your volume tier's discount
   applies.
 - The level is fixed for the life of the position. To change it, close the position and open
