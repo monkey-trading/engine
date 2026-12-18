@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Portfolio margin
 
 Portfolio margin lowers the margin on positions that offset each other, such as a long position in
