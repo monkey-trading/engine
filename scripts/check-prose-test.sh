@@ -215,6 +215,30 @@ expect inline-triple-backticks 0 "" "\`\`\`Tick\`\`\` is the timer command."
 expect mid-line-lower-case 1 "1: sentence of 32 words, over 30: One two three four five six ..." \
   "$twenty_nine etc. and more."
 
+expect wrapped-lower-case 1 "1: sentence of 32 words, over 30: One two three four five six ..." "$twenty_nine etc.
+and more."
+
+expect same-line-name 0 "" "$twenty_nine. macOS runs the prover."
+
+expect ordered-continuation 1 "1: sentence of 32 words, over 30: One two three four five six ..." "$twenty_nine
+2019) was long."
+
+expect bracketed-abbreviation 1 "1: sentence of 32 words, over 30: One two three four five six ..." \
+  "$twenty_nine (e.g. Coinbase) more."
+
+expect hash-double-backticks 1 "1: commit hash that is not a link: d5cd3f64a" "Measured at commit \`\`d5cd3f64a\`\`."
+
+expect history-shortcut-link 1 "1: protocol version told as history: from V98" "Rules apply from [V98].
+
+[V98]: versions.md"
+
+expect fence-with-inner-opener 0 "" "Text.
+
+\`\`\`text
+\`\`\`python
+the code can't count
+\`\`\`"
+
 expect history-linked 1 "1: protocol version told as history: from V96" "Tiers apply from [V96](versions.md) on."
 expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
 

@@ -48,7 +48,7 @@ case_() {
 case_ pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
 case_ pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
 case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
-  crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md
+  crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
 case_ pull_request "rust prose" ops/runbooks/alerts.md ops/runbooks/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py

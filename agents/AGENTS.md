@@ -2026,7 +2026,7 @@ an index: load only the rule whose hint matches the current action.
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
   `data/derived/market_mix.csv`, which `engine-core` tests read, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
   `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` change none; the public pages (`docs/`, the
-  root `README.md`, `SECURITY.md`, each research study's and crate's `README.md`, and `image/`'s) run only
+  root `README.md`, `SECURITY.md`, each research study's and each crate's `README.md`, and `image/`'s) run only
   `prose`, and the runbooks' and contracts' pages run it beside their own areas. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and `release-build.yaml` (the `release` area), a failed diff, or
   any path the list does not name runs every job, so whatever a PR or a group skipped runs once it
   lands. When a

@@ -332,7 +332,7 @@ Follow [writing-style](../../rules/writing-style.md), and also:
 
 - **Second person and present tense:** "You can run the trading server against a local chain." "The
   engine rejects an order when…"
-- **Short paragraphs,** of three to five lines. A paragraph that lists more than three things is a
+- **Short paragraphs,** of at most five lines. A paragraph that lists more than three things is a
   list.
 - **Lists** for flags, options, steps and requirements. **Tables** for anything the reader compares
   across rows. **Prose** for how things work and why.
@@ -402,8 +402,9 @@ contraction. It also reports each commit hash that is not a link, and each proto
 history.
 
 A commit hash is 7 to 40 hexadecimal digits after the word "commit". Outside code spans and links,
-it also reports a word of 7 to 40 such digits, in one case, that mixes numbers and letters. A digest, or a name such as `ed25519`, therefore passes in a code span unless the
-word "commit" comes before it.
+the check also reports any word of 7 to 40 such digits, all in lower case or all in upper case,
+that mixes numbers and letters. A digest, or a name such as `ed25519`, therefore passes in a code
+span unless the word "commit" comes before it.
 
 The check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this
 skill forbids as a code span when a page must quote it. Run the check on any page:

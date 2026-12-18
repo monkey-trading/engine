@@ -80,11 +80,13 @@ server posts on chain, and withdrawals are paid against it. A dispute holds the 
 challenges and every later one until it ends, and the study calls that time the hold. Withdrawals
 proven against an older checkpoint stay payable.
 
-The figures that follow assume SP1, and that every command's reads are limited. Under those
-assumptions, a dispute ends about 19 to 25 hours after its checkpoint is posted. While a checkpoint
-is younger than a day, withdrawals and distribution claims against it share a cap. At launch, the
-cap is a tenth of the vault's USDC in any 24 hours. The cap no longer applies once the checkpoint is
-a day old. A dispute therefore ends close to that one-day mark, and in the worst case after it.
+The figures that follow assume SP1, and that the entries every command reads are limited. Under
+those assumptions, a dispute ends about 19 to 25 hours after its checkpoint is posted.
+
+While a checkpoint is younger than a day, withdrawals and distribution claims against it share a
+cap. At launch, the cap is a tenth of the vault's USDC in any 24 hours. The cap no longer applies
+once the checkpoint is a day old. A dispute therefore ends close to that one-day mark, and in the
+worst case after it.
 
 ## Recommendation
 
@@ -103,9 +105,9 @@ two lists. The union is closed over each account's family, which is the account'
 owner's sub-accounts.
 
 Option 4 needs one protocol version, which commits the counts, indexes and lookups that
-[Option 4: a witness from each side](#option-4-a-witness-from-each-side) lists. It keeps today's
-account leaf, which holds each account's balance and its counts of positions and holdings. It also
-keeps today's indexes and the vault's exit verifier.
+[Option 4: a witness from each side](#option-4-a-witness-from-each-side) lists. Option 4 keeps
+today's account leaf, which holds each account's balance and its counts of positions and holdings.
+It also keeps today's indexes and the vault's exit verifier.
 
 The vault is the contract that holds the clients' USDC. If the trading server stops, the vault's
 exit pays each account from a posted checkpoint. The exit verifier is the contract that checks each
@@ -117,9 +119,11 @@ that each side may list.
 
 A step also proves the presence or absence of each entry that it derives from the listed addresses
 and the committed market ids. Those entries include each market's markout spreads, which every
-command reads. A market's markout spreads are the spread history against which clients' trades are
-scored. An address's withdrawal approvals are authenticated only at the keys that the command reads
-or creates.
+command reads.
+
+A markout is the move of the reference price after a client's trade, in the trade's favour. A
+market's markout spreads are the spread history against which clients' markouts are scored. An
+address's withdrawal approvals are authenticated only at the keys that the command reads or creates.
 
 A leaf kind is the type of entry that a leaf belongs to, such as an account, a position or a market.
 The classification of leaf kinds behind option 4's list is a hand audit, not a proof that it is
@@ -143,13 +147,16 @@ That differential test checks two things. The union of a pruned witness with ran
 and their families must give the same root. A listed sub-account without its owner must be rejected.
 A further test checks that a witness missing one of an account's or a market's entries is rejected.
 
-Option 4 also needs every command's reads limited to N addresses. That includes price updates and
-activations. An activation is the command that moves the log to a new protocol version.
+Option 4 also needs the addresses that every command reads limited to N. That includes price updates
+and activations. An activation is the command that moves the log to a new protocol version.
 [Recommendation 3](#3-limit-every-commands-reads-first) covers that limit.
 
-Option 2 gives the same proof size on a structural guarantee. It costs about 2.2 million more
-leaves, a protocol version for each derived set, and about twenty times the rollover's root work. It
-is the choice if a property of the engine's code is not an acceptable basis for a soundness
+Option 2 commits every derived set to the state root, so a step can check that a set is complete. It
+gives the same proof size as option 4, on a guarantee that the state's structure gives rather than
+the engine's code. It costs about 2.2 million more leaves, a protocol version for each derived set,
+and about twenty times the rollover's root work.
+
+Option 2 is the choice if a property of the engine's code is not an acceptable basis for a soundness
 argument.
 
 Options 1 and 3 do not work at 100,000 accounts. Option 1 is estimated at 311,000 CPU-hours a proof
@@ -240,9 +247,9 @@ SP1's proof is 5.7 times the size, so its verifier is estimated at 3 to 7 times 
 
 ### 6. Bind the deployment and the command prefix in the public statement
 
-The public statement is what a proof makes public. It should name the deployment, the chain and
-vault whose log the proof is about. It should also bind the step to the command prefix, a running
-SHA-256 digest of every command in the log.
+The public statement is what a proof makes public. It should name the deployment, that is, the chain
+and the vault whose log the proof is about. It should also bind the step to the command prefix, a
+running SHA-256 digest of every command in the log.
 
 To do so, the guest hashes the command's log entry with SHA-256 and extends the prefix. It uses
 SP1's SHA-256 syscall or RISC Zero's SHA-256 accelerator. The cost is about that of the hash of the
@@ -278,7 +285,8 @@ witness's paths by the hashes of its two children, as
 Taking subtrees in this way adds one keccak hash per subtree to each of the two roots, and 32 bytes
 per subtree to the witness.
 
-The 1,000- and 4,000-account books and the mass events were measured on an earlier commit, with an
+The 1,000- and 4,000-account books were measured on an earlier commit, and so were the mass events,
+the commands that walk every member of a set, such as every account. Both were measured with an
 earlier step, as [Method](#method) states. That earlier step costs about 1 to 6 million SP1 cycles
 and 20 to 60 million RISC Zero cycles less per command than the committed step on the later commit.
 
@@ -388,9 +396,10 @@ number of rounds.
 | RISC Zero 3.2.0, succinct, segments of 2^20 cycles | The step, an order at 100,000 accounts | 110.9M (119.5M padded, 114 segments) | 2 h 07 min | 76.7 h | 9,457 MiB | 222,668-byte receipt |
 | RISC Zero 3.2.0, succinct, segments of 2^20 cycles | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.19M padded, 4 segments) | 4 min 22 s | 2.6 h | 9,388 MiB | 222,668-byte receipt |
 
-RISC Zero's close-out was not proven. From the two RISC Zero runs, it is estimated at about 260
-CPU-hours, about 7 hours of wall time on this host. That is past the dispute's 6-hour budget for a
-proof, and past the few hours this study allowed for one.
+RISC Zero calls its proof a receipt, which is the table's name for it. RISC Zero's close-out was not
+proven. From the two RISC Zero runs, it is estimated at about 260 CPU-hours, about 7 hours of wall
+time on this host. That is past the dispute's 6-hour budget for a proof, and past the few hours this
+study allowed for one.
 
 SP1's proof is 1,272,705 bytes for both the order and the close-out. For a loop guest of 20,000
 rounds it is 1,272,601 bytes, 104 bytes fewer. The size of SP1's proof therefore depends on the
@@ -419,21 +428,20 @@ On the same host and the same step, SP1 needs 5.3 times fewer CPU-hours for the 
 times fewer for the close-out, where RISC Zero's figure is estimated. SP1 also takes 3.7 times less
 wall time for the order, while keeping fewer hardware threads busy.
 
-`proofs.jsonl` holds a proof of RISC Zero 3.1.0's loop guest on an Apple M5 Pro, at segments of 2^18
-cycles. That prover proved 816 padded cycles per CPU-second, 1.9 times this host's 433 at segments
-of 2^20 cycles. The study did not isolate the cause among the segment size, the cores and the
-circuits. The host has two hardware threads for each of its 24 physical cores.
+`proofs.jsonl` holds the measurement of a proof of RISC Zero 3.1.0's loop guest on an Apple M5 Pro,
+at segments of 2^18 cycles. That prover proved 816 padded cycles per CPU-second, 1.9 times this
+host's 433 at segments of 2^20 cycles. The study did not isolate the cause among the segment size,
+the cores and the circuits. The host has two hardware threads for each of its 24 physical cores.
 
 The table below estimates a proof of every command measured at 100,000 accounts, from the two lines.
 The host columns divide CPU time by the hardware threads that each prover kept busy. The 64-core
 columns divide it by 64. That assumes a core there does the work of a hardware thread here, and that
 the prover keeps every core busy. Neither assumption was measured.
 
-Each line passes through only two points, so its estimates carry the uncertainty of a two-point
-fit. The rows outside those
-points are extrapolations. SP1's tick lies below its 25.4M-cycle point. RISC Zero's rows above its
-119.5M-cycle point reach 3.4 times it. Both whole-state rows lie about a thousand times beyond SP1's
-86.1M-cycle point.
+Each line passes through only two points, so its estimates carry the uncertainty of a two-point fit.
+The rows outside those points are extrapolations. SP1's tick lies below its 25.4M-cycle point. RISC
+Zero's rows above its 119.5M-cycle point reach 3.4 times it. Both whole-state rows lie about a
+thousand times beyond SP1's 86.1M-cycle point.
 
 | Step | SP1 cycles | SP1 CPU-hours | SP1, this host | SP1, 64 cores | RISC Zero padded cycles | RISC Zero CPU-hours | RISC Zero, this host | RISC Zero, 64 cores |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -518,10 +526,10 @@ The senior notes' accrual is limited by `MAX_NOTE_EPOCHS_PER_COMMAND`, four epoc
 each epoch still walks every holder. Both splits need the cursor and the count.
 
 The dividend and split captures record each holder's position before a corporate action. On a
-`Tick`, the holders witness of a capture carries the holders of every market. So does the holders
-witness of a period's close on a `Tick`, such as an emission period's or a staking epoch's close.
-That is more accounts than the command reads, so those rows overstate what a witness of its reads
-would cost.
+`Tick`, the holders witness of a capture carries the holders of every market, and so does that of
+the staking epoch close. That is more accounts than the command reads. The rows of the dividend
+capture, the split capture and the staking epoch close therefore overstate what a witness of only
+the accounts that the command reads would cost.
 
 ### What stops a witness leaving out a member
 
@@ -633,7 +641,7 @@ here.
 
 That measurement is `root_work_100k.txt`, from `tests/commands.rs` at 100,000 accounts. It ran
 without `CAPTURE_DIR`, because a capture computes the post-state root itself. Under option 2, the
-close-out index's keying rules also become part of the protocol. So does its keying allowance, the
+close-out index's keying rules also become part of the protocol. So do its keying allowance, the
 number of positions the index may key in one command, and the queue of accounts still to key.
 
 #### Option 3: bisect into the zkVM's execution
@@ -699,9 +707,9 @@ On the SEV-SNP host, the costliest ordinary command measured proves in SP1 in 1.
 That leaves about 4.5 hours, which is room for about 300 more addresses at 0.9 million cycles each,
 so N is about 150 (estimated). N is chosen from the time left.
 
-Option 4 is sound only while an address outside a family-closed superset of a command's reads never
-changes the command's result. The sections below give the argument for that condition, which is
-argued, not proven, as [Limits](#limits) says.
+Option 4 is sound only on one condition. An address outside a family-closed superset of the
+addresses that a command reads must never change the command's result. The sections below give the
+argument for that condition, which is argued, not proven, as [Limits](#limits) says.
 
 #### Deciding by the union
 
@@ -864,10 +872,10 @@ The scans are these:
   ASCII case, and takes the next id from the set's length. Paying awards scans for those still owed.
   A lookup keyed on the exact advisory would accept a duplicate that the engine rejects, so the
   lookup is keyed on the advisory with its case folded.
-- **The exit terms.** Every root writes the exit terms from indexes rebuilt from every retained
-  receipt (`exit_deposit_frontier`). From those indexes, it derives the cursor past the highest live
-  deposit id, the missing-id runs below it with the last principal recorded at each, and the live
-  receipts' principal.
+- **The exit terms.** When the engine computes a state root, it writes the exit terms from indexes
+  rebuilt from every retained receipt (`exit_deposit_frontier`). From those indexes, the engine
+  derives the deposit cursor past the highest live deposit id, and the live receipts' principal. It
+  also derives the missing-id runs below that cursor, with the last principal recorded at each.
 - **Custody credits.** Custody credits read the same indexes, and the terminal holds by transaction.
   A frontier's advance reads the first unfinalised receipt in block order.
 - **Custody finality.** Activating custody finality scans the credited references for legacy ones,
@@ -891,7 +899,7 @@ the pre-state's exit-terms leaf. A step may do so only when all of these hold:
 An activation that changes such a rule supplies the custody data instead. The activation of protocol
 version V39 is one example. It changes which missing ids the unheld principal leaves out. The unheld
 principal is the principal of some vault deposits below the cursor. It counts each such deposit for
-which the state holds no receipt, and which is not named as a gap.
+which the state holds no receipt, and whose id is not in the exit terms' list of missing ids.
 
 The live receipts grow with the receipts not yet final, and the terminal holds grow with the receipt
 history retained.
@@ -921,10 +929,10 @@ The senior notes' witnesses, which keep every holding, came to 184 to 491 KB.
 Either side may pad its list with genuine addresses, so a step does the work of the pruned witness
 plus 2N addresses.
 
-Every command's reads must fit N, not only the walks, because the dishonest side chooses which
-command to dispute. A price update that closes out accounts, fills orders or fires stops across many
-accounts reads every one of those accounts. The crash closing out 20% read 977 accounts at 4,000,
-and would read about 24,000 at 100,000 by the line through them.
+The addresses that every command reads must fit N, not only the walks, because the dishonest side
+chooses which command to dispute. A price update that closes out accounts, fills orders or fires
+stops across many accounts reads every one of those accounts. The crash closing out 20% read 977
+accounts at 4,000, and would read about 24,000 at 100,000 by the line through them.
 
 Limiting such a price update defers the close-outs past N to later commands while the price keeps
 moving. That changes who absorbs the loss. It is therefore a change to the protocol's risk, separate
@@ -959,8 +967,9 @@ SP1 executed these witnesses, and each ran to completion:
 RISC Zero executed every witness of the 1,000-account books, two full witnesses at 4,000 accounts,
 and the same 100,000-account witnesses as SP1. Each ran to completion.
 
-The host programs record the first word of the output, which is the parent root. Run natively, the
-same step gives the captured post-state root for every witness except the pruned ones that
+The host programs, the native programs that run a guest in its zkVM, record the first word of the
+output, which is the parent root. Run natively, the same step gives the captured post-state root for
+every witness except the pruned ones that
 [What stops a witness leaving out a member](#what-stops-a-witness-leaving-out-a-member) names.
 
 The one patch adds a module of functions that read out the leaf writes from which a root is
@@ -1014,9 +1023,8 @@ estimate below leaves out.
 
 Each proof has the same size for every program, apart from its public values. RISC Zero calls its
 proof a receipt, and the proof data inside it the seal. The table below uses "seal" for both zkVMs'
-proof data. RISC Zero's proof is the
-same size for the loop guest and the step. SP1's proof for a loop guest is 104 bytes smaller
-than for the order and the close-out.
+proof data. RISC Zero's proof is the same size for the loop guest and the step. SP1's proof for a
+loop guest is 104 bytes smaller than for the order and the close-out.
 
 The measured size is therefore the step's (`proofs-snp-host.jsonl`), and `analysis/gas.py` builds
 the verifier's gas from it:
@@ -1237,8 +1245,9 @@ field for the verifier's algebra.
   1,000, 4,000 and 100,000 accounts, with one command of each kind. The mass events come from the
   cases of `crates/core/tests/mass_events_benchmark.rs`.
 - **The measurements** are in `results/`. The executions, witnesses and proofs are in JSON lines.
-  The `exec-*.jsonl` files hold the executions' cycles, and the `witnesses-*.jsonl` files hold a
-  record of each witness. `proofs-snp-host.jsonl` and `proofs.jsonl` hold the proofs' measurements.
+  The `exec-*.jsonl` files hold the executions' cycles. The `witnesses-*.jsonl` files hold a record
+  of each witness built, and for the 100,000-account book, of its pruned witnesses only.
+  `proofs-snp-host.jsonl` and `proofs.jsonl` hold the proofs' measurements.
 - **The other results** are text files: the host survey (`host-snp.txt`), the books' counts
   (`book-counts.txt`), the root's work at 100,000 accounts (`root_work_100k.txt`) and the gas parts
   (`gas-parts.txt`). `cycles.csv` holds each case's cycles as comma-separated values.
@@ -1389,8 +1398,8 @@ python -I analysis/proving.py <results> proofs-snp-host.jsonl   # the proving ta
 python -I analysis/proving_test.py          # its selection of runs and its line
 ```
 
-Prove witnesses from the witness root with `scripts/measure.py`. It runs the host program under a
-memory cap in MiB, and appends one JSON line to a results file. The line holds:
+Prove witnesses from the directory that holds them with `scripts/measure.py`. It runs the host
+program under a memory cap in MiB, and appends one JSON line to a results file. The line holds:
 
 - the wall time;
 - the CPU time of every thread;
