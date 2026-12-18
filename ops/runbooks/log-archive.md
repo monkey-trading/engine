@@ -522,6 +522,9 @@ failure. Nothing is lost, and clients see no change.
   is taken only if it matches its manifest line, and every copy built from the archive replays before
   a node relies on it. `engine replay`, `engine exit-proof` and `engine carry` take a server's URL
   for `--log`, download the log through the server and the bucket, and read it as a log on disk.
+  Once a server redirects such a download to the bucket, the command reads each later segment from
+  the bucket first, and from the server when the bucket lacks it. After the bucket's first `404`, it
+  asks the server first, and the bucket again for a segment that the server does not serve.
   `engine replay` and `engine exit-proof` also read the log from the bucket alone, through a checkpoint
   the vault holds (the latest, or the exit's), as
   [Read the log from the bucket alone](#read-the-log-from-the-bucket-alone) shows: the ranges until the
