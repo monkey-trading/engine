@@ -148,22 +148,27 @@ of this policy use these terms:
   office fails.
 - **Parameter vote.** A parameter vote is a vote of the elected operators, weighted by stake, on a
   change to the engine's settings. The vote contract, `ParameterVote.sol`, records it.
-- **Slash.** A slash is a penalty that removes part of a stake.
+- **Slash.** A slash is a penalty that takes some or all of a stake.
 - **Dispute contract.** A dispute contract settles a challenge to a checkpoint.
+- **Dispute vote.** A dispute vote is a vote of MONKEY stakers, weighted by stake, that a dispute
+  contract holds to settle a challenge.
 - **Reservation.** A dispute contract can reserve stake for a dispute. The reservation sets that
   stake aside, so that a slash can take it.
 - **Self-bond.** A self-bond is the stake that an operator candidate locks on itself.
+- **Fault.** A fault is the signing of two log heads that name two different histories of the log
+  at the same sequence number. One operator's enclave signs both, in one daily turn and under one
+  release. `FaultProof.sol` proves a fault on chain.
 
 Commands, configuration keys and output call a running trading server a node.
 
 | Component | What it is |
 | --- | --- |
 | `engine-core` | The engine, the deterministic state machine that applies the trading rules. |
-| `engine-node` | The trading server, which processes instructions into the engine, serves the REST API and the WebSocket stream, and publishes the log of every instruction that the engine processes, with signed checkpoints. |
+| `engine-node` | The trading server, which processes instructions into the engine and serves the REST API and the WebSocket stream. It publishes the log of every instruction that the engine processes, with signed checkpoints. |
 | `engine-wire`, `engine-verify` and the browser verifier | The checks of signed answers and of attestations, as libraries, `engine` commands and an npm package. |
 | The vault and the MONKEY token | The vault, the MONKEY token and the token's minter (`Vault.sol`, `PqVerifier.sol`, `pq/PqKeyStore.sol`, `pq/zknox/`, `pq/f1600/`, `sstore2/` at the contracts' root, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol` and `StateTree.sol`). |
 | The staking contract | The contract that holds staked MONKEY, its delegations and its history (`Staking.sol`). |
-| The bond escrow | The contract that holds the USDC bonds that challenges to a vault's checkpoints post (`BondEscrow.sol`). |
+| The bond escrow | The contract that holds the USDC bond posted with each challenge to a vault's checkpoints (`BondEscrow.sol`). |
 | The operator contracts | The contracts that elect the operators, draw each daily turn, record log heads, promote a standby, prove operators' faults and record parameter votes (`OperatorRegistry.sol`, `OperatorSchedule.sol`, `LogHeads.sol`, `FaultProof.sol`, `ParameterVote.sol`, `RegistryLens.sol`). |
 | The seed relay | The contracts and relayer that carry each daily turn's random seed from Ethereum to Arbitrum (`SeedRelay.sol`, `SeedReceiver.sol`, `SeedSchedule.sol`, and the relayer in the trading server). |
 | The enclave image | The reproducible image that the trading server runs in on AMD's SEV-SNP confidential-computing hardware, and the attestation that vouches for it (`image/`). |
@@ -247,12 +252,13 @@ describes.
   price, is in scope.
 
 The production configuration lets one client address hold 32 connections. Sixteen addresses can
-therefore hold all 512 connections, and 8 can hold all 256 stream connections. A few addresses can
-then keep every other client out of the API for as long as they hold their connections. An IPv6
-client is counted by its /64 network.
+therefore hold all 512 connections, and 8 can hold all 256 subscriber places. Each stream connection
+holds a subscriber place, and so does each request for the benchmark schedule while it waits. A few
+addresses can then keep every other client out of the API for as long as they hold their connections
+and places. An IPv6 client is counted by its /64 network.
 
 The trading server raises the Warning alert `api_connections_full` while all 512 connections are
-taken. It raises `api_subscribers_full` while all 256 stream connections are taken.
+taken. It raises `api_subscribers_full` while all 256 subscriber places are taken.
 
 ### What counts as a new finding
 
@@ -299,10 +305,10 @@ component whose code or deployment it breaks:
 | Component | A finding in scope |
 | --- | --- |
 | `engine-core` | A way to break a trading rule, the state that an instruction produces, or a guarantee in the [security model](docs/security-model.md#trading-rules-and-the-operators-bounds). |
-| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, to get past one of its checks, or to halt it with a request that any client can send. |
+| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, or to get past one of its checks. Also a way to halt it with a request that any client can send. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
-| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow. |
+| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move the votes that stakers delegate to candidates, that the contract does not allow. |
 | The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, that the contract does not allow. |
 | The operator contracts | A way to elect an operator, draw a daily turn, promote a standby, prove a fault or vote against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
@@ -313,13 +319,13 @@ Findings in the staking contract include these examples:
 
 - a slash or reservation by anyone but a dispute contract of the vault that the operator registry
   follows;
-- a slash for a vote beyond that vote's own reservation, or beyond what its dispute contract
-  reserved;
+- a slash for a dispute vote beyond that vote's own reservation, or beyond what its dispute
+  contract reserved;
 - a slash that takes the same stake twice;
 - a slash that leaves totals, delegations, votes or a self-bond lock inconsistent.
 
 A proven fault's slash of a self-bond needs no reservation, and may take stake that a dispute
-contract reserved for a vote. Both are by design.
+contract reserved for a dispute vote. Both are by design.
 
 Findings in the bond escrow include these examples:
 
@@ -344,7 +350,8 @@ The [out of scope](#out-of-scope) list above applies, and so does
   describes;
 - the development-only parts: the mock TEE, mock custody and mock feed providers, the `short-turns`
   feature, the dev configurations, and the keys that `config/test-keys.toml` lists as published. The
-  mock TEE is a stand-in for the enclave hardware;
+  mock TEE is a stand-in for the enclave hardware, and the `short-turns` feature shortens each daily
+  turn to five minutes;
 - `research/`, `agents/`, `docs/`, tests and scripts, unless a flaw there reaches a component in
   scope;
 - the output of an automated scanner with no demonstrated effect;
