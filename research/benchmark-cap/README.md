@@ -7,9 +7,9 @@ one percent. This study asks whether that cap would ever have refused a rate tha
 benchmark's publisher actually published.
 
 Across the whole published daily history of the five launch benchmarks, the cap refuses 185 rates.
-All of them are rates of AONIA, the Australian overnight rate, published between 1976 and 10 June
-1988. The cap refuses no rate of SOFR, €STR, SONIA or TONA, and no rate of AONIA published after
-10 June 1988.
+All of them are rates of AONIA, the Australian overnight rate, published between 1976 and
+10 June 1988. The cap refuses no rate of SOFR, €STR, SONIA or TONA, and no rate of AONIA published
+after 10 June 1988.
 
 ## Results
 
@@ -31,16 +31,19 @@ The 185 refused AONIA rates fall in these years:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Refused | 7 | 18 | 13 | 12 | 29 | 11 | 19 | 59 | 8 | 6 | 1 | 1 | 1 |
 
-The largest published move among them is 66 percentage points in a day, from 85% to 19% on 9 March
-1983. June 1985 holds two moves of about 15 percentage points each. Every refused rate predates the
-Reserve Bank of Australia's cash rate target, whose series in the same table starts on 2 August
-1990. The endpoint from which the operator's worker reads AONIA starts in 2011, so it holds none of
-the refused rates.
+The largest published move among them is 66 percentage points in a day, from 85% to 19% on
+9 March 1983. June 1985 holds two moves of about 15 percentage points each. Every refused rate
+predates the Reserve Bank of Australia's cash rate target, whose series in the same table starts on
+2 August 1990.
+
+The operator's worker is the program that reads each publisher's rate and signs it for the engine.
+The endpoint from which it reads AONIA starts in 2011, so that endpoint holds none of the refused
+rates.
 
 A second count measures each published rate from the rate published before it, as if every published
 rate had been applied. By that count, 192 AONIA moves exceed the cap, and no move of any other
-benchmark does. The replay refuses fewer rates than this count, because a refused rate does not
-change the rate from which the next one is measured.
+benchmark does. The study's replay of the rule refuses fewer rates than this count, because a
+refused rate does not change the rate from which the next one is measured.
 
 `results/refused.csv` lists each refused rate with the applied rate it is measured from, the number
 of days between them, the move and the limit. `results/summary.md` holds the table above as the
@@ -48,12 +51,17 @@ check writes it, together with the second count.
 
 ## Method
 
-The study applies the engine's rule, `engine_core::benchmark::split_by_cap`. The rule takes each
-benchmark's rates in date order and measures each rate from the last rate applied. The limit is
-300 bps multiplied by the number of calendar days between the two rates' dates. A refused rate
-changes nothing, so the next rate is measured from the same applied rate, over a wider gap. A
-benchmark's first observation has no earlier rate, so only the engine's range of ±100% bounds it,
-and every published rate lies inside that range.
+The study applies the engine's rule, `engine_core::benchmark::split_by_cap`, which applies under
+protocol version V46 and later. The results were computed at commit
+[360a25bed](https://github.com/monkey-trading/engine/commit/360a25bed), which added the rule.
+
+The rule takes each benchmark's rates in date order, and measures each rate from the last rate
+applied. The limit is 300 bps multiplied by the number of calendar days between the two rates'
+dates. A refused rate changes nothing, so the next rate is measured from the same applied rate, over
+a wider gap.
+
+A benchmark's first observation has no earlier rate, so only the engine's range of ±100% bounds it.
+Every published rate lies inside that range.
 
 The engine's test `crates/core/tests/benchmark_cap_history.rs` replays `fixtures/` through the
 engine's own function. The test requires the engine to refuse exactly the rates that
