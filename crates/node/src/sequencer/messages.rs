@@ -210,6 +210,10 @@ pub struct PayoutView {
     /// When that checkpoint stops being young, in Unix seconds: until then the payment counts against the vault's
     /// cap on payments against young checkpoints, and past the cap waits for this time. `None` as `payable_from`.
     pub uncapped_from: Option<u64>,
+    /// Set when the logged authorization's proof could not be used again, so the next signature proves against the
+    /// checkpoint the start proved it against and waits its window and cap anew, rather than the one the last named.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reproved: bool,
     /// What the approval's next signature waits for, while the last log check has not verified the
     /// log through it.
     #[serde(skip_serializing_if = "Option::is_none")]

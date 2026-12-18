@@ -447,9 +447,13 @@ in both cases the trading server stops itself.
    new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs. A
    withdrawal that waited out the cap has only the minutes between its checkpoint becoming a day old
    and its authorisation's expiry; the reissued authorisation proves against the same checkpoint and
-   pays with no cap, unless the trading server has restarted or a daily turn has handed over since. A start
-   proves every unpaid approval again at its own checkpoint, so a reissue after it waits that checkpoint's window
-   and, past the cap, until it is a day old. An authorisation whose `expires_at` falls before its `uncapped_from`,
+   pays with no cap. This also holds after the trading server restarts or a daily turn hands over, because
+   the server rebuilds the proof from the authorisation it logged.
+
+   If a logged proof does not verify, the server proves the approval again at the checkpoint it holds when it
+   restarts, raises the Warning `payout_proof_unusable` and marks the payout `reproved: true`. A reissue then waits
+   for that checkpoint's challenge window and, if the cap is reached, until the checkpoint is a day old. Restore the
+   damaged log segment from the archive. An authorisation whose `expires_at` falls before its `uncapped_from`,
    as when block time runs ahead of the server's, is signed again once it expires, and then pays.
 
 ### How long a withdrawal takes

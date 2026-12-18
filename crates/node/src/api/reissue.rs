@@ -303,6 +303,7 @@ mod tests {
             withdrawal: Some(withdrawal),
             payable_from: None,
             uncapped_from: None,
+            reproved: false,
             check: None,
             usable_until,
         };

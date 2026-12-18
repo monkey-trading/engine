@@ -168,6 +168,37 @@ fn restart_keeps_a_signed_unpaid_approval_without_debiting_it_or_signing_it_agai
 }
 
 #[test]
+fn a_restart_reproves_a_signed_approval_against_the_checkpoint_its_authorization_used() {
+    let mut node = Node::new("payout-reuse-proof");
+    let first = node.approve();
+    node.seq.release_payouts(&node.evidence(&first)).unwrap();
+    node.seq.flush().unwrap();
+    let issued = node.signed.try_recv().unwrap();
+    let named = issued.authorization.clone().unwrap();
+    // A later checkpoint, which a restart would otherwise prove the approval against.
+    node.seq.sequence(deposit(5, "payout-later-deposit")).unwrap().unwrap();
+    node.seq.checkpoint().unwrap();
+    let later = node.last_checkpoint();
+    assert!(later.seq > first.seq);
+
+    let recovered = node.restart(&later);
+    let gate = recovered.seq.gate.as_ref().unwrap();
+    let payout = &gate.payouts[&(TRADER, 1)];
+    let proof = payout.proof.as_ref().expect("the logged proof is kept");
+    assert_eq!((proof.seq, proof.root), (named.checkpoint_seq, named.checkpoint_root), "not the later checkpoint");
+    assert!(gate.unproved.is_empty() && !payout.reproved);
+
+    // A logged proof whose siblings do not prove the approval is not reused: the payout is proved afresh and says so.
+    let mut bent = issued.clone();
+    bent.authorization.as_mut().unwrap().siblings[0] = B256::from([9; 32]);
+    let mut payout = crate::sequencer::payouts::Payout::new(payout.approval, 0);
+    payout.authorize(bent);
+    assert!(payout.logged_proof().is_none());
+    payout.authorize(issued);
+    assert!(payout.logged_proof().is_some());
+}
+
+#[test]
 fn signed_payout_history_cannot_disable_its_checkpoint_gate_on_restart() {
     let mut node = Node::new("payout-gate-cannot-disable");
     let cp = node.approve();

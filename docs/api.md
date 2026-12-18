@@ -1669,10 +1669,14 @@ server has read its checkpoint's times from the vault's checkpoint store:
 
 An authorisation lasts 24 hours from its signing, which follows its checkpoint's finality by minutes, so
 one that waits out the cap has those minutes to be paid once its checkpoint is a day old. Once it
-expires, its account asks for a new one, which proves against the same checkpoint and is not capped, unless the
-server has restarted or a daily turn has handed over since: a start proves every unpaid approval again at its own
-checkpoint, so the new authorisation waits that checkpoint's window and, past the cap, until it is a day old. A
-client compares `uncapped_from` with the authorisation's `expires_at`: block time may run ahead of the server's, so
+expires, its account asks for a new one. The new authorisation proves against the same checkpoint as the
+expired one, and the cap no longer applies to it. This also holds after the server restarts or hands over to
+another operator at a daily turn, because the server rebuilds the proof from the authorisation it logged.
+
+A payout carries `reproved: true` when the logged proof does not verify. The server then proves the approval
+again at the checkpoint it holds when it restarts, and the next authorisation waits for that checkpoint's
+challenge window and, if the cap is reached, until that checkpoint is a day old. The field is absent
+otherwise. A client compares `uncapped_from` with the authorisation's `expires_at`: block time may run ahead of the server's, so
 an authorisation can expire before its checkpoint is a day old, and is then signed again, as above, and pays.
 
 A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
