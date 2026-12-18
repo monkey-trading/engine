@@ -922,7 +922,7 @@ prices.
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. A knock-out position is always positive, as described under [Knock-outs](#knock-outs). |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
-| `toxicity_bps` | Kept for logs written under earlier rules, and always 0 under the current rules. |
+| `toxicity_bps` | The toxicity score of [protocol versions](../crates/core/src/protocol/versions.rs) up to V53. Under V54 and later it is always 0. |
 | `closeouts` | For each position, where its market must move for the account to fall below its close-out level, as described below. |
 | `close_fees` | By market, the position's opening time `opened_at`, the profit fee `fee_bps` that closing it now would pay on a gain, and `falls_at`, when that rate next falls, or `null` once it has reached the base rate. |
 | `volume` | The account's volume tier and its progress, as described below. |
@@ -1053,10 +1053,10 @@ Each leg is priced as a single order is, against the state as it stands, and is 
 house's exposure caps. The account's margin is then checked once, on what all the legs leave it. The
 preview leaves out screening and each leg's quoted price.
 
-The preview prices each leg after the first before the legs ahead of it have moved the market's
-stress level or the house's exposure, which the order itself sees. Near a house limit or a slippage
-limit, the preview can therefore pass a leg that the order rejects. It can also reject one that the
-order fills, as when an earlier leg frees the capacity that a later one needs.
+The preview prices each leg against the market's stress level and the house's exposure as they are
+now. The order itself prices each leg after the earlier legs have moved them. Near a house limit or
+a slippage limit, the preview can therefore pass a leg that the order rejects. It can also reject
+one that the order fills, as when an earlier leg frees the capacity that a later one needs.
 
 The route answers like the order preview: 404 for an account that has never been credited, and 400
 for a malformed address or parameter, or more than ten legs.
@@ -2240,16 +2240,17 @@ subscription needs the account's eligibility declaration.
 A subscription moves `amount` of the account's withdrawable cash into its notes at par. The answer
 holds `notes_subscribed`, with the holding's `claim` after it.
 
-A redemption queues `amount` of the claim until the redemption notice has run. `whole: true`, or an
-amount of at least the claim as last accrued, takes the whole claim. A whole redemption also takes
-the coupon of each epoch's end that it waits through. A client that means the whole claim sets
-`whole`, because an epoch's end can accrue the claim between the read of the account endpoint and
-the request.
+A redemption queues `amount` of the claim until the redemption notice has run. The answer holds
+`notes_redemption_queued`, with its `ticket` and the time it is `due`. `due` is the request's time
+plus the redemption notice that applies, and no earlier than the `due` of the ticket before it.
+
+`whole: true`, or an amount of at least the claim as last accrued, takes the whole claim. A whole
+redemption also takes the coupon of each staking period's end that it waits through. A client that
+means the whole claim sets `whole`, because a staking period's end can accrue the claim between the
+read of the account endpoint and the request.
 
 A subscription with `whole` is refused with 400. An account with a redemption queued cannot
-subscribe until the redemption is paid. The answer holds `notes_redemption_queued`, with its
-`ticket` and the time it is `due`. That time is the redemption notice that applies after the
-request, and no earlier than the ticket before it.
+subscribe until the redemption is paid.
 
 The first command at or after that time pays the queue in ticket order, into each account's cash, at
 a note's value then, while house cash covers it. The account's history then holds `notes_redeemed`.
@@ -2293,9 +2294,9 @@ This happens in the first command at or after the epoch's end. After a gap of mo
 it happens in the commands that follow. A redemption pays the claim as last accrued, and no coupon
 since.
 
-A holding is a position in market `4294967295` at entry 0, in a market marked at a note's value, in
-the state tree. An account's proof, `GET /v1/accounts/{address}/proof`, and its exit proofs include
-it, and the vault's exit pays it with the account's other claims.
+In the state tree, a holding is a position in market `4294967295`, at entry 0. That market is marked
+at a note's value. An account's proof, `GET /v1/accounts/{address}/proof`, and its exit proofs
+include it, and the vault's exit pays it with the account's other claims.
 
 ## The house and the operator
 
@@ -2386,10 +2387,11 @@ a new notice.
 bucket, in US dollars, summed. It is positive when they paid the house more than it credited them,
 and negative when they received more.
 
-Each rollover counts at the time it charged for. A rollover logged under protocol versions up to V79
-is the exception. It counts at the time of the command that applied it. A bucket with no rollover
-has no entry. The sum covers the rows that the rollover charged, so a market with no open positions
-at a rollover has no entry for it.
+Each rollover counts at the time it charged for. A rollover logged under
+[protocol versions](../crates/core/src/protocol/versions.rs) up to V79 is the exception. It counts
+at the time of the command that applied it. A bucket with no rollover has no entry. The sum covers
+the rows that the rollover charged, so a market with no open positions at a rollover has no entry
+for it.
 
 The answer names the `metric`, its `market` and `resolution`, and its `kind` and `unit`. It gives
 `entries`, and `next`, the `from_ms` of the following page or `null` when the window is exhausted.
@@ -2617,7 +2619,7 @@ Older snapshots have fewer fields:
   the tag `engine.daily-snapshot.v2` and the fields before the key id.
 - A snapshot of schema 2 also has neither `carried` nor `history`. Its signature covers the tag
   `engine.daily-snapshot.v1` and the fields up to `state`.
-- A snapshot of schema 1, written before snapshots were signed, has neither `state` nor `signature`.
+- A snapshot of schema 1 is unsigned. It has neither `state` nor `signature`.
 
 A file that the manifest does not list answers 404, and so does every request to a server without
 `[daily_snapshots]`. The server checks each snapshot's length and hash against the manifest before
