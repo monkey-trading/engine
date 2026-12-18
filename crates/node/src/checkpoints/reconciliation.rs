@@ -94,7 +94,11 @@ impl<R: CheckpointChain> Poster<R> {
                 true => self.claim_window(&at, seq).await,
                 false => None,
             };
-            anyhow::Ok(Some(LatestCheckpoint { seq, claimable, payable_from }))
+            let exit_seq = self.chain.exit_checkpoint(&at).await.unwrap_or_else(|error| {
+                debug!("the exit's checkpoint could not be read: {error:#}");
+                None
+            });
+            anyhow::Ok(Some(LatestCheckpoint { seq, claimable, payable_from, exit_seq }))
         };
         read.await.unwrap_or_else(|error| {
             debug!("the vault's latest checkpoint could not be read: {error:#}");

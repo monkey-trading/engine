@@ -54,6 +54,7 @@ sol! {
     function usdc() external view returns (address);
     function balanceOf(address account) external view returns (uint256);
     function exitStartedAt() external view returns (uint64);
+    function exitSeq() external view returns (uint64);
     function currentRelease() external view returns (bytes32);
     function releaseGeneration() external view returns (uint64);
     function syncedRelease() external view returns (bytes32);

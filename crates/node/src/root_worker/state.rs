@@ -2,7 +2,7 @@
 //! waits on anything, and each takes about a millisecond at most, but a commit's, whose size the
 //! sequencer bounds before it sends one.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use engine_core::merkle::tree::{ExitItem, StateTree};
 use engine_core::merkle::{AccountProof, ExitProof};
@@ -18,6 +18,10 @@ const FREE_STEP: usize = 20_000;
 /// Proofs taken in one step of a claim capture, a payout's proofs, or an exit read's items and approvals.
 const PROOF_STEP: usize = 32;
 
+/// The most released versions kept for the exit's checkpoint and those after it, beyond which the oldest go and an
+/// exit proof at one of them is refused.
+const MAX_KEPT: usize = 2_048;
+
 /// What the worker holds: the tree, and each lane's queue.
 pub(super) struct WorkerState {
     tree: StateTree,
@@ -25,6 +29,11 @@ pub(super) struct WorkerState {
     reads: VecDeque<Reading>,
     background: VecDeque<Background>,
     claims: Claims,
+    /// The checkpoint the vault's exit proves against, as last read, and the released versions kept from it on,
+    /// by seq, once a read has named one: a checkpoint turns the exit's only once its challenge window passes, by
+    /// when newer ones have been released.
+    exit_seq: Option<u64>,
+    kept: BTreeMap<u64, u64>,
     last: Lane,
     /// What the steps taken since the thread last looked have to report to the sequencer.
     outbox: Vec<Outcome>,
@@ -83,6 +92,8 @@ impl WorkerState {
             reads: VecDeque::new(),
             background: VecDeque::new(),
             claims: Claims::default(),
+            exit_seq: None,
+            kept: BTreeMap::new(),
             last: Lane::Background,
             outbox: Vec::new(),
             answered: 0,
@@ -98,11 +109,18 @@ impl WorkerState {
             Message::Work(Work::Install(tree)) if self.work.is_empty() && self.background.is_empty() => {
                 self.cancel();
                 self.tree = *tree;
+                self.kept.clear();
             }
-            Message::Work(Work::Release(seq, root)) if self.tree.release(seq, root) => self.queue_free(),
+            Message::Work(Work::Release(seq, root)) if self.tree.release(seq, root) => {
+                self.keep(seq);
+                self.queue_free();
+            }
             // Claims read nothing of the tree's, so the vault's checkpoint counts for every claim read
             // forwarded after it.
-            Message::Work(Work::Accept(latest)) => self.claims.accept(latest),
+            Message::Work(Work::Accept(latest)) => {
+                self.claims.accept(latest);
+                self.accept_exit(latest.exit_seq);
+            }
             Message::Work(work) => self.work.push_back(work),
             Message::Read(read) => self.reads.push_back(Reading::Read(read)),
         }
@@ -148,6 +166,7 @@ impl WorkerState {
             Work::Install(tree) => {
                 self.cancel();
                 self.tree = *tree;
+                self.kept.clear();
             }
             Work::Advance(delta, units) => {
                 delta.apply(&mut self.tree);
@@ -161,6 +180,7 @@ impl WorkerState {
             Work::Discard => {
                 self.cancel();
                 self.tree = StateTree::default();
+                self.kept.clear();
             }
             Work::Commit(inputs, reply) => {
                 let answer = inputs.apply(&mut self.tree);
@@ -178,7 +198,9 @@ impl WorkerState {
                 self.queue_free();
             }
             Work::Release(seq, root) => {
-                if !self.tree.release(seq, root) {
+                if self.tree.release(seq, root) {
+                    self.keep(seq);
+                } else {
                     debug!(seq, %root, "no version to release: the tree was discarded or replaced since");
                 }
                 self.queue_free();
@@ -237,7 +259,12 @@ impl WorkerState {
                 None
             }
             Reading::Read(Read::Exit(account, reply)) => {
-                let head = self.tree.released().and_then(|version| {
+                // At the exit's checkpoint when the vault names one, else at the newest released.
+                let at = match self.exit_seq {
+                    Some(seq) => self.tree.at_seq(seq),
+                    None => self.tree.released(),
+                };
+                let head = at.and_then(|version| {
                     let proof = self.tree.exit_head(version, account)?;
                     Some((version.id(), proof))
                 });
@@ -334,6 +361,39 @@ impl WorkerState {
                 }
             }
         }
+    }
+
+    /// Keeps the version just released at `seq` from being dropped when a newer one is released, while the vault's
+    /// exit checkpoint is known, since that checkpoint is an older one by the time its challenge window has passed.
+    fn keep(&mut self, seq: u64) {
+        if self.exit_seq.is_none() || self.kept.contains_key(&seq) {
+            return;
+        }
+        let Some(id) = self.tree.at_seq(seq).map(|version| version.id()) else { return };
+        self.tree.pin(id);
+        self.kept.insert(seq, id);
+        while self.kept.len() > MAX_KEPT {
+            let (_, oldest) = self.kept.pop_first().expect("a version is kept");
+            self.tree.unpin(oldest);
+        }
+        self.queue_free();
+    }
+
+    /// Notes the checkpoint the vault's exit proves against: the versions before it go, and the one at it, and
+    /// each released after it, are kept. A read that found none leaves what was known.
+    fn accept_exit(&mut self, exit_seq: Option<u64>) {
+        let Some(seq) = exit_seq else { return };
+        self.exit_seq = Some(seq);
+        while let Some(entry) = self.kept.first_entry().filter(|entry| *entry.key() < seq) {
+            self.tree.unpin(entry.remove());
+        }
+        if !self.kept.contains_key(&seq)
+            && let Some(id) = self.tree.at_seq(seq).map(|version| version.id())
+        {
+            self.tree.pin(id);
+            self.kept.insert(seq, id);
+        }
+        self.queue_free();
     }
 
     /// Queues freeing, once, when the tree holds nodes no version does.

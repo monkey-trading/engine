@@ -51,6 +51,7 @@ sol! {
     function challengeWindow() external view returns (uint64);
     function youngCapBps() external view returns (uint16);
     function youngFor() external view returns (uint64);
+    function latestPastWindow() external view returns (bool found, uint64 seq, bytes32 root, uint64 since);
     function payableFrom(uint64 seq) external view returns (uint256);
     function uncappedFrom(uint64 seq) external view returns (uint256);
 }

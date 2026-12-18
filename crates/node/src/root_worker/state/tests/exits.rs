@@ -2,6 +2,7 @@
 //! steps from the last one proved, and answers what the inline engine proves.
 
 use super::*;
+use crate::checkpoints::LatestCheckpoint;
 
 #[test]
 fn an_exit_read_of_more_items_than_a_step_proves_lists_them_across_steps_as_the_inline_proof_does() {
@@ -44,4 +45,70 @@ fn an_exit_read_of_more_items_than_a_step_proves_lists_them_across_steps_as_the_
     };
     assert!(steps > 3, "the queued requests take more than one step: {steps}");
     assert_eq!(exit, Some(inline), "the worker proves every item once, in the inline proof's order");
+}
+
+/// A newer checkpoint is released after the exit's: an exit read proves at the exit's, which stays kept while the
+/// vault names it, and at the newest released only while the vault names none; a later exit checkpoint lets the
+/// older version go.
+#[test]
+fn an_exit_read_proves_at_the_vaults_exit_checkpoint_while_a_newer_one_is_released() {
+    let mut run = Run::new();
+    let account = trader(1);
+    run.take(Op::Release, &mut Coverage::default()).unwrap();
+    let exit_seq = run.released.expect("the first checkpoint is released");
+    let latest = |exit_seq| LatestCheckpoint { seq: 0, claimable: true, payable_from: None, exit_seq };
+    // The vault names the first checkpoint as the exit's, then later ones are committed and released.
+    run.state.take(Message::Work(Work::Accept(latest(Some(exit_seq)))));
+    for _ in 0..2 {
+        run.command(1, trader(2));
+        run.take(Op::Commit, &mut Coverage::default()).unwrap();
+        run.take(Op::Release, &mut Coverage::default()).unwrap();
+    }
+    let newest = run.released.expect("later checkpoints are released");
+    assert!(newest > exit_seq);
+    let read = |run: &mut Run| {
+        let (reply, mut answer) = oneshot::channel();
+        run.state.take(Message::Read(Read::Exit(account, reply)));
+        loop {
+            if let Ok(proof) = answer.try_recv() {
+                break proof;
+            }
+            run.state.step(&run.progress).expect("the read is answered");
+        }
+    };
+    let at_exit = read(&mut run).expect("the exit's checkpoint is kept");
+    assert_eq!(Some(at_exit.clone()), run.proven[&exit_seq].exits[&account], "the inline proof at the exit's seq");
+    assert_eq!(at_exit.seq, exit_seq);
+    // A vault that names none, or a read that failed, leaves the exit's checkpoint known; a new one drops the old.
+    run.state.take(Message::Work(Work::Accept(latest(None))));
+    assert_eq!(read(&mut run).map(|proof| proof.seq), Some(exit_seq));
+    run.state.take(Message::Work(Work::Accept(latest(Some(newest)))));
+    run.state.take(Message::Work(Work::Accept(latest(Some(newest)))));
+    assert_eq!(read(&mut run).map(|proof| proof.seq), Some(newest), "the exit moved to the newer checkpoint");
+    while run.state.step(&run.progress).is_some() {}
+    assert!(run.state.tree.at_seq(exit_seq).is_none(), "the checkpoint before the exit's is let go");
+    // An exit checkpoint the node does not hold is answered with none, not with another checkpoint's proof.
+    run.state.take(Message::Work(Work::Accept(latest(Some(newest + 1_000)))));
+    assert_eq!(read(&mut run), None);
+}
+
+/// Before the vault names an exit checkpoint, a read proves at the newest released and no version is kept.
+#[test]
+fn with_no_exit_checkpoint_named_an_exit_read_proves_at_the_newest_released_and_keeps_no_older_one() {
+    let mut run = Run::new();
+    run.take(Op::Release, &mut Coverage::default()).unwrap();
+    let first = run.released.expect("released");
+    run.command(1, trader(2));
+    run.take(Op::Commit, &mut Coverage::default()).unwrap();
+    run.take(Op::Release, &mut Coverage::default()).unwrap();
+    let (reply, mut answer) = oneshot::channel();
+    run.state.take(Message::Read(Read::Exit(trader(1), reply)));
+    let proof = loop {
+        if let Ok(proof) = answer.try_recv() {
+            break proof;
+        }
+        run.state.step(&run.progress).expect("answered");
+    };
+    assert_eq!(proof.map(|proof| proof.seq), run.released);
+    assert!(run.state.tree.at_seq(first).is_none(), "the older checkpoint is let go, as before");
 }

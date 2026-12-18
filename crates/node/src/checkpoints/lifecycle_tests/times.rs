@@ -96,7 +96,7 @@ async fn a_claimable_checkpoint_whose_window_cannot_be_read_names_no_time_and_wa
     let held = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
     poster.chain.times.lock().unwrap().insert(5, held);
     *poster.chain.window_fail.lock().unwrap() = 2;
-    let unread = LatestCheckpoint { seq: 5, claimable: true, payable_from: None };
+    let unread = LatestCheckpoint { seq: 5, claimable: true, payable_from: None, exit_seq: None };
     assert_eq!(poster.vault_checkpoint().await, Some(unread), "still claimable, with no time");
     assert_eq!(poster.vault_checkpoint().await, Some(unread));
     let read = LatestCheckpoint { payable_from: Some(1_800_003_600), ..unread };

@@ -1791,7 +1791,7 @@ gets 404 until the first checkpoint after it was allocated a share.
 If the enclave stops posting checkpoints for long enough, anyone can start the vault's exit, which
 pays each account what the latest checkpoint past its challenge window shows it is owed.
 `GET /v1/accounts/{address}/exit` returns every proof the account needs for the exit, against the
-state root of the latest checkpoint:
+state root of the exit's checkpoint:
 
 | Field | Meaning |
 | --- | --- |
@@ -1821,12 +1821,13 @@ that address, and the clone's `sweep(token)`, which pays its whole balance of th
 
 The proofs serve the exit when it takes the proof's `seq`: the latest checkpoint whose challenge window
 has passed when the exit starts, which the checkpoint store's `latestPastWindow()` gives before it and the
-vault's `exitSeq()` after. The route proves at the server's latest checkpoint, so when the exit takes an earlier
-one, `engine exit-proof` builds the proofs at it from the published log, with `--seq` the vault's `exitSeq()` once
-the exit has started, or before it the seq `latestPastWindow()` gives. The route answers
-for any address, with `account` set to `null` for an account that the checkpoint does not hold, and
-answers 404 before the first checkpoint. `engine exit-proof` builds the same proofs from the
-published log after the server has gone.
+vault's `exitSeq()` after. The route proves at that checkpoint: the vault's `exitSeq()` once the exit has started, and
+before it the checkpoint `latestPastWindow()` gives, read through the custody providers. Where the server has
+read neither, as with no checkpoint store, it proves at its latest checkpoint. The route answers for any
+address, with `account` set to `null` for an account that the checkpoint does not hold, and answers 404
+before the first checkpoint, and when the server no longer holds the tree of the exit's checkpoint, as after
+a restart that began past it. `engine exit-proof` builds the same proofs at any checkpoint from the published
+log, and after the server has gone, with `--seq` the vault's `exitSeq()` or the seq `latestPastWindow()` gives.
 
 ### MONKEY totals and activity
 
