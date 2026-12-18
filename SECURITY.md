@@ -1,8 +1,13 @@
 # Security policy
 
 monkeytrading is designed to be trusted without trusting the people who run it. Its rules are public
-code, and it is built to run inside a confidential-computing enclave. Anyone can replay the
-instructions that monkeytrading publishes, running them again to check the state it reports.
+code, and it is built to run inside a confidential-computing enclave. An enclave is a protected area
+of a server. The machine that hosts the enclave cannot read or change the enclave's memory. Anyone
+can replay the instructions that monkeytrading publishes, running them again to check the state it
+reports.
+
+A vulnerability can undermine any of these properties. We therefore ask you to report it privately,
+and to give us time to fix it before it becomes public.
 
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 - [What happens next](#what-happens-next)
@@ -11,13 +16,9 @@ instructions that monkeytrading publishes, running them again to check the state
 - [Supported versions](#supported-versions)
 - [Bug bounty](#bug-bounty)
 
-The engine applies the trading rules, and the trading server runs the engine. An enclave is a
-protected part of a server, whose memory the machine running it cannot read or change. The vault is
+This policy explains how to reach us, what you can expect from us in return, and what the policy
+covers. The engine applies the trading rules, and the trading server runs the engine. The vault is
 the contract on Arbitrum One that holds the USDC collateral.
-
-A vulnerability can undermine any of these properties. We therefore ask you to report it privately,
-and to give us time to fix it before it becomes public. This policy explains how to reach us, what
-you can expect from us in return, and what the policy covers.
 
 The [security model](docs/security-model.md) states what each component of the system guarantees,
 and its known limits.
@@ -77,14 +78,14 @@ A deployed contract cannot be changed, so a fix to a contract is a new contract.
 once clients have moved to the new contract.
 
 When containment affects users, we announce it at once in neutral terms, such as "security
-maintenance". We give the full details when we publish the advisory, the public record of the
-vulnerability.
+maintenance". We give the full details when we publish the advisory. The advisory is the
+public record of the vulnerability.
 
 ### Coordinated disclosure
 
 We ask you to keep the details of a vulnerability private until a fix has shipped, or until 90 days
-after you reported it, whichever comes first. A fix has shipped when it is on `main`. Once the
-engine holds live funds, a fix has shipped only when it is also running in production.
+after you reported it, whichever comes first. Before the engine holds live funds, a fix has shipped
+when it is on `main`. After that, a fix must also be running in production.
 
 If a fix cannot meet the 90-day deadline, we will tell you why before the deadline passes. We will
 then agree one extension with you in writing, of at most 30 days, and keep any containment in place
@@ -125,20 +126,60 @@ If you are unsure whether something you plan to do is covered, ask us before you
 
 ## Scope
 
-The policy covers the code in this repository and everything built from it:
+The policy covers the code in this repository and everything built from it. The table and the rest
+of this policy use these terms:
+
+- **Checkpoint.** A checkpoint is a signed fingerprint of the whole state, which the trading server
+  posts to the vault.
+- **Attestation.** An attestation is a report, signed by the enclave hardware, that vouches for what
+  the enclave runs.
+- **Signed answers.** The trading server signs most of its API's answers, and its stream's frames,
+  so that a client can check that the enclave sent them.
+- **Operator registry.** The operator registry elects the operators who run the trading server. It
+  follows one vault, which the timelock names.
+- **Daily turn.** Each day's assignment of one operator to run the trading server is a daily turn.
+- **Log head.** A log head is a signed record of the log's latest position, which the operator in
+  office posts on chain.
+- **Standby.** A standby is an eligible operator candidate, ready to take over when the operator in
+  office fails.
+- **Parameter vote.** A parameter vote is a vote of the elected operators, weighted by stake, on a
+  change to the engine's settings. The vote contract, `ParameterVote.sol`, records it.
+- **Slash.** A slash is a penalty that removes part of a stake.
+- **Dispute contract.** A dispute contract settles a challenge to a checkpoint.
+- **Reservation.** A dispute contract can reserve stake for a dispute. The reservation sets that
+  stake aside, so that a slash can take it.
+- **Self-bond.** A self-bond is the stake that an operator candidate locks on itself.
+
+Commands, configuration keys and output call a running trading server a node.
 
 | Component | What it is |
 | --- | --- |
 | `engine-core` | The engine, the deterministic state machine that applies the trading rules. |
-| `engine-node` | The trading server, which processes instructions into the engine and serves the REST API and the WebSocket stream. It publishes the log of every instruction, with signed checkpoints. A checkpoint is a signed fingerprint of the whole state, which the trading server posts to the vault. Commands, configuration keys and output call a running trading server a node. |
-| `engine-wire`, `engine-verify` and the browser verifier | The checks of signed answers and of attestations, as libraries, `engine` commands and an npm package. An attestation is a report, signed by the enclave hardware, that vouches for what the enclave runs. |
-| The vault and the MONKEY token | The vault holds the USDC collateral on Arbitrum One. It takes deposits, pays signed withdrawals and pays USDC distributions to stakers. It also runs the exit, the vault's permanent shutdown if checkpoints stop, which [the security model](docs/security-model.md#withdrawals-and-the-exit) describes. Each checkpoint and withdrawal carries two signatures, one ECDSA and one ML-DSA-65. The vault checks the ML-DSA-65 signature through its verifier contract. That verifier reads each public key from a key store, and calls a vendored, unaudited ML-DSA-65 verifier with its Keccak-f[1600] helper. A minter contract deploys the token, is its only minter, and mints MONKEY against the vault's checkpoints. The files are `Vault.sol`, `PqVerifier.sol`, `pq/PqKeyStore.sol`, `pq/zknox/`, `pq/f1600/`, `sstore2/` at the contracts' root, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol` and `StateTree.sol`. |
-| The staking contract | Holds staked MONKEY, its delegations and its history (`Staking.sol`). It takes slashes, penalties that remove part of a stake, only from the dispute contracts of the vault that the operator registry follows. A dispute contract settles a challenge to a checkpoint. |
-| The bond escrow | Holds the USDC bonds that challenges to a vault's checkpoints post (`BondEscrow.sol`). When a dispute is settled, the escrow pays its winners from the bond that the losing side forfeits. |
-| The operator contracts | Elect the operators who run the trading server, and draw which of them runs it each day. Each day's assignment of one operator is a daily turn. The contracts take the log heads. A log head is a signed record of the log's latest position, which the operator in office posts on chain. They promote a standby, an elected operator ready to take over, when the operator in office fails. They also prove operators' faults and take parameter votes (`OperatorRegistry.sol`, `OperatorSchedule.sol`, `LogHeads.sol`, `FaultProof.sol`, `ParameterVote.sol`, `RegistryLens.sol`). |
-| The seed relay | Carries each daily turn's random seed from Ethereum to Arbitrum (`SeedRelay.sol`, `SeedReceiver.sol`, `SeedSchedule.sol`, and the relayer in the trading server). |
+| `engine-node` | The trading server, which processes instructions into the engine, serves the REST API and the WebSocket stream, and publishes the log of every instruction with signed checkpoints. |
+| `engine-wire`, `engine-verify` and the browser verifier | The checks of signed answers and of attestations, as libraries, `engine` commands and an npm package. |
+| The vault and the MONKEY token | The vault, which holds the USDC collateral, pays withdrawals and distributions and runs the [exit](docs/security-model.md#withdrawals-and-the-exit), and the token and its minter (`Vault.sol`, `PqVerifier.sol`, `pq/PqKeyStore.sol`, `pq/zknox/`, `pq/f1600/`, `sstore2/` at the contracts' root, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol` and `StateTree.sol`). |
+| The staking contract | The contract that holds staked MONKEY, its delegations and its history (`Staking.sol`). |
+| The bond escrow | The contract that holds the USDC bonds that challenges to a vault's checkpoints post (`BondEscrow.sol`). |
+| The operator contracts | The contracts that elect the operators, draw each daily turn, record log heads, promote a standby, prove operators' faults and record parameter votes (`OperatorRegistry.sol`, `OperatorSchedule.sol`, `LogHeads.sol`, `FaultProof.sol`, `ParameterVote.sol`, `RegistryLens.sol`). |
+| The seed relay | The contracts and relayer that carry each daily turn's random seed from Ethereum to Arbitrum (`SeedRelay.sol`, `SeedReceiver.sol`, `SeedSchedule.sol`, and the relayer in the trading server). |
 | The enclave image | The reproducible image that the trading server runs in on AMD's SEV-SNP confidential-computing hardware, and the attestation that vouches for it (`image/`). |
 | `engine ct-watch` | The Certificate Transparency watcher, which runs outside the enclave. |
+
+Some components need more than one line:
+
+- **The vault's deposits and payments.** The vault accepts deposits, pays signed withdrawals and
+  pays USDC distributions to stakers.
+- **The vault's signatures.** Each checkpoint and withdrawal carries two signatures, one ECDSA and
+  one ML-DSA-65. The vault checks the ML-DSA-65 signature through its verifier contract. That
+  verifier reads each public key from a key store. It calls a vendored, unaudited ML-DSA-65 verifier
+  with its Keccak-f[1600] helper.
+- **The MONKEY token.** A minter contract deploys the token, is its only minter, and mints MONKEY
+  against the vault's checkpoints.
+- **The staking contract** accepts slashes only from the dispute contracts of the vault that the
+  operator registry follows.
+- **The bond escrow.** When a dispute is settled, the escrow pays its winners from the bond that the
+  losing side forfeits.
+- **The operator contracts** promote a standby when the operator in office fails.
 
 The [security model](docs/security-model.md) states what each of these components guarantees, and
 its known limits.
@@ -164,13 +205,12 @@ The findings that matter most let someone:
 
 The operator runs the trading server and signs its administrative instructions with the operator's
 key. The engine is designed not to trust the operator, or the machine the trading server runs on. It
-checks what it takes from that machine's clock, disk and network, except where a known limit in the
-security model says otherwise. Whoever runs the trading server cannot:
+checks what it accepts from that machine's clock, disk and network, except where a known limit in
+the security model says otherwise. Whoever runs the trading server cannot:
 
-- change or add an entry in the published log without detection. What an on-chain anchor covers
-  limits how far the log can be cut back, as
-  [the published log](docs/security-model.md#the-published-log) describes. An on-chain anchor is a
-  record of the log that the chain holds, such as a posted log head;
+- change or add an entry in the published log without detection. An on-chain anchor is a record
+  of the log that the chain holds, such as a posted log head. An on-chain anchor limits how far the
+  log can be truncated, as [the published log](docs/security-model.md#the-published-log) describes;
 - have the enclave sign a state that its rules do not produce;
 - act for an account without its owner's signature;
 - credit an account with funds that no deposit brought in;
@@ -202,12 +242,12 @@ describes.
   price, is in scope.
 
 The production configuration lets one client address hold 32 connections. Sixteen addresses can
-therefore hold all 512 connections, and 8 can hold all 256 stream subscriptions. A few addresses can
+therefore hold all 512 connections, and 8 can hold all 256 stream connections. A few addresses can
 then keep every other client out of the API for as long as they hold their connections. An IPv6
 client is counted by its /64 network.
 
-The trading server raises `api_connections_full` or `api_subscribers_full` while its connections or
-subscriptions are full.
+The trading server raises the Warning alerts `api_connections_full` and `api_subscribers_full` while
+its connections or its stream connections are full.
 
 ### What counts as a new finding
 
@@ -228,10 +268,12 @@ from the USDC that the engine distributes once people trade on it. The project h
 them.
 
 An award is approved by a stake-weighted vote, and queued in the engine's state. The house is the
-engine's own account, which takes the other side of every trade. After each staking period, which is
-a day, the engine distributes USDC to stakers from the house.
+engine's own account, which takes the other side of every trade. The engine distributes USDC from
+the house to the operator and the stakers at the end of each staking period. A staking period is a
+day at launch.
 
-A distribution pays out part of the house's net asset value above a reserve, the liquidity floor.
+A distribution pays out part of the house's net asset value above a reserve. That reserve is the
+liquidity floor.
 The amount that one distribution can pay out is its distributable excess.
 [MONKEY staking and distributions](docs/security-model.md#monkey-staking-and-distributions) in the
 security model describes the distributions.
@@ -252,15 +294,34 @@ component whose code or deployment it breaks:
 | Component | A finding in scope |
 | --- | --- |
 | `engine-core` | A way to break a trading rule, the state that an instruction produces, or a guarantee in the [security model](docs/security-model.md#trading-rules-and-the-operators-bounds). |
-| `engine-node` | A way to make the trading server publish, sign or serve something that its log does not support. A way to get past one of its checks, or to halt it with a client's request. |
-| `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should refuse, or the reverse. |
+| `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, get past one of its checks, or halt on a client's request. |
+| `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
-| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow. A reservation sets stake aside for a dispute. Examples are a slash or reservation by anyone but a dispute contract of the vault that the registry follows, and a vote's slash beyond its own reservation. Others are a slash that takes the same stake twice, and a slash that leaves totals, delegations, votes or a self-bond lock inconsistent. A self-bond is the stake that an operator candidate locks on itself. A proven fault's slash of a self-bond needs no reservation, and may take stake that a vote reserved. That is by design. |
-| The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, that the contract does not allow. Examples include a bond posted by anyone but a dispute contract of the escrow's vault. They include a bond settled or paid out by a contract other than the one that posted it. They also include a payment beyond what a bond forfeited. Another example is a return, forfeit or payout after which the escrow holds anything other than its open bonds, unpaid forfeits and unclaimed credits. |
+| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow. |
+| The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, that the contract does not allow. |
 | The operator contracts | A way to elect an operator, draw a daily turn, promote a standby, prove a fault or vote against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
 | The enclave image | A flaw in what the image's code and build give the enclave, such as a key, clock or disk guarantee that `docs/enclave.md` states. |
 | `engine ct-watch` | A way to make the watcher miss or invent an unattested certificate. |
+
+Findings in the staking contract include these examples:
+
+- a slash or reservation by anyone but a dispute contract of the vault that the operator registry
+  follows;
+- a slash beyond what its dispute contract reserved;
+- a slash that takes the same stake twice;
+- a slash that leaves totals, delegations, votes or a self-bond lock inconsistent.
+
+A proven fault's slash of a self-bond needs no reservation, and may take stake that a dispute
+contract reserved. Both are by design.
+
+Findings in the bond escrow include these examples:
+
+- a bond posted by anyone but a dispute contract of the escrow's vault;
+- a bond settled or paid out by a contract other than the one that posted it;
+- a payment beyond the amount forfeited from a bond;
+- a return, forfeit or payout after which the escrow holds anything other than its open bonds,
+  unpaid forfeits and unclaimed credits.
 
 The contracts and the image are in scope as published in this repository, before they are deployed.
 We grade a contract finding by the funds the contract is designed to hold at launch.
@@ -311,7 +372,7 @@ the one whose description fits the worst effect a realistic attacker can reach:
 | Severity | What an attacker achieves | Award |
 | --- | --- | --- |
 | Critical | Funds are lost, frozen or taken. That covers USDC in the vault, MONKEY minted that is not owed, and a claim paid that is not owed. Or a state is forged. The trading server reports a state that its log does not replay to, or the enclave signs a state that the rules do not produce. A signature may also be forged or reused. Or a key is controlled. The enclave's keys are read or altered from its host, or someone takes over the vault's signing key, timelock or guardian, or an operator's election. | 250,000 USDC |
-| High | The finding causes wrong behaviour on a realistic path, but takes no funds. An order executes at a price the rules do not allow. A request that any client can send halts the engine. An effect is lost or duplicated after a restart. Funds are frozen for a time without our action. One of the engine's checks, or a limit on the operator, is passed. | 50,000 USDC |
+| High | The finding causes wrong behaviour on a realistic path, but takes no funds. An order executes at a price the rules do not allow. A request that any client can send halts the engine. An effect is lost or duplicated after a restart. Funds are frozen for a time without our action. One of the engine's checks is bypassed, or a limit on the operator is exceeded. | 50,000 USDC |
 | Medium | The finding causes wrong behaviour on an edge path, a failure that nobody would notice, or a refusal of service to one account. | 10,000 USDC |
 | Low | The finding is a weakness with no effect on behaviour, such as a hardening gap that needs another flaw to matter. | 1,000 USDC |
 
@@ -340,29 +401,33 @@ An award is decided and paid in these steps:
    amount for that grade and the advisory's identifier. Any member may propose an award, and we
    propose one for every finding graded under this policy once its advisory is published. No
    proposal is made while the finding is private, so a vote never reveals a live finding.
-4. The rotation set votes, weighted by the stake delegated to its members, and the proposal passes
-   at two thirds of the weight, as every parameter vote does. A passed proposal applies seven days
-   after it is logged. The operator cannot register an award by an instruction that it signs alone.
-   The fast path, through which a vote can tighten a setting at once, refuses an award.
+4. The rotation set votes, weighted by the stake delegated to its members. The proposal passes once
+   more than two thirds of the weight votes for it, as every parameter vote does. A passed proposal
+   applies seven days after it is logged. The operator cannot register an award by an instruction
+   that it signs alone. A vote can also take the fast path, which tightens a setting at once. The
+   fast path rejects an award.
 5. The engine adds the award to its queue with the amount the scale states for the grade, and
-   refuses any other amount. It awards each advisory once, and refuses a second award that names an
+   rejects any other amount. It awards each advisory once, and rejects a second award that names an
    advisory already awarded. The queue and each award are public in the log and in the API.
 6. Each staking period's distribution credits the queue first, oldest award first. It then splits
    the rest of the excess between the operator and the stakers. Awards take at most 5% of a staking
    period's distributable excess, and never more than 50,000 USDC.
 7. If a staking period's distribution cannot credit an award in full, the award stays at the front
    of the queue with the rest of its amount.
-8. Each credit goes to your address as a distribution entitlement, the amount that the vault lets
-   your address claim. You claim it from the vault with a proof, as a staker claims a distribution.
+8. Each credit goes to your address as a distribution entitlement. A distribution entitlement is
+   the amount that the vault lets your address claim. You claim it from the vault with a proof, as a
+   staker claims a distribution.
    Nothing reaches your address until you claim.
 9. We credit you in the advisory as [Coordinated disclosure](#coordinated-disclosure) describes.
 
 A report is paid only from distributions that the engine has earned. A staking period distributes
-nothing while the house's net asset value is at or below the liquidity floor, or while nobody is
-staked. An award waits in the queue until a staking period's distribution can credit it.
+nothing while nobody is staked. It also distributes nothing while the house's net asset value is at
+or below the liquidity floor. An award waits in the queue until a staking period's distribution can
+credit it.
 
 Anyone can check the queue's state and each credit by replaying the log. Anyone can also check each
-claim against a checkpoint's state root, the fingerprint of the state that the checkpoint commits.
+claim against a checkpoint's state root. The state root is the fingerprint of the state that the
+checkpoint commits.
 
 The vote is only as independent as its weights. At launch the rotation set's stake is largely the
 project owner's, so the owner's votes decide which reports are awarded. Whoever votes, the engine
