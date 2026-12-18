@@ -61,10 +61,11 @@ second. Their quotes must also agree to within the market's divergence limit. Ot
 has no price, and no order in it can be executed. The same is true while the market's exchange is
 closed.
 
-Every market requires two venues, except the index and commodity markets. These are priced from
-their front-month futures contracts, and Massive is their only source. They have no price while
-Massive is unavailable. The divergence limit is measured in basis points, abbreviated to bps. One
-basis point is one hundredth of one percent.
+Every market requires two venues, except the foreign exchange, index and commodity markets. Massive
+is the only source for those markets. The index and commodity markets are priced from their
+front-month futures contracts. Those markets have no price while Massive is unavailable. The
+divergence limit is measured in basis points, abbreviated to bps. One basis point is one hundredth
+of one percent.
 
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
