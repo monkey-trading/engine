@@ -589,16 +589,18 @@ The age of a price is therefore measured and limited on the enclave's monotonic 
   or held back the trading server by stalling its disk or its processor.
 - Sequenced time keeps pace with monotonic time whatever the trading server's clock does, falling
   behind by at most 10 milliseconds per second. After a restart, the trading server timestamps
-  nothing and drops venue quotes until that pace, counted from the last timestamp, has passed every
-  quote carried across the restart.
+  nothing and drops venue quotes for a time. It waits until sequenced time, advancing at that pace
+  from the last timestamp before the restart, has passed the time of every quote carried across the
+  restart.
 - For a market whose `max_age_ms` is longer than `time.max_drift`, the restart rule holds only as
   far as trusted time admits. A quote therefore counts for at most about its market's `max_age_ms`
   once it reaches the engine.
 - A stall after an instruction is timestamped delays that instruction, but not the timestamp of any
   instruction after it.
 - A rotation-set member opens its keyless venue connections a minute before its own turn. It holds
-  their quotes back until its sequencer runs. A quote kept that way is held at its timestamp to the
-  same `max_delay` and `max_age_ms` as any other, so it gains no time.
+  their quotes back until its sequencer runs. When the sequencer runs, each quote kept that way is
+  checked at its timestamp against the same `max_delay` and `max_age_ms` as any other, so it gains
+  no time.
 - A connection that carries a key opens when the turn starts. A vendor allows one live connection
   per account, and the members share it. Those markets therefore have no price for a few seconds at
   each handover.
