@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # monkeytrading
 
 monkeytrading is an engine for trading contracts for difference (CFDs). It is built to run inside a

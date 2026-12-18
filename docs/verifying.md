@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Verifying the trading server
 
 This page shows how anyone can check the trading server without trusting whoever runs it. Each check
