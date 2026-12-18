@@ -168,9 +168,9 @@ Known limits:
     or withdrawing cash it has.
   - Refreshes never take the reserve, nor the last slot outside it.
 
-  A client can still hold every slot while the source is answering, if it has enough addresses and
-  credited accounts. At the production values, with a source that takes its full 2 seconds, that is
-  68 accounts behind 34 addresses, two of the accounts holding a position or withdrawable cash.
+  A client with enough addresses and credited accounts can still hold every slot while the source is
+  answering. At the production values, with a source that takes its full 2 seconds, that is 68
+  accounts behind 34 addresses, two of the accounts holding a position or withdrawable cash.
 - The trading server keeps decisions for at most 50,000 pairs of an account and a client at once.
   Past that, a request from a new pair waits for the source each time, as no decision is kept for
   it.
@@ -492,8 +492,8 @@ A classical release, below, is a release that does not support the operator's ML
 
 - An operator that loses either half of its pair, with no copy, can sign no administrative
   instruction, benchmark snapshot or secrets bundle. The engine rejects `rotate-operator` while
-  operator rotation is on, or while daily turns name the operator. A rotation needs both halves of
-  the current pair.
+  operator rotation is on. It also rejects it while daily turns name the operator. A rotation needs
+  both halves of the current pair.
 - Under protocol version V111 and later, the log's key moves on from an operator that has lost a
   half of its pair in one of two ways. The log has no working admin key until one of them happens.
   - The next election or turn to another candidate hands the key to that candidate's pair.
@@ -1755,8 +1755,8 @@ belongs to a deposit at or below it.
 
 Each moved deposit's cash nets out, and a Critical alert is still raised for each replaced receipt.
 The trading server sequences none of a reorganisation's changes until each orphaned deposit is
-resolved. An orphaned deposit is resolved when it is paired with its replacement, or when the scan
-reaches the eligible head and it is known to have been dropped.
+resolved. An orphaned deposit is resolved in one of two ways. It is paired with its replacement, or
+the scan reaches the eligible head and finds that it was dropped.
 
 ### A deposit that returns
 
@@ -1900,8 +1900,8 @@ funds.
 
 Known limits:
 
-- During a daily turn whose set names two or more members, the enclave signs a withdrawal only once
-  a check by another member covers its approval.
+- During a daily turn whose set names two or more members, each withdrawal needs a check by another
+  member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
 - Every USDC payout that the vault makes depends on USDC's issuer. The payouts are withdrawals,
   distribution claims, exit claims, deposit refunds and the release of the house remainder.
@@ -2139,8 +2139,9 @@ the registry, over log heads that follow that vault. The timelock changes them o
 conditions:
 
 - rotation is off;
-- no drawn turn runs, of the schedule that the registry follows, or of the one that the change names
-  if that schedule drew while the registry named it before;
+- no drawn turn of the schedule that the registry follows runs;
+- no drawn turn runs of the schedule that the change names, if that schedule drew turns when the
+  registry named it before;
 - unless the change names a first schedule for the vault that the registry follows, the guardian has
   retired that vault's signing key.
 
@@ -3845,9 +3846,9 @@ Known limits:
   - It can rewrite the holder's challenge so that it no longer asks for a standby signature. A
     holder from before that check does not ask for one. The successor then sends no standby
     signature, and is rejected.
-- The handover then waits until the host relays the messages unaltered. The wait also ends if the
-  key that answers for the successor signs an admission of the new key, or, for a turn's member, if
-  the candidate registers it.
+- The handover then waits until the host relays the messages unaltered. The wait also ends when the
+  key that answers for the successor signs an admission of the new key. For a turn's member, it also
+  ends when the candidate registers the new key.
 - An admission names a key, its ML-DSA-65 key's id and a release, and stays good for them. Nothing
   revokes it but a change of the key that signed it or, for a turn's member, a registered standby
   key.
@@ -3904,9 +3905,9 @@ Known limits:
 - No turn draws before the first seed arrives. The timelock may replace the receiver, as after an
   Ethereum fork. A turn with no seed in the new receiver then draws from the last drawn turn's seed,
   hashed in the same way.
-- Nothing relays by itself, and `[seed_relay]` is optional. A relayer raises the Critical alert
-  `seed_missing` when a turn whose draw deadline has passed has no seed, once the receiver holds an
-  earlier one.
+- Nothing relays by itself, and `[seed_relay]` is optional. Once the receiver holds an earlier seed,
+  a relayer raises the Critical alert `seed_missing` for any turn whose draw deadline has passed
+  with no seed.
 - The relay reads each fork's `BeaconState` at the indices of one of two layouts. One is Electra's,
   whose fields fill a 64-leaf tree, as Electra's and Fulu's do. The other is Gloas's progressive
   container.
@@ -4158,8 +4159,9 @@ first candidate that the timelock approves it for, or installs on it. A release 
 candidate has moved therefore still names that candidate, and no other candidate can take the
 release.
 
-A head counts only if its enclave signed it since the latest turn began that was drawn while the
-registry named its own operator. That turn is the first turn, or the first after an installation.
+A head counts only if its enclave signed it after a certain turn began. That turn is the latest turn
+drawn while the registry named its own operator. It is the first turn, or the first after an
+installation.
 
 Without such a head, no member has taken the keys in the epoch since then, so they are where the
 epoch found them. They are with one of these, in this order:
@@ -4650,8 +4652,8 @@ these:
 - the browser verifier's `verifyMockAttestation`, which reads a mock attestation and reports it as
   one.
 
-A weakness in them is in scope when a production configuration can reach it, or when whoever runs an
-attested enclave can switch them on.
+A weakness in them is in scope if a production configuration can reach it. It is also in scope if
+whoever runs an attested enclave can switch them on.
 
 A production configuration uses hardware attestation, on-chain custody, live prices and signed
 requests. A `production` build rejects every mock provider. Every request that acts for an account
