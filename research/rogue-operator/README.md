@@ -345,7 +345,7 @@ route, and asks whether the production values the study read meet it.
 
 | Attack | Stops paying when | Values the study read | Met |
 |---|---|---|---|
-| Latency arbitrage | The operator's take per operating day is below the route's break-even. Against an election past the minimum term ($4.1M), either the add-on is paid with a lag of at most 1 s and 1 bp of extra spread ($2.8M), or a laundered score faces 5 bps of extra spread at a 3 s lag ($3.5M). Inside the minimum term ($630k), or for a rotation member with 1% of the stake ($617k), it needs a lag of at most 0.5 s with the add-on and 3 bps more | laundered score, no spread, 3 s lag | no |
+| Latency arbitrage | The operator's take per operating day is below the route's break-even. Against an election past the minimum term ($4.1M), the route needs one of two things. Either the add-on is paid with a lag of at most 1 s and 1 bp of extra spread ($2.8M). Or a laundered score faces 5 bps of extra spread at a 3 s lag ($3.5M). The minimum term is worth $630k, and a rotation member with 1% of the stake $617k. Inside that term, or for such a member, the route needs a lag of at most 0.5 s with the add-on and 3 bps more | laundered score, no spread, 3 s lag | no |
 | Unpricing pairs | Margin of 2% or more on BTC-USD and ETH-USD, so that a pair needs a 2.2% move inside one spell | 1% to $2M | no |
 | Skimming, altered quotes | A monitor detects them. Their take is below every break-even if stakers act at once, and pays indefinitely if nobody acts | no monitor | no |
 | Held sync, censoring | Already below every break-even | 5 s; requests expire after 5 minutes | yes |
