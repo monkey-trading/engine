@@ -8,7 +8,8 @@
 A page joins the check by its first line, the comment `<!-- prose-check -->`, which a rendered page
 does not show. The line holds the marker alone, with a line feed or a carriage return and line feed
 after it. The check finds the marked pages among the Markdown files that git tracks, so a pull
-request that rewrites a page touches only that page. Finding them needs git and a checkout.
+request that rewrites a page touches only that page. Finding them needs git and a checkout. A first
+line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported.
 
 A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
@@ -16,8 +17,9 @@ each paragraph or list item of more than five lines, each contraction, each comm
 a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
 digits that follows the word "commit". Outside a code span or a link, it is also any word of 7 to
 40 hexadecimal digits, in one case, that mixes digits and the letters a to f. A code fence left
-open is reported too. The check exits 1 when it reports anything, and 2 when a page cannot be read,
-after it has reported the pages that it could read.
+open is reported too. The check exits 1 when it reports anything. It exits 2 when git cannot list
+the pages, or when a page cannot be read or tries to be marked and is not, after it has reported the
+pages that it could read.
 """
 
 import os
@@ -29,6 +31,9 @@ from pathlib import Path
 # The first line of a page rewritten to the standard. A page takes it in the pull request that
 # rewrites it, and keeps it.
 MARKER = "<!-- prose-check -->"
+# A first line that tries to be the marker and is not, such as `<!--prose-check-->` or the marker
+# with text after it. A comment that only mentions the check further in is no attempt.
+NEAR_MARKER = re.compile(rb"<!--\s*prose[-_ ]?check(?!\w|-\w)", re.IGNORECASE)
 
 MAX_WORDS = 30
 MAX_LINES = 5
@@ -302,7 +307,7 @@ def marked_pages(root):
             continue
         if first in (marker, marker + b"\n", marker + b"\r\n"):
             pages.append(name)
-        elif first.lstrip(b"\xef\xbb\xbf \t").startswith(b"<!--") and b"prose-check" in first:
+        elif NEAR_MARKER.match(first.lstrip(b"\xef\xbb\xbf \t")):
             unreadable.append(f"{name}: the first line is not the marker {MARKER} alone")
     return pages, unreadable
 

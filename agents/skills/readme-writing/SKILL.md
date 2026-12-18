@@ -398,8 +398,8 @@ put them in a disclaimer.
 
 `scripts/check-prose.py` checks the prose of every page that starts with the line
 `<!-- prose-check -->`, a comment that a rendered page does not show. It reports each sentence of
-more than 30 words, each paragraph or list item of more than five lines, and each contraction. It also reports each commit hash that is not a link, and each protocol version told as
-history.
+more than 30 words, each paragraph or list item of more than five lines, and each contraction. It
+also reports each commit hash that is not a link, and each protocol version told as history.
 
 A commit hash is 7 to 40 hexadecimal digits after the word "commit". Outside code spans and links,
 the check also reports any word of 7 to 40 such digits that mixes numbers and letters. Such a word is
@@ -416,7 +416,8 @@ python3 -I scripts/check-prose.py <page>
 
 A page takes the marker as its first line in the pull request that rewrites it to this standard,
 and keeps it. The marker sits in the page, so that pull request touches no other file.
-`python3 -I scripts/check-prose.py --list` prints the marked pages.
+`python3 -I scripts/check-prose.py --list` prints the marked pages. A first line that tries to be
+the marker and is not, such as `<!--prose-check-->`, is reported, and the check fails.
 
 CI runs the check over the marked pages on every pull request that changes a public page, so a page
 without the marker is not checked. Passing it does not make a page clear, so a reviewer still reads
@@ -449,5 +450,6 @@ The prose check holds a marked page whole, and a page not yet rewritten waits fo
 - [ ] A rewritten page keeps every fact, figure and limit of the page it replaces.
 - [ ] A page rewritten to this standard passes `python3 -I scripts/check-prose.py <page>` and starts
   with the line `<!-- prose-check -->`.
+- [ ] No change removes the marker from a page that has it.
 - [ ] Read top to bottom as a stranger, every sentence is understood on the first reading. Cut every
   sentence that reader would skip.

@@ -355,26 +355,31 @@ odd="$work/odd"
 mkdir -p "$odd/scripts"
 cp "$root/scripts/check-prose.py" "$odd/scripts/"
 git -C "$odd" init -q
-printf '<!-- prose-check -->\n\nFine.\n' > "$odd/good.md"
+printf "<!-- prose-check -->\n\nIt can't finish.\n" > "$odd/good.md"
 printf '<!-- prose-check --> with text\n\nFine.\n' > "$odd/near.md"
 ln -s . "$odd/folder.md"
+printf '<!--Prose-Check-->\n\nFine.\n' > "$odd/tight.md"
 printf '# The prose-check marker\n\nFine.\n' > "$odd/heading.md"
+printf '<!-- This page documents the prose-check script. -->\n\nFine.\n' > "$odd/comment.md"
+printf '<!-- prose-checker -->\n\nFine.\n' > "$odd/longer.md"
 ln -s missing-target.md "$odd/dangling.md"
-git -C "$odd" add scripts/check-prose.py good.md near.md folder.md heading.md dangling.md
+git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md dangling.md
 status=0
 (cd "$work" && python3 -I "$odd/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || status=$?
 if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^folder.md: cannot read" "$work/err" \
   && grep -q "^dangling.md: cannot read" "$work/err" && grep -q "^near.md: the first line is not the marker" "$work/err" \
-  && ! grep -q "heading.md" "$work/err"; then
-  echo "ok   unreadable pages and a near marker are reported, and a heading that names the marker is not"
+  && grep -q "^tight.md: the first line is not the marker" "$work/err" \
+  && ! grep -q "heading.md\|comment.md\|longer.md" "$work/err"; then
+  echo "ok   unreadable pages and near markers are reported, and a heading or comment that names the check is not"
 else
   echo "FAIL an unreadable page and a near marker: exit $status"; sed 's/^/     got: /' "$work/out" "$work/err"
   failures=1
 fi
 status=0
 (cd "$work" && python3 -I "$odd/scripts/check-prose.py") > "$work/out" 2> "$work/err" || status=$?
-if [[ "$status" -eq 2 ]] && grep -q "^folder.md: cannot read" "$work/err"; then
-  echo "ok   a run with no file named reports an unreadable page"
+if [[ "$status" -eq 2 ]] && grep -q "^folder.md: cannot read" "$work/err" \
+  && [[ "$(cat "$work/out")" == "good.md:3: contraction: can't" ]]; then
+  echo "ok   a run with no file named checks the pages it found and reports an unreadable page"
 else
   echo "FAIL a run with no file named and an unreadable page: exit $status"; failures=1
 fi
