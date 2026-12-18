@@ -326,8 +326,17 @@ printf '# Title\n<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$rep
 printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/notes.txt"
 printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/untracked.md"
 git -C "$repo" add scripts/check-prose.py docs/marked.md crlf.md second-line.md notes.txt
-listed=$(cd "$work" && python3 -I "$repo/scripts/check-prose.py" --list)
-if [[ "$listed" == $'crlf.md\ndocs/marked.md' ]]; then
+# A tracked page deleted from the work tree is passed over, and a page in a merge conflict, at three
+# stages of the index, is listed once.
+printf '<!-- prose-check -->\n\nFine.\n' > "$repo/gone.md"
+git -C "$repo" add gone.md
+rm "$repo/gone.md"
+printf '<!-- prose-check -->\n\nFine.\n' > "$repo/conflict.md"
+blob=$(git -C "$repo" hash-object -w conflict.md)
+printf '100644 %s 1\tconflict.md\n100644 %s 2\tconflict.md\n100644 %s 3\tconflict.md\n' "$blob" "$blob" "$blob" \
+  | git -C "$repo" update-index --index-info
+listed=$(cd "$work" && python3 -I "$repo/scripts/check-prose.py" --list 2>&1) || listed+=$'\n(exit nonzero)'
+if [[ "$listed" == $'conflict.md\ncrlf.md\ndocs/marked.md' ]]; then
   echo "ok   the list is the tracked Markdown files that start with the marker"
 else
   echo "FAIL the list is not the tracked marked pages"; printf '     got: %s\n' "$listed"; failures=1
@@ -349,12 +358,15 @@ git -C "$odd" init -q
 printf '<!-- prose-check -->\n\nFine.\n' > "$odd/good.md"
 printf '<!-- prose-check --> with text\n\nFine.\n' > "$odd/near.md"
 ln -s . "$odd/folder.md"
-git -C "$odd" add scripts/check-prose.py good.md near.md folder.md
+printf '# The prose-check marker\n\nFine.\n' > "$odd/heading.md"
+ln -s missing-target.md "$odd/dangling.md"
+git -C "$odd" add scripts/check-prose.py good.md near.md folder.md heading.md dangling.md
 status=0
 (cd "$work" && python3 -I "$odd/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || status=$?
 if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^folder.md: cannot read" "$work/err" \
-  && grep -q "^near.md: the first line is not the marker" "$work/err"; then
-  echo "ok   an unreadable page and a near marker are reported"
+  && grep -q "^dangling.md: cannot read" "$work/err" && grep -q "^near.md: the first line is not the marker" "$work/err" \
+  && ! grep -q "heading.md" "$work/err"; then
+  echo "ok   unreadable pages and a near marker are reported, and a heading that names the marker is not"
 else
   echo "FAIL an unreadable page and a near marker: exit $status"; sed 's/^/     got: /' "$work/out" "$work/err"
   failures=1

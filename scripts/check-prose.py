@@ -20,6 +20,7 @@ open is reported too. The check exits 1 when it reports anything, and 2 when a p
 after it has reported the pages that it could read.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -292,15 +293,16 @@ def marked_pages(root):
         try:
             with open(root / name, "rb") as page:
                 first = page.readline()
-        except FileNotFoundError:
-            # Deleted from the work tree, though the index still lists it.
-            continue
         except OSError as error:
+            # A file deleted from the work tree, though the index still lists it, is no page. A
+            # symlink whose target is missing is a page that cannot be read.
+            if isinstance(error, FileNotFoundError) and not os.path.lexists(root / name):
+                continue
             unreadable.append(f"{name}: cannot read: {error}")
             continue
         if first in (marker, marker + b"\n", marker + b"\r\n"):
             pages.append(name)
-        elif b"prose-check" in first:
+        elif first.lstrip(b"\xef\xbb\xbf \t").startswith(b"<!--") and b"prose-check" in first:
             unreadable.append(f"{name}: the first line is not the marker {MARKER} alone")
     return pages, unreadable
 
