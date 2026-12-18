@@ -96,6 +96,8 @@ price passes closes at its level. They execute in this order:
 When an execution changes the market's stress level, the take profits and stop losses it brings
 within reach execute before the next order, in step 2's order. Any that the executions bring within
 reach otherwise execute after the last order, as after the orders any price triggers.
+A take profit or stop loss that a triggered order names is set when the order executes, so it takes its place
+after every level already set, and does not execute inside the order's own execution.
 
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be
 executed is cancelled. Accounts below their close-out level are then closed out at the same price.

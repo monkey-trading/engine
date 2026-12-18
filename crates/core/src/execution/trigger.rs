@@ -40,6 +40,19 @@ impl Engine {
     /// reach stays resting; any other failure cancels it, and from `V40` a reversal the market's
     /// close-spread ceiling refuses fills its closing slice before the cancel.
     pub(crate) fn trigger_order(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Events) {
+        self.trigger_order_firing(order_id, account, mid, true, events);
+    }
+
+    /// `trigger_order`, which with `fire_levels` false leaves the levels its fill attaches for the caller to fire in
+    /// its own order (a reopening's closes, `pre_open`).
+    pub(crate) fn trigger_order_firing(
+        &mut self,
+        order_id: OrderId,
+        account: AccountId,
+        mid: Fixed,
+        fire_levels: bool,
+        events: &mut Events,
+    ) {
         let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
             return;
         };
@@ -81,7 +94,7 @@ impl Engine {
                 // are checked against its closing price at once.
                 let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
                 self.attach_levels(account, order.market, order.side, named, events);
-                if named.is_some() && self.accounts[&account].levels.contains_key(&order.market) {
+                if fire_levels && named.is_some() && self.accounts[&account].levels.contains_key(&order.market) {
                     self.check_attached_levels(account, order.market, events);
                 }
             }

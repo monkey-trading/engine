@@ -657,4 +657,7 @@ pub enum ProtocolVersion {
     /// triggers at it, reduce-only orders and triggered closes first, then the rest, each in sequence order, before
     /// its close-outs run.
     V112,
+    /// A reopening's triggered orders leave the levels they attach to fire among its closes, in sequence order: after
+    /// the last order, or before the next one when a fill has moved the stress level, not at once.
+    V113,
 }

@@ -9,6 +9,8 @@ mod common;
 
 #[path = "pre_open/bounds.rs"]
 mod bounds;
+#[path = "pre_open/levels.rs"]
+mod levels;
 #[path = "pre_open/orders.rs"]
 mod orders;
 #[path = "pre_open/preview.rs"]

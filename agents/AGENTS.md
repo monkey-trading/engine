@@ -245,7 +245,7 @@ an index: load only the rule whose hint matches the current action.
   (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders and the
   levels the price reaches together in sequence order (an order's id, the order id a level took when last set,
   `PositionLevels::sequence`), then every other waiting and triggered order by order id, the levels counted again
-  after each fill that moves the stress level and once after the last order, a waiting market order filling
+  after each fill that moves the stress level and once after the last order, the levels a triggered order names left to those closes from `V113` (`execution/trigger.rs`, `tests/pre_open/levels.rs`), a waiting market order filling
   whatever its quote, then its close-outs; no weekend close-out at a boundary a window covers (`PreOpen::from`); the windows moved only by notice or vote (`pre_open/bounds.rs`); `tests/pre_open.rs` and
   `tests/pre_open/`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
