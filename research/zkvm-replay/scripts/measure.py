@@ -9,11 +9,14 @@ sum over the command and its descendants of `footprint.py`'s figure (the residen
 footprint on macOS), sampled each second; `maxrss_mib` is the kernel's own peak for the one largest process.
 The load is the one-minute load average at the start and its highest value sampled while the proof ran, which
 includes the proof's own threads. A run that passes the cap, or the seconds in `MEASURE_TIMEOUT_S` when
-that is set, is stopped and recorded as such.
+that is set, is stopped and recorded as such. The sampler needs `pgrep` and `ps`, which are checked before the
+command starts; a sampler that fails while the command runs stops it and records the run as failed
+(`sampler_failed`), since neither the cap nor the time limit holds without it.
 """
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -38,29 +41,46 @@ def descendants(pid):
     return found
 
 
+def missing_tools():
+    """The programs the sampler runs that this host lacks."""
+    return [tool for tool in ("pgrep", "ps") if shutil.which(tool) is None]
+
+
 def main():
     run, limit_mib, out_path, command = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+    if missing := missing_tools():
+        sys.exit(f"measure.py needs {' and '.join(missing)} to enforce the memory cap and the time limit")
     load_start = os.getloadavg()[0]
     timeout_s = float(os.environ.get("MEASURE_TIMEOUT_S", "inf"))
-    state = {"peak_kib": 0, "load_peak": load_start, "capped": False, "timed_out": False}
+    state = {"peak_kib": 0, "load_peak": load_start, "capped": False, "timed_out": False, "sampler_failed": None}
     done = threading.Event()
     began = time.monotonic()
     child = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
 
+    def kill(pids):
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
     def sample():
-        while not done.wait(1.0):
-            pids = [child.pid] + descendants(child.pid)
-            used = sum(footprint_kib(p) for p in pids)
-            state["peak_kib"] = max(state["peak_kib"], used)
-            state["load_peak"] = max(state["load_peak"], os.getloadavg()[0])
-            state["timed_out"] = time.monotonic() - began > timeout_s
-            if (used > limit_mib * 1024 or state["timed_out"]) and not state["capped"]:
-                state["capped"] = True
-                for p in pids:
-                    try:
-                        os.kill(p, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+        pids = [child.pid]
+        try:
+            while not done.wait(1.0):
+                pids = [child.pid] + descendants(child.pid)
+                used = sum(footprint_kib(p) for p in pids)
+                state["peak_kib"] = max(state["peak_kib"], used)
+                state["load_peak"] = max(state["load_peak"], os.getloadavg()[0])
+                state["timed_out"] = time.monotonic() - began > timeout_s
+                if (used > limit_mib * 1024 or state["timed_out"]) and not state["capped"]:
+                    state["capped"] = True
+                    kill(pids)
+        except Exception as error:  # noqa: BLE001
+            # Without the sampler neither limit holds: stop the run and record it as failed.
+            state["sampler_failed"] = f"{type(error).__name__}: {error}"
+            kill(pids)
+            child.kill()
 
     watcher = threading.Thread(target=sample, daemon=True)
     watcher.start()
@@ -81,6 +101,7 @@ def main():
         "limit_mib": limit_mib,
         "stopped_by_cap": state["capped"] and not state["timed_out"],
         "stopped_by_timeout": state["timed_out"],
+        "sampler_failed": state["sampler_failed"],
         "exit": child.returncode,
         "load_average_at_start": round(load_start, 2),
         "load_average_peak": round(state["load_peak"], 2),
@@ -94,7 +115,7 @@ def main():
     with open(out_path, "a") as out:
         out.write(json.dumps(record) + "\n")
     print(json.dumps(record))
-    sys.exit(child.returncode if not state["capped"] else 1)
+    sys.exit(child.returncode if not (state["capped"] or state["sampler_failed"]) else 1)
 
 
 if __name__ == "__main__":

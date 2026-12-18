@@ -15,6 +15,7 @@ class Proving(unittest.TestCase):
         self.assertFalse(proving.finished({"exit": -9}))
         self.assertFalse(proving.finished({"exit": 0, "stopped_by_cap": True}))
         self.assertFalse(proving.finished({"exit": 0, "stopped_by_timeout": True}))
+        self.assertFalse(proving.finished({"exit": 0, "sampler_failed": "FileNotFoundError: pgrep"}))
         self.assertFalse(proving.finished({"stopped_by_cap": False}))
 
     def test_runs_at_one_cycle_count_average_into_one_point(self):

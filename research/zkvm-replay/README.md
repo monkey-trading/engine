@@ -802,6 +802,7 @@ python -I analysis/mass.py <results>        # the mass events
 python -I analysis/cycles.py <results> > <results>/cycles.csv
 python -I analysis/proving.py <results> proofs-snp-host.jsonl   # the proving tables and estimates
 python -I analysis/proving_test.py          # its selection of runs and its line
+python -I scripts/measure_test.py            # the watchdog: its tools checked, a failed sampler stops the run
 ```
 
 Prove witnesses from the witness root with `scripts/measure.py`, which runs the host program under a

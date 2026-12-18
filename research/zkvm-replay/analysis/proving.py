@@ -48,8 +48,10 @@ def command_of(witness):
 
 
 def finished(run):
-    """Whether the proof ran to the end: it exited 0 and neither the cap nor the time limit stopped it."""
-    return run.get("exit") == 0 and not run.get("stopped_by_cap") and not run.get("stopped_by_timeout")
+    """Whether the proof ran to the end: it exited 0, neither the cap nor the time limit stopped it and the
+    watchdog sampled it throughout."""
+    stopped = run.get("stopped_by_cap") or run.get("stopped_by_timeout") or run.get("sampler_failed")
+    return run.get("exit") == 0 and not stopped
 
 
 def average(by_cycles):
