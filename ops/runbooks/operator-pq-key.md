@@ -150,10 +150,10 @@ from that log's genesis.
 
 ### Set up the Ledger
 
-The secp256k1 half signs on a Ledger, through the device's Ethereum app. For a development node, and
-for the workers that [Run the workers](#run-the-workers) describes, other sources can hold it
-instead. Those are a key file, passed with `--key-file` or named by `OPERATOR_KEY_FILE`, or the key
-in `OPERATOR_KEY`.
+The secp256k1 half signs on a Ledger, through the device's Ethereum app. For a development trading
+server, and for the workers that [Run the workers](#run-the-workers) describes, other sources can
+hold it instead. Those are a key file, passed with `--key-file` or named by `OPERATOR_KEY_FILE`, or
+the key in `OPERATOR_KEY`.
 
 1. Build `engine` with Ledger support:
 

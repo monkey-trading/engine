@@ -17,7 +17,7 @@ a node.
 | Enclave signing key | The enclave only, sealed to the release on the data disk | Signs checkpoints and withdrawal authorisations. It is the vault's signing key. | [New keys](#new-keys) |
 | API TLS key and ACME account | The enclave, sealed in the same file as the signing key | The API's identity, and the account under which its certificates are ordered | [New keys](#new-keys) |
 | API certificate | The enclave, sealed apart from the keys in the member's own file, which no handover moves | Names the member's API hostname and the TLS key. It is public. | The trading server orders another, as [Certificate renewal failure](certificate-renewal-failure.md) describes. |
-| Operator admin key | The operator, offline: the secp256k1 key, on a Ledger, and once the configuration names it, the ML-DSA-65 key in a passphrase-encrypted file. The trading server holds only the public keys. | Signs `engine admin` instructions | [Operator key](#operator-key) |
+| Operator admin key | The operator holds it offline. The secp256k1 key is on a Ledger. Once the configuration names it, the ML-DSA-65 key is in a passphrase-encrypted file. The trading server holds only the public keys. | Signs `engine admin` instructions | [Operator key](#operator-key) |
 | Checkpoint relayer | The checkpoint RPC endpoint, as `checkpoints.relayer` | Pays the gas for checkpoint posts. It has no authority over funds. | [Relayer](#relayer) |
 | Governance multisig and guardian | The owner | Timelock proposals, and the guardian's pause and signing key retirement | Outside these runbooks |
 | Webhook URLs, vendor API keys and RPC credentials | The operator | Alerts, prices and chain reads | [Secrets](#secrets) |

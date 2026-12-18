@@ -80,7 +80,7 @@ Use this procedure when `certificate_pending` or `certificate_expiring` fires, o
    | The name does not reach the host. | `dig +short $DOMAIN` returns the address of the host, or of the proxy in front of it. | Fix the DNS records. If both an A and an AAAA record exist, both must reach the trading server, so remove a record that does not. |
    | Port 443 does not reach `node.listen` unmodified. | From outside, `openssl s_client -connect $DOMAIN:443 -servername $DOMAIN </dev/null` completes a handshake. A proxy must forward at layer 4 and never decrypt. If `[api.proxy_protocol]` is set, the proxy must send a PROXY protocol v2 header. | Fix the forward or the firewall. TLS must end in the enclave. |
    | A CAA record rejects the CA, the validation method or the account. | `dig +short CAA $DOMAIN` lists an `issue` entry for the CA in `directory_url`. If the entry names validation methods, it includes `validationmethods=tls-alpn-01`. If the entries name accounts by `accounturi`, one of them names the account in the log's latest `ACME account registered` or `using the sealed ACME account` line. | Publish `<domain>. CAA 0 issue "letsencrypt.org; validationmethods=tls-alpn-01"`, or the same record with the chosen CA's name. If the records name accounts, add a record for the missing account, as step 3 of [Before the first certificate](#before-the-first-certificate) describes. This is a DNS change, not a change to the trading server. |
-   | The CA is rate-limiting this account or name. | The error says `rateLimited`. Let's Encrypt allows 5 certificates for the same set of names every 7 days, 10 new accounts for each IP address every 3 hours, and 5 failed authorisations for each name every hour. | Wait. Do not restart the trading server repeatedly, because without sealing every start registers a new account and places a new order. |
+   | The CA is rate-limiting this account or name. | The error says `rateLimited`. Let's Encrypt allows 5 certificates for the same set of names every 7 days. It allows 10 new accounts for each IP address every 3 hours, and 5 failed authorisations for each name every hour. | Wait. Do not restart the trading server repeatedly, because without sealing every start registers a new account and places a new order. |
    | The CA is down or slow. | The CA's status page shows a problem, and the error is a timeout or a 5xx status. | Wait. The trading server retries by itself. |
    | The guest's clock is wrong. | The connection to the CA fails certificate verification, or an issued certificate is rejected as expired or not yet valid. The trading server checks both against the guest's wall clock, which it keeps on trusted time once its first Roughtime sample arrives. | See `wall_clock_unset` and the trusted time alerts in [Alerts](alerts.md); the host's own clock plays no part. |
    | The CA does not know the account. | The error says that the CA does not know the account. | Nothing. The trading server registers a new account by itself. |
@@ -102,8 +102,8 @@ shows `engine_tls_certificate_pending 0` and a future expiry, and step 3 shows t
 ## The sealed certificate does not open
 
 Use this procedure when `sealed_certificates_unreadable` fires. This Critical alert means the
-trading server rejected to start, because `<release id>.certificates.json` in `[tee.sealing].dir`
-does not open for this release. The disk damaged the file, or the host altered it, or the host put
+trading server would not start, because `<release id>.certificates.json` in `[tee.sealing].dir` does
+not open for this release. The disk damaged the file, or the host altered it, or the host put
 another release's file under its name. The trading server opens this file before the keys. A daily
 turn's member that rejects therefore leaves the keys with the current operator.
 

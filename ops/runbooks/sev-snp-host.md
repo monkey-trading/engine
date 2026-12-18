@@ -53,7 +53,7 @@ answered it.
 - **What the host decides.** A host matters to the measurement only through whether it can launch
   those features at all, which [the host check](#run-the-host-check) settles. On the EPYC 8224P,
   each guest's report carries the digest in `measurement.json`.
-- **A Turin server (EPYC 9005, which OVHcloud's Scale 2026 range uses) cannot be verified today.**
+- **A Turin server (EPYC 9005, which OVHcloud's Scale 2026 range uses) cannot be verified.**
   `engine verify-attestation` implements the certificate layout of Milan, Genoa and Siena only, and
   rejects Turin's. Do not order a Scale 2026 server for this work.
 - **No QEMU release can launch a guest with Secure TSC.** The `secure-tsc` property of QEMU's
@@ -180,10 +180,10 @@ accounts and about 263 commands a second.
 
 | Store | Per command | Launch flow, a day | Ten times launch flow, a day | Bounded |
 | --- | --- | --- | --- | --- |
-| Log | 715 to 800 bytes | 5.7 GB | 18 GB | Yes, with `archive.local_window`: about 31 days, see [The log's bound](#the-logs-bound); without it, no |
+| Log | 715 to 800 bytes | 5.7 GB | 18 GB | Yes, with `archive.local_window`, about 31 days, as [The log's bound](#the-logs-bound) describes. Without it, no |
 | History index | see [The history index's bound](#the-history-indexs-bound) | about 2.8 GB with `[snapshots]`, 0.6 GB without | about 22 GB with `[snapshots]`, 4.7 GB without | Yes: 30 days of events, by `history.retention` |
 | Recovery caches | none | flat | flat | Yes: `snapshots.retain` of them; two were about 38 MB each at 10,000 accounts, and the sizing above allows up to 4 GiB in all at 100,000 |
-| Daily snapshots | none | about 0.4 GB, estimated | about 0.4 GB, estimated | Yes, with `[archive]`: see [The daily snapshots' bound](#the-daily-snapshots-bound). The 420 MB is an estimate at 100,000 accounts and **has not been measured** |
+| Daily snapshots | none | about 0.4 GB, estimated | about 0.4 GB, estimated | Yes, with `[archive]`, as [The daily snapshots' bound](#the-daily-snapshots-bound) describes. The 420 MB is an estimate at 100,000 accounts and **has not been measured** |
 | Marks cache | none | small, not measured | small, not measured | By the retentions in `[history.marks]` |
 | Alert outbox | none | none | none | Yes: `alerts.outbox.max_bytes` and `max_pages` |
 
@@ -206,7 +206,7 @@ nothing grows the drive.
 
 A drive's usable size is below its label, since the filesystem keeps some of it. Each figure is
 therefore a little optimistic. The three guests of the test host share its two drives, so a table
-for one node does not hold for three.
+for one trading server does not hold for three.
 
 ### The log's bound
 
@@ -299,8 +299,8 @@ tenth of the recording's; the rollover's rows are the same at both.
 | With `[snapshots]`, the authenticated index | about 1,620, up to 1,850 | about 85 GB, up to 97 GB | about 655 GB, up to 750 GB |
 | Without `[snapshots]` | about 350 | about 18 GB | about 142 GB |
 
-The production release configurations leave `[snapshots]` out while rotation is on. A node at launch
-therefore runs the index without it.
+The production release configurations leave `[snapshots]` out while rotation is on. A trading server
+at launch therefore runs the index without it.
 
 - **The authenticated index's figure** held from 0.1 GB to 1 GB of index on a development machine,
   before expiry removed any event. Its upper figure allows for the eighth of the file's pages that
@@ -313,10 +313,10 @@ therefore runs the index without it.
 - **Collection also keeps** the versions that the two newest recovery caches pin, a few minutes of
   writes, which these figures leave out.
 
-A shorter `history.retention` lowers the bound in proportion. A release sets it, and a node whose
-index was built under another retention discards the index and rebuilds it from the log on its first
-start. Under `[snapshots]` the old index stays on the drive until the recovery caches that name it
-are pruned, so the rebuild needs room for a second index.
+A shorter `history.retention` lowers the bound in proportion. A release sets it, and a trading
+server whose index was built under another retention discards the index and rebuilds it from the log
+on its first start. Under `[snapshots]` the old index stays on the drive until the recovery caches
+that name it are pruned, so the rebuild needs room for a second index.
 
 ### The daily snapshots' bound
 
@@ -375,9 +375,9 @@ defaults are in `[alerts.storage]`, with the reasoning beside each:
 | Free share of the volume below | 15% | 5% |
 | Projected to fill within | 14 days | 3 days |
 
-The projection reads the growth over the last six hours and makes none until the node has run that
-long. It follows the day's rhythm, so a quiet weekend projects a longer time than the Monday that
-follows. A level clears only once its measure is a tenth past the threshold.
+The projection reads the growth over the last six hours and makes none until the trading server has
+run that long. It follows the day's rhythm, so a quiet weekend projects a longer time than the
+Monday that follows. A level clears only once its measure is a tenth past the threshold.
 
 **The figures are the host's.** The host reports the size and free space of its disks, and its clock
 times the growth, so a host can make a volume look empty or full. The alerts are for the operator,
