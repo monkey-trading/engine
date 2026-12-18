@@ -84,6 +84,9 @@ the market's asset class.
 A limit order is executed once its execution price, including the spread, reaches its limit or
 better. A stop order is executed at the prevailing price once the reference price reaches its stop.
 
+An order that waits for its price is a working order. Each account can hold only a limited number of
+working orders, and its [volume tier](#volume-tiers) sets the limit.
+
 While a market is closed, its working orders wait. The market's reopening price triggers them as any
 other price does, as [Pre-open window and reopening](#pre-open-window-and-reopening) describes. A
 stop order then executes at that price, even if the price has gapped. A limit order executes only if
@@ -119,9 +122,10 @@ In the window you can place orders, cancel them, and set or move take profits, s
 trailing stops, but nothing is executed. A market order waits for the reopening, and counts as a
 working order until then. A guaranteed stop cannot be set while its market is in the window.
 
-A close-all request closes whole positions in the markets it names. A close-all request and a pair
-or basket order execute at once, so a market in its window rejects them. In a market in its window,
-no working order, take profit or stop loss is triggered, and no account is closed out.
+A close-all request closes the whole position in each market it names, up to 1,000,000,000 units of
+the market. A larger position needs a further request. A close-all request and a pair or basket
+order execute at once, so a market in its window rejects them. In a market in its window, no working
+order, take profit or stop loss is triggered, and no account is closed out.
 
 A window can end while its market is still closed. The market then rejects every new market order
 after the window's end. The orders waiting from that window execute at the market's next reopening,
@@ -214,7 +218,7 @@ reducing order is.
 
 The house's limits are checked leg by leg, in the order the legs are listed. Positions are kept per
 market, so a leg adds to any position you already hold in that market. A pair is shown as one trade,
-because its legs share an order, and it is closed with another pair order.
+because its legs share an order. You close the pair with another pair order.
 
 ### Take profit and stop loss
 
@@ -237,9 +241,9 @@ Each market has a minimum level distance, which equals its closing spread cap, l
 price at which the position would close. The same applies to a stop loss that becomes guaranteed.
 For a level set on a working order, the distance is measured from the order's price instead.
 
-The take profit and stop loss on a position count together as one working order
-towards your limit. Closing or reversing the whole position removes both levels, but adding to it or
-reducing it does not.
+The take profit and stop loss on a position count together as one working order towards your
+working-order limit. Closing or reversing the whole position removes both levels, but adding to it
+or reducing it does not.
 
 ### Trailing stops
 
@@ -699,17 +703,17 @@ level, the engine closes one position or group at a time. If closing some positi
 bring your equity back to at least the close-out level, it closes the one that does so with the
 least value closed.
 
-If none would, the engine looks at the difference between your equity and the close-out level. It
-compares how much closing each one would change that difference, for each dollar of value closed. It
-closes the one whose result is best, even when every result makes the difference smaller.
+If none would, the engine measures your equity less the close-out level. For each position or group,
+it calculates how much closing it would change that amount, for each dollar of value closed. It
+closes the one that raises the amount most. When every one would lower it, the engine closes the one
+that lowers it least.
 
 The positions in a group are closed together while all of them can be traded. A position in a market
 that is closed or has no price waits until the market can be traded again. Meanwhile, the other
 positions in its group are closed on their own.
 
-After any trade, triggered order or close-all request, your account is checked for close-out once
-all of that request's trades are done. Any loss beyond your balance is borne by the house, not by
-you.
+After any order, triggered order or close-all request, your account is checked for close-out once
+every trade that it causes is done. Any loss beyond your balance is borne by the house, not by you.
 
 The house also limits its own exposure. An order that opens or increases a position, and raises the
 house's net exposure in its market, is rejected if it would take that exposure past the market's
@@ -752,8 +756,8 @@ sub-account is screened as your wallet is. Your wallet's
 [eligibility declaration](#deposits-withdrawals-and-the-exit) covers it, and it needs no declaration
 of its own.
 
-A session key is a short-lived key, held by your browser, that you register so that it can place and
-cancel orders without your wallet signing each one. A session key that you register for a
+A session key is a short-lived key, typically held in your browser, that you register so that it can
+place and cancel orders without your wallet signing each one. A session key that you register for a
 sub-account trades for that sub-account only.
 
 Your wallet and all of its sub-accounts share one volume tier, one toxicity score and one
@@ -772,7 +776,7 @@ the house writes off is then charged against your wallet's MONKEY rewards, as a 
 main account would be.
 
 Your wallet earns no MONKEY for a [reward period](#monkey-and-staking) that ends while any of your
-accounts holds negative cash. A reward period lasts ten minutes.
+accounts holds negative cash.
 
 A round trip is a trade reversed at the same price within five seconds. A round trip is
 recognised only within one account. Opposite trades in two of your accounts
@@ -820,8 +824,8 @@ authorisation for that withdrawal. Anyone can submit that authorisation to the v
 hours. An authorisation that expires unpaid is signed again when its account asks.
 
 Each withdrawal, USDC distribution or MONKEY claim carries a proof. The proof shows that the payment
-is owed in the state at one checkpoint, and the payment is proven against that checkpoint. The vault
-pays a withdrawal, a USDC distribution or a MONKEY claim only once the checkpoint it is proven
+is owed in the state at one checkpoint, and the payment is proven against that checkpoint. A
+withdrawal, a USDC distribution or a MONKEY claim is paid only once the checkpoint that it is proven
 against was posted 60 minutes ago. That hour is the checkpoint's challenge window, in which a false
 checkpoint can be stopped.
 
@@ -862,9 +866,9 @@ to the vault's latest checkpoint, even with no server running.
 ## MONKEY and staking
 
 MONKEY is a token. It is minted when an account claims it, with a proof against one of the vault's
-checkpoints. At the end of each reward period, a fixed amount of MONKEY is shared among the traders
-who realised a loss in it. Each trader's share is in proportion to the size of their losses. The
-amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
+checkpoints. At the end of each reward period, which lasts ten minutes, a fixed amount of MONKEY is
+shared among the traders who realised a loss in it. Each trader's share is in proportion to the size
+of their losses. The amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
 
 Staked MONKEY earns a share of the house's net asset value above a reserve of $30.5 million. The
 share is paid in USDC at the end of each day, to the extent that the house's cash covers it.
@@ -874,8 +878,9 @@ checkpoints.
 
 The launch vault is the vault that takes deposits from launch. It recognises a set of dispute
 contracts. A dispute contract settles a challenge to the trading server's work. A dispute that these
-contracts settle can slash a staker's stake. A slash takes part of the stake as a penalty. The slash
-can include MONKEY that the staker has asked to unstake and that is still in its 28-day wait.
+contracts settle can slash a staker's stake. A slash takes some or all of the stake as a penalty.
+The slash can include MONKEY that the staker has asked to unstake and that is still in its 28-day
+wait.
 
 An operator's self-bond is the MONKEY that the operator stakes on itself as a candidate for
 election. Under the same contracts, a proven fault of an operator slashes the operator's self-bond.
@@ -966,8 +971,9 @@ that voids an expiry's bets are decided.
 - **The level's age.** Once a level is older than the time that the table gives, every strike on the
   underlying rejects every order.
 - **A level that is not current.** A level is not current when the underlying has none, or when its
-  level is older than these limits. No ladder is listed on an underlying without a current level.
-  Trading resumes when the operator sets a new level. Settlement is not affected by an old level.
+  level is older than the time that the table gives. No ladder is listed on an underlying without a
+  current level. Trading resumes when the operator sets a new level. Settlement is not affected by
+  an old level.
 - **A strike's loss.** The most that the house stands to lose is capped. For each side, the loss is
   1 USD for each of the side's contracts, less the prices that the side's holders paid for them. A
   strike's loss is the larger of the two sides' amounts. A holder who sells back therefore cannot
@@ -1045,13 +1051,13 @@ year. This boost is separate from the tier's MONKEY weighting.
 - **Redeeming everything.** Asking for at least your claim as shown redeems all of it, with the
   coupon that it earns while it waits. Coupon that has not been added to your claim by the time
   the redemption is paid is not paid.
-- **Terms.** Only a vote of the rotation set changes the coupon, the coupon boosts, k or the
-  notices. The rotation set is the group of elected operators from whom each day's operator is
-  drawn. Each member's vote is weighted by the MONKEY staked with it, and the vote acts within
-  limits that the current [protocol version](#changes-to-the-rules) sets.
+- **Terms.** Only a vote of the rotation set changes the coupon, the coupon boosts, k, the
+  redemption notice or the cut notice. The rotation set is the group of elected operators from whom
+  each day's operator is drawn. Each member's vote is weighted by the MONKEY staked with it, and the
+  vote acts within limits that the current [protocol version](#changes-to-the-rules) sets.
 - **Changes that hurt holders.** While anyone holds notes, a change that is worse for holders takes
-  effect only after the cut notice, which is 56 days at launch. The cut notice is
-  always longer than the redemption notice.
+  effect only after the cut notice, which is 56 days at launch. The cut notice is always longer than
+  the redemption notice.
 - **Queued requests.** While anyone holds notes, a change that is worse for holders also takes
   effect no earlier than the due date of the last queued request. You can therefore redeem before
   the change applies.
