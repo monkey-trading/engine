@@ -1632,10 +1632,10 @@ is recorded with the level, in the account endpoint's `levels`, and the preview 
 that rate.
 
 An order that adds to a position must meet the same two distances to its level as a new position.
-The minimum distance is measured from the closing reference price, as for a new position. The tier's
-margin floor is measured from the price at which the order fills. The order is rejected while the
-held level lies nearer either price than a new level may. To add in that case, close the position
-and open it again.
+The first distance, the wider of the two minimum distances, is measured from the closing reference
+price, as for a new position. The tier's margin floor is measured from the price at which the order
+fills. The order is rejected while the held level lies nearer either price than a new level may. To
+add in that case, close the position and open it again.
 
 A `take_profit` may be named with the order, or set afterwards with `POST /v1/positions/levels`. For
 a knock-out, that request cannot name a stop loss, a trail or a guarantee.
@@ -2240,14 +2240,14 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 - `emissions`: the emission schedule and the totals allocated.
 - `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown.
 
-  A log can start from another log's carried state. Such a log reads the staking contract's events
-  again. While it does, `remirror` describes that reading, and at any other time `remirror` is
-  `null`.
+  A log can start from another log's carried state. When the other log had MONKEY staked, the new
+  log reads the staking contract's events again. While it does, `staking` holds `remirror`, which
+  describes that reading. At any other time, `remirror` is `null`.
 
   `remirror` names `through_block`, the chain block up to which the log reads the events again, and
-  `staked_total`, the total staked at that block. `read_through_block` is the block up to which the
-  log has read them so far, and `blocks_left` is the number of blocks still to read. Both are `null`
-  until the log has read its first range of blocks.
+  `staked_total`, the total staked at that block. It also holds `read_through_block`, the block up
+  to which the log has read them so far, and `blocks_left`, the number of blocks still to read. Both
+  are `null` until the log has read its first range of blocks.
 
   Until the log has read the events up to `through_block`, the stake figures are partial and no
   staking period closes.
@@ -2704,9 +2704,10 @@ A server configured with `[daily_snapshots]` keeps the engine's state at the fir
 writes on each UTC day. The day is set by the sequenced time of the instruction that the checkpoint
 covers.
 
-A server keeps snapshots only for the UTC days on which it writes checkpoints. A member of the
-rotation set writes checkpoints only while it is the operator, so it keeps only those days'
-snapshots. An auditor can combine the snapshots of several servers, since a replay checks each
+A server writes snapshots only for the UTC days on which it writes checkpoints. A member of the
+rotation set writes checkpoints only while it is the operator, so it writes snapshots only for those
+days. A member's manifest can also list a snapshot that its server fetched from another server to
+start from. An auditor can combine the snapshots of several servers, since a replay checks each
 against the log.
 
 `GET /v1/archive/snapshots/manifest.jsonl` returns their manifest, with one JSON line for each
