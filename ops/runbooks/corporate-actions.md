@@ -6,8 +6,7 @@ administrative instruction before the market's previous close. The engine record
 holdings at that close, and applies the adjustment at the ex-date open, before any execution at the
 opening.
 
-[What the engine does](#what-the-engine-does) explains how the engine treats the money and
-the books.
+[What the engine does](#what-the-engine-does) explains how the engine treats the money and the books.
 
 The steps use the shell variables that [Variables](reference.md#variables) sets up. Commands and
 their output call a running trading server a node.
@@ -23,51 +22,54 @@ knock-out markets, in the same sitting. Each copy has the same ratio, amount, pr
 ex-date, and an id of its own.
 
 A split scheduled on the underlying alone leaves the knock-outs' positions and levels unscaled. The
-engine does not schedule them for you.
+engine does not schedule the knock-out markets' actions for you.
 
 ## The bounds on an instruction
 
-The engine holds each instruction to the parameters' `corporate_bounds`. To read the bounds in
-force:
+The engine holds each instruction to the parameters' `corporate_bounds`. To read the current limits:
 
 ```shell
 curl -sf $API/v1/house/state | jq .params.corporate_bounds
 ```
 
-The command prints `null` while the launch bounds apply. At launch, `max_dividend_bps` is 1000,
-`max_split_ratio` is 20 and `min_trading_days` is 2. The bounds are:
+The command prints `null` while the launch limits apply. At launch, `max_dividend_bps` is 1000,
+`max_split_ratio` is 20 and `min_trading_days` is 2. The limits are:
 
 - **Trading days.** At least `min_trading_days` of the market's trading sessions must close after
-  the instruction is logged, on as many distinct dates, with the previous close as the last of them.
-  The previous close must also fall at least one day after the instruction is logged for each of
-  those dates after the first. With the launch bounds, submit a dividend that goes ex on a
-  Wednesday by Monday's close, and at least 24 hours before Tuesday's close.
-- **Dividends on short notice.** A dividend logged less than seven days before its
-  `previous_close` is capped at `max_dividend_bps` of the market's mark at the time it is logged,
-  which is 10% at launch. The cap counts together every such dividend on the market whose ex-date
-  open is within seven days of its own, in the shares held at its capture.
+  the instruction is logged. Each of those sessions must close on a date of its own. The previous
+  close must be the last of them. The previous close must also fall at least one day after the
+  instruction is logged for each of those dates after the first.
+
+  With the launch limits, submit a dividend that goes ex on a Wednesday by Monday's close, and at
+  least 24 hours before Tuesday's close.
+- **Dividends on short notice.** A dividend logged less than seven days before its `previous_close`
+  is capped at `max_dividend_bps` of the market's mark at the time that it is logged. At launch,
+  `max_dividend_bps` is 1000, which is 10% of the mark. The cap counts together every such dividend
+  on the market whose ex-date open is within seven days of the dividend's own. Each dividend is
+  measured in the shares held when the engine records the holdings for it.
+
+  A dividend above the cap must be logged at least seven days before its `previous_close`.
 - **A dividend after a split.** For a dividend after a split that is scheduled to go ex first, enter
-  the amount for each post-split share, against the mark divided by the split. A larger dividend
-  must be logged at least seven days before its `previous_close`.
+  the amount for each post-split share, against the mark divided by the split.
 - **Splits.** A split's ratio is at most `max_split_ratio` either way, which is 20 to 1 or 1 to 20
   at launch. A split must be logged at least seven days before its `previous_close`. A split may not
   go ex at or before the previous close of a dividend already pending on the market, so schedule the
   split first.
 - **Votes.** While votes govern, as [Parameter votes](operator-candidate.md#parameter-votes)
-  describes, the engine rejects the operator's instruction. A member proposes it on the vote
-  contract instead, and it applies seven days after it passes. The trading days above must still be
-  met at that time, so propose it well ahead.
+  describes, the engine rejects the operator's instruction. A member proposes the action on the vote
+  contract instead. The action applies seven days after the vote passes. The trading days above must
+  still be met at that time, so propose it well ahead.
 
 ## Schedule a corporate action
 
 Use this procedure when a venue or an issuer announces a dividend or a split on a listed share, or a
 dividend in points on a listed index. **Submit the instruction strictly before `previous_close`.**
 An instruction submitted at the close or later is rejected, because the engine cannot infer
-historical holdings. It must also leave the trading days that
-[The bounds on an instruction](#the-bounds-on-an-instruction) requires.
+historical holdings.
 
-Aim to submit at least one
-full session earlier than that, so that a rejection can be fixed in time.
+The instruction must also allow for the trading days that
+[The bounds on an instruction](#the-bounds-on-an-instruction) requires. Aim to submit at least one
+full session before that deadline, so that a rejection can be fixed in time.
 
 1. Gather the inputs for each action from the venue's or the issuer's announcement:
 
@@ -102,10 +104,11 @@ full session earlier than that, so that a rejection can be fixed in time.
    holiday, stop.** The calendar is changed by an `upsert-market` instruction, which is a protocol
    change for the owner. A pending action locks the calendar once it is scheduled.
 
-   The operator's change may not close the market within seven days at any time that the calendar
-   has it open. While votes govern, only a normal vote changes the calendar, and the change applies
-   seven days after the engine logs it. Until then, schedule an action only at an open that the
-   calendar already lists.
+   An operator's change cannot close the market at a time in the next seven days when the calendar
+   shows it open. While votes govern, only a normal vote changes the calendar, as
+   [A normal change](operator-candidate.md#a-normal-change) describes. The change then applies seven
+   days after the engine logs it. In either case, until a change applies, schedule an action only at
+   an open that the calendar already lists.
 
 3. Convert each local time to milliseconds with the zone's rules. For example, for the close at
    16:00 New York time on Tuesday 3 November 2026:
@@ -168,9 +171,9 @@ full session earlier than that, so that a rejection can be fixed in time.
    | `the engine rejected the command: duplicate corporate action id` | The id was used before. | Choose another id. |
    | `the engine rejected the command: a corporate action needs at least 2 of its market's trading days after it is scheduled, …` | The instruction is too close to the ex-date. | Ask the owner. The action cannot be scheduled for that ex-date. |
    | `the engine rejected the command: dividends on short notice total at most 1000bps of their market's mark within seven days; …` | The dividend is less than seven days before `previous_close`, and together with the market's other short-notice dividends within seven days, it is above the cap. | Check the amount, and any split before it, against the announcement. A real dividend this large must be submitted seven days ahead. |
-   | `the engine rejected the command: a split's ratio is at most 20 either way` | The split is wider than the bound. | Ask the owner. |
+   | `the engine rejected the command: a split's ratio is at most 20 either way` | The split is wider than the limit. | Ask the owner. |
    | `the engine rejected the command: a split needs a notice of at least seven days before its previous close` | The split was logged less than seven days before `previous_close`. | Ask the owner. The split cannot go ex at that open. |
-   | `the engine rejected the command: the market has no mark to cap a short-notice dividend against` | The market has never had a price, so a dividend less than seven days ahead has no cap to meet. | Submit the dividend at least seven days before `previous_close`. |
+   | `the engine rejected the command: the market has no mark to cap a short-notice dividend against` | The market has never had a price, so the engine cannot measure a short-notice dividend against the cap. | Submit the dividend at least seven days before `previous_close`. |
    | `the engine rejected the command: a split may not apply before a pending dividend's previous close` | A dividend already pending would be paid on the split shares. | Ask the owner. |
    | `the engine rejected the command: while rotation is on, only a passed vote changes this` | Votes govern. | Ask a member to propose the action on the vote contract. |
    | `the engine rejected the command: duplicate or inconsistent corporate action at this market boundary` | An action of the same kind is already scheduled for the market's opening, or the times disagree with one that is. | Check what exists on the log, as step 7 describes. |
@@ -207,11 +210,13 @@ Use this table to follow an action from the time it is scheduled until the ex-da
 | At `previous_close` | `corporate_entitlements_captured` | One event for each action. The holdings are recorded. |
 | At `ex_open`, before any execution at the opening | For a dividend, `corporate_dividend` for each holder, with the USD amount and the FX mark used. For a split, `corporate_split` with the ratio, then `corporate_cash_in_lieu` for each holder, and `order_cancelled` and `position_levels_removed` where they apply. Then `corporate_action_applied`. | One `corporate_action_applied` event for each action. |
 
-Replay verifies these events and the roots they produce. After the open,
-`$ENGINE replay --log archive` prints a line that begins `verified:`. A boundary that falls while
-the trading server is down is processed before the first instruction that the trading server
-sequences after it returns. [What the engine does](#what-the-engine-does) describes the split's
-effect on positions, working orders and quotes.
+Replay verifies these events and the state roots that they produce, the fingerprints of the whole
+state. After the open, `$ENGINE replay --log archive` prints a line that begins `verified:`. A
+previous close or an ex-date open may fall while the trading server is down. It is then processed
+before the first instruction that the trading server sequences after it returns.
+
+[What the engine does](#what-the-engine-does) describes the split's effect on positions, working
+orders and quotes.
 
 ## When an action fails
 
@@ -224,9 +229,13 @@ other markets keep their normal rules.
   - a value that overflows, or a position that would exceed the input limit;
   - a rounded-off fraction with no mark or no usable FX valuation.
 
-  The market then stops trading, including closing
-  positions, rejects quotes and further actions, keeps its listing locked, and stops accruing
-  financing. **Nothing in the protocol unblocks the market.**
+  The market then does all of these:
+  - it stops trading, including closing positions;
+  - it rejects quotes and further actions;
+  - it keeps its listing locked;
+  - it stops accruing financing.
+
+  **Nothing in the protocol unblocks the market.**
 - **A failed dividend** pays nothing, and the market keeps trading. The causes are no usable FX
   valuation mark, or a transfer that cannot be represented.
 
@@ -245,52 +254,54 @@ dividend, the owner decides whether the holders are made whole outside the proto
 TLS connection. The public log records the signature, `admin_applied` or `admin_rejected`, and the
 events at the close and at the open, which replay verifies.
 
-**At `previous_close`,** the engine records each holder's quantity before any instruction stamped at
-that time, and keeps the record across restarts.
+**At `previous_close`,** the engine records each holder's quantity before any instruction
+timestamped at that time, and keeps the record across restarts.
 
 **At `ex_open`,** before any execution at the opening and before any margin check:
 
 - Corporate boundaries and missed financing rollovers run in time order. At a single instant, the
-  captures come first and then the openings. Dividends pay on the holdings captured before any
-  split, and then splits apply, each in order of market and id. An opening quote that arrives with
-  the instruction is stored in the new units before anything executes or is checked for margin, and
-  a rollover at that instant follows.
+  holdings records come first, then the ex-date adjustments. Dividends pay on the holdings recorded
+  before any split, and then splits apply, each in order of market and id. An opening quote may
+  arrive with the first instruction timestamped at the ex-date open. It is stored in the new units
+  before anything executes or is checked for margin. A rollover at that instant follows.
 - A dividend credits a long position the gross amount less `withholding_rate`, and debits a short
-  position the gross amount. Every step rounds against the account, a credit down and a debit up,
-  and the house takes the exact opposite of each transfer.
+  position the gross amount. Every step rounds against the account, a credit down and a debit up.
+  The house, the account that takes the other side of every trade, takes the exact opposite of each
+  transfer.
 
   An amount not in USD converts to USD at the market's recorded FX valuation mark, which is the mark
   that financing uses, even if it is stale. With no usable mark, the dividend fails, as
   [When an action fails](#when-an-action-fails) describes. A dividend does not count towards an
   account's MONKEY emission weight.
 - A split checks every scaled value and cash transfer before it changes anything. It then scales
-  positions and their entry prices, working orders, stored quotes, marks and indices, aggregates,
-  stress price references and pending markouts. Each scaled price rounds once, at nine decimals:
-  - an entry price rounds against its holder, up for a long position and down for a short one;
-  - a working limit or stop price rounds so that it never executes sooner than the client asked. It
-    rounds down for a buy limit and a sell stop, and up for a sell limit and a buy stop;
-  - marks, quotes, indices, stress references and markout prices round towards zero.
+  positions and their entry prices, working orders, and stored quotes, marks and indices. It also
+  scales the engine's running totals, the stress trigger's reference prices, and the prices of
+  markouts not yet measured. Each scaled price rounds once, at nine decimals:
+  - An entry price rounds against its holder, up for a long position and down for a short one.
+  - A working limit or stop price never executes sooner than the client asked. It rounds down for a
+    buy limit and a sell stop, and up for a sell limit and a buy stop.
+  - Marks, quotes, indices, stress references and markout prices round towards zero.
 
   Quantities round towards zero. A position's take profit scales as the limit order that would
   close the position, and its stop loss as the stop order, so that neither fires sooner. A level
   that rounds to zero, or that leaves the input limit, is removed, with the event
   `position_levels_removed` and the reason `split`.
-- The fraction that rounding removes from a position is closed at the post-split mark. Its profit
-  or loss against the rounded entry price, rounded down and converted at the FX valuation mark,
-  moves between the account and the house as `corporate_cash_in_lieu`. No profit fee is charged on
-  it, and it counts towards the account's MONKEY emission weight, as the realised profit or loss of
-  an execution does.
+- The fraction that rounding removes from a position is closed at the post-split mark. Its profit or
+  loss against the rounded entry price is rounded down and converted at the FX valuation mark. That
+  amount moves between the account and the house as `corporate_cash_in_lieu`. No profit fee is
+  charged on it, and it counts towards the account's MONKEY emission weight, as the realised profit
+  or loss of an execution does.
 - A working order whose quantity or price rounds to zero, or whose quantity would exceed the input
-  bound of 1,000,000,000, is cancelled with the reason `split`.
+  limit of 1,000,000,000 units, is cancelled with the reason `split`.
 - An account that the split leaves with no position writes off any negative balance against the
   house, as a close-out does.
 - A split leaves unchanged the amounts of pending dividends, USD risk limits, the notional values of
   past executions, and the age of each stored quote.
 
 **Quotes around a split.** While a split is pending, the market rejects every quote from its
-previous close onwards. It also rejects any quote stamped at or after its opening, because a venue
-may publish the new units during the closure.
+previous close onwards. It also rejects any quote timestamped at or after its opening, because a
+venue may publish the new units during the closure.
 
-Once the split applies, the market rejects a quote stamped before the opening, and takes the first
-quote at the opening in the new units. After a failed split, the market rejects every quote, as
-[When an action fails](#when-an-action-fails) describes.
+Once the split applies, the market rejects a quote timestamped before the opening, and accepts the
+first quote at the opening in the new units. After a failed split, the market rejects every quote,
+as [When an action fails](#when-an-action-fails) describes.
