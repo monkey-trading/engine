@@ -1,11 +1,8 @@
 //! The loopback ports the scenarios name before their nodes bind them.
 
-/// Names an unused loopback TCP port for a subsequently spawned process, below the range the system hands out
-/// as the source ports of outgoing connections: a port from `127.0.0.1:0` can be taken by one of the scenario's
-/// own connections (a chain's RPC client, a stream) before the node binds it, and the scenarios restart nodes
-/// on the ports they named at the start (`crate::test_support::quiet_addr`).
-/// Error cases:
-/// - none; the signature keeps the fallible form its callers use
+/// Names a loopback port below the source-port range, never twice in this process (`crate::test_support::quiet_addr`).
+/// # Panics
+/// - every port of `quiet_addr`'s range is in use
 pub(super) fn free_port() -> anyhow::Result<u16> {
     Ok(crate::test_support::quiet_addr().port())
 }

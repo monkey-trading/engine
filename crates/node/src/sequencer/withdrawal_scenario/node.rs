@@ -11,6 +11,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::sequencer::withdrawal_scenario::client::Client;
 use crate::sequencer::withdrawal_scenario::exit_log::log_tail;
+pub(super) use crate::sequencer::withdrawal_scenario::ports::free_port;
 use crate::sequencer::withdrawal_scenario::rpc::Chain;
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::sequencer::withdrawal_scenario::{
@@ -356,8 +357,6 @@ fn verdict_covers(metrics: &str, after: u64) -> bool {
         .and_then(|seq| seq.parse::<u64>().ok())
         .is_some_and(|seq| seq >= after)
 }
-
-pub(super) use crate::sequencer::withdrawal_scenario::ports::free_port;
 
 /// Rewrites only a fresh local config, then lets `edit` change it; all custody and API paths still
 /// use ordinary validation.
