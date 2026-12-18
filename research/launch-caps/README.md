@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Launch exposure caps
 
 This study sets the house's exposure caps for the 34 launch markets, at the pricing that ships. The
