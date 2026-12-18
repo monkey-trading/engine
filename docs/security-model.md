@@ -299,7 +299,7 @@ The bounds follow, by subject.
   change takes effect after seven days' notice.
 - When you add to a position, its opening time becomes a size-weighted average. In that average, the
   part already held counts as no older than the last holding time of the curve that the log launched
-  with. This holds whatever curve is in force.
+  with. This holds whatever curve is current.
 - The volume tier table changes only after seven days' notice, and it keeps its launch tiers. No
   volume threshold or day divisor falls below its launch value, and no best-price share rises above
   its launch value.
@@ -349,7 +349,7 @@ The bounds follow, by subject.
   had no price, closed hours included. That needs an outage of those venues together with the closed
   hours before, within and after it. A market rolled from its mark sooner is in scope.
 - A calendar change by the operator cannot close a listed market within seven days, at any time that
-  its calendar in force has it open. That holds whatever the market's weekend margin, and whether or
+  its current calendar has it open. That holds whatever the market's weekend margin, and whether or
   not it holds positions.
 - The bound does not hold back a change that only adds trading hours. Nor does it hold back a change
   that closes the market only from seven days after it is logged. The weekend closure bound below,
@@ -1844,8 +1844,8 @@ funds.
 
 Known limits:
 
-- While a daily turn is in effect whose set names two or more members, the enclave signs a
-  withdrawal only once a check by another member covers its approval.
+- During a daily turn whose set names two or more members, the enclave signs a withdrawal only once
+  a check by another member covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
 - Every USDC payout that the vault makes depends on USDC's issuer. The payouts are withdrawals,
   distribution claims, exit claims, deposit refunds and the release of the house remainder.
@@ -1899,8 +1899,8 @@ for each authorization, when its checkpoint's window ends, and when the checkpoi
 
 Known limits:
 
-- The window adds its length to every withdrawal and claim. While a daily turn of two or more
-  members is in effect, it adds to the wait for [the log check](#the-log-check-before-withdrawals).
+- The window adds its length to every withdrawal and claim. During a daily turn of two or more
+  members, it adds to the wait for [the log check](#the-log-check-before-withdrawals).
 - A large honest withdrawal can wait a day, and a little more across a restart. Anyone with capital
   can fill the cap with withdrawals of their own against young checkpoints. Every other payment
   against a young checkpoint then waits until its checkpoint is a day old.
@@ -1998,8 +1998,8 @@ the clone there sweeps it to the owner.
 
 ### Recording the factory
 
-The node records the factory once, from its configuration. Before it does, it reads through the
-custody quorum, at a final block, that these hold:
+The trading server records the factory once, from its configuration. Before it does, it reads
+through the custody quorum, at a final block, that these hold:
 
 - the factory and its implementation run the runtime code whose keccak-256 the configuration pins;
 - the minimal clone of the implementation hashes to the configured init-code hash;
@@ -2009,17 +2009,17 @@ Every start reads them again, on a log that has recorded the factory too, and re
 any that differs. The pins are the code that this tree's contracts compile to, which a release's
 configuration must name.
 
-No vote records the factory, so the release's configuration alone names it. The node records it only
-once the version that moves standing to the owner is in force. No log therefore opens a sub-account
-with a standing of its own.
+No vote records the factory, so the release's configuration alone names it. The trading server
+records it only once the version that moves standing to the owner applies. No log therefore opens a
+sub-account with a standing of its own.
 
 Known limits:
 
 - One sub-account can go bust while another of the same owner profits, and the house takes the
   shortfall, as with two wallets. A report of this alone is not a new finding.
-- The node's check binds the code that the factory and its implementation run to the release's pins,
-  at the final block that its start reads. Neither contract can change its code, having no upgrade
-  or self-destruct, so the read holds for the factory's life.
+- The trading server's check binds the code that the factory and its implementation run to the
+  release's pins, at the final block that its start reads. Neither contract can change its code,
+  having no upgrade or self-destruct, so the read holds for the factory's life.
 - Each sub-account keeps its own request rate, resting-order limit and session-key introduction
   budget. One wallet with ten sub-accounts therefore has eleven of each. Its screening takes its
   owner's share of the API's screening capacity.
@@ -2109,7 +2109,7 @@ Known limits:
   registered, with any ML-DSA key id. The chain does not check that address against an attestation,
   and the registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
-  signature leaves the ECDSA check alone in force, as before the vault took the pair.
+  signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
   blobs, and which verifies a promoted pair. A pair whose blob the store in use lacks verifies
   nothing. Its epoch's checkpoints, withdrawals and binding heads then fail, until anyone deploys
@@ -2121,8 +2121,8 @@ Known limits:
   own. Its agreement with three Rust implementations on every published and generated vector is its
   regression suite.
 - The vault requires the ECDSA signature too. A flaw that accepted a forged ML-DSA signature would
-  therefore leave the ECDSA check in force. A flaw that refused valid signatures would stop
-  checkpoints and withdrawals until the timelock repointed the vault, within the exit period.
+  therefore still leave the ECDSA check. A flaw that refused valid signatures would stop checkpoints
+  and withdrawals until the timelock repointed the vault, within the exit period.
 - The trading server learns of a pause or a retirement from finalized evidence. For up to one
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
@@ -2294,12 +2294,12 @@ Known limits:
 - The engine cannot check that an award's advisory is real and published, that its severity is
   right, or that two advisories do not describe one finding. The voters judge those, and the vote is
   only as independent as the stake behind it.
-- A proposal opens only while rotation is on and a rotation set is in effect, and only a member of
+- A proposal opens only while rotation is on and a rotation set applies, and only a member of
   that set proposes it. It then takes votes from that set's members, at the weights that the set
   adopted, until its window closes, while rotation is on. It passes when the yes weight first passes
   two thirds.
 - A proposal can therefore pass after a later set with no members has taken effect. The engine
-  records the pass while rotation is on and any set is in effect, with members or none.
+  records the pass while rotation is on and any set applies, with members or none.
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
   meantime. An award can therefore be approved, or the cap moved, while rotation is off. The queue
   is paid whether or not rotation is on.
@@ -2335,8 +2335,8 @@ What the engine guarantees:
   payout against the log with the server's proof, without the other holders' rows.
 - The operator sets a level only within these limits:
   - inside the underlying's bounds;
-  - no further from the current level when the minute began than a per-minute step;
-  - no further from the current level when the hour began than a per-hour step;
+  - no further from the level that applied when the minute began than a per-minute step;
+  - no further from the level that applied when the hour began than a per-hour step;
   - at least 5 seconds after its last set.
 
   The steps are read over any rolling minute and hour. A level prices only while it is younger than
@@ -2379,9 +2379,9 @@ Limits:
 - The level is the operator's. A separate worker holding the operator key reads the volatility index
   of a crypto options venue, and signs it, clamped to what a set may take now.
 - A level set too low or too high prices bets cheaply or dearly until it is corrected, within its
-  step limits. A stale or missing level stops trading in the underlying's strikes. The node raises
-  `binary_vol_stale` for it, whether or not strikes are listed. The caps bound the house's loss from
-  a mispricing, but do not eliminate it.
+  step limits. A stale or missing level stops trading in the underlying's strikes. The trading
+  server raises `binary_vol_stale` for it, whether or not strikes are listed. The caps bound the
+  house's loss from a mispricing, but do not eliminate it.
 - Settlement depends on the price feeds, and the host that runs the system controls when its feeds
   reach it. It can make the index missing for up to a sixth of the settlement window, which changes
   the average slightly. It can make it missing for more than a sixth, which voids the expiry and
@@ -2436,8 +2436,8 @@ What the engine guarantees:
   accrued coupon is distributed, to stakers, the operator or bug bounty awards.
 - The coupon accrues in commands that each take at most four epochs' ends. A command stamped past
   more of them accrues four and is deferred. A long gap with no command therefore cannot hold the
-  sequencer on one walk of every holder. The node's ticks that follow accrue the rest, as they catch
-  up rollovers.
+  sequencer on one pass over every holder. The trading server's ticks that follow accrue the rest,
+  as they catch up rollovers.
 - A change of terms waiting to apply takes effect at its time, as the accrual passes it. No
   distribution epoch closes before every ended epoch has accrued.
 - An activation, a turn taken and a refused benchmark snapshot are not deferred. An applied snapshot
@@ -2553,7 +2553,7 @@ all of these hold:
 - the old vault's signer is retired;
 - the registry follows the new vault;
 - rotation's switch is off;
-- the registry's operator in effect has the configured operator key;
+- the registry's current operator has the configured operator key;
 - `MonkeyMinter` follows the new vault.
 
 The configured registry must be the one that the old vault reads. The configured staking contract
@@ -3174,8 +3174,8 @@ fixed before reading the file.
 
 Four readers take a daily snapshot only under the pair that the vault records for its checkpoint: a
 start, a member's replica, a standby's copy and a handover successor's copy.
-[The published log](#the-published-log) describes this. A node's start takes a recovery file only
-under a `[snapshots]` pin, which names the pair.
+[The published log](#the-published-log) describes this. A trading server's start takes a recovery
+file only under a `[snapshots]` pin, which names the pair.
 
 `engine replay --snapshots --custody-config` checks each snapshot of the current format that a range
 went on from, whatever key `--signer` names. It checks it against the epochs under which its
@@ -3231,12 +3231,12 @@ or the chain already holds therefore changes.
 
 ### What requires the log's seals
 
-`engine replay`, the node's recovery, a member's replica and a standby require a signer's seals when
-they hold, from outside the log, an identity for it that names an ML-DSA key. These identities come
-from outside the log:
+`engine replay`, the trading server's recovery, a member's replica and a standby each require a
+signer's seals in one case. That case is when they hold an identity for the signer that names an
+ML-DSA key and comes from outside the log. These are the identities from outside the log:
 
 - a v2 attestation;
-- the node's own key;
+- the trading server's own key;
 - `--pq-key`;
 - a standby's `pq_key_id`;
 - a member's attested key.
@@ -3619,8 +3619,8 @@ election while the one before it still waits for the mirror to pass its effectiv
 election then takes effect after the earlier one. The earlier winner's key signs from its own
 effective time until the later winner's, however many elections a catch-up mirrors at once.
 
-While rotation is on, an election may hand the key over, or name the current key. The node then
-takes secret deliveries from its own operator's key only, whichever election is waiting. Its
+While rotation is on, an election may hand the key over, or name the current key. The trading server
+then takes secret deliveries from its own operator's key only, whichever election is waiting. Its
 handover alerts follow the first election that names another operator.
 
 ### Daily turns
@@ -3630,8 +3630,8 @@ When an election closes, it adopts a rotation set, which takes effect seven days
 margin later.
 
 Each daily turn begins at a boundary at 22:30 UTC. The turn's draw deadline is one day before its
-boundary. From the draw deadline until the boundary, anyone can draw the turn from the current set
-at the draw deadline, with a seed relayed from Ethereum.
+boundary. From the draw deadline until the boundary, anyone can draw the turn from the set that
+applies at the draw deadline, with a seed relayed from Ethereum.
 
 A turn's admin key signs from its boundary only when a set mirrored at least seven days earlier
 names it. The seven days count from the first of the unbroken run of mirrored sets that named its
@@ -3684,8 +3684,7 @@ A handover that no turn names binds the successor the same way:
 - An election's handover before a schedule is named needs an admission by the admin key of the
   operator that the registry names, for the release that the registry names. The custody quorum
   reads both at the checkpoint endpoint's block.
-- An upgrade while rotation is off, and its move of the delivered secrets, need an admission by the
-  operator key that the incumbent's log holds in effect. Once the log records its ML-DSA-65 key id,
+- An upgrade while rotation is off, and its move of the delivered secrets, need an admission by the operator key that the incumbent's log holds as current. Once the log records its ML-DSA-65 key id,
   the admission is signed with both halves of its pair.
 
 The host carries the admission to the successor, and can only withhold it, because it names a key
@@ -3723,7 +3722,7 @@ Known limits:
 - A close reads the votes at the moment it runs, so stake delegated only through one close counts in
   full. Enough of it behind one candidate can make the quorum for a close that takes that candidate
   by votes. It then puts the other candidates under the eligibility share. That candidate can then
-  be the whole set, for that set's time in effect.
+  be the whole set, for as long as that set applies.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality. So does the handover
@@ -3811,11 +3810,10 @@ Known limits:
 
 ## The log check before withdrawals
 
-The check applies while a turn is in effect whose set names two or more members. The enclave then
-signs a withdrawal only for an approval at or below the head of the log that the last check
-verified.
+The check applies during a turn whose set names two or more members. The enclave then signs a
+withdrawal only for an approval at or below the head of the log that the last check verified.
 
-Turning rotation off leaves the drawn turns in effect, as the vault's `rotationEnabled()` counts
+Turning rotation off leaves the drawn turns in place, as the vault's `rotationEnabled()` counts
 them. The drawn turns therefore still hand the keys on at their boundaries, and the check applies
 until an installation ends them.
 
@@ -3912,7 +3910,7 @@ Known limits:
 - Instructions other than withdrawals stay exposed to a branch that the host withholds. They stay
   exposed for at most one heartbeat interval past the newest sequence number that another member
   confirmed.
-- With a one-member set, or with no turn in effect, as once an installation ends the turns, only the
+- With a one-member set, or with no turn that applies, as once an installation ends the turns, only the
   posted roots gate payouts.
 - After rotation is turned off, no turn is drawn past those already drawn. The holder of the last
   drawn turn keeps asking for checks within it.
@@ -4205,7 +4203,7 @@ and `promotionDueAt`.
 
 With no turn naming the operator, or no schedule, such a read keeps it running until 15 seconds
 after the first boundary at which a drawn turn could start. That boundary is a day after the
-earliest rotation set takes effect. If no set is in effect or waiting, it is at least eight days
+earliest rotation set takes effect. If no set applies or waits, it is at least eight days
 ahead.
 
 Until that boundary, from which another set may apply, such a read lets checkpoints pass
@@ -4298,7 +4296,7 @@ Known limits:
 - A configuration that names a contract answering with the vault then has its faults mirrored. Such
   a configuration must be one that the timelock approved, or a rotation member's own.
 - Every member that holds office within one signer epoch signs with that epoch's key, which
-  handovers pass from member to member. Whoever holds a copy of the key while its epoch is in force
+  handovers pass from member to member. Whoever holds a copy of the key while its epoch is current
   can sign two histories for any assignment that held office under the epoch, and name its member.
 - That needs a key outside an honest enclave, and that key can already sign checkpoints and
   withdrawals.
@@ -4471,9 +4469,8 @@ A vote is weighed by the weight that its set snapshotted. The constructor theref
 longer than the staking cooldown. No member can unstake, withdraw and still vote on a proposal that
 is open.
 
-Votes govern only while a rotation set with members is in effect, since only its members can
-propose. From rotation's start until the first set takes effect, and while an empty set is in
-effect, the operator keeps its bounded instructions. A drawn turn keeps votes governing from its
+Votes govern only while a rotation set with members applies, since only its members can
+propose. From rotation's start until the first set takes effect, and while an empty set applies, the operator keeps its bounded instructions. A drawn turn keeps votes governing from its
 boundary until an installation.
 
 Each mirrored staking frontier carries the registry's turn state at that finalised block, read
