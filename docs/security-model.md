@@ -114,8 +114,8 @@ the client's network address. It must be signed by the authority that the log re
 name the account.
 
 The engine accepts a decision only while its observation time is within the recorded freshness
-limit of the time that the trading server stamps on the request. The observation time may be no
-older than that limit, and no more than a second later than the stamp.
+limit of the timestamp that the trading server gives the request. The observation time may be no
+older than that limit, and no more than a second later than that timestamp.
 
 The trading server keeps one decision for each account and client, and attaches it to each of that
 pair's requests while it is fresh. A client is its address, or for IPv6 its /64, as the API's limits
@@ -128,7 +128,7 @@ the evidence for the hold.
 
 A request's decision proves that the recorded source classified the account and a client address as
 the decision says. It proves this at an observation time within the limit before the request's
-stamp. Unless the decision names the request, it does not prove that the source was asked about
+timestamp. Unless the decision names the request, it does not prove that the source was asked about
 that request. This has three consequences:
 
 - A change in the source's classification reaches an account's requests only when the trading
@@ -195,7 +195,7 @@ side of every trade. The operator's key can move a trading setting only within t
 which the engine enforces. While [parameter votes](#parameter-votes) govern, a vote takes the place
 of a notice, within the same limits, and a fast-path vote can tighten some settings at once.
 
-Sequenced time, used below, is the time that the trading server stamps on each instruction it
+Sequenced time, used below, is the timestamp that the trading server gives each instruction it
 processes. A notice can be used from its time until seven days after it, in sequenced time. After
 that, a change that it names needs a new notice. No notice therefore stays armed for the operator to
 use at a moment of its choosing.
@@ -547,9 +547,9 @@ These eleven markets have no price while Massive is unavailable. No second sourc
 print, so a bad print within `max_age_ms` sets their price.
 
 Two connections to one venue carry one source name. Examples are Coinbase's Advanced Trade and
-Exchange feeds, and Kraken's two connections. The engine holds one quote per source, the
-later-stamped, so a venue read twice still counts once. Either connection keeps the venue's part of
-the price while the other fails.
+Exchange feeds, and Kraken's two connections. The engine holds one quote per source, the one
+timestamped later, so a venue read twice still counts once. Either connection keeps the venue's part
+of the price while the other fails.
 
 The host carries every byte to and from the enclave, including the Roughtime replies that set the
 trading server's clock. A host could hold back a venue's stream and delay those replies to move the
@@ -564,17 +564,17 @@ The age of a price is therefore measured and limited on the enclave's monotonic 
   answered when the quote was read. This holds whether the host held the quote back on the network,
   or held back the trading server by stalling its disk or its processor.
 - Sequenced time keeps pace with monotonic time whatever the trading server's clock does, falling
-  behind by at most 10 milliseconds per second. After a restart, the trading server stamps nothing
-  and drops venue quotes until that pace, counted from the last stamp, has passed every quote
-  carried across the restart.
+  behind by at most 10 milliseconds per second. After a restart, the trading server timestamps
+  nothing and drops venue quotes until that pace, counted from the last timestamp, has passed every
+  quote carried across the restart.
 - For a market whose `max_age_ms` is longer than `time.max_drift`, the restart rule holds only as
   far as trusted time admits. A quote therefore counts for at most about its market's `max_age_ms`
   once it reaches the engine.
-- A stall after an instruction is stamped delays that instruction, but not the stamp of any
+- A stall after an instruction is timestamped delays that instruction, but not the timestamp of any
   instruction after it.
 - A rotation-set member opens its keyless venue connections a minute before its own turn. It holds
-  their quotes back until its sequencer runs. A quote kept that way is held at its stamp to the same
-  `max_delay` and `max_age_ms` as any other, so it gains no time.
+  their quotes back until its sequencer runs. A quote kept that way is held at its timestamp to the
+  same `max_delay` and `max_age_ms` as any other, so it gains no time.
 - A connection that carries a key opens when the turn starts. A vendor allows one live connection
   per account, and the members share it. Those markets therefore have no price for a few seconds at
   each handover.
@@ -611,9 +611,9 @@ Known limits:
   Massive or Alpaca connection, a ping reply may come with no change to a symbol's quote since a
   read before the ping went out. The reply then processes that quote's mid price again, which
   re-dates it.
-- The re-dated book is stamped no later than the venue's clock, or the trading server's, when the
-  ping went out. It is held to that ping's deadline. It therefore keeps the same limit, and a host
-  that delays the reply only ages it.
+- The re-dated book is timestamped no later than the venue's clock, or the trading server's, when
+  the ping went out. It is held to that ping's deadline. It therefore keeps the same limit, and a
+  host that delays the reply only ages it.
 - A Massive or Alpaca quote with a side that quotes nothing ends the re-dating of that symbol's
   earlier quote, until a two-sided quote arrives.
 - Pings re-date a book for at most 5 seconds after the newest ping that had been answered when the
@@ -636,7 +636,7 @@ Known limits:
   documented slow-client error (407) shows that it keeps an outgoing queue per client. A reply
   written ahead of a queued quote would overtake that quote.
 - A vendor that wrote replies ahead would have its previous quote re-dated for at most 5 seconds. A
-  newer quote read from behind the re-dated one keeps its own earlier stamp. The engine would
+  newer quote read from behind the re-dated one keeps its own earlier timestamp. The engine would
   therefore hold the re-dated quote until it aged out.
 - Massive's futures and forex feeds price eleven markets with no second source, so no divergence
   check would catch such a re-dating. Measuring Massive's and Alpaca's ping replies against their
@@ -651,9 +651,9 @@ Known limits:
   served one product's book from a source minutes behind its own. It answered pings at once and kept
   the connection's other products current meanwhile.
 - Prices stay safe in that case because each quote carries the venue's own time. The engine counts
-  no quote older than `max_age_ms`. Re-dating moves a book's stamp on only by the time since the
+  no quote older than `max_age_ms`. Re-dating moves a book's timestamp on only by the time since the
   book was read, so the market loses that venue rather than taking its old price. A book sent after
-  a re-dated one takes the re-dated book's stamp only when its own stamp would still count.
+  a re-dated one takes the re-dated book's timestamp only when its own timestamp would still count.
 - A product may send books that arrive already older than they count for, measured from when the
   venue sent them. After 2 seconds of such books, the server raises `venue_stale` and resubscribes
   the product.
@@ -665,11 +665,11 @@ Known limits:
 
 ## The published log
 
-The trading server sequences instructions, which means that it orders them, stamps them and applies
-them to the engine. It publishes every instruction, together with the events that the instruction
-produced. At regular intervals, called checkpoints, the enclave signs a root over the entire state
-and posts it to the vault. Anyone can replay the log with this repository's code, and check the
-signed root at each checkpoint.
+The trading server sequences instructions, which means that it orders them, timestamps them and
+applies them to the engine. It publishes every instruction, together with the events that the
+instruction produced. At regular intervals, called checkpoints, the enclave signs a root over the
+entire state and posts it to the vault. Anyone can replay the log with this repository's code, and
+check the signed root at each checkpoint.
 
 A root signed before its log activates protocol V91 leaves out part of each receipt-backed pending
 or held deposit's record. It leaves out the reference that the record names inside it, and a held
@@ -715,15 +715,15 @@ field that the enclave signs for each sequence number, with the signer and the b
 post. The store refuses a checkpoint in three cases:
 
 - its epoch is not the vault's current signer epoch;
-- its stamp is earlier than its parent's;
-- its stamp lies more than the store's tolerance from the block's time, either way. The tolerance is
-  15 minutes at launch. It is set when the vault is deployed, and limited to between a minute and 30
-  days.
+- its timestamp is earlier than its parent's;
+- its timestamp lies more than the store's tolerance from the block's time, either way. The
+  tolerance is 15 minutes at launch. It is set when the vault is deployed, and limited to between a
+  minute and 30 days.
 
 ### Seals
 
-The enclave seals each instruction. A seal signs a chained digest of the instruction, its stamp and
-its events. The digest is chained to the digest before it, back to the last checkpoint, whose
+The enclave seals each instruction. A seal signs a chained digest of the instruction, its timestamp
+and its events. The digest is chained to the digest before it, back to the last checkpoint, whose
 sequence number and root start the chain. A seal in the `engine.command-origin.seal.v2` format also
 signs the instruction's sequence number and the vault's signer epoch, so a seal names the epoch it
 was made under.
@@ -747,8 +747,9 @@ name the same signer, deployment and epoch, in the same format. A run ends at an
 - the end of the log.
 
 A run therefore never spans a change of the signer that its seals name. The run's last seal signs a
-digest that chains every instruction, stamp and event set since the checkpoint. When it verifies,
-its signer chained exactly those instructions in that order, barring a keccak-256 collision.
+digest that chains every instruction, timestamp and event set since the checkpoint. When it
+verifies, its signer chained exactly those instructions in that order, barring a keccak-256
+collision.
 
 An instruction altered, inserted, dropped or reordered after it was sealed therefore fails the
 replay. It fails at a seal of its run, or of the next run in the interval, and the error names that
@@ -850,7 +851,7 @@ it. It removes its host's copy of a snapshot only when both of these hold:
 
 - a read of the object from the bucket's public URL, over TLS that ends in the enclave, gives back
   the length and SHA-256 that its manifest line names;
-- the snapshot is stamped more than `daily_snapshots.local_window` before the newest.
+- the snapshot is timestamped more than `daily_snapshots.local_window` before the newest.
 
 It keeps the newest of the snapshots that meet both. Its manifest keeps every line. It answers a
 request for a snapshot that its host no longer holds with a 308 to the object.
@@ -1228,8 +1229,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   then let the sync finish, or kill the trading server. Until the batch is durable, nobody outside
   has seen it, and a batch that the restarted log lacks never happened.
 - Once the oldest unsynced batch has waited 5 seconds, the trading server accepts no further request
-  and raises the Critical alert `log_sync_held`. Nothing is stamped behind a held batch, so a hold
-  of the log's disk alone is raised within 5 seconds.
+  and raises the Critical alert `log_sync_held`. Nothing is timestamped behind a held batch, so a
+  hold of the log's disk alone is raised within 5 seconds.
 - The log's batch syncs also wait behind other writers' buffered data on their disk. A flush of
   hundreds of megabytes held them for 200 ms to over a second. A production build therefore refuses
   a log directory on the same device as the history index, the marks cache, the recovery caches or
@@ -1249,8 +1250,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   snapshot capture's sync, the checkpoint's catalog maintenance, a rotation's catalog fold, and a
   handover's segment seal. A hold there also stops sequencing, and raises `sequencer_stalled`.
 - What a hold can gain the host is limited as its ordinary trading is. Its instructions are still
-  priced at their stamps under the size, stress and toxicity rules. The house's exposure caps still
-  limit what it can open.
+  priced at their timestamps under the size, stress and toxicity rules. The house's exposure caps
+  still limit what it can open.
 - A hold lasts only as long as the host stalls every reply and every new stream entry, which every
   client sees. The signed heartbeats keep naming the old head, unless the host also holds the
   network.
@@ -1274,10 +1275,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - `log_head_stalled` is raised once the head has not advanced for three posting intervals, or for
   two with `operator.rotation_enabled`. While a turn names the operator, a posting interval is half
   a heartbeat interval, so the alert is raised after one heartbeat interval.
-- The count runs in trusted time from a stamp that recovery authenticates. That stamp is the stamp
-  of the head that startup checked. While no signer epoch of this key holds a head, it is the stamp
-  of the checkpoint that the vault has finalized. The count starts once the restarted poster's first
-  post has had a posting interval to be included.
+- The count runs in trusted time from a timestamp that recovery authenticates. That timestamp is the
+  timestamp of the head that startup checked. While no signer epoch of this key holds a head, it is
+  the timestamp of the checkpoint that the vault has finalized. The count starts once the restarted
+  poster's first post has had a posting interval to be included.
 - Neither cutting the log back, nor restarting less often than once per posting interval, therefore
   keeps the alarm quiet. A host may restart the trading server more often, with each stop shorter
   than the minute after which the alert for a stopped trading server fires. That does keep
@@ -1338,7 +1339,7 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The rollback file is host storage. A start honours it only when three things hold:
   - the log holds its checkpoint at its root. Where the log holds no checkpoint at its sequence
     number, as after a promotion's cut, the log holds a `pq` seal there instead;
-  - the instruction there carries its stamp;
+  - the instruction there carries its timestamp;
   - only the trading server's own administrative instructions follow.
 - A host that forges a rollback file can hold the markets in their windows, as stopping the server
   would, and name that span in the notice. A host that deletes the file before the start leaves the
@@ -1516,9 +1517,9 @@ rest to the bucket. A completed segment leaves the host, oldest first, only when
 - The bucket holds every range that the segment holds sequence numbers of, as the trading server's
   own uploader counts them.
 - Every command of the segment is older than the window. The window is counted back from the newest
-  segment's first command, by the log's own stamps and never by the host's clock.
+  segment's first command, by the log's own timestamps and never by the host's clock.
 - The segment ends before the checkpoint of the newest daily snapshot that a start may go on from.
-  It also ends before the checkpoint of the newest snapshot stamped before the history index's
+  It also ends before the checkpoint of the newest snapshot timestamped before the history index's
   retention whose file hashes as its manifest line says.
 - A read of its sequence numbers from the bucket's public origin, made just before it leaves, gives
   back the bytes that its manifest line names.
@@ -1759,7 +1760,7 @@ it signs these values:
 
 - the cumulative command prefix after its last command, and a root over the prefix points through
   its interval. These commit the checkpoint to the log that produced its root;
-- the stamp, in milliseconds, of its last command;
+- the timestamp, in milliseconds, of its last command;
 - a digest of the input counters that its state consumed, zero while the engine counts none;
 - the vault signer epoch that it was signed under;
 - the assignment that it was signed under, described below;
@@ -1770,26 +1771,26 @@ with the release and generation in which the enclave's keys are sealed, as a log
 Otherwise the assignment is zeros. A replay checks the turn and position. The release and generation
 are the schedule's to hold.
 
-The vault's checkpoint store refuses a checkpoint whose stamp is more than its tolerance from the
-block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore cannot
-claim a time that the chain contradicts. The store also refuses a stamp earlier than its parent's,
-and an epoch that is not the vault's current one.
+The vault's checkpoint store refuses a checkpoint whose timestamp is more than its tolerance from
+the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
+cannot claim a time that the chain contradicts. The store also refuses a timestamp earlier than its
+parent's, and an epoch that is not the vault's current one.
 
-The limit applies to the last command's stamp only. The stamps of earlier commands are known only to
-be no later than it.
+The limit applies to the last command's timestamp only. The timestamps of earlier commands are known
+only to be no later than it.
 
-The vault may refuse a checkpoint for good, because the finalized block's time is past its stamp by
-more than the tolerance, or because its epoch has passed. Such a checkpoint is superseded. The
+The vault may refuse a checkpoint for good, because the finalized block's time is past its timestamp
+by more than the tolerance, or because its epoch has passed. Such a checkpoint is superseded. The
 trading server records that durably before anything else. It drops the checkpoint and every
 checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
 
 The trading server's next checkpoint is signed over the same parent, and a restart never posts the
 superseded one again. A checkpoint is superseded only once the refusing block is finalized. It
-therefore lands a finality delay after the stamp limit passes.
+therefore lands a finality delay after the timestamp limit passes.
 
-`engine replay` checks each such checkpoint's prefix, points root, stamp, inputs digest, seal link,
-epoch and assignment against its replay. With `--custody-config`, it also checks them against the
-store's stored fields.
+`engine replay` checks each such checkpoint's prefix, points root, timestamp, inputs digest, seal
+link, epoch and assignment against its replay. With `--custody-config`, it also checks them against
+the store's stored fields.
 
 The vault pays a withdrawal only when all of these hold:
 
@@ -1915,7 +1916,7 @@ Known limits:
   young again.
 - With a day of at most 24 hours, the reissue's own 24 hours outlast that checkpoint's day, as the
   checkpoint was posted before the reissue was signed. The exception is when block time runs ahead
-  of the trading server's time, which the store allows by up to its stamp tolerance.
+  of the trading server's time, which the store allows by up to its timestamp tolerance.
 - An authorization whose `expires_at` falls before its `uncapped_from` is signed again once it
   expires, and then pays.
 - A distribution claim past the cap pays at its refusal's `uncappedFrom`, with the proof that it was
@@ -2435,10 +2436,10 @@ What the engine guarantees:
 - What the notes are owed is exactly `min(max(NAV, 0), claims)`, as the junior equity reads it. The
   rounding of a written-down note's value therefore never reaches stakers. No note principal or
   accrued coupon is distributed, to stakers, the operator or bug bounty awards.
-- The coupon accrues in commands that each take at most four epochs' ends. A command stamped past
-  more of them accrues four and is deferred. A long gap with no command therefore cannot hold the
-  sequencer on one pass over every holder. The trading server's ticks that follow accrue the rest,
-  as they catch up rollovers.
+- The coupon accrues in commands that each take at most four epochs' ends. A command timestamped
+  past more of them accrues four and is deferred. A long gap with no command therefore cannot hold
+  the sequencer on one pass over every holder. The trading server's ticks that follow accrue the
+  rest, as they catch up rollovers.
 - A change of terms waiting to apply takes effect at its time, as the accrual passes it. No
   distribution epoch closes before every ended epoch has accrued.
 - An activation, a turn taken and a refused benchmark snapshot are not deferred. An applied snapshot
@@ -3218,12 +3219,12 @@ The enclave signs the seals on a thread of its own. It writes one a second or mo
 while commands arrive. It writes one at the next second once the log goes quiet, before every
 checkpoint entry, and before a handover, drain or stop ends its log.
 
-Under flow, a seal that the thread signs lands after commands that the sequencer stamped meanwhile.
-At least every 5 seconds, a batch's end therefore asks for a seal over its last command. It holds
-the commands stamped while it signs, and appends them after it.
+Under flow, a seal that the thread signs lands after commands that the sequencer timestamped
+meanwhile. At least every 5 seconds, a batch's end therefore asks for a seal over its last command.
+It holds the commands timestamped while it signs, and appends them after it.
 
-Prices are stamped and applied throughout. Only the batches held wait for their sync, for about a
-signing's time. The 5 seconds limit how far a log head, a member's confirmation and a promotion's
+Prices are timestamped and applied throughout. Only the batches held wait for their sync, for about
+a signing's time. The 5 seconds limit how far a log head, a member's confirmation and a promotion's
 start trail the log under flow. That is well inside the liveness rule's heartbeat interval.
 
 A `signer` entry carries the ML-DSA public key in each segment, before the signer's first seal
@@ -4010,14 +4011,14 @@ number that another member's enclave confirmed holding. The operator therefore r
 checkpoints, only while another member confirms its log. It stops accepting instructions once its
 log runs more than one interval past the newest confirmation.
 
-A checkpoint is the log entry after its sequence number. The operator therefore stamps nothing past
-a checkpoint until another member confirms that sequence number. For a member current with the log,
-the pause lasts about one stream delivery, one sync and one round trip.
+A checkpoint is the log entry after its sequence number. The operator therefore timestamps nothing
+past a checkpoint until another member confirms that sequence number. For a member current with the
+log, the pause lasts about one stream delivery, one sync and one round trip.
 
-A checkpoint taken at the regular pace holds stamps for at most 250 ms. If no member confirms its
-sequence number by then, it is not signed, stamping goes on, and the next checkpoint covers that
-sequence number. Members that trail the log, as they do while they move to follow a new operator,
-therefore cost no prices.
+A checkpoint taken at the regular pace holds back timestamping for at most 250 ms. If no member
+confirms its sequence number by then, it is not signed, timestamping goes on, and the next
+checkpoint covers that sequence number. Members that trail the log, as they do while they move to
+follow a new operator, therefore cost no prices.
 
 Once such checkpoints have been skipped for 30 seconds, the next one waits for a member however long
 it takes, under Warning `checkpoint_deferred`. A handover's final checkpoint always waits.
@@ -4239,7 +4240,7 @@ Known limits:
   therefore never be confirmed, and requiring it would promote a member through every such halt.
 - A held head can therefore trail the log's tip by the instructions that no member received before
   the hold, at most one interval's worth. Those instructions stay exposed as any unconfirmed
-  instruction is, and a hold stamps nothing past them.
+  instruction is, and a hold timestamps nothing past them.
 - A standby key's registration is sent by the candidate's own account. A candidate that does not
   send it is therefore not promotable.
 - The registration also stores the blob of the key's ML-DSA-65 key, about 19.3M gas that the
