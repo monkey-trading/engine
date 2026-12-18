@@ -18,6 +18,9 @@ Every page that a person outside the project reads is held to one standard. That
 write-ups. The standard is the one the console's interface-copy rule sets for its help text, which
 the owner has called the best written English in the project.
 
+This skill takes the console's voice and sentence rules. Its own sections decide which internals a
+page may name, such as the protocol version at which a study was measured.
+
 A README is also the front door. A stranger who has just found the repository wants to know what it
 is, how to get it and what it provides. They then want to know how to run it, how to talk to it, how
 to help, and under what licence. A README answers those questions in that order, for the code as it
@@ -76,7 +79,7 @@ The owner's example above comes first. These pairs come from this repository's o
 |---|---|
 | A market has no price, and nothing in it fills, while fewer than two venues have quoted in that second, while their quotes spread wider than its divergence bound, in basis points (bps, hundredths of a percent) of the index, or while its exchange is closed. | A market is priced only while at least two of its venues have quoted within the last second. Their quotes must also agree to within the market's divergence limit. Otherwise the market has no price, and no order in it can be executed. The same is true while the market's exchange is closed. |
 | Each closes the whole position once the price you would close it at, spread included, reaches it: a stop loss at that price, gap included, and a take profit at its level or better. | When the price at which the position would close, including the spread, reaches a take profit or stop loss level, the whole position is closed. A take profit executes at its level or better. A stop loss executes at the prevailing price, which may be worse than its level if the market gaps. |
-| A losing close pays nothing. A winning close pays a share of the gain it realises, after both fills' spreads, that falls with how long the position was held: | No fee is charged on a losing trade. On a winning trade, a share of the realised profit is charged as a fee, after the spreads paid on opening and closing. The share falls the longer the position has been held: |
+| A losing close pays nothing. A winning close pays a share of the gain it realises, after both fills' spreads, that falls with how long the position was held: | No fee is charged on a losing trade. On a winning trade, a share of the realised profit is charged as a fee, after the spreads paid on opening and closing. The share falls the longer the position has been held. |
 | An add moves the open time to the size-weighted average of when the units were added, counting units already held as no more than 15 minutes old, so an add neither restarts the clock nor borrows a small old position's age. | When you add to a position, its opening time becomes the size-weighted average of the times at which each part was added. Any part held for longer than 15 minutes counts as 15 minutes old. Adding to a position therefore neither restarts its holding time nor lets a large new trade benefit from the age of a small old one. |
 | The node publishes each command it sequences with the events it produced, and the enclave signs a Merkle root over the whole state at each checkpoint, so anyone can replay the log and check the state they are shown. | The trading server publishes every instruction it processes, together with its effects. At each checkpoint the enclave signs a fingerprint of the entire state, a Merkle root. Anyone can replay the published record and confirm that the state they are shown is the one the rules produce. |
 
@@ -93,7 +96,8 @@ command, a config key or output, the page keeps that name and defines it once in
 | seq, stamp | the sequence number and the timestamp, naming `seq` once where output shows it |
 | a close, an add, a reversal | closing a position, adding to a position, reversing a position |
 | a fill opens, a close pays | the part of the trade that opens a position; the trader pays |
-| realised gain | realised profit or loss; a winning or losing trade |
+| realised gain | realised profit; a winning trade |
+| realised gain or loss | realised profit or loss; a winning or losing trade |
 | resting orders | working orders, for traders; developers meet `resting` in the API, defined once |
 | refused, takes an order | rejected, accepts an order |
 | in force, bound | current or that applies; limit or maximum |
@@ -217,8 +221,8 @@ operator follows in order stay together on one page.
   `from V59`, `now`, `no longer`, `previously` or `since #123`. Version history lives in the code's
   version list, the release notes and git.
 - **Versions a rule applies to**, except where a reader must know them. A replay of an old log is
-  one such case, and one sentence then names the versions as a plain fact and links the version
-  list.
+  one such case. One sentence then names the versions as a plain fact, such as
+  `protocol version V98 and later` or `versions up to V97`, and links the version list.
 - **Accretion.** A change never appends a sentence that describes itself. It rewrites the passage it
   affects so that the passage reads as if written today, and deletes what is no longer true.
 - **Inventories.** Never list every file, test, script, alert or config key. Name the few the reader
@@ -397,18 +401,20 @@ sentence of more than 30 words, each paragraph or list item of more than five li
 contraction. It also reports each commit hash that is not a link, and each protocol version told as
 history.
 
-A commit hash is 7 to 40 hexadecimal digits after the word "commit", or a mix of digits and letters
-outside a code span. A digest, or a name such as `ed25519`, therefore passes in a code span. The
-check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this skill
-forbids as a code span when a page must quote it. Run the check on any page:
+A commit hash is 7 to 40 hexadecimal digits after the word "commit", "on" or "at". It is also a mix
+of digits and the letters a to f, in one case, outside a code span. A digest, or a name such as
+`ed25519`, therefore passes in a code span. The check leaves out front matter, code blocks, tables,
+headings and comments. Write a phrase this skill forbids as a code span when a page must quote it.
+Run the check on any page:
 
 ```shell
 python3 -I scripts/check-prose.py <page>
 ```
 
 A page joins `PAGES` in the pull request that rewrites it to this standard, and stays on the list.
-CI runs the check on every pull request that changes a public page. Passing it does not make a page
-clear, so a reviewer still reads the page against the list below.
+CI runs the check over the pages in `PAGES` on every pull request that changes a public page, so a
+page that is not listed is not checked. Passing it does not make a page clear, so a reviewer still
+reads the page against the list below.
 
 ## Check before it lands
 

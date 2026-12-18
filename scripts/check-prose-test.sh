@@ -36,6 +36,8 @@ words+=" twenty-six twenty-seven twenty-eight twenty-nine"
 twenty_nine="One $words"
 thirty="$twenty_nine thirty"
 
+# The clean page quotes a sentence in typographic quotation marks, which are text here.
+# shellcheck disable=SC1111
 expect clean 0 "" "---
 title: Front matter that runs on far past thirty words is left out, because front matter is not prose, so it doesn't count here at all, from V90, at 3d2fdb356.
 ---
@@ -64,7 +66,19 @@ another fence that isn't prose either, from V90
 | --- | --- |
 
 <!-- A comment that isn't prose,
-from V90. -->
+from V90. --> A visible sentence after a comment.
+
+Text before an inline comment. <!-- It isn't prose. -->
+
+> \`\`\`text
+> A quoted fence that isn't prose, from V90, at 3d2fdb356.
+> \`\`\`
+
+Indented code follows.
+
+    code that isn't prose, from V90, at 3d2fdb356
+
+“$thirty.” $thirty. Logs at protocol versions up to V97 keep separate tiers, and the name Ed25519 is not a hash.
 
 <img alt=\"A picture that isn't prose\" src=\"picture.png\">
 
@@ -147,6 +161,9 @@ Measured at commit 3d2fdb356 on the host."
 expect hash-in-code 1 "1: commit hash that is not a link: d5cd3f64a" "Measured at commit \`d5cd3f64a\`."
 expect hash-digits 1 "1: commit hash that is not a link: 1234567" "Measured at commit \`1234567\`."
 expect hash-letters 1 "1: commit hash that is not a link: deadbeef" "Measured at commit deadbeef."
+expect hash-upper 1 "1: commit hash that is not a link: 3D2FDB356" "Measured at commit 3D2FDB356."
+expect hash-upper-bare 1 "1: commit hash that is not a link: 3D2FDB356" "Built with 3D2FDB356 in place."
+expect hash-after-on 1 "1: commit hash that is not a link: d5cd3f64a" "Measured on \`d5cd3f64a\`."
 expect hash-full 1 "1: commit hash that is not a link: 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9" \
   "At 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9."
 
@@ -156,6 +173,20 @@ for phrase in "from V113" "since \`V90\`" "From protocol version V98" "before pr
   flat="${phrase//[\`*_]/}"
   expect "history-${flat// /-}" 1 "1: protocol version told as history: $flat" "The rule applies $phrase here."
 done
+
+expect comment-then-prose 1 "2: contraction: can't" "<!-- A note.
+--> The prover can't finish."
+
+expect front-matter-unclosed 1 "2: contraction: can't" "---
+The prover can't finish."
+
+expect fence-unclosed 1 "3: code fence never closed" "Text.
+
+\`\`\`\`text
+code
+\`\`\`"
+
+expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
 
 missing=0
 "${check[@]}" "$work/no-such-page.md" > /dev/null 2>&1 || missing=$?

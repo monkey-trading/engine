@@ -5,12 +5,13 @@
     python3 -I scripts/check-prose.py <file>...  # the files named
     python3 -I scripts/check-prose.py --list     # print PAGES
 
-A page's prose is everything but its front matter, fenced code blocks, tables, headings, HTML and link
-definitions. The check reports, with the file and line, each sentence of more than 30 words, each
-paragraph or list item of more than five lines, each contraction, each commit hash that is not a
-link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
-digits that follows the word "commit", or one that mixes digits and letters outside a code span. It exits 1 when it reports anything, and 2 when a
-page cannot be read.
+A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
+link definitions. The check reports, with the file and line, each sentence of more than 30 words,
+each paragraph or list item of more than five lines, each contraction, each commit hash that is not
+a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
+digits that follows the word "commit", "on" or "at", or one that mixes digits and the letters a to
+f, in one case, outside a code span. A code fence left open is reported too. The check exits 1 when
+it reports anything, and 2 when a page cannot be read.
 """
 
 import re
@@ -42,8 +43,8 @@ URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 CONTRACTION = re.compile(
     r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she)['’]s)\b"
 )
-HASH = re.compile(r"\b[0-9a-f]{7,40}\b")
-COMMIT = re.compile(r"(?i:\bcommits?)\s+`?([0-9a-f]{7,40})\b")
+HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
+COMMIT = re.compile(r"(?i:\b(?:commits?|on|at))\s+`?([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 VERSION_HISTORY = re.compile(
     r"(?i:\b(?:from|since|before|until|till|after|prior\s+to|as\s+of|starting\s+(?:at|from|with))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
@@ -51,9 +52,11 @@ VERSION_HISTORY = re.compile(
     r"|\bV\d+(?i:\s+(?:onwards?|changed|added|introduced|removed|replaced|dropped|moved))\b"
     r"|(?i:\b(?:changed|added|introduced|removed|replaced|dropped|moved)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
+    r"|(?i:\bin\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\s*,"
 )
-SENTENCE_END = re.compile(r"[.!?][\"')\]*_`]*\s+(?=[A-Z0-9(\[\"'`*_])")
-# Abbreviations that sit inside a sentence; one that can end a sentence, such as "etc." or "ms.", is left out.
+SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
+# Abbreviations that sit inside a sentence. One that can end a sentence, such as "etc." or "ms.", is
+# left out.
 ABBREVIATIONS = {"e.g.", "i.e.", "vs.", "cf.", "approx.", "incl.", "fig.", "al."}
 
 
@@ -69,30 +72,33 @@ def table_lines(lines):
     return numbers
 
 
-def blocks(lines):
-    """Yields each paragraph or list item of prose as a list of (line number, text)."""
-    block, fence, comment = [], None, False
+def blocks(lines, unclosed):
+    """Yields each paragraph or list item of prose as a list of (line number, text).
+
+    The line of a code fence still open at the end of the page is left in `unclosed`."""
+    block, fence, indented, in_list, blank = [], None, False, False, True
     tables = table_lines(lines)
+    front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
     for number, line in enumerate(lines, 1):
-        if number == 1 and line.strip() == "---":
-            fence = "---"
+        if front:
+            front = number == 1 or line.strip() != "---"
             continue
-        if fence == "---":
-            if line.strip() == "---":
-                fence = None
-            continue
-        opened = FENCE.match(line)
+        unquoted = QUOTE.sub("", line)
+        opened = FENCE.match(unquoted)
         if fence:
             if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
                 fence = None
+                unclosed.clear()
             continue
-        if comment:
-            comment = "-->" not in line
+        if indented and (not line.strip() or line.startswith("    ")):
+            continue
+        indented = blank and not in_list and line.startswith("    ") and bool(line.strip())
+        blank = not line.strip()
+        if indented:
             continue
         if opened:
             fence = opened.group(1)
-        elif line.lstrip().startswith("<!--"):
-            comment = "-->" not in line
+            unclosed.append(number)
         elif (
             line.strip()
             and number not in tables
@@ -100,6 +106,7 @@ def blocks(lines):
         ):
             text = QUOTE.sub("", line, count=1)
             item = LIST_ITEM.match(text)
+            in_list = bool(item) or (in_list and line[:1] in (" ", "\t"))
             if item and block:
                 yield block
                 block = []
@@ -136,10 +143,11 @@ def one_word(match):
 
 def check(path, text):
     """Returns the page's findings as `path:line: message` strings."""
-    findings = []
+    findings, unclosed = [], []
+    text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
     labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
-    for block in blocks(text.splitlines()):
+    for block in blocks(text.splitlines(), unclosed):
         starts, offset = [], 0
         for number, line in block:
             starts.append((offset, number))
@@ -161,7 +169,7 @@ def check(path, text):
         linked = mask(mask(joined, LINK), URL)
         linked = shortcut.sub(lambda m: " " * len(m.group(0)) if m.group(1).lower() in labels else m.group(0), linked)
         hashes = {m.start(): m.group(0) for m in HASH.finditer(mask(linked, CODE_SPAN)) if re.search(r"\d", m.group(0))}
-        hashes = {at: word for at, word in hashes.items() if re.search(r"[a-f]", word)}
+        hashes = {at: word for at, word in hashes.items() if re.search(r"[a-fA-F]", word)}
         hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
         for at, word in sorted(hashes.items()):
             report(at, f"commit hash that is not a link: {word}")
@@ -181,6 +189,8 @@ def check(path, text):
                 opening = " ".join(without_urls[start:stop].split()[:6])
                 report(start, f"sentence of {len(words)} words, over {MAX_WORDS}: {opening} ...")
             start = stop
+    if unclosed:
+        findings.append(f"{path}:{unclosed[-1]}: code fence never closed")
     return findings
 
 
@@ -194,7 +204,7 @@ def main(arguments):
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             print(f"{path}: cannot read: {error}", file=sys.stderr)
             return 2
         shown = path.relative_to(root) if path.is_relative_to(root) else path

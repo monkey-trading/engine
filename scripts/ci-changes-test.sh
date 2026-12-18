@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git diff` stubbed: the areas
 # each event and path sets, from test-only modules, scenario scripts, contracts, the node's module
-# families and the shared foundations to the workflow itself, a failed diff, and the events that run every job, and the range each event diffs,
-# and that every page the prose check lists runs it. Prints one line per case and exits 1 if any case fails. Needs yq and Python 3.
+# families and the shared foundations to the workflow itself, a failed diff, and the events that run
+# every job, and the range each event diffs, and that every page the prose check lists runs it.
+# Prints one line per case and exits 1 if any case fails. Needs yq and Python 3.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
