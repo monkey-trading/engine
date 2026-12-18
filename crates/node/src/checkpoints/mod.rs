@@ -166,7 +166,7 @@ pub(crate) struct VaultState {
     pub distributions_paid: Fixed,
 }
 
-/// The vault's latest checkpoint, as a claim sees it.
+/// The vault's latest checkpoint, as a claim sees it, and the checkpoint its exit proves against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LatestCheckpoint {
     pub seq: u64,
@@ -176,6 +176,9 @@ pub struct LatestCheckpoint {
     /// When its challenge window ends, from which a claim proven against it pays, while it is claimable; none
     /// from an adapter with no checkpoint store.
     pub payable_from: Option<u64>,
+    /// The checkpoint the vault's exit proves against: its `exitSeq` once the exit has started, before it the latest
+    /// checkpoint past its challenge window; none when there is none, the read failed, or the adapter has no store.
+    pub exit_seq: Option<u64>,
 }
 
 /// Latest inclusion is progress; only final custody-policy state authorizes signature release.

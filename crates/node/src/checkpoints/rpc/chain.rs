@@ -56,6 +56,10 @@ impl CheckpointChain for CheckpointRpc {
         self.read_payable_from(at, seq).await.map(Some)
     }
 
+    async fn exit_checkpoint(&self, at: &Observation) -> anyhow::Result<Option<u64>> {
+        self.read_exit_checkpoint(at).await
+    }
+
     async fn epoch_signers(
         &self,
         at: &Observation,

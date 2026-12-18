@@ -181,6 +181,16 @@ pub(crate) trait CheckpointChain: Send + Sync {
         Ok(None)
     }
 
+    /// The seq of the checkpoint the vault's exit proves against at `at`'s block: `exitSeq` once the exit has started,
+    /// before it the checkpoint store's `latestPastWindow`; none when no checkpoint is past its window, or from an
+    /// adapter with no store.
+    /// Error cases:
+    /// - the read or its decoding fails
+    async fn exit_checkpoint(&self, at: &Observation) -> anyhow::Result<Option<u64>> {
+        let _ = at;
+        Ok(None)
+    }
+
     /// Reads nonce use for one bounded page of approvals, in query order, at the block of earlier
     /// finalized evidence, so the worker sweeps further pages without sampling a block for each.
     /// Error cases:

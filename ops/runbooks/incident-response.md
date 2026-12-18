@@ -374,7 +374,9 @@ for good.
 
    `<address>` is the account's address, and `<id>` is a vault deposit id. The last command lists
    each call's description and its encoded data. `exit-proof` fails unless the log's instructions
-   reproduce the checkpoint's root, and the vault checks every proof against the root it accepted.
+   reproduce the checkpoint's root, and the vault checks every proof against the root it accepted. A running
+   server's `GET /v1/accounts/{address}/exit` proves at the same checkpoint while it holds that checkpoint's
+   tree, and answers 404 once it does not, as after a restart that began past it.
 
    An account's principal that is not yet final joins its claim through the `registerExitCredits`
    calls that follow its `registerExit`. It does so only where the vault's own deposit records match

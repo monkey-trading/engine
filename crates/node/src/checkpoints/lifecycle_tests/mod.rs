@@ -40,6 +40,9 @@ struct Chain {
     /// How many reads of the store's times, and of a claimable checkpoint's window, fail before one succeeds.
     times_fail: Arc<Mutex<usize>>,
     window_fail: Arc<Mutex<usize>>,
+    /// The checkpoint the exit proves against, and whether the next read of it fails.
+    exit_checkpoint: Arc<Mutex<Option<u64>>>,
+    exit_fail: Arc<Mutex<bool>>,
 }
 
 /// Each read of the store's times: its block and the seqs it named.
@@ -103,6 +106,11 @@ impl CheckpointChain for Chain {
     async fn checkpoint_times(&self, at: &LifecycleEvidence, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
         self.time_reads.lock().unwrap().push((at.block_hash, seqs.to_vec()));
         self.read_times(&self.times_fail, seqs)
+    }
+
+    async fn exit_checkpoint(&self, _: &Observation) -> anyhow::Result<Option<u64>> {
+        anyhow::ensure!(!*self.exit_fail.lock().unwrap(), "injected exit checkpoint failure");
+        Ok(*self.exit_checkpoint.lock().unwrap())
     }
 
     async fn payable_from(&self, _: &Observation, seq: u64) -> anyhow::Result<Option<u64>> {

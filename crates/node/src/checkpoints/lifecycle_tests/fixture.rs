@@ -71,6 +71,8 @@ pub(super) fn fixture() -> (Poster<Chain>, Work) {
         time_reads: Default::default(),
         times_fail: Default::default(),
         window_fail: Default::default(),
+        exit_checkpoint: Default::default(),
+        exit_fail: Default::default(),
     };
     let work = Work {
         checkpoint,

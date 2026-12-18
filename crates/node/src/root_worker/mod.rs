@@ -5,7 +5,7 @@
 //! (`Engine::commit_inputs`) and waits for the root, which it bounds by deferring a paced checkpoint
 //! until little is left to write. It releases each checkpoint's version once the log holds the
 //! checkpoint durably, and every proof and claim the API serves is read here from the newest released
-//! version, in steps a waiting commit goes ahead of; a payout's first proof is read from its
+//! version, an exit proof from the exit's checkpoint when the vault names one (`Work::Accept`), in steps a waiting commit goes ahead of; a payout's first proof is read from its
 //! checkpoint's version, whose signature waits for the vault to accept that checkpoint. The tree's results are a function of the messages alone,
 //! in the order the sequencer sent them, so the roots are those an inline engine computes.
 
@@ -64,7 +64,7 @@ pub(crate) enum Work {
     Release(u64, B256),
     /// The first proofs of these approvals, against the version of the checkpoint at this seq.
     Prove(u64, Vec<(AccountId, u64)>),
-    /// The vault's latest checkpoint, which claims are answered at.
+    /// The vault's latest checkpoint, which claims are answered at, and the checkpoint its exit proves against.
     Accept(LatestCheckpoint),
     /// Panics on the worker's thread, for a test of the sequencer stopping with it.
     #[cfg(test)]
@@ -74,7 +74,8 @@ pub(crate) enum Work {
     Hold(Receiver<()>),
 }
 
-/// A proof read against the newest released version, which the sequencer forwards from the API.
+/// A proof read against the newest released version, or for an exit the exit's checkpoint, which the sequencer
+/// forwards from the API.
 pub(crate) enum Read {
     Account(AccountId, oneshot::Sender<Option<AccountProof>>),
     Exit(AccountId, oneshot::Sender<Option<ExitProof>>),

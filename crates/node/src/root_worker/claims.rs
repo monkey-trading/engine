@@ -197,7 +197,7 @@ mod tests {
 
     /// The vault's latest checkpoint under the signer that recorded it.
     fn recorded(seq: u64) -> LatestCheckpoint {
-        LatestCheckpoint { seq, claimable: true, payable_from: Some(1_800_000_000 + seq) }
+        LatestCheckpoint { seq, claimable: true, payable_from: Some(1_800_000_000 + seq), exit_seq: None }
     }
 
     /// A distribution proof at `seq` naming `entitled`; its path is not checked here.
@@ -244,7 +244,7 @@ mod tests {
         Claims::keep(&mut claims.distributions, Some(distribution(11, 5_000)), STAKER);
         claims.accept(recorded(11));
         assert_eq!(ask(&mut claims, distribution(12, 5_000)).payable_from, Some(1_800_000_011));
-        claims.accept(LatestCheckpoint { seq: 11, claimable: false, payable_from: None });
+        claims.accept(LatestCheckpoint { seq: 11, claimable: false, payable_from: None, exit_seq: None });
         assert_eq!(ask(&mut claims, distribution(12, 5_000)).payable_from, None);
     }
 
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(ask(&mut claims, distribution(11, 5_000)).proof.seq, 10);
 
         // The vault's latest is still the old signer's.
-        claims.accept(LatestCheckpoint { seq: 10, claimable: false, payable_from: None });
+        claims.accept(LatestCheckpoint { seq: 10, claimable: false, payable_from: None, exit_seq: None });
         let answer = ask(&mut claims, distribution(11, 5_000));
         assert_eq!((answer.proof.seq, answer.accepted_seq, answer.claimable), (11, None, false));
 

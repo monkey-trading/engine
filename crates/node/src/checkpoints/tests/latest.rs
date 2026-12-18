@@ -43,7 +43,15 @@ async fn the_worker_reports_the_vaults_latest_checkpoint_ahead_of_the_finalized_
     };
     assert_eq!(
         (posted, latest),
-        (None, Some(LatestCheckpoint { seq: works[0].checkpoint.seq, claimable: true, payable_from: None }))
+        (
+            None,
+            Some(LatestCheckpoint {
+                seq: works[0].checkpoint.seq,
+                claimable: true,
+                payable_from: None,
+                exit_seq: None
+            })
+        )
     );
     task.abort();
 }
@@ -60,6 +68,9 @@ async fn the_worker_reports_no_claims_on_the_vaults_latest_checkpoint_once_its_s
     let Some(Request::CheckpointStatus { latest, .. }) = rx.recv().await else {
         panic!("the worker reports a status");
     };
-    assert_eq!(latest, Some(LatestCheckpoint { seq: works[0].checkpoint.seq, claimable: false, payable_from: None }));
+    assert_eq!(
+        latest,
+        Some(LatestCheckpoint { seq: works[0].checkpoint.seq, claimable: false, payable_from: None, exit_seq: None })
+    );
     task.abort();
 }

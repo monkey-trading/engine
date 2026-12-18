@@ -1,12 +1,12 @@
 //! The checkpoint store's times for a checkpoint: when its challenge window ends and when it stops being young.
 
 use alloy::eips::BlockId;
-use alloy::primitives::U256;
+use alloy::primitives::{Address, U256};
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 
-use crate::checkpoints::rpc::CheckpointRpc;
-use crate::checkpoints::store::{self, payableFromCall, uncappedFromCall};
+use crate::checkpoints::rpc::{CheckpointRpc, exitSeqCall, exitStartedAtCall};
+use crate::checkpoints::store::{self, latestPastWindowCall, payableFromCall, uncappedFromCall};
 use crate::checkpoints::{CheckpointTimes, LifecycleEvidence, Observation, TIMES_PER_READ};
 
 impl CheckpointRpc {
@@ -43,6 +43,26 @@ impl CheckpointRpc {
         let payable_from = self.payable_at(seq, BlockId::hash_canonical(evidence.block_hash)).await?;
         anyhow::ensure!(payable_from != 0, "the checkpoint store holds no checkpoint at seq {seq}");
         Ok(payable_from)
+    }
+
+    /// The seq of the checkpoint the vault's exit proves against at `at`'s pinned block: the vault's `exitSeq` once
+    /// the exit has started, before it the store's `latestPastWindow`, which the exit would freeze.
+    /// Error cases:
+    /// - no pinned lifecycle exists, the block was orphaned, or an RPC call or its decoding fails
+    pub(super) async fn read_exit_checkpoint(&self, at: &Observation) -> anyhow::Result<Option<u64>> {
+        let evidence =
+            at.lifecycle.as_ref().context("the exit's checkpoint requires a pinned canonical observation")?;
+        let block = BlockId::hash_canonical(evidence.block_hash);
+        let vault = Address::from(self.domain.vault.0);
+        let started = self.call(vault, exitStartedAtCall {}.abi_encode(), block).await?;
+        if exitStartedAtCall::abi_decode_returns(&started)? != 0 {
+            let seq = self.call(vault, exitSeqCall {}.abi_encode(), block).await?;
+            return Ok(Some(exitSeqCall::abi_decode_returns(&seq)?));
+        }
+        let store = store::address(self.domain.vault);
+        let past = self.call(store, latestPastWindowCall {}.abi_encode(), block).await?;
+        let past = latestPastWindowCall::abi_decode_returns(&past)?;
+        Ok(past.found.then_some(past.seq))
     }
 
     /// The store's `payableFrom(seq)` at `block`: zero for a seq it holds no checkpoint at.

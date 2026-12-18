@@ -96,7 +96,7 @@ async fn a_claimable_checkpoint_whose_window_cannot_be_read_names_no_time_and_wa
     let held = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
     poster.chain.times.lock().unwrap().insert(5, held);
     *poster.chain.window_fail.lock().unwrap() = 2;
-    let unread = LatestCheckpoint { seq: 5, claimable: true, payable_from: None };
+    let unread = LatestCheckpoint { seq: 5, claimable: true, payable_from: None, exit_seq: None };
     assert_eq!(poster.vault_checkpoint().await, Some(unread), "still claimable, with no time");
     assert_eq!(poster.vault_checkpoint().await, Some(unread));
     let read = LatestCheckpoint { payable_from: Some(1_800_003_600), ..unread };
@@ -105,4 +105,19 @@ async fn a_claimable_checkpoint_whose_window_cannot_be_read_names_no_time_and_wa
     assert_eq!(lines_at(&logs, "WARN", "challenge window cannot be read"), 1, "{}", logs.text());
     assert_eq!(lines_at(&logs, "DEBUG", "challenge window could not be read"), 1);
     assert_eq!(lines_at(&logs, "INFO", "challenge window is read again"), 1, "its recovery once");
+}
+
+#[tokio::test]
+async fn the_latest_checkpoint_names_the_exits_checkpoint_and_a_failed_read_names_none_while_the_rest_stands() {
+    let (poster, _) = fixture();
+    let held = CheckpointTimes { seq: 5, payable_from: 1_800_003_600, uncapped_from: 1_800_086_400 };
+    poster.chain.times.lock().unwrap().insert(5, held);
+    let exit_of = |latest: Option<LatestCheckpoint>| latest.expect("a checkpoint is posted").exit_seq;
+    // None past its window yet, then one named, then the read failing, which leaves the rest of the answer standing.
+    assert_eq!(exit_of(poster.vault_checkpoint().await), None);
+    *poster.chain.exit_checkpoint.lock().unwrap() = Some(3);
+    assert_eq!(exit_of(poster.vault_checkpoint().await), Some(3));
+    *poster.chain.exit_fail.lock().unwrap() = true;
+    let failed = poster.vault_checkpoint().await.expect("the checkpoint still reads");
+    assert_eq!((failed.exit_seq, failed.seq, failed.claimable), (None, 5, true));
 }
