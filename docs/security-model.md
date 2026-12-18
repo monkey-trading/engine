@@ -67,6 +67,9 @@ This page uses these terms:
 - **Stream frame and chain point.** A frame is one message on the API's WebSocket stream. A chain
   point is the enclave's ML-DSA-65 signature that covers every frame before it. It travels with a
   frame, or alone as a bare point.
+- **Operator registry.** The operator registry is the contract that records the candidates and
+  elects the operator. A candidate's admin key is the key pair, an address and an ML-DSA-65 key,
+  that signs its administrative instructions while it is the operator.
 - **Operators.** A candidate is an operator registered for election. A rotation set is the group of
   elected candidates, its members, among whom the daily turns rotate. A standby key is a key that a
   member's enclave seals, which a promotion can install as the vault's signing key. A standby is a
@@ -143,9 +146,9 @@ Known limits:
     [promotion](#liveness-and-promotion).
 - While responses are unsigned, a signed stream connection closes. A connection that carries
   [log heads](#the-published-log) stays open, and sends the heads without frames.
-- The attestation, its collateral, the public archive and the health check are unsigned. The
-  collateral is the processor vendor's certificate chain and revocation list that verify the
-  attestation. These are unsigned because they prove themselves or carry nothing to rely on.
+- The attestation, its vendor collateral, the public archive and the health check are unsigned.
+  The vendor collateral is the processor vendor's certificate chain and revocation list that verify
+  the attestation. These are unsigned because they prove themselves or carry nothing to rely on.
 - The time that a response carries is the trading server's clock, which signed Roughtime readings
   discipline, as [the enclave's clock](#the-enclaves-clock) describes. It is signed only while it
   lies within `time.max_drift` of trusted time, which is 15 seconds in production. It is therefore
@@ -267,7 +270,19 @@ The [trading rules](trading-rules.md) explain the trading terms used below. In b
 - The mark is the price at which the engine values open positions.
 - A basis point (bps) is a hundredth of a percent.
 - A markout is how far the reference price moves in the seconds after a trade. The toxicity score
-  is built from markouts.
+  is built from markouts. Its tiers set the extra spread that an account pays as its score rises.
+- A market's closing spread cap is the most spread that closing a position in that market can pay.
+- A stress level is a step by which the engine widens spreads when prices move fast or the house's
+  risk rises. The house loss trigger raises it when the house's loss to its clients over the
+  trailing day passes a threshold.
+- The financing markup is the charge above the benchmark rate that a position pays for each day
+  that it is held.
+- The profit fee is a share of a closed position's gain. It falls along the fee curve as the
+  position's holding time grows.
+- An account's volume tier follows its trading volume over 30 days, and sets its spreads, margin
+  floors and limits.
+- A reward period is the ten-minute period over which the engine allocates MONKEY emissions.
+- An option series is a call or a put on one underlying, at one strike and one expiry.
 - An offset group is a set of markets whose positions can offset each other under portfolio margin.
   A loading weights each market's exposure in its group. A residual shock is the move assumed in
   each market beyond the group's common move. On matched exposure, it reduces the group's credit. A
@@ -319,9 +334,9 @@ A classical release, below, is a release that does not support the operator's ML
   The holder reads that id where it reads the address: in the named operator's pair, or in the
   turn's member's candidacy.
 - A holder asks a successor for an admission's ML-DSA-65 signature when its configuration names the
-  operator's ML-DSA-65 key or an operator registry. The challenge, the admissions, the secrets
-  bundles and the instructions keep the form that a classical release reads while both of these
-  hold:
+  operator's ML-DSA-65 key or an operator registry. The holder's handover challenge, the admissions,
+  the secrets bundles and the instructions keep the form that a classical release reads while both
+  of these hold:
   - no configuration names either of them;
   - `engine admin` signs from a key file alone.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
@@ -524,9 +539,9 @@ A classical release, below, is a release that does not support the operator's ML
   with positions on the other.
 - The portfolio requirement is never above the per-position one. It is never below each group's
   floor share of the requirement on that group's matched exposure.
-- A close-out closes one step at a time. Each step closes the position or group whose closing
-  restores the account with the least value closed. A group's positions close together while all of
-  them can trade.
+- A close-out closes one step at a time. Each step closes the position or group whose closing brings
+  the account's equity back to its close-out level with the least value of positions closed. A
+  group's positions close together while all of them can trade.
 - Each step is assessed at the stress level and the volume tier at which its own trades execute. A
   group's later positions are assessed at the house's net asset value and at the volume tier, both
   as the group's earlier trades leave them. The net asset value is valued at the marks.
@@ -542,10 +557,11 @@ A classical release, below, is a release that does not support the operator's ML
 - New risk and withdrawals are checked against the same requirement at initial bands. Each band is
   at least the account's tier floor. A group is credited nothing while a market in the group in
   which the account holds a position cannot trade.
-- An order that only reduces a position is checked against that requirement only when it would raise
-  the requirement. The requirement is then calculated with every group's credit kept, including the
-  credit of a group whose market cannot trade. A close-all request, a triggered order, a take profit
-  or stop loss, and a close-out are never checked against it.
+- Whether an order that only reduces a position raises the requirement is judged with every group's
+  credit kept, including the credit of a group whose market cannot trade. Only when it does is the
+  account's equity checked against the initial requirement, which credits nothing to such a group. A
+  close-all request, a triggered order, a take profit or stop loss, and a close-out are never
+  checked against it.
 - These are in scope:
   - an account left open below its close-out level after an instruction;
   - a close-out of an account above that level;
@@ -877,8 +893,8 @@ after that checkpoint, built up from every entry before it. It is made of these 
 
 - the instruction count;
 - the running digest of every instruction, and the latest instructions' digests;
-- the number of checkpoints, and the collateral accounting that each checkpoint reconciles with
-  custody;
+- the number of checkpoints, and the checkpoint accounting, which reconciles cash, unpaid
+  approvals, distributions and pending or held deposits with the vault's records at each checkpoint;
 - how far the genesis instructions have applied;
 - the protocol activations, and the sequence number of the latest parameters;
 - every checkpoint's signing key and root;
@@ -1151,10 +1167,10 @@ about 40 CPU-seconds to load each day's snapshot and compute its state root. Tha
 CPU-seconds in all. The projection assumes that each range keeps about 1.6 cores busy, as one
 replaying alone does.
 
-The default runs one range for every two physical cores, ten here, each taking the next day as it
-finishes. A range replays no faster than one core applies its instructions. More cores therefore
-shorten the replay only while there are days to share among them, and ranges that slow each other
-lengthen it.
+By default the replay runs one range for every two physical cores, which is ten ranges here. When a
+range finishes, it takes the next day. A range replays no faster than one core applies its
+instructions. More cores therefore shorten the replay only while there are days to share among them,
+and ranges that slow each other lengthen it.
 
 At 10,000 accounts, an hour of flow replayed whole in 78 seconds. It replayed in eight ranges on
 seven jobs in 32 seconds, on a shared machine.
@@ -1432,9 +1448,9 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - A host that times a crash there can delay those entries until then. It cannot erase or reorder any
   of them by doing so, and the delayed entries are written afterwards.
 - **A standby's check.** A standby is a trading server that follows the operator's signed stream
-  into a copy of the log, and it does compare. It takes an instruction only when its seal continues
-  the copy, and is the followed enclave's, or one that a checkpoint in the copy names. History
-  sealed before a handover therefore still extends the copy.
+  into a copy of the log. It compares the operator's stream with its copy. It takes an instruction
+  only when its seal continues the copy, and is the followed enclave's, or one that a checkpoint in
+  the copy names. History sealed before a handover therefore still extends the copy.
 - Each stream that a standby resumes must first repeat the copy's last instruction and every entry
   after it exactly. Each signature and signing key is compared as the bytes it holds.
 - **A standby's cold start.** A standby backfills completed segments from the archive, its bucket
@@ -1468,7 +1484,7 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The rollback file is host storage. A start honours it only when three things hold:
   - the log holds its checkpoint at its root. Where the log holds no checkpoint at its sequence
     number, as after a promotion's cut, the log holds a `pq` seal there instead;
-  - the instruction there carries its timestamp;
+  - the instruction at that sequence number carries the timestamp that the rollback file names;
   - only the trading server's own administrative instructions follow.
 - A host that forges a rollback file can hold the markets in their windows, as stopping the server
   would, and name that span in the notice. A host that deletes the file before the start leaves the
@@ -1702,11 +1718,11 @@ Known limits:
   server then stops at that range with `archive_object_mismatch`, and none uploads a second version
   of it.
 - A holder of the bucket's keys can create an object at a key that the trading server has yet to
-  write. The bucket's lock then keeps that object there. Only the deployment's owner and its members
-  hold the keys.
-- For a range whose key holds such an object, the trading server never counts the range as
-  archived, raises `archive_object_mismatch`, and uploads nothing past it. It keeps the log on its
-  host, and readers reject the object when they replay it.
+  write, and the bucket's lock then keeps that object there. Only the deployment's owner and its
+  members hold the keys.
+- When a range's key holds an object that another party created early, the trading server never
+  counts the range as archived. It raises `archive_object_mismatch`, uploads nothing past the range,
+  and keeps the log on its host. Readers reject the object when they replay it.
 - A segment file that the host altered or removed before its range's upload fails the listing check.
   The trading server uploads nothing past it until the file is restored.
 - The trading server redirects a listed segment that its host no longer holds, whether or not its
@@ -1731,10 +1747,11 @@ Known limits:
   meet a stale `404` from a cache for a range below that. It then fails, naming both objects, until
   the cache's entry expires.
 - A holder of the bucket's keys can create a tail's object first, at a key that a reader derives
-  from the vault. The lock keeps that object there. The trading server raises
-  `archive_object_mismatch` and uploads no more of that tail.
-- A reader's replay rejects the object, so the bucket alone no longer serves that checkpoint. Only
-  the deployment's owner and its members hold the keys.
+  from the vault, and the lock keeps that object there. Only the deployment's owner and its members
+  hold the keys. The trading server then raises `archive_object_mismatch`, and uploads no more of
+  that tail.
+- A tail object that a holder of the bucket's keys created early is rejected by a reader's replay.
+  The bucket alone therefore no longer serves that checkpoint.
 
 ## Deposits
 
@@ -1891,9 +1908,8 @@ Known limits:
   proof of the canonical receipt, or withdrawal finality, releases each lock independently.
 - Missing or ambiguous historical identity keeps that principal locked, with a Critical alert. An
   adopted receipt takes the normal reversal path.
-- Before it opens the log for writing, recovery will not sign a stranded legacy approval that
-  consumes unresolved principal. Recovery will not sign such an approval until an independent proof
-  of finality succeeds.
+- Before it opens the log for writing, recovery signs a stranded legacy approval that consumes
+  unresolved principal only once an independent proof of finality succeeds.
 - Inherited unsigned approvals keep their authenticated approval prefix across activation. Later
   funding needs checkpoint coverage of its own sequence before its signature is released. A proof of
   finality authorizes only the inherited obligations that it proves safe, and never applies cash
@@ -2477,10 +2493,11 @@ Known limits:
 - The engine cannot check that an award's advisory is real and published, that its severity is
   right, or that two advisories do not describe one finding. The voters judge those, and the vote is
   only as independent as the stake behind it.
-- A proposal opens only while rotation is on and a rotation set applies, and only a member of that
-  set proposes it. It then takes votes from that set's members, at the weights that the set adopted,
-  until its window closes. It takes votes only while rotation is on. It passes when the yes weight
-  first passes two thirds.
+- A proposal opens only while rotation is on and a rotation set applies. Only a member of that set
+  proposes it.
+- A proposal takes votes from that set's members, at the weights that the set adopted, until its
+  window closes, and only while rotation is on. It passes when the yes weight first passes two
+  thirds.
 - A proposal can therefore pass after a later set with no members has taken effect. The engine
   records the pass while rotation is on and any set applies, with members or none.
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
@@ -2490,18 +2507,17 @@ Known limits:
   is at or below the liquidity floor, or nobody is staked, the queue waits.
 - The minter counts released emissions by the block's time, and the engine allocates them by its
   sequenced time. A claim of a reward period's allocation, in a block whose time is before that
-  period's end, waits for a later block.
-- That wait happens only while Arbitrum's block time trails the engine's trusted time by more than
-  it takes to post and claim the checkpoint.
+  period's end, waits for a later block. That wait happens only while Arbitrum's block time trails
+  the engine's trusted time by more than it takes to post and claim the checkpoint.
 - Arbitrum's sequencer may set block times ahead of the engine's, within the limit that the chain
   allows it. The minter then releases the reward periods that end in that lead before the engine
   allocates them, and a false root could mint them early.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. A
   strict majority of providers may have log backends that lag behind their own header at the
-  window's end. If all of them return the same range without some block's every event, the mirror
-  passes that block.
-- Reading every block's header, whose logs bloom flags any mirrored event, would catch this, at one
-  header read per Arbitrum block.
+  window's end.
+- If all of those providers return the same range without some block's every event, the mirror
+  passes that block. Reading every block's header, whose logs bloom flags any mirrored event, would
+  catch such a missing event, at one header read per Arbitrum block.
 
 ## Binary options
 
@@ -2560,9 +2576,9 @@ What the engine guarantees:
   price or an order sequenced while an expiry is being paid therefore waits behind one such batch at
   most.
 - A strike whose holders are not all paid stays listed, its market counting only the holdings left.
-  From the first of those ticks, it is marked at what a yes contract pays, 1 or 0. The house's net
-  asset value and the exit therefore value a holding not yet paid at its payout, whichever tick pays
-  it.
+  From the first of those ticks, it is marked at what a yes contract pays, 1 USDC or 0 USDC. The
+  house's net asset value and the exit therefore value a holding not yet paid at its payout,
+  whichever tick pays it.
 
 Limits:
 
@@ -2889,8 +2905,13 @@ attests the other, over a challenge fresh to the connection.
 
 Neither the keys nor the delivered secrets go to an enclave of that release unless its request
 carries the signature of the standby key that it sealed. That key must be the successor's promotable
-key, or an admission by the key that answers for the successor must name it, as
-[elections and daily turns](#elections-and-daily-turns) describes.
+key, or an admission must name it, as [elections and daily turns](#elections-and-daily-turns)
+describes. The key that answers for the successor signs the admission. That key is one of these:
+
+- for a turn's member, the turn's admin key;
+- while rotation is on and no turn names the operator, the admin key of the operator that the
+  registry names, read through the custody quorum;
+- while rotation is off, the operator key that the holder's log holds.
 
 An enclave takes a peer's quote, in a handover, a standby key's vouch or a log check, only from a
 CPU model that its attested configuration's `[[tee.cpu_models]]` lists. Those are the release
@@ -2926,9 +2947,9 @@ The handover endpoint is public. The holder therefore sends each connection its 
 and serves the requests one at a time. One address holds at most two of its 64 connections. A
 connection that sends no request within five seconds of its challenge is dropped.
 
-When both of a new connection's own address's places are taken, the holder drops the older of that
-address's connections that has not yet sent its request. That frees the place that the new
-connection needs, even when every place is taken. When every place is taken and the address has a
+A new connection may come from a source address that already holds its two connections. The holder
+then drops the older of those two that has not yet sent its request. That frees the place that the
+new connection needs, even when every place is taken. When every place is taken and the address has a
 place left, the holder drops the oldest connection that has not yet sent its request. Either way, it
 then admits the new one.
 
@@ -2953,9 +2974,9 @@ While the custody providers' latest agreed block shows a turn naming the operato
 the successor's release itself, and the endpoint can only reject the request.
 
 At the endpoint's block, the custody providers also read the registry's rotation switch and the
-operator that it names. These answer for a successor that no turn names. The delivered secrets move
-only once the endpoint and the custody providers each read the registry's rotation switch off, both
-at the finalized block and at the latest.
+operator that it names. These decide which key answers for a successor that no turn names. The
+delivered secrets move only once the endpoint and the custody providers each read the registry's
+rotation switch off, both at the finalized block and at the latest.
 
 ### Delivered secrets
 
@@ -2984,8 +3005,8 @@ Known limits:
 - A release with X-Wing takes the keys under DHKEM(X25519) in one handover only. That handover is
   from a running release without X-Wing. It takes the keys and the delivered secrets in that
   release's format, and raises the Warning `handover_classical_kem`.
-- A quantum computer that recorded that handover could read them. The keys are classical keys, which
-  it reads from their public halves anyway. The delivered secrets are rotated after that handover.
+- A quantum computer that recorded that classical handover could read the keys and the delivered
+  secrets in it. The keys are classical keys, which it reads from their public halves anyway. The delivered secrets are rotated after that handover.
 - X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`. None of these has had
   a paid or independent audit.
 - The `x-wing` crate describes itself as implementing draft-connolly-cfrg-xwing-kem-06. `hpke`'s
@@ -3005,7 +3026,8 @@ Known limits:
 - Each CPU model's floor is only as current as the release that sets it. A fix that AMD ships after
   the release, with a higher version for the model, is enforced only by a new release with a higher
   floor.
-- An enclave holds a peer to that floor, not to its own platform's versions. A peer of the same
+- An enclave holds a peer to the CPU model's floor in the release, not to its own platform's
+  versions. A peer of the same
   model whose firmware is behind the holder's, but at or above the floor, is therefore admitted.
 - The configuration and the release manifest carry the CPU model table separately, because the
   manifest cannot name the configuration whose hash it lists. If they differ, a verifier and an
@@ -3101,9 +3123,10 @@ sample, and every 10 seconds between them.
   a gap in samples.
 - The clock runs at a rate fitted across the last three hours of samples, within 0.5% of monotonic
   time's rate.
-- Each sample places true time within one whole second. True time can only have moved since each
-  sample at a rate within 0.5% of monotonic time's. The last 30 minutes of samples therefore allow
-  only a range of current times.
+- The discipline models each sample by the whole second that its Roughtime reading names. It assumes
+  that true time can only have moved through each of those seconds at a rate within 0.5% of
+  monotonic time's. The last 30 minutes of samples therefore allow only a range of current times.
+  This model is apart from each sample's own uncertainty, which `time.max_drift` limits.
 - The clock slews, at no more than 0.25%, towards the times that lie within half a second of every
   time in that range.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
@@ -3489,8 +3512,8 @@ it, and then drops that address's other candidates.
 A candidate under which no seal verifies is never adopted, conflicts with no identity, and is never
 counted as cover. Several candidates wait at once. A host may put a `signer` line where nothing
 binds the log's lines. Such places are an archive's or a mirror's copy, the part of a log before the
-enclave's first MAC, or a copy that another signing key wrote. Such a line blocks no genuine key,
-and gives none of its own.
+enclave's first MAC, or a copy that another enclave wrote under its signing key. Such a line blocks
+no genuine key, and gives none of its own.
 
 The replay state of a daily snapshot from which a replay goes on carries the ML-DSA key adopted for
 each signing address, and the candidates waiting at its checkpoint. The adopted keys are held to the
@@ -3546,9 +3569,9 @@ A log with no MAC or seal of its own, but with such a checkpoint, is cut back to
 with a warning and no alert. An example is an earlier release's log whose checkpoint the vault
 holds. The exception is when the posted log head names a later sequence number.
 
-When another signing key wrote that checkpoint, the MAC that signing key wrote right after it stays,
-as every follower's copy of that signing key's log holds it. An example is a standby's takeover copy
-on which a new key starts.
+When another enclave signed that checkpoint, the MAC that the other enclave wrote right after it
+stays, as every follower's copy of the other enclave's log holds it. An example is a standby's
+takeover copy on which a new key starts.
 
 To find its own last MAC that verifies, the start scans forward from the earliest place in the
 newest segments where the log's hash chains bind every command before it. That place is the log's
@@ -3576,8 +3599,7 @@ verify.
 The replay requires that the log end at one of these:
 
 - one of the enclave's MACs;
-- an anchored checkpoint or, when another signing key wrote it, that signing key's MAC right after
-  it;
+- an anchored checkpoint or, when another enclave signed it, the other enclave's MAC right after it;
 - the log's start.
 
 A tail or a line that the host writes between the cut and the replay is therefore rejected too. The
@@ -3601,11 +3623,16 @@ signing key's command must end on its clean seal.
 
 ### Log heads, confirmations and promotions
 
-Each of these names only a command that has a clean seal: a posted log head, a head that the
-operator signs at its log's tip, and a member's confirmation. This rule applies once the log shows
-that the signing address seals. It shows that once a seal from that address verifies, or once an
-ML-DSA key for that address is adopted. A `signer` entry's candidate key, or a seal that no key
-verified, does not count, because a host or a mirror can make one.
+Each of these names only a command that has a clean seal:
+
+- a posted log head;
+- the newest head that the trading server has released, which the operator's liveness checks read;
+- a member's confirmation.
+
+This rule applies once the log shows that the signing address seals. It shows that once a seal from
+that address verifies, or once an ML-DSA key for that address is adopted. A `signer` entry's
+candidate key, or a seal that no key verified, does not count, because a host or a mirror can make
+one.
 
 A promotion goes on from the outgoing signing key's last such seal, which keeps every run end in the
 log sealed. The promoted member cuts its copy back to it, dropping the failed operator's commands
@@ -3759,8 +3786,8 @@ Known limits:
 - A journal MAC binds only the lines of the enclave's own runs of writes. Some lines are bound on
   disk by the commands' seals and links alone:
   - the lines of a log before its first MAC, as a release from before the journal wrote them;
-  - the lines of a copy that another signing key wrote before this enclave took it at a promotion or
-    a takeover. The exception is the lines since the copy's last MAC, which a promotion's sealed end
+  - the lines of a copy that another enclave wrote before this enclave took it at a promotion or a
+    takeover. The exception is the lines since the copy's last MAC, which a promotion's sealed end
     binds;
   - the lines of an archive or a mirror.
 - A `signer` line that a host puts there is a candidate key under which no seal verifies, so it is
@@ -3978,17 +4005,18 @@ Known limits:
 - Votes for a listed candidate without a promotable standby key count towards the quorum's total.
   They are not part of the total from which a candidate's eligibility share is measured. Enough of
   them keep election closes below the quorum.
-- Each such election close adopts no one by votes. It keeps the latest set, less three kinds of
-  member.
-- Such an election close drops a member no longer listed under its adopted keys, a member whose
-  self-bond is below the minimum, and a member with no votes. It keeps the rest at weights no higher
-  than their votes.
-- Such an election close adds no candidate, until that candidate holds a key or the votes move.
+- An election close below the quorum adopts no one by votes. It keeps the latest set, less three
+  kinds of member.
+- An election close below the quorum drops a member no longer listed under its adopted keys, a
+  member whose self-bond is below the minimum, and a member with no votes. It keeps the rest at
+  weights no higher than their votes.
+- An election close held below the quorum in this way adds no candidate. That lasts until the
+  candidate without a promotable standby key holds one, or the votes move.
 - An election close reads the votes at the moment it runs, so stake delegated only for one election
   close counts in full.
 - Enough such stake behind one candidate can make the quorum for an election close that adopts that
-  candidate by votes. That election close then puts the other candidates under the eligibility
-  share, so that candidate can be the whole set for as long as that set applies.
+  candidate by votes. That candidate is the whole set only if the stake also dilutes every other
+  candidate below the eligibility share. That set then applies for as long as it is in effect.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality. So does the handover
@@ -4168,9 +4196,10 @@ Known limits:
   range that starts after that checkpoint.
 - A member answers another's question only for a range that starts after that checkpoint. The
   question names the range, under the asking enclave's signature.
-- A member starts from a snapshot from before the turns of the member in office. That is where the
-  last check's range starts, while each check counts. Its own check, at the first turn that it
-  takes, therefore counts.
+- A member starts from a snapshot taken before the turns of the member in office began. While each
+  check counts, the last check's range starts where those turns began, after the snapshot. The
+  member's replay from the snapshot therefore covers that range, and its own check at the first turn
+  that it takes counts as the log check.
 - After a check that did not count, the range may start earlier. With two members in the set,
   payouts then wait until the set changes, as after any check that does not count.
 - A trading server set up to take no turns signs no withdrawal while the check applies, and raises
@@ -4521,17 +4550,17 @@ Known limits:
 - The chain learns of a handover only from the taker's first head. A member that the draw or a skip
   named for a turn may take the keys and get no head included. It then leaves the earlier holder
   named as the key holder.
-- The promotion that follows can then name the silent member ahead of the members that it kept out.
+- A promotion after such a take can name the member that took the keys without a head ahead of the
+  members that it kept out.
   It records the earlier holder as having held the turn's keys.
-- One head of the silent member that is included makes it the key holder, and a promotion then
+- One included head of a member that took the keys silently makes it the key holder, and a promotion then
   passes it. The member took a turn to which it was entitled, and the chain cannot observe an
   off-chain handover. Taking a turn with no head included is therefore not counted against it.
 - A newest verified head whose release belongs to no candidate leaves the key holder unknown. Skips
   and promotions are then rejected with `KeyHolderUnknown`, for which a member's liveness caller
-  raises `liveness_key_holder_unknown`.
-- That lasts until a member takes the keys, or until the timelock approves that release for the
-  candidate whose enclave runs it.
-- Only the timelock can cause this. While rotation is off, it would have to name on the vault a
+  raises `liveness_key_holder_unknown`. That lasts until a member takes the keys, or until the
+  timelock approves that release for the candidate whose enclave runs it.
+- Only the timelock can make the newest verified head's release belong to no candidate. While rotation is off, it would have to name on the vault a
   release that it never approved or installed for a candidate. The enclave that runs that release
   would then keep the keys into the turns.
 
@@ -4696,7 +4725,7 @@ Known limits:
 
 - The watcher only raises alerts. It proves nothing on chain and starts no challenge. An alert is
   therefore acted on only as fast as the person who reads it.
-- The guardian's pause and retirement are the only response.
+- The guardian's pause and retirement are the only response to a watcher's alert.
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
@@ -4709,7 +4738,7 @@ Known limits:
   number. It uses the log's checkpoint entry, or the root that the replica takes as it passes that
   sequence number.
 - A sequence number that the replay has passed with no entry, and that the watcher was not asked for
-  in time, shows no root. It raises `watch_root_mismatch`, naming that.
+  in time, shows no root. The watcher then raises `watch_root_mismatch`, naming that sequence number.
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.
