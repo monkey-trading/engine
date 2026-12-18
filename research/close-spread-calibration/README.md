@@ -5,13 +5,20 @@ does to the trading settings. This cap is the market's close-spread ceiling. Thi
 high each ceiling must be so that the trading server can charge for closing a position what the
 market's pricing risk justifies, and nothing more.
 
-The study proposes a ceiling for each of the 34 launch markets, and the launch genesis,
-`config/production-genesis.toml`, carries every one of them. In basis points (bps), where one basis
-point is one hundredth of one percent, the ceilings are 30 to 35 bps on crypto, 17 bps on FX, 18 to
-19 bps on indices, 23 bps on commodities and 23 to 27 bps on shares. The pricing risk the study
-measures sets three of them, those of BTC-USD, ETH-USD and SOL-USD. The other 31 sit at their floor,
-which is the most the launch settings can charge for closing a position in the market's first spread
-band. [results/report.md](results/report.md) gives every market's figures.
+The study proposes a ceiling for each of the 34 launch markets. The launch genesis,
+`config/production-genesis.toml`, carries every one of them. The ceilings are measured in basis
+points (bps), where one basis point is one hundredth of one percent:
+
+- 30 to 35 bps on crypto;
+- 17 bps on FX;
+- 18 to 19 bps on indices;
+- 23 bps on commodities;
+- 23 to 27 bps on shares.
+
+The pricing risk that the study measures sets three of them, those of BTC-USD, ETH-USD and SOL-USD.
+The other 31 sit at their floor. The floor is the most that the launch settings can charge for
+closing a position in the market's first spread band. [results/report.md](results/report.md) gives
+every market's figures.
 
 ## Results
 
@@ -28,9 +35,9 @@ band. [results/report.md](results/report.md) gives every market's figures.
 | The other 14 shares | 13.7 to 16.1 bps | 23 bps | Floor | 2.3% |
 
 The ceilings differ by asset class mainly because the launch price rules allow the venues' quotes to
-differ by different amounts: 5 bps on FX, 10 bps on indices, commodities and shares, and 25 bps on
-crypto. Volatility matters much less. Doubling the volatility input raises 3 of the 34 ceilings, by
-at most 5 bps, and the floor absorbs the change in the other 31.
+differ by different amounts. The limit is 5 bps on FX, 10 bps on indices, commodities and shares,
+and 25 bps on crypto. Volatility matters much less. Doubling the volatility input raises 3 of the 34
+ceilings, by at most 5 bps, and the floor absorbs the change in the other 31.
 
 ### Validation
 
@@ -44,18 +51,21 @@ tail.
 
 The study's objective keeps each ceiling within 30% of the market's smallest initial margin. The 30%
 limit is an assumption of the study, not a rule of the engine. Every proposed ceiling is at most 38%
-of that margin. ETH-USD exceeds the limit at 35%, because its need sets its ceiling. FX, at 34%, and
-the indices, at 36% to 38%, exceed it because their floors do. A floor is the launch settings' own
-charge for closing a first-band position at the top stress level. The engine refuses a ceiling below
-that charge, so only lower launch spreads or stress minimums could bring those markets within the
-limit.
+of that margin.
+
+ETH-USD exceeds the limit at 35%, because its need sets its ceiling. FX, at 34%, and the indices, at
+36% to 38%, exceed it because their floors do. A floor is the launch settings' own charge for closing
+a first-band position at the top stress level. The engine refuses a ceiling below that charge. Only
+lower launch spreads or stress minimums could therefore bring those markets within the limit.
 
 ### Price gaps
 
 A price jump over a gap, a market closure or a futures roll is not a spread. Such a jump moves
 margin and close-out risk, and `results/ceiling_effects.csv` shows that a spread on closing cannot
-repair it. In a 5% gap on EUR-USD with no house capital, an uncapped close charge of 105 bps cuts
-the house's shortfall by a fifth to a third, and costs the trader about six times as much. The
+repair it.
+
+Consider a 5% gap on EUR-USD with no house capital. An uncapped close charge of 105 bps cuts the
+house's shortfall by a fifth to a third, and costs the trader about six times as much. The
 engine's stress levels already widen spreads during fast moves. A ceiling that moved with volatility
 would be one the operator could adjust, so the study does not propose one.
 
@@ -78,10 +88,12 @@ recommends:
 The study priced a grid of reversals, with 6 position sizes and 4 opening fractions for each market
 and stress level. The engine would refuse none of them at the calm level, 0.7% at the elevated level
 and 34.8% at the top level. By asset class at the top level, it would refuse 21% on commodities, 7%
-on crypto, 54% on shares, none on FX and 4% on indices. Closing the same positions outright exceeds
-the ceiling, and is charged the ceiling instead, in none of the cases at the calm and elevated
-levels and in 31.4% at the top level. The grid is not a distribution of real trades. If every
-ceiling sat at its market's floor, the refused shares would be 0.0%, 0.7% and 37.0%.
+on crypto, 54% on shares, none on FX and 4% on indices.
+
+Closing the same positions outright exceeds the ceiling, and is charged the ceiling instead, in
+31.4% of the cases at the top level. It does so in none of the cases at the calm and elevated
+levels. The grid is not a distribution of real trades. If every ceiling sat at its market's floor,
+the refused shares would be 0.0%, 0.7% and 37.0%.
 
 A single ceiling for every market would not work. It would have to be at least 35 bps, which would
 put 13 of the 34 markets above the 30% limit, and cost up to 70% of a market's margin. At the
@@ -99,9 +111,11 @@ index of 589 raw units. `rounding` in `results/ceilings.json` gives the detail.
 The engine charges closing a position a stress minimum and the account's toxicity add-on, and the
 size spread on the part that closes. A close-out does not pay the toxicity add-on. The stress
 minimum and the add-on exist to cover one risk: that the reference price is stale, or off the true
-price, at the moment a client closes. The launch price rules bound that risk for each market. A
-venue's quote may be up to `max_age_ms` old, and the quotes from which the engine takes the median
-may differ by up to `max_divergence_bps`. The study therefore sets:
+price, at the moment a client closes.
+
+The launch price rules bound that risk for each market. A venue's quote may be up to `max_age_ms`
+old, and the quotes from which the engine takes the median may differ by up to
+`max_divergence_bps`. The study therefore sets:
 
 ```
 need    = (max_divergence_bps + 1) + hourly tail move * sqrt(max_age_ms / 1 hour)
@@ -113,18 +127,24 @@ The divergence limit counts whole basis points. `compute_index` truncates the sp
 venues' quotes before comparing it with `max_divergence_bps`, so a market limited to 10 bps admits
 quotes 10.9 bps apart. The need therefore adds one basis point to the limit.
 
-The tail move is the upper end of a weekly block-bootstrap interval, with 200 resamples, around the
-calibration sample's hourly 99th percentile of the move within each bar, from the bar's open to its
-close. The move from the previous bar's close to the bar's open carries session gaps, so the study
-leaves it out and reports it separately. The study scales the hourly move to the one-second quote
-age by the square root of time, which no hourly data can test. One second is 1/60 of an hour on that
+The tail move is the upper end of a weekly block-bootstrap interval, with 200 resamples. The
+interval is around the calibration sample's hourly 99th percentile of the move within each bar, from
+the bar's open to its close. The move from the previous bar's close to the bar's open carries
+session gaps, so the study leaves it out and reports it separately.
+
+The study scales the hourly move to the one-second quote age by the square root of time, which no
+hourly data can test. One second is 1/60 of an hour on that
 scale, so the tail move adds little.
 
 ### The floor
 
 The floor is the launch close charge, below which the engine refuses a ceiling. The charge is the
-widest stress minimum (10 bps) and the top toxicity add-on (5 bps) in the launch genesis, plus the
-market's first spread band at the widest size multiplier (4 times), in tenths of a basis point.
+sum of three parts, in tenths of a basis point:
+
+- the widest stress minimum in the launch genesis, 10 bps;
+- the top toxicity add-on in the launch genesis, 5 bps;
+- the market's first spread band at the widest size multiplier, 4 times.
+
 EUR-USD's first band of 0.4 bps adds 1.6 bps, for a charge of 16.6 bps and a floor of 17 bps. A
 first band of 2 bps adds 8 bps, for a floor of 23 bps.
 
@@ -136,8 +156,8 @@ band's rate and can exceed the ceiling, which then clamps it.
 
 ### The split and its uncertainty
 
-The study splits the data in time before any selection: the first 78 weeks, from 28 October 2024 to
-27 April 2026, for calibration, and the last 24 weeks, to 12 October 2026, for validation. The
+The study splits the data in time before any selection. The first 78 weeks, from 28 October 2024 to
+27 April 2026, are for calibration. The last 24 weeks, to 12 October 2026, are for validation. The
 weekly bootstrap describes the sensitivity of the estimate to sampling, assuming each week is drawn
 from the same distribution. It does not cover error in the proxy data, missing feeds or tails the
 sample has not seen.
@@ -146,37 +166,47 @@ sample has not seen.
 
 The study prices closing and reversing positions with two models in `execution.py`:
 
-- `adjustment` models the pricing of engine revision `41a9ef4a52cb26ac592c5a0e372f610d8d1ba067`,
-  which holds through protocol version V51. A pure reduction of a position pays no size spread. It
-  pays the stress minimum plus the account's toxicity add-on, and a close-out does not pay the
-  add-on. A reversal also pays the size spread on the part that opens, spread over the whole fill,
-  with the stress multiplier on that part only. Bands are in whole basis points. The model leaves
-  out the ceilings themselves. The rounding evidence uses this model.
-- `adjustment_v52` models the pricing of protocol version V52, which the reversal grid uses. Bands
-  are in tenths of a basis point. The part that closes a position pays through the same bands as the
-  part that grows one, over the notional it closes, from the position's size down to what is left.
-  Each band's charge rounds on its own. The costs of the closing and opening parts are summed,
-  multiplied once by the stress level's size multiplier, and divided over the fill. The charge for
-  closing a position outright is clamped to its ceiling before the check that the spread stays under
-  the price, so closing a position always has a price. A reversal whose blended charge exceeds the
-  ceiling is refused, even when that charge reaches the price.
+- `adjustment` models the pricing of the engine at commit
+  [41a9ef4a52cb26ac592c5a0e372f610d8d1ba067](https://github.com/monkey-trading/engine/commit/41a9ef4a52cb26ac592c5a0e372f610d8d1ba067),
+  which holds through protocol version V51. The rounding evidence uses this model.
+  - A pure reduction of a position pays no size spread. It pays the stress minimum plus the
+    account's toxicity add-on, and a close-out does not pay the add-on.
+  - A reversal also pays the size spread on the part that opens, spread over the whole fill, with
+    the stress multiplier on that part only.
+  - Bands are in whole basis points. The model leaves out the ceilings themselves.
+- `adjustment_v52` models the pricing of protocol version V52, which the reversal grid uses.
+  - Bands are in tenths of a basis point. The part that closes a position pays through the same
+    bands as the part that grows one. It pays over the notional that it closes, from the position's
+    size down to what is left.
+  - Each band's charge rounds on its own. The costs of the closing and opening parts are summed,
+    multiplied once by the stress level's size multiplier, and divided over the fill.
+  - The charge for closing a position outright is clamped to its ceiling before the check that the
+    spread stays under the price. Closing a position therefore always has a price.
+  - A reversal whose blended charge exceeds the ceiling is refused, even when that charge reaches
+    the price.
 
 Two fixture files compare the models with the engine's own fills, through `Engine::apply`:
 
 - `fixtures/engine-v17.json` holds 13 vectors that compare `adjustment` with fills at protocol
   versions V17 and V21. They include reversals across bounded size-spread bands in US dollars and
-  euros, a reduce-only clamp, quotes in euros and yen, an index of one raw unit, and a close-out gap
-  that creates bad debt.
+  euros, and a reduce-only clamp. They also include quotes in euros and yen, an index of one raw
+  unit, and a close-out gap that creates bad debt.
 - `fixtures/engine-v52.json` holds 26 vectors that compare `adjustment_v52` with fills at protocol
   version V52, through the order path with account screening. A listed market's bands and stress
-  settings change only after notice, so each vector sets its settings, listing and ceiling before
-  V52 activates. The vectors cover partial closing of positions in every band at the calm, elevated
-  and top stress levels, reversals within and over the ceiling, including one whose blended charge
-  reaches the price, a reduce-only clamp, and positions closed outright whose unclamped charge
-  reaches the price. They also cover close-outs with and without bad debt, quotes in euros and yen
-  with bands below one basis point, bands listed in whole basis points before V52 activates, and
-  adding to a position, which no ceiling bounds. The last vector closes at an index of so few raw
-  units that the clamp rounds the charge down to zero.
+  settings change only after notice. Each vector therefore sets its settings, listing and ceiling
+  before the activation of protocol version V52.
+
+  The vectors cover these cases:
+  - partial closing of positions in every band, at the calm, elevated and top stress levels;
+  - reversals within and over the ceiling, including one whose blended charge reaches the price;
+  - a reduce-only clamp, and positions closed outright whose unclamped charge reaches the price;
+  - close-outs with and without bad debt;
+  - quotes in euros and yen, with bands below one basis point;
+  - bands listed in whole basis points before the activation of protocol version V52;
+  - adding to a position, which no ceiling bounds.
+
+  The last vector closes at an index of so few raw units that the clamp rounds the charge down to
+  zero.
 
 The Python tests and `crates/core/tests/close_spread_calibration.rs` both read these files, which
 are research fixtures kept apart from the protocol's reference logs. Charges round up at nine
@@ -189,9 +219,12 @@ A ceiling must therefore bound the raw adjustment.
 `sweep.py` closes two opposite positions, already open in separate accounts, after one price jump
 that no quote shows. It sweeps candidate close charges from 0 to 100 bps
 (`results/conditional_gap_sweep.csv.gz`). It charges each gain the genesis's base profit fee.
-`results/ceiling_effects.csv` gives, at each market's ceiling and with no cap, the trader's cost in
-basis points, in dollars and as a share of margin, and the house's bad debt and cash shortfall in a
-5% gap.
+
+`results/ceiling_effects.csv` gives these figures in a 5% gap, at each market's ceiling and with no
+cap:
+
+- the trader's cost, in basis points, in dollars and as a share of margin;
+- the house's bad debt and cash shortfall.
 
 ## Data and sources
 
@@ -214,13 +247,21 @@ Raw pulls are not committed. [The source audit](source-audit.md) lists the provi
 zones, checksums and licensing of each source, and what is missing.
 
 `observations.py MANIFEST.json BODY.bin` audits one retained response without network access. Its
-manifest records the exact HTTPS URL, the UTC start and end of the retrieval, the status, flags for
-complete and truncated bodies, the byte count, the SHA-256 hash, the origin and an explicit provider
-format. Trade timestamps from Coinbase and book timestamps from Kraken never fill a client's arrival
-time. Data from Dukascopy also requires an explicit verified price scale, a UTC hour anchor and
-decompression limits. An incomplete input produces no observations and exits with status 2. The
-script never fills forward, suppresses a gap or salvages part of a batch. The original raw captures
-and acquisition scripts are not committed.
+manifest records these values:
+
+- the exact HTTPS URL;
+- the UTC start and end of the retrieval;
+- the status, and flags for complete and truncated bodies;
+- the byte count and the SHA-256 hash;
+- the origin, and an explicit provider format.
+
+Trade timestamps from Coinbase, and book timestamps from Kraken, never fill a client's arrival time.
+Data from Dukascopy also requires an explicit verified price scale, a UTC hour anchor and
+decompression limits.
+
+An incomplete input produces no observations, and exits with status 2. The script never fills
+forward, suppresses a gap or salvages part of a batch. The original raw captures and acquisition
+scripts are not committed.
 
 ## Limits
 
@@ -234,10 +275,11 @@ and acquisition scripts are not committed.
   are not probabilities.
 - The sweep charges every gain the genesis's base profit fee of 10%. The engine charges more on a
   position held for less than 15 minutes, and the sweep's positions are held across the gap for
-  longer than that. A shorter hold pays more fee and leaves the house a smaller shortfall than the
-  sweep shows. At volume tiers 2 and 3 the engine takes 10% and 20% off the base fee on a position
-  held for 15 minutes or more, which leaves the house a slightly larger shortfall. The fee curve and
-  the markout floors are in the pinned inventory, but no ceiling reads them.
+  longer than that. A shorter hold pays more fee, and leaves the house a smaller shortfall than the
+  sweep shows.
+- At volume tiers 2 and 3, the engine takes 10% and 20% off the base fee on a position held for 15
+  minutes or more. That leaves the house a slightly larger shortfall. The fee curve and the markout
+  floors are in the pinned inventory, but no ceiling reads them.
 - The study gives every market's first band the width it has at volume tier 2. Tiers 0 and 1 have a
   narrower first band, so more of their positions reach a higher band when they are closed. Tier
   3 has a wider first band, so fewer of its positions do. The count in `reversal_summary` of
