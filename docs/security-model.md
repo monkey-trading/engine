@@ -131,19 +131,19 @@ Known limits:
 ## Account screening
 
 Before an account's first deposit is credited, or its first order is accepted, the account must sign
-an eligibility declaration. Declarations, orders, closes, withdrawals and payout reissues each need
-a fresh decision of the screening source that the log records. The decision is about the account and
-the client's network address. It must be signed by the authority that the log records, and it must
-name the account.
+an eligibility declaration. Declarations, orders, requests to close positions, withdrawals and
+payout reissues each need a fresh decision of the screening source that the log records. The
+decision is about the account and the client's network address. It must be signed by the authority
+that the log records, and it must name the account.
 
 The engine accepts a decision only while its observation time is within the recorded freshness
 limit of the timestamp that the trading server gives the request. The observation time may be no
 older than that limit, and no more than a second later than that timestamp.
 
 The trading server keeps one decision for each account and client, and attaches it to each of that
-pair's requests while it is fresh. A client is its address, or for IPv6 its /64, as the API's limits
-count it. The trading server asks the source again before the decision runs out, for a pair that
-sent a request within the limit.
+pair's requests while it is fresh. The trading server identifies a client by its network address, or
+for IPv6 by that address's /64 prefix, as the API's rate limits do. The trading server asks the
+source again before the decision runs out, for a pair that sent a request within the limit.
 
 A deposit's decision instead names the deposit that it screens, and backs only that deposit. A
 deposit from a payer confirmed as sanctioned is held uncredited, and the trading server publishes
@@ -285,8 +285,10 @@ A classical release, below, is a release that does not support the operator's ML
   turn's member's candidacy.
 - A holder asks a successor for an admission's ML-DSA-65 signature when its configuration names the
   operator's ML-DSA-65 key or an operator registry. The challenge, the admissions, the secrets
-  bundles and the instructions keep the form that a classical release reads while two conditions
-  hold. No configuration names either of them, and `engine admin` signs from a key file alone.
+  bundles and the instructions keep the form that a classical release reads while both of these
+  hold:
+  - no configuration names either of them;
+  - `engine admin` signs from a key file alone.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108. V108 does not activate before the id is recorded.
 - The engine records the id only beside the address that it names. It records it only while that
@@ -316,8 +318,8 @@ A classical release, below, is a release that does not support the operator's ML
 - A passed vote mirrored from the chain cannot be rejected. A vote that carries such a rotation
   therefore enters the log, and the engine rejects it. A classical release reads that entry
   differently, as it reads any command that a later release adds. At worst, a two-thirds vote of the
-  rotation set puts into the log a command that both releases reject. No handover then clears the
-  id.
+  rotation set puts into the log a command that both releases reject. Once the log records the id,
+  no handover clears it.
 - Under protocol version V108 and later, an election, an installation or a daily turn that names
   another address alone is rejected when it comes due. The event is `election_refused`,
   `installation_refused` or `turn_refused`. When several come due at once, each has its own event,
@@ -334,10 +336,10 @@ A classical release, below, is a release that does not support the operator's ML
 
 ### Fees, tiers and financing
 
-- No holding time pays a lower profit fee than at launch. The base fee moves only between its launch
-  value and one and a half times that value. The fee curve moves only to one that is at or above the
-  launch curve at every holding time, and that reaches its base rate within 30 minutes at most. Each
-  change takes effect after seven days' notice.
+- At no holding time is the profit fee rate lower than at launch. The base fee moves only between
+  its launch value and one and a half times that value. The fee curve moves only to one that is at
+  or above the launch curve at every holding time, and that reaches its base rate within 30 minutes
+  at most. Each change takes effect after seven days' notice.
 - When you add to a position, its opening time becomes a size-weighted average. In that average, the
   part already held counts as no older than the last holding time of the curve that the log launched
   with. This holds whatever curve is current.
@@ -1008,8 +1010,8 @@ replay does, checking these:
 
 The start takes on trust the state and the replay state at the snapshot's checkpoint. It takes them
 on the word of the pair that signed that checkpoint. The log after the checkpoint is checked as
-before. A posted log head at or below the checkpoint is bound to the running digest that the
-snapshot carries.
+described above. A posted log head at or below the checkpoint is bound to the running digest that
+the snapshot carries.
 
 A snapshot whose signature, root or checkpoint does not pass is passed over for the next newest,
 three at most. A snapshot whose state's root or replay state then does not check gives way to a
@@ -1268,7 +1270,7 @@ quorum. It will not start on a log that lacks that head. It then raises the Crit
 `log_rollback`, naming the missing range or the sequence number whose digest differs.
 
 It first checks the head's ML-DSA signature, read from the log that the head's post emitted. A head
-whose signature fails rejects no start. The trading server raises the Critical alert
+whose signature fails does not stop the start. The trading server raises the Critical alert
 `log_head_pq_invalid`. It then checks its log against the signer epoch's newest head whose ML-DSA
 signature `LogHeads` verified instead.
 
@@ -1744,10 +1746,14 @@ matches only the newer one.
 
 ### Release at finality
 
-Principal is therefore released only against the block that the release tag names. It may also be
-released against the scan's end, when the headers above the end, read through the quorum, link it to
-that block. The trading server executes its reads in that block by its hash. A scan that differs
-from the chain to which the tag commits is therefore never released.
+Principal is therefore released only in one of two cases:
+
+- against the block that the release tag names;
+- against the scan's end, when the headers above the end, read through the quorum, link it to that
+  block.
+
+The trading server executes its reads in that block by its hash. A scan that differs from the chain
+to which the tag commits is therefore never released.
 
 The finalised frontier moves only to that block, once the scan covers it. Before it moves, the
 trading server reads these, in that block:
@@ -1831,7 +1837,8 @@ Known limits:
 - Missing or ambiguous historical identity keeps that principal locked, with a Critical alert. An
   adopted receipt takes the normal reversal path.
 - Before it opens the log for writing, recovery will not sign a stranded legacy approval that
-  consumes unresolved principal. It rejects until an independent proof of finality succeeds.
+  consumes unresolved principal. Recovery will not sign such an approval until an independent proof
+  of finality succeeds.
 - Inherited unsigned approvals keep their authenticated approval prefix across activation. Later
   funding needs checkpoint coverage of its own sequence before its signature is released. A proof of
   finality authorizes only the inherited obligations that it proves safe, and never applies cash
@@ -1871,9 +1878,9 @@ trading server records that durably before anything else. It drops the checkpoin
 checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
 
 The trading server's next checkpoint is signed over the same parent, and a restart never posts the
-superseded one again. A checkpoint is superseded only once the block that holds the rejection is
-finalized. Supersession is therefore recorded one finality delay after the checkpoint's timestamp
-falls outside the tolerance.
+superseded one again. A checkpoint is superseded only once a finalized block shows that the vault
+can no longer take it. Supersession is therefore recorded one finality delay after the checkpoint's
+timestamp falls outside the tolerance.
 
 `engine replay` checks each such checkpoint's prefix, points root, timestamp, inputs digest, seal
 link, epoch and assignment against its replay. With `--custody-config`, it also checks them against
@@ -1898,10 +1905,10 @@ checks like a new withdrawal. It is never replaced by a signing-key rotation, on
 restart. A rotation replaces only an authorization that is still usable, and the vault rejects
 retired epochs at once.
 
-The history of accepted checkpoints authenticates historical roots. The immutable history of signing
-key epochs independently authenticates reissues against older roots, during recovery and replay
-against custody. The tail of checkpoints that the vault has not yet anchored still requires the
-current signing key.
+The history of accepted checkpoints authenticates historical roots. The immutable history of signer
+epochs independently authenticates reissues against older roots, during recovery and replay against
+custody. The tail of checkpoints that the vault has not yet anchored still requires the current
+signing key.
 
 Startup, and the release of signed withdrawals, use custody's withdrawal finality tag, independently
 of the credit tag and its confirmation depth. Inclusion in the latest block alone never authorizes a
@@ -1981,7 +1988,8 @@ limits, and nothing changes them after deployment:
 - the day is longer than the window, and at most 7 days.
 
 The exit takes the latest checkpoint whose window has passed, and its period counts from that
-checkpoint's posting. A root that nobody could still challenge is therefore never the exit's.
+checkpoint's posting. The exit therefore takes only a checkpoint whose challenge window watchers
+have had in full.
 
 The trading server signs each authorization once its checkpoint is final. Its payouts endpoint,
 `/v1/accounts/{address}/payouts`, names, for each authorization, when its checkpoint's window ends,
@@ -2147,7 +2155,7 @@ A release belongs to the first candidate that the timelock approves it for, or i
 deployment's release belongs to the deployment's operator. The registry rejects a release for any
 candidate but its own.
 
-### The signer
+### The signing key
 
 The timelock installs the vault's signing key, a pair of the enclave's address and its ML-DSA-65
 key's id. While rotation is on, it can install only the enclave address that the current operator
@@ -2290,7 +2298,7 @@ Each such block is also read again by its hash, and the mirror stops if those re
 the range read. A provider whose log backend holds another fork therefore cannot add an event. A log
 backend that lags cannot drop one from a block where it returns another.
 
-### Epoch closes
+### Closing a staking period
 
 Staking periods close in turn. When the mirror falls behind and then catches up, each staking period
 whose end it has passed closes in order. Each closes at the stake set that the mirror held when it
@@ -2410,7 +2418,7 @@ Known limits:
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
   meantime. An award can therefore be approved, or the cap moved, while rotation is off. The queue
   is paid whether or not rotation is on.
-- An award is paid only by staking period closes that distribute. While the house's net asset value
+- An award is paid only when a staking period's close distributes. While the house's net asset value
   is at or below the liquidity floor, or nobody is staked, the queue waits.
 - The minter counts released emissions by the block's time, and the engine allocates them by its
   sequenced time. A claim of a reward period's allocation, in a block whose time is before that
@@ -2436,8 +2444,8 @@ volatility level is the one input that the operator supplies.
 What the engine guarantees:
 
 - Each ladder is computed in integers, with its strikes, prices, caps and settlement. The inputs are
-  the index that the price feeds set, the sequenced time, the protocol parameters and the level in
-  force. A replay of the log reproduces every strike, fill and payout.
+  the index that the price feeds set, the sequenced time, the protocol parameters and the current
+  level. A replay of the log reproduces every strike, fill and payout.
 - Each settled strike logs the root over its holders' payouts. A holder therefore checks its own
   payout against the log with the server's proof, without the other holders' rows.
 - The operator sets a level only within these limits:
@@ -2820,8 +2828,8 @@ challenge carries such a request. The operator's tool with X-Wing rejects an enc
 naming both formats.
 
 A release that has stopped in order to hand over its keys serves new releases until one confirms. A
-trading server that the vault does not name as its signing key signs nothing, and serves only its
-attestation.
+trading server whose key the vault does not name as its signing key signs nothing, and serves only
+its attestation.
 
 ### The handover endpoint
 
@@ -2880,9 +2888,9 @@ not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
-- A release with X-Wing takes the keys under DHKEM(X25519) in one handover only: from a running
-  release without X-Wing. It takes the keys and the delivered secrets in that release's format, and
-  raises the Warning `handover_classical_kem`.
+- A release with X-Wing takes the keys under DHKEM(X25519) in one handover only. That handover is
+  from a running release without X-Wing. It takes the keys and the delivered secrets in that
+  release's format, and raises the Warning `handover_classical_kem`.
 - A quantum computer that recorded that handover could read them. The keys are classical keys, which
   it reads from their public halves anyway. The delivered secrets are rotated after that handover.
 - X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`. None of these has had
@@ -3264,7 +3272,7 @@ from what its own enclave verified, never from the message alone.
   only once it verifies as a verifier checks it. It tries a failed quote again after 5 minutes, and
   keeps serving the last one.
 - The task starts no quote within 5 minutes of a boundary, where the member may be taking its own
-  turn. Its take reuses the collateral that the quote fetched.
+  turn. When the member takes its turn, it reuses the collateral that the quote fetched.
 - A holder names the hybrid signatures in its challenge, which a successor without hybrid signatures
   cannot read. Before it stops, it rejects every request signed on ECDSA alone.
 - The one exception is the handover from a release without hybrid signatures. A successor takes the
@@ -3332,8 +3340,8 @@ key that scrypt derives from a passphrase.
 
 ### The published log's seals
 
-Each command keeps its ECDSA seal, and its signing key covers the log with ML-DSA-65 at chain
-points. A `pq` entry signs, under the text `engine.hybrid.v1`, the keccak-256 of these values:
+Each command keeps its ECDSA seal. The signing key also covers the log with ML-DSA-65 signatures in
+`pq` entries. A `pq` entry signs, under the text `engine.hybrid.v1`, the keccak-256 of these values:
 
 - the text `engine.log.pq-seal.v1`;
 - the chain id, the vault, and the signing key's address;
@@ -3522,11 +3530,14 @@ member to which a skip passes a turn therefore writes a record of it beside the 
 for it, before its first command. A restart of that member uses the record to keep, as its own, a
 tail that it wrote under that key in that turn.
 
-A member also takes a tail as its own in three cases. It cannot read the keys that its release
-sealed, it cannot read the tail's sealer, or it cannot show that the tail was another member's. It
-then keeps the tail in the same way. It reads only the keys that its own release sealed. A replaced
-operator that comes back under another release therefore cuts its tail as any other member does,
-unrecorded.
+A member also takes a tail as its own, and keeps it in the same way, in any of these cases:
+
+- it cannot read the keys that its release sealed;
+- it cannot read the signing key that sealed the tail;
+- it cannot show that the tail was another member's.
+
+The member reads only the keys that its own release sealed. A replaced operator that comes back
+under another release therefore cuts its tail as any other member does, unrecorded.
 
 A promoted member whose copy, once cut, does not read back to the seal is rejected under Critical
 `promotion_start_refused`.
@@ -3580,7 +3591,7 @@ A head whose signature fails is never acted on, and raises the Critical alert `l
 ### Standby keys
 
 A standby key is a pair, an address and an ML-DSA-65 key, which the member's enclave seals and
-attests. The enclave that vouches for it is the vault's signing key, or a standby key that the
+attests. The enclave that vouches for it holds the vault's signing key, or a standby key that the
 schedule lists as promotable. The voucher checks the key's attestation, and rebuilds the blob of its
 ML-DSA-65 key. It then signs with both halves a digest that names the key's address, its ML-DSA-65
 key's id, and the code hashes of the blob's halves.
@@ -3639,7 +3650,7 @@ Known limits:
   them, as many as follow the signing of the last seal under sustained flow.
 - The enclave's journal MACs keep a host that forges ECDSA from appending to the enclave's own log.
   Such a host can still roll back, at a restart, the tail that no anchor outside the log names, as
-  it could before the seals.
+  it can on a log without seals.
 - A journal MAC binds only the lines of the enclave's own runs of writes. Some lines are bound on
   disk by the commands' seals and links alone:
   - the lines of a log before its first MAC, as a release from before the journal wrote them;
@@ -4036,16 +4047,16 @@ Known limits:
   that the snapshot carries. A rebuild of the account history index puts back the segments that it
   takes.
 - Each of these will not serve where neither the bucket nor an archive mirror gives the segments
-  back. The rebuild rejects under `history_recovery_failed`. A start never takes a snapshot that the
-  vault has not finalized.
+  back. The rebuild then fails, and raises `history_recovery_failed`. A start never takes a snapshot
+  that the vault has not finalized.
 - A trading server or a member that started from a daily snapshot did not replay the log before the
   snapshot's checkpoint. Its own check at a handover or a promotion therefore counts only for a
   range that starts after that checkpoint.
 - A member answers another's question only for a range that starts after that checkpoint. The
   question names the range, under the asking enclave's signature.
 - A member starts from a snapshot from before the turns of the member in office. That is where the
-  last check's range starts, while each check counts. Its own check at its first take therefore
-  counts.
+  last check's range starts, while each check counts. Its own check, at the first turn that it
+  takes, therefore counts.
 - After a check that did not count, the range may start earlier. With two members in the set,
   payouts then wait until the set changes, as after any check that does not count.
 - A trading server set up to take no turns signs no withdrawal while the check applies, and raises
@@ -4326,10 +4337,10 @@ Clients and following members therefore verify it against public roots. A member
 obtained no certificate serves a self-signed one, and orders a public certificate
 (`certificate_pending`).
 
-The outgoing operator may return as a member. It waits until a final block shows that its signing
-key epoch ended. It then sets aside the instructions that its key sealed past the last head that its
-epoch posted, or all of them if it posted none. It then rebuilds its copy from the operator in
-effect, and raises `superseded_tail_set_aside`.
+The outgoing operator may return as a member. It waits until a final block shows that its signer
+epoch ended. It then sets aside the instructions that its key sealed past the last head that its
+epoch posted, or all of them if it posted none. It then rebuilds its copy from the current operator,
+and raises `superseded_tail_set_aside`.
 
 ### The old operator's stop
 
@@ -4395,7 +4406,7 @@ Known limits:
   It records the earlier holder as having held the turn's keys.
 - One head of the silent member that is included makes it the key holder, and a promotion then
   passes it. The member took a turn to which it was entitled, and the chain cannot observe an
-  off-chain handover. A take with no head is therefore not counted against it.
+  off-chain handover. Taking a turn with no head included is therefore not counted against it.
 - A newest verified head whose release belongs to no candidate leaves the key holder unknown. Skips
   and promotions are then rejected with `KeyHolderUnknown`, for which a member's liveness caller
   raises `liveness_key_holder_unknown`.
@@ -4553,9 +4564,9 @@ The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` wher
 differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot
 get.
 
-A posted head that it does not hold, and whose ML-DSA half does not verify under the vault signing
-key's key, raises Critical `watch_head_forged` instead. Such a head was signed by the enclave's
-ECDSA key alone. The watcher keeps every signed head that the stream carried.
+A posted head that it does not hold, and whose ML-DSA half does not verify under the ML-DSA-65 key
+of the vault's signing key, raises Critical `watch_head_forged` instead. Such a head was signed by
+the enclave's ECDSA key alone. The watcher keeps every signed head that the stream carried.
 
 A watcher that is running therefore notices a checkpoint that the vault accepted and that the
 published log does not produce, whoever signed it. Nobody has to replay the log by hand. It raises
@@ -4566,7 +4577,7 @@ Known limits:
 
 - The watcher only raises alerts. It proves nothing on chain and starts no challenge. An alert is
   therefore acted on only as fast as the person who reads it.
-- The guardian's pause and retirement are the only response today.
+- The guardian's pause and retirement are the only response.
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
