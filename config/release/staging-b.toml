@@ -3,7 +3,7 @@
 # for 24 hours before it runs in production. This file differs from staging.toml, operator A's, only in
 # operator B's admin key, API name and relayers, so it starts on the log the other members write.
 #
-# Its keyed market-data connections need vendor accounts of their own: Massive, TraderMade and Alpaca
+# Its keyed market-data connections need vendor accounts of their own: Massive and Alpaca
 # each allow one live connection per account, and production holds that connection.
 #
 # Until the owner's accounts exist, staging runs on stand-ins (deploy-and-rollback.md, "Staging"):
@@ -327,7 +327,7 @@ ping_interval = "500ms"
 max_delay = "2s"
 
 # A keyed vendor allows one live connection per account, and the three launch operators share one
-# account per vendor (Massive, TraderMade, Alpaca). A member therefore opens a keyed connection when its
+# account per vendor (Massive, Alpaca). A member therefore opens a keyed connection when its
 # turn starts, not ahead of it (`warm = false`, the default for a connection that carries a key), and
 # the incumbent has closed its own by then. Those markets are unpriced for a few seconds at each daily
 # handover. Keyless connections warm up before the turn.
@@ -346,9 +346,9 @@ venue = "kraken"
 url = "wss://ws.kraken.com/v2"
 symbols = [{ market = 1, symbol = "BTC/USD" }, { market = 2, symbol = "ETH/USD" }, { market = 3, symbol = "SOL/USD" }]
 
-# Foreign exchange: two vendors a market. Every launch market has min_sources = 2, so a market
-# priced by two vendors has no price when either is down. The vendors' account plans and
-# redistribution rights are open.
+# Foreign exchange: Massive's forex feed alone, at min_sources = 1 (the genesis's FX markets). The markets
+# have no price while Massive is down, and no second source checks a Massive print. The vendor's account
+# plan and redistribution rights are open.
 [[feeds.venues.connections]]
 venue = "massive"
 url = "wss://socket.massive.com/forex"
@@ -359,18 +359,6 @@ symbols = [
   { market = 11, symbol = "GBP-USD" },
   { market = 12, symbol = "USD-JPY" },
   { market = 13, symbol = "AUD-USD" },
-]
-
-[[feeds.venues.connections]]
-venue = "tradermade"
-url = "wss://stream.tradermade.com/feedAdv"
-api_key_secret = "tradermade_api_key"
-warm = false
-symbols = [
-  { market = 10, symbol = "EURUSD" },
-  { market = 11, symbol = "GBPUSD" },
-  { market = 12, symbol = "USDJPY" },
-  { market = 13, symbol = "AUDUSD" },
 ]
 
 # Index and commodity futures. A symbol names the contract it quotes, one of the market's `contracts`

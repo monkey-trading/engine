@@ -416,13 +416,15 @@ but it cannot alter them.
 
 A production build refuses a configuration in which fewer venues quote a launch market, or any
 futures contract that its listing names, than the market's `min_sources`. Every production market
-but the seven CME-traded futures markets needs fresh quotes from two venues, so a delay beyond the
-bounds below on either venue leaves the market without a price. Those seven (US500, US100, US30,
-JP225, XAU-USD, XAG-USD and WTI) take `min_sources = 1` and price from Massive's futures feed alone,
-because Massive's futures data derives from CME's. They have no
-price while Massive is unavailable, and no second source checks a Massive print, so a bad print
-within `max_age_ms` sets their price. Two connections to one venue, such as Coinbase's Advanced Trade and Exchange
-feeds or Kraken's two connections, carry one source name. The engine holds one quote per source, the
+but the seven CME-traded futures markets and the four foreign exchange markets needs fresh quotes
+from two venues, so a delay beyond the bounds below on either venue leaves the market without a
+price. The futures markets (US500, US100, US30, JP225, XAU-USD, XAG-USD and WTI) take
+`min_sources = 1` and price from Massive's futures feed alone, because Massive's futures data
+derives from CME's. EUR-USD, GBP-USD, USD-JPY and AUD-USD take `min_sources = 1` and price from
+Massive's forex feed alone. These eleven have no price while Massive is unavailable, and no second
+source checks a Massive print, so a bad print within `max_age_ms` sets their price. Two connections
+to one venue, such as Coinbase's Advanced Trade and Exchange feeds or Kraken's two connections,
+carry one source name. The engine holds one quote per source, the
 later-stamped, so a venue read twice still counts once, and either connection keeps the venue's part
 of the price while the other fails.
 
@@ -470,7 +472,7 @@ Known limits:
   those feeds a faulty stream that shows equal sides is therefore priced, not refused, and only the
   market's divergence check against its other sources bounds it. Every other feed is one venue's
   book (Coinbase, Kraken, Bitstamp, CME, Massive's futures), a blend of providers rather than an
-  NBBO (TraderMade, Massive's forex), or both; equal sides there mean a broken stream, which a
+  NBBO (Massive's forex), or both; equal sides there mean a broken stream, which a
   Coinbase or Kraken connection, keeping its book from earlier messages, resyncs on. A crossed book,
   whose bid is above its ask, is refused on every feed. Which feeds are consolidated is fixed by the
   venue and, for Massive and Alpaca, by the path of the endpoint the attested config names.
@@ -502,7 +504,7 @@ Known limits:
   (407) shows it keeps an outgoing queue per client, where a reply written ahead of a queued quote
   would overtake it. A vendor that did so would have its previous quote re-dated for at most 5
   seconds, and a newer quote read from behind the re-dated one keeps its own earlier stamp, so the
-  engine would hold the re-dated quote until it aged out. Massive's futures feed prices seven
+  engine would hold the re-dated quote until it aged out. Massive's futures and forex feeds price eleven
   markets with no second source, so no divergence check would catch it. Measuring Massive's and
   Alpaca's ping replies against their quotes on a live connection under load is open. The TraderMade, CME and Coinbase Exchange connections
   re-date nothing.

@@ -972,7 +972,7 @@ an index: load only the rule whose hint matches the current action.
   signed request, never on a schedule. It also has price feeds: live crypto
   venue WebSockets and RWA market-data vendors (`feeds/`, one adapter per venue, Coinbase read on
   Advanced Trade and, as the same source, Exchange's `level2_batch` (`feeds/coinbase_exchange.rs`),
-  and Kraken on two connections, so either keeps its venue's leg: Massive and TraderMade over WebSocket, with API keys from the delivered secrets the config names, or in a
+  and Kraken on two connections, so either keeps its venue's leg: Massive and TraderMade over WebSocket (`feeds/tradermade.rs`, tested code no launch config uses, as CME's adapter is: the four FX markets price from Massive's forex feed alone at `min_sources = 1`), with API keys from the delivered secrets the config names, or in a
   development build environment variables, and CME Group's WebSocket API for its exchanges'
   futures (`feeds/cme/`, tested code no launch config uses: the seven CME-traded launch markets price from
   Massive's futures feed alone at `min_sources = 1`, the owner's decision of 2026-11-20), whose handshake carries an OAuth bearer token the node fetches with a

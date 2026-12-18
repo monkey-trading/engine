@@ -26,7 +26,7 @@ monkeytrading has not launched and holds no real funds.
 | --- | --- |
 | Engine and trading server | Runs end to end on a single machine |
 | Crypto prices | Live from Coinbase and Kraken |
-| FX, index, commodity and share prices | Tested against local stand-ins for Massive, TraderMade and Alpaca; the vendor accounts are not yet in place |
+| FX, index, commodity and share prices | Tested against local stand-ins for Massive and Alpaca; the vendor accounts are not yet in place |
 | Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains; no contract has been deployed |
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
 | Enclave | The SEV-SNP image builds reproducibly, boots on an AMD EPYC 8224P test host and attests there; key handovers and secret delivery have not yet run on SEV-SNP hardware |
@@ -43,8 +43,8 @@ Each market has a reference price, which the engine calculates from the quotes o
 venues. The reference price is the median of the mid prices that the market's venues have quoted
 within the last second. A market can be traded only while at least as many of its venues as its
 minimum have quoted within that second and their quotes agree to within the market's divergence
-limit. Every market requires two venues except the index, metals and oil futures markets, which are
-priced from Massive alone and have no price while Massive is unavailable. When either condition
+limit. Every market requires two venues except the foreign exchange, index, metals and oil markets,
+which are priced from Massive alone and have no price while Massive is unavailable. When either condition
 fails, or when the market's exchange is closed, the market has no price and no order in it can be
 executed. The divergence limit is measured in basis points, abbreviated to bps. One basis
 point is one hundredth of one percent.
@@ -52,7 +52,7 @@ point is one hundredth of one percent.
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
 | BTC-USD, ETH-USD, SOL-USD | Coinbase, Kraken | Always open | 25 bps |
-| EUR-USD, GBP-USD, USD-JPY, AUD-USD | Massive, TraderMade | Sunday 17:00 to Friday 17:00, New York time | 5 bps |
+| EUR-USD, GBP-USD, USD-JPY, AUD-USD | Massive | Sunday 17:00 to Friday 17:00, New York time | 5 bps |
 | US500, US100, US30, JP225, XAU-USD, XAG-USD, WTI | Massive | CME Globex sessions; JP225 follows Osaka Exchange | 10 bps |
 | 20 US shares, from AAPL to ORCL | Massive, Alpaca | 09:30 to 16:00 New York time, excluding NYSE holidays | 10 bps |
 
