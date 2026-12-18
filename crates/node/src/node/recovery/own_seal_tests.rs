@@ -26,7 +26,7 @@ async fn a_whole_replay_start_refuses_a_run_end_whose_seal_the_host_stripped() {
     node.stop().await;
     let stripped = strip_last_checkpoint_seal(&cfg.node.log_dir);
     let key = Arc::new(EnclaveKey::test_key());
-    let (marks, metrics) = (marks::startup(&cfg, key.marks_key(), false).unwrap(), Metrics::new());
+    let (marks, metrics) = (marks::startup(&cfg, key.marks_key(), false, &Default::default()).unwrap(), Metrics::new());
     let refused = recover(&cfg, (&key, None), None, &marks, None, &metrics).await.err();
     let refused = refused.unwrap_or_else(|| panic!("the start took the run end at seq {stripped} with no seal"));
     assert!(refused_for_a_seal(&refused), "{refused:#}");
@@ -41,7 +41,8 @@ async fn a_start_from_a_daily_snapshot_refuses_a_run_end_whose_seal_the_host_str
     super::history_tests::remove_segments_before(&cfg.node.log_dir, written.snapshot.seq);
     let stripped = strip_last_checkpoint_seal(&cfg.node.log_dir);
     assert!(stripped > written.snapshot.seq, "the stripped seal is after the snapshot's checkpoint");
-    let (marks, metrics) = (marks::startup(cfg, written.key.marks_key(), false).unwrap(), Metrics::new());
+    let (marks, metrics) =
+        (marks::startup(cfg, written.key.marks_key(), false, &Default::default()).unwrap(), Metrics::new());
     let refused = recover(cfg, (&written.key, None), None, &marks, None, &metrics).await.err();
     let refused = refused.unwrap_or_else(|| panic!("the start took the run end at seq {stripped} with no seal"));
     assert!(refused_for_a_seal(&refused), "{refused:#}");

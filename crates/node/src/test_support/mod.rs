@@ -69,7 +69,7 @@ pub use written::Written;
 use crate::api::Signing;
 use crate::clock::test_clock::TestClock;
 use crate::clock::{Clock, SystemClock};
-use crate::config::HistorySection;
+use crate::config::{Genesis, HistorySection};
 use crate::history::{History, HistoryCheck, HistoryEvent};
 use crate::log::{self, LogEntry, LogReader, Manifest, Offset, SegmentedLog};
 use crate::metrics::Metrics;
@@ -152,9 +152,9 @@ impl TestSequencer {
     /// As `start`, its sequencer prepared by `prepare` before its first command.
     fn preparing(dir: &Path, stream_capacity: usize, prepare: impl FnOnce(&mut Sequencer)) -> Self {
         let genesis = dev_config().genesis;
-        let (commands, ceilings) = (genesis_commands(&genesis), genesis.close_spread_ceilings);
-        let version = ProtocolVersion::LATEST;
-        Self::booting(dir, stream_capacity, Arc::new(SystemClock), (commands, ceilings), version, (None, prepare))
+        let (commands, ceilings) = (genesis_commands(&genesis), genesis.close_spread_ceilings.clone());
+        let tail = (None, prepare, genesis);
+        Self::booting(dir, stream_capacity, Arc::new(SystemClock), (commands, ceilings), ProtocolVersion::LATEST, tail)
     }
 
     /// As `start`, activating `V18`: a version that signs each withdrawal when it is approved, as logs
@@ -207,7 +207,7 @@ impl TestSequencer {
         version: ProtocolVersion,
         daily: Option<&Path>,
     ) -> Self {
-        Self::booting(dir, stream_capacity, clock, (genesis, ceilings), version, (daily, |_| {}))
+        Self::booting(dir, stream_capacity, clock, (genesis, ceilings), version, (daily, |_| {}, dev_config().genesis))
     }
 
     /// `boot_in`, with `prepare` run on the recovered sequencer before anything is sequenced.
@@ -217,7 +217,7 @@ impl TestSequencer {
         clock: Arc<dyn Clock>,
         (genesis, ceilings): (Vec<Command>, Vec<CloseSpreadCeiling>),
         version: ProtocolVersion,
-        (daily, prepare): (Option<&Path>, impl FnOnce(&mut Sequencer)),
+        (daily, prepare, listing): (Option<&Path>, impl FnOnce(&mut Sequencer), Genesis),
     ) -> Self {
         let (stream, _) = broadcast::channel(stream_capacity);
         let (withdrawals_tx, withdrawals) = mpsc::unbounded_channel();
@@ -246,7 +246,7 @@ impl TestSequencer {
             seq.activate_protocol_at(version).expect("protocol activation");
         }
         if seq.needs_genesis() {
-            seq.genesis(&dev_config().genesis).expect("dev genesis");
+            seq.genesis(&listing).expect("dev genesis");
         }
         seq.trust(sample_around(clock.as_ref())).expect("trusted time admits the queued genesis");
         let (marks_tx, marks_rx) = mpsc::channel(crate::history::marks::run::QUEUE);

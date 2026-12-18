@@ -15,7 +15,7 @@ use tracing_subscriber::{EnvFilter, registry};
 use crate::config::feeds::venues_quoting;
 use crate::config::{
     AuthMode, CustodyProvider, FeedProvider, HistorySection, MIN_OPERATORS_INTERVAL, MIN_QUOTE_INTERVAL,
-    MIN_STATS_INTERVAL, NodeConfig, PRODUCTION_BUILD, StatsSection, TeeProvider,
+    MIN_STATS_INTERVAL, NodeConfig, PRODUCTION_BUILD, StatsSection, TeeProvider, Venue, VenueConnection,
 };
 use crate::sequencer::genesis::check_genesis;
 use crate::trusted_time::NO_SAMPLE_GRACE;
@@ -109,6 +109,63 @@ impl NodeConfig {
              a source reached over TLS may set a price: {}",
             unmet.join("; ")
         );
+        Ok(())
+    }
+
+    /// Checks a vendor whose backfill is set reads one key: the backfill authenticates every market of a
+    /// vendor with a single key, so its connections must name the same one.
+    /// Error cases:
+    /// - the backfill is enabled with a `massive` or `alpaca` section and the venue's connections name
+    ///   different keys or key pairs
+    pub(super) fn check_one_backfill_key(&self) -> anyhow::Result<()> {
+        let Some(backfill) = self.history.marks.as_ref().and_then(|marks| marks.backfill.as_ref()) else {
+            return Ok(());
+        };
+        let connections = self.feeds.venues.iter().flat_map(|venues| venues.connections.iter());
+        for venue in [Venue::Massive, Venue::Alpaca]
+            .into_iter()
+            .filter(|venue| backfill.enabled && backfill.vendor(*venue).is_some())
+        {
+            let keys: BTreeSet<String> = connections
+                .clone()
+                .filter(|conn| conn.venue == venue)
+                .map(|conn| format!("{:?} {:?} {:?}", conn.api_key_env, conn.api_key_secret, conn.key_pair))
+                .collect();
+            ensure!(
+                keys.len() <= 1,
+                "the {} backfill reads one key, but its connections name {} different ones",
+                venue.name(),
+                keys.len()
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuses, when `production` is set, an enabled vendor backfill whose venue has no connection
+    /// naming a delivered key to read the bars with: it would seed nothing, silently.
+    /// Error cases:
+    /// - `production` is set, the backfill is enabled with a `massive` or `alpaca` section, and no
+    ///   connection of that venue names `api_key_secret` (Massive) or a `key_pair` of delivered secrets (Alpaca)
+    pub fn refuse_unkeyed_backfills(&self, production: bool) -> anyhow::Result<()> {
+        let Some(backfill) = self.history.marks.as_ref().and_then(|marks| marks.backfill.as_ref()) else {
+            return Ok(());
+        };
+        if !production || !backfill.enabled {
+            return Ok(());
+        }
+        let connections = self.feeds.venues.iter().flat_map(|venues| venues.connections.iter());
+        for venue in [Venue::Massive, Venue::Alpaca] {
+            let keyed = |conn: &VenueConnection| match venue {
+                Venue::Alpaca => conn.key_pair.as_ref().is_some_and(|pair| pair.key_id_secret.is_some()),
+                _ => conn.api_key_secret.is_some(),
+            };
+            ensure!(
+                backfill.vendor(venue).is_none() || connections.clone().any(|conn| conn.venue == venue && keyed(conn)),
+                "history.marks.backfill.{} is set but no {} connection names the delivered key it reads with",
+                venue.name(),
+                venue.name()
+            );
+        }
         Ok(())
     }
 
@@ -281,6 +338,7 @@ impl NodeConfig {
         self.history.retention_ms().context("history.retention")?;
         if let Some(marks) = &self.history.marks {
             marks.validate(PRODUCTION_BUILD).context("history.marks")?;
+            self.check_one_backfill_key().context("history.marks.backfill")?;
         }
         self.stats.validate()?;
         if let Some(snapshots) = &self.snapshots {

@@ -371,7 +371,7 @@ jobs:
                   | scripts/dev-trailing-stops.sh \
                   | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh | scripts/dev-knock-outs.sh \
                   | scripts/dev-pre-open.sh \
-                  | scripts/dev-option-marks.sh | scripts/dev-binary-options.sh \
+                  | scripts/dev-option-marks.sh | scripts/dev-binary-options.sh | scripts/dev-marks-backfill.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
@@ -1032,6 +1032,8 @@ jobs:
         run: ./scripts/dev-option-marks.sh
       - name: Run the binary options dev scenario
         run: ./scripts/dev-binary-options.sh
+      - name: Run the marks backfill dev scenario
+        run: ./scripts/dev-marks-backfill.sh
       - name: Run the watcher's late start dev scenario
         run: ./scripts/dev-watch-late.sh
       - name: Run the spreads dev scenario

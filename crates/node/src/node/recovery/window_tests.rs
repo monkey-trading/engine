@@ -41,7 +41,7 @@ async fn a_start_with_no_daily_snapshot_puts_back_what_the_window_removed_and_re
     let dir = written.cfg.node.log_dir.clone();
     let (bucket, removed) = trimmed(&written).await;
     (written.cfg.daily_snapshots, written.cfg.archive) = (None, Some(section(&bucket)));
-    let marks = marks::startup(&written.cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(&written.cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(&written.cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), None, "the start replays the whole log");
     assert!(removed.iter().all(|listed| dir.join(&listed.file).exists()), "put back from the bucket");
@@ -60,14 +60,14 @@ async fn a_paired_start_with_no_cache_puts_back_what_the_window_removed_and_rebu
         max_bytes: (16 * 1024 * 1024).try_into().unwrap(),
         trusted_signers: Vec::new(),
     });
-    let marks = marks::startup(&written.cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(&written.cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     // Without [archive] the start cannot read the log it lacks, and refuses.
     let refused = recover(&written.cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await;
     let refused = refused.err().expect("a whole replay of a log that lacks its oldest segments");
     assert!(refused.is::<crate::log::NotLocal>(), "{refused:#}");
     drop(marks);
     written.cfg.archive = Some(section(&bucket));
-    let marks = marks::startup(&written.cfg, written.key.marks_key(), false).unwrap();
+    let marks = marks::startup(&written.cfg, written.key.marks_key(), false, &Default::default()).unwrap();
     let recovered = recover(&written.cfg, (&written.key, None), None, &marks, None, &Metrics::new()).await.unwrap();
     assert_eq!(recovered.log.snapshot_sequence(), None, "the start replays the whole log");
     assert!(removed.iter().all(|listed| dir.join(&listed.file).exists()), "put back from the bucket");

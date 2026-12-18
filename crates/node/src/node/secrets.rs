@@ -118,6 +118,28 @@ impl Delivered {
         }
     }
 
+    /// The keys the provider backfill reads with: for each vendor, the first of its connections whose
+    /// key is held, the one that connection's feed authenticates with. A vendor whose key is not
+    /// delivered has none, and its markets keep log-derived history.
+    pub(crate) fn backfill_keys(&self, feeds: &crate::config::FeedsSection) -> crate::history::marks::Keys {
+        let connections = || feeds.venues.iter().flat_map(|venues| venues.connections.iter());
+        let massive = connections()
+            .filter(|conn| conn.venue == crate::config::Venue::Massive)
+            .find_map(|conn| self.api_key_with(conn, |var| std::env::var(var).ok()).ok().flatten());
+        let held =
+            |name: &Option<SecretName>| name.as_ref().and_then(|name| self.values.get(name)).map(ApiKey::delivered);
+        let alpaca = connections().filter(|conn| conn.venue == crate::config::Venue::Alpaca).find_map(|conn| {
+            let pair = conn.key_pair.as_ref()?;
+            match (held(&pair.key_id_secret), held(&pair.secret_key_secret)) {
+                (Some(id), Some(secret)) => Some((id, secret)),
+                // A pair that names variables reads them, as a development build's feed does.
+                _ if pair.key_id_secret.is_none() => pair.from_env(|var| std::env::var(var).ok()).ok().flatten(),
+                _ => None,
+            }
+        });
+        crate::history::marks::Keys { massive, alpaca }
+    }
+
     /// What `connection` authenticates with: a client of its token endpoint, over TLS with `tls` and
     /// bounded by `timeout`, with the delivered OAuth secrets it names, or the delivered key ID and
     /// secret key it names, or the key ID and secret key from the variables it names, or its API key,

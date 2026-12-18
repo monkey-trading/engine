@@ -16,9 +16,10 @@ use tracing::{info, warn};
 
 use crate::config::{BackfillSection, NodeConfig};
 use crate::history::marks::Retentions;
-use crate::history::marks::backfill::{Candles, Source, fetch_market, sources};
+use crate::history::marks::backfill::{self, Listing, Providers, Source, fetch_market, listings, sources};
 use crate::history::marks::run::coverage;
 use crate::history::marks::store::{Coverage, Seed};
+use crate::node::secrets::Delivered;
 
 /// How often the task looks for a listed market still to fetch.
 const EVERY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(10) };
@@ -44,7 +45,7 @@ pub(crate) struct Staged {
 #[derive(Default)]
 struct Shared {
     /// The markets the replica lists and its time, the stamp the fetch anchors on.
-    listing: (Vec<MarketId>, Millis),
+    listing: (Vec<MarketId>, Millis, BTreeMap<MarketId, Listing>),
     staged: Staged,
 }
 
@@ -55,37 +56,37 @@ pub(crate) struct Following {
 }
 
 impl Following {
-    /// Starts the fetch `cfg` asks for, `None` when its backfill is off or no feed maps to a candles
-    /// adapter.
+    /// Starts the fetch `cfg` asks for, with the keys `delivered` holds, `None` when its backfill is off
+    /// or no feed maps to a provider.
     /// Error cases:
-    /// - the candles client or the retentions cannot be built
-    pub(crate) fn start(cfg: &NodeConfig) -> anyhow::Result<Option<Self>> {
+    /// - a provider client or the retentions cannot be built
+    pub(crate) fn start(cfg: &NodeConfig, delivered: Option<&Delivered>) -> anyhow::Result<Option<Self>> {
         let marks = cfg.history.marks.as_ref();
         let Some(backfill) = marks.and_then(|marks| marks.backfill.clone()).filter(|backfill| backfill.enabled) else {
             return Ok(None);
         };
-        let sources = sources(&cfg.feeds);
+        let keys = delivered.map(|delivered| delivered.backfill_keys(&cfg.feeds)).unwrap_or_default();
+        let sources = sources(&cfg.feeds, &backfill, &keys);
         if sources.is_empty() {
             return Ok(None);
         }
-        let candles = Candles::new(&backfill.base_url)?;
-        let covers = coverage(&backfill, Retentions::of(marks)?)?;
-        Ok(Some(Self::spawn(candles, backfill, sources, covers)))
+        let providers = Providers::new(&backfill, keys)?;
+        Ok(Some(Self::spawn(providers, backfill, sources, Retentions::of(marks)?)))
     }
 
-    fn spawn(candles: Candles, cfg: BackfillSection, sources: BTreeMap<MarketId, Source>, covers: Coverage) -> Self {
+    fn spawn(providers: Providers, cfg: BackfillSection, sources: BTreeMap<MarketId, Source>, r: Retentions) -> Self {
         let shared = Arc::<Mutex<Shared>>::default();
-        let task = tokio::spawn(fetch(shared.clone(), candles, cfg, sources, covers));
+        let task = tokio::spawn(fetch(shared.clone(), providers, cfg, sources, r));
         Self { shared, task }
     }
 
     /// Tells the task what `engine`, the replica's, lists and what time it has reached.
     pub(crate) fn observe(&self, engine: &Engine) {
-        self.list(engine.markets().keys().copied().collect(), engine.now());
+        self.list(engine.markets().keys().copied().collect(), engine.now(), listings(engine));
     }
 
-    fn list(&self, markets: Vec<MarketId>, now: Millis) {
-        self.shared.lock().expect("the staged fetch is never poisoned").listing = (markets, now);
+    fn list(&self, markets: Vec<MarketId>, now: Millis, listings: BTreeMap<MarketId, Listing>) {
+        self.shared.lock().expect("the staged fetch is never poisoned").listing = (markets, now, listings);
     }
 
     /// Stops the fetch and returns what it completed; a market it was part way through is dropped.
@@ -106,27 +107,36 @@ impl Drop for Following {
 /// Fetches, one market at a time, each listed mapped market once, retrying a failed one later.
 async fn fetch(
     shared: Arc<Mutex<Shared>>,
-    candles: Candles,
+    providers: Providers,
     cfg: BackfillSection,
     sources: BTreeMap<MarketId, Source>,
-    covers: Coverage,
+    retentions: Retentions,
 ) {
     let mut retry_at: BTreeMap<MarketId, Instant> = BTreeMap::new();
     loop {
         tokio::time::sleep(EVERY).await;
         let next = {
             let shared = shared.lock().expect("the staged fetch is never poisoned");
-            let (listed, now) = &shared.listing;
+            let (listed, now, listings) = &shared.listing;
             let waiting = |market: &MarketId| retry_at.get(market).is_some_and(|at| Instant::now() < *at);
             let done = |market: &MarketId| shared.staged.done.iter().any(|done| done.market == *market);
             // No command applied yet: no proven time to anchor the windows on.
-            listed
-                .iter()
-                .filter(|market| *now != 0 && !done(market) && !waiting(market))
-                .find_map(|market| sources.get(market).map(|source| (*market, source.clone(), *now)))
+            listed.iter().filter(|market| *now != 0 && !done(market) && !waiting(market)).find_map(|market| {
+                backfill::resolve(&sources, listings, *market)
+                    .map(|(source, listing)| (*market, source.clone(), *now, listing.clone()))
+            })
         };
-        let Some((market, source, now)) = next else { continue };
-        match fetch_market(&candles, &source, market, &cfg, now).await {
+        let Some((market, source, now, listing)) = next else { continue };
+        let Some(depths) = cfg.depths(source.venue) else { continue };
+        let covers = match coverage(depths, retentions) {
+            Ok(covers) => covers,
+            Err(e) => {
+                warn!(alert = "marks_backfill_failed", market, venue = source.venue.name(), "{e:#}");
+                retry_at.insert(market, Instant::now() + RETRY_AFTER);
+                continue;
+            }
+        };
+        match fetch_market(&providers, &source, market, (&cfg, &listing), now).await {
             Ok(rows) => {
                 info!(
                     market,

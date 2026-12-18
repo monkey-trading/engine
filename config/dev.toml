@@ -218,7 +218,8 @@ retention = "365d"
 # rebuilds it from the log; a provider backfill seeds the depth a fresh log cannot
 # have. With the mock feeds above there are no venue symbols to backfill; with
 # feeds.provider = "venues" the Coinbase connections' symbols backfill from the
-# venue's public candles endpoint.
+# venue's public candles endpoint, and the Massive and Alpaca connections' from those
+# vendors' bars with the keys the connections read, under the sub-sections below.
 # [history.marks]
 # How long each resolution's buckets stay, counted back from the newest mark.
 # retention_1s = "48h"
@@ -231,6 +232,18 @@ retention = "365d"
 # depth_1m = "60d"
 # depth_1h = "2y"
 # depth_1d = "2y"
+# [history.marks.backfill.massive]
+# base_url = "https://api.massive.com"
+# requests_per_minute = 60
+# depth_1m = "30d"
+# depth_1h = "365d"
+# depth_1d = "700d"
+# [history.marks.backfill.alpaca]
+# base_url = "https://data.alpaca.markets"
+# requests_per_minute = 120
+# depth_1m = "30d"
+# depth_1h = "365d"
+# depth_1d = "700d"
 
 # Dashboard series, position maps and MONKEY activity, derived from the log and held in memory
 # (`GET /v1/stats/series`, `/v1/house/positions`, `/v1/monkey/activity`). A restart rebuilds them

@@ -715,7 +715,9 @@ high, low and close prices over buckets of one width.
 The answer holds `market`, `resolution`, `entries`, `next` and `max_limit`. Each entry gives its
 bucket's start, `ts`, its prices as decimal strings, and its `provenance`. `log_derived` marks a
 bucket computed from the public log. `seeded_from_provider` marks a bucket that the server fetched
-from a venue's public candle history to cover the time before its log began. A window wider than one
+from a market-data provider's bar history to cover the time before its log began. The provider is not
+named, and the public log does not prove such a bucket. A bucket the log later marks becomes
+`log_derived`. A window wider than one
 page continues by passing `next` as `from_ms`. A market that has no history yet answers an empty
 page. While a server that has just taken over is still loading its earlier history, the route
 answers 503 with `Retry-After`.

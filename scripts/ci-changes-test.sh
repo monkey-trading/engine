@@ -113,6 +113,7 @@ case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark
 case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark/cases.rs
 case_ pull_request "rust scenario_tests" crates/core/tests/binaries_benchmark.rs
 case_ pull_request "rust scenario_tests" crates/node/src/stats/launch_bench.rs
+case_ pull_request "rust scenario_tests" scripts/dev-marks-backfill.sh
 case_ pull_request "rust scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
   crates/node/src/api/access_tests/flow_report.rs scripts/dev-flow-report.sh
 case_ pull_request "rust scenario_tests" crates/core/tests/mass_events_benchmark.rs crates/core/tests/mass_events_benchmark/closeouts.rs

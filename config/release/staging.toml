@@ -580,6 +580,35 @@ local_window = "30d"
 dir = "/data/history"
 retention = "30d"
 
+# The marks cache seeds price history for every market from its providers, so a fresh log's charts open
+# with depth: Coinbase's public candles for crypto, Massive's aggregates for forex and futures (each
+# contract's bars for the time it held the index, shifted by the index's roll adjustment) and Alpaca's
+# consolidated (SIP) bars for shares, each with the key its feed connection reads. Massive's stock bars
+# serve a share only where no Alpaca key does. Each bucket is served as seeded_from_provider until a log
+# mark replaces it. requests_per_minute is under the plan's REST limit (Massive's paid plans and Alpaca's
+# 10,000 a minute allow more; Alpaca's free plan 200 and Massive's free plan 5); a failure leaves
+# log-derived history as it was and retries after five minutes. Depths stay within the plans' history.
+[history.marks.backfill]
+enabled = true
+base_url = "https://api.exchange.coinbase.com"
+depth_1m = "30d"
+depth_1h = "365d"
+depth_1d = "730d"
+
+[history.marks.backfill.massive]
+base_url = "https://api.massive.com"
+requests_per_minute = 60
+depth_1m = "30d"
+depth_1h = "365d"
+depth_1d = "700d"
+
+[history.marks.backfill.alpaca]
+base_url = "https://data.alpaca.markets"
+requests_per_minute = 120
+depth_1m = "30d"
+depth_1h = "365d"
+depth_1d = "700d"
+
 # Plain HTTP, no per-account data. Listen on an address only the monitoring network reaches.
 [metrics]
 listen = "0.0.0.0:9464"

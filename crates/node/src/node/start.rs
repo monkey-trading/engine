@@ -142,7 +142,7 @@ pub(super) async fn serve_node(
         // The marks cache opens before recovery, which seeds it through the sink as it verifies the log.
         let marks_failed = |e: &anyhow::Error| error!(alert = "marks_cache_failed", "refusing to serve: {e:#}");
         // A member's start from its replica leaves the cache's earlier history to the marks task.
-        let marks = marks::startup(cfg, key.marks_key(), replica.is_some()).inspect_err(marks_failed)?;
+        let marks = marks::startup(cfg, key.marks_key(), replica.is_some(), delivered).inspect_err(marks_failed)?;
         // The marks a member's replica folded while it followed, which the marks task merges first.
         let folded = replica.as_ref().map(|replica| replica.marks.take());
         let replica = replica.zip(ready.as_ref());

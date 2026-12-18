@@ -101,7 +101,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let mut standby = None;
         // The provider history the node's charts need, fetched while the member follows: nothing of it waits
         // for the turn (#884).
-        let following = crate::history::marks::follow::Following::start(self.cfg)
+        let following = crate::history::marks::follow::Following::start(self.cfg, self.delivered)
             .inspect_err(|e| warn!("the member's provider backfill does not start: {e:#}"))
             .ok()
             .flatten();

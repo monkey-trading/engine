@@ -16,6 +16,7 @@ use crate::tee::sealing::{MockSealer, Sealer};
 use crate::tee::secrets::file_for;
 use crate::trusted_time::tests::logs::Logs;
 
+mod backfill_keys;
 mod credentials;
 mod wiring;
 

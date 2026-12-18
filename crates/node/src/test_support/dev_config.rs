@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use engine_core::auth::ClientAuth;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use tokio::sync::watch;
 
-use super::{CHECKPOINT_EVERY, DEV_CONFIG, SEGMENT_COMMANDS};
-use crate::clock::SystemClock;
-use crate::config::NodeConfig;
+use super::{CHECKPOINT_EVERY, DEV_CONFIG, SEGMENT_COMMANDS, TestSequencer};
+use crate::clock::{Clock, SystemClock};
+use crate::config::{Genesis, NodeConfig};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
 use crate::sequencer::{SequencerConfig, genesis_commands};
@@ -90,5 +91,14 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         metrics: Arc::new(Metrics::new()),
         genesis: genesis_commands(&dev_config().genesis),
         close_spread_ceilings: dev_config().genesis.close_spread_ceilings.clone(),
+    }
+}
+
+impl TestSequencer {
+    /// As `start_at` on the latest protocol, on a log whose genesis is `genesis`, the dev config's with a listing
+    /// changed.
+    pub fn start_listing(dir: &Path, stream_capacity: usize, clock: Arc<dyn Clock>, genesis: Genesis) -> Self {
+        let commands = (genesis_commands(&genesis), genesis.close_spread_ceilings.clone());
+        Self::booting(dir, stream_capacity, clock, commands, ProtocolVersion::LATEST, (None, |_| {}, genesis))
     }
 }

@@ -542,8 +542,10 @@ an index: load only the rule whose hint matches the current action.
   the derived marks cache (SQLite beside the index, `history/marks/`: per-resolution OHLC buckets of each
   market's index-mark history served signed and paged at `/v1/markets/{id}/marks` with per-entry
   `log_derived`/`seeded_from_provider` provenance; recovery seeds it from the log's replay through a sink
-  in the replay, the sequencer's live mark reports keep it current, and an optional Coinbase candles
-  backfill (`[history.marks.backfill]`) seeds depth a fresh log cannot have, a following member's fetched
+  in the replay, the sequencer's live mark reports keep it current, and an optional provider
+  backfill (`[history.marks.backfill]`, `history/marks/backfill/`: Coinbase's public candles for crypto, Massive's
+  aggregates for forex, futures and stocks, and Alpaca's SIP bars for shares, each with the key its feed connection
+  reads, a futures market's bars following its roll rules in `roll.rs`) seeds depth a fresh log cannot have, a following member's fetched
   while it follows (`history/marks/follow.rs`) and seeded with its folded marks once it starts; each bucket names the one
   below it, and the tag it carried, under a row tag keyed per cache file, and committed in-memory
   per-pair chain heads and pinned rewritten rows anchor the index at recovery re-derivation, so a
@@ -1321,8 +1323,10 @@ an index: load only the rule whose hint matches the current action.
   configs), how long the host keeps one the bucket holds.
   `[history.marks]` tunes the marks cache's per-resolution retention (1s ~48h, 1m ~60d, 1h ~2y,
   1d unbounded by default) and its optional provider backfill (`enabled`, the venue-domain
-  `base_url`, per-resolution `depth`s); only the feed venue's public candles endpoint is
-  implemented (Coinbase's, no key), and other venues' markets serve log-derived history only.
+  `base_url`, per-resolution `depth`s, and the `massive` and `alpaca` sub-sections, each with its plan's
+  `requests_per_minute` and depths; a production build refuses a sub-section whose venue
+  has no connection naming the key, `refuse_unkeyed_backfills`); a market whose provider has no section or key serves
+  log-derived history only, and a failed fetch pages Warning `marks_backfill_failed` and retries after five minutes.
   `benchmark-publishers.toml` supplies the optional benchmark section with official publisher endpoints;
   a separate `engine admin ... sync-benchmarks --watch` worker signs daily snapshots, which a start
   holds for only over an unpaid rollover, or at its next rollover if none has applied by then, and a
@@ -1598,6 +1602,10 @@ an index: load only the rule whose hint matches the current action.
   pullback, filling at the closing price that reaches it, a resting buy limit's trail attaching at its fill, a trail
   moved by request, kept when named again and replaced by a stop loss, and the public log's replay and a restart
   reporting the same stops, one firing after it;
+  `dev-marks-backfill.sh`, the marks backfill on loopback stand-ins for Coinbase's candles, Massive's aggregates and
+  Alpaca's bars: a crypto, an FX, a futures (across a roll) and a share market each serving `/v1/markets/{id}/marks`
+  at 1m, 1h and 1d with every bucket seeded_from_provider, the keys in headers and never in a URL, the share from
+  Alpaca and not Massive, and a log mark taking over its own bucket;
   `dev-option-marks.sh`, the V104 option marks on a node's sequencer under the dev genesis: a signed listing of a BTC
   call, a surface outside the bounds refused and one inside pricing it, its mark following the index and a day's time,
   restart and replay to the same root;
@@ -1989,7 +1997,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -2476,6 +2484,8 @@ Run from the repo root:
 - Binary options dev scenario: `./scripts/dev-binary-options.sh` (runs the isolated access-screened BTC-USD binary
   scenario through the signed order route, `/v1/binaries`, the account read, a settlement window priced each second, the
   public log's replay and a restart, on deterministic time, and the `binary_vol_stale` alert's test)
+- Marks backfill dev scenario: `./scripts/dev-marks-backfill.sh` (needs only Cargo; runs the `api::marks_tests` test that
+  backfills four markets from loopback stand-ins and reads their marks through the signed route)
 - Option marks dev scenario: `./scripts/dev-option-marks.sh` (needs only Cargo; runs the sequencer test that lists a
   BTC-USD call under the dev genesis, sets its expiry's surface and follows its mark across a price, a day and a restart)
 - Position levels dev scenario: `./scripts/dev-position-levels.sh` (runs the isolated access-screened BTC, ETH and

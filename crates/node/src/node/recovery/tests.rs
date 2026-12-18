@@ -23,7 +23,7 @@ async fn a_start_counts_its_full_replay_with_or_without_snapshots() {
         });
         let key = Arc::new(EnclaveKey::test_key());
         write_log(&cfg, &key).await;
-        let marks = marks::startup(&cfg, key.marks_key(), false).unwrap();
+        let marks = marks::startup(&cfg, key.marks_key(), false, &Default::default()).unwrap();
         let metrics = Metrics::new();
         let recovered = recover(&cfg, (&key, None), None, &marks, None, &metrics).await.unwrap();
         assert_eq!(recovered.log.snapshot_sequence(), None, "snapshots {snapshots}: a snapshot recovered the log");
