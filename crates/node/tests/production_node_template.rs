@@ -1,7 +1,7 @@
 //! The production node template. Assembled as the deploy runbook says, with the benchmark
 //! publishers and the production genesis, it loads and validates as a node config, and it holds what
-//! a production build requires of one, two TLS sources for every launch market but the futures markets
-//! (Massive alone, by the owner's decision of 2026-11-20) included. Every
+//! a production build requires of one, two TLS sources for every launch market but the futures and FX
+//! markets (Massive alone, by the owner's decisions of 2026-11-20 and 2026-12-17) included. Every
 //! placeholder carries a marker, so none is mistaken for a value. The share markets are quoted by
 //! Massive and Alpaca's consolidated feed, and without Alpaca would fall short of `min_sources`. Its
 //! signed stream heartbeats, each an ML-DSA chain point, come within a frame verifier's budget.
@@ -131,6 +131,29 @@ fn the_futures_markets_price_from_massive_alone_by_the_decision_of_2026_11_20() 
     cfg.feeds.venues.as_mut().unwrap().connections.retain(|conn| conn.url != "wss://socket.massive.com/futures");
     let err = cfg.refuse_unmet_min_sources(true).unwrap_err().to_string();
     for id in FUTURES {
+        assert!(err.contains(&format!("market {id} (")), "market {id}: {err}");
+    }
+}
+
+/// The owner's decision of 2026-12-17: the four FX markets price from Massive's forex feed alone at
+/// `min_sources = 1`, so the template has no TraderMade connection or key.
+#[test]
+fn the_fx_markets_price_from_massive_alone_by_the_decision_of_2026_12_17() {
+    const FX: [u32; 4] = [10, 11, 12, 13];
+    let mut cfg = assembled("fx");
+    let venues = cfg.feeds.venues.as_ref().expect("[feeds.venues]");
+    assert!(venues.connections.iter().all(|conn| conn.venue != Venue::Tradermade), "no TraderMade connection");
+    assert!(!template().contains("tradermade_api_key"), "no TraderMade key is delivered");
+    let forex = venues.connections.iter().find(|conn| conn.url == "wss://socket.massive.com/forex").expect("forex");
+    for id in FX {
+        let market = cfg.genesis.markets.iter().find(|m| m.id == id).expect("an FX market");
+        assert_eq!(market.price_rules.min_sources, 1, "market {id}");
+        assert_eq!(forex.symbols.iter().filter(|s| s.market == id).count(), 1, "market {id} is quoted on Massive");
+    }
+    // Dropping Massive's forex connection leaves each with no source, short of the 1 they need.
+    cfg.feeds.venues.as_mut().unwrap().connections.retain(|conn| conn.url != "wss://socket.massive.com/forex");
+    let err = cfg.refuse_unmet_min_sources(true).unwrap_err().to_string();
+    for id in FX {
         assert!(err.contains(&format!("market {id} (")), "market {id}: {err}");
     }
 }
