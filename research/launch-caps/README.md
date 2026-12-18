@@ -153,9 +153,8 @@ every measure unchanged at tier 0. At tier 3, a total floor of 25% raises launch
 (`results/tier*/total.csv`). The median of the house's largest gross net exposure is $32M at tier
 0, and $64M to $66M at tier 3. A total floor much below 25% would therefore start to bind.
 
- The launch value
-is the smallest share tested that meets the target and serves every market at both ends, a
-`house_total_cap_floor` of $61M.
+The launch value is the smallest share tested that meets the target and serves every market at both
+ends, a `house_total_cap_floor` of $61M.
 
 ### Floors on target flow
 
