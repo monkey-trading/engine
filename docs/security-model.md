@@ -2658,9 +2658,11 @@ Known limits:
 The trading server runs inside an SEV-SNP enclave built from a reproducible image. Its attestation
 report binds four values: the enclave's signing address, the id of its ML-DSA-65 key, the SHA-256
 hash of its configuration file, and the hash of its TLS key. An attestation report produced for a
-peer is also called a quote. `engine verify-attestation`, and the browser build of the same code,
-check a report against a release manifest. They check its certificate chain, measurement, policy,
-CPU model, firmware versions and configuration.
+peer is also called a quote.
+
+`engine verify-attestation`, and the browser build of the same code, check a report against a
+release manifest. They check its certificate chain, measurement, policy, CPU model, firmware
+versions and configuration.
 
 ### CPU models and firmware
 
