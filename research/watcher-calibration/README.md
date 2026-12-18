@@ -611,8 +611,8 @@ challenges take what is left. A price challenge ending inconclusive forfeits onl
 
 That search leaves out the halving of a kind's bond after 30 days without a loss of it. A second
 search (`halving_hold`) therefore runs challenges back to back, each the one costing least an hour
-at the current bonds, including halvings. It finds a hold, not the longest, and the longer of the two
-is reported. The bond inflation attack raises a kind's bond by losing challenges, then attacks.
+at the current bonds, including halvings. It finds a hold, not the longest, and the longer of the
+two is reported. The bond inflation attack raises a kind's bond by losing challenges, then attacks.
 
 ### Rewards and the vote
 
