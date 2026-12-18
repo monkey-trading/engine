@@ -252,6 +252,13 @@ When: hot paths, loops over external data, queries, caches, queues.
   or behavior ([keep-agents-index-in-sync](keep-agents-index-in-sync.md))? A README passage is
   rewritten as the rule in force, never extended with a "from V<n>" paragraph, by
   [readme-writing](../skills/readme-writing/SKILL.md).
+- Is every passage that the change adds or edits on a public page (a README, `SECURITY.md`, a page
+  under `docs/` or `ops/runbooks/`, or a research write-up) read against readme-writing's
+  [Check before it lands](../skills/readme-writing/SKILL.md#check-before-it-lands) list, and does
+  each page `scripts/check-prose.py` lists still pass it? A passage that breaks the skill is a
+  Medium finding, and a fact, figure or limit that a rewrite drops or changes is at least High
+  ([severity](../skills/agent-code-review/references/severity.md)). The rest of a page the change
+  touches is not a finding against it.
 
 ## 16. Workspace rules
 

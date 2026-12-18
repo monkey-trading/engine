@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Checks the prose of the public pages written to the readme-writing skill's standard.
+
+    python3 -I scripts/check-prose.py            # every page in PAGES
+    python3 -I scripts/check-prose.py <file>...  # the files named
+    python3 -I scripts/check-prose.py --list     # print PAGES
+
+A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
+link definitions. The check reports, with the file and line, each sentence of more than 30 words,
+each paragraph or list item of more than five lines, each contraction, each commit hash that is not
+a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
+digits that follows the word "commit". Outside a code span or a link, it is also any word of 7 to
+40 hexadecimal digits, in one case, that mixes digits and the letters a to f. A code fence left
+open is reported too. The check exits 1 when it reports anything, and 2 when a page cannot be read,
+after it has reported the pages that it could read.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+# The pages rewritten to the standard. A page joins in the pull request that rewrites it, and stays.
+PAGES = [
+    "research/zkvm-replay/README.md",
+]
+
+MAX_WORDS = 30
+MAX_LINES = 5
+
+# A backtick fence's info string holds no backtick, so a line such as ```x``` is an inline span.
+FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
+# A closing fence holds its delimiter alone.
+CLOSING_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
+HEADING = re.compile(r"^\s*#{1,6}(\s|$)")
+TABLE = re.compile(r"^\s*\|")
+TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
+RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+HTML = re.compile(r"^\s*</?[A-Za-z][^>]*>\s*$")
+LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+QUOTE = re.compile(r"^\s*>\s?")
+
+CODE_SPAN = re.compile(r"(`+)(.+?)\1")
+LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
+# The label of a reference link, `[text][label]`, which a reader never sees.
+REFERENCE_LABEL = re.compile(r"(?<=\])\[[^\]]*\]")
+URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
+
+CONTRACTION = re.compile(
+    r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she"
+    r"|(?:every|some|no|any)(?:thing|one|body))['’]s)\b"
+)
+HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
+COMMIT = re.compile(r"(?i:\bcommits?)\s+[`*_]*([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
+VERSION_HISTORY = re.compile(
+    r"(?i:\b(?:from|since|before|until|till|after|once|prior\s+to|as\s+of"
+    r"|(?:starting|beginning)\s+(?:at|from|with|in))"
+    r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
+    r"|(?i:\b(?:pre|post)-)V\d+\b"
+    r"|\bV\d+(?i:\s+(?:onwards?|brought|brings|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
+    r"|(?i:\b(?:(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops)\s+(?:in|at|with|by)"
+    r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
+    r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\b"
+    r"(?!\s+(?:and|or)\s+later\b)(?!\s*(?:to|through|-|–)\s*V?\d)"
+    r"|\bV\d+(?i:\s+(?:was|were|has\s+been|have\s+been|had\s+been)\s+"
+    r"(?:(?:chang|add|introduc|remov|replac|mov|drop|releas|ship|launch)(?:ed|ped)))\b"
+)
+ACTIVATION = re.compile(r"(?i)\bactivation of(?: protocol)?(?: version)?\s*$")
+# A sentence may also start with a lower-case name that holds a capital, such as `macOS` or `iOS`.
+LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[a-z]+[A-Z])")
+SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
+# Abbreviations that sit inside a sentence. One that can end a sentence, such as "etc." or "ms.", is
+# left out.
+ABBREVIATIONS = {"e.g.", "i.e.", "vs.", "cf.", "approx.", "incl.", "fig.", "al."}
+# An initialism such as "U.S." sits inside a sentence too.
+INITIALISM = re.compile(r"(?:[A-Za-z]\.){2,}")
+
+
+def table_lines(lines):
+    """The line numbers of tables, with or without outer pipes: a header, its delimiter row and its body."""
+    numbers = set()
+    for index, line in enumerate(lines[1:], 1):
+        if "|" in line and "|" in lines[index - 1] and TABLE_DELIMITER.match(line):
+            end = index + 1
+            while end < len(lines) and lines[end].strip() and "|" in lines[end]:
+                end += 1
+            numbers.update(range(index, end + 1))
+    return numbers
+
+
+def setext_lines(lines):
+    """The line numbers of setext headings: a paragraph at the margin and the underline below it."""
+    numbers = set()
+    for index, line in enumerate(lines[1:], 1):
+        above = lines[index - 1]
+        if (
+            SETEXT_UNDERLINE.match(line)
+            and above.strip()
+            and above[:1] not in (" ", "\t")
+            and not any(p.match(above) for p in (LIST_ITEM, HEADING, TABLE, RULE, FENCE, QUOTE))
+        ):
+            start = index - 1
+            while start > 0 and lines[start - 1].strip() and lines[start - 1][:1] not in (" ", "\t"):
+                start -= 1
+            numbers.update(range(start + 1, index + 2))
+    return numbers
+
+
+def blocks(lines, unclosed):
+    """Yields each paragraph or list item of prose as a list of (line number, text).
+
+    The line of a code fence still open at the end of the page is left in `unclosed`."""
+    block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
+    tables = table_lines(lines)
+    headings = setext_lines(lines)
+    front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
+    for number, line in enumerate(lines, 1):
+        if front:
+            front = number == 1 or line.strip() != "---"
+            continue
+        unquoted = QUOTE.sub("", line)
+        marker = LIST_ITEM.match(unquoted)
+        opened = FENCE.match(unquoted) or (marker and FENCE.match(unquoted[marker.end() :]))
+        if fence:
+            closed = CLOSING_FENCE.match(unquoted)
+            if closed and closed.group(1)[0] == fence[0] and len(closed.group(1)) >= len(fence):
+                fence = None
+                blank = True
+                unclosed.clear()
+            continue
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip(" "))
+        if code and (not line.strip() or indent >= code):
+            continue
+        threshold = list_indent + 4 if in_list else 4
+        code = threshold if blank and line.strip() and indent >= threshold else 0
+        blank = not line.strip()
+        if code:
+            continue
+        outside = line.strip() and line[:1] not in (" ", "\t")
+        if opened:
+            fence = opened.group(1)
+            unclosed.append(number)
+            in_list = bool(marker) or (in_list and not outside)
+            if marker:
+                list_indent = marker.end()
+        elif (
+            line.strip()
+            and number not in tables
+            and number not in headings
+            and not any(p.match(unquoted) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION))
+        ):
+            text = QUOTE.sub("", line, count=1)
+            item = LIST_ITEM.match(text)
+            # An ordered item other than 1 cannot interrupt a paragraph, so "2019) ..." continues one.
+            if item and block and not in_list and re.match(r"\s*\d", text) and not re.match(r"\s*1[.)]", text):
+                item = None
+            in_list = bool(item) or (in_list and line[:1] in (" ", "\t"))
+            if item:
+                list_indent = item.end()
+            if item and block:
+                yield block
+                block = []
+            if text.strip():
+                block.append((number, text[item.end() :] if item else text.strip()))
+                continue
+        else:
+            # Indented code may follow a heading, a table or a rule directly.
+            blank = blank or bool(line.strip())
+            if outside:
+                # A heading, table, rule, HTML line or link definition at the margin ends a list.
+                in_list = False
+        if block:
+            yield block
+        block = []
+    if block:
+        yield block
+
+
+def mask(text, pattern, keep=None):
+    """Blanks each match of pattern, keeping its length so offsets still map to lines."""
+
+    def blank(match):
+        return keep(match) if keep else " " * len(match.group(0))
+
+    return pattern.sub(blank, text)
+
+
+def version_label(match):
+    """A code span holding a protocol version alone, as in "since `V90`", read as plain text."""
+    if re.fullmatch(r"V\d+", match.group(2)):
+        return match.group(0).replace("`", " ")
+    return " " * len(match.group(0))
+
+
+def link_text(match):
+    """A link read as its text alone, its length kept."""
+    whole = match.group(0)
+    if "](" not in whole:
+        return whole.replace("[", " ").replace("]", " ")
+    text = whole[whole.index("[") + 1 : whole.index("](")]
+    return " " + text + " " * (len(whole) - len(text) - 1)
+
+
+def one_word(match):
+    """A code span read as one word: its spaces joined, its length kept."""
+    return match.group(0).replace(" ", "_")
+
+
+def check(path, text):
+    """Returns the page's findings as `path:line: message` strings."""
+    findings, unclosed = [], []
+    text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
+    shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
+    for block in blocks(text.splitlines(), unclosed):
+        starts, offset = [], 0
+        for number, line in block:
+            starts.append((offset, number))
+            offset += len(line) + 1
+        joined = " ".join(line for _, line in block)
+
+        def line_at(position):
+            return max(number for start, number in starts if start <= position)
+
+        def report(position, message):
+            findings.append(f"{path}:{line_at(position)}: {message}")
+
+        if len(block) > MAX_LINES:
+            report(0, f"paragraph of {len(block)} lines, over {MAX_LINES}")
+        without_urls = mask(mask(joined, URL), REFERENCE_LABEL)
+        # Emphasis markers are not part of a word, so `_can't_` is still a contraction.
+        prose = re.sub(r"[*_]", " ", mask(without_urls, CODE_SPAN))
+        for found in CONTRACTION.finditer(prose):
+            report(found.start(), f"contraction: {found.group(0)}")
+        linked = mask(mask(joined, LINK), URL)
+        linked = shortcut.sub(lambda m: " " * len(m.group(0)) if m.group(1).lower() in labels else m.group(0), linked)
+        bare = re.sub(r"[*_]", " ", mask(linked, CODE_SPAN))
+        hashes = {m.start(): m.group(0) for m in HASH.finditer(bare) if re.search(r"\d", m.group(0))}
+        hashes = {at: word for at, word in hashes.items() if re.search(r"[a-fA-F]", word)}
+        hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
+        for at, word in sorted(hashes.items()):
+            report(at, f"commit hash that is not a link: {word}")
+        unlinked = shortcut.sub(lambda m: " " + m.group(1) + " " if m.group(1).lower() in labels else m.group(0), without_urls)
+        emphasis = re.sub(r"[*_]", " ", mask(mask(unlinked, LINK, link_text), CODE_SPAN, version_label))
+        for found in VERSION_HISTORY.finditer(emphasis):
+            # What an activation command does is a rule, not history: "the activation of V39 changes".
+            if ACTIVATION.search(" ".join(emphasis[max(0, found.start() - 48) : found.start()].split())):
+                continue
+            report(found.start(), f"protocol version told as history: {' '.join(found.group(0).split())}")
+        counted = mask(without_urls, CODE_SPAN, one_word)
+        start = 0
+        ends = list(SENTENCE_END.finditer(counted)) + list(LOWER_END.finditer(counted))
+        for end in sorted(ends, key=lambda m: m.start()) + [None]:
+            if end is not None:
+                before = counted[start : end.start() + 1].split()
+                last = before[-1].lstrip("([{\"'‘“*_") if before else ""
+                if last and (last.lower() in ABBREVIATIONS or INITIALISM.fullmatch(last)):
+                    continue
+            stop = len(counted) if end is None else end.end()
+            words = [w for w in counted[start:stop].split() if re.search(r"[0-9A-Za-z]", w)]
+            if len(words) > MAX_WORDS:
+                opening = " ".join(without_urls[start:stop].split()[:6])
+                report(start, f"sentence of {len(words)} words, over {MAX_WORDS}: {opening} ...")
+            start = stop
+    if unclosed:
+        findings.append(f"{path}:{unclosed[-1]}: code fence never closed")
+    return findings
+
+
+def main(arguments):
+    root = Path(__file__).resolve().parent.parent
+    if arguments == ["--list"]:
+        print("\n".join(PAGES))
+        return 0
+    paths = [Path(a) for a in arguments] or [root / page for page in PAGES]
+    findings, unreadable = [], []
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            unreadable.append(f"{path}: cannot read: {error}")
+            continue
+        shown = path.relative_to(root) if path.is_relative_to(root) else path
+        findings += check(shown, text)
+    if findings or not unreadable:
+        print("\n".join(findings) if findings else f"The prose of {len(paths)} page(s) meets the standard.")
+    if unreadable:
+        print("\n".join(unreadable), file=sys.stderr)
+        return 2
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
