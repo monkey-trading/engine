@@ -3442,10 +3442,11 @@ member to which a skip passes a turn therefore writes a record of it beside the 
 for it, before its first command. A restart of that member uses the record to keep, as its own, a
 tail that it wrote under that key in that turn.
 
-A member also takes a tail as its own when it cannot read the keys that its release sealed, cannot
-read the tail's sealer, or cannot show that the tail was another member's. It then keeps the tail in
-the same way. It reads only the keys that its own release sealed. A replaced operator that comes
-back under another release therefore cuts its tail as any other member does, unrecorded.
+A member also takes a tail as its own in three cases. It cannot read the keys that its release
+sealed, it cannot read the tail's sealer, or it cannot show that the tail was another member's. It
+then keeps the tail in the same way. It reads only the keys that its own release sealed. A replaced
+operator that comes back under another release therefore cuts its tail as any other member does,
+unrecorded.
 
 A promoted member whose copy, once cut, does not read back to the seal is rejected under Critical
 `promotion_start_refused`.
