@@ -333,8 +333,8 @@ The values in the signed message relate to the request body as follows:
 - `side` is `buy` or `sell`, and `kind` is `market`, `limit` or `stop`.
 - An order's `price` is a market order's `quoted` price, or a limit or stop order's `price`.
 - A value that the body leaves out is signed with its `has…` flag set to false and the value 0.
-- A close-all signs its `closes`, a multi-leg order its `legs`, and a pair of linked orders its two
-  `legs`, in the order in which the body lists them.
+- A close-all request signs its `closes`, in the order in which the body lists them. A multi-leg
+  order signs its `legs`, and a pair of linked orders signs its two `legs`, in the same way.
 - A multi-leg order's leg `side` is `buy` or `sell`, and its `reduceOnly` is the body's
   `reduce_only`.
 - A declaration's `statement` is the exact sentence of the declared class, given under
@@ -712,10 +712,11 @@ specification and its state.
 | `stress_level` | The market's stress level, which widens its spreads in turbulent conditions. |
 | `pricing` | Whether the market has a price now, and what each of its venues is doing. |
 
-`weekend_margin` holds four fields. `weekend_margin_bps` is the rate. `from` is when new positions
-in any market and withdrawals must meet it, two hours before the gap. `close` is when the gap starts
-and an account below it is closed out in the market. `reopen` is when the market reopens and its
-normal margin applies again.
+`weekend_margin` holds four fields. `weekend_margin_bps` is the rate. `from` is when an order that
+opens a position in any market, and a withdrawal, must leave the account's equity above the weekend
+margin requirement. That is two hours before the gap. `close` is when the gap starts. An account
+whose equity is then below the weekend margin requirement is closed out in the market. `reopen` is
+when the market reopens and its normal margin applies again.
 
 `pre_open` names the pre-open window a market reopens through. A market enters a window for the five
 minutes before each opening of its session. It also enters one for 30 minutes after the server
@@ -942,11 +943,11 @@ held at their current prices. `due` means the account is already below the level
 that no price would close it out. `price` is `null` unless `reach` is `at`. The figure is an
 estimate, because a close-out may first close a position in another market.
 
-For a position in an offset group that the account holds on both sides, the requirement follows the
-price through the group's credit. It need not move one way with the price. The server therefore
-looks for the first price below the level at 16 evenly spaced prices across the range, before
-narrowing it down. A dip below the level that is narrower than their spacing, and recovers before
-the next price, is not seen.
+For a position in an offset group that the account holds on both sides, the group's credit changes
+as the price moves. The requirement can therefore rise or fall as the price moves one way. The
+server tests 16 evenly spaced prices across the range to find where the account first falls below
+its close-out level, and then narrows that price down. A dip below the level that is narrower than
+their spacing, and recovers before the next price, is not seen.
 
 `volume` holds the following fields. For an owner and each of its sub-accounts they are the owner's,
 counted across all of its accounts.
@@ -968,9 +969,9 @@ position by position. Close-outs use this requirement.
 
 In each offset group, the exposure on the group's smaller side, long or short, offsets as much on
 its larger side. That matched exposure takes the group's credit. The credit is the matched
-exposure's share of the margin, less its worst loss and the cost of closing it. It is at most the
-share that the group's floor share leaves. Exposure that offsets nothing keeps its margin, so a
-position alone keeps its own requirement.
+exposure's share of the margin, less its worst loss and the cost of closing it. The group's floor
+share is the least share of that margin that the group keeps, so the credit is at most the rest.
+Exposure that offsets nothing keeps its margin, so a position alone keeps its own requirement.
 
 `portfolio_margin` holds `margin`, `initial_margin` and `maintenance_margin`, on the same bases as
 the fields above. It also holds `groups`, with an entry for each offset group in which the account
@@ -1001,14 +1002,14 @@ knock-out market, where it is the level that the order would name, as described 
 [Knock-outs](#knock-outs). The preview leaves out screening, and leaves out an order's take profit
 and stop loss.
 
-The answer is read from the server's copy of the account, as the account endpoint's is, and counts
-against the client's request rate like every other request. The route answers 404 for an account
-that has never been credited, and 400 for a malformed address or parameter.
+The answer is read from the server's copy of the account, as the account endpoint's answer is, and
+counts against the client's request rate like every other request. The route answers 404 for an
+account that has never been credited, and 400 for a malformed address or parameter.
 
-In a market's pre-open window, which prices nothing, the order route takes a market order to wait
-for the reopening price, and the preview answers the same way. `waits_for_reopening` names the end
-of the window, and `fill` is `null`. `equity` and the margins are the account's now, because the
-price and the requirements that the fill leaves are not known until the reopening.
+A market's pre-open window executes no order. In the window, the order route accepts a market order,
+which waits for the reopening price, and the preview answers the same way. `waits_for_reopening`
+names the end of the window, and `fill` is `null`. `equity` and the margins are the account's now,
+because the price and the requirements that the fill leaves are not known until the reopening.
 
 In the window, the preview rejects the same orders that the order route rejects while an order waits
 for a price. That covers a buy in a knock-out market, which names a guaranteed stop, and an account
@@ -1342,8 +1343,8 @@ empty array when the account has none.
 
 ### Linked orders
 
-`POST /v1/orders/oco` rests two limit or stop orders in one market, on one signature, one nonce and
-one screening. Either both rest or neither does.
+`POST /v1/orders/oco` places two limit or stop orders as working orders in one market, on one
+signature, one nonce and one screening. Either both are placed or neither is.
 
 The body holds `account`, `legs` and `auth`. `legs` is a list of exactly two objects. Each has
 `client_id`, `market`, `side`, `qty`, `kind` and an optional `reduce_only`, as described under
@@ -1363,10 +1364,10 @@ are free, it is rejected with `tier_order_limit` or `too_many_orders`, naming th
 reduce-only leg is clamped to the position, as a reduce-only order is when it fills.
 
 Each leg is a working order of its own, listed in `orders` with its `link`, which is the other leg's
-order id. A leg never rests partly filled. When the price reaches a leg, the leg fills in one piece,
-as a single order does. After the `fill`, the other leg is cancelled with `order_cancelled` and the
-reason `linked`. When one price reaches both legs, the first leg in `legs` that can fill at that
-price fills.
+order id. A leg never stays working after a partial fill. When the price reaches a leg, the leg
+fills in one piece, as a single order does. After the `fill`, the other leg is cancelled with
+`order_cancelled` and the reason `linked`. When one price reaches both legs, the first leg in `legs`
+that can fill at that price fills.
 
 A cancel of either leg cancels both. The `order_cancelled` with the reason `client` is followed by
 one with the reason `linked` for the other leg. A cancel-all cancels both legs, each with the reason
@@ -1376,8 +1377,8 @@ A leg that cannot fill when the price reaches it takes its partner with it in th
 does a leg that a share split cancels. The leg's reason is `unfillable` or `split`, and the other
 leg's is `linked`. A split lists its cancels in order id order.
 
-Both legs rest before either is checked against the price. A leg that the price has already reached
-therefore fills at once, in the same answer, and cancels the other.
+Both legs are placed before either is checked against the price. A leg that the price has already
+reached therefore fills at once, in the same answer, and cancels the other.
 
 ### Multi-leg orders
 
@@ -1463,10 +1464,12 @@ credit, and can raise the account's initial margin. An ordinary order whose trad
 position is then checked as a trade that adds risk is. It is rejected with `insufficient_margin`
 when it would leave equity below the margin it raised.
 
-Whether a trade raises the margin is judged with every group's credit kept. While a member of a
-group cannot trade, an order closing another member is therefore checked, even though
-`initial_margin`, which credits no such group, falls. A trade that leaves the margin lower on that
-basis is never checked.
+To decide whether a trade raises the margin, the engine compares the requirement before and after
+the trade with every group's credit kept. A trade that lowers that requirement is never checked.
+
+That comparison can differ from `initial_margin`, which credits no group while one of its members
+cannot trade. While a member of a group cannot trade, an order closing another member is therefore
+checked, even though `initial_margin` falls.
 
 These are never rejected for that margin:
 
@@ -1485,9 +1488,10 @@ left below its close-out level is closed out in the same command.
 A position can carry a take profit and a stop loss. When the price at which the whole position would
 close, including the spread, reaches either level, the engine closes the whole position.
 
-An order sets levels with `take_profit` and `stop_loss`. The position that the order leaves on its
-side takes each level the order names, and keeps any level the order leaves out. A limit or stop
-order holds its levels until it is executed. A reduce-only order cannot set levels.
+An order sets levels with `take_profit` and `stop_loss`. Each level that the order names attaches to
+the account's position in the order's direction after the order executes. That position keeps any
+level that the order leaves out. A limit or stop order holds its levels until it is executed. A
+reduce-only order cannot set levels.
 
 `POST /v1/positions/levels` sets the levels of an existing position directly. Its body holds
 `account`, `market`, `take_profit`, `stop_loss`, an optional `guaranteed_stop` and `auth`, and both
@@ -1660,10 +1664,12 @@ whose id is at least `1073741824` and whose symbol names its underlying, expiry 
 strike. `GET /v1/markets` leaves them out, and `GET /v1/binaries` lists them.
 
 A bet is the ordinary signed `POST /v1/orders` market order in a strike's market, in whole
-contracts. A `buy` takes yes up, or reduces no, at the yes ask, and a `sell` takes no, or reduces
-yes, at the yes bid. `kind.quoted` is the yes price the client expects. A fill carries
-`binary_filled`. It holds the yes `price` at which the fill dealt, the change in the account's
-`cash`, and the contracts `held` after it, positive for yes and negative for no.
+contracts. A `buy` adds to a yes holding, or reduces a no holding, at the yes ask. A `sell` adds to
+a no holding, or reduces a yes holding, at the yes bid.
+
+`kind.quoted` is the yes price that the client expects. A fill carries `binary_filled`. It holds the
+yes `price` at which the fill executed, the change in the account's `cash`, and the contracts `held`
+after it, positive for yes and negative for no.
 
 A binary accepts market orders only, with no `take_profit`, `stop_loss`, `trail_bps` or
 `guaranteed_stop`. It has no preview, no quote ladder and no position map, and each of those answers
@@ -1675,7 +1681,7 @@ this reason:
 | `binary_unavailable` | The rejection's `reason` says why: the strike is past its cut-off, the volatility level is missing or stale, the underlying has no index, the quote's spread would pass the expiry's largest, the quoted price moved past the order's bound, the order would turn yes into no or no into yes, the order adds while the market or its underlying is reduce-only, the price is more than the account's withdrawable cash, or a cap is reached. |
 
 An expiry settles in the `tick` commands that the server sequences on its timer, four a second, from
-the first at or after the expiry. Its payouts therefore arrive within a `tick` or a few of it.
+the first at or after the expiry. Its payouts therefore arrive within one `tick` or a few.
 
 Each `tick` pays at most 50,000 holders, in this order:
 
@@ -1701,7 +1707,7 @@ prices. Its mark values a holding not yet paid.
 
 From the first `tick` that settles after the expiry, that mark is what a yes contract pays. It is 1
 when yes won and 0 when no won, or the strike's last mark when the bets are void. Before that
-`tick`, and through a `tick` that a catch-up defers, the strike keeps its last mid.
+`tick`, and through a `tick` whose catch-up is deferred, the strike keeps its last midpoint price.
 
 Each holder's history lists its `binary_payout`, with the contracts and the `payout` paid into
 its cash, and [Binary payouts](#binary-payouts) proves it against the root of the `binary_settled`
@@ -1924,10 +1930,10 @@ request's `requested_seq` from which to continue, and `limit`, from 1 to 200, wi
 Both return `seq`, the last command the answer reflects, `queue` and `next`.
 
 Each queue entry holds `account`, the requested `amount`, the `remaining` amount not yet approved,
-`requested_seq` and `position`, its place in the whole queue counting from 1. When it is not zero,
-the entry also holds `ticket`, the request's enqueue order counting the requests already completed.
-Each page scans at most `limit` requests of the whole queue, so an account's page can be empty and
-still have a `next`, which the client must follow.
+`requested_seq` and `position`, its place in the whole queue counting from 1. The entry also holds
+`ticket` when the ticket is not zero. `ticket` is the request's place in the order of enqueuing,
+counting the requests already completed. Each page scans at most `limit` requests of the whole
+queue, so an account's page can be empty and still have a `next`, which the client must follow.
 
 ### Payouts
 
@@ -2777,7 +2783,7 @@ never see the unconfirmed ones again, so none of them would ever be confirmed or
 `--attestation` or `--pq-key`. `--arrivals <file>` gives the arrival of each saved line, frame or
 bare point, in milliseconds on one monotonic clock. The file holds one arrival a line, in the order
 of the saved lines, and the deadline is checked against them. `--heartbeat-interval-ms` gives the
-server's heartbeat interval, 5,000 by default.
+server's heartbeat interval, 5,000 milliseconds by default.
 
 Without `--arrivals`, only the chain points and the 512-frame budget are checked.
 `engine verify-frames` prints
