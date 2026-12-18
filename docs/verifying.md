@@ -40,6 +40,13 @@ certificate authority, as it is on a server configured with `[api.tls.acme]`. Th
 the system's temporary directory, which `TMPDIR` sets, and needs room for the whole log.
 `engine exit-proof --log` and `engine carry --log` take the same URL.
 
+A server redirects the download of a segment that it no longer holds to the bucket. The command then
+reads each later segment from the bucket first. It reads a segment from the server when the bucket
+lacks that segment.
+
+The bucket may lack a range, or may not be reachable for it. From that range on, the command asks
+the server first, and asks the bucket again only for a segment that the server does not serve.
+
 The bucket alone holds the log up to the vault's latest checkpoint. You can therefore replay the log
 and build exit proofs with no server running, using the commands in
 [Read the log from the bucket alone](../ops/runbooks/log-archive.md#read-the-log-from-the-bucket-alone).
