@@ -3165,22 +3165,24 @@ therefore still passes.
 That is safe because the bundle must name the vault's signing key. A release's code binds only its
 own keys, so only an enclave that holds the signing enclave's keys produces such a bundle.
 
-A member holds the key for the vault's signing key and signer epoch under which it checked it, since
-the signing enclave's keys move together at a handover. It reads the epoch each time that it starts
-to follow an operator, and keeps the key across its own turns.
+A member keeps each ML-DSA key that it has checked for the operator, together with the vault's
+signing key and signer epoch at the time of that check. The signing enclave's keys move together at
+a handover, so that ML-DSA key stays valid for them. The member reads the signer epoch each time
+that it starts to follow an operator, and keeps the ML-DSA key across its own turns.
 
-A member that hands the signing enclave's keys over then holds the ML-DSA key that they carry. It
-holds it for that signing key, and for the vault's signer epoch that it reads right after the
-handover, while the vault's signing key is still that enclave. Its successor holds those keys, and
-its handover already checked the successor's quote. The member therefore follows the successor at
-once, whether or not it held a key of that epoch before.
+A member that hands the signing enclave's keys over then keeps the ML-DSA key that those keys carry.
+It keeps that ML-DSA key for that signing key, and for the signer epoch that it reads right after
+the handover, while the vault's signing key is still that enclave's. Its successor holds those keys,
+and its handover already checked the successor's quote. The member therefore follows the successor
+at once, whether or not it held a key of that epoch before.
 
 When that read fails, or names another signing key, the member checks the successor's quote in full
 before following it.
 
-At a new origin, as at each turn, the member follows at once when the origin presents that key under
-the same signing key and epoch. It checks the origin's quote in the background, under Warning
-`operator_quote_unverified` when that check fails. A turn therefore waits on no vendor collateral.
+At a new origin, as at each turn, the member follows at once if the origin presents the kept ML-DSA
+key under the same signing key and signer epoch. It checks the origin's quote in the background,
+under Warning `operator_quote_unverified` when that check fails. A turn therefore waits on no vendor
+collateral.
 
 A new epoch, or another key, is checked in full before anything is followed. A promotion makes a new
 epoch, and so does a `setSigner` that installs the same address again.
@@ -3197,11 +3199,13 @@ from what its own enclave verified, never from the message alone.
 - The holder takes that id from the verified quote for a promotable standby key. For an admitted
   standby key, it takes the id from the admission, whose digest names it.
 - The handed-over key signs the successor's confirmation and the holder's acknowledgement.
-- The operator's enclave key signs each log-check question. A member verifies it under the ML-DSA
-  key, for the checkpoint's signing key, that its followers checked or that it handed over itself.
-- The member's answer carries its quote, which binds its standby key, and that key's signature. The
-  operator holds that key to the member's promotable standby key wherever the schedule lists one. A
-  strict majority of the custody providers reads the schedule at the vault's finalized block.
+- The operator's enclave key signs each log-check question. A member verifies the question under the
+  ML-DSA key that it keeps for the checkpoint's signing key. That is the key that its followers
+  checked, or that the member handed over itself.
+- The member's answer carries the member's quote, which binds the member's standby key, and that
+  standby key's signature. The operator requires that standby key to be the member's promotable
+  standby key wherever the schedule lists one. A strict majority of the custody providers reads the
+  schedule at the vault's finalized block.
 - A member's standby key signs its liveness statuses. The operator requires the ML-DSA half once its
   enclave has verified the attestation of that key, and from then on.
 - Until then, the operator counts the status on the ECDSA key that the schedule lists, under Warning
