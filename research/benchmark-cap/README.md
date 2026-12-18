@@ -1,11 +1,13 @@
 <!-- prose-check -->
 # Benchmark rate cap
 
-This study asks whether the benchmark rate cap would ever have rejected a rate that the publisher of
-a launch benchmark actually published. Across the whole published daily history of the five launch
-benchmarks, the cap rejects 185 rates. All of them are rates of AONIA published between 1976 and
-10 June 1988. The cap rejects no rate of SOFR, €STR, SONIA or TONA, and no rate of AONIA published
-after 10 June 1988.
+This study asks whether the trading server's cap on the daily move of a benchmark interest rate
+would ever have rejected a rate that a publisher actually published. Across the whole published
+daily history of the five benchmarks used at launch, the cap rejects 185 rates.
+
+All of the rejected rates are rates of AONIA, the Australian dollar benchmark, published between
+1976 and 10 June 1988. The cap rejects no rate of the other four benchmarks, and no rate of AONIA
+published after 10 June 1988.
 
 The daily rollover is the time each day at which financing is charged. A position held open at the
 rollover pays or receives financing at a benchmark interest rate. The operator runs the trading
@@ -51,26 +53,29 @@ points in a day, from 85% to 19% on 9 March 1983. June 1985 holds two published 
 percentage points each. The cap rejects the rise on 12 June and the rates of 13 and 14 June. It
 accepts the fall on 17 June, because it measures that rate from the rate last applied on 11 June.
 
-The cash rate target is the overnight rate that the Reserve Bank of Australia's monetary policy aims
-for. Every rejected rate predates the target, whose series starts on 2 August 1990 in the daily
-history workbook that [Data and sources](#data-and-sources) describes.
+The cash rate target is the Reserve Bank of Australia's target for the overnight cash rate, which
+AONIA measures. Every rejected rate predates the target, whose series starts on 2 August 1990 in the
+daily history workbook that [Data and sources](#data-and-sources) describes.
 
 The operator's worker is the program that reads each publisher's rate and signs it for the engine.
-The worker downloads each rate from an endpoint, a URL that the publisher serves. The endpoint from
-which the worker reads AONIA starts in 2011, so that endpoint holds none of the rejected rates.
+The worker downloads each benchmark's rates from an endpoint, a URL that the publisher serves. The
+endpoint from which the worker reads AONIA starts in 2011, so that endpoint holds none of the
+rejected rates.
 
 A second count measures each published rate from the rate published before it, as if every published
 rate had been applied. By that count, 192 AONIA moves exceed the cap, and no move of any other
-benchmark does. The study's replay applies the cap to each benchmark's published rates in date
-order, as the engine would, and [Method](#method) describes it. It rejects fewer rates than this
-count, because a rejected rate does not change the rate from which the next one is measured.
+benchmark does.
+
+The study's replay applies the cap to each benchmark's published rates in date order, as the engine
+would. [Method](#method) describes the replay. The replay rejects fewer rates than the second count,
+because a rejected rate does not change the rate from which the next one is measured.
 
 `results/refused.csv` lists each rejected rate with the following:
 
 - the applied rate that it is measured from;
 - the number of days between the two rates;
 - the move;
-- the allowed move, which [Method](#method) defines, in the column `limit_bps`.
+- the allowed move, 300 bps multiplied by that number of days, in the column `limit_bps`.
 
 `check.py`, the study's replay script, writes `results/summary.md`. That file holds the first table
 under Results, in the script's own format, with the second count as an extra column.
@@ -153,15 +158,17 @@ cargo test -p engine-core --test benchmark_cap_history --locked
 checks that every listed rate is AONIA's, and that the last is dated 10 June 1988.
 
 `derive.py` prints the number of observations for each benchmark, and `check.py` prints the summary
-table. With the committed data, `cargo test` alone passes both tests in `benchmark_cap_history`.
-Running the whole block measures again against the publishers' current files.
+table. With the committed data, the last command in the block runs on its own, without the Python
+steps, and both tests in `benchmark_cap_history` pass.
 
-A new fetch, followed by `derive.py` and `check.py`, rewrites `fixtures/` and `results/`. The test
+Running the whole block fetches the publishers' current files, which include rates published after
+the committed data. `derive.py` and `check.py` then rewrite `fixtures/` and `results/`. The test
 reads its list of rejected rates from `results/refused.csv`. The test's date check is fixed in code
 at 10 June 1988, the date of the last rejected rate in the committed data.
 
-A rejection of a later rate fails that check, and is a new result that the committed data does not
-hold. Open an issue with the rate and its date, and do not edit the date in the test.
+A rejection of any rate published after 10 June 1988 fails that check, and is a new result that the
+committed data does not hold. Open an issue with the rate and its date, and do not edit the date in
+the test.
 
 The scripts never execute fetched content, and `derive.py` keeps only a date and a decimal from each
 row.
