@@ -805,7 +805,7 @@ The replay splits the log at each snapshot's checkpoint. It starts a range from 
 where two things hold. The log must hold a checkpoint at the snapshot's offset equal to the
 snapshot's, which the replay checks as it checks every checkpoint. The root that the replay computes
 over the snapshot's state must be that checkpoint's root. The replay computes it with each market's
-index of resting orders rebuilt from the accounts' orders.
+index of working orders rebuilt from the accounts' orders.
 
 A snapshot of a state written under protocol versions up to V26, or from before custody finality,
 is refused. A snapshot of a
@@ -1080,8 +1080,8 @@ be read a second time, such as a pipe, is checked entirely by the replay's own t
 
 ### Threads of a whole replay
 
-A replay of a whole log makes its own read on a thread of its own. That read checks and parses the
-log. The replay applies each instruction on another thread, in log order. A fault in the log
+A replay of a whole log reads the log on a thread of its own. That reading thread checks and parses
+the log. The replay applies each instruction on another thread, in log order. A fault in the log
 therefore stops the replay at the same entry, with the same error, as a read on one thread would.
 `engine replay`, a recovery and a taken copy's replay each read a whole log this way.
 
@@ -1090,9 +1090,9 @@ checkpoint, the replay reads that root's leaf writes from its own state and hand
 thread. It then applies the next instructions while the thread hashes them.
 
 The replay compares each root with its checkpoint's root before the next checkpoint. It also
-compares it before it reports an error of its own or of its read, and before it finishes. A root
-that differs therefore fails the replay at its checkpoint, with the same error, ahead of any later
-fault.
+compares it before it reports an error of its own or of its reading thread, and before it finishes.
+A root that differs therefore fails the replay at its checkpoint, with the same error, ahead of any
+later fault.
 
 By then the replay may have applied up to one checkpoint's instructions past that checkpoint. A
 recovery may have seeded its marks cache and dashboard record from them. The recovery serves
@@ -1171,7 +1171,7 @@ seals cover, it computes what that replay carries across the checkpoint besides 
 - who sequenced each range.
 
 The member's replica then applies the snapshot's checkpoint. It computes the root of the snapshot's
-state over every key, with each market's index of resting orders rebuilt from the accounts' orders.
+state over every key, with each market's index of working orders rebuilt from the accounts' orders.
 That root must be the checkpoint's. The replica then replays the copy from there.
 
 A thread of its own then applies the copy before the snapshot to an engine of its own, checking each
@@ -1336,8 +1336,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   that version. Every market then reopens through its pre-open window, in which nothing executes. A
   later start removes the file once the log records it.
 - The rollback file is host storage. A start honours it only when three things hold:
-  - the log holds its checkpoint at its root. Where the log holds no checkpoint at its seq, as after
-    a promotion's cut, the log holds a `pq` seal there instead;
+  - the log holds its checkpoint at its root. Where the log holds no checkpoint at its sequence
+    number, as after a promotion's cut, the log holds a `pq` seal there instead;
   - the instruction there carries its stamp;
   - only the trading server's own administrative instructions follow.
 - A host that forges a rollback file can hold the markets in their windows, as stopping the server
@@ -1351,12 +1351,12 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   records it as its first instruction, with the state root at which its own replica stands, and
   keeps that root beside the copy for every later start. Every market then reopens through its
   window.
-- Where the log holds no checkpoint at the record's seq, the record stands on a seal there and a
-  root, which a later start takes from the file. A host that changes the file can hold the windows,
-  name the span, and name another root in the notice. A promotion whose cut drops nothing records no
-  rollback.
+- Where the log holds no checkpoint at the record's sequence number, the record stands on a seal
+  there and a root, which a later start takes from the file. A host that changes the file can hold
+  the windows, name the span, and name another root in the notice. A promotion whose cut drops
+  nothing records no rollback.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
-  epoch. While that epoch holds no head, startup walks back through the earlier epochs that the key
+  epoch. While that epoch holds no head, startup goes back through the earlier epochs that the key
   signed. It checks the newest head that any of them holds, all at one block that the custody quorum
   agrees on. The reinstalled key's own earlier head therefore still binds its log.
 - A promoted member checks its log against the vault at the latest block, not at finality, because
@@ -1623,14 +1623,14 @@ The scan reads each window of blocks once. A strict majority of the providers mu
 things:
 
 - the window's deposits, together with the hash of its last block, which each provider reads before
-  its log read;
+  it reads the window's logs;
 - the vault's deposit count in that block, read by its hash;
 - the header of every block that a deposit is in, whose hash must be the deposit's.
 
 The window's last block becomes the boundary.
 
 Each poll reads the header of the boundary that it started from again, and compares its hash with
-the one stored. Each provider reads that header after its own log read for the poll's window. The
+the one stored. Each provider reads that header after it reads the logs for the poll's window. The
 quorum votes on the window and the boundary as one answer. No majority can therefore join a window
 from one branch to a boundary from another. A window joins the scan only once its boundary holds.
 
@@ -1638,10 +1638,10 @@ A block's hash commits to its parent's, and so to every block below it. A reorga
 the boundary therefore changes the boundary's hash. A reorganisation above the boundary changes no
 block that the scan had read.
 
-On a mismatch, the scan walks back through the stored window ends, halving the stretch each time, to
-the highest end that still matches. It reads again from there. A walk that a failed read stops sends
-the scan back to the finalised frontier instead, so a mismatch once seen is not forgotten.
-Reconciliation then moves or reverses whatever the new chain does not hold.
+On a mismatch, the scan goes back through the stored window ends, halving the stretch each time, to
+the highest end that still matches. It reads again from there. A search back that a failed read
+stops sends the scan back to the finalised frontier instead, so a mismatch once seen is not
+forgotten. Reconciliation then moves or reverses whatever the new chain does not hold.
 
 A reorganisation deeper than every stored end sends the scan back to the finalised frontier. That
 frontier's header is read each poll, and a change to it is refused as inconsistent.
@@ -1894,8 +1894,9 @@ limits, and nothing changes them after deployment:
 The exit takes the latest checkpoint whose window has passed, and its period counts from that
 checkpoint's posting. A root that nobody could still challenge is therefore never the exit's.
 
-The trading server signs each authorization once its checkpoint is final. Its payouts read names,
-for each authorization, when its checkpoint's window ends, and when the checkpoint is a day old.
+The trading server signs each authorization once its checkpoint is final. Its payouts endpoint,
+`/v1/accounts/{address}/payouts`, names, for each authorization, when its checkpoint's window ends,
+and when the checkpoint is a day old.
 
 Known limits:
 
@@ -2020,7 +2021,7 @@ Known limits:
 - The trading server's check binds the code that the factory and its implementation run to the
   release's pins, at the final block that its start reads. Neither contract can change its code,
   having no upgrade or self-destruct, so the read holds for the factory's life.
-- Each sub-account keeps its own request rate, resting-order limit and session-key introduction
+- Each sub-account keeps its own request rate, working-order limit and session-key introduction
   budget. One wallet with ten sub-accounts therefore has eleven of each. Its screening takes its
   owner's share of the API's screening capacity.
 - Ether sent to a sub-account's address stays there, and a token that the owner cannot receive stays
@@ -3204,14 +3205,14 @@ Each command keeps its ECDSA seal, and its signer covers the log with ML-DSA-65 
 
 - the text `engine.log.pq-seal.v1`;
 - the chain id, the vault, and the signer's address;
-- the seq of the command that it covers;
+- the sequence number of the command that it covers;
 - the command seal chain's link after that command;
 - the cumulative command prefix after that command;
-- the seq of the signer's previous seal.
+- the sequence number of the signer's previous seal.
 
 The prefix hashes every command, with its events and seal, since the log's start. One seal therefore
-covers every command before it. The previous seq chains each signer's seals, so a seal that the host
-removes breaks the next.
+covers every command before it. The previous sequence number chains each signer's seals, so a seal
+that the host removes breaks the next.
 
 The enclave signs the seals on a thread of its own. It writes one a second or more after the last,
 while commands arrive. It writes one at the next second once the log goes quiet, before every
@@ -3260,9 +3261,10 @@ end on a seal. Its runs before its first seal are covered by that seal. A whole 
 that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore a refusal,
 never a downgrade.
 
-`engine replay` prints "PQ-covered through seq N; M commands after it". It prints that the cover is
-unchecked when it was given no identity, or replayed the log in ranges. It checks only each signer's
-last seal in full, since the last covers every command before it, unless `--every-seal` checks each.
+`engine replay` prints "PQ-covered through seq N; M commands after it", where N is a sequence
+number. It prints that the cover is unchecked when it was given no identity, or replayed the log in
+ranges. It checks only each signer's last seal in full, since the last covers every command before
+it, unless `--every-seal` checks each.
 
 ### The enclave's own recovery
 
@@ -3286,37 +3288,37 @@ The enclave makes a MAC over no lines only when its read of the log began after 
 and found none. An example is a log from before the journal that the local window trimmed. That MAC
 binds its place and link alone.
 
-Before it replays its log, a start finds the last of its own MACs in the newest segments. It cuts
-the complete entries after that MAC, such as a batch that a crash cut short, or a tail that the host
-appended.
+Before it replays its log, a start searches back for the last of its own MACs in the newest
+segments. It cuts the complete entries after that MAC, such as a batch that a crash cut short, or a
+tail that the host appended.
 
-The start does not cut when one of three anchors names a later seq: the posted log head, the vault's
-checkpoint, or a handover's final checkpoint. Nor does it cut when such a checkpoint is among those
-entries. It then changes nothing, and refuses under Critical `log_tail_unauthenticated`. It refuses
-the same way on a log that holds no MAC of its own, and no anchored checkpoint, in its newest
-segments.
+The start does not cut when one of three anchors names a later sequence number: the posted log head,
+the vault's checkpoint, or a handover's final checkpoint. Nor does it cut when such a checkpoint is
+among those entries. It then changes nothing, and refuses under Critical `log_tail_unauthenticated`.
+It refuses the same way on a log that holds no MAC of its own, and no anchored checkpoint, in its
+newest segments.
 
 The sealed keys keep a handover's final checkpoint until a checkpoint of the successor's own follows
 it. A restart before the successor's first MAC therefore still has that anchor.
 
 A log with no MAC or seal of its own, but with such a checkpoint, is cut back to that checkpoint,
 with a warning and no alert. An example is an earlier release's log whose checkpoint the vault
-holds. The exception is when the posted log head names a later seq.
+holds. The exception is when the posted log head names a later sequence number.
 
 When another signer wrote that checkpoint, the MAC that signer wrote right after it stays, as every
 follower's copy of that signer's log holds it. An example is a standby's takeover copy on which a
 new key starts.
 
-The walk to that MAC starts only where the log's hash chains bind every command before it. That is
-the log's start, an anchored checkpoint, or one of the enclave's own seals over the command right
-before it.
+The search back to that MAC starts only where the log's hash chains bind every command before it.
+That is the log's start, an anchored checkpoint, or one of the enclave's own seals over the command
+right before it.
 
-The walk stands only at a MAC of the enclave's that verifies, never at the place where it started. A
-seal binds the commands before it, but not the lines since the MAC before it, which only the MAC
+The search stops only at a MAC of the enclave's that verifies, never at the place where it started.
+A seal binds the commands before it, but not the lines since the MAC before it, which only the MAC
 after it binds. A batch whose MAC is missing is therefore cut back to the MAC before it.
 
 In a run of the enclave's writes, from a command that it sealed or a checkpoint that it signed to
-another signer's command, every MAC is its own. A MAC that does not verify therefore ends the walk
+another signer's command, every MAC is its own. A MAC that does not verify therefore ends the search
 there.
 
 A checkpoint's signer and signature stand outside the command prefix and the seal link. A checkpoint
@@ -3324,8 +3326,8 @@ naming another signer therefore ends no run: every signer's first entry after an
 command.
 
 The replay checks every MAC in those runs again. It checks them in the bytes that it reads itself,
-and in every segment that it reads, including the segments before the walk's start. It refuses under
-Critical `log_tail_unauthenticated` at the end of its read if a MAC does not verify.
+and in every segment that it reads, including the segments before the search's start. It refuses
+under Critical `log_tail_unauthenticated` at the end of its read if a MAC does not verify.
 
 The replay requires that the log end at one of these:
 
@@ -3343,7 +3345,7 @@ MAC there. The promotion therefore seals the end of the copy that it verified, w
 reseals. The end is named by that entry's offset, the seal link after it, and the SHA-256 of the
 copy's lines since its last `mac` line through that entry.
 
-The walk and the replay take the copy through that end as through a MAC of the enclave's own. They
+The search and the replay take the copy through that end as through a MAC of the enclave's own. They
 hold every MAC after it to the enclave's key.
 
 The end binds none of the outgoing signer's `signer` entries or seals before the copy's last MAC.
@@ -4387,8 +4389,8 @@ it.
 
 The watcher reads the checkpoint store's `CheckpointPosted` events, and the `LogHeads` contract's
 head, through three or more RPC providers as a strict-majority quorum. It compares each posted root
-with the root that its replay reaches at that seq. It compares each posted head with the copy's
-cumulative command prefix there.
+with the root that its replay reaches at that sequence number. It compares each posted head with the
+copy's cumulative command prefix there.
 
 It also compares every field that the checkpoint store holds for a posted checkpoint with the copy's
 checkpoint entry at that sequence number. It pages Critical `watch_checkpoint_mismatch`, naming the
@@ -4427,10 +4429,11 @@ Known limits:
   other. The watcher replays it, and finds nothing to compare it with. Whether its inputs, prices
   and mirrored events are the world's is for the checks that the later parts of the watchers' design
   add.
-- The watcher compares each posted checkpoint with the replay at the checkpoint's own seq. It uses
-  the log's checkpoint entry, or the root that the replica takes as it passes the seq.
-- A seq that the replay has passed with no entry, and that the watcher was not asked for in time,
-  shows no root. It pages `watch_root_mismatch`, naming that.
+- The watcher compares each posted checkpoint with the replay at the checkpoint's own sequence
+  number. It uses the log's checkpoint entry, or the root that the replica takes as it passes that
+  sequence number.
+- A sequence number that the replay has passed with no entry, and that the watcher was not asked for
+  in time, shows no root. It pages `watch_root_mismatch`, naming that.
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.
