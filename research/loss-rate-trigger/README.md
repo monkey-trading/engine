@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # House loss-rate trigger
 
 This study sets the stress trigger that limits how fast the house can lose money to its clients. It
