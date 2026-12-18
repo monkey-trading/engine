@@ -11,6 +11,8 @@ mod common;
 mod bounds;
 #[path = "pre_open/orders.rs"]
 mod orders;
+#[path = "pre_open/preview.rs"]
+mod preview;
 #[path = "pre_open/rollback.rs"]
 mod rollback;
 #[path = "pre_open/weekend.rs"]

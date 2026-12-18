@@ -35,7 +35,8 @@ an index: load only the rule whose hint matches the current action.
   member cannot trade, and an ordinary order that only reduces checked as new risk when it raises it, a close-all
   entry, a triggered order or level and a close-out never (`execution/risk.rs`, `tests/portfolio_new_risk.rs` and
   `tests/portfolio_new_risk/`), an order's preview, `Engine::preview_order`, from the same pricing and checks
-  (`execution/quote.rs`), and a close-out scoring a group's later members at the tier its earlier fills leave; their
+  (`execution/quote.rs`; from `V112`, in a pre-open window it answers that the order waits for the reopening, with the window's end
+  and no fill, `execution/quote/wait.rs`, `tests/pre_open/preview.rs`), and a close-out scoring a group's later members at the tier its earlier fills leave; their
   cost at 100k accounts is `tests/hot_path_benchmark/new_risk.rs`; from `V86` a close-out step scores a group's later
   members at the NAV `Engine::house_nav` reads once the earlier fills are booked, each closed position out of its
   market's clients' PnL at the mark, `tests/portfolio_closeouts/marks.rs`, and from `V105` at the stress level its fill pays once the earlier members' closes have moved the one exposure a market and its knock-outs share, `tests/portfolio_closeouts/family.rs`), the profit fee (from `V55` falling with holding time

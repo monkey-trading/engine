@@ -11,6 +11,10 @@ use crate::execution::PriceGuard;
 use crate::levels::FillCause;
 use crate::types::{AccountId, MarketId, OrderId};
 
+/// Why a guaranteed stop is refused on an order that waits for its market's reopening.
+pub(crate) const GUARANTEED_STOP_WAITING: &str =
+    "the market is in its pre-open window: a guaranteed stop is set once it trades";
+
 impl Engine {
     /// Takes market order `req`, which has passed authorisation, screening and validation, to wait for its
     /// market's reopening: it rests as an order of its own kind, checked as a resting order is (`check_rests`),
@@ -18,9 +22,7 @@ impl Engine {
     /// naming one is refused. Emits acceptance or rejection.
     pub(crate) fn wait_for_reopening(&mut self, req: &OrderRequest, events: &mut Events) {
         let checked = match req.guaranteed_stop {
-            true => Err(Reject::GuaranteedStopUnavailable {
-                reason: "the market is in its pre-open window: a guaranteed stop is set once it trades".into(),
-            }),
+            true => Err(Reject::GuaranteedStopUnavailable { reason: GUARANTEED_STOP_WAITING.into() }),
             false => self.check_rests(req),
         };
         if let Err(reason) = checked {
