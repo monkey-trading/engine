@@ -54,7 +54,7 @@ The command prints `null` while the launch bounds apply. At launch, `max_dividen
   go ex at or before the previous close of a dividend already pending on the market, so schedule the
   split first.
 - **Votes.** While votes govern, as [Parameter votes](operator-candidate.md#parameter-votes)
-  describes, the engine refuses the operator's instruction. A member proposes it on the vote
+  describes, the engine rejects the operator's instruction. A member proposes it on the vote
   contract instead, and it applies seven days after it passes. The trading days above must still be
   met at that time, so propose it well ahead.
 
@@ -225,12 +225,12 @@ other markets keep their normal rules.
   - a rounded-off fraction with no mark or no usable FX valuation.
 
   The market then stops trading, including closing
-  positions, refuses quotes and further actions, keeps its listing locked, and stops accruing
+  positions, rejects quotes and further actions, keeps its listing locked, and stops accruing
   financing. **Nothing in the protocol unblocks the market.**
 - **A failed dividend** pays nothing, and the market keeps trading. The causes are no usable FX
   valuation mark, or a transfer that cannot be represented.
 
-1. For a failed split, make the market reduce-only if its orders are not already refused, as
+1. For a failed split, make the market reduce-only if its orders are not already rejected, as
    [Make markets reduce-only](reduce-only.md) describes.
 2. For a failed dividend caused by a missing FX mark, check the FX market's feeds, as
    [Feed and custody failures](feed-and-custody-failures.md) describes.
@@ -292,5 +292,5 @@ previous close onwards. It also rejects any quote stamped at or after its openin
 may publish the new units during the closure.
 
 Once the split applies, the market rejects a quote stamped before the opening, and takes the first
-quote at the opening in the new units. After a failed split, the market rejects every quote, as [When an action fails](#when-an-action-fails)
-describes.
+quote at the opening in the new units. After a failed split, the market rejects every quote, as
+[When an action fails](#when-an-action-fails) describes.

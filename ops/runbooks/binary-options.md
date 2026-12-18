@@ -17,10 +17,10 @@ instruction that the operator's key signs, and the public log records it.
 
 - A level is accepted only inside the underlying's limits: 1000 to 17500 for BTC-USD and 1000 to
   22500 for ETH-USD.
-- A level may differ by at most 75 from every level that applied over the last minute. It may differ by
-  at most 650 for BTC-USD, or 750 for ETH-USD, from every level that applied over the last hour. Both
-  windows roll with the time of the set.
-- A larger move is refused with
+- A level may differ by at most 75 from every level that applied over the last minute. It may differ
+  by at most 650 for BTC-USD, or 750 for ETH-USD, from every level that applied over the last hour.
+  Both windows roll with the time of the set.
+- A larger move is rejected with
   `the volatility level moves faster than the underlying's steps allow`. To move a level far, set it
   again in steps inside both limits.
 - A set must come at least 5 seconds after the last set on the underlying.
@@ -35,7 +35,7 @@ instruction that the operator's key signs, and the public log records it.
 - The strikes then show `tradable: false` with the reason `reduce_only`, their prices, and no
   capacity.
 
-While a level is older than its staleness, **every strike on that underlying refuses every order**,
+While a level is older than its staleness, **every strike on that underlying rejects every order**,
 a sale back included. The strikes show `tradable: false` with the reason `stale_level` in
 `GET /v1/binaries`.
 
@@ -48,9 +48,9 @@ and not the level, and no new ladder is listed. Positions already held are not t
 [The benchmark worker](deploy-and-rollback.md#the-benchmark-worker). The two workers and any
 hand-signed change share the operator key and its one nonce sequence.
 
-Each worker reads the nonce just before it signs. When another signer took that nonce first, the
-worker signs again on the next nonce, up to three times. The owner approves the worker once, when it
-is deployed, and not each set that it signs.
+Each worker reads the nonce just before it signs. When another signing key took that nonce first,
+the worker signs again on the next nonce, up to three times. The owner approves the worker once,
+when it is deployed, and not each set that it signs.
 
 The worker reads the 30-day volatility index of a crypto options venue, with a plain request and no
 key. It reads it for each underlying that `GET /v1/binaries` shows a `vol_range` for, and that
@@ -59,8 +59,8 @@ pass takes these steps:
 
 1. It reads `GET /v1/binaries`. That gives each underlying's level, when the level was set,
    `vol_range` (the least and most a set may take now), and `min_set_interval_ms`.
-2. It reads the source's newest one-minute reading, and refuses one older than `max_age`.
-3. It refuses to sign a reading further than `sanity_margin_bps` outside the underlying's limits, or
+2. It reads the source's newest one-minute reading, and rejects one older than `max_age`.
+3. It will not sign a reading further than `sanity_margin_bps` outside the underlying's limits, or
    `max_jump_bps` from a level that still prices. It then pages `binary_vol_source_implausible`.
 4. It clamps any other reading into `vol_range`, waits out `min_set_interval_ms` since the last set,
    and signs the reading.
@@ -118,7 +118,7 @@ level set, until the worker's first set.
 
    | Alert | Cause | What to do |
    | --- | --- | --- |
-   | `binary_vol_sync_failed` | The source, the node or the engine refused: the message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
+   | `binary_vol_sync_failed` | The source, the node or the engine rejected: the message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
    | `binary_vol_source_implausible` | The source reads a level the worker will not sign. It signs nothing for that underlying until the source reads plausibly. | Compare the reading with the venue's own page. If the source is wrong, set the level by hand below. |
 
 3. While the source fails, set the level by hand, within the range that `GET /v1/binaries` shows.
@@ -167,5 +167,5 @@ keep the step that they were listed with until the next weekly is listed.
 
 `GET /v1/binaries` shows `prices: true` for each underlying, and `binary_vol_stale` has resolved.
 
-**When to escalate.** If a level is refused each time, or the owner cannot be reached before an
+**When to escalate.** If a level is rejected each time, or the owner cannot be reached before an
 expiry's cut-off, tell the owner. A lapsed level never changes a settlement.
