@@ -117,7 +117,7 @@ the study's final run. The vector comes from `engine-node`'s `command_digest` an
 - **Storage and checkpoints.** A fresh storage slot costs 22,450 gas. An ECDSA checkpoint post with
   a parent used 141,294 gas, and the first post used 174,907.
 
-| What | Transactions | Gas | At today's prices | At 100 times them |
+| What | Transactions | Gas | At current prices | At 100 times them |
 |---|---|---|---|---|
 | A range of 1,000 commands of 800 bytes | 10 | 16.6M | $0.48 | $48 |
 | A range of 1 MB | 12 | 20.8M | $0.60 | $60 |
@@ -131,12 +131,12 @@ seconds of the whole chain's sustained capacity at launch flow, and 749 seconds 
 whole intervals is therefore not practical. Points through the interval that limit a challenged
 range to 1,000 commands or 1 MB are practical.
 
-The publication's gas, under a dollar a range at today's prices, is no floor that matters for the
+The publication's gas, under a dollar a range at current prices, is no floor that matters for the
 bonds. A v3 hybrid checkpoint is the measured ECDSA post, the ML-DSA-65 check, its signature's
 calldata and four fresh storage slots.
 
 The check is 1,640,001 gas, the hybrid vault's recorded first post less an ECDSA first post. That is
-85% of the v3 post's gas. Posted every 20 minutes, the checkpoint costs about $4 a day at today's
+85% of the v3 post's gas. Posted every 20 minutes, the checkpoint costs about $4 a day at current
 prices.
 
 ### The window and the cap
@@ -243,7 +243,7 @@ survives its window and every challenge can be paid in full once it is a day old
 These tables rest on the recording's first hours at both vantage points. The observers' tables use
 1,020,087 logged crypto quotes, from 17:09 to 20:04 UTC on 2026-12-14. The published-trade rules use
 the first three whole hours, 17:00 to 20:00, whose trades are fetched an hour after each closes.
-The recording runs until 2026-12-21, and its week, a weekend and a US data release included,
+The recording runs until 2026-12-21, and its week, including a weekend and a US data release,
 replaces them. The values marked `RECORDING` in the proposal wait on it.
 
 **An observer's view of a venue.** Both vantage points read the venues' books at the venues' own
@@ -577,7 +577,7 @@ is also blind while its market data is down. Each attack posts at a time that th
 at random, or as a provider's outage starts. With a shared market data path, an attack can also post
 as that path's outage starts.
 
-Every source of outages, each watcher's host and delays included, draws from a random stream of its
+Every source of outages, including each watcher's host and delays, draws from a random stream of its
 own. Settings that share a source therefore see the same outages of it, and the rare misses compare.
 
 Each watcher sees the checkpoint after a poll of up to 15 seconds, and after the signed stream's or
@@ -611,7 +611,7 @@ challenges take what is left. A price challenge ending inconclusive forfeits onl
 
 That search leaves out the halving of a kind's bond after 30 days without a loss of it. A second
 search (`halving_hold`) therefore runs challenges back to back, each the one costing least an hour
-at the current bonds, halvings included. It finds a hold, not the longest, and the longer of the two
+at the current bonds, including halvings. It finds a hold, not the longest, and the longer of the two
 is reported. The bond inflation attack raises a kind's bond by losing challenges, then attacks.
 
 ### Rewards and the vote
