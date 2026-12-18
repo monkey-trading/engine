@@ -26,6 +26,8 @@ const BTC: u32 = 1;
 /// The fixture's first market id; the series the scenario lists count up from `SERIES`.
 const FIXTURE: u32 = 1_000;
 const SERIES: u32 = 2_000;
+/// The ids of the markets refused at the cap: a further market, then a knock-out pair.
+const REFUSED: u32 = 3_000;
 /// The fixture lists this many markets short of the cap, which the operator then fills with option series.
 const ROOM: usize = 6;
 
@@ -38,6 +40,10 @@ fn fixture() -> Genesis {
     for n in 0..(MAX_LISTED_MARKETS - ROOM).saturating_sub(genesis.markets.len()) {
         let id = FIXTURE + u32::try_from(n).unwrap();
         genesis.markets.push(MarketSpec { id, symbol: format!("FIXTURE-{n}"), guaranteed_stop: None, ..btc.clone() });
+        genesis.close_spread_ceilings.push(engine_core::close_spread::CloseSpreadCeiling { market: id, ..ceiling });
+    }
+    // The markets the scenario has refused at the cap carry ceilings too, so the cap is all that stops them.
+    for id in [REFUSED, REFUSED + 1, REFUSED + 2] {
         genesis.close_spread_ceilings.push(engine_core::close_spread::CloseSpreadCeiling { market: id, ..ceiling });
     }
     genesis
@@ -105,6 +111,14 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM, "the fixture leaves {ROOM} places");
     price_btc(&mut seq, &clock, "100000");
 
+    // BTC-USD's volatility level has the engine list its binary ladders, which take no place of the 256.
+    let level = engine_core::binary::VolChange { underlying: BTC, level_bps: 4_500 };
+    let events = operate(&mut seq, &clock, AdminCommand::SetBinaryVol(level));
+    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
+    let strikes = seq.engine.markets().len() - listed(&seq.engine);
+    assert!(strikes > 10, "{strikes} strikes listed");
+    assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM);
+
     // The operator lists option series, which need no ceiling, into the last places.
     let expiry = Utc.timestamp_millis_opt(clock.now_ms() + 30 * 86_400_000).unwrap();
     let btc = seq.engine.markets()[&BTC].spec.clone();
@@ -129,13 +143,14 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
     // A seventh series, a further market and a knock-out pair are each refused naming the cap.
     let events = operate(&mut seq, &clock, AdminCommand::UpsertMarket(series(SERIES + 100, OptionKind::Put)));
     refused_at_the_cap(&events);
-    let further =
-        MarketSpec { id: FIXTURE + 500, symbol: "FIXTURE-FURTHER".into(), guaranteed_stop: None, ..btc.clone() };
+    let further = MarketSpec { id: REFUSED, symbol: "FIXTURE-FURTHER".into(), guaranteed_stop: None, ..btc.clone() };
     refused_at_the_cap(&operate(&mut seq, &clock, AdminCommand::UpsertMarket(further)));
-    for (id, direction) in [(FIXTURE + 501, KnockOutDirection::Bull), (FIXTURE + 502, KnockOutDirection::Bear)] {
+    for (id, direction) in [(REFUSED + 1, KnockOutDirection::Bull), (REFUSED + 2, KnockOutDirection::Bear)] {
         let knock_out = MarketSpec {
             id,
             symbol: format!("BTC-USD-KO-{id}"),
+            margin_tiers: vec![engine_core::market::Tier { up_to: None, bps: 1 }],
+            weekend_margin_bps: 0,
             knock_out: Some(KnockOutSpec { direction, underlying: BTC }),
             ..btc.clone()
         };
@@ -143,13 +158,8 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
     }
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
 
-    // A relisting adds no market, and the engine's binary ladders list on at the cap.
+    // A relisting adds no market.
     assert_eq!(operate(&mut seq, &clock, AdminCommand::UpsertMarket(btc)), [Event::AdminApplied]);
-    let level = engine_core::binary::VolChange { underlying: BTC, level_bps: 4_500 };
-    let events = operate(&mut seq, &clock, AdminCommand::SetBinaryVol(level));
-    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
-    let strikes = seq.engine.markets().len() - MAX_LISTED_MARKETS;
-    assert!(strikes > 10, "{strikes} strikes listed");
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
     let (root, markets) = (seq.engine.state_root(), seq.engine.markets().len());
     drop(seq);

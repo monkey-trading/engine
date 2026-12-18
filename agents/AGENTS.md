@@ -233,7 +233,7 @@ an index: load only the rule whose hint matches the current action.
   of kind 43 of its own binds its price (`merkle/binaries.rs`); `Engine::binary_quote`, `binary_capacity` and
   `binary_standings` are the reads (`reads.rs`); `tests/binaries.rs` and `tests/binaries/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
-  from `V113` the market cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
+  from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
   knock-out's or an option series' listing, and a relisting adds none; the engine's binary ladders keep `binary::MAX_LISTED`
   and are not counted; markets listed before it stay, `tests/market_cap.rs`),

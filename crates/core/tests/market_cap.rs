@@ -146,7 +146,7 @@ fn a_knock_out_pair_fits_only_where_both_have_places() {
     applied(&upsert(&mut h, bull));
     refused_at_the_cap(&upsert(&mut h, bear));
     assert!(!h.engine.markets().contains_key(&BEAR));
-    // The underlying's relisting moves its knock-out with it and lists nothing.
+    // Relisting the underlying adds no market, with its knock-out markets or without.
     applied(&upsert(&mut h, btc));
 }
 
@@ -161,15 +161,27 @@ fn an_option_series_counts_towards_the_cap() {
 }
 
 #[test]
-fn binary_strikes_list_on_at_the_cap_and_take_no_place_from_the_markets() {
+fn binary_strikes_list_on_at_the_cap() {
     let mut h = harness(MAX_LISTED_MARKETS, ProtocolVersion::LATEST);
     let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4500 }));
     assert_eq!(events.first(), Some(&Event::AdminApplied));
     let strikes = h.engine.markets().values().filter(|m| m.spec.binary.is_some()).count();
     assert!(strikes > 10, "{strikes} strikes listed");
     assert_eq!(h.engine.markets().len(), MAX_LISTED_MARKETS + strikes);
-    // The strikes take no place, and the markets still have none free.
-    let next = filler(&h, NEW);
+}
+
+#[test]
+fn binary_strikes_take_no_place_from_the_markets() {
+    let mut h = harness(MAX_LISTED_MARKETS - 1, ProtocolVersion::LATEST);
+    let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4500 }));
+    assert_eq!(events.first(), Some(&Event::AdminApplied));
+    let strikes = h.engine.markets().values().filter(|m| m.spec.binary.is_some()).count();
+    assert!(strikes > 10, "{strikes} strikes listed");
+    // The strikes lifted the book's size past the cap, yet one place is free, then none.
+    assert!(h.engine.markets().len() > MAX_LISTED_MARKETS);
+    let last = filler(&h, NEW);
+    applied(&upsert(&mut h, last));
+    let next = filler(&h, NEW + 1);
     refused_at_the_cap(&upsert(&mut h, next));
 }
 

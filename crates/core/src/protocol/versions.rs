@@ -657,7 +657,7 @@ pub enum ProtocolVersion {
     /// triggers at it, reduce-only orders and triggered closes first, then the rest, each in sequence order, before
     /// its close-outs run.
     V112,
-    /// The market cap (`admin::listing`): a listing that would take the listed markets that are not binary strikes past
+    /// The listing cap (`admin::listing`): a listing that would take the listed markets that are not binary strikes past
     /// `MAX_LISTED_MARKETS` is refused, knock-outs and option series counting and binary strikes keeping their own cap.
     /// Markets listed before it stay.
     V113,

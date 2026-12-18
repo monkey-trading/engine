@@ -143,7 +143,13 @@ fn a_genesis_listing_past_the_market_cap_fails_the_boot() {
     let btc = &btc[..btc[1..].find("[[genesis.markets]]").unwrap() + 1];
     let ceiling = &dev[dev.find("[[genesis.close_spread_ceilings]]").unwrap()..];
     let ceiling = &ceiling[..ceiling[1..].find("[[genesis.close_spread_ceilings]]").unwrap() + 1];
-    let listed = dev.matches("[[genesis.markets]]").count();
+    // A boot lists the knock-out markets `genesis.knock_outs` names too, so a count is of the markets it resolves to.
+    let resolved = |text: &str| {
+        let mut config = toml::from_str::<NodeConfig>(text).unwrap();
+        config.resolve_knock_outs().unwrap();
+        config
+    };
+    let listed = resolved(&dev).genesis.markets.len();
     // Copies of BTC-USD with their ceilings, taking the genesis to `total` markets.
     let with = |total: usize| {
         let mut text = dev.clone();
@@ -154,8 +160,8 @@ fn a_genesis_listing_past_the_market_cap_fails_the_boot() {
         }
         text
     };
-    toml::from_str::<NodeConfig>(&with(256)).unwrap().validate().unwrap();
-    let err = toml::from_str::<NodeConfig>(&with(257)).unwrap().validate().unwrap_err();
+    resolved(&with(256)).validate().unwrap();
+    let err = resolved(&with(257)).validate().unwrap_err();
     assert!(
         format!("{err:#}").contains("the engine rejects it: at most 256 markets other than binary strikes"),
         "{err:#}"

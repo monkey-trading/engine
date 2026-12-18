@@ -1,8 +1,9 @@
-//! The session's `V113` part: the market cap. A vote activates the version and a vote lists a BTC put, an option
+//! The session's `V113` part: the listing cap. A vote activates the version and a vote lists a BTC put, an option
 //! series, which counts towards the cap as every listed market that is not a binary strike does; the session lists
-//! far fewer markets than the cap, so the listing applies. The session ends as the `V112` part's does, holding
-//! contracts of the next binary ladders and in the window of a rollback, so the latest version's states hold every
-//! record the root binds (`tests/root_coverage.rs`).
+//! far fewer markets than the cap, so the listing applies; the cap's refusal needs more listings than a session makes,
+//! and `tests/market_cap.rs` holds it. The session ends as the `V112` part's does, holding contracts of the next
+//! binary ladders and in the window of a rollback, so the latest version's states hold every record the root binds
+//! (`tests/root_coverage.rs`).
 
 use chrono::{TimeZone, Utc};
 use engine_core::command::AdminCommand;
