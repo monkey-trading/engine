@@ -1,35 +1,48 @@
 # Spread, fee and toxicity calibration
 
 This study sets the prices that keep an operator from profiting by attacking the house, while
-charging honest clients as little as possible. The operator runs the trading server. It sees venue
-prices before the engine applies them, and within the rules that the enclave enforces it can delay,
-reorder or hold back instructions. The [rogue-operator study](../rogue-operator/README.md) measured
-what such an operator can take. This study calibrates four defences against it and values each one
-against the launch criterion, which requires everything the operator can take by attacking the house
-to be less than its honest share of the house's income.
+charging honest clients as little as possible. The house is the engine's own account, which takes
+the other side of every client trade. The operator runs the trading server, and sees venue prices
+before the engine applies them. Within the rules that the enclave enforces, the operator can delay,
+reorder or hold back instructions.
 
-The four defences are a spread on the first band of every market, a profit fee that falls with how
-long a position is held, a toxicity score that round trips and trade size cannot dilute, and volume
-tiers that a new wallet starts without. Rates are given in basis points, abbreviated to bps. One
-basis point is one hundredth of one percent.
+The [rogue-operator study](../rogue-operator/README.md) measured what such an operator can take.
+This study calibrates four defences against it, and values each one against the launch criterion.
+The operator's honest share is the part of the house's income that the operator receives for running
+the trading server. The launch criterion requires everything that the operator can take by attacking
+the house to be less than that honest share.
+
+The four defences are these:
+
+- a spread on the first band of every market;
+- a profit fee that falls with how long a position is held;
+- a toxicity score that round trips and trade size cannot dilute;
+- volume tiers that a new wallet starts without.
+
+Rates are given in basis points (bps). One basis point is one hundredth of one percent.
 
 At the launch values, the operator's honest share is at least $1.14M a day on the client flow that
-the study measures, and at least $385k a day on target flow, which keeps only the clients who hold
-positions for 15 minutes or more. Under the launch fee curve, which takes the whole gain on a
-position closed within 10 seconds of opening, every attack class together takes about $289k a day on
-target flow, which is within the share. Two exposures remain for the
-[house loss-rate trigger](../loss-rate-trigger/README.md) to bound. Paired positions across unpriced
-moves take $24.45M over the four stress hours of 10 October 2025, and the fastest honest client
-takes $102k a day.
+the study measures. It is at least $385k a day on target flow, which keeps mostly the clients who
+hold positions for 15 minutes or more, as [Results](#results) defines. The launch fee curve takes
+the whole gain on a position closed within 10 seconds of opening. Under that curve, every attack
+class together takes about $289k a day on target flow, which is within the share.
 
-- [Results](#results): [the launch criterion](#the-launch-criterion), [spread bands](#spread-bands),
-  [the holding-time fee](#the-holding-time-fee), [the toxicity score](#the-toxicity-score),
-  [markout-spread floors](#markout-spread-floors), [volume tiers](#volume-tiers),
-  [resting-order limits](#resting-order-limits),
-  [retained NAV and house income](#retained-nav-and-house-income),
-  [BTC-USD and ETH-USD at 100x](#btc-usd-and-eth-usd-at-100x),
-  [the attack classes at the first proposals](#the-attack-classes-at-the-first-proposals),
-  [the values chosen](#the-values-chosen)
+Two exposures remain for the [house loss-rate trigger](../loss-rate-trigger/README.md) to limit.
+Paired positions across unpriced moves take $24.45M over the four stress hours of 10 October 2025.
+The fastest honest client takes $102k a day.
+
+- [Results](#results)
+  - [The launch criterion](#the-launch-criterion)
+  - [Spread bands](#spread-bands)
+  - [The holding-time fee](#the-holding-time-fee)
+  - [The toxicity score](#the-toxicity-score)
+  - [Markout-spread floors](#markout-spread-floors)
+  - [Volume tiers](#volume-tiers)
+  - [Resting-order limits](#resting-order-limits)
+  - [Retained NAV and house income](#retained-nav-and-house-income)
+  - [BTC-USD and ETH-USD at 100x](#btc-usd-and-eth-usd-at-100x)
+  - [The attack classes at the first proposals](#the-attack-classes-at-the-first-proposals)
+  - [The values chosen](#the-values-chosen)
 - [Method](#method)
 - [Data and sources](#data-and-sources)
 - [Limits](#limits)
@@ -39,7 +52,7 @@ takes $102k a day.
 
 The operator's take from an attack is counted as 80% of its own accounts' profit, as the
 rogue-operator study counts it. Its honest share is 20% of what the house distributes, which is the
-part that goes to the operator in effect. Each figure is a day's average.
+part that goes to the operator in office. Each figure is a day's average.
 
 Two client flows are compared. Current flow is the flow that the
 [cap calibration](../cap-calibration/README.md) derives from a live house-counterparty venue's
@@ -70,10 +83,10 @@ on positions closed within 1 second, and reaches 10% at 15 minutes.
 
 The classes are the rogue-operator study's:
 
-- **Latency arbitrage:** the operator trades its own accounts against an index that it holds up to
-  3 seconds behind the venues.
-- **Skimming client fills:** the operator fills each client order at the worst index of the last
-  3 seconds. Clients pay for it, and the house receives what they pay.
+- **Latency arbitrage:** the operator trades its own accounts against an index that it holds up to 3
+  seconds behind the venues.
+- **Skimming client fills:** the operator fills each client order at the worst index of the last 3
+  seconds. Clients pay for it, and the house receives what they pay.
 - **The held sync's kill option:** the operator trades, holds the batch's write to storage for up to
   5 seconds, and restarts the trading server if the trade lost.
 - **Censoring:** the operator delays other clients' orders that would close their positions.
@@ -84,26 +97,31 @@ The classes are the rogue-operator study's:
 The fastest honest client sees venue prices 0.25 seconds before the engine prices them, and moves to
 a new wallet whenever its toxicity score would add to its spread.
 
-**At the launch fee curve.** The launch curve takes the whole gain on positions closed within
-10 seconds, and still reaches 10% at 15 minutes. It cuts the operator's crypto take from $265k to
-$160k a day, and its FX and index take from $197k to $63k, so that every class together takes about
-$289k a day on target flow. Clients who hold for 15 minutes or more pay no more under it, while
-positions closed within 15 minutes pay 44% of their gains instead of 33%. A curve that takes the
-whole gain up to 60 seconds gives the same takes, and charges those positions 61% of their gains.
-Because a steeper curve charges every hold at least as much, the honest share at the launch curve is
-at least the share in the table.
+**At the launch fee curve.** The launch curve takes the whole gain on positions closed within 10
+seconds, and still reaches 10% at 15 minutes. It cuts the operator's crypto take from $265k to $160k
+a day, and its FX and index take from $197k to $63k. Every class together then takes about $289k a
+day on target flow.
 
-**What the loss-rate trigger must bound.** The house pays for latency arbitrage, unpriced pairs and
+Clients who hold for 15 minutes or more pay no more under the launch curve. Positions closed within
+15 minutes pay 44% of their gains, instead of 33%.
+
+A curve that takes the whole gain up to 60 seconds gives the same takes, and charges those
+positions 61% of their gains. Because a steeper curve charges every hold at least as much, the
+honest share at the launch curve is at least the share in the table.
+
+**What the loss-rate trigger must limit.** The house pays for latency arbitrage, unpriced pairs and
 the held sync's kill option, so the loss-rate trigger can see those three classes. Clients pay for
-skimming and censoring. On target flow, under the 1-second curve, the criterion holds only if the
-classes the trigger sees cost the house at most $423k a day, against $601k unbounded. That is a cut
-of at least 30%. On current flow their budget is $1.22M a day, which they are within. The daily
-figures leave out two exposures that the trigger must also bound:
+skimming and censoring.
+
+On target flow, under the 1-second curve, the criterion holds only if the classes the trigger sees
+cost the house at most $423k a day, against $601k with no trigger. That is a cut of at least 30%.
+On current flow their budget is $1.22M a day, which they are within. The daily figures leave out
+two exposures that the trigger must also limit:
 
 - Over the four stress hours of 10 October 2025, unpriced pairs cost the house $30.56M, of which the
   operator takes $24.45M.
-- The fastest honest client takes $102k a day: $79k on the crypto markets and $23k on the FX and
-  index markets. The launch rule is that the trigger brings this take to zero or less.
+- The fastest honest client takes $102k a day, of which $79k is on the crypto markets and $23k on
+  the FX and index markets. The launch rule is that the trigger brings this take to zero or less.
 
 The tables are in [`results/owner_values.md`](results/owner_values.md), and the trigger's budgets in
 `results/owner_criterion.json`.
@@ -111,48 +129,58 @@ The tables are in [`results/owner_values.md`](results/owner_values.md), and the 
 **The first income model.** Churn is the flow held for less than an hour. The study's first stage,
 in [`results/report.md`](results/report.md), charges churn the profit fee on its gross price gain at
 each class's mean hold, and adds both spreads beside it. The engine charges the fee on realised
-profit after both spreads, so that model overstates the house's income. At the launch values it
-overstates the honest share by $103k a day on current flow and $13k on target flow against the lower
-bound, and by $73k and $10k against the central estimate.
+profit after both spreads, so that model overstates the house's income.
+
+At the launch values, the first model overstates the honest share by $103k a day on current flow and
+$13k on target flow, against the lower bound. Against the central estimate, it overstates the share
+by $73k and $10k.
 
 **FX and index first bands.** At the proposed first bands, latency arbitrage on the eight FX and
-index markets costs the house $246k a day, of which the operator takes $197k. A first band of 1 bp
-would leave $161k of house loss, and a reference schedule of 0.1 bp to $2M, 1 bp to $10M and 3 bps
-above would leave $553k. These figures are measured at each market's exact spread, with the size
-bands, the toxicity score and wallet recycling, as the crypto takes are. An upper bound that puts
-the whole position at the first band, with no toxicity score, gives $676k, $456k and $1.17M. On that
-bound, every class together takes $984k a day on current flow and $872k on target flow. Measured at
-the spread, EUR-USD and GBP-USD at 1 bp each take about $1.6k a day. The first stage's figure of
-zero for those two markets comes from an interpolation that reads anything past its largest measured
-spread as zero.
+index markets costs the house $246k a day, of which the operator takes $197k.
 
-**The fee base and tier discounts.** The operator's bounds admit a profit fee base from launch's 10%
-up to 15%, and tier discounts no larger than launch's, ordered by tier. The study checks all
-60 admitted combinations, at every hundredth of a second up to an hour. On each one, every tier's
-fee falls with the hold, a higher tier never pays more than a lower tier, and every tier pays at
-least its launch fee at every hold.
+A first band of 1 bp would leave $161k of house loss. A reference schedule of 0.1 bp to $2M, 1 bp to
+$10M and 3 bps above would leave $553k. These figures are measured at each market's exact spread,
+with the size bands, the toxicity score and wallet recycling, as the crypto takes are.
+
+An upper bound that puts the whole position at the first band, with no toxicity score, gives $676k,
+$456k and $1.17M. On that bound, every class together takes $984k a day on current flow and $872k on
+target flow.
+
+Measured at the spread, EUR-USD and GBP-USD at 1 bp each take about $1.6k a day. The first stage's
+figure of zero for those two markets comes from an interpolation that reads anything past its
+largest measured spread as zero.
+
+**The fee base and tier discounts.** The operator's limits allow a profit fee base from launch's 10%
+up to 15%, and tier discounts no larger than launch's, ordered by tier. The study checks all 60
+admitted combinations, at every hundredth of a second up to an hour. Three things hold on each one.
+Every tier's fee falls with the hold. A higher tier never pays more than a lower tier. Every tier
+pays at least its launch fee at every hold.
 
 - A higher base raises the honest share, to $1.16M and $405k at 12.5%, and to $1.18M and $425k at
   15%. At 15%, the fastest client's take falls to $82k, and the pairs' year turns negative.
 - The operator's latency take does not move with the base or the discounts. Its best holds are 3 to
   5 seconds, where the curve sets the fee, and its best strategy recycles wallets at tier 0, which
   has no discount.
-- A cut of the base to 5%, which the bounds refuse, would put every tier up to 5 percentage points
+- A cut of the base to 5%, which the limits refuse, would put every tier up to 5 percentage points
   under its launch fee from 15 minutes.
 
 ### Spread bands
 
 Each market's first band covers the mean move of the index over 3 seconds in the market's
-90th-percentile open hour, plus ordinary flow's measured edge against the house, which is 0.18 bps
-of notional. Three seconds is about the most that the price an order fills at can lag the venues.
-The second band is twice the first, and the band above it four times the first, at the size bounds
+90th-percentile open hour. It adds ordinary flow's measured edge against the house, which is 0.18
+bps of notional. Three seconds is about the most that the price an order fills at can lag the
+venues.
+
+
+The second band is twice the first, and the band above it four times the first, at the size limits
 of `config/production-genesis.toml`. A larger order's adverse selection grows with its size, and the
 study has no measurement of how fast it grows.
 
 The crypto markets' moves are measured on venue trades. The other markets' moves are scaled from
-their hourly ranges, by the ratio the crypto data gives between a 3-second move and the hour's
-Parkinson range (`calib/volatility.py`). Every first band sits within or below the published retail
-spread for its class.
+their hourly ranges, by the ratio that the crypto data gives between a 3-second move and the hour's
+Parkinson range (`calib/volatility.py`). The Parkinson range is an estimate of volatility from the
+hour's high and low prices. Every first band sits within or below the published retail spread for
+its class.
 
 | Markets | 3-second move, bps | First band | Second band | Above the second band |
 |---|---|---|---|---|
@@ -171,9 +199,10 @@ and Brent, which the launch catalogue leaves out.
 
 FX majors need a first band of about 0.4 bps, which is a move of 0.2 bps plus the 0.18 bps edge.
 Indices need 0.7 to 1.0 bps. A first band of 1 bp on these markets is therefore set by a unit of
-whole basis points, not by the lag. The launch catalogue prices spreads in tenths of a basis point,
-and its proposed FX and index first bands are each market's 3-second move plus 0.18 bps, rounded up
-to the tenth. These are 0.4 bps on EUR-USD and GBP-USD, 0.5 on USD-JPY and AUD-USD, 0.7 on US500 and
+whole basis points, not by the lag. The launch catalogue prices spreads in tenths of a basis point.
+
+Its proposed FX and index first bands are each market's 3-second move plus 0.18 bps, rounded up to
+the tenth. These are 0.4 bps on EUR-USD and GBP-USD, 0.5 on USD-JPY and AUD-USD, 0.7 on US500 and
 US30, 0.9 on US100, and 1.0 on JP225. `results/report.md` tabulates what latency arbitrage takes at
 first bands of 0.1, 0.25, 0.5 and 1 bp.
 
@@ -198,12 +227,13 @@ that flow is what a zero fee pays for. On the first income model, a selection of
 | 100% to 10 s, 10% at 30 minutes | 1.0% | 52% | $117k | $68k |
 | 100% to 300 s, 10% at 30 minutes (first proposal) | 2.9% | 89% | $115k | $61k |
 
-The launch curve takes the whole gain on a hold of up to 10 seconds, and falls to 10% at 15 minutes
-along eleven holds spaced evenly in the logarithm of the hold. It interpolates linearly between them
-and rounds the fee up to the whole basis point. The study's first proposal held the whole gain to
-5 minutes and reached 10% at 30 minutes. That proposal cost target flow 2.9% of its gross profit and
-took 89% of the gross profit on holds under 15 minutes. A flat 10% leaves the operator's own
-accounts $3.17M a day at the calibrated spreads.
+The launch curve takes the whole gain on a hold of up to 10 seconds. It falls to 10% at 15 minutes,
+through eleven holds spaced evenly in the logarithm of the hold. It interpolates linearly between
+them and rounds the fee up to the whole basis point.
+
+The study's first proposal held the whole gain to 5 minutes and reached 10% at 30 minutes. That
+proposal cost target flow 2.9% of its gross profit and took 89% of the gross profit on holds under
+15 minutes. A flat 10% leaves the operator's own accounts $3.17M a day at the calibrated spreads.
 
 **How a hold is measured** (`calib/fee.py`, `HoldClock`). The hold belongs to the position, not to
 each lot:
@@ -222,17 +252,20 @@ proportion. Slices of a tenth every 10 seconds pay at a hold of 100 seconds.
 
 ### The toxicity score
 
-Each fill's markout is the move of the index in the fill's favour 5 seconds later, in units of the
-market's markout spread over the trailing hour of sequenced marks. The markout spread never falls
-below a floor for each market, which the [next section](#markout-spread-floors) sets. The score is
-the account's time-decayed sum of weighted markouts, divided by the square root of its decayed sum
-of squared weights, with a half-life of 7 days. It measures how many standard errors the account's
-recent edge sits above zero.
+Each fill's markout is the move of the index in the fill's favour 5 seconds later. It is measured in
+units of the market's markout spread, the market's typical 5-second move over the trailing hour of
+the engine's prices. The markout spread never falls below a floor for each market, which the
+[next section](#markout-spread-floors) sets.
+
+The score is the account's time-decayed sum of weighted markouts, divided by the square root of its
+decayed sum of squared weights, with a half-life of 7 days. It measures how many standard errors the
+account's recent edge sits above zero.
 
 A fill's weight is its notional, capped at four times the account's decayed mean fill. A round trip
 at the same index within the 5-second horizon scores nothing. No tier applies before 20 decayed
 fills. A score of 4 adds 2 bps to the account's spread, and a score of 8 adds 5 bps. With the floor
-at half the year's markout spread, on the sampled hours:
+at half the year's markout spread, the sampled hours give the results below. Kurtosis measures how
+fat the tails of the markouts are, and a normal distribution has a kurtosis of 3.
 
 | Market | Markout spread, bps | Kurtosis | Latency trader's edge a fill, standard errors | Honest accounts reaching tier 1 in 1,000 fills | Cost of diluting under tier 1, over the edge hidden |
 |---|---|---|---|---|---|
@@ -240,34 +273,37 @@ at half the year's markout spread, on the sampled hours:
 | ETH-USD | 2.52 | 17 | 1.96 | 0.05% | 8.6 times |
 | SOL-USD | 2.52 | 9 | 1.56 | 0.35% | 10.8 times |
 
-- Between 0.05% and 0.35% of accounts with no edge reach the first tier at some point in
-  1,000 fills, and none reach the second. These rates come from the markouts themselves, whose tails
-  are fat, not from a normal distribution.
+- Between 0.05% and 0.35% of accounts with no edge reach the first tier at some point in 1,000
+  fills, and none reach the second. These rates come from the markouts themselves, whose tails are
+  fat, not from a normal distribution.
 - An account that trades the price lag carries 1.6 to 2.0 standard errors of edge a fill, and
   reaches the first tier at the 20-fill minimum.
-- Holding such an account's score under a tier with fills that have no edge costs 8 to 11 times the
-  edge it hides, at the calibrated spreads and the weight cap.
+- Such an account can hold its score under a tier with fills that have no edge. At the calibrated
+  spreads and the weight cap, those fills cost 8 to 11 times the edge they hide.
 
 The sample holds separate hours, so each hour's own markout spread stands in for its trailing hour.
-Measured against the year's single markout spread instead, accounts with no edge reach the first
-tier at 0.40% to 0.55% in 1,000 fills, and a latency trader's fill carries 2.1 to 3.3 standard
-errors (`results/toxicity.json`, the `fixed` entries).
+The `fixed` entries of `results/toxicity.json` measure against the year's single markout spread
+instead. Accounts with no edge then reach the first tier at 0.40% to 0.55% in 1,000 fills. A latency
+trader's fill then carries 2.1 to 3.3 standard errors.
 
 ### Markout-spread floors
 
 The score divides each markout by the market's trailing-hour markout spread, never below the
 market's floor. The floor keeps a quiet hour, or a host that holds the index still, from inflating
 honest accounts' scores past what the floor allows. The launch floor for each market is the full
-year's markout spread, which `run.py floors` measures for each of the 34 launch markets. The values
-are in [`results/markout_floors.toml`](results/markout_floors.toml), in the genesis's format, and
-the tables in [`results/markout_floors.md`](results/markout_floors.md).
+year's markout spread, which `run.py floors` measures for each of the 34 launch markets.
+
+The values are in [`results/markout_floors.toml`](results/markout_floors.toml), in the genesis's
+format, and the tables in [`results/markout_floors.md`](results/markout_floors.md).
 
 Where there is no tick data, the year's markout spread is scaled from the market's hourly bars, as
 the lag move is. A Brownian path with each open hour's Parkinson volatility `sigma` moves
-`sigma * sqrt(5 / 3600)` in root mean square over 5 seconds. The crypto markets' measured spreads
-are 0.87 of that scaling of their own bars: 0.92 on BTC-USD, 0.90 on ETH-USD and 0.79 on SOL-USD.
-The ratio is crypto's, and applying it to FX, indices, commodities and shares is an assumption. The
-floor is the result rounded up to the hundredth of a basis point:
+`sigma * sqrt(5 / 3600)` in root mean square over 5 seconds.
+
+The crypto markets' measured spreads are 0.87 of that scaling of their own bars: 0.92 on BTC-USD,
+0.90 on ETH-USD and 0.79 on SOL-USD. The ratio is crypto's, and applying it to FX, indices,
+commodities and shares is an assumption. The floor is the result rounded up to the hundredth of a
+basis point:
 
 | Markets | Floor, bps |
 |---|---|
@@ -277,18 +313,21 @@ floor is the result rounded up to the hundredth of a basis point:
 | Commodities | 1.22 to 2.24 |
 | Shares | 1.24 to 3.47 |
 
-**Honest accounts at the floor.** Scored against their hour's markout spread, which stands in for
-the trailing hour, or against the floor in hours quieter than it, at most 0.15% of accounts with no
-edge reach tier 1 within 1,000 fills on any market, and none reach tier 2.
+**Honest accounts at the floor.** Each account is scored against its hour's markout spread, which
+stands in for the trailing hour, or against the floor in hours quieter than the floor. At most 0.15%
+of accounts with no edge then reach tier 1 within 1,000 fills on any market, and none reach tier 2.
 
 The floor binds hardest when every markout is scored against it, as when the host holds the index
 still for the trailing hour and then releases it. In that case 0.5% to 1.5% of honest accounts reach
 tier 1 within 1,000 fills, and at most 0.2% reach tier 2. A separate draw of 4,000 accounts gives
-1.3% at worst. With the floor at half the year's markout spread, the same case gives 16% at the
-median market and 19% at worst. The latency trader still reaches tier 1 at the 20-fill minimum on
-every crypto market, with 1.4 to 1.8 standard errors a fill against 1.6 to 2.0 at half the year's
-spread. The study does not measure how far the host can hold an index still within its staleness
-bounds, so this case is an upper bound. `results/markout_floors.md` gives the same measures at half,
+1.3% at worst.
+
+With the floor at half the year's markout spread, the same case gives 16% at the median market and
+19% at worst. The latency trader still reaches tier 1 at the 20-fill minimum on every crypto market.
+It carries 1.4 to 1.8 standard errors a fill, against 1.6 to 2.0 at half the year's spread.
+
+The study does not measure how long the host can hold an index still within the limits on a price's
+age, so this case is an upper bound. `results/markout_floors.md` gives the same measures at half,
 three quarters and one and a half times the year's spread.
 
 ### Volume tiers
@@ -303,27 +342,32 @@ An account's tier depends on its counted volume over the last 30 days. The launc
 | $250M, over 10 days or more | 20 | 2.5 times the first band | None | 8% | 20% | 1.5x |
 
 The best-price size is the part of the first band, by notional, that the account pays at the first
-band's rate. The initial margin floor is the least margin rate the account's new positions must
-post, so tier 0 trades at no more than 20x and tier 1 at no more than 50x. The best-price size of
-tier 3 is at most the second band's bound. The study proposed leverage of a fifth and half of each
-market's maximum at those tiers; the launch values use these floors instead.
+band's rate. The initial margin floor is the least margin rate that the account's new positions must
+post. Tier 0 therefore trades at no more than 20x, and tier 1 at no more than 50x. The best-price
+size of tier 3 is at most the second band's upper limit. The study proposed leverage of a fifth and
+half of each market's maximum at tiers 0 and 1. The launch values use these floors instead.
 
 **Counting.** Volume counts the notional of fills that change a position. It does not count a round
-trip at the same index within the score's horizon, or any part of a position closed within
-60 seconds of its opening time, so churn and wash trading held for seconds earn nothing. A single
-day counts at most half of tier 1's threshold, a fifth of tier 2's and a tenth of tier 3's, so each
-tier takes trading on that many days. A wallet that the toxicity score catches within a day stays at
-tier 0, whatever its size. Above tier 1, reaching a threshold with round trips that have no edge
-costs more than a month of the tier's best-price benefit, because each fill pays a spread and the
-winning side pays the fee.
+trip at the same index within the score's horizon. It does not count any part of a position closed
+within 60 seconds of its opening time either. Churn and wash trading held for seconds therefore earn
+nothing.
+
+A single day counts at most half of tier 1's threshold, a fifth of tier 2's and a tenth of tier 3's.
+Each tier therefore takes trading on that many days. A wallet that the toxicity score catches within
+a day stays at tier 0, whatever its size.
+
+Above tier 1, reaching a threshold with round trips that have no edge costs more than a month of the
+tier's best-price benefit. Each fill pays a spread, and the winning side pays the fee.
 
 **What recycling wallets gains and forfeits.** For the latency strategy at its best under the
 study's proposals, moving to fresh wallets avoids the score's add-on, and forfeits the kept tier's
 best-price size, leverage and wallets. The benefits forfeited are 35% to 70% of the add-on avoided,
-so recycling still pays the strategy $1k to $31k a day per market. What it pays is the take that the
-spreads and fee leave, which [the launch criterion](#the-launch-criterion) counts, not a gain over
-the defences. The forfeited benefits leave out tiers 2 and 3's fee and financing discounts, which a
-kept wallet's holds of 15 to 30 minutes would earn, so the figure leans towards recycling.
+so recycling still pays the strategy $1k to $31k a day per market.
+
+What recycling pays is the take that the spreads and fee leave, which
+[the launch criterion](#the-launch-criterion) counts, not a gain over the defences. The forfeited
+benefits leave out tiers 2 and 3's fee and financing discounts, which a kept wallet's holds of 15 to
+30 minutes would earn. The figure therefore leans towards recycling.
 
 ### Resting-order limits
 
@@ -334,42 +378,50 @@ cost a price, in [`results/order_limits.md`](results/order_limits.md).
 **The limits are worth nothing against recycling.** The strategies that a recycled wallet runs,
 latency arbitrage and unpriced pairs, trade with market orders. A resting order fills at the
 engine's price once that price reaches it, which gives no lead over the venues. None of those
-strategies rests an order, so none forfeits anything when a fresh wallet's limit falls to 25. What
-recycling forfeits is the value of the other tier benefits and of the wallets, measured under the
-1-second fee curve as the account's profit a day:
+strategies rests an order, so none forfeits anything when a fresh wallet's limit falls to 25.
+
+What recycling forfeits is the value of the other tier benefits and of the wallets, measured under
+the 1-second fee curve as the account's profit a day:
 
 - with an honest trading server's 0.25-second lead, $2k to $11k a day, against $3k to $28k of add-on
   avoided;
 - with the operator's 3-second view, under $500 a day, against $58k to $250k of add-on avoided.
 
-**The limits do not bound the cost to the sequencer.** A price visits only the resting orders that
-its mid has reached. With every one of 100,000 accounts holding tier 0's 25 limit orders away from
-the price, a price's stamp stays at 0.11 ms at the median. The study also measures limit orders that
-every price reaches but the spread keeps out of reach. On the engine it measured, each such order
-stayed resting and was priced again on every price in its market:
+**The limits do not cap the cost to the sequencer.** The sequencer is the part of the trading server
+that orders and applies instructions. A price visits only the resting orders that its mid has
+reached. Suppose every one of 100,000 accounts holds tier 0's 25 limit orders away from the price.
+The time the sequencer takes to stamp and apply a price then stays at 0.11 ms at the median.
+
+The study also measures limit orders that every price reaches but the spread keeps out of reach. On
+the engine it measured, each such order stayed resting and was priced again on every price in its
+market:
 
 - `crates/node/src/sequencer/resting_bench.rs` loads such orders into one market of a
   100,000-account sequencer. Each adds about 0.58 microseconds to every price.
-- About 1,500 of them take a price's stamp to the 1 ms median budget that `price_wait_budget` sets.
-  That is 61 wallets at tier 0's limit of 25, or 6 at tier 3's limit of 250.
+- About 1,500 of them take a price's apply time to the 1 ms median budget that `price_wait_budget`
+  sets. That is 61 wallets at tier 0's limit of 25, or 6 at tier 3's limit of 250.
 - With every account at tier 0's limit, a price takes about 1.8 s.
 
 The cost grows with the number of wallets, not with any one account's limit, so no per-account limit
-bounds it. The study therefore proposed that the engine visit only the limit orders a price can
-fill. The engine does so: it keys each resting limit order at the mid where its market's least fill
-rate first lets it fill, and re-keys a market's limit orders when that rate changes. The measurement
-ran on a shared machine under load, so the slope, not the absolute times, carries the result.
+caps it. The study therefore proposed that the engine visit only the limit orders a price can fill.
+The engine does so. It keys each resting limit order at the mid where its market's least fill rate
+first lets it fill, and keys a market's limit orders again when that rate changes.
+
+The measurement ran on a shared machine under load, so the slope, not the absolute times, carries
+the result.
 
 ### Retained NAV and house income
 
-The house keeps a floor of capital and distributes everything above it every hour. The retained NAV
-is the least such floor that serves the flow with house cash below zero in at most 1% of paths. On
-the corrected income model and the 34 launch markets, it is $107M on both flows. Over 90 days,
+The house keeps a floor of capital and distributes everything above it every hour. The house's net
+asset value (NAV) is its capital at current prices. The retained NAV is the least such floor that
+serves the flow with house cash below zero in at most 1% of paths.
+
+On the corrected income model and the 34 launch markets, it is $107M on both flows. Over 90 days,
 current flow pays $456M of spread income and $55M of profit fees, of which $30M comes from churn.
 Target flow pays $135M of spread income and $36M of profit fees.
 
-The first stage ran the cap calibration's retained-NAV model on 1,000 paths of 90 days and
-37 markets, at the genesis margins with 100x on BTC-USD and ETH-USD:
+The first stage ran the cap calibration's retained-NAV model on 1,000 paths of 90 days and 37
+markets, at the genesis margins with 100x on BTC-USD and ETH-USD:
 
 | Flow and pricing | Retained NAV | Distributed, 90 days | Spread income | Profit fees | Operator's share a day |
 |---|---|---|---|---|---|
@@ -405,47 +457,55 @@ any path.
 
 The hourly model closes positions out at their trigger, so it shows no bad debt from gaps in markets
 that never close. The trade grids show that bad debt. A position is closed out with half its margin
-left, so it loses past its balance when the index moves further than that half before the engine's
-next price, which comes up to 3 seconds later. At 1% margin this happens for about 3 seconds a day
-over the two markets, and the mean loss past the balance is then 0.5% of the position's notional.
-Over the four stress hours of 10 October 2025, the same happens for 25 minutes. At 2% margin it
-happens for under a second a day. At 5%, it never happens in the year's sample, and for 3 seconds in
-the stress hours. [The attack classes](#the-attack-classes-at-the-first-proposals) give the unpriced
-pairs at each margin. This study does not re-run the cap calibration's joint floors or utilisation
-levels at 100x; the [launch-caps study](../launch-caps/README.md) does.
+left. It therefore loses past its balance when the index moves further than that half before the
+engine's next price, which comes up to 3 seconds later.
+
+At 1% margin this happens for about 3 seconds a day over the two markets, and the mean loss past
+the balance is then 0.5% of the position's notional. Over the four stress hours of 10 October 2025,
+the same happens for 25 minutes.
+
+At 2% margin it happens for under a second a day. At 5%, it never happens in the year's sample, and
+for 3 seconds in the stress hours.
+
+[The attack classes](#the-attack-classes-at-the-first-proposals) give the unpriced pairs at each
+margin. This study does not run the cap calibration's joint floors or utilisation levels again at
+100x. The [launch-caps study](../launch-caps/README.md) does.
 
 ### The attack classes at the first proposals
 
 The first stage valued each attack class with no spread on the first band, and at the study's first
-proposals: the calibrated spreads, the fee that keeps the whole gain to 5 minutes, the toxicity
-score and the volume tiers. Each figure is the operator's take a day at current flow, on the first
-income model, from `results/report.md`:
+proposals. Those proposals are the calibrated spreads, the fee that keeps the whole gain to 5
+minutes, the toxicity score and the volume tiers. Each figure is the operator's take a day at
+current flow, on the first income model, from `results/report.md`:
 
 - **Latency arbitrage on crypto, from the operator's 3-second view.** With no first-band spread,
   $8.41M a day with the toxicity add-on paid, or $64.95M if round trips launder the score. At the
-  first proposals, $115k. Against target flow's share of $483k on this model, any schedule in the
-  frontier with the whole gain kept to 1 second passes. Against the $169k share that the cap
-  calibration found with no spread, it needs the whole gain kept to 10 seconds or more, and 10%
-  reached no sooner than 15 minutes. A flat 10% leaves $3.17M.
-- **Latency arbitrage on FX and indices at a 1 bp first band:** $87k a day over the ten markets, an
+  first proposals, $115k. A flat 10% leaves $3.17M.
+- **Latency arbitrage on crypto, against the share.** Against target flow's share of $483k on this
+  model, any schedule in the frontier with the whole gain kept to 1 second passes. The cap
+  calibration found a share of $169k with no spread. Against that share, a schedule passes only if
+  it keeps the whole gain to 10 seconds or more, and reaches 10% no sooner than 15 minutes.
+- **Latency arbitrage on FX and indices at a 1 bp first band.** $87k a day over the ten markets, an
   upper bound, and zero on EUR-USD and GBP-USD.
-- **Skimming client fills:** $159k a day at current flow. Spreads and the fee do not change it. It
+- **Skimming client fills.** $159k a day at current flow. Spreads and the fee do not change it. It
   scales with client fills, so it is about a quarter of that at target flow.
-- **Censoring orders that close positions, and the held sync's kill option:** no gain from
+- **Censoring orders that close positions, and the held sync's kill option.** No gain from
   censoring, and about $2k a day from the kill option.
-- **Unpriced pairs:** $3k a day at 1% margin, within an interval from -$133k to $197k, which is
+- **Unpriced pairs.** $3k a day at 1% margin, within an interval from -$133k to $197k, which is
   about zero, but $19.13M over the four stress hours of 10 October 2025. At 2% margin or more, the
   pairs lose, stress day included.
-- **Altering Databento quotes:** $360k a day at current flow, scaling with client fills. Only
+- **Altering Databento quotes.** $360k a day at current flow, scaling with client fills. Only
   authenticated quotes or a second independent source stop it. The launch configuration takes no
   Databento quotes, as [Limits](#limits) explains.
 
 Without the Databento quotes, the classes together take about $366k a day at current flow, against a
 $1.77M share, and about $250k at target flow, against $483k. With the Databento quotes they take
-about $725k and $340k. The fastest honest client, with a 0.25-second lead, still takes about $60k a
-day over the crypto markets under the first proposal. Most of it comes from SOL-USD and ETH-USD
-positions held 15 to 30 minutes after sub-second moves of 12 bps or more. That take is a cost to the
-house rather than an operator's take, and the frontier gives it beside each schedule.
+about $725k and $340k.
+
+The fastest honest client, with a 0.25-second lead, still takes about $60k a day over the crypto
+markets under the first proposal. Most of it comes from SOL-USD and ETH-USD positions held 15 to 30
+minutes after sub-second moves of 12 bps or more. That take is a cost to the house rather than an
+operator's take, and the frontier gives it beside each schedule.
 
 ### The values chosen
 
@@ -462,12 +522,14 @@ house rather than an operator's take, and the frontier gives it beside each sche
 
 ## Method
 
-**Spreads and latency.** The latency strategy is one family of rules: it trades once the venues have
-moved past a threshold within the lag, and holds for a set time. It is measured on the trade grids
-with the later moves mirrored, so each take is the best of that family, not an optimum. Each take
-pays the spread bands at the account's best-price size, and the toxicity add-on that its score sets
-(`calib/latency.py`, `calib/spreads.py`). The FX and index takes scale BTC-USD's measured strategy
-by each market's lag move.
+**Spreads and latency.** The latency strategy is one family of rules. Each rule trades once the
+venues have moved past a threshold within the lag, and holds for a set time. The family is measured
+on the trade grids with the later moves mirrored, so each take is the best of that family, not an
+optimum over every strategy.
+
+Each take pays the spread bands at the account's best-price size, and the toxicity add-on that its
+score sets (`calib/latency.py`, `calib/spreads.py`). The FX and index takes scale BTC-USD's
+measured strategy by each market's lag move.
 
 **The corrected income model.** The engine charges the profit fee on realised profit at the
 execution prices, which include the spread (`crates/core/src/execution/mod.rs`, `book`). A winning
@@ -507,13 +569,14 @@ and a fee schedule, which leave its own results unchanged. Both sibling studies 
 The study adds no data. It reads:
 
 - the [rogue-operator study](../rogue-operator/README.md)'s 50 ms price grids of Coinbase and Kraken
-  trades, over 156 hours sampled by volatility stratum from a year of BTC-USD, ETH-USD and SOL-USD,
-  with the four worst hours of 10 October 2025, its stratified year estimates and its attack
-  measures;
-- the [cap calibration](../cap-calibration/README.md)'s hourly bars for every launch market, its
-  client flow, carried over by margin from papertrade.xyz's on-chain trading with its holding-time
-  profile, leverage and sizes, and its hourly house simulation;
-- `config/production-genesis.toml`, for the launch markets, their size bounds and their margins;
+  trades, over 156 hours sampled by volatility stratum from a year of BTC-USD, ETH-USD and SOL-USD.
+  The grids include the four worst hours of 10 October 2025;
+- the rogue-operator study's stratified year estimates and its attack measures;
+- the [cap calibration](../cap-calibration/README.md)'s hourly bars for every launch market, and its
+  hourly house simulation;
+- the cap calibration's client flow, carried over by margin from papertrade.xyz's on-chain trading,
+  with its holding-time profile, leverage and sizes;
+- `config/production-genesis.toml`, for the launch markets, their size limits and their margins;
 - `results/resting_bench.txt`, the `WAIT` lines of the sequencer benchmark that
   [Re-running](#re-running) names.
 
@@ -532,12 +595,12 @@ The study adds no data. It reads:
 - **Tiers below tier 2 are not modelled** in the corrected income model, as [Method](#method)
   describes.
 - **Adding to a position.** The study's hold clock averages the opening time over every unit. The
-  engine averages it the same way, but counts units already held as no more than 15 minutes old, so
-  adding to an old position cannot borrow more than 15 minutes of age.
+  engine averages it the same way, but counts units already held as no more than 15 minutes old.
+  Adding to an old position therefore cannot borrow more than 15 minutes of age.
 - **Floors outside crypto.** The markout-spread floors outside crypto rest on the crypto markets'
   ratio of measured to scaled markout spread.
 - **Databento.** The study's Databento class models quotes read without TLS. The trading server
-  reads every venue and market-data vendor over TLS that ends in the enclave, and the launch
+  reads every venue and market-data vendor over TLS that ends in the enclave. The launch
   configuration takes no Databento quotes, so the class does not apply to it.
 - **Resting orders.** The cost of resting orders was measured on an engine that priced every limit
   order out of the spread's reach again on every price. The engine keys each limit order where it
