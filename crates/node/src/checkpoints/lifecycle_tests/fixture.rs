@@ -73,6 +73,7 @@ pub(super) fn fixture() -> (Poster<Chain>, Work) {
         window_fail: Default::default(),
         exit_checkpoint: Default::default(),
         exit_fail: Default::default(),
+        claims_closed: Default::default(),
     };
     let work = Work {
         checkpoint,

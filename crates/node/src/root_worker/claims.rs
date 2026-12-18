@@ -25,8 +25,8 @@ use crate::checkpoints::LatestCheckpoint;
 
 /// Accounts whose proofs each checkpoint retains; the least recently asked leaves first.
 const MAX_WATCHED: usize = 128;
-/// Retained proofs per kind, a ceiling: the posting queue's 64 checkpoints, the accepted one, and the
-/// newest, though each checkpoint waits for the last to be final, so few are held at once.
+/// Retained proofs per kind, a ceiling: the checkpoints from the newest past its window to the newest, the posting
+/// queue's 64 among them, though each checkpoint waits for the last to be final, so few are held at once.
 const MAX_HELD: usize = MAX_WATCHED * 66;
 
 /// A cumulative claim proof, as the vault's claim takes it.
@@ -72,7 +72,8 @@ pub struct ClaimAnswer<P: Proved> {
     /// The account's cumulative amount at that checkpoint: what the proof will name once the vault
     /// accepts it. Never below the proof's own `entitled`.
     pub newest_entitled: P::Amount,
-    /// Whether the proof is against `accepted_seq`, so the vault checks it once `payable_from` has
+    /// Whether the proof is against a checkpoint the vault has recorded under the signer in force, so the vault checks it
+    /// once `payable_from` has
     /// passed, and goes on checking it as later checkpoints post; a withdrawal pause still holds a USDC
     /// claim, and the cap on payments against young checkpoints a USDC claim against a young one.
     /// Otherwise the proof waits for the vault to record its seq, and a seq a replaced or retired signer
@@ -82,8 +83,8 @@ pub struct ClaimAnswer<P: Proved> {
     /// the proof, while it is `claimable`; `null` otherwise, or before the node has read it. Past when the
     /// proof is at the newest checkpoint past its window.
     pub payable_from: Option<u64>,
-    /// The proof at `accepted_seq`, when that is a later checkpoint than the proof's, with when its window ends:
-    /// it pays more once it does, and is not yet payable.
+    /// The proof at `accepted_seq`, when that is a later checkpoint than the proof's, with when its window ends: the
+    /// vault pays it from then, for the amount it names, which can be the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<Later<P>>,
 }
@@ -116,7 +117,7 @@ pub(crate) struct Claims {
 
 impl Claims {
     /// Notes the vault's latest checkpoint: one a claim can prove against is accepted, and the proofs
-    /// of the ones before it go. Under a signer that has not recorded one, none is accepted until it
+    /// of the ones before the newest past its window go. Under a signer that has not recorded one, none is accepted until it
     /// does; the proofs held for its first checkpoint stay.
     pub(super) fn accept(&mut self, latest: LatestCheckpoint) {
         if !latest.claimable {
@@ -128,12 +129,12 @@ impl Claims {
             self.payable_from = latest.payable_from;
         }
         self.accepted = Some(accepted);
-        // Never back to an older checkpoint past its window.
-        if let Some(past) =
-            latest.past_window.filter(|(seq, _)| self.past_window.is_none_or(|(known, _)| *seq >= known))
-        {
-            self.past_window = Some(past);
-        }
+        // Never back to an older checkpoint past its window, and none when the vault names none a claim can prove
+        // against now, as after a change of signer that has recorded no checkpoint past its window yet.
+        self.past_window = latest.past_window.map(|past| match self.past_window {
+            Some(known) if known.0 > past.0 => known,
+            _ => past,
+        });
         // The proofs before the newest past its window can never pay more than it does; with none past, all are kept.
         let keep_from = self.past_window.map_or(0, |(seq, _)| seq);
         self.entitlements = self.entitlements.split_off(&(keep_from, AccountId([0; 20])));
@@ -151,8 +152,8 @@ impl Claims {
         Self::keep(&mut self.distributions, tree.distribution_proof(version, account), account);
     }
 
-    /// The account's MONKEY proof, at the accepted checkpoint when one is retained for it, and
-    /// otherwise at `newest`, the newest released checkpoint.
+    /// The account's MONKEY proof, at the newest checkpoint past its window or else the accepted one when one is
+    /// retained for it, and otherwise at `newest`, the newest released checkpoint.
     pub(super) fn entitlement(
         &mut self,
         tree: &StateTree,
@@ -165,8 +166,8 @@ impl Claims {
         Some(Self::answer(&self.entitlements, self.standing(), account, newest))
     }
 
-    /// The account's USDC distribution proof, at the accepted checkpoint when one is retained for it,
-    /// and otherwise at `newest`, the newest released checkpoint.
+    /// The account's USDC distribution proof, at the newest checkpoint past its window or else the accepted one
+    /// when one is retained for it, and otherwise at `newest`, the newest released checkpoint.
     pub(super) fn distribution(
         &mut self,
         tree: &StateTree,

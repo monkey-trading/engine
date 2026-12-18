@@ -121,3 +121,34 @@ async fn the_latest_checkpoint_names_the_exits_checkpoint_and_a_failed_read_name
     let failed = poster.vault_checkpoint().await.expect("the checkpoint still reads");
     assert_eq!((failed.exit_seq, failed.seq, failed.claimable), (None, 5, true));
 }
+
+/// The latest checkpoint names the newest one past its window that a claim can prove against, with when its window
+/// ended; a window the store cannot be read for, or an epoch no claim can prove against, leaves it out while the rest stands.
+#[tokio::test]
+async fn the_latest_checkpoint_names_the_newest_one_past_its_window_and_when_it_ended() {
+    let times = |poster: &crate::checkpoints::Poster<Chain>| {
+        let at = |seq, payable_from| CheckpointTimes { seq, payable_from, uncapped_from: payable_from + 86_400 };
+        poster.chain.times.lock().unwrap().insert(5, at(5, 1_800_003_600));
+        poster.chain.times.lock().unwrap().insert(3, at(3, 1_799_999_000));
+        *poster.chain.exit_checkpoint.lock().unwrap() = Some(3);
+    };
+    let (poster, _) = fixture();
+    times(&poster);
+    let latest = poster.vault_checkpoint().await.expect("a checkpoint is posted");
+    assert_eq!((latest.seq, latest.claimable, latest.past_window), (5, true, Some((3, 1_799_999_000))));
+
+    // The store's time for that checkpoint cannot be read: no past window, and the rest of the answer stands.
+    let (poster, _) = fixture();
+    times(&poster);
+    poster.chain.times.lock().unwrap().remove(&3);
+    let latest = poster.vault_checkpoint().await.expect("a checkpoint is posted");
+    assert_eq!((latest.past_window, latest.payable_from), (None, Some(1_800_003_600)));
+
+    // The checkpoint is another signer epoch's, so no claim can prove against it: none past its window is offered,
+    // and the latest, which is the current epoch's, is still claimable.
+    let (poster, _) = fixture();
+    times(&poster);
+    poster.chain.claims_closed.lock().unwrap().push(3);
+    let latest = poster.vault_checkpoint().await.expect("a checkpoint is posted");
+    assert_eq!((latest.claimable, latest.past_window), (true, None));
+}
