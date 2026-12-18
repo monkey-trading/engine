@@ -136,7 +136,7 @@ that request. This has three consequences:
   region. Until then, the earlier decision keeps backing the account's requests, for at most the
   limit after its observation time.
 - The host can delay or drop the trading server's calls to the source. It can therefore hold back a
-  newer decision for as long.
+  newer decision for as long as it delays or drops those calls.
 - A refused decision is reused in the same way. An account therefore stays refused until the trading
   server receives a newer decision, and the source is not asked again on each of its requests.
 
@@ -151,8 +151,8 @@ Known limits:
   uncredited, and the trading server retries it automatically. The retries are limited in rate, not
   in number.
 - A wallet can declare and manage its session keys before its first deposit. A wallet with no funds
-  can therefore add to the public log and to the state. The fresh-account rate budgets limit what it
-  can add, not the cost of a deposit.
+  can therefore add to the public log and to the state. What it can add is limited by the
+  fresh-account rate budgets, not by the cost of a deposit.
 - Each client address holds a share of the shared fresh-account budget that is smaller than the
   whole. A client with several addresses can still exhaust the shared budget, and new wallets are
   then refused until it refills. A wallet with a pending deposit declares outside those budgets,
@@ -275,8 +275,9 @@ The limits follow, by subject.
   the id.
 - A passed vote mirrored from the chain cannot be refused. A vote that carries such a rotation
   therefore enters the log, and the engine refuses it. The release before reads that entry
-  otherwise, as it reads any command that a later release adds. A two-thirds vote of the rotation
-  set for a command that both releases refuse is the limit of that. No handover then clears the id.
+  differently, as it reads any command that a later release adds. At worst, a two-thirds vote of the
+  rotation set puts into the log a command that both releases refuse. No handover then clears the
+  id.
 - Under protocol version V108 and later, an election, an installation or a daily turn that names
   another address alone is refused when it comes due. The event is `election_refused`,
   `installation_refused` or `turn_refused`. When several come due at once, each has its own event,
@@ -288,8 +289,8 @@ The limits follow, by subject.
   time in office. A refused installation still ends the drawn turns and unseats the elected
   candidate, as the registry does on chain. The operator's share then follows the operator's address
   until an election seats a candidate.
-- No signed rotation that names an address alone can be pending then, because the id is not recorded
-  while a rotation is pending.
+- No signed rotation that names an address alone can be pending when such a handover is refused,
+  because the id is not recorded while a rotation is pending.
 
 ### Fees, tiers and financing
 
@@ -762,8 +763,9 @@ fails at its last seal.
 
 The replay checks the open run before it reports any later fault, so the run's failure comes in log
 order. It applies a run's instructions before the seal that authenticates them is checked. That
-changes only where a fault is reported, since an audit acts on nothing. `engine replay --every-seal`
-checks every seal in full, as described below, and with `--snapshots` it does so in each range.
+order changes only where a fault is reported, because a replay takes no action on the state that it
+computes. `engine replay --every-seal` checks every seal in full, as described below, and with
+`--snapshots` it does so in each range.
 
 ### Replay in ranges
 
@@ -915,8 +917,8 @@ does not run.
 A usable snapshot meets all of these conditions:
 
 - It is of the current format, which carries the replay state and the hybrid signature.
-- The log holds its checkpoint signed, and that signature verifies, by the address that the vault
-  names at its sequence number. That address is the signer of the checkpoint that the vault accepted
+- The log holds its checkpoint, signed by the address that the vault names at its sequence number,
+  and that signature verifies. That address is the signer of the checkpoint that the vault accepted
   there. Otherwise it is the signer of the checkpoint that the vault finalized, on which the
   snapshot rests. Under mock custody, it is the trading server's own key.
 - Its own signature is by the pair that the vault records for that checkpoint. The ECDSA signature
@@ -1149,8 +1151,8 @@ conditions:
 
 - It is one that the member holds or that the archives list.
 - The copy holds its checkpoint, and the vault has finalized that checkpoint.
-- Its state is from before the turns of the member in office began. Those turns are the first of
-  the turns in a row that the finalized schedule draws for that member, at trusted time.
+- Its state is from before the member in office began its current run of consecutive turns, as the
+  finalized schedule draws them at trusted time.
 
 A member that has held the log before takes no snapshot after the last instruction that its account
 history index took. Its replica therefore passes where its index and its chart history stopped.
@@ -3350,8 +3352,9 @@ the snapshot's replay state.
 
 A promoted member's restart checks its copy the same way. Until its first command, it has written no
 MAC there. The promotion therefore seals the end of the copy that it verified, with the keys that it
-reseals. The end is named by that entry's offset, the seal link after it, and the SHA-256 of the
-copy's lines since its last `mac` line through that entry.
+reseals. The end is the last entry of the verified copy. The promotion names it by its offset, the
+seal link after it, and the SHA-256 of the copy's lines since the last `mac` line through that
+entry.
 
 The search and the replay take the copy through that end as through a MAC of the enclave's own. They
 hold every MAC after it to the enclave's key.
@@ -3364,9 +3367,10 @@ end on its clean seal.
 ### Log heads, confirmations and promotions
 
 A posted log head, the liveness rule's tip and a member's confirmation name only a command that a
-`pq` seal follows with no command between, once the signer seals. The signer seals once a seal of
-its verifies, or a key of its is adopted. A `signer` entry's candidate, or a seal that no key
-verified, is something that a host or a mirror makes.
+`pq` seal follows with no command between. This rule applies once the log shows that the signer
+seals. It shows that once a seal of the signer verifies, or once a key of the signer is adopted. A
+`signer` entry's candidate key, or a seal that no key verified, does not count, because a host or a
+mirror can make one.
 
 A promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log
 sealed. The promoted member cuts its copy back to it, dropping the failed operator's commands after
@@ -3662,9 +3666,9 @@ schedule once their trusted time reaches the boundary. From then on, the turn th
 names is the only holding of the keys that either enclave accepts.
 
 The incumbent hands over only a turn that its own log accepted. It may have stopped for a member
-whose transfer never confirmed. It then hands over a turn that the turns its log held at the stop
-show it will accept, up to seven turns ahead. A host that holds back an enclave's Roughtime replies
-can therefore delay a handover, but cannot bring it forward.
+whose transfer never confirmed. It then hands over a turn only if the turns in its log at the stop
+show that it will accept that turn, up to seven turns ahead. A host that holds back an enclave's
+Roughtime replies can therefore delay a handover, but cannot bring it forward.
 
 ### The member's own enclave
 
@@ -3745,11 +3749,11 @@ Known limits:
   - It can withhold a successor's admission.
   - It can delete the successor's sealed standby key, so that its enclave seals another.
   - It can rewrite the holder's challenge so that it no longer asks for a standby signature. A
-    holder from before that check does not send it. The successor then sends no standby signature,
-    and is refused.
-- The handover then waits until the host relays the messages unaltered. It also ends if the key that
-  answers for the successor signs an admission of the new key, or, for a turn's member, if the
-  candidate registers it.
+    holder from before that check does not ask for one. The successor then sends no standby
+    signature, and is refused.
+- The handover then waits until the host relays the messages unaltered. The wait also ends if the
+  key that answers for the successor signs an admission of the new key, or, for a turn's member, if
+  the candidate registers it.
 - An admission names a key, its ML-DSA-65 key's id and a release, and stays good for them. Nothing
   revokes it but a change of the key that signed it or, for a turn's member, a registered standby
   key.
@@ -4204,8 +4208,9 @@ This assumes that Arbitrum's block timestamps lead true time by no more than 10 
 its monotonic clock runs no more than 500 ppm slow.
 
 The old operator also stops whenever its reads cannot rule out a promotion within the 15-second
-margin. That happens through an Arbitrum sequencer outage, or a lost custody quorum lasting about
-`heartbeatMisses` intervals. It resumes on its first read after one.
+margin. That happens, for example, during an Arbitrum sequencer outage, or a lost custody quorum
+lasting about `heartbeatMisses` intervals. It resumes at its first read that rules a promotion out
+again.
 
 For a set with no other member, a read showing that no promotion can pass keeps the operator
 running, without a newer read. It runs until 15 seconds before the later of the next turn boundary
@@ -4281,9 +4286,11 @@ requires that the assignment held office under that epoch: `LogHeads` must have 
 the epoch binding the assignment while it was the turn's current one.
 
 A key of an epoch that ended before the assignment took office, or began after it left, therefore
-names no one. The engine then cuts the assigned member's operator share by a haircut. The haircut
-starts at the recorded penalty, and falls linearly to nothing over its decay period. The withheld
-part goes to stakers.
+names no one.
+
+When a fault is proven, the engine cuts the assigned member's operator share by a haircut. The
+haircut starts at the recorded penalty, and falls linearly to nothing over its decay period. The
+withheld part goes to stakers.
 
 The trading server mirrors proven faults only from a contract whose `vault()` is the custody vault.
 Once the schedule's governance record names a fault proof contract, it mirrors them only from that
