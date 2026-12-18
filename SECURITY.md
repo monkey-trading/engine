@@ -17,8 +17,8 @@ and to give us time to fix it before it becomes public.
 - [Bug bounty](#bug-bounty)
 
 This policy explains how to reach us, what you can expect from us in return, and what the policy
-covers. The engine applies the trading rules, and the trading server runs the engine. The vault is
-the contract on Arbitrum One that holds the USDC collateral.
+covers. The engine applies the trading rules. The trading server runs the engine. The vault is the
+contract on Arbitrum One that holds the USDC collateral.
 
 The [security model](docs/security-model.md) states what each component of the system guarantees,
 and its known limits.
@@ -150,7 +150,8 @@ of this policy use these terms:
 - **Standby.** A standby is an eligible operator candidate, ready to take over when the operator in
   office fails.
 - **Parameter vote.** A parameter vote is a vote of the elected operators, weighted by stake, on a
-  change to the engine's settings. The vote contract, `ParameterVote.sol`, records it.
+  proposal for the engine. A proposal can change the engine's settings or approve a bug bounty
+  award, among other changes. The vote contract, `ParameterVote.sol`, records it.
 - **Slash.** A slash is a penalty that takes some or all of a stake.
 - **Dispute contract.** A dispute contract settles a challenge to a checkpoint.
 - **Dispute vote.** A dispute vote is a vote of MONKEY stakers, weighted by stake, that a dispute
@@ -313,8 +314,8 @@ component whose code or deployment it breaks:
 | `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, or to get past one of its checks. Also a way to halt it with a request from a client. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
-| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move the votes that stakers delegate to candidates, that the contract does not allow. |
-| The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, that the contract does not allow. |
+| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move the votes that stakers delegate to candidates, against the contract's rules. |
+| The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, against the contract's rules. |
 | The operator contracts | A way to elect an operator, draw a daily turn, promote a standby, prove a fault or vote against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
 | The enclave image | A flaw in what the image's code and build give the enclave, such as a key, clock or disk guarantee that `docs/enclave.md` states. |
@@ -355,7 +356,7 @@ The [out of scope](#out-of-scope) list above applies, and so does
   describes;
 - the development-only parts: the mock TEE, mock custody and mock feed providers, the `short-turns`
   feature, the dev configurations, and the keys that `config/test-keys.toml` lists as published. The
-  mock TEE is a stand-in for the enclave hardware, and the `short-turns` feature shortens each daily
+  mock TEE is a stand-in for the enclave hardware. The `short-turns` feature shortens each daily
   turn to five minutes;
 - `research/`, `agents/`, `docs/`, tests and scripts, unless a flaw there reaches a component in
   scope;
@@ -367,10 +368,10 @@ The [out of scope](#out-of-scope) list above applies, and so does
 
 You can be paid for a report if:
 
-- it is the first report of the issue that we can reproduce. A later report of the same issue is
-  credited, and not paid;
-- you followed the [safe harbour](#safe-harbour) when you found it and sent it, and kept it private
-  as this policy asks;
+- it is the earliest report of the issue from which we can reproduce the issue. A later report of
+  the same issue is credited, and not paid;
+- you followed the [safe harbour](#safe-harbour) when you found the issue and sent the report, and
+  you kept the issue private as this policy asks;
 - you are not a maintainer, an employee or contractor of the project, or anyone paid to write,
   review or audit the code in question;
 - you give an address on Arbitrum One from which you will claim the award;
