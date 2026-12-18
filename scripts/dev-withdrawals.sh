@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the actual local TLS API/stream, EVM custody quorum, checkpoint poster and Vault withdrawal
 # scenario, including SIGKILL before approval logging and after durable authorization delivery, the
-# checkpoint store's stamp bound and stored fields, on a vault with a 30 s challenge window and a cap of
+# checkpoint store's stamp bound and stored fields, on a vault with a 60 s challenge window and a cap of
 # a tenth of its USDC a withdrawal refused inside its checkpoint's window and paid after it and one past
 # the cap refused until its checkpoint is no longer young and then paid, the payouts read naming both
 # times, a checkpoint of the node's own the vault refuses for good superseded by the next over its
