@@ -113,3 +113,46 @@ fn the_root_is_the_padded_tree_under_the_count() {
     assert_ne!(root(&[point(2), point(1)]), two, "the order");
     assert_ne!(root(&[point(1), point(3)]), two, "each point");
 }
+
+/// A parent the log holds no entry for, whose prefix the walk kept when it passed it, is found however far past the
+/// ring of recent prefixes the log has gone, with the points root the walk without the ring gives; one never kept
+/// is refused as a prefix not held, not found at all once the ring has passed it.
+#[test]
+fn a_kept_prefix_serves_a_parent_that_is_no_point_past_the_ring() {
+    use crate::log::PrefixRing;
+    let beyond = PrefixRing::CAPACITY as u64 + 500;
+    let anchor = 200;
+    let mut ring = PrefixRing::default();
+    let mut kept = Points::from_start();
+    let mut unkept = Points::from_start();
+    for seq in 1..=beyond + anchor {
+        for points in [&mut kept, &mut unkept] {
+            points.command(seq, prefix(seq), 10);
+        }
+        ring.record(seq, prefix(seq));
+        if seq == anchor {
+            kept.keep(seq, prefix(seq));
+        }
+    }
+    let at = beyond + anchor;
+    assert!(ring.prefix_at(anchor).is_none(), "the ring has passed the anchor");
+    let found = kept.of(parent(anchor), at, prefix(at), |seq| ring.prefix_at(seq)).unwrap();
+    assert_eq!(found[0], Point { seq: anchor, prefix: prefix(anchor) });
+    // The prefix is the one a walk that still held the ring would have used, so the root is unchanged.
+    let whole = PrefixRing::with_capacity(usize::MAX);
+    let mut full = whole.clone();
+    for seq in 1..=anchor {
+        full.record(seq, prefix(seq));
+    }
+    let wide = unkept.of(parent(anchor), at, prefix(at), |seq| full.prefix_at(seq)).unwrap();
+    assert_eq!(root(&found), root(&wide));
+    let error = unkept.of(parent(anchor), at, prefix(at), |seq| ring.prefix_at(seq)).unwrap_err();
+    assert!(error.is::<PrefixNotHeld>(), "{error:#}");
+    // A kept prefix is no point: it adds none, and carried forward it serves a start from the cache too.
+    assert_eq!(seqs(&found).iter().filter(|seq| **seq == anchor).count(), 1);
+    assert_eq!(kept.points.len(), unkept.points.len());
+    let carried = kept.carried(None).unwrap();
+    assert_eq!(carried.kept, [(anchor, prefix(anchor))]);
+    let resumed = Points::resumed(&carried);
+    assert!(resumed.of(parent(anchor), at, prefix(at), |seq| ring.prefix_at(seq)).is_ok());
+}

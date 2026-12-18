@@ -39,8 +39,9 @@ use crate::log::{Checkpoint, CheckpointDomain};
 /// The most bytes a reservation file holds: two checkpoints, each with its ML-DSA half of 4,412 base64
 /// characters, and the rest.
 const RECORD_LIMIT: u64 = 16 * 1024;
-/// The most superseded calls a reservation keeps; the newest are kept.
-const MAX_SUPERSEDED_CALLS: usize = 16;
+/// The most superseded calls a reservation keeps. A call that may still consume the reserved nonce is never dropped,
+/// so a reservation holding this many hands its nonce to no further checkpoint.
+pub(super) const MAX_SUPERSEDED_CALLS: usize = 16;
 
 mod posting;
 mod progress;
@@ -239,17 +240,16 @@ impl SubmissionStore {
         self.reserve_with(checkpoint, nonce, reused_through, Vec::new())
     }
 
-    /// `reserve`, keeping `superseded_calls`, the newest `MAX_SUPERSEDED_CALLS` of them.
+    /// `reserve`, keeping `superseded_calls`.
     /// Error cases:
-    /// - as `reserve`
+    /// - as `reserve`, or there are more than `MAX_SUPERSEDED_CALLS`
     pub fn reserve_with(
         &self,
         checkpoint: Checkpoint,
         nonce: u64,
         reused_through: Option<Checkpoint>,
-        mut superseded_calls: Vec<B256>,
+        superseded_calls: Vec<B256>,
     ) -> anyhow::Result<Reservation> {
-        superseded_calls.drain(..superseded_calls.len().saturating_sub(MAX_SUPERSEDED_CALLS));
         let reservation = Reservation {
             version: 1,
             domain: self.domain,

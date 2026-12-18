@@ -64,3 +64,100 @@ async fn a_stored_record_the_copy_does_not_hold_pages_unless_an_ended_epoch_post
     assert_eq!((ended["alert_resolved"].as_str(), ended["field"].as_str()), ("watch_checkpoint_mismatch", "entry"));
     assert!(watcher.matched.contains(&(seq, root)));
 }
+
+/// A mismatch found on the copy's link stays the same field while its episode is open, however far the replica goes
+/// past the link's window: the link is kept, so the episode neither resolves as a match nor opens as another field.
+#[tokio::test]
+async fn a_link_path_mismatch_stays_open_as_the_replica_passes_the_links_window() {
+    let (operator, dir) = (scratch_dir("watch-link-operator"), scratch_dir("watch-link-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let held = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq");
+    // The vault's signer epoch has moved past the record's, which would read as an ended epoch's checkpoint.
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 2,
+        latest: Some((seq, root)),
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let chain = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    let record = StoredCheckpoint {
+        root: alloy::primitives::B256::from(root.0),
+        prefix: B256::repeat_byte(0x77),
+        stamp: u64::try_from(held.ts).unwrap(),
+        signer: Address::from(signer().0),
+        epoch: 1,
+        ..StoredCheckpoint::absent()
+    };
+    watcher.stored.insert((seq, root), record);
+    watcher.judge(&observed).unwrap();
+    let paged = alerts.try_recv().expect("a page for the prefix");
+    assert_eq!(paged["field"].as_str(), "prefix");
+    // The replica goes on past the link window, as 65,536 more commands would take it.
+    watcher.following.follower().expect("following").replica_mut().forget_retained();
+    watcher.judge(&observed).unwrap();
+    let paged = alerts.try_recv().expect("the page repeats");
+    assert_eq!(paged["field"].as_str(), "prefix");
+    assert!(resolved.try_recv().is_err(), "the episode does not resolve while the record differs");
+    assert!(!watcher.matched.contains(&(seq, root)));
+}
+
+/// A stored record that matches the copy is a provisional match while its posting's block is not final: a replacement
+/// posting with the same seq and root and another field, in the block that takes its place, is read and paged, and the
+/// match is kept only once the block is final.
+#[tokio::test]
+async fn a_match_stays_provisional_until_its_postings_block_is_final() {
+    let (operator, dir) = (scratch_dir("watch-provisional-operator"), scratch_dir("watch-provisional-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let held = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq");
+    let observed = |finalized: u64| Observed {
+        at: block(30),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((seq, root)),
+        head: None,
+        finalized: Some(block(finalized)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let chain = Scripted {
+        observed: observed(20),
+        verdict: None,
+        asked: Default::default(),
+        events: vec![posted(seq, root, 25)],
+    };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
+    // An ended epoch's key posted it, so the copy's link stands for it.
+    let record = |prefix: B256| StoredCheckpoint {
+        root: alloy::primitives::B256::from(root.0),
+        prefix,
+        stamp: u64::try_from(held.ts).unwrap(),
+        signer: Address::from(signer().0),
+        epoch: 0,
+        ..StoredCheckpoint::absent()
+    };
+    watcher.stored.insert((seq, root), record(held.link.0.into()));
+    watcher.judge(&observed(20)).unwrap();
+    assert!(alerts.try_recv().is_err());
+    assert!(!watcher.matched.contains(&(seq, root)), "block 25 is not final at 20");
+    assert!(!watcher.stored.contains_key(&(seq, root)), "so the record is read again");
+    // The block is replaced by one whose posting has another prefix.
+    watcher.stored.insert((seq, root), record(B256::repeat_byte(0x77)));
+    watcher.judge(&observed(20)).unwrap();
+    let paged = alerts.try_recv().expect("a page for the replacement");
+    assert_eq!((paged["alert"].as_str(), paged["field"].as_str()), ("watch_checkpoint_mismatch", "prefix"));
+    // Once the block is final, a record that matches is kept.
+    watcher.stored.insert((seq, root), record(held.link.0.into()));
+    watcher.judge(&observed(30)).unwrap();
+    assert!(watcher.matched.contains(&(seq, root)));
+}

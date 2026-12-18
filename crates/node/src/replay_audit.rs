@@ -18,7 +18,7 @@ use crate::sequencer::{Identities, Replayed};
 
 mod pq;
 use pq::{PqReport, Snapshots};
-mod stored;
+pub(crate) mod stored;
 pub use stored::StoredReport;
 
 /// What an audit checked of the ML-DSA halves against the vault's signer epochs, as `engine replay` prints it: the log's

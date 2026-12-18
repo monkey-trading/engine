@@ -37,7 +37,7 @@ impl fmt::Display for StoredReport {
 /// Checks the v3 checkpoint entries of the log at `path` against the store `chain` reads at its finalized block.
 /// Error cases:
 /// - the log cannot be read, a read fails, or a stored checkpoint differs from the log's entry at its seq
-pub(super) async fn check(path: &Path, chain: &impl CheckpointChain) -> anyhow::Result<StoredReport> {
+pub(crate) async fn check(path: &Path, chain: &impl CheckpointChain) -> anyhow::Result<StoredReport> {
     let at = chain.observe(View::Finalized, &[]).await?;
     at.validate(&[])?;
     let Some(latest) = at.state.checkpoint.as_ref().map(|(seq, _)| *seq) else { return Ok(StoredReport::default()) };

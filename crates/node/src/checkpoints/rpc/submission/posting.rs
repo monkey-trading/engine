@@ -28,6 +28,9 @@ impl CheckpointRpc {
         if let Some(previous) = self.submissions()?.read()?.filter(|previous| previous.superseded)
             && previous.checkpoint == *cp
         {
+            // The mark may be visible without being durable, as after a failed directory sync: the work is released
+            // only once it is.
+            self.submissions()?.sync()?;
             return Err(super::Superseded(previous.checkpoint).into());
         }
         let latest = self.checked_latest(cp).await?;

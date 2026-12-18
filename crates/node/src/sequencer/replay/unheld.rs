@@ -65,6 +65,14 @@ impl Replay {
         if let LogEntry::Command(command) = entry {
             self.anchor_unheld()?;
             let sealer = command.seal.as_ref().map(|seal| seal.signer);
+            // The last command of a seal signer's run is where a promotion can fix an anchor the log holds no entry
+            // for, so its prefix is kept for a checkpoint over it however far the log goes on first.
+            if sealer.is_some_and(|sealer| self.unheld.last_sealer.is_some_and(|last| last != sealer))
+                && self.holds_prefix()
+                && let Some(seq) = self.engine.last_seq()
+            {
+                self.points.keep(seq, B256::from(self.command_prefix));
+            }
             if sealer.is_some_and(|sealer| self.unheld.superseded.is_some_and(|(_, signer)| signer != sealer)) {
                 self.unheld.superseded = None;
             }
@@ -93,6 +101,9 @@ impl Replay {
         self.roots.take_back(&mut self.engine)?;
         if B256::from(self.engine.state_root()) != origin.root {
             return Ok(());
+        }
+        if self.holds_prefix() {
+            self.points.keep(origin.seq, B256::from(self.command_prefix));
         }
         let checkpoint = unheld(origin.seq, origin.root, signer, self.domain);
         self.recovery_anchor_ts = Some(self.engine.now());

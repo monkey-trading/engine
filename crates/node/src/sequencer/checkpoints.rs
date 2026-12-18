@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use engine_core::{Fixed, types::AccountId};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::checkpoints::Work;
 use crate::log::{Checkpoint, LogEntry};
@@ -319,7 +319,16 @@ impl Sequencer {
             return Ok(());
         }
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
-        let sign::Signed { signature, pq_signature, v3 } = self.checkpoint_signatures(seq, &root)?;
+        // Points the walk holds no prefix for withhold the checkpoint, which the next paced one retries, rather than
+        // stop the sequencer.
+        let signed = match self.checkpoint_signatures(seq, &root) {
+            Err(e) if e.downcast_ref::<crate::log::points::PrefixNotHeld>().is_some() => {
+                error!(alert = "checkpoint_points_unavailable", seq, "withholding the checkpoint: {e:#}");
+                return Ok(());
+            }
+            signed => signed?,
+        };
+        let sign::Signed { signature, pq_signature, v3 } = signed;
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,

@@ -292,7 +292,11 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
      time follows a post held back that long, as by an unfunded relayer or a stalled endpoint, and once the
      finalized block is past the stamp by more than the tolerance, the trading server supersedes the checkpoint
      with Warning `checkpoint_superseded` and signs the next over its parent, so fix what held the post and wait
-     for that. A stamp ahead of block time means the chain's clock or the trading server's trusted time is wrong:
+     for that. A handover's or a shutdown's final checkpoint is signed at once, so with finality slower than the
+     tolerance it can be superseded this way after its parent finalizes; its successor's first checkpoint then waits for
+     the next to be signed and posted. A reservation that already holds sixteen superseded calls that may consume its
+     nonce hands it to no further checkpoint: the post fails with "already holds 16 superseded calls" under
+     `checkpoint_post_failed` until the nonce is consumed, so look at the relayer's transactions for it. A stamp ahead of block time means the chain's clock or the trading server's trusted time is wrong:
      compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
      follows a signer change: the trading server supersedes the checkpoint the same way once the change is final.
      `StampBeforeParent` should not occur, as each checkpoint's stamp is its last command's: tell the owner.

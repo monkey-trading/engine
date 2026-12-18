@@ -96,6 +96,17 @@ impl CheckpointRpc {
         if latest_nonce == previous.nonce {
             self.check_parent(cp, &self.checked_latest(cp).await?)?;
             self.check_free_nonce(latest_nonce).await?;
+            // Every call that may still consume the nonce stays recognizable until it is consumed, so past the bound
+            // the nonce goes to no further checkpoint: posting waits, paging `checkpoint_post_failed`, until finalized
+            // history shows the nonce consumed.
+            ensure!(
+                previous.superseded_calls.len() < super::MAX_SUPERSEDED_CALLS,
+                "the reserved nonce {} already holds {} superseded calls that may consume it; checkpoint {} waits for it \
+                 to be consumed",
+                previous.nonce,
+                previous.superseded_calls.len(),
+                cp.seq
+            );
             let mut calls = previous.superseded_calls.clone();
             calls.push(keccak256(checkpoint_input(refused)?));
             return self.submissions()?.reserve_with(cp.clone(), latest_nonce, previous.reused_through.clone(), calls);

@@ -200,3 +200,93 @@ fn resign(cp: &mut Checkpoint) {
 fn key_account(key: &EnclaveKey) -> engine_core::types::AccountId {
     engine_core::types::AccountId(key.address())
 }
+
+/// A vault whose checkpoint store holds `records`, with `latest` its finalized latest checkpoint's seq.
+struct StoredVault {
+    latest: u64,
+    records: std::collections::BTreeMap<u64, crate::checkpoints::store::StoredCheckpoint>,
+}
+
+impl crate::checkpoints::CheckpointChain for StoredVault {
+    async fn state(&self, _view: crate::checkpoints::View) -> anyhow::Result<crate::checkpoints::VaultState> {
+        let zero = engine_core::Fixed::ZERO;
+        Ok(crate::checkpoints::VaultState {
+            height: 1,
+            signer: key_account(&EnclaveKey::test_key()),
+            checkpoint: Some((self.latest, String::new())),
+            balance: zero,
+            deposits: 0,
+            deposited: zero,
+            distributions_paid: zero,
+        })
+    }
+
+    async fn post(&self, _checkpoint: &Checkpoint) -> anyhow::Result<()> {
+        anyhow::bail!("this vault takes no checkpoints")
+    }
+
+    async fn stored_checkpoint(
+        &self,
+        _at: &crate::checkpoints::Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        Ok(self.records.get(&seq).cloned().unwrap_or_else(crate::checkpoints::store::StoredCheckpoint::absent))
+    }
+}
+
+/// What the store keeps of `cp` once it takes it.
+fn stored_as(cp: &Checkpoint) -> crate::checkpoints::store::StoredCheckpoint {
+    let c = crate::checkpoints::store::post_call(cp).unwrap().checkpoint;
+    crate::checkpoints::store::StoredCheckpoint {
+        root: c.root,
+        prefix: c.prefix,
+        inputs: c.inputs,
+        sealLink: c.sealLink,
+        points: c.points,
+        release: c.release,
+        signer: alloy::primitives::Address::from(key_account(&EnclaveKey::test_key()).0),
+        epoch: c.epoch,
+        position: c.position,
+        stamp: c.stamp,
+        turn: c.turn,
+        generation: c.generation,
+        postedAt: 1,
+    }
+}
+
+/// The custody audit's check of the store's fields counts a v3 entry whose stored fields match, counts one the store
+/// took none at as unposted, skips one past the finalized latest, and refuses a stored field that differs, naming it.
+#[tokio::test]
+async fn the_custody_audit_matches_the_stores_fields_counts_unposted_entries_and_refuses_a_difference() {
+    let (dir, mut seq, _queued) = gated("checkpoint-v3-stored");
+    ticks(&mut seq, 5);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let entries = log_entries(&dir);
+    let all = v3_checkpoints(&entries);
+    assert!(all.len() >= 2, "a genesis and a later checkpoint");
+    let (first, last) = (all[0], all[all.len() - 1]);
+    let path = dir.as_path();
+    let check = |vault: StoredVault| async move { crate::replay_audit::stored::check(path, &vault).await };
+    let held = |upto: &Checkpoint| {
+        all.iter()
+            .filter(|cp| cp.seq <= upto.seq)
+            .map(|cp| (cp.seq, stored_as(cp)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+
+    let report = check(StoredVault { latest: last.seq, records: held(last) }).await.unwrap();
+    assert_eq!((report.matched, report.unposted), (all.len(), 0));
+    // The store took none at the first seq, and the finalized latest is the first's: the rest are past it.
+    let mut records = held(last);
+    records.remove(&first.seq);
+    let report = check(StoredVault { latest: last.seq, records }).await.unwrap();
+    assert_eq!((report.matched, report.unposted), (all.len() - 1, 1));
+    let report = check(StoredVault { latest: first.seq, records: held(first) }).await.unwrap();
+    assert_eq!((report.matched, report.unposted), (1, 0), "an entry past the finalized latest is not read");
+    // One stored field differing from the log's entry is named.
+    let mut records = held(last);
+    records.get_mut(&last.seq).unwrap().stamp += 1;
+    let error = check(StoredVault { latest: last.seq, records }).await.unwrap_err();
+    assert!(format!("{error:#}").contains("stamp"), "{error:#}");
+}
