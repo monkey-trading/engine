@@ -883,7 +883,7 @@ its answer is stale, the affected action is refused and nothing else changes:
 ## How a price exists
 
 Each market needs at least `min_sources` quotes, which is 2 for every launch market except the
-seven futures markets described below, that are no older than its `max_age_ms`, which is 1 second, and that agree to within its `max_divergence_bps`.
+four FX markets and the seven futures markets described below, that are no older than its `max_age_ms`, which is 1 second, and that agree to within its `max_divergence_bps`.
 Otherwise the market has no price. No order in it can be executed, including an order that closes a
 position, and positions in it that fall below the close-out level wait until the market has a price
 again.
@@ -895,6 +895,7 @@ mark, which is the last price before the market closed, however old that price i
 A market priced from two sources has no price when either source fails or goes quiet. A source whose
 connection answers pings keeps its quote counting for about 5 seconds plus `max_age_ms` after its last
 change; one that re-dates nothing (TraderMade, CME, Coinbase Exchange) counts for `max_age_ms`. That
-holds for the crypto markets and for the markets that data vendors price. The seven futures markets
-(20 to 22, 25 and 30 to 32) take `min_sources = 1` and price from Massive's futures feed alone, so they
-have no price while Massive's futures connection is down, or quiet for longer than that.
+holds for the crypto markets and for the share markets that two data vendors price. The four FX markets
+(10 to 13) and the seven futures markets (20 to 22, 25 and 30 to 32) take `min_sources = 1` and price
+from Massive's forex or futures feed alone, so they have no price while that connection is down, or quiet
+for longer than that.

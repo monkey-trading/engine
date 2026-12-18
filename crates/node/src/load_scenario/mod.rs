@@ -96,7 +96,7 @@ const RAMP: Ramp = Ramp { from: 20.0, factor: 2.0, step_secs: 60, max: f64::MAX 
 /// whose busiest seconds were 116, 74 and 30. Each market's four connections share its rate.
 pub(crate) const CRYPTO_RATES: [(MarketId, f64); 3] = [(1, 11.0), (2, 15.0), (3, 10.0)];
 const CRYPTO_CONNECTIONS: f64 = 4.0;
-/// How often each other market's mid moves on each of its two connections [proposal]: no vendor's rate
+/// How often each other market's mid moves on each of its connections [proposal]: no vendor's rate
 /// is measured, and CME Group's stand-in quotes twice a second.
 pub(crate) const RWA_MOVES: f64 = 2.0;
 /// How far before the wall clock the book's clock is, so the node's first stamp comes after its

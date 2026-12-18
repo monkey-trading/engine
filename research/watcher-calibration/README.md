@@ -605,7 +605,7 @@ deviation, against which a skew's rise in the mean size is computed.
   neighbouring slots share half of them, and a correlation that outlasts 10 seconds leaves an hour fewer independent
   fills than counted, a noisier statistic and more honest failures. The week's stamps can measure it.
 - **Only crypto's watchers have a data path of their own.** The other classes' watchers would take the trading server's
-  vendors, Massive, TraderMade and Alpaca, so an outage of one is the shared-path case for those classes, and the price
+  vendors, Massive and Alpaca, so an outage of one is the shared-path case for those classes, and the price
   rows of the window's table hold for them only once each watcher has a source apart from those vendors. A vendor's
   outage that also stops the trading server's feed is a venue's own outage, in which a vote on a quote stays
   inconclusive.

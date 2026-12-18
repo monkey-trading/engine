@@ -420,11 +420,11 @@ but the seven CME-traded futures markets and the four foreign exchange markets n
 from two venues, so a delay beyond the bounds below on either venue leaves the market without a
 price. The futures markets (US500, US100, US30, JP225, XAU-USD, XAG-USD and WTI) take
 `min_sources = 1` and price from Massive's futures feed alone, because Massive's futures data
-derives from CME's, and EUR-USD, GBP-USD, USD-JPY and AUD-USD take `min_sources = 1` and price from
-Massive's forex feed alone, because a second vendor costs more than the owner accepts for them. These
-eleven have no price while Massive is unavailable, and no second source checks a Massive print, so a
-bad print within `max_age_ms` sets their price. Two connections to one venue, such as Coinbase's Advanced Trade and Exchange
-feeds or Kraken's two connections, carry one source name. The engine holds one quote per source, the
+derives from CME's. EUR-USD, GBP-USD, USD-JPY and AUD-USD take `min_sources = 1` and price from
+Massive's forex feed alone. These eleven have no price while Massive is unavailable, and no second
+source checks a Massive print, so a bad print within `max_age_ms` sets their price. Two connections
+to one venue, such as Coinbase's Advanced Trade and Exchange feeds or Kraken's two connections,
+carry one source name. The engine holds one quote per source, the
 later-stamped, so a venue read twice still counts once, and either connection keeps the venue's part
 of the price while the other fails.
 
