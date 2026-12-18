@@ -187,9 +187,9 @@ maximum `limit`.
 | GET | `/v1/binaries` | Each underlying's volatility level and the binary options listed on it, with prices and capacity |
 | GET | `/v1/house` | The house's cash, net asset value, exposure and client positions |
 | GET | `/v1/house/positions` | One market's client positions by close-out price and by profit |
-| GET | `/v1/house/state` | The trading settings in force, pending notices and the latest checkpoint |
+| GET | `/v1/house/state` | The current trading settings, pending notices and the latest checkpoint |
 | GET | `/v1/stats/series` | Time series behind the dashboards |
-| GET | `/v1/operator` | The operator key in effect, elections and daily turns |
+| GET | `/v1/operator` | The current operator key, elections and daily turns |
 | GET | `/v1/operators` | The operator registry's candidates |
 | POST | `/v1/standby/vouch` | Vouches for a rotation-set member's standby key |
 | POST | `/v1/admin` | The operator's signed administrative commands |
@@ -922,7 +922,7 @@ counted across all of its accounts.
 | `max_resting_orders` | The most working orders the tier allows, where the tier table names a limit. |
 | `requests_per_second` | The tier's request rate, where the tier table names one. |
 | `fee_discount_bps`, `financing_discount_bps`, `emissions_boost_bps` | The tier's discount on the profit fee and on the financing markup, and its boost to the account's MONKEY weight, where the tier table names them. |
-| `margin_discount_bps` | The share the tier takes off every margin band of the initial requirement now, in basis points, where the tier table names one: the table's, at most what the close-out level in force leaves. Opening, increasing and withdrawing read the discounted bands, and a close-out reads the market's. |
+| `margin_discount_bps` | The share the tier takes off every margin band of the initial requirement now, in basis points, where the tier table names one: the table's, at most what the current close-out level leaves. Opening, increasing and withdrawing read the discounted bands, and a close-out reads the market's. |
 
 `portfolio_margin` is the account's requirement, set by the risk of the whole account rather than
 position by position. Close-outs use this requirement.
@@ -1908,14 +1908,14 @@ The server may run daily operator turns with more than one member. An approval w
 then waits for the log check also carries `check`, which says what will cover it. Its `waits`
 field takes one of three values, and a client should treat any other value as a wait it cannot name:
 
-- `check`: the server holds the turn in effect and asks another member to check the log through a
+- `check`: the server holds the current turn and asks another member to check the log through a
   checkpoint that covers the approval. `checkpoint_seq` is that checkpoint's sequence number. It is
   `null` while no check of such a checkpoint is due yet, as before such a checkpoint is written.
   It is also `null` while the check of an earlier checkpoint is asked for first.
 
   The check usually lands while that checkpoint is on its way to the vault. The approval is then
   signed as soon as the vault holds the checkpoint.
-- `boundary`: nobody has taken the turn in effect yet, or this server does not hold it. It names the
+- `boundary`: nobody has taken the current turn yet, or this server does not hold it. It names the
   `turn` whose start will check the approval, and that turn's `boundary_ms`.
 - `installation`: rotation is off, no turn after the last drawn `turn` is assigned, and this server
   does not hold that turn. No check that this server asks for therefore covers the approval. It
@@ -1990,7 +1990,7 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 | `account` | The account. |
 | `entitled` | The cumulative amount at that checkpoint, in MONKEY base units or USDC base units. |
 | `siblings` | The sibling hashes from the root down to the account's leaf. |
-| `accepted_seq` | The latest checkpoint the server has seen the vault record under the signer in force, or `null`. |
+| `accepted_seq` | The latest checkpoint the server has seen the vault record under the current signer, or `null`. |
 | `newest_seq`, `newest_entitled` | The newest checkpoint, and the amount it holds. |
 | `claimable` | Whether the proof is at `accepted_seq`, so the vault accepts it from `payable_from`. |
 | `payable_from` | When `accepted_seq`'s challenge window ends, in Unix seconds, while `claimable` is true; otherwise `null`. |
@@ -2178,8 +2178,8 @@ the coupon of each epoch's end that it waits through. A client that means the wh
 
 A subscription with `whole` is refused. An account with a redemption queued cannot subscribe until
 the redemption is paid. The answer holds `notes_redemption_queued`, with its `ticket` and the time
-it is `due`. That time is the notice in force after the request, and no earlier than the ticket
-before it.
+it is `due`. That time is the redemption notice that applies after the request, and no earlier than
+the ticket before it.
 
 The first command at or after that time pays the queue in ticket order, into each account's cash, at
 a note's value then, while house cash covers it. The account's history then holds `notes_redeemed`.
@@ -2200,7 +2200,7 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 
 | Field | Meaning |
 | --- | --- |
-| `terms` | The terms in force, or `null` before the notes are initialised: `coupon_bps`, the coupon in bps a year; `tier_boosts_bps`, the share each volume tier adds to it, a tier past the list taking its last entry; `coverage_bps`, k in bps of the junior equity, where 0 closes the notes; `redemption_notice_ms`; and `cut_notice_ms`. |
+| `terms` | The current terms, or `null` before the notes are initialised: `coupon_bps`, the coupon in bps a year; `tier_boosts_bps`, the share each volume tier adds to it, a tier past the list taking its last entry; `coverage_bps`, k in bps of the junior equity, where 0 closes the notes; `redemption_notice_ms`; and `cut_notice_ms`. |
 | `waiting` | A change of terms that a vote applied and that waits out the cut notice, with the time it `applies_at`. Present only when one waits. |
 | `claims` | Every holding's claim, summed, in USD. |
 | `value` | What a note is worth as a share of its claim: 1 while the junior equity is positive. |
@@ -2233,9 +2233,9 @@ it, and the vault's exit pays it with the account's other claims.
 | --- | --- | --- |
 | GET | `/v1/house` | The house's cash, net asset value, exposure and client positions |
 | GET | `/v1/house/positions` | One market's client positions by close-out price and by profit |
-| GET | `/v1/house/state` | The trading settings in force, pending notices and the latest checkpoint |
+| GET | `/v1/house/state` | The current trading settings, pending notices and the latest checkpoint |
 | GET | `/v1/stats/series` | Time series behind the dashboards |
-| GET | `/v1/operator` | The operator key in effect, elections and daily turns |
+| GET | `/v1/operator` | The current operator key, elections and daily turns |
 | GET | `/v1/operators` | The operator registry's candidates |
 
 The house is the engine's own account, which takes the other side of every trade.
@@ -2280,7 +2280,7 @@ answers 503 with `Retry-After` until the first full scan.
 | Field | Meaning |
 | --- | --- |
 | `seq` | The last command the answer reflects, or `null` on an empty log. |
-| `params` | The trading settings in force, with `seq`, the command that set them, or `null` before the first. They include `portfolio_grid`, the offset groups that close-outs read, while they name any. |
+| `params` | The current trading settings, with `seq`, the command that set them, or `null` before the first. They include `portfolio_grid`, the offset groups that close-outs read, while they name any. |
 | `params_notice` | A pending change to the trading settings, with the time it takes effect, `effective_at`, or `null`. A change to the offset groups' shocks or floor shares appears as its `portfolio_grid`. |
 | `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps`, `guaranteed_stop` or futures `contracts`, with `effective_at`. |
 | `score_rules` | The toxicity score's fixed constants. |
@@ -2358,10 +2358,10 @@ that the engine enforces.
 | `rotation_enabled` | Whether the operator registry's elections and daily turns choose the operator. |
 | `last_election` | The registry's last election, with the admin key pair it names in `admin_key` and `admin_pq_key_id`, or `null`. |
 | `waiting_elections` | The elections that take effect, each at its own time, before the last one, oldest first; `pending_rotation` is the first one's. Left out while none waits. |
-| `rotation_set`, `next_rotation_set` | The rotation set in effect and the next, with its members, each with its admin key pair in `admin_key` and `admin_pq_key_id`, and `effective_at`. |
+| `rotation_set`, `next_rotation_set` | The current rotation set and the next, with its members, each with its admin key pair in `admin_key` and `admin_pq_key_id`, and `effective_at`. |
 | `turn`, `next_turn` | Today's and tomorrow's daily turns, each with the admin key pair its set named for its member, `admin_key` and `admin_pq_key_id`, and `taken`, whether its member has taken it. |
 | `turns` | The turn history, newest first, as `records` with `next`, and `truncated` and `retained_from_seq` once older records have been dropped. |
-| `api_hostname` | The API hostname that the registry records for the operator in effect, with the finalised block it was read at. Clients reconnect there after a handover. Absent when it cannot be read. |
+| `api_hostname` | The API hostname that the registry records for the current operator, with the finalised block it was read at. Clients reconnect there after a handover. Absent when it cannot be read. |
 | `enclave` | This server's enclave address, which signs every answer. |
 | `signer` | The vault's signer epoch and the key it names, where the server reads them. |
 
@@ -2378,7 +2378,7 @@ order. Each candidate gives these fields:
 - `enclave`, `self_bond`, `release`, `registration`, `api_hostname` and `handover_endpoint`;
 - `votes`, `eligible`, and `role`, which is `candidate`, `elected` or `operator`.
 
-The answer also gives the registry's settings and totals. It gives the operator in effect, the named
+The answer also gives the registry's settings and totals. It gives the current operator, the named
 operator and any pending election, each with its `admin_key` and `admin_pq_key_id`. It gives any
 open proposals of the parameter vote, and the finalised block at which the server read all of these.
 
