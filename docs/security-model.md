@@ -671,8 +671,7 @@ instruction produced. At regular intervals, called checkpoints, the enclave sign
 posts it to the vault. The state root is a fingerprint of the entire state. It is the top hash of a
 tree whose leaves each hold one part of the state, such as an account or a market.
 
-Anyone can replay
-the log with this repository's code, and check the signed root at each checkpoint.
+Anyone can replay the log with this repository's code, and check the signed root at each checkpoint.
 
 A receipt-backed deposit is one that the engine records from the vault's deposit receipt. A root
 signed before its log activates protocol V91 leaves out part of each receipt-backed pending or held
