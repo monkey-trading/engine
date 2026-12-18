@@ -188,7 +188,7 @@ Known limits:
   classifications. Their correctness rests on the source's provenance, which no check in the code
   establishes.
 - The local screening source fixture is synthetic. A trading server with real attestation rejects
-  its published signer.
+  its published signing key.
 
 ## Trading rules and the operator's bounds
 
@@ -714,15 +714,16 @@ stretch of the log between two signed prefixes without the commands before it.
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It rejects a shorter or conflicting log
 before it serves anything or opens its history for writing. Checkpoint signatures are verified
-against their chain, their vault and their named signer.
+against their chain, their vault and their named signing key.
 
 Each new checkpoint also signs the exact sequence number and root of its predecessor, which the
 vault compares atomically. Two publishers with one key therefore cannot both extend the vault's
 chain.
 
-The trading server posts each checkpoint to the vault's checkpoint store. The store keeps every
-field that the enclave signs for each sequence number, with the signer and the block time of the
-post. The store rejects a checkpoint in three cases:
+The vault counts each signing key that it installs as a new signer epoch. The trading server posts
+each checkpoint to the vault's checkpoint store. The store keeps every field that the enclave signs
+for each sequence number, with the signing key and the block time of the post. The store rejects a
+checkpoint in three cases:
 
 - its epoch is not the vault's current signer epoch;
 - its timestamp is earlier than its parent's;
@@ -743,29 +744,29 @@ formed. A well-formed seal has these properties:
 
 - a 65-byte signature with an Ethereum recovery id;
 - both scalars in range, and a low `s`;
-- a signer that is not zero;
+- a signing key that is not zero;
 - the log's deployment, once the replay knows it;
 - logged events.
 
 `engine replay` checks a seal's signature in full only at the first and last instruction of each
 run. A run is the longest stretch of consecutive instructions in one checkpoint interval whose seals
-name the same signer, deployment and epoch, in the same format. A run ends at any of these:
+name the same signing key, deployment and epoch, in the same format. A run ends at any of these:
 
 - a checkpoint;
-- a seal that names another signer, deployment or epoch, or is of the other format;
+- a seal that names another signing key, deployment or epoch, or is of the other format;
 - an instruction with no seal;
 - the end of the log.
 
-A run therefore never spans a change of the signer that its seals name. The run's last seal signs a
-digest that chains every instruction, timestamp and event set since the checkpoint. When it
-verifies, its signer chained exactly those instructions in that order, barring a keccak-256
+A run therefore never spans a change of the signing key that its seals name. The run's last seal
+signs a digest that chains every instruction, timestamp and event set since the checkpoint. When it
+verifies, its signing key chained exactly those instructions in that order, barring a keccak-256
 collision.
 
 An instruction altered, inserted, dropped or reordered after it was sealed therefore fails the
 replay. It fails at a seal of its run, or of the next run in the interval, and the error names that
-seal and its run. A run whose seals were relabelled to name the signer of the run after it, so that
-the two merge, fails at its first seal. A run relabelled to name the signer of the run before it
-fails at its last seal.
+seal and its run. A run whose seals were relabelled to name the signing key of the run after it, so
+that the two merge, fails at its first seal. A run relabelled to name the signing key of the run
+before it fails at its last seal.
 
 The replay checks the open run before it reports any later fault, so the run's failure comes in log
 order. It applies a run's instructions before the seal that authenticates them is checked. That
@@ -786,12 +787,12 @@ from every entry before it. That replay state is made of these parts:
 - the running digest of every instruction, and the latest instructions' digests;
 - the checkpoint accounting, and the genesis progress;
 - the protocol activations, and the sequence number of the latest parameters;
-- every checkpoint's signer and root;
+- every checkpoint's signing key and root;
 - the turn takings;
 - the withdrawal approvals in payout order, with their latest authorizations, and the approvals that
   a checkpoint deferred;
-- each signer's last `pq` seal through the checkpoint. The encoding leaves this part out while no
-  signer has sealed, so a state from before the seals encodes as it did.
+- each signing key's last `pq` seal through the checkpoint. The encoding leaves this part out while
+  no signing key has sealed, so a state from before the seals encodes as it did.
 
 A snapshot also carries the dashboard record at the checkpoint, and the chain anchors of the trading
 server's chart history there.
@@ -828,7 +829,7 @@ When the directory holds snapshots that carry the replay state, only those split
 from such a snapshot goes on from its state and its replay state, as a whole replay would hold them
 there. It runs through the checkpoint where the next range starts. Each range checks its seals as a
 whole replay does, holding them to the ML-DSA keys that `--pq-key` and the attestations name. It
-rejects a snapshot whose replay state carries another key for such a signer.
+rejects a snapshot whose replay state carries another key for such a signing key.
 
 The replay accepts the ranges only where each range starts from what the range before it ended with:
 
@@ -850,7 +851,7 @@ whole replay carries across a checkpoint besides the state is handled in two way
 
 Such a replay does not compute the running digest of every instruction, or the checkpoint
 accounting. Without that digest, a `pq` seal covers only its checkpoint interval. Each range
-therefore checks in full each signer's last `pq` seal of every interval.
+therefore checks in full each signing key's last `pq` seal of every interval.
 
 A snapshot crafted so that building its indexes or its root overflows the engine's arithmetic stops
 the replay with a panic rather than an error. It never passes.
@@ -924,9 +925,9 @@ A usable snapshot meets all of these conditions:
 
 - It is of the current format, which carries the replay state and the hybrid signature.
 - The log holds its checkpoint, signed by the address that the vault names at its sequence number,
-  and that signature verifies. That address is the signer of the checkpoint that the vault accepted
-  there. Otherwise it is the signer of the checkpoint that the vault finalized, on which the
-  snapshot rests. Under mock custody, it is the trading server's own key.
+  and that signature verifies. That address is the signing key of the checkpoint that the vault
+  accepted there. Otherwise it is the signing key of the checkpoint that the vault finalized, on
+  which the snapshot rests. Under mock custody, it is the trading server's own key.
 - Its own signature is by the pair that the vault records for that checkpoint. The ECDSA signature
   must recover that address. The ML-DSA signature must verify under the key that the snapshot
   carries. That key's id must be the PQ key id of the signer epoch under which the vault took the
@@ -948,7 +949,7 @@ replay does, checking these:
 - each instruction's seal, from the checkpoint's link on;
 - each later checkpoint's signature and root;
 - each later withdrawal authorization, whose checkpoint may be one that the snapshot carries. For a
-  recovery pinned to the vault's signer history, a checkpoint before the snapshot that such an
+  recovery pinned to the vault's signing-key history, a checkpoint before the snapshot that such an
   authorization names is taken from the vault.
 
 The start takes on trust the state and the replay state at the snapshot's checkpoint. It takes them
@@ -1005,7 +1006,7 @@ keeps every withdrawal approval in the engine. The checks are these:
   carries for it. No checkpoint that the snapshot carries may be missing.
 - Each withdrawal entry must follow its approval and the checkpoint that its authorization names,
   with that checkpoint's root, where both are among the instructions checked.
-- Each checkpoint and withdrawal entry must be signed by a recorded signer.
+- Each checkpoint and withdrawal entry must be signed by a recorded signing key.
 
 A whole replay checks no more of where a withdrawal authorization sits. Neither checks that every
 authorization is present.
@@ -1029,8 +1030,9 @@ them, as when no snapshot passes.
 
 ### What each replay trusts
 
-A whole replay trusts, for checkpoints and withdrawal authorizations, the signer that it pins, the
-attested signers, or the vault's signer history. It computes everything else from the log.
+A whole replay trusts, for checkpoints and withdrawal authorizations, the signing key that it pins,
+the attested signing keys, or the vault's signing-key history. It computes everything else from the
+log.
 
 A replay in ranges trusts the same, and nothing that a snapshot says. A snapshot changes only where
 a range starts, and its replay state must be the one that the range before it folded. With
@@ -1119,9 +1121,9 @@ every instruction up to it. Checkpoints do not reset the digest, so a posted hea
 whole history.
 
 A dedicated relayer posts each head to the `LogHeads` contract. The contract checks the head's
-signer against the vault's `checkpointSigner` and `signerEpoch`. It keeps the highest sequence
-number for each signer epoch. A signer epoch is the period during which one signer is installed in
-the vault.
+signing key against the vault's `checkpointSigner` and `signerEpoch`. It keeps the highest sequence
+number for each signer epoch. A signer epoch is the period during which one signing key is installed
+in the vault.
 
 Each post names the previously accepted head that it extends. A longer divergent copy therefore
 cannot replace the anchor without containing it.
@@ -1228,12 +1230,13 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 ### Known limits of the published log
 
 - `engine replay` checks the seals between a run's first and last only for their form, since the
-  chained digest leaves seals out. A log whose signatures there were altered, with their signer and
-  deployment kept, replays to the same state, events and roots. Its running digest, which reads each
-  seal's bytes, differs from its writer's, and from any posted log head that covers it.
-- The same is true of a log in which the seals of a block of instructions were relabelled to name
-  a signer. The block lies between two runs of that signer, and that signer's last seal chains it.
-  `engine replay --every-seal` rejects both logs, as every replay that checks every seal does.
+  chained digest leaves seals out. A log whose signatures there were altered, with their signing key
+  and deployment kept, replays to the same state, events and roots. Its running digest, which reads
+  each seal's bytes, differs from its writer's, and from any posted log head that covers it.
+- The same is true of a log in which the seals of a block of instructions were relabelled to name a
+  signing key. The block lies between two runs of that signing key, and that signing key's last seal
+  chains it. `engine replay --every-seal` rejects both logs, as every replay that checks every seal
+  does.
 - These checks reach only as far as the vault's checkpoints and the posted heads. Within that reach,
   whoever runs the trading server can choose after the fact whether its own recent instructions
   happened. It can do so by holding a sync, or by cutting the log back, as the items below describe.
@@ -1324,7 +1327,7 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   the copy, and is the followed enclave's, or one that a checkpoint in the copy names. History
   sealed before a handover therefore still extends the copy.
 - Each stream that a standby resumes must first repeat the copy's last instruction and every entry
-  after it exactly. Each signature and signer is compared as the bytes it holds.
+  after it exactly. Each signature and signing key is compared as the bytes it holds.
 - **A standby's cold start.** A standby backfills completed segments from the archive, its bucket
   and its mirrors first. These are checked only by hash, against the manifest that the answering
   origin served. Before the standby first follows onto them, it replays them as its takeover would
@@ -1359,9 +1362,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - A host that forges a rollback file can hold the markets in their windows, as stopping the server
   would, and name that span in the notice. A host that deletes the file before the start leaves the
   rollback unrecorded.
-- A promoted member resumes from its copy, cut back to the outgoing signer's last seal rather than
-  to the vault's checkpoint. That cut is a rollback too. It drops the few seconds of acknowledged
-  instructions that "Log heads, confirmations and promotions" describes, when there are any.
+- A promoted member resumes from its copy, cut back to the outgoing signing key's last seal rather
+  than to the vault's checkpoint. That cut is a rollback too. It drops the few seconds of
+  acknowledged instructions that "Log heads, confirmations and promotions" describes, when there are
+  any.
 - When that cut drops instructions, the member keeps the rollback beside the copy before the cut
   runs.
 - The member's rollback record names the seal's instruction in place of a checkpoint, and no root.
@@ -1380,9 +1384,9 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   it starts before its promotion is final. It accepts the vault's latest checkpoint when that is the
   checkpoint that its promotion fixed, or one that its own key signed.
 - The trading server trusts the RPC endpoint that carries its checkpoints for the vault's state. The
-  deposit quorum does not protect that endpoint. A checkpoint signature's named signer must be
-  checked against a trusted attestation or the vault's authorized signer.
-- **Snapshots and local stores.** Optional recovery snapshots require attested signer pins,
+  deposit quorum does not protect that endpoint. A checkpoint signature's named signing key must be
+  checked against a trusted attestation or the vault's authorized signing key.
+- **Snapshots and local stores.** Optional recovery snapshots require attested signing-key pins,
   provisioned independently. Each pin is an enclave's address and its ML-DSA-65 key's PQ key id. A
   signature under a pin authenticates the complete snapshot, its deployment and its checkpoint.
 - A recovery cache, a history head and a catalog head each count only when both halves of their
@@ -1396,8 +1400,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   latest authorization that the log holds for it. It leaves out the approvals that custody's
   finalized evidence showed paid.
 - A start from a recovery snapshot checks each authorization logged after the checkpoint against the
-  pinned signer, and against a checkpoint root that the snapshot or the log holds. It does not check
-  them against the vault's signer-epoch history, which only a full replay reads.
+  pinned signing key, and against a checkpoint root that the snapshot or the log holds. It does not
+  check them against the vault's signer-epoch history, which only a full replay reads.
 - With recovery snapshots, account history and the segment catalog are read and updated only through
   proofs against roots that the trading server signed.
 - A snapshot's account history may trail its checkpoint. A start then hashes the log's instructions
@@ -1488,7 +1492,7 @@ equal its manifest line, as for a segment that a trading server or a mirror serv
 A copy built from the rebuilt segments then replays before anything relies on it. That holds for a
 standby's and a member's copy, a successor's copy at a handover, and a replay from the archive's
 URL. The replay checks the command seals, the links, and the checkpoint signatures by recorded
-signers. With `--custody-config`, it also checks the vault's history.
+signing keys. With `--custody-config`, it also checks the vault's history.
 
 Backfills read the bucket first. On any failure, they fall back to the trading servers' origins,
 mirrors first.
@@ -1815,7 +1819,7 @@ the store's stored fields.
 
 The vault pays a withdrawal only when all of these hold:
 
-- the current signer authorized it, in the current signer epoch;
+- the current signing key authorized it, in the current signer epoch;
 - its account nonce has not been used;
 - it is presented within 24 hours of signing;
 - a proof shows that its approval is included in an accepted root;
@@ -1825,17 +1829,17 @@ The vault pays a withdrawal only when all of these hold:
 
 A withdrawal signature never settles its approval. Finalized evidence that the custody nonce was
 used settles it. Replay clears an approval on that evidence only with an independently trusted
-signer and deployment.
+signing key and deployment.
 
 An expired authorization is replaced only on its account's signed request, which access screening
-checks like a new withdrawal. It is never replaced by a signer rotation, on a schedule, or on
+checks like a new withdrawal. It is never replaced by a signing-key rotation, on a schedule, or on
 restart. A rotation replaces only an authorization that is still usable, and the vault rejects
 retired epochs at once.
 
-The history of accepted checkpoints authenticates historical roots. The immutable history of signer
-epochs independently authenticates reissues against older roots, during recovery and replay against
-custody. The tail of checkpoints that the vault has not yet anchored still requires the current
-signer.
+The history of accepted checkpoints authenticates historical roots. The immutable history of signing
+key epochs independently authenticates reissues against older roots, during recovery and replay
+against custody. The tail of checkpoints that the vault has not yet anchored still requires the
+current signing key.
 
 Startup, and the release of signed withdrawals, use custody's withdrawal finality tag, independently
 of the credit tag and its confirmation depth. Inclusion in the latest block alone never authorizes a
@@ -1958,11 +1962,11 @@ Known limits:
 - The cap counts neither MONKEY minting, which the minter limits by the emissions released, nor the
   exit's payouts. The exit's payouts ignore withdrawal pauses by design.
 - The vault names no dispute contract yet, so nothing holds payments against a challenged
-  checkpoint. Within the window, the guardian's pause and its retirement of the signer are what stop
-  a false checkpoint from paying.
+  checkpoint. Within the window, the guardian's pause and its retirement of the signing key are what
+  stop a false checkpoint from paying.
 - A pause stops withdrawals and distribution claims only. `MonkeyMinter` reads `claimRoot`, which a
-  pause leaves open. Only retiring the signer therefore also stops MONKEY claims against a false
-  checkpoint.
+  pause leaves open. Only retiring the signing key therefore also stops MONKEY claims against a
+  false checkpoint.
 - A hold that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments
   capped for the rest of that day. A hold that ends later releases everything that the checkpoint
   proves at once.
@@ -2079,23 +2083,23 @@ candidate but its own.
 
 ### The signer
 
-The timelock installs the vault's signer, a pair of the enclave's address and its ML-DSA-65 key's
-id. While rotation is on, it can install only the enclave address that the current operator
+The timelock installs the vault's signing key, a pair of the enclave's address and its ML-DSA-65
+key's id. While rotation is on, it can install only the enclave address that the current operator
 registered.
 
-The vault also moves its signer, with no timelock, to a member's vouched standby key pair when the
-schedule promotes that member, as [liveness and promotion](#liveness-and-promotion) describes. The
-pair is the key's address and the id of its ML-DSA-65 key, which the schedule recorded when it
+The vault also moves its signing key, with no timelock, to a member's vouched standby key pair when
+the schedule promotes that member, as [liveness and promotion](#liveness-and-promotion) describes.
+The pair is the key's address and the id of its ML-DSA-65 key, which the schedule recorded when it
 registered the key.
 
 The timelock alone points the vault at another `PqVerifier`, the contract that checks the ML-DSA
-half of its signer's signatures.
+half of its signing key's signatures.
 
 ### The minter and the registry
 
 The timelock also names the vault that `MonkeyMinter` mints against, which must be a vault under the
 same timelock. It moves the minter to another vault only once the guardian has retired the current
-vault's signer, so that vault's roots claim nothing more.
+vault's signing key, so that vault's roots claim nothing more.
 
 The timelock also names the vault and the schedule that the registry follows. They must be built for
 the registry, over log heads that follow that vault. The timelock changes them only under these
@@ -2105,31 +2109,31 @@ conditions:
 - no drawn turn runs, of the schedule that the registry follows, or of the one that the change names
   if that schedule drew while the registry named it before;
 - unless the change names a first schedule for the vault that the registry follows, the guardian has
-  retired that vault's signer.
+  retired that vault's signing key.
 
 A vault reads its registry's schedule. After either change, it therefore reads one that drew none of
 its turns, and names again the release that it held before its own turns.
 
-The vault promotes a signer, and hands out a turn's generation, only for the schedule that the
+The vault promotes a signing key, and hands out a turn's generation, only for the schedule that the
 registry names. A schedule that the registry has left therefore cannot act on the vault that it
 follows, and draws no turn and witnesses no slot. Log heads follow one vault for good, so those of a
-vault whose signer is retired take no head.
+vault whose signing key is retired take no head.
 
 ### The guardian
 
 The vault's guardian is fixed at deployment, and the deployment sets it to the same multisig, which
 acts as guardian without the delay. The guardian may pause withdrawals and USDC distribution claims
-for seven days, and it cannot extend that pause. It may also retire the signer.
+for seven days, and it cannot extend that pause. It may also retire the signing key.
 
 After a retirement, the vault rejects withdrawals, checkpoints and promotions until the timelock
-installs a signer. Its roots prove no MONKEY or USDC claim until that signer posts a checkpoint. An
-exit that starts first rules that checkpoint out.
+installs a signing key. Its roots prove no MONKEY or USDC claim until that signing key posts a
+checkpoint. An exit that starts first rules that checkpoint out.
 
 Known limits:
 
-- The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install
-  any signer. While rotation is on, it can install the enclave address that the current operator
-  registered, with any ML-DSA key id.
+- The vault trusts the timelock's choice of signing key. While rotation is off, the timelock can
+  install any signing key. While rotation is on, it can install the enclave address that the current
+  operator registered, with any ML-DSA key id.
 - The chain does not check the address that an operator registered against an attestation, and the
   registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
@@ -2149,8 +2153,8 @@ Known limits:
 - The trading server learns of a pause or a retirement from finalized evidence. For up to one
   finality delay after either, it can still sign authorizations, which the vault rejects.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
-  vault's signer, the timelock can point the minter at a contract that answers forged roots. It can
-  then mint the MONKEY that the emission schedule has released and no claim has minted.
+  vault's signing key, the timelock can point the minter at a contract that answers forged roots. It
+  can then mint the MONKEY that the emission schedule has released and no claim has minted.
 - While rotation is off, the timelock's `setSigner` already lets it install a key that signs such a
   root on the vault itself. Turning rotation off takes the timelock's delay.
 - The registry trusts the timelock's choice of vault and schedule. While rotation is off and no
@@ -2158,7 +2162,7 @@ Known limits:
   `setSigner` under the same condition already allows that.
 - A vault that the registry has left, or whose schedule it has changed, names the release that it
   held before its turns, in that release's generation. A sealed copy of its keys from then therefore
-  opens again. Its signer is retired by then, so no key that it opens signs for that vault.
+  opens again. Its signing key is retired by then, so no key that it opens signs for that vault.
 - The registry cannot move off a vault that does not answer `checkpointSigner()`, so it will not
   name one. It cannot tell a vault from another contract that answers it.
 
@@ -2575,7 +2579,7 @@ At its first start, before its genesis, the trading server reads the chain at a 
 through the custody providers. It carries only from the old vault's latest checkpoint, and only once
 all of these hold:
 
-- the old vault's signer is retired;
+- the old vault's signing key is retired;
 - the registry follows the new vault;
 - rotation's switch is off;
 - the registry's current operator has the configured operator key;
@@ -2732,7 +2736,7 @@ challenge carries such a request. The operator's tool with X-Wing rejects an enc
 naming both formats.
 
 A release that has stopped in order to hand over its keys serves new releases until one confirms. A
-trading server that the vault does not name as signer signs nothing, and serves only its
+trading server that the vault does not name as its signing key signs nothing, and serves only its
 attestation.
 
 ### The handover endpoint
@@ -2847,7 +2851,7 @@ Known limits:
 - A superseded release rejects its own sealed copy only by reading the vault's current release
   through the checkpoint RPC endpoint, which the trading server trusts for the vault's state.
 - A superseded release that is still running keeps signing until it hands over its keys, and raises
-  `release_superseded`. A flaw in a release that has already run still needs a signer rotation.
+  `release_superseded`. A flaw in a release that has already run still needs a signing-key rotation.
 - A holder admits a skip's member, and hands it the keys, before the skip is final. It does so from
   the latest block that the custody quorum agrees on, as
   [liveness and promotion](#liveness-and-promotion) describes.
@@ -2993,10 +2997,11 @@ Known limits:
   sealed with each member's standby key. A host that deletes the sealed keys forces new ones, which
   the vault must register.
 - `engine ct-watch` learns a key only from a verified attestation of an enclave that its
-  `node.enclaves` names. Those are the vault's signer, and the standby keys that a promotion can
-  make the signer.
-- A new signer, or a promotion to a key that the list leaves out, raises `attestation_unverified`
-  until the list names it. Its certificates raise `unattested_certificate` past the grace period.
+  `node.enclaves` names. Those are the vault's signing key, and the standby keys that a promotion
+  can make the signing key.
+- A new signing key, or a promotion to a key that the list leaves out, raises
+  `attestation_unverified` until the list names it. Its certificates raise `unattested_certificate`
+  past the grace period.
 - `engine ct-watch` raises its alert only once a Certificate Transparency log that it follows shows
   the certificate. It raises it only after a grace period, ten minutes by default, in which no
   verified attestation has named the key.
@@ -3021,7 +3026,7 @@ Known limits:
 ## Post-quantum cryptography
 
 A quantum computer that could break elliptic-curve cryptography could forge an ECDSA signature from
-its signer's public key. It could also read a recorded session whose key exchange is classical.
+its signing key's public key. It could also read a recorded session whose key exchange is classical.
 Where the trading server controls both ends, it pairs each classical scheme with a post-quantum one,
 and the pair holds while either half holds.
 
@@ -3097,7 +3102,7 @@ the same verified attestation as its `enclave`.
 
 A member takes the key that the operator's attestation binds, under two conditions. Its own enclave
 must have verified the quote over the bundle, under its own provider, CPU models and guest policy.
-The bundle must name the vault's signer.
+The bundle must name the vault's signing key.
 
 The release that the quote proves must also meet one of two conditions:
 
@@ -3105,31 +3110,31 @@ The release that the quote proves must also meet one of two conditions:
 - it belongs to a candidate and has signed the newest log head. That is the key holder that a member
   follows while a down successor's turn waits for its skip.
 
-That head is one that the vault's current signer key signed, which a host without the key cannot
+That head is one that the vault's current signing key signed, which a host without the key cannot
 forge. It therefore names only the release that holds the keys.
 
 A release belongs to a candidate only by the timelock's approval or installation, or by the
 deployment, and it belongs to it for good. A release off which the named candidate has moved
 therefore still passes.
 
-That is safe because the bundle must name the vault's signer. A release's code binds only its own
-keys, so only an enclave that holds the signer's keys produces such a bundle.
+That is safe because the bundle must name the vault's signing key. A release's code binds only its
+own keys, so only an enclave that holds the signing enclave's keys produces such a bundle.
 
-A member holds the key for the vault's signer and signer epoch under which it checked it, since the
-signer's keys move together at a handover. It reads the epoch each time that it starts to follow an
-operator, and keeps the key across its own turns.
+A member holds the key for the vault's signing key and signer epoch under which it checked it, since
+the signing enclave's keys move together at a handover. It reads the epoch each time that it starts
+to follow an operator, and keeps the key across its own turns.
 
-A member that hands the signer's keys over then holds the ML-DSA key that they carry. It holds it
-for that signer, and for the vault's signer epoch that it reads right after the handover, while the
-vault's signer is still that enclave. Its successor holds those keys, and its handover already
-checked the successor's quote. The member therefore follows the successor at once, whether or not it
-held a key of that epoch before.
+A member that hands the signing enclave's keys over then holds the ML-DSA key that they carry. It
+holds it for that signing key, and for the vault's signer epoch that it reads right after the
+handover, while the vault's signing key is still that enclave. Its successor holds those keys, and
+its handover already checked the successor's quote. The member therefore follows the successor at
+once, whether or not it held a key of that epoch before.
 
-When that read fails, or names another signer, the member checks the successor's quote in full
+When that read fails, or names another signing key, the member checks the successor's quote in full
 before following it.
 
 At a new origin, as at each turn, the member follows at once when the origin presents that key under
-the same signer and epoch. It checks the origin's quote in the background, under Warning
+the same signing key and epoch. It checks the origin's quote in the background, under Warning
 `operator_quote_unverified` when that check fails. A turn therefore waits on no vendor collateral.
 
 A new epoch, or another key, is checked in full before anything is followed. A promotion makes a new
@@ -3148,7 +3153,7 @@ from what its own enclave verified, never from the message alone.
   standby key, it takes the id from the admission, whose digest names it.
 - The handed-over key signs the successor's confirmation and the holder's acknowledgement.
 - The operator's enclave key signs each log-check question. A member verifies it under the ML-DSA
-  key, for the checkpoint's signer, that its followers checked or that it handed over itself.
+  key, for the checkpoint's signing key, that its followers checked or that it handed over itself.
 - The member's answer carries its quote, which binds its standby key, and that key's signature. The
   operator holds that key to the member's promotable standby key wherever the schedule lists one. A
   strict majority of the custody providers reads the schedule at the vault's finalized block.
@@ -3193,7 +3198,7 @@ A trading server whose vault names its address with another key id serves only i
 under `signer_unregistered`. It does the same for another address, until the timelock installs its
 pair.
 
-`engine replay --custody-config`, with the signer's key from `--pq-key`, checks each checkpoint's
+`engine replay --custody-config`, with the signing key from `--pq-key`, checks each checkpoint's
 and authorization's ML-DSA half against the vault's epochs. It checks a checkpoint against the epoch
 under which the vault recorded it. It rejects a half that fails or is missing, and reports the
 newest checkpoint's verdict.
@@ -3234,19 +3239,19 @@ key that scrypt derives from a passphrase.
 
 ### The published log's seals
 
-Each command keeps its ECDSA seal, and its signer covers the log with ML-DSA-65 at chain points. A
-`pq` entry signs, under the text `engine.hybrid.v1`, the keccak-256 of these values:
+Each command keeps its ECDSA seal, and its signing key covers the log with ML-DSA-65 at chain
+points. A `pq` entry signs, under the text `engine.hybrid.v1`, the keccak-256 of these values:
 
 - the text `engine.log.pq-seal.v1`;
-- the chain id, the vault, and the signer's address;
+- the chain id, the vault, and the signing key's address;
 - the sequence number of the command that it covers;
 - the command seal chain's link after that command;
 - the cumulative command prefix after that command;
-- the sequence number of the signer's previous seal.
+- the sequence number of the signing key's previous seal.
 
 The prefix hashes every command, with its events and seal, since the log's start. One seal therefore
-covers every command before it. The previous sequence number chains each signer's seals, so a seal
-that the host removes breaks the next.
+covers every command before it. The previous sequence number chains each signing key's seals, so a
+seal that the host removes breaks the next.
 
 The enclave signs the seals on a thread of its own. It writes one a second or more after the last,
 while commands arrive. It writes one at the next second once the log goes quiet, before every
@@ -3260,15 +3265,15 @@ Prices are timestamped and applied throughout. Only the batches held wait for th
 a signing's time. The 5 seconds limit how far a log head, a member's confirmation and a promotion's
 start trail the log under flow. That is well inside the liveness rule's heartbeat interval.
 
-A `signer` entry carries the ML-DSA public key in each segment, before the signer's first seal
+A `signer` entry carries the ML-DSA public key in each segment, before the signing key's first seal
 there. The entries stand outside the command prefix. No seal, link or prefix that a client, a member
 or the chain already holds therefore changes.
 
 ### What requires the log's seals
 
 `engine replay`, the trading server's recovery, a member's replica and a standby each require a
-signer's seals in one case. That case is when they hold an identity for the signer that names an
-ML-DSA key and comes from outside the log. These are the identities from outside the log:
+signing key's seals in one case. That case is when they hold an identity for the signing key that
+names an ML-DSA key and comes from outside the log. These are the identities from outside the log:
 
 - a v2 attestation;
 - the trading server's own key;
@@ -3277,28 +3282,29 @@ ML-DSA key and comes from outside the log. These are the identities from outside
 - a member's attested key.
 
 A `signer` entry gives only a candidate key. Under an expected id, it gives only a candidate with
-that id. A replay adopts a candidate once a seal of its signer's own run verifies under it, and then
-drops that signer's other candidates.
+that id. A replay adopts a candidate once a seal of its signing key's own run verifies under it, and
+then drops that signing key's other candidates.
 
 A candidate under which no seal verifies is never adopted, conflicts with no identity, and is never
 counted as cover. Several candidates wait at once. A host may put a `signer` line where nothing
 binds the log's lines. Such places are an archive's or a mirror's copy, the part of a log before the
-enclave's first MAC, or a copy that another signer wrote. Such a line blocks no genuine key, and
-gives none of its own.
+enclave's first MAC, or a copy that another signing key wrote. Such a line blocks no genuine key,
+and gives none of its own.
 
-The replay state of a daily snapshot from which a replay goes on carries each signer's adopted key,
-and the candidates waiting at its checkpoint. The adopted keys are held to the identity expected. A
-snapshot that carries a signer's last seal but not its key is rejected, and the whole log replays.
+The replay state of a daily snapshot from which a replay goes on carries each signing key's adopted
+key, and the candidates waiting at its checkpoint. The adopted keys are held to the identity
+expected. A snapshot that carries a signing key's last seal but not its key is rejected, and the
+whole log replays.
 
-From the signer's first seal on, each of its runs of commands that ends before the log's end must
-end on a seal. Its runs before its first seal are covered by that seal. A whole replay rejects runs
-that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore a
-rejection, never a downgrade.
+From the signing key's first seal on, each of its runs of commands that ends before the log's end
+must end on a seal. Its runs before its first seal are covered by that seal. A whole replay rejects
+runs that no seal of their signing key ever covers. Stripping a seal or a `signer` entry is
+therefore a rejection, never a downgrade.
 
 `engine replay` prints "PQ-covered through seq N; M commands after it", where N is a sequence
 number. It prints that the cover is unchecked when it was given no identity, or replayed the log in
-ranges. It checks only each signer's last seal in full, since the last covers every command before
-it, unless `--every-seal` checks each.
+ranges. It checks only each signing key's last seal in full, since the last covers every command
+before it, unless `--every-seal` checks each.
 
 ### The enclave's own recovery
 
@@ -3339,9 +3345,9 @@ A log with no MAC or seal of its own, but with such a checkpoint, is cut back to
 with a warning and no alert. An example is an earlier release's log whose checkpoint the vault
 holds. The exception is when the posted log head names a later sequence number.
 
-When another signer wrote that checkpoint, the MAC that signer wrote right after it stays, as every
-follower's copy of that signer's log holds it. An example is a standby's takeover copy on which a
-new key starts.
+When another signing key wrote that checkpoint, the MAC that signing key wrote right after it stays,
+as every follower's copy of that signing key's log holds it. An example is a standby's takeover copy
+on which a new key starts.
 
 The search back to that MAC starts only where the log's hash chains bind every command before it.
 That is the log's start, an anchored checkpoint, or one of the enclave's own seals over the command
@@ -3352,12 +3358,12 @@ A seal binds the commands before it, but not the lines since the MAC before it, 
 after it binds. A batch whose MAC is missing is therefore cut back to the MAC before it.
 
 In a run of the enclave's writes, from a command that it sealed or a checkpoint that it signed to
-another signer's command, every MAC is its own. A MAC that does not verify therefore ends the search
-there.
+another signing key's command, every MAC is its own. A MAC that does not verify therefore ends the
+search there.
 
-A checkpoint's signer and signature stand outside the command prefix and the seal link. A checkpoint
-naming another signer therefore ends no run, because every signer's first entry after another's is a
-command.
+A checkpoint's signing key and signature stand outside the command prefix and the seal link. A
+checkpoint naming another signing key therefore ends no run, because every signing key's first entry
+after another's is a command.
 
 The replay checks every MAC in those runs again. It checks them in the bytes that it reads itself,
 and in every segment that it reads, including the segments before the search's start. It rejects
@@ -3366,13 +3372,14 @@ under Critical `log_tail_unauthenticated` at the end of its read if a MAC does n
 The replay requires that the log end at one of these:
 
 - one of the enclave's MACs;
-- an anchored checkpoint or, when another signer wrote it, that signer's MAC right after it;
+- an anchored checkpoint or, when another signing key wrote it, that signing key's MAC right after
+  it;
 - the log's start.
 
 A tail or a line that the host writes between the cut and the replay is therefore rejected too. The
 replay also holds the enclave's own seals to its key, with each of its runs ending on one from its
-first seal on. A start from a snapshot takes each signer's last seal before it, and its key, from
-the snapshot's replay state.
+first seal on. A start from a snapshot takes each signing key's last seal before it, and its key,
+from the snapshot's replay state.
 
 A promoted member's restart checks its copy the same way. Until its first command, it has written no
 MAC there. The promotion therefore seals the end of the copy that it verified, with the keys that it
@@ -3383,23 +3390,23 @@ entry.
 The search and the replay take the copy through that end as through a MAC of the enclave's own. They
 hold every MAC after it to the enclave's key.
 
-The end binds none of the outgoing signer's `signer` entries or seals before the copy's last MAC.
-The promotion therefore seals that signer's checked identity with the keys too. Each restart holds
-that signer's entries and seals in the copy to it. A copy that ends on that signer's command must
-end on its clean seal.
+The end binds none of the outgoing signing key's `signer` entries or seals before the copy's last
+MAC. The promotion therefore seals that signing key's checked identity with the keys too. Each
+restart holds that signing key's entries and seals in the copy to it. A copy that ends on that
+signing key's command must end on its clean seal.
 
 ### Log heads, confirmations and promotions
 
 A posted log head, the liveness rule's tip and a member's confirmation name only a command that a
-`pq` seal follows with no command between. This rule applies once the log shows that the signer
-seals. It shows that once a seal of the signer verifies, or once a key of the signer is adopted. A
-`signer` entry's candidate key, or a seal that no key verified, does not count, because a host or a
-mirror can make one.
+`pq` seal follows with no command between. This rule applies once the log shows that the signing key
+seals. It shows that once a seal of the signing key verifies, or once a key of the signing key is
+adopted. A `signer` entry's candidate key, or a seal that no key verified, does not count, because a
+host or a mirror can make one.
 
-A promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log
-sealed. The promoted member cuts its copy back to it, dropping the failed operator's commands after
-it. That is up to about 5 seconds of commands under flow, and about a second when the log is quiet.
-The operator acknowledged those commands, and no member confirmed them.
+A promotion goes on from the outgoing signing key's last such seal, which keeps every run end in the
+log sealed. The promoted member cuts its copy back to it, dropping the failed operator's commands
+after it. That is up to about 5 seconds of commands under flow, and about a second when the log is
+quiet. The operator acknowledged those commands, and no member confirmed them.
 
 The members and standbys holding those commands cut their copies back to the same seal when the
 promoted member's log does not hold them. They then follow on. They never cut below the last such
@@ -3429,10 +3436,10 @@ therefore cuts its tail as any other member does, unrecorded.
 A promoted member whose copy, once cut, does not read back to the seal is rejected under Critical
 `promotion_start_refused`.
 
-A promotion holds the outgoing signer to the identity that its followers checked, never to what the
-copy alone shows. Its ML-DSA key is always part of that identity. A copy holding a command of that
-signer, and none of its seals, is therefore rejected, since a host could strip them. A `signer`
-entry is no seal.
+A promotion holds the outgoing signing key to the identity that its followers checked, never to what
+the copy alone shows. Its ML-DSA key is always part of that identity. A copy holding a command of
+that signing key, and none of its seals, is therefore rejected, since a host could strip them. A
+`signer` entry is no seal.
 
 With no key confirmed, the copy is built again under the key that a follower checked. A member seals
 that key with its standby keys. A restart during the operator's outage, including the restart of its
@@ -3440,9 +3447,9 @@ own promotion, therefore still holds that key, until the vault's signer epoch mo
 another epoch. With no follower's key held either, the promotion is rejected under Critical
 `promotion_start_refused`.
 
-The copy must also stand as a whole replay of it would. Each of the outgoing signer's runs must be
-covered by its seals, and the copy must end on its clean seal. Otherwise the promotion is rejected
-the same way.
+The copy must also stand as a whole replay of it would. Each of the outgoing signing key's runs must
+be covered by its seals, and the copy must end on its clean seal. Otherwise the promotion is
+rejected the same way.
 
 ### Log heads and fault proofs
 
@@ -3478,8 +3485,8 @@ A head whose signature fails is never acted on, and raises the Critical alert `l
 ### Standby keys
 
 A standby key is a pair, an address and an ML-DSA-65 key, which the member's enclave seals and
-attests. The enclave that vouches for it is the vault's signer, or a standby key that the schedule
-lists as promotable. The voucher checks the key's attestation, and rebuilds the blob of its
+attests. The enclave that vouches for it is the vault's signing key, or a standby key that the
+schedule lists as promotable. The voucher checks the key's attestation, and rebuilds the blob of its
 ML-DSA-65 key. It then signs with both halves a digest that names the key's address, its ML-DSA-65
 key's id, and the code hashes of the blob's halves.
 
@@ -3489,7 +3496,7 @@ registration then stores the blob in the key store that the vault's verifier rea
 record the vouched code hashes for the key.
 
 Neither half of a vouch therefore pairs the address with another ML-DSA-65 key or blob. A promotion
-installs the recorded pair as the vault's signer in a new epoch. That epoch's checkpoints,
+installs the recorded pair as the vault's signing key in a new epoch. That epoch's checkpoints,
 withdrawals, log heads and fault proofs need both halves, as every epoch's do.
 
 ### Libraries
@@ -3509,7 +3516,7 @@ Known limits:
   whole log until its first snapshot of the current format.
 - A replay in ranges still reads such a snapshot, as it checks each range's state and replay state
   against the range before.
-- `engine replay --custody-config` holds the signer's key from `--pq-key`, and the keys that the
+- `engine replay --custody-config` holds the signing key from `--pq-key`, and the keys that the
   log's `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported
   unchecked, not rejected. The vault checked them when it took them.
 - On a log that records no ML-DSA-65 key id for the operator, the operator signs administrative
@@ -3541,17 +3548,17 @@ Known limits:
 - A journal MAC binds only the lines of the enclave's own runs of writes. Some lines are bound on
   disk by the commands' seals and links alone:
   - the lines of a log before its first MAC, as a release from before the journal wrote them;
-  - the lines of a copy that another signer wrote before this enclave took it at a promotion or a
-    takeover. The exception is the lines since the copy's last MAC, which a promotion's sealed end
+  - the lines of a copy that another signing key wrote before this enclave took it at a promotion or
+    a takeover. The exception is the lines since the copy's last MAC, which a promotion's sealed end
     binds;
   - the lines of an archive or a mirror.
 - A `signer` line that a host puts there is a candidate key under which no seal verifies, so it is
-  never adopted. A host may also replace a signer's seals with its own, signed under its key. That
-  key is then adopted for a signer for which the replay holds no identity, as an audit given no
-  identity takes it.
+  never adopted. A host may also replace a signing key's seals with its own, signed under its key.
+  That key is then adopted for a signing key for which the replay holds no identity, as an audit
+  given no identity takes it.
 - Between a genuine `signer` line and its seal, a flood of keys evicts the genuine key, whatever the
-  replayer expects. The flood is 64 or more of the same signer's keys, or 64 or more distinct
-  signers' lines.
+  replayer expects. The flood is 64 or more of the same signing enclave's keys, or 64 or more
+  distinct signing keys' lines.
 - That happens only in a copy that no MAC of the enclave binds, such as an archive or mirror range,
   or a backfill. It is a rejection, never an acceptance.
 - A standby expecting the operator by id rejects such a backfill under `standby_backfill_refused`,
@@ -3573,11 +3580,11 @@ Known limits:
   command separates from the command that it names. Its successor could not show that the operator's
   key covered them.
 - A follower takes the tip of an operator on a release from before the seals as final, until that
-  signer's first seal. Such a log holds no seal to require. Its frames' chain points cover what the
-  follower receives live.
+  signing key's first seal. Such a log holds no seal to require. Its frames' chain points cover what
+  the follower receives live.
 - `engine replay --snapshots` checks each range's seals apart, and leaves the commands' cover
-  unchecked across ranges. A range that ends before the log does requires no signer's runs in it to
-  be covered, since the seal that covers them may come in a later range.
+  unchecked across ranges. A range that ends before the log does requires no signing key's runs in
+  it to be covered, since the seal that covers them may come in a later range.
 - RustCrypto's `ml-dsa` has had no independent audit. Its two published advisories, a timing leak on
   the signing side and accepted repeated hint indices, were fixed before the pinned version.
 - Because both signatures are required, a flaw that accepted a forged ML-DSA signature would still
@@ -3612,7 +3619,7 @@ These parts are outside the trading server's control, and stay classical until t
 | --- | --- | --- |
 | Wallet signatures on requests: orders, withdrawals, declarations, notes, reissues, session-key registrations and revocations, sub-account and transfer requests | EIP-712 over secp256k1 | A protocol version adds a post-quantum scheme to a request's authorization once wallets sign with one, reading each account's key from an on-chain record. |
 | Ethereum accounts: relayers, candidates, voters, stakers and deployers | secp256k1 transactions | With Ethereum's transactions. The trading server's code needs no change. |
-| The timelock's multisig and the guardian | secp256k1 owners of a Safe | The timelock replaces the owners once the Safe accepts post-quantum signers. |
+| The timelock's multisig and the guardian | secp256k1 owners of a Safe | The timelock replaces the owners once the Safe accepts post-quantum signing keys. |
 | USDC | None of the trading server's | None. |
 | SEV-SNP attestation | ECDSA P-384 VCEK, RSA-4096 AMD roots | A new verifier path under a new release manifest format, once AMD ships a post-quantum chain. |
 | Roughtime | Ed25519 | The server list is configuration. |
@@ -3875,7 +3882,7 @@ While a member holds a turn, the checkpoint checked is one of these:
   past the verified head.
 
 The holder's enclave asks the members of the turn's order, first to last, in questions that it
-signs. A member answers only from the checkpoints that it verified under that signer. These are
+signs. A member answers only from the checkpoints that it verified under that signing key. These are
 checkpoints that the trading server writes anyway. A turn with no withdrawals therefore asks for no
 check past its boundary's check.
 
@@ -3923,9 +3930,9 @@ Known limits:
     root that the vault accepted there.
 - A snapshot of a checkpoint that the vault did not accept rests on the vault's later checkpoint,
   which its replay must reach.
-- The state and the replay state at the snapshot's checkpoint are the signer's word. A signer that
-  signed a false one is caught by any replay that passes the checkpoint, in ranges or whole, not by
-  the start.
+- The state and the replay state at the snapshot's checkpoint are the signing key's word. A signing
+  key that signed a false one is caught by any replay that passes the checkpoint, in ranges or
+  whole, not by the start.
 - The host can withhold the newer snapshots, so that a start goes on from an older one and replays
   more of the log. It can also remove the log's segments before the newest usable snapshot's
   checkpoint.
@@ -3967,7 +3974,7 @@ its position in the turn's order, and the generation in which it holds it.
 
 Each member's enclave also keeps a standby key pair, an address and an ML-DSA-65 key. Another
 enclave vouches for it with both halves of its own pair, and the member's candidate account
-registers it. The vault can then make that pair its signer in a promotion.
+registers it. The vault can then make that pair its signing key in a promotion.
 
 Block time on Arbitrum is divided into slots of one heartbeat interval. Anyone may mark a slot as
 witnessed while it runs.
@@ -4063,8 +4070,8 @@ it takes, under Warning `checkpoint_deferred`. A handover's final checkpoint alw
 ### Promotion
 
 Once `heartbeatMisses` witnessed slots pass with no head of the signer epoch, anyone may promote the
-next qualified member in the turn's order. The vault then moves its signer to that member's vouched
-standby key pair, in a new signer epoch, with no timelock.
+next qualified member in the turn's order. The vault then moves its signing key to that member's
+vouched standby key pair, in a new signer epoch, with no timelock.
 
 Detection takes `heartbeatMisses` to `heartbeatMisses + 1` intervals after the last head that
 landed. That is 7 to 9.3 minutes at the launch values, and at most 10 minutes under the deployment
@@ -4103,7 +4110,7 @@ epoch found them. They are with one of these, in this order:
   operator's keys.
 
 An installation that keeps the signer epoch therefore assumes that the outgoing operator handed the
-installed one its keys. When it has not, the timelock installs a new signer.
+installed one its keys. When it has not, the timelock installs a new signing key.
 
 A skip that passes a member holding the keys records it as having held them, and as the epoch's key
 holder. No promotion then names it in that turn. The next turn's skips pass it, and the next turn's
@@ -4125,15 +4132,15 @@ waits out the skip's two-slot window, at whose end the next skip falls due with 
 
 A turn's member takes the turn with its first head under its assignment, which `LogHeads` latches.
 Once `takeWindow` witnessed slots pass with no latch, anyone may skip the turn. The slots are
-counted from the latest of the boundary's slot, the assignment's slot, and the last signer change's
-slot.
+counted from the latest of the boundary's slot, the assignment's slot, and the last change of
+signing key's slot.
 
 The skip passes the turn to the next listed member in its order that has held no assignment of the
-turn, other than the key holder. It does so in a new generation, with no signer change.
+turn, other than the key holder. It does so in a new generation, with no change of signing key.
 
 A turn whose current assignment is a promotion is never skipped, since only missed heads move the
-turn on from a promoted member. No skip happens while the guardian has retired the signer either,
-because no head can latch then.
+turn on from a promoted member. No skip happens while the guardian has retired the signing key
+either, because no head can latch then.
 
 The deployment's minimum take window exceeds the handover's switch budget, plus one interval, plus a
 head's inclusion, which the head tolerance limits. That holds at every interval that the limits
@@ -4154,7 +4161,7 @@ promotion.
 Anyone may promote the next qualified member once all of these hold:
 
 - `heartbeatMisses + 1` witnessed slots have passed after the later of the boundary's slot and the
-  last signer change;
+  last change of signing key;
 - the turn's assignment is unlatched, in a set of two or more members;
 - no skip's take window runs.
 
@@ -4223,8 +4230,8 @@ Clients and following members therefore verify it against public roots. A member
 obtained no certificate serves a self-signed one, and orders a public certificate
 (`certificate_pending`).
 
-The outgoing operator may return as a member. It waits until a final block shows that its signer
-epoch ended. It then sets aside the instructions that its key sealed past the last head that its
+The outgoing operator may return as a member. It waits until a final block shows that its signing
+key epoch ended. It then sets aside the instructions that its key sealed past the last head that its
 epoch posted, or all of them if it posted none. It then rebuilds its copy from the operator in
 effect, and raises `superseded_tail_set_aside`.
 
@@ -4251,9 +4258,10 @@ ahead.
 Until that boundary, from which another set may apply, such a read lets checkpoints pass
 unconfirmed. Heads then go out at the tip of its own set's turn only.
 
-A signer that the guardian retired ends no run, but its heads no longer land. `promotionDueAt` goes
-on counting the retired epoch's deadline. The operator therefore fences itself once that deadline
-nears. A signer that the timelock then installs starts a new epoch, with a fresh count.
+A signing key that the guardian retired ends no run, but its heads no longer land. `promotionDueAt`
+goes on counting the retired epoch's deadline. The operator therefore fences itself once that
+deadline nears. A signing key that the timelock then installs starts a new epoch, with a fresh
+count.
 
 Known limits:
 
@@ -4307,7 +4315,7 @@ Anyone can submit two `engine.log-head.v2` heads to `FaultProof`. The heads must
 signer epoch, bind the same turn, position and release, and name different digests at one sequence
 number.
 
-`FaultProof` checks both heads' ECDSA and ML-DSA signatures against that epoch's signer and its
+`FaultProof` checks both heads' ECDSA and ML-DSA signatures against that epoch's signing key and its
 ML-DSA key. It checks both heads against the schedule's assignment, once per assignment. It also
 requires that the assignment held office under that epoch. `LogHeads` must have accepted a head of
 the epoch binding the assignment while it was the turn's current one.
@@ -4448,9 +4456,9 @@ The watcher pages Critical `watch_root_mismatch` and `watch_head_mismatch` where
 differ. It pages Warning `watch_log_missing` where a posting names commands that the copy cannot
 get.
 
-A posted head that it does not hold, and whose ML-DSA half does not verify under the vault signer's
-key, pages Critical `watch_head_forged` instead. Such a head was signed by the enclave's ECDSA key
-alone. The watcher keeps every signed head that the stream carried.
+A posted head that it does not hold, and whose ML-DSA half does not verify under the vault signing
+key's key, pages Critical `watch_head_forged` instead. Such a head was signed by the enclave's ECDSA
+key alone. The watcher keeps every signed head that the stream carried.
 
 A watcher that is running therefore notices a checkpoint that the vault accepted and that the
 published log does not produce, whoever signed it. Nobody has to replay the log by hand. It
@@ -4586,7 +4594,7 @@ A production configuration uses hardware attestation, on-chain custody, live pri
 requests. A `production` build rejects every mock provider. Every request that acts for an account
 requires its signature, whatever the providers.
 
-The development configurations name a published signer for the mock enclave, which real attestation
-rejects. [`config/test-keys.toml`](../config/test-keys.toml) lists every key whose private key the
-repository publishes, including the development operator's ML-DSA-65 key. A trading server whose
-enclave is not the mock rejects each of them as its operator key or screening source.
+The development configurations name a published signing key for the mock enclave, which real
+attestation rejects. [`config/test-keys.toml`](../config/test-keys.toml) lists every key whose
+private key the repository publishes, including the development operator's ML-DSA-65 key. A trading
+server whose enclave is not the mock rejects each of them as its operator key or screening source.
