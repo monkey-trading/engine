@@ -224,7 +224,7 @@ The criteria are these:
 
 - the trigger brings the fastest honest client's take to zero or less;
 - the trigger holds the operator's take below its honest share, with the stress day's paired
-  positions at 1% margin included.
+  including positions at 1% margin.
 
 No loss-rate threshold can meet the first criterion. The client's trades are too few and too small
 to move the reading, and only a level held nearly always would price its entries. Take the client's
@@ -279,7 +279,7 @@ Every figure above is at each market's own bands, and the study's committed clos
 the market's own bands. Honest positions then take the leverage of the cheaper bands, and sit nearer
 their close-out level. The unpriced pairs post that margin on BTC-USD and ETH-USD.
 
-A run that sets a discount, 0 included, takes the balance less half the market's requirement as the
+A run that sets a discount, including 0, takes the balance less half the market's requirement as the
 buffer before a close-out. The committed run takes half the balance. The 0% row therefore differs
 from the figures above by $0.01M of honest income a day, 0.01 points of hours on target flow, and
 $0.1M of pairs.
