@@ -493,7 +493,7 @@ current flow, on the first income model, from `results/report.md`:
   censoring, and about $2k a day from the kill option.
 - **Unpriced pairs.** $3k a day at 1% margin, within an interval from -$133k to $197k, which is
   about zero, but $19.13M over the four stress hours of 10 October 2025. At 2% margin or more, the
-  pairs lose, stress day included.
+  pairs lose, including on the stress day.
 - **Altering Databento quotes.** $360k a day at current flow, scaling with client fills. Only
   authenticated quotes or a second independent source stop it. The launch configuration takes no
   Databento quotes, as [Limits](#limits) explains.
