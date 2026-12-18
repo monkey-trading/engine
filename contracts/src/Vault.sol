@@ -166,7 +166,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// and signer epochs.
     mapping(address account => mapping(uint64 nonce => bool paid)) public usedNonces;
 
-    /// @notice Seconds without a posted checkpoint after which anyone may start the exit.
+    /// @notice Seconds from the posting of the latest checkpoint whose challenge window has passed after which anyone
+    /// may start the exit (`CheckpointStore.exitCheckpoint`).
     uint64 public immutable exitPeriod;
     /// @notice Seconds from the exit's start during which claims register.
     uint64 public immutable claimWindow;
@@ -334,8 +335,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// installs a signer, with no timelock, when it promotes a member's standby key pair (`promoteSigner`).
     /// @param guardian_ The deployment's multisig, which may also pause withdrawals and retire the
     /// signer at once.
-    /// @param exitPeriod_ Seconds without a checkpoint before the exit may start; longer than the
-    /// timelock's delay, so governance can install a new signer first.
+    /// @param exitPeriod_ Seconds from the posting of the latest checkpoint past its challenge window before the exit
+    /// may start; longer than the timelock's delay, so governance can install a new signer first, and than the window.
     /// @param claimWindow_ Seconds during which exit claims register.
     /// @param staleAfter_ Seconds without a checkpoint before deposits are refused, at most
     /// `exitPeriod_`.
@@ -607,8 +608,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// after `issuedAt`, which may not be in the future, and must be after the block's time.
     /// `checkpointSeq` must be accepted, at least `approvedSeq` and past its challenge window, and while it is
     /// young the payment counts against the cap (`CheckpointStore.spend`), both checked last, so a refusal no wait
-    /// ends, its proof's or its signature's, is named before them. The nonce is spent before the transfer, and an inexact transfer reverts both. `signature` and `pqSignature` are the signer's
-    /// over `withdrawalDigest`, as `CheckpointStore.postCheckpoint` takes them.
+    /// ends, its proof's or its signature's, is named before them. The nonce is spent before the transfer, and an
+    /// inexact transfer reverts both. `signature` and `pqSignature` are the signer's over `withdrawalDigest`, as
+    /// `CheckpointStore.postCheckpoint` takes them.
     function withdraw(
         Withdrawal calldata withdrawal,
         uint64 checkpointSeq,

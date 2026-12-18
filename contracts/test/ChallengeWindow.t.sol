@@ -87,29 +87,48 @@ contract ChallengeWindowTest is WithdrawalTest {
     /// A withdrawal or distribution claim the vault would never pay, for its proof, its signer or what was already
     /// claimed, is refused for that reason inside the window and past the cap, which only then apply.
     function test_aPaymentsOwnRefusalIsNamedBeforeTheWindowAndTheCap() public {
-        uint256 approval = _approvalLeaf(0, 100e6);
+        uint256 big = _approvalLeaf(0, 100_000e6);
+        uint256 approval = _approvalLeaf(1, 100e6);
         uint256 claim = _distributionLeaf(50e6);
+        uint256 posted = block.timestamp;
         _postTree(10);
         bytes32[] memory proof = TreeBuilder.proof(keys, values, claim);
         // Inside checkpoint 10's window.
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        _withdraw(0, 99e6, 10, approval);
+        _withdraw(1, 99e6, 10, approval);
         vm.expectRevert(Vault.InvalidEntitlementProof.selector);
         vault.claimDistribution(staker, 49e6, 10, proof);
 
-        // Checkpoint 10 pays the claim once its window has passed; a second claim of it is refused inside the
-        // next checkpoint's window as already paid.
-        vm.warp(block.timestamp + CHALLENGE_WINDOW);
+        // Past the window, a withdrawal fills the cap while checkpoint 10 is young: a valid claim waits for the
+        // cap, and an invalid one is refused for itself.
+        vm.warp(posted + CHALLENGE_WINDOW);
+        _withdraw(0, 100_000e6, 10, big);
+        assertEq(store.youngCapRoom(), 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(10), posted + YOUNG_FOR)
+        );
+        vault.claimDistribution(staker, 50e6, 10, proof);
+        vm.expectRevert(Vault.InvalidApprovalProof.selector);
+        _withdraw(1, 99e6, 10, approval);
+        vm.expectRevert(Vault.InvalidEntitlementProof.selector);
+        vault.claimDistribution(staker, 49e6, 10, proof);
+
+        // Checkpoint 10, a day old, pays the claim; checkpoint 11, posted then and past its window, is young while
+        // the cap is still full, and a second claim is refused as already paid and a retired signer named first.
+        vm.warp(posted + YOUNG_FOR);
         vault.claimDistribution(staker, 50e6, 10, proof);
         _postTree(11);
+        vm.warp(posted + YOUNG_FOR + CHALLENGE_WINDOW);
+        vm.expectRevert(
+            abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(11), posted + 2 * YOUNG_FOR)
+        );
+        _withdraw(1, 100e6, 11, approval);
         vm.expectRevert(abi.encodeWithSelector(Vault.NothingToClaim.selector, 50e6, 50e6));
         vault.claimDistribution(staker, 50e6, 11, proof);
-
-        // A retired signer is named before checkpoint 11's window.
         vm.prank(multisig);
         vault.retireSigner();
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-        _withdraw(0, 100e6, 11, approval);
+        _withdraw(1, 100e6, 11, approval);
     }
 
     function test_anOlderCheckpointPastItsWindowPaysWhileANewerIsInsideItsOwn() public {
