@@ -98,9 +98,9 @@ Known limits:
   lies within `time.max_drift` of trusted time, which is 15 seconds in production. It is therefore
   accurate to that limit.
 - A contract account cannot sign a request, so it cannot trade, withdraw or declare its eligibility.
-  A deposit made for a contract account is therefore never credited. It stays pending, and the
-  [exit](#withdrawals-and-the-exit) refunds it to its payer. A report of this alone is not a new
-  finding.
+- A deposit made for a contract account is never credited, because the account cannot declare its
+  eligibility. It stays pending, and the [exit](#withdrawals-and-the-exit) refunds it to its payer.
+  A report of this alone is not a new finding.
 - A log written before requests were signed replays its unsigned requests. A log written before
   account screening keeps the authorisation rules it recorded. In a log from before eligibility
   declarations, a balance credited to a contract account can be recovered only through the exit.
@@ -178,10 +178,11 @@ Known limits:
   proxy, it uses the client address in the proxy's PROXY protocol header. The host's network
   supplies both addresses, so neither is protected against a host that relays or translates client
   connections.
-- The log carries no client address, so a replay cannot check which address a decision was made
-  for. The trading server attaches a decision only to requests from the client that it asked the
-  source about. That is the same address, or for IPv6 an address in the same /64. No check in the
-  engine establishes that.
+- The log carries no client address, so a replay cannot check which address a decision was made for.
+  The trading server attaches a decision only to requests from the client that it asked the source
+  about. That is the same address, or for IPv6 an address in the same /64.
+- No check in the engine establishes that a decision was attached to the client that the source was
+  asked about.
 - The engine checks the source's signature, freshness and subject, but it trusts the source's
   classifications. Their correctness rests on the source's provenance, which no check in the code
   establishes.
@@ -473,10 +474,10 @@ The limits follow, by subject.
   operator rotation is on, or while daily turns name the operator. A rotation needs both halves of
   the current pair.
 - Under protocol version V111 and later, the log's key moves on from an operator that has lost a
-  half of its pair in two ways. The next election or turn to another candidate hands the key to that
-  candidate's pair. While rotation is off, the timelock's installation names a new pair, which signs
-  seven days after its mirror is logged. The log has no working admin key until one of these
-  happens.
+  half of its pair in one of two ways. The log has no working admin key until one of them happens.
+  - The next election or turn to another candidate hands the key to that candidate's pair.
+  - While rotation is off, the timelock's installation names a new pair, which signs seven days
+    after its mirror is logged.
 - Under protocol versions up to V110, elections, installations and turns name an admin key by its
   address alone. None of them therefore moves the key on a log that records the operator's ML-DSA-65
   key id.
@@ -484,7 +485,7 @@ The limits follow, by subject.
   house's income. [The loss-rate trigger study](../research/loss-rate-trigger/README.md) gives the
   limit and the kinds of trading it leaves open.
 - The profit fee follows each position's own holding time, and nothing links one account to another.
-  Opposite positions held in two accounts can each age past the fee curve's last holding time. A
+- Opposite positions held in two accounts can each age past the fee curve's last holding time. A
   client may then close one leg as the price moves, and the other moments later. That client pays
   the base fee on a gain that the curve would otherwise have taken.
 - Offsetting positions in correlated markets within one account do the same, at some basis risk. The
@@ -503,15 +504,15 @@ The limits follow, by subject.
   pair at any tier.
 - A host that delays or drops a market's quotes lowers that market's markout spread, the unit of the
   toxicity score. That inflates every account's score in the market. The markout floor that each
-  listing names limits this, and the floor cannot change once the market is listed. Each launch
-  floor is the market's markout spread over a year.
+  listing names limits this, and the floor cannot change once the market is listed.
+- Each launch floor is the market's markout spread over a year.
 - A position opened and closed at the same reference price within the five-second horizon adds
   nothing to the toxicity score on either trade. One held across a price move counts on both.
   Diluting a score therefore takes trades that bear the price's moves over the horizon.
-- Such a position also counts nothing towards a volume tier. Volume counts only once a new position
-  has been held for 60 seconds of sequenced time. A host that delays a client's order to open a
-  position delays when its volume counts, and one that holds back a closing order holds back that
-  count. Neither grants volume that was not traded.
+- Such a position also counts nothing towards a volume tier.
+- Volume counts only once a new position has been held for 60 seconds of sequenced time. A host that
+  delays a client's order to open a position delays when its volume counts, and one that holds back
+  a closing order holds back that count. Neither grants volume that was not traded.
 - A host trading through its own accounts earns a tier only by holding the volume and paying both
   spreads on it, and the profit fee on any gain.
 - An option series' mark is derived from its underlying's price, the time, and the volatility
@@ -620,13 +621,14 @@ Known limits:
 - Pings re-date a book for at most 5 seconds after the newest ping that had been answered when the
   book was read. A venue's book stream may stall while its connection still answers pings. The venue
   can then hold its part of the reference price for 5 seconds plus `max_delay` plus `max_age_ms`
-  after it sent the stalled book. Under the production values that is 8 seconds, or about 6 seconds
-  when nothing delays the stream.
-- Meanwhile the market keeps a price only while its venues' quotes lie within `max_divergence_bps`
-  of their median, counted in whole basis points. BTC-USD, ETH-USD and SOL-USD are each priced by
-  two venues with a 25 bps limit. For them, a stalled venue moves the reference price at most about
-  13 bps from the venue still quoting. That is half the limit, plus the rounding to whole basis
-  points. Beyond it, the market has no price.
+  after it sent the stalled book.
+- Under the production values, a stalled venue holds its part of the price for 8 seconds, or about 6
+  seconds when nothing delays the stream.
+- While a venue is stalled, the market keeps a price only while its venues' quotes lie within
+  `max_divergence_bps` of their median, counted in whole basis points.
+- BTC-USD, ETH-USD and SOL-USD are each priced by two venues with a 25 bps limit. A stalled venue
+  moves their reference price at most about 13 bps from the venue still quoting, which is half the
+  limit plus the rounding to whole basis points. Beyond that move, the market has no price.
 - Re-dating rests on a venue writing a ping reply behind everything it sent before reading the ping.
   Coinbase, Kraken and Bitstamp were measured to do so.
 - Massive's and Alpaca's documentation says nothing of pings, heartbeats or how often a quote is
@@ -645,16 +647,18 @@ Known limits:
   connections re-date nothing.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
-  quote, and a connection whose stream is past `max_delay` re-dates nothing. A vendor quiet for
-  longer than 5 seconds plus `max_age_ms` leaves its market without a price until it sends again.
+  quote, and a connection whose stream is past `max_delay` re-dates nothing.
+- A vendor quiet for longer than 5 seconds plus `max_age_ms` leaves its market without a price until
+  it sends again.
 - The ping limit holds against the host, which cannot make a ping reply overtake what the venue sent
-  before it. It does not hold against a venue that lags upstream of its own send queue. Coinbase has
-  served one product's book from a source minutes behind its own. It answered pings at once and kept
-  the connection's other products current meanwhile.
+  before it. It does not hold against a venue that lags upstream of its own send queue.
+- Coinbase has served one product's book from a source minutes behind its own. It answered pings at
+  once and kept the connection's other products current meanwhile.
 - Prices stay safe in that case because each quote carries the venue's own time. The engine counts
   no quote older than `max_age_ms`. Re-dating moves a book's timestamp on only by the time since the
-  book was read, so the market loses that venue rather than taking its old price. A book sent after
-  a re-dated one takes the re-dated book's timestamp only when its own timestamp would still count.
+  book was read, so the market loses that venue rather than taking its old price.
+- A book sent after a re-dated one takes the re-dated book's timestamp only when its own timestamp
+  would still count.
 - A product may send books that arrive already older than they count for, measured from when the
   venue sent them. After 2 seconds of such books, the server raises `venue_stale` and resubscribes
   the product.
@@ -1239,12 +1243,13 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The log's batch syncs also wait behind other writers' buffered data on their disk. A flush of
   hundreds of megabytes held them for 200 ms to over a second. A production build therefore refuses
   a log directory on the same device as the history index, the marks cache, the recovery caches or
-  the daily snapshots. The check reads device ids at load, so it does not see two volumes that share
-  one physical drive.
+  the daily snapshots.
+- The check reads device ids at load, so it does not see two volumes that share one physical drive.
 - The alert's webhook page is first written to the alert outbox, on the same disk. A hold of the
-  whole disk therefore delays the page, and a kill during the hold loses it. Meanwhile the
-  `engine_log_sync_held` gauge, served from memory on the metrics listener, reports the hold
-  (`EngineLogSyncHeld`). A host that holds the disk can also answer for that listener.
+  whole disk therefore delays the page, and a kill during the hold loses it.
+- During such a hold, the `engine_log_sync_held` gauge, served from memory on the metrics listener,
+  reports the hold (`EngineLogSyncHeld`). A host that holds the disk can also answer for that
+  listener.
 - **Disk space.** The trading server reports each store's bytes and each data volume's free space.
   It raises `disk_space_low`, `disk_space_critical` and `storage_unreadable` from them. The host
   reports the sizes and its clock times the growth, so a host can show a volume as empty or full.
@@ -1282,13 +1287,13 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   a heartbeat interval, so the alert is raised after one heartbeat interval.
 - The count runs in trusted time from a timestamp that recovery authenticates. That timestamp is the
   timestamp of the head that startup checked. While no signer epoch of this key holds a head, it is
-  the timestamp of the checkpoint that the vault has finalized. The count starts once the restarted
-  poster's first post has had a posting interval to be included.
+  the timestamp of the checkpoint that the vault has finalized.
+- The count starts once the restarted poster's first post has had a posting interval to be included.
 - Neither cutting the log back, nor restarting less often than once per posting interval, therefore
   keeps the alarm quiet. A host may restart the trading server more often, with each stop shorter
   than the minute after which the alert for a stopped trading server fires. That does keep
-  `log_head_stalled` quiet. Blocked submissions still raise `log_head_post_failed`, and every start
-  is logged.
+  `log_head_stalled` quiet.
+- Blocked submissions still raise `log_head_post_failed`, and every start is logged.
 - While no signer epoch of this key holds a head, the limit on a cut is the limit of the
   vault-finalized checkpoint, as without `[log_heads]`. A restart then counts from the newest such
   checkpoint. Restarts spaced more closely than the number of posting intervals that the alarm
@@ -1299,10 +1304,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   vault. The first such conflict raises the Warning `checkpoint_post_failed`, and a repeat raises
   the Critical `checkpoint_conflict`.
 - A cut after the latest checkpoint that the vault accepted goes unnoticed by the trading server.
-  Checkpoints go out about once per finality delay of the custody chain. About two finality delays
-  of instructions can therefore be erased while checkpoint delivery is healthy. A host that stalls
-  or withholds the poster's submissions extends the window by however long the tail stays
-  unanchored.
+  Checkpoints go out about once per finality delay of the custody chain.
+- A cut that goes unnoticed can erase about two finality delays of instructions while checkpoint
+  delivery is healthy. A host that stalls or withholds the poster's submissions extends the window
+  by however long the tail stays unanchored.
 - Clients keep the signed replies and frames that they received, but the trading server does not
   compare them with the restarted log.
 - **Segment boundaries.** A crash can leave the log's newest segment empty, because a segment is
@@ -1324,10 +1329,11 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - A copy that does not replay, or that a mirror cut short of its first checkpoint, is set aside. The
   standby raises the Critical alert `standby_backfill_refused`, and backfills again from the
   operator alone.
-- The operator's log may no longer hold what the standby copied. The signs are a signed heartbeat
-  behind the copy, a repeated instruction that differs, or an instruction that does not chain. The
-  standby then raises the Critical alert `operator_log_rollback` through its own alert routing,
-  naming the range. It keeps its copy unchanged, to restore from.
+- The operator's log may no longer hold what the standby copied. The signs of that are a signed
+  heartbeat behind the copy, a repeated instruction that differs, or an instruction that does not
+  chain.
+- On those signs, the standby raises the Critical alert `operator_log_rollback` through its own
+  alert routing, naming the range. It keeps its copy unchanged, to restore from.
 - The standby's check reaches only as far as what it received. It therefore detects only a cut that
   removes instructions it had received.
 - **Signer changes.** Posted heads are kept per signer epoch, and a new signer epoch starts with no
@@ -1335,12 +1341,13 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   refused.
 - **Rollbacks.** A cut back to a checkpoint may drop instructions. Examples are a standby's cut at
   its takeover, and a takeover's first start under the new key. Such a cut keeps the rollback in a
-  file beside the log, synced before the cut runs. The file names the checkpoint and the span of
-  sequenced time dropped. A later cut keeps the span running to the later end.
+  file beside the log, synced before the cut runs.
+- The rollback's file names the checkpoint and the span of sequenced time dropped. A later cut keeps
+  the span running to the later end.
 - The start records the rollback as its first instruction, before the catch-up that its gap owes. On
   a log whose version does not record one yet, it records it right after the activation that brings
-  that version. Every market then reopens through its pre-open window, in which nothing executes. A
-  later start removes the file once the log records it.
+  that version. Every market then reopens through its pre-open window, in which nothing executes.
+- A later start removes the rollback's file once the log records the rollback.
 - The rollback file is host storage. A start honours it only when three things hold:
   - the log holds its checkpoint at its root. Where the log holds no checkpoint at its sequence
     number, as after a promotion's cut, the log holds a `pq` seal there instead;
@@ -1353,18 +1360,19 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   to the vault's checkpoint. That cut is a rollback too. It drops the few seconds of acknowledged
   instructions that "Log heads, confirmations and promotions" describes, when there are any.
 - When that cut drops instructions, the member keeps the rollback beside the copy before the cut
-  runs. The record names the seal's instruction in place of a checkpoint, and no root. The member
-  records it as its first instruction, with the state root at which its own replica stands, and
-  keeps that root beside the copy for every later start. Every market then reopens through its
-  window.
+  runs.
+- The member's rollback record names the seal's instruction in place of a checkpoint, and no root.
+  The member records the rollback as its first instruction, with the state root at which its own
+  replica stands, and keeps that root beside the copy for every later start. Every market then
+  reopens through its window.
 - Where the log holds no checkpoint at the record's sequence number, the record stands on a seal
   there and a root, which a later start takes from the file. A host that changes the file can hold
   the windows, name the span, and name another root in the notice. A promotion whose cut drops
   nothing records no rollback.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
-  epoch. While that epoch holds no head, startup goes back through the earlier epochs that the key
-  signed. It checks the newest head that any of them holds, all at one block that the custody quorum
-  agrees on. The reinstalled key's own earlier head therefore still binds its log.
+  epoch. While that epoch holds no head, startup checks the newest head that any earlier epoch of
+  the key holds, at one block that the custody quorum agrees on. The reinstalled key's own earlier
+  head therefore still binds its log.
 - A promoted member checks its log against the vault at the latest block, not at finality, because
   it starts before its promotion is final. It accepts the vault's latest checkpoint when that is the
   checkpoint that its promotion fixed, or one that its own key signed.
@@ -1391,7 +1399,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   proofs against roots that the trading server signed.
 - A snapshot's account history may trail its checkpoint. A start then hashes the log's instructions
   between them onto the history's signed instruction-prefix digest. It requires the snapshot's
-  signed digest, and refuses the snapshot otherwise. The history index takes those instructions
+  signed digest, and refuses the snapshot otherwise.
+- The history index takes the instructions between a snapshot's account history and its checkpoint
   again from the log, through the segment catalog's proofs.
 - The signatures of these local stores establish integrity, not freshness. The same independent
   check against custody therefore applies. A full `engine replay` checks the log segments that a
@@ -1403,9 +1412,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   changes that number makes reads find other rows. Those rows fail their proofs, as any rewritten
   row does.
 - The host can withhold, omit or replace the daily snapshots that it serves. A day on which its
-  writer is still busy with the last snapshot has none. A replay in ranges accepts a snapshot only
-  at a checkpoint that the log holds. These faults therefore make the replay slower, down to a whole
-  replay, and never make it accept a state that the log does not produce.
+  writer is still busy with the last snapshot has none.
+- A replay in ranges accepts a snapshot only at a checkpoint that the log holds. These faults
+  therefore make the replay slower, down to a whole replay, and never make it accept a state that
+  the log does not produce.
 - The alert outbox keeps pages on the host's disk. It checks their schema and rows, but cannot
   detect their deletion or rollback. Its age budget across restarts uses the host clock.
 - Without recovery snapshots, the account history index is read from the host's disk with only its
@@ -1416,8 +1426,9 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   log, where anyone can check it.
 - An index behind the daily snapshot that a start went on from catches up through the host's
   segments before the snapshot. An example is an index rebuilt after its directory was removed. The
-  start did not check those segments. The index derives the financing rows of a rollover there from
-  them. The index trusts the host's disk either way.
+  start did not check those segments.
+- The index derives a rollover's financing rows in that stretch from those unchecked segments. The
+  index trusts the host's disk either way.
 
 ## The log's archive
 
@@ -1553,8 +1564,8 @@ it replays any copy.
 Known limits:
 
 - The host can withhold an upload or its read-back. The trading server then never counts the range
-  as archived, and pages `archive_upload_lagging`. This never makes the trading server wait. The
-  host keeps every segment that the bucket does not hold meanwhile.
+  as archived, and pages `archive_upload_lagging`. This never makes the trading server wait.
+- While an upload is withheld, the host keeps every segment that the bucket does not hold.
 - The host can remove any segment itself, as it can alter any file. The window adds no way to lose
   one, because a segment that the window removes is in the bucket as its manifest line names it.
 - A segment that the host removes before the bucket holds it pages `log_segment_missing`. The page
@@ -1569,10 +1580,11 @@ Known limits:
   server then stops at that range with `archive_object_mismatch`, and none uploads a second version
   of it.
 - A holder of the bucket's keys can create an object at a key that the trading server has yet to
-  write. The lock then keeps that object there. The trading server never counts that range as
-  archived, pages `archive_object_mismatch`, and uploads nothing past it. It keeps the log on its
-  host. Readers refuse the object when they replay it. Only the deployment's owner and its members
+  write. The bucket's lock then keeps that object there. Only the deployment's owner and its members
   hold the keys.
+- For a range whose key holds such an object, the trading server never counts the range as
+  archived, pages `archive_object_mismatch`, and uploads nothing past it. It keeps the log on its
+  host, and readers refuse the object when they replay it.
 - A segment file that the host altered or removed before its range's upload fails the listing check.
   The trading server uploads nothing past it until the file is restored.
 - The trading server redirects a listed segment that its host no longer holds, whether or not its
@@ -1598,9 +1610,9 @@ Known limits:
   the cache's entry expires.
 - A holder of the bucket's keys can create a tail's object first, at a key that a reader derives
   from the vault. The lock keeps that object there. The trading server pages
-  `archive_object_mismatch` and uploads no more of that tail. A reader's replay refuses the object,
-  so the bucket alone no longer serves that checkpoint. Only the deployment's owner and its members
-  hold the keys.
+  `archive_object_mismatch` and uploads no more of that tail.
+- A reader's replay refuses the object, so the bucket alone no longer serves that checkpoint. Only
+  the deployment's owner and its members hold the keys.
 
 ## Deposits
 
@@ -1934,7 +1946,7 @@ Known limits:
   them up to an hour ahead of Ethereum's, and a day behind it. A sequencer working with whoever
   posts a false checkpoint can therefore end the window before a watcher could act, with nobody
   censored.
-- Censoring watchers for the day that forced inclusion takes ends the cap's day the same way. So
+- Censoring watchers for the day that forced inclusion takes ends the cap's day the same way, as
   does holding block time back and then moving it forward. After that the checkpoint pays uncapped.
   A longer day at deployment raises what that takes.
 - The cap limits only what leaves before a checkpoint is a day old. A false checkpoint that survives
@@ -2113,8 +2125,9 @@ Known limits:
 
 - The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install
   any signer. While rotation is on, it can install the enclave address that the current operator
-  registered, with any ML-DSA key id. The chain does not check that address against an attestation,
-  and the registry names no enclave's ML-DSA key.
+  registered, with any ML-DSA key id.
+- The chain does not check the address that an operator registered against an attestation, and the
+  registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
   signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
@@ -2123,10 +2136,9 @@ Known limits:
   the key there from its registration's event.
 - The repoint procedure deploys every standby record's key into the replacement's store, before the
   repoint and after it.
-- The on-chain ML-DSA-65 verifier is ZKNox's. It comes from a branch of theirs that has no audit and
-  that its authors no longer develop. It is vendored unchanged, and maintained as this project's
-  own. Its agreement with three Rust implementations on every published and generated vector is its
-  regression suite.
+- The on-chain ML-DSA-65 verifier is ZKNox's, from a branch that has no audit and that its authors
+  no longer develop. It is vendored unchanged, and maintained as this project's own. Its agreement
+  with three Rust implementations on every published and generated vector is its regression suite.
 - The vault requires the ECDSA signature too. A flaw that accepted a forged ML-DSA signature would
   therefore still leave the ECDSA check. A flaw that refused valid signatures would stop checkpoints
   and withdrawals until the timelock repointed the vault, within the exit period.
@@ -2610,9 +2622,9 @@ state there.
 Known limits:
 
 - A replay cannot tell that the carried root is the old vault's final accepted checkpoint. That is a
-  fact about the chain, which the trading server reads at its first start. `--carry-source` ties the
-  root to the old log's signed checkpoint at the carried sequence number. A verifier compares it
-  with the old vault's `checkpointRoots` there, and its `latestSeq`.
+  fact about the chain, which the trading server reads at its first start.
+- `--carry-source` ties the root to the old log's signed checkpoint at the carried sequence number.
+  A verifier compares it with the old vault's `checkpointRoots` there, and its `latestSeq`.
 - The old log must stay published for good. Without it, a replayer can check the carried values
   against the logged root, but cannot tie that root to the old log's history.
 - A carry loses the old log's open emission period. The tooling refuses an old log whose open period
@@ -2783,9 +2795,9 @@ Known limits:
   README names draft-ietf-hpke-pq-04 and draft-connolly-cfrg-xwing-kem-10, and its X-Wing source
   cites draft-ietf-hpke-pq-03.
 - The KEM's name, `0x647a`, stays the same across those drafts. A dependency update that changed
-  X-Wing's bytes would therefore leave the releases on either side of it unable to hand over. A
-  vector recorded from this build pins those bytes in a test. A change to them needs new tags, and a
-  new KEM named in every message.
+  X-Wing's bytes would therefore leave the releases on either side of it unable to hand over.
+- A vector recorded from this build pins X-Wing's bytes in a test. A change to those bytes needs new
+  tags, and a new KEM named in every message.
 - The hardware quotes exchanged in a handover, and the delivery of secrets to an enclave, are built
   to the firmware's guest interface, but have not yet run on SEV-SNP hardware. The SEV-SNP sealing
   key and the image's Secure TSC launch have run on one test host, an AMD EPYC 8224P.
@@ -2922,12 +2934,13 @@ Known limits:
 - With honest servers, and replies as slow each way, the clock settles within 50 milliseconds of
   true time once rounds started at different fractions of a second agree. It settles within an hour
   of its first sample. After a gap shorter than the three hours across which the rate is fitted, it
-  settles in ten minutes. After a longer gap, which loses the fitted rate, it settles in half an
-  hour.
-- Until then, the clock is within about half a second of true time. A guest more than 0.25% off true
-  time's rate is the exception. It drifts faster than the slew corrects, until five minutes of
-  samples fit its rate, at the start and after a gap that lost the fitted rate. It drifts by up to
-  about a second and a half on a guest 0.5% off.
+  settles in ten minutes.
+- After a longer gap, which loses the fitted rate, the clock settles in half an hour. Until it
+  settles, the clock is within about half a second of true time.
+- A guest whose clock runs more than 0.25% off true time's rate is an exception to these times. It
+  drifts faster than the slew corrects, until five minutes of samples fit its rate, at the start and
+  after a gap that lost the fitted rate. It drifts by up to about a second and a half on a guest
+  0.5% off.
 
 ## Public certificates
 
@@ -2983,8 +2996,8 @@ Known limits:
   logs that it follows.
 - A peer that does not choose ML-KEM gets X25519, P-256 or P-384, which a quantum computer could
   break to read a recorded session. That covers a browser without ML-KEM. It also covers a venue,
-  provider, mirror or bucket whose server prefers a classical group. Each venue connection's log
-  line names the key exchange on which it agreed.
+  provider, mirror or bucket whose server prefers a classical group.
+- Each venue connection's log line names the key exchange on which it agreed.
 - A trading server on a release with hybrid TLS refuses to follow one on an earlier release, to
   vouch with it, or to read its archive. One on an earlier release still follows one on a release
   with it, since the API serves a client without ML-KEM.
@@ -3529,14 +3542,15 @@ Known limits:
   replayer expects. The flood is 64 or more of the same signer's keys, or 64 or more distinct
   signers' lines.
 - That happens only in a copy that no MAC of the enclave binds, such as an archive or mirror range,
-  or a backfill. It is a refusal, never an acceptance. A standby expecting the operator by id
-  refuses that backfill under `standby_backfill_refused`, and falls back to the operator's own
-  stream. An audit that expects nothing takes those seals as unchecked.
+  or a backfill. It is a refusal, never an acceptance.
+- A standby expecting the operator by id refuses such a backfill under `standby_backfill_refused`,
+  and falls back to the operator's own stream. An audit that expects nothing takes those seals as
+  unchecked.
 - A read of the log may begin at the checkpoint of a daily snapshot or a recovery cache. Its writer
-  may have put no `mac` right before that checkpoint, as a release before those MACs did. If no
-  segment within three before that checkpoint on the host holds a MAC, the read cannot know the
-  lines that its first MAC binds. That happens after the local window removed them, or behind a
-  batch longer than three segments.
+  may have put no `mac` right before that checkpoint, as a release before those MACs did.
+- If no segment within three before the read's starting checkpoint on the host holds a MAC, the read
+  cannot know the lines that its first MAC binds. That happens after the local window removed them,
+  or behind a batch longer than three segments.
 - That first MAC then binds nothing that the read checks, so a line that the host puts between the
   checkpoint and it stands. The enclave's first MAC after such a start, on a log from before the
   journal, binds no lines either.
@@ -3731,20 +3745,21 @@ Known limits:
   below the quorum.
 - Each such close adopts no one by votes. It keeps the latest set, less the members no longer listed
   under their adopted keys, bonded under the minimum, or with no votes. It keeps the rest at weights
-  no higher than their votes. It adds no candidate, until that candidate holds a key or the votes
-  move.
+  no higher than their votes.
+- Such a close adds no candidate, until that candidate holds a key or the votes move.
 - A close reads the votes at the moment it runs, so stake delegated only through one close counts in
-  full. Enough of it behind one candidate can make the quorum for a close that takes that candidate
-  by votes. It then puts the other candidates under the eligibility share. That candidate can then
-  be the whole set, for as long as that set applies.
+  full.
+- Enough such stake behind one candidate can make the quorum for a close that takes that candidate
+  by votes. That close then puts the other candidates under the eligibility share, so that candidate
+  can be the whole set for as long as that set applies.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality. So does the handover
   after a promotion made within a finality period of the next boundary. The member keeps its copy of
   the log meanwhile.
 - Turns are a day long. The `short-turns` feature, which makes a turn five minutes long and a set's
-  notice one turn, is for development only. A `production` build does not compile with it. A
-  production trading server refuses to mirror a schedule whose `turnLength()` is not a day.
+  notice one turn, is for development only. A `production` build does not compile with it.
+- A production trading server refuses to mirror a schedule whose `turnLength()` is not a day.
 - A host can stall a handover in three ways:
   - It can withhold a successor's admission.
   - It can delete the successor's sealed standby key, so that its enclave seals another.
@@ -3791,9 +3806,10 @@ Known limits:
 - The relay trusts Ethereum's consensus for its block roots. The mix itself can be biased by the
   proposers of the epoch's last slots. Each of them can withhold a block, and so choose between two
   mixes.
-- The relay trusts Arbitrum's inbox for delivery. Arbitrum One's sequencer can hold a relay's
-  message for 24 hours before anyone may force its inclusion. A relay that misses the draw deadline
-  is refused. The schedule therefore gives a relay two days.
+- The relay trusts Arbitrum's inbox for delivery.
+- Arbitrum One's sequencer can hold a relay's message for 24 hours before anyone may force its
+  inclusion. A relay that misses the draw deadline is refused. The schedule therefore gives a relay
+  two days.
 - A turn with no relayed seed draws from a fallback. The fallback is the last relayed seed, hashed
   with the turn's number and with the hash of an Arbitrum block. That block is the one in which the
   fallback was first fixed after the deadline (`SeedReceiver.fixFallback`).
@@ -3801,8 +3817,8 @@ Known limits:
   every relay until a deadline chooses between the mix and that fallback.
 - Arbitrum's sequencer makes each block and orders every call. It can therefore steer a fallback
   turn's draw by grinding the recorded block's hash. It can also leave the turn undrawn, with the
-  member before it named, by withholding the record for more than 256 blocks after that block. A
-  relayed seed is unaffected by either.
+  member before it named, by withholding the record for more than 256 blocks after that block.
+- A relayed seed is unaffected by the sequencer's grinding or withholding.
 - Once the block is made, its hash is public. Members' trading servers configured with `[liveness]`
   record it within seconds, whether they are following or holding a turn. Withholding the record
   otherwise takes a time when no such trading server is running.
@@ -4433,7 +4449,8 @@ operator whose log stops extending its copy (`operator_log_rollback`).
 Known limits:
 
 - The watcher only pages. It proves nothing on chain and starts no challenge. A page is therefore as
-  fast as the person who reads it. The guardian's pause and retirement are the only response today.
+  fast as the person who reads it.
+- The guardian's pause and retirement are the only response today.
 - A page needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
