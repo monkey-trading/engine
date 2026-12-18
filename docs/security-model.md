@@ -496,12 +496,12 @@ The limits follow, by subject.
 - A pair of opposite positions in two accounts leaves the house's net position unchanged, so no cap
   limits it. Across a reopening, one account keeps its gain while the house bears the other's loss
   beyond its equity.
-- Every tier trades at a market's own leverage. At that leverage, pairs held across every weekend
-  pay on average on WTI, Japan 225, silver and US Tech 100, and the take grows with the margin
-  posted.
+- Every tier trades at a market's own leverage. At that leverage, a client holding such a pair
+  across every weekend profits on average on WTI, Japan 225, silver and US Tech 100. That profit
+  grows with the margin posted.
 - [The launch-caps study](../research/launch-caps/README.md#paired-positions-across-session-gaps)
-  measures the take for each market. A single gap wider than a position's margin and spreads pays a
-  pair at any tier.
+  measures that profit for each market. A single gap wider than a position's margin and spreads
+  makes such a pair profitable at any tier.
 - A host that delays or drops a market's quotes lowers that market's markout spread, the unit of the
   toxicity score. That inflates every account's score in the market. The markout floor that each
   listing names limits this, and the floor cannot change once the market is listed.
@@ -509,7 +509,8 @@ The limits follow, by subject.
 - A position opened and closed at the same reference price within the five-second horizon adds
   nothing to the toxicity score on either trade. One held across a price move counts on both.
   Diluting a score therefore takes trades that bear the price's moves over the horizon.
-- Such a position also counts nothing towards a volume tier.
+- A position opened and closed at the same reference price within the five-second horizon also
+  counts nothing towards a volume tier.
 - Volume counts only once a new position has been held for 60 seconds of sequenced time. A host that
   delays a client's order to open a position delays when its volume counts, and one that holds back
   a closing order holds back that count. Neither grants volume that was not traded.
@@ -1186,8 +1187,9 @@ That root must be the checkpoint's. The replica then replays the copy from there
 
 A thread of its own then applies the copy before the snapshot to an engine of its own, checking each
 instruction's events. It keeps the financing rows of the rollovers there for the member's history
-index, which a whole replay would have kept as it went. A turn that comes first leaves the rest to
-the history index, which replays the log for them.
+index, which a whole replay would have kept as it went. If the member's turn starts before that
+thread finishes, the thread stops. The history index then derives the remaining financing rows by
+replaying the log.
 
 The marks history that the member folds starts at the snapshot. For the markets that the provider
 backfill does not cover, it serves log-derived marks from there until a whole replay at its next
@@ -1443,8 +1445,8 @@ share a key.
 
 A range holds the lines of every entry whose sequence number it covers, in log order. Every trading
 server therefore builds the same bytes for it, however its own segment files are cut. A read-back
-that spells the same entries otherwise counts as the same range. A copy backfilled from another
-archive may spell them otherwise.
+counts as the same range when it holds the same entries, even if their JSON bytes differ. A copy
+backfilled from another archive may encode them with different bytes.
 
 The trading server uploads a range only once the vault has finalized a checkpoint past the range's
 last sequence number. The trading server's own copy of the log must hold that checkpoint at the
@@ -1595,10 +1597,10 @@ Known limits:
   archive cut short, or a trading server that stops listing its last segments, replays to a shorter
   log. With `--custody-config`, a log that ends before the vault's finalized checkpoint fails as
   truncated.
-- A rebuilt segment must spell its entries as its manifest line's bytes do. The bucket's range may
-  have been uploaded from a copy that spells them otherwise, as a copy backfilled from another
-  archive may. The reader then takes the segment from a trading server, and fails where none holds
-  it.
+- A rebuilt segment must hold exactly the bytes that its manifest line names, not only the same
+  entries. The bucket's range may have been uploaded from a copy that encodes the entries with
+  different bytes, as a copy backfilled from another archive may. The reader then takes the segment
+  from a trading server, and fails where none holds it.
 - The bucket holds the log through the vault's latest checkpoint only once that checkpoint's tail is
   up. A host may withhold the upload, or be gone before it. The bucket is then short of the vault's
   latest checkpoint until another member uploads the tail from its own copy.
@@ -1783,10 +1785,10 @@ it signs these values:
 - the assignment that it was signed under, described below;
 - the command seal chain's link at its last command.
 
-The assignment is the taken turn and its position, while that turn is the current one. It comes
-with the release and generation in which the enclave's keys are sealed, as a log head binds them.
-Otherwise the assignment is zeros. A replay checks the turn and position. The release and generation
-are the schedule's to hold.
+The assignment is the taken turn and its position, while that turn is the current one. It comes with
+the release and generation in which the enclave's keys are sealed, as a log head binds them.
+Otherwise the assignment is zeros. A replay checks the turn and position. The schedule contract, not
+the replay, checks the release and generation.
 
 The vault's checkpoint store refuses a checkpoint whose timestamp is more than its tolerance from
 the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
@@ -1802,8 +1804,9 @@ trading server records that durably before anything else. It drops the checkpoin
 checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
 
 The trading server's next checkpoint is signed over the same parent, and a restart never posts the
-superseded one again. A checkpoint is superseded only once the refusing block is finalized. It
-therefore lands a finality delay after the timestamp limit passes.
+superseded one again. A checkpoint is superseded only once the refusing block is finalized.
+Supersession is therefore recorded one finality delay after the checkpoint's timestamp falls outside
+the tolerance.
 
 `engine replay` checks each such checkpoint's prefix, points root, timestamp, inputs digest, seal
 link, epoch and assignment against its replay. With `--custody-config`, it also checks them against
@@ -2034,8 +2037,8 @@ sub-account with a standing of its own.
 
 Known limits:
 
-- One sub-account can go bust while another of the same owner profits, and the house takes the
-  shortfall, as with two wallets. A report of this alone is not a new finding.
+- One sub-account can lose more than its equity while another of the same owner profits, and the
+  house takes the shortfall, as with two wallets. A report of this alone is not a new finding.
 - The trading server's check binds the code that the factory and its implementation run to the
   release's pins, at the final block that its start reads. Neither contract can change its code,
   having no upgrade or self-destruct, so the read holds for the factory's life.
@@ -2654,9 +2657,10 @@ Known limits:
 
 The trading server runs inside an SEV-SNP enclave built from a reproducible image. Its attestation
 report binds four values: the enclave's signing address, the id of its ML-DSA-65 key, the SHA-256
-hash of its configuration file, and the hash of its TLS key. `engine verify-attestation`, and the
-browser build of the same code, check a report against a release manifest. They check its
-certificate chain, measurement, policy, CPU model, firmware versions and configuration.
+hash of its configuration file, and the hash of its TLS key. An attestation report produced for a
+peer is also called a quote. `engine verify-attestation`, and the browser build of the same code,
+check a report against a release manifest. They check its certificate chain, measurement, policy,
+CPU model, firmware versions and configuration.
 
 ### CPU models and firmware
 
@@ -2735,9 +2739,10 @@ and serves the requests one at a time. One address holds at most two of its 64 c
 connection that sends no request within five seconds of its challenge is dropped.
 
 With every place taken, or both of the new connection's address's places, the oldest connection
-there that has not sent its request gives its place up to the new one. The new release fetches its
-quote's vendor collateral before it connects, so its request follows the challenge by one quote. The
-delivery listener holds connections the same way, and quotes for at most eight of them at once.
+there that has not sent its request gives its place up to the new one. The new release fetches the
+vendor collateral for its quote before it connects. Its request therefore follows the challenge
+after only the time that producing one quote takes. The delivery listener holds connections the same
+way, and produces quotes for at most eight of them at once.
 
 The holder reads what names a successor's release in two ways before it stops. Its checkpoint
 endpoint, a single provider, reads one of two things at the endpoint's finalized block:
@@ -2832,9 +2837,10 @@ Known limits:
   stops, its signed API answers still verify.
 - A release taking over the keys checks the running release's certificates against the host's clock.
   The vault's naming of the key limits this.
-- Peers on many addresses can open new connections faster than a new release quotes. They can then
-  keep it from the keys, and from a delivery, for as long as they keep it up. Where the host's
-  forwarding hides peers' addresses, so that the guest sees them all as one, a single peer can.
+- Peers on many addresses can open new connections faster than a new release can produce a quote for
+  each. They can then keep it from the keys, and from a delivery, for as long as they keep it up.
+  Where the host's forwarding hides peers' addresses, so that the guest sees them all as one, a
+  single peer can.
 - A superseded release refuses its own sealed copy only by reading the vault's current release
   through the checkpoint RPC endpoint, which the trading server trusts for the vault's state.
 - A superseded release that is still running keeps signing until it hands over its keys, and raises
@@ -2899,9 +2905,11 @@ sample, and every 10 seconds between them.
   a gap in samples.
 - The clock runs at a rate fitted across the last three hours of samples, within 0.5% of monotonic
   time's rate.
-- The clock slews, at no more than 0.25%, towards the times within half a second of every time that
-  the last 30 minutes of samples agree on. Those are the times at which every course of true time
-  through each sample's whole second puts true time, at a rate within 0.5% of monotonic time's.
+- Each sample places true time within one whole second. True time can only have moved since each
+  sample at a rate within 0.5% of monotonic time's. The last 30 minutes of samples therefore allow
+  only a range of current times.
+- The clock slews, at no more than 0.25%, towards the times that lie within half a second of every
+  time in that range.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`.
 - After a gap longer than the 60-second grace, sequencing has halted. The limit then widens by 1.25%
