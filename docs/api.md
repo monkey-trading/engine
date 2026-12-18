@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # API reference
 
 The trading server provides a REST API under `/v1` and a WebSocket stream at `/v1/stream`. This page
