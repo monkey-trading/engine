@@ -87,8 +87,8 @@ Among those conditions, the launch measurement must match the release's image. T
 bind the signing key, the id of the enclave's ML-DSA-65 key, and a configuration that the release
 lists. Anyone can [rebuild the image](../image/README.md) to confirm its measurement.
 
-`release.toml` comes with a published release, and a fresh clone has none. Given one, against the local server,
-which simulates its enclave, the command prints
+`release.toml` comes with a published release, and a fresh clone has none. Given one, against the
+local server, which simulates its enclave, the command prints
 `the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
 
 ## A signed answer
