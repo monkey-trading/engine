@@ -256,7 +256,8 @@ When: hot paths, loops over external data, queries, caches, queues.
   `ops/runbooks/`, or a research write-up) read against readme-writing's
   [Check before it lands](../skills/readme-writing/SKILL.md#check-before-it-lands) list, and does
   each page `scripts/check-prose.py` lists still pass it? A page that breaks the skill is a Medium
-  finding ([severity](../skills/agent-code-review/references/severity.md)).
+  finding, and a fact, figure or limit that a rewrite drops or changes is at least High
+  ([severity](../skills/agent-code-review/references/severity.md)).
 
 ## 16. Workspace rules
 

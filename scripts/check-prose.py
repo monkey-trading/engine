@@ -8,7 +8,8 @@
 A page's prose is everything but its front matter, fenced code blocks, tables, headings, HTML and link
 definitions. The check reports, with the file and line, each sentence of more than 30 words, each
 paragraph or list item of more than five lines, each contraction, each commit hash that is not a
-link, and each protocol version told as history. It exits 1 when it reports anything, and 2 when a
+link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
+digits that follows the word "commit", or one that mixes digits and letters outside a code span. It exits 1 when it reports anything, and 2 when a
 page cannot be read.
 """
 
@@ -27,6 +28,7 @@ MAX_LINES = 5
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING = re.compile(r"^\s*#{1,6}(\s|$)")
 TABLE = re.compile(r"^\s*\|")
+TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 HTML = re.compile(r"^\s*</?[A-Za-z][^>]*>\s*$")
 LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
@@ -34,26 +36,43 @@ LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 QUOTE = re.compile(r"^\s*>\s?")
 
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
-LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)")
+LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
 URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 
 CONTRACTION = re.compile(
-    r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|who|let|how|he|she)['’]s)\b"
+    r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she)['’]s)\b"
 )
 HASH = re.compile(r"\b[0-9a-f]{7,40}\b")
+COMMIT = re.compile(r"(?i:\bcommits?)\s+`?([0-9a-f]{7,40})\b")
 VERSION_HISTORY = re.compile(
     r"(?i:\b(?:from|since|before|until|till|after|prior\s+to|as\s+of|starting\s+(?:at|from|with))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?i:\b(?:pre|post)-)V\d+\b"
     r"|\bV\d+(?i:\s+(?:onwards?|changed|added|introduced|removed|replaced|dropped|moved))\b"
+    r"|(?i:\b(?:changed|added|introduced|removed|replaced|dropped|moved)\s+(?:in|at|with|by)"
+    r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
 )
 SENTENCE_END = re.compile(r"[.!?][\"')\]*_`]*\s+(?=[A-Z0-9(\[\"'`*_])")
-ABBREVIATIONS = {"e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.", "incl.", "no.", "fig.", "al.", "dr.", "mr.", "ms."}
+# Abbreviations that sit inside a sentence; one that can end a sentence, such as "etc." or "ms.", is left out.
+ABBREVIATIONS = {"e.g.", "i.e.", "vs.", "cf.", "approx.", "incl.", "fig.", "al."}
+
+
+def table_lines(lines):
+    """The line numbers of tables, with or without outer pipes: a header, its delimiter row and its body."""
+    numbers = set()
+    for index, line in enumerate(lines[1:], 1):
+        if "|" in line and "|" in lines[index - 1] and TABLE_DELIMITER.match(line):
+            end = index + 1
+            while end < len(lines) and lines[end].strip() and "|" in lines[end]:
+                end += 1
+            numbers.update(range(index, end + 1))
+    return numbers
 
 
 def blocks(lines):
     """Yields each paragraph or list item of prose as a list of (line number, text)."""
     block, fence, comment = [], None, False
+    tables = table_lines(lines)
     for number, line in enumerate(lines, 1):
         if number == 1 and line.strip() == "---":
             fence = "---"
@@ -74,7 +93,11 @@ def blocks(lines):
             fence = opened.group(1)
         elif line.lstrip().startswith("<!--"):
             comment = "-->" not in line
-        elif line.strip() and not any(p.match(line) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION)):
+        elif (
+            line.strip()
+            and number not in tables
+            and not any(p.match(line) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION))
+        ):
             text = QUOTE.sub("", line, count=1)
             item = LIST_ITEM.match(text)
             if item and block:
@@ -114,6 +137,8 @@ def one_word(match):
 def check(path, text):
     """Returns the page's findings as `path:line: message` strings."""
     findings = []
+    labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
+    shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
     for block in blocks(text.splitlines()):
         starts, offset = [], 0
         for number, line in block:
@@ -133,11 +158,15 @@ def check(path, text):
         prose = mask(without_urls, CODE_SPAN)
         for found in CONTRACTION.finditer(prose):
             report(found.start(), f"contraction: {found.group(0)}")
-        for found in HASH.finditer(mask(mask(joined, LINK), URL)):
-            word = found.group(0)
-            if re.search(r"\d", word) and re.search(r"[a-f]", word):
-                report(found.start(), f"commit hash that is not a link: {word}")
-        for found in VERSION_HISTORY.finditer(mask(without_urls, CODE_SPAN, version_label)):
+        linked = mask(mask(joined, LINK), URL)
+        linked = shortcut.sub(lambda m: " " * len(m.group(0)) if m.group(1).lower() in labels else m.group(0), linked)
+        hashes = {m.start(): m.group(0) for m in HASH.finditer(mask(linked, CODE_SPAN)) if re.search(r"\d", m.group(0))}
+        hashes = {at: word for at, word in hashes.items() if re.search(r"[a-f]", word)}
+        hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
+        for at, word in sorted(hashes.items()):
+            report(at, f"commit hash that is not a link: {word}")
+        emphasis = re.sub(r"[*_]", " ", mask(without_urls, CODE_SPAN, version_label))
+        for found in VERSION_HISTORY.finditer(emphasis):
             report(found.start(), f"protocol version told as history: {' '.join(found.group(0).split())}")
         counted = mask(without_urls, CODE_SPAN, one_word)
         start = 0
@@ -149,7 +178,8 @@ def check(path, text):
             stop = len(counted) if end is None else end.end()
             words = [w for w in counted[start:stop].split() if re.search(r"[0-9A-Za-z]", w)]
             if len(words) > MAX_WORDS:
-                report(start, f"sentence of {len(words)} words, over {MAX_WORDS}: {' '.join(words[:6])} ...")
+                opening = " ".join(without_urls[start:stop].split()[:6])
+                report(start, f"sentence of {len(words)} words, over {MAX_WORDS}: {opening} ...")
             start = stop
     return findings
 

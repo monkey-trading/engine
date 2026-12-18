@@ -1416,7 +1416,7 @@ an index: load only the rule whose hint matches the current action.
   settings), and `retry`, which repeats each download after a failure. Its `README.md` covers the
   build, the variants, the attestation layout, booting on a host, and the release steps;
   `docs/enclave.md` covers what the guest takes from the host and the guest's clock.
-- **research/** — studies that set protocol parameters from data, outside the build and CI except the close-spread study's `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's `data/derived/market_mix.csv`, which the launch book reads.
+- **research/** — studies that set protocol parameters from data, outside the build and CI except the close-spread study's `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's `data/derived/market_mix.csv`, which the launch book reads, and each study's `README.md`, which runs the prose check.
   `cap-calibration/` calibrates the house exposure-cap floors by Monte Carlo (#111): scripts that
   fetch and derive its public data (raw pulls in gitignored `data/raw/`, the derived dataset in
   `data/derived/`), the Python model behind `run.py`, its tests, and `results/`. Its `README.md`
@@ -2722,7 +2722,7 @@ Run from the repo root:
   a scratch git repository; needs only `git`, `sed`, and `diff`)
 - Merge approval gate tests: `scripts/check-merge-approved-test.sh` (stubs the GitHub API; needs
   only `jq`)
-- CI area tests: `scripts/ci-changes-test.sh` (stubs `git diff`; needs only `yq`)
+- CI area tests: `scripts/ci-changes-test.sh` (stubs `git diff`; needs `yq` and Python 3)
 
 ## Repo facts
 

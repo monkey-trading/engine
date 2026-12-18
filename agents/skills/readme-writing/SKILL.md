@@ -74,10 +74,10 @@ The owner's example above comes first. These pairs come from this repository's o
 
 | Before | After |
 |---|---|
-| A market has no price, and nothing in it fills, while fewer than two venues have quoted in that second, while their quotes spread wider than its divergence bound, in basis points (bps, hundredths of a percent) of the index, or while its exchange is closed. | A market is priced only while at least two of its venues have quoted within the last second and their quotes agree to within the market's divergence limit. When either condition fails, or when the market's exchange is closed, the market has no price and no order in it can be executed. |
+| A market has no price, and nothing in it fills, while fewer than two venues have quoted in that second, while their quotes spread wider than its divergence bound, in basis points (bps, hundredths of a percent) of the index, or while its exchange is closed. | A market is priced only while at least two of its venues have quoted within the last second. Their quotes must also agree to within the market's divergence limit. Otherwise the market has no price, and no order in it can be executed. The same is true while the market's exchange is closed. |
 | Each closes the whole position once the price you would close it at, spread included, reaches it: a stop loss at that price, gap included, and a take profit at its level or better. | When the price at which the position would close, including the spread, reaches a take profit or stop loss level, the whole position is closed. A take profit executes at its level or better. A stop loss executes at the prevailing price, which may be worse than its level if the market gaps. |
 | A losing close pays nothing. A winning close pays a share of the gain it realises, after both fills' spreads, that falls with how long the position was held: | No fee is charged on a losing trade. On a winning trade, a share of the realised profit is charged as a fee, after the spreads paid on opening and closing. The share falls the longer the position has been held: |
-| An add moves the open time to the size-weighted average of when the units were added, counting units already held as no more than 15 minutes old, so an add neither restarts the clock nor borrows a small old position's age. | When you add to a position, its opening time becomes the size-weighted average of the times at which each part was added. Any part held for longer than 15 minutes counts as 15 minutes old, so adding to a position neither restarts its holding time nor lets a large new trade benefit from the age of a small old one. |
+| An add moves the open time to the size-weighted average of when the units were added, counting units already held as no more than 15 minutes old, so an add neither restarts the clock nor borrows a small old position's age. | When you add to a position, its opening time becomes the size-weighted average of the times at which each part was added. Any part held for longer than 15 minutes counts as 15 minutes old. Adding to a position therefore neither restarts its holding time nor lets a large new trade benefit from the age of a small old one. |
 | The node publishes each command it sequences with the events it produced, and the enclave signs a Merkle root over the whole state at each checkpoint, so anyone can replay the log and check the state they are shown. | The trading server publishes every instruction it processes, together with its effects. At each checkpoint the enclave signs a fingerprint of the entire state, a Merkle root. Anyone can replay the published record and confirm that the state they are shown is the one the rules produce. |
 
 ### Words to use
@@ -224,7 +224,9 @@ operator follows in order stay together on one page.
 - **Inventories.** Never list every file, test, script, alert or config key. Name the few the reader
   needs, and link the directory or reference that holds the rest.
 - **Internal references.** Never give an issue number, a decision id, a pull request, a branch, a
-  review round, a finding id or an audit label. If a fact matters, state the fact.
+  review round, a finding id or an audit label. If a fact matters, state the fact. Another project's
+  identifiers and dates, such as a security advisory's id in a research write-up, are sources and
+  stay.
 - **How the project is run.** Never describe waves, milestones, agent workflow, review loops or
   session notes. The rules a contributor meets go in the contribution section, one sentence each,
   and everything else stays in `agents/`.
@@ -395,8 +397,10 @@ sentence of more than 30 words, each paragraph or list item of more than five li
 contraction. It also reports each commit hash that is not a link, and each protocol version told as
 history.
 
-The check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this
-skill forbids as a code span when a page must quote it. Run the check on any page:
+A commit hash is 7 to 40 hexadecimal digits after the word "commit", or a mix of digits and letters
+outside a code span. A digest, or a name such as `ed25519`, therefore passes in a code span. The
+check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this skill
+forbids as a code span when a page must quote it. Run the check on any page:
 
 ```shell
 python3 -I scripts/check-prose.py <page>
@@ -409,7 +413,8 @@ clear, so a reviewer still reads the page against the list below.
 ## Check before it lands
 
 A reviewer reads every public page that a change adds or edits against this list. A page that fails
-an item is a Medium finding.
+an item is a Medium finding, except a dropped or changed fact, figure or limit, which is at least
+High ([severity](../agent-code-review/references/severity.md)).
 
 - [ ] The first line says what this is, in words a stranger understands.
 - [ ] A reader can find their case from the headings alone.

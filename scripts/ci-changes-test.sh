@@ -46,7 +46,7 @@ case_() {
 
 case_ pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
 case_ pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
-case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/a-new-crate/README.md
+case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md
 case_ pull_request "rust prose" ops/runbooks/alerts.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py
@@ -195,12 +195,14 @@ case_ push "$every" README.md
 case_ schedule "$every" README.md
 case_ workflow_dispatch "$every" README.md
 # Every page the prose check lists runs it when a pull request changes the page.
+pages=$(python3 -I "$root/scripts/check-prose.py" --list)
+[[ -n "$pages" ]] || { echo "FAIL the prose check lists no page"; failed=1; }
 while read -r page; do
   : > "$tmp/output"
   FILES="$page" PATH="$tmp/bin:$PATH" EVENT=pull_request BASE=base HEAD=head SHA=group \
     GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null
   if grep -qx "prose=true" "$tmp/output"; then echo "ok   $page runs prose"; else echo "FAIL $page does not run prose"; failed=1; fi
-done < <(python3 -I "$root/scripts/check-prose.py" --list)
+done <<< "$pages"
 # range <event> <expected range, or nothing for no diff>
 range() {
   case_ "$1" "$every" a-path-no-arm-names > /dev/null

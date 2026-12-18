@@ -146,7 +146,9 @@ jobs:
                 scripts/check-prose.py) areas+=" prose ci_changes" ;;
                 scripts/check-prose-test.sh) areas+=" prose" ;;
                 # The public pages, any of which the prose check may list, and which nothing else reads.
-                README.md | SECURITY.md | docs/* | research/*/README.md | image/README.md | crates/*/README.md)
+                README.md | SECURITY.md | docs/* | research/*/README.md | image/README.md | crates/core/README.md \
+                  | crates/node/README.md | crates/verify/README.md | crates/verify-wasm/README.md \
+                  | crates/wire/README.md)
                   areas+=" prose" ;;
                 # Read by no build, test, scenario, or image.
                 agents/* | AGENTS.md | CLAUDE.md | research/* | scripts/seed-relay-fixtures.sh \

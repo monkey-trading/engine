@@ -44,11 +44,12 @@ title: Front matter that runs on far past thirty words is left out, because fron
 
 The study measured its proofs at commit [3d2fdb356](https://github.com/monkey-trading/engine/commit/3d2fdb356)
 and protocol version V111. Logs at protocol version V98 and later share a family's volume tier. The
-address is 0x4242424242424242 and the link is https://example.com/deadbeef1234567/page. Words such as
+address is 0xdeadbeef1234 and the link is https://example.com/deadbeef1234567/page. Words such as
 facade and deadbeef are not hashes, nor are 1000000 and the decimals 0.9 and 14.4, as e.g. here.
 $thirty.
 
 - A list item, with SP1's proofs, the users' orders and \`a code span that holds it's and from V90\`.
+- Code spans hold digests and names, such as \`e3b0c442\` and \`ed25519\`, which are not commits.
 - $thirty.
 
 \`\`\`shell
@@ -64,6 +65,17 @@ another fence that isn't prose either, from V90
 
 <!-- A comment that isn't prose,
 from V90. -->
+
+<img alt=\"A picture that isn't prose\" src=\"picture.png\">
+
+[it's a link]: https://example.com/a
+
+One.
+Two.
+Three.
+Four.
+Five.
+___
 
 > A quotation of five lines is prose.
 > It is the second line.
@@ -82,6 +94,21 @@ expect sentence-split 1 "1: sentence of 31 words, over 30: One two three four fi
 expect sentence-end 0 "" "$thirty. $thirty! $thirty? ($thirty.) Next."
 
 expect url-end 0 "" "Read the [audits](https://example.com/audits). $thirty. See https://example.com/x. $thirty."
+
+expect sentence-ends-on-unit 0 "" "The run took 25 ms. $thirty. It lists files, logs, etc. $thirty."
+
+expect reference-links 0 "" "Measured at [3d2fdb356][measured], [d5cd3f64a][] and [4c370bb].
+
+[measured]: https://github.com/monkey-trading/engine/commit/3d2fdb356
+[d5cd3f64a]: https://github.com/monkey-trading/engine/commit/d5cd3f64a
+[4c370bb]: https://github.com/monkey-trading/engine/commit/4c370bb"
+
+expect table-without-pipes 0 "" "Head one | Head two, which isn't prose
+--- | ---
+$thirty $thirty | cell
+row | cell
+row | cell
+row | cell"
 
 expect abbreviation 1 "1: sentence of 31 words, over 30: One two three four five six ..." "$twenty_nine e.g. Two."
 
@@ -109,7 +136,8 @@ expect quote 1 "1: paragraph of 6 lines, over 5" "> One.
 > Five.
 > Six."
 
-for contraction in "it's" "don't" "can't" "won't" "you'd" "we're" "I'm" "you'll" "they've" "that's" "isn’t"; do
+for contraction in "it's" "don't" "can't" "won't" "you'd" "we're" "I'm" "you'll" "they've" "that's" "isn’t" \
+  "when's" "why’s"; do
   expect "contraction-$contraction" 1 "2: contraction: $contraction" "First line.
 The rule $contraction apply."
 done
@@ -117,12 +145,15 @@ done
 expect hash 1 "2: commit hash that is not a link: 3d2fdb356" "First line.
 Measured at commit 3d2fdb356 on the host."
 expect hash-in-code 1 "1: commit hash that is not a link: d5cd3f64a" "Measured at commit \`d5cd3f64a\`."
+expect hash-digits 1 "1: commit hash that is not a link: 1234567" "Measured at commit \`1234567\`."
+expect hash-letters 1 "1: commit hash that is not a link: deadbeef" "Measured at commit deadbeef."
 expect hash-full 1 "1: commit hash that is not a link: 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9" \
   "At 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9."
 
 for phrase in "from V113" "since \`V90\`" "From protocol version V98" "before protocol versions V110" "until V40" \
-  "as of V55" "prior to V22" "starting with V60" "pre-V90" "post-V90" "V90 onwards" "V39 changed"; do
-  flat="${phrase//\`/}"
+  "as of V55" "prior to V22" "starting with V60" "pre-V90" "post-V90" "V90 onwards" "V39 changed" \
+  "from **V91**" "since _V92_" "added in V93" "introduced in protocol version V94"; do
+  flat="${phrase//[\`*_]/}"
   expect "history-${flat// /-}" 1 "1: protocol version told as history: $flat" "The rule applies $phrase here."
 done
 
