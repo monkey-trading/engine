@@ -526,6 +526,10 @@ Known limits:
   each further 2 seconds of such books, with backoff.
 - Every part of this bound rests on the rate of the monotonic clock, as
   [the enclave's clock](#the-enclaves-clock) describes.
+- A futures market's chart history before its log begins is seeded from a provider's bars, shifted by the roll
+  gaps measured on the provider's own minute closes. The engine measured its recorded gaps on its quotes. Seeded
+  buckets can therefore differ from the log's adjustment by the difference of the two measurements. They are marked
+  `seeded_from_provider`, a log mark replaces them, and nothing the engine trades on reads them.
 
 ## The published log
 

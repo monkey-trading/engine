@@ -229,6 +229,40 @@ fn a_listing_starts_on_the_last_contract_whose_roll_time_has_passed() {
     assert_eq!((futures.contract.as_str(), futures.adjustment), ("ESH7", f("0")));
 }
 
+/// A listing that names earlier contracts, whose roll times have passed, starts on the one in force and rolls only
+/// forward: the earlier ones are never the front or the next, take no quote, and the first roll is onto the next.
+#[test]
+fn earlier_contracts_with_passed_roll_times_never_serve_the_index() {
+    let mut h = Harness::v21();
+    let start = common::start();
+    let day = 86_400_000;
+    let contracts = vec![
+        contract("ESU6", &rfc3339(start - 90 * day)),
+        contract("ESZ6", &rfc3339(start - 2 * day)),
+        contract("ESH7", &rfc3339(start - 1)),
+        contract("ESM7", &rfc3339(start + ROLL_AFTER_MS)),
+    ];
+    h.operator_admin(AdminCommand::UpsertMarket(MarketSpec { contracts, ..spec() }));
+    let market = &h.engine.markets()[&US500];
+    let futures = market.futures.as_ref().expect("priced from futures");
+    assert_eq!((futures.contract.as_str(), futures.adjustment), ("ESH7", f("0")), "the last one in force");
+    assert_eq!(market.next_contract().map(|next| next.contract.as_str()), Some("ESM7"));
+    // An earlier contract's quote moves nothing and rolls nothing, whatever its time says.
+    for earlier in ["ESU6", "ESZ6"] {
+        let ev = h.cmd(prices(&h, earlier, &["5000", "5001"]));
+        assert!(!ev.iter().any(|e| matches!(e, Event::MarketRolled { .. })), "{earlier}: {ev:?}");
+        assert!(h.engine.markets()[&US500].quotes.is_empty(), "{earlier} is not the front's");
+    }
+    h.cmd(prices(&h, "ESH7", &["6000", "6001"]));
+    assert_eq!(index(&h), Ok(f("6000.5")));
+    h.advance_to(h.ts + ROLL_AFTER_MS);
+    h.cmd(prices(&h, "ESH7", &["6000", "6001"]));
+    let ev = h.cmd(prices(&h, "ESM7", &["6040", "6041"]));
+    let rolled = Event::MarketRolled { market: US500, contract: "ESM7".into(), adjustment: f("-40") };
+    assert!(ev.contains(&rolled), "{ev:?}");
+    assert_eq!(index(&h), Ok(f("6000.5")));
+}
+
 #[test]
 fn futures_contracts_need_v21_and_must_be_named_once_in_roll_order() {
     let mut h = Harness::v17();

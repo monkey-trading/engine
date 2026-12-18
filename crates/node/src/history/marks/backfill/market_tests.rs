@@ -234,6 +234,7 @@ fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
         interval: Duration::from_millis(250),
         mock_mids: Vec::new(),
         venues: Some(VenuesSection {
+            quoted_from: None,
             timeout: Duration::from_secs(10),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),

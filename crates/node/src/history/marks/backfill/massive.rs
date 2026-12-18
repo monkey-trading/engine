@@ -73,7 +73,7 @@ pub(super) async fn bars(
     for _ in 0..MAX_PAGES {
         let page = vendor.get(&url, &span, &mut between).await?;
         candles.extend(parse(&page, kind).with_context(|| format!("parsing {span}"))?);
-        match page.get("next_url").and_then(Value::as_str) {
+        match super::vendor::cursor(&page, "next_url")? {
             Some(next) => url = Url::parse(next).context("the next page's URL")?,
             None => return Ok(candles),
         }

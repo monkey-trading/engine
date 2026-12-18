@@ -273,6 +273,9 @@ provider = "venues"
 interval = "200ms"
 
 [feeds.venues]
+# Contracts a later one replaced at or before this are not asked of a venue: the genesis lists the earlier contracts
+# for the price history's backfill alone. No later than the time the log's genesis is sequenced at.
+quoted_from = "2026-12-01T00:00:00Z"
 timeout = "10s"
 reconnect_min = "500ms"
 reconnect_max = "30s"

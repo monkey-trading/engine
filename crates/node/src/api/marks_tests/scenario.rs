@@ -220,6 +220,7 @@ fn feeds() -> FeedsSection {
         interval: ms(250),
         mock_mids: Vec::new(),
         venues: Some(VenuesSection {
+            quoted_from: None,
             timeout: ms(10_000),
             reconnect_min: ms(500),
             reconnect_max: ms(30_000),

@@ -470,6 +470,8 @@ mod api_tests;
 #[cfg(test)]
 mod custody_tests;
 #[cfg(test)]
+mod feeds_cutoff_tests;
+#[cfg(test)]
 mod feeds_tests;
 #[cfg(test)]
 mod key_pair_tests;

@@ -140,6 +140,7 @@ fn a_production_build_refuses_a_vendor_backfill_without_its_key() {
     massive.api_key_secret = Some(secret("massive_api_key"));
     let ms = std::time::Duration::from_millis;
     cfg.feeds.venues = Some(VenuesSection {
+        quoted_from: None,
         timeout: ms(10_000),
         reconnect_min: ms(500),
         reconnect_max: ms(30_000),
@@ -184,6 +185,7 @@ fn a_vendor_backfill_with_connections_naming_different_keys_is_refused() {
         conn
     };
     cfg.feeds.venues = Some(VenuesSection {
+        quoted_from: None,
         timeout: ms(10_000),
         reconnect_min: ms(500),
         reconnect_max: ms(30_000),

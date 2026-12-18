@@ -443,7 +443,7 @@ fn with_connection(connection: &str) -> NodeConfig {
 
 /// The committed dev config with `VENDORS` after its crypto venues: Coinbase and Kraken
 /// at indices 0 and 1, then Massive's three feeds and TraderMade.
-fn with_vendors() -> NodeConfig {
+pub(super) fn with_vendors() -> NodeConfig {
     let dev = std::fs::read_to_string(DEV).unwrap();
     let (head, tail) = dev.split_once("\n[time]\n").expect("dev.toml has a [time] section");
     toml::from_str(&format!("{head}\n{VENDORS}\n[time]\n{tail}")).unwrap()

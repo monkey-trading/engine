@@ -69,6 +69,10 @@ impl NodeConfig {
     /// log carries: a market listed or relisted after genesis is left to the `market_unfed`,
     /// `market_no_price`, and `futures_roll_overdue` alerts, and a release after a relisting that
     /// lowers `min_sources` or rolls past a contract still keeps what genesis needs.
+    ///
+    /// A futures market's contract that a later one in its list replaced at or before `[feeds.venues] quoted_from`
+    /// is exempt, as it serves only the price history's backfill. The cutoff is the config's own, so no clock is read
+    /// and a host's cannot skip the check for a contract still in force; with none set every contract is asked.
     /// Error cases:
     /// - `production` is set and an instrument a genesis market's listing names is quoted by fewer
     ///   venues than its `min_sources` (see `venues_quoting`)
@@ -76,6 +80,7 @@ impl NodeConfig {
         if !production {
             return Ok(());
         }
+        let cutoff = self.feeds.venues.as_ref().and_then(|venues| venues.quoted_from).map(|at| at.timestamp_millis());
         // The mock feed's sources are refused by `refuse_mocks`, and none of them is a venue.
         let connections = match (&self.feeds.venues, self.feeds.provider) {
             (Some(venues), FeedProvider::Venues) => venues.connections.as_slice(),
@@ -89,8 +94,11 @@ impl NodeConfig {
             .filter(|market| market.knock_out.is_none())
             .flat_map(|market| {
                 let (id, symbol, needed) = (market.id, &market.symbol, market.price_rules.min_sources);
-                venues_quoting(connections, market).into_iter().filter(move |(_, by)| by.len() < needed).map(
-                    move |(contract, by)| {
+                let live = left_in_force(market, cutoff);
+                venues_quoting(connections, &live)
+                    .into_iter()
+                    .filter(|(_, by)| by.len() < needed)
+                    .map(|(contract, by)| {
                         let contract = contract.map(|c| format!(" contract {c}")).unwrap_or_default();
                         let names: Vec<&str> = by.iter().copied().collect();
                         let has = if by.is_empty() {
@@ -99,8 +107,8 @@ impl NodeConfig {
                             format!("{} ({})", by.len(), names.join(", "))
                         };
                         format!("market {id} ({symbol}){contract} has {has} of {needed}")
-                    },
-                )
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         ensure!(
@@ -459,4 +467,12 @@ pub(super) fn resolved(path: &std::path::Path) -> anyhow::Result<std::path::Path
     }
     let real = existing.canonicalize().with_context(|| format!("resolving {}", existing.display()))?;
     Ok(rest.iter().rev().fold(real, |path, name| path.join(name)))
+}
+
+/// `market`'s listing with a futures market's contracts cut to the one in force at `cutoff`, the last whose roll time
+/// is at or before it, and those after it; all of them with no cutoff.
+fn left_in_force(market: &engine_core::market::MarketSpec, cutoff: Option<Millis>) -> engine_core::market::MarketSpec {
+    let start = cutoff
+        .map_or(0, |cutoff| market.contracts.iter().rposition(|c| c.from.timestamp_millis() <= cutoff).unwrap_or(0));
+    engine_core::market::MarketSpec { contracts: market.contracts[start..].to_vec(), ..market.clone() }
 }

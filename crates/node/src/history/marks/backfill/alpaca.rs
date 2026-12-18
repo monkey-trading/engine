@@ -48,7 +48,7 @@ pub(super) async fn bars(
         }
         let page = vendor.get(&url, &span, &mut between).await?;
         candles.extend(parse(&page).with_context(|| format!("parsing {span}"))?);
-        match page.get("next_page_token").and_then(Value::as_str) {
+        match super::vendor::cursor(&page, "next_page_token")? {
             Some(next) => token = Some(next.to_owned()),
             None => return Ok(candles),
         }
