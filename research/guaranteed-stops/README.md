@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Guaranteed stops
 
 A guaranteed stop closes a position at its level even when the price gaps through it. The house is
