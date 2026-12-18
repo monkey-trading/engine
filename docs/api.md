@@ -1845,8 +1845,8 @@ the engine refuses produces `withdrawal_rejected` with one of these reasons:
 | `sub_account_refused` | The account is a sub-account, whose cash leaves through its owner's main account. |
 | `access` | Screening refused the account. |
 
-The server refuses a withdrawal signed for a sub-account before it reaches the log, with 403 `a
-sub-account withdraws through its owner's account`.
+The server refuses a withdrawal signed for a sub-account before it reaches the log, with 403
+`a sub-account withdraws through its owner's account`.
 
 ### The queue
 
