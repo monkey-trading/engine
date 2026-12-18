@@ -112,15 +112,14 @@ def setext_lines(lines):
     return numbers
 
 
-def blocks(lines, unclosed):
-    """Yields each paragraph or list item of prose as a list of (line number, text).
+def blocks(lines, unclosed, skip=0):
+    """Yields each paragraph or list item of prose as a list of (line number, text), past the first
+    `skip` lines, which front matter may follow.
 
     The line of a code fence still open at the end of the page is left in `unclosed`."""
     block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
     tables = table_lines(lines)
     headings = setext_lines(lines)
-    # The marker, on the first line, comes before any front matter.
-    skip = 1 if lines[:1] == [MARKER] else 0
     front = lines[skip : skip + 1] == ["---"] and "---" in (line.strip() for line in lines[skip + 1 :])
     for number, line in enumerate(lines, 1):
         if number <= skip:
@@ -220,10 +219,12 @@ def one_word(match):
 def check(path, text):
     """Returns the page's findings as `path:line: message` strings."""
     findings, unclosed = [], []
+    # The marker, on the first line, comes before any front matter.
+    skip = 1 if text.split("\n", 1)[0].rstrip("\r") == MARKER else 0
     text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
     labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
-    for block in blocks(text.splitlines(), unclosed):
+    for block in blocks(text.splitlines(), unclosed, skip):
         starts, offset = [], 0
         for number, line in block:
             starts.append((offset, number))
@@ -283,7 +284,7 @@ def marked_pages(root):
     each that cannot be read. Raises `OSError` or `subprocess.CalledProcessError` when git cannot
     list the files."""
     tracked = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"], capture_output=True, check=True
+        ["git", "-C", str(root), "ls-files", "-z", "--deduplicate", "--", "*.md"], capture_output=True, check=True
     ).stdout.decode("utf-8", "surrogateescape")
     pages, unreadable = [], []
     marker = MARKER.encode()
@@ -291,11 +292,16 @@ def marked_pages(root):
         try:
             with open(root / name, "rb") as page:
                 first = page.readline()
+        except FileNotFoundError:
+            # Deleted from the work tree, though the index still lists it.
+            continue
         except OSError as error:
             unreadable.append(f"{name}: cannot read: {error}")
             continue
         if first in (marker, marker + b"\n", marker + b"\r\n"):
             pages.append(name)
+        elif b"prose-check" in first:
+            unreadable.append(f"{name}: the first line is not the marker {MARKER} alone")
     return pages, unreadable
 
 
