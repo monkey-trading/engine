@@ -4,13 +4,14 @@
 //! 1. An owner opens two sub-accounts and funds one, the owner, the sub-account and a second wallet trade BTC, the
 //!    owner rests an ETH limit, and the second wallet bets on a BTC daily strike once the operator sets a level.
 //! 2. `V113` activates and writes the count leaf of each account with orders, markouts or bets, one account a unit.
-//! 3. The book trades on: the sub-account adds, prices take the markouts due and fill the limit, the second wallet
-//!    bets again and the owner withdraws.
+//! 3. The book trades on: BTC is priced each second, which gives it a markout spread, the sub-account adds, prices
+//!    take the markouts due and fill the limit, the second wallet bets again and the owner withdraws.
 //! 4. `engine replay --micro-steps --witness` runs every unit from `V113` on again from a pruned witness of the list
 //!    an honest side posts, padded with a genuine account and an address that holds none, to the claim the whole
 //!    replay reaches; it refuses only units that change custody state.
-//! 5. Witnesses each missing an owner, an order, a markout, a markout spread, a bet holding and a queued withdrawal
-//!    are refused, or reach the same claim.
+//! 5. Witnesses each missing an owner, an order, a position, a request nonce, a markout, a markout spread, a bet holding
+//!    and a queued withdrawal are refused, or reach the same claim, outside the activation's units, which only a whole
+//!    witness proves.
 //! 6. The public log replays, and a restart recovers its root.
 
 use engine_core::binary::VolChange;
@@ -23,7 +24,7 @@ use super::super::levels::{levels, market, order};
 use super::super::spreads::{Operator, price};
 use super::super::sub_accounts::{factory, open, transfer};
 use super::super::*;
-use super::{accepted, id, levels_node_at, restart};
+use super::{accepted, id, levels_node_at};
 use crate::clock::Clock;
 use crate::micro_steps::witness::{MemberKind, Omitted, omit_each, replay};
 
@@ -63,6 +64,12 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     assert_eq!(activated.unwrap(), [Event::AdminApplied]);
 
     println!("==> 3. the book trades on under V113");
+    // A price each second gives BTC's index changes a markout spread.
+    for step in 1..=5 {
+        wait(&node, 1_000).await;
+        price(&node, BTC, &format!("{}", 100_000 + step * 10)).await;
+    }
+    price(&node, BTC, "100000").await;
     fill_for(&node, &owner, first, (BTC, Side::Buy, "0.05"), "100000").await;
     wait(&node, HORIZON_MS as u64 + 1_000).await;
     price(&node, BTC, "100200").await;
@@ -81,10 +88,14 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     println!("{commands} commands, {proved} units from witnesses, {custody} custody units refused");
     assert!(proved > 100, "{proved} units from witnesses");
 
-    println!("==> 5. witnesses missing an owner, an order, a markout, a spread, a bet and a withdrawal are refused");
+    println!(
+        "==> 5. witnesses missing an owner, an order, a position, a nonce, a markout, a spread, a bet or a withdrawal"
+    );
     let kinds: Vec<MemberKind> = vec![
         ("an owner", |path| matches!(path, [set, _] if set == "accounts")),
         ("an order", |path| matches!(path, [set, _, inner, _] if set == "accounts" && inner == "orders")),
+        ("a position", |path| matches!(path, [set, _, inner, _] if set == "accounts" && inner == "positions")),
+        ("a request nonce", |path| matches!(path, [set, _] if set == "request_nonces")),
         ("a markout", |path| matches!(path, [set, _] if set == "markouts")),
         ("a markout spread", |path| matches!(path, [set, _] if set == "markout_spreads")),
         ("a bet holding", |path| matches!(path, [set, _, inner, _] if set == "accounts" && inner == "binaries")),
@@ -101,7 +112,27 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
-    assert_eq!(restart(&mut node, &genesis).await, replayed.state_root());
+    let policy = node.state.query(|engine| engine.access_policy().cloned()).await.unwrap();
+    let (operator, clock, dir) = (node.state.operator, node.clock.clone(), node.dir.clone());
+    let sequencer = node.tasks.remove(1);
+    sequencer.abort();
+    let _ = sequencer.await;
+    // The log records the sub-account factory, which the restarted node's config names too.
+    let cfg = crate::sequencer::SequencerConfig {
+        access_policy: policy,
+        chain_id: 31_337,
+        vault: VAULT,
+        operator,
+        clock,
+        genesis: crate::sequencer::genesis_commands(&genesis),
+        sub_account_factory: Some(factory()),
+        ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
+    };
+    let mut recovered = Sequencer::recover(cfg, Arc::new(EnclaveKey::test_key()), broadcast::channel(16).0, {
+        mpsc::unbounded_channel().0
+    })
+    .unwrap();
+    assert_eq!(recovered.state_root(), replayed.state_root());
     println!("PASS: every unit from V113 on runs from its pruned witness, and witnesses missing a member are refused");
 }
 

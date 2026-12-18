@@ -53,7 +53,7 @@ impl Sequencer {
     /// - the log cannot be written
     /// - the engine refuses either command
     pub(super) fn activate_hybrid_operator(&mut self, ts: Millis) -> anyhow::Result<()> {
-        let latest = latest_for(self.operator);
+        let latest = self.latest_own();
         if !self.required.is_empty() || self.engine.protocol_version() >= latest || latest < HYBRID_OPERATOR_FROM {
             return Ok(());
         }
@@ -75,6 +75,16 @@ impl Sequencer {
             }
         }
         Ok(())
+    }
+
+    /// The newest version the node activates on its own: its operator's (`latest_for`), or below it a test's cap.
+    fn latest_own(&self) -> ProtocolVersion {
+        let latest = latest_for(self.operator);
+        #[cfg(test)]
+        if let Some(cap) = self.activates_up_to {
+            return cap.min(latest);
+        }
+        latest
     }
 
     /// Records the config's ML-DSA-65 key id at `ts` when the log can take it there (`pq_key_record`): first a `Tick` at

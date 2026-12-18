@@ -97,6 +97,7 @@ fn padding(engine: &Engine, list: &[Listed]) -> Vec<Listed> {
 /// - the log cannot be read, or a command fails `witness_command`
 /// - the state at a checkpoint does not have its root
 pub(crate) fn replay(path: &Path, mut report: impl FnMut(&Witnessed)) -> anyhow::Result<u64> {
+    quiet_missing();
     let dir = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?.is_dir();
     let (mut lead, mut whole) = (Engine::new(), Engine::new());
     let mut commands = 0;
@@ -126,6 +127,21 @@ pub(crate) fn replay(path: &Path, mut report: impl FnMut(&Witnessed)) -> anyhow:
         log::read_file(path, &mut visit)?;
     }
     Ok(commands)
+}
+
+/// Keeps off the output the panics a step ends with when its witness left out what it reads (`witness::Missing`),
+/// which a builder widening a witness meets as it goes, passing every other panic to the hook in place before. The
+/// hook is the process's, set once.
+fn quiet_missing() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let earlier = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().downcast_ref::<engine_core::witness::Missing>().is_none() {
+                earlier(info);
+            }
+        }));
+    });
 }
 
 /// `engine replay --micro-steps --witness`: prints each command's units proved from witnesses, then the totals.
@@ -175,6 +191,7 @@ pub(crate) fn omit_each(
     kinds: &[MemberKind],
 ) -> anyhow::Result<std::collections::BTreeMap<&'static str, Omitted>> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    quiet_missing();
     let mut omitted: std::collections::BTreeMap<&'static str, Omitted> = std::collections::BTreeMap::new();
     let (mut lead, mut whole) = (Engine::new(), Engine::new());
     let mut visit = |entry: LogEntry| -> anyhow::Result<()> {
@@ -183,10 +200,13 @@ pub(crate) fn omit_each(
         let (input, chunked) = input_of(&command)?;
         let init = || Continuation::init(seq, command.sequenced.ts, input.commitment(), chunked);
         let (mut ahead, mut behind) = (init(), init());
+        // The activation's units count each account's orders and markouts, which nothing committed before bounds, so
+        // they are sound only against a whole witness and no omission is tried there.
+        let activating = whole.protocol_version() < ProtocolVersion::V113;
         while behind.halted().is_none() {
             let report;
             (ahead, report) = lead.step(ahead, &input)?;
-            if whole.protocol_version() >= ProtocolVersion::V113 {
+            if !activating && whole.protocol_version() >= ProtocolVersion::V113 {
                 whole.state_root();
                 let (list, keep) = honest_lists(&whole, command.sequenced.ts, &report.reads);
                 if let Ok((witness, outcome)) = Builder::new(&whole).prove(&behind, &input, [list, Vec::new()], keep) {

@@ -1608,7 +1608,8 @@ an index: load only the rule whose hint matches the current action.
   `dev-witness.sh`, the V113 witness on a dev node on deterministic time: a family, a second wallet, a resting limit and
   bets under V112, the activation writing each account's count leaf one a unit, trading on, every unit from V113 on run
   again from a pruned, padded witness (`engine replay --micro-steps --witness`), witnesses missing an owner, an order, a
-  markout, a spread, a bet and a queued withdrawal refused, and a replay and a restart;
+  position, a request nonce, a markout, a spread, a bet and a queued withdrawal refused outside the activation's units, which only a whole witness
+  proves, and a replay and a restart;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -2243,8 +2244,9 @@ Run from the repo root:
 - Witness dev scenario: `./scripts/dev-witness.sh` (needs only Cargo; a dev node on deterministic time whose log starts
   under `V112` trades with a sub-account family, a resting limit, markouts and bets, activates `V113`, trades on, then
   `engine replay --micro-steps --witness` runs every unit from `V113` on from a pruned, padded witness to the whole
-  replay's claim, witnesses missing an owner, an order, a markout, a spread, a bet and a queued withdrawal are refused,
-  and the log replays and a restart recovers its root)
+  replay's claim, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a
+  queued withdrawal are refused outside the activation's units, which only a whole witness proves, and the log replays and a restart recovers its
+  root)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

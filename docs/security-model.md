@@ -1529,9 +1529,10 @@ under families, gives the same result. The argument differs by the kind of step.
   account and with whole families give the same claim. Those tests cannot cover every state.
 - A step that changes custody state is refused. The exit terms at every root are computed from every receipt above
   the finalised frontier, which a witness cannot carry, until those indexes are committed to the root.
-- The step that writes an account's counts for the first time reads orders that nothing committed before counts. A
-  witness that leaves out one of the account's orders gives a wrong count, so that step is sound only against a
-  witness of the whole state. A log that starts under the current rules has no such step with any account to count.
+- The step that writes an account's counts for the first time reads the account's orders and pending markouts, which
+  nothing committed before the counts bounds. A witness that leaves out one of them gives a wrong count, so that step
+  is sound only against a witness of the whole state. A log that starts under the current rules has no such step with
+  any account to count.
 - A step that reads a bet holding, a trailing-stop peak or a pending markout that the witness left out ends without
   a result instead of returning an error. Either way, no proof can be made from that witness.
 

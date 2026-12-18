@@ -4,11 +4,13 @@
 #   1. an owner opens two sub-accounts and funds one, the family and a second wallet trade BTC, the owner rests an ETH
 #      limit, and the second wallet bets on a BTC daily strike;
 #   2. V113 activates and writes each account's count leaf, one account a unit;
-#   3. the book trades on: an add, the markouts falling due, the limit filling, a second bet and a withdrawal;
+#   3. the book trades on: BTC priced each second, an add, the markouts falling due, the limit filling, a second bet
+#      and a withdrawal;
 #   4. `engine replay --micro-steps --witness` runs every unit from V113 on again from a pruned witness of the list an
 #      honest side posts, padded with a genuine account and an address that holds none, to the whole replay's claim;
-#   5. witnesses missing an owner, an order, a markout, a markout spread, a bet holding and a queued withdrawal are
-#      refused or reach the same claim;
+#   5. witnesses missing an owner, an order, a position, a request nonce, a markout, a markout spread, a bet holding
+#      and a queued withdrawal are refused or reach the same claim, outside the activation's units, which only a whole
+#      witness proves;
 #   6. the public log replays, and a restart recovers its root.
 # Passes with `PASS: every unit from V113 on runs from its pruned witness, and witnesses missing a member are refused`.
 set -euo pipefail
