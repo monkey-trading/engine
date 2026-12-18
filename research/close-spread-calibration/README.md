@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Close-spread ceilings
 
 The engine caps, for each market, the spread that closing a position can pay, whatever the operator
