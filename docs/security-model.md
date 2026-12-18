@@ -3453,9 +3453,9 @@ signing key's command must end on its clean seal.
 
 A posted log head, the liveness rule's tip and a member's confirmation name only a command that a
 `pq` seal follows with no command between. This rule applies once the log shows that the signing key
-seals. It shows that once a seal of the signing key verifies, or once a key of the signing key is
-adopted. A `signer` entry's candidate key, or a seal that no key verified, does not count, because a
-host or a mirror can make one.
+seals. It shows that once a seal of the signing key verifies, or once an ML-DSA key for the signing
+key is adopted. A `signer` entry's candidate key, or a seal that no key verified, does not count,
+because a host or a mirror can make one.
 
 A promotion goes on from the outgoing signing key's last such seal, which keeps every run end in the
 log sealed. The promoted member cuts its copy back to it, dropping the failed operator's commands
