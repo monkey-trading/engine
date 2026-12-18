@@ -543,9 +543,9 @@ A classical release, below, is a release that does not support the operator's ML
 - A close-out closes one step at a time. Each step closes the position or group that restores the
   account with the least value of positions closed. A group's positions close together while all of
   them can trade.
-- After a price move, the account is restored once its equity reaches its close-out level. At the
-  start of a weekend closure, it is restored once its equity meets the whole requirement with the
-  weekend margins.
+- At the start of a weekend closure, an account is restored once its equity meets the whole
+  requirement with the weekend margins. At every other check, it is restored once its equity reaches
+  its close-out level.
 - Each step is assessed at the stress level and the volume tier at which its own trades execute. A
   group's later positions are assessed at the house's net asset value and at the volume tier, both
   as the group's earlier trades leave them. The net asset value is valued at the marks.
@@ -2502,8 +2502,9 @@ Known limits:
 - A proposal opens only while rotation is on and a rotation set applies. Only a member of that set
   proposes it.
 - A proposal takes votes from the members of the rotation set in which it opened, at the weights
-  that the set adopted. It takes votes only while rotation is on, and only until its window closes.
-  It passes when the yes weight first passes two thirds.
+  that the set adopted. It takes votes only while rotation is on. It also takes them only until its
+  window closes.
+- A proposal passes when the yes weight first passes two thirds.
 - A proposal can therefore pass after a later set with no members has taken effect. The engine
   records the pass while rotation is on and any set applies, with members or none.
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
@@ -2518,12 +2519,12 @@ Known limits:
 - Arbitrum's sequencer may set block times ahead of the engine's, within the limit that the chain
   allows it. The minter then releases the reward periods that end in that lead before the engine
   allocates them, and a false root could mint them early.
-- The quorum alone stands behind a window's range read for a block from which it returns no event.
-- A strict majority of providers may have log backends that lag behind their own header at the
-  window's end. If they all return a range that omits every event of one block, the mirror passes
-  that block.
-- Reading every block's header, whose logs bloom flags any mirrored event, would catch such a missing
-  event, at one header read per Arbitrum block.
+- A window's range read stands on the custody quorum alone for a block in which it returns no event.
+  A strict majority of providers may have log backends that lag behind their own header at the
+  window's end. If they all return the same range, without any of one block's events, the mirror
+  passes that block.
+- Reading every block's header, whose logs bloom flags any mirrored event, would catch an event that
+  such lagging providers leave out, at one header read per Arbitrum block.
 
 ## Binary options
 
@@ -4024,8 +4025,7 @@ Known limits:
   close counts in full.
 - Enough such stake behind one candidate can make the quorum for an election close that adopts that
   candidate by votes. That candidate is the whole set only if the stake also dilutes every other
-  candidate below the eligibility share. That candidate then holds every turn for as long as that
-  set is in effect.
+  candidate below the eligibility share. Every turn drawn from that set then names that candidate.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality. So does the handover
