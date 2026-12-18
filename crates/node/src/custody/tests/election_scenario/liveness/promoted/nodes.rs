@@ -316,9 +316,11 @@ fn write_config(
     cfg["operator"]["rotation_enabled"] = true.into();
     let public = admin.verifying_key().to_sec1_point(false);
     cfg["operator"]["public_key"] = format!("0x{}", hex::encode(public.as_bytes())).into();
-    // A hybrid operator: its log reaches the versions from `V108`, which the rollback window of a promotion's cut needs.
+    // A hybrid operator, whose log reaches the versions from `V108`, and the dev genesis's pre-open windows, which
+    // the rollback of a promotion's cut opens.
     let dev: toml::Value = toml::from_str(&std::fs::read_to_string(DEV_CONFIG)?)?;
     cfg["operator"]["pq_public_key"] = serde_json::to_value(&dev["operator"]["pq_public_key"])?;
+    cfg["genesis"]["params"]["pre_open"] = serde_json::to_value(&dev["genesis"]["params"]["pre_open"])?;
     cfg["tee"]["use_published_mock_key"] = false.into();
     cfg["tee"]["sealing"] = json!({
         "dir": path_of("keys"),
