@@ -90,10 +90,12 @@ object whose `type` names it in snake case, such as `fill` or `order_rejected`. 
 
 At regular intervals the enclave signs a checkpoint. A checkpoint names a sequence number and the
 state root after that command. The state root is a Merkle root over the entire state, a fingerprint
-of it. The log also holds each withdrawal authorisation that the enclave signs. A message's place in
-the log is its offset, written `<seq>:<index>`. Index 0 is the command. Any checkpoint and
-withdrawal authorisations that the server wrote at the same sequence number take the following
-indexes, in the order in which it wrote them.
+of it.
+
+The log also holds each withdrawal authorisation that the enclave signs. A message's place in the
+log is its offset, written `<seq>:<index>`. Index 0 is the command. Any checkpoint and withdrawal
+authorisations that the server wrote at the same sequence number take the following indexes, in the
+order in which it wrote them.
 
 ### Errors
 
