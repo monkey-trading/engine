@@ -65,6 +65,15 @@ This page uses these terms:
   member's enclave seals, which a promotion can install as the vault's signing key.
 - **Handovers.** At a handover, the holder is the enclave that holds the keys, and the successor is
   the enclave that takes them. An admission is a signed approval of a successor's standby key.
+- **Self-bond.** A self-bond is the MONKEY that an operator candidate stakes on itself.
+- **Journal MAC.** A journal MAC is a message authentication code that the enclave writes into its
+  own log. Only the enclave can check it.
+- **Clean seal.** A command's clean seal is a `pq` seal that follows the command with no command
+  between.
+- **Blob.** An ML-DSA-65 key's blob is the expanded form of the key that the on-chain verifier
+  reads.
+- **Cut notice.** The senior notes' cut notice is the wait before a change of their terms that is
+  worse for holders takes effect.
 
 A log written under an earlier protocol version replays under that version's rules. Where a limit
 applies only to such a log, it says so, and the
@@ -291,16 +300,16 @@ A classical release, below, is a release that does not support the operator's ML
   - `engine admin` signs from a key file alone.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108. V108 does not activate before the id is recorded.
-- The engine records the id only beside the address that it names. It records it only while that
-  address is the current operator with no rotation pending, so the two halves never belong to
-  different keys.
+- The instruction that records the id names an address. The engine records the id only beside that
+  address, and only while that address is the current operator with no rotation pending. The two
+  halves therefore never belong to different keys.
 - The trading server first applies any handover that has come due, with a command of its own at the
   same time. That handover may move the key or leave a rotation pending. The server then records the
   id from the state that the handover leaves. It never records the id while the log runs daily
   turns.
-- Where votes govern the activation and no daily turns run, the trading server records the id right
-  before the vote's activation applies. A configuration that names no ML-DSA-65 key activates no
-  protocol version beyond V107.
+- When votes govern the activation, the trading server records the id right before the vote's
+  activation applies. It does so only while no daily turns run. A configuration that names no
+  ML-DSA-65 key activates no protocol version beyond V107.
 - The trading server will not start in three cases:
   - on a log that records another id for the configuration's address;
   - on a log at a protocol version beyond V107, under a configuration that names no ML-DSA-65 key;
@@ -977,9 +986,10 @@ A usable snapshot meets all of these conditions:
 
 - It is of the current format, which carries the replay state and the hybrid signature.
 - The log holds its checkpoint, signed by the address that the vault names at its sequence number,
-  and that signature verifies. That address is the signing key of the checkpoint that the vault
-  accepted there. Otherwise it is the signing key of the checkpoint that the vault finalized, on
-  which the snapshot rests. Under mock custody, it is the trading server's own key.
+  and that signature verifies. Where the vault accepted a checkpoint at that sequence number, that
+  address is the checkpoint's signing key. Where it accepted none, the address is the signing key of
+  the checkpoint that the vault finalized, on which the snapshot rests. Under mock custody, it is
+  the trading server's own key.
 - The snapshot's own signature is by the pair that the vault records for that checkpoint. The ECDSA
   signature must recover that address. The ML-DSA signature must verify under the key that the
   snapshot carries. That key's id must be the PQ key id of the signer epoch under which the vault
@@ -2463,8 +2473,8 @@ What the engine guarantees:
   and the noticed price-rule change that the limits below state.
 - The limits, steps, spreads, floors and caps move after a notice of seven days or a vote. A cap or
   ceiling that is lowered may take effect at once.
-- A fill pays the quote at the sequenced time, or the order's own limit, and never turns a holding
-  across zero. Its cost leaves the trader's cash, so a holder cannot lose more than it paid.
+- A fill executes at the quote at the sequenced time, or at the order's own limit, and never turns a
+  holding across zero. Its cost leaves the trader's cash, so a holder cannot lose more than it paid.
 - The house's loss on a strike and on an expiry is limited by the caps, which are checked after
   every fill, including a sale back. Each strike's cap counts the winning side's contracts, less the
   premiums that side's holders paid. A hedger leaving therefore cannot raise it.
@@ -2569,14 +2579,15 @@ What the engine guarantees:
   was asked for. It is paid at a note's value when it is paid, and only from house cash.
 - A redemption that falls due while house cash cannot pay it waits, with the queue behind it. It
   keeps the coupon that it earns while it waits.
-- A payment takes the claim as last accrued, and accrues nothing, as every other claim stands in a
-  note's value. Holders redeeming together are therefore paid pro rata.
+- A payment takes the claim as last accrued, and accrues no further coupon, as a note's value counts
+  every other claim as last accrued. Holders redeeming together are therefore paid pro rata.
 - Only a passed normal vote sets the terms after genesis. The operator's own commands, the trading
   server's own commands and the fast path are rejected in every state. Each term stays within limits
   that the protocol version fixes.
-- While notes are outstanding, a change worse for holders waits out the current cut notice, which
-  is always longer than the redemption notice. It also waits until the last queued redemption is
-  due. A holder who asks to redeem as the vote applies is therefore due before it.
+- While notes are outstanding, a change worse for holders waits out the current cut notice, which is
+  always longer than the redemption notice. It also waits until the last queued redemption is due. A
+  holder who asks to redeem when the vote applies is therefore due before the change of terms takes
+  effect.
 - Each holding is a position in the state tree, at entry 0, in a market marked at a note's value.
   The vault's exit therefore pays it from the exit's root, with no contract change.
 - No market can be listed at that market's id. No pricing, margin, close-out, exposure, financing,
