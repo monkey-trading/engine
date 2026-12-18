@@ -751,7 +751,11 @@ an index: load only the rule whose hint matches the current action.
   keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`), which that start
   checks against the log and records before any other command, or on a log before `V112` right after the activation
   (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
-  stand) and a later start removes;
+  stand) and a later start removes; a promoted member's cut back to its predecessor's last seal keeps one too
+  (`keep_seal_rollback` in `standby/cut/record.rs`, called by `cut_with_rollback`, `node/member/promoted/outgoing.rs`),
+  naming the seal's command and no root until the promoted start takes its replica's state root there and keeps it
+  beside the copy (`named_rollback`, `node::required::promoted_rollback`), standing where the log holds a seal there
+  and no checkpoint;
   `engine replay --attestation` pairs one attestation with each signer), a rotation-set member's
   life (`node/member.rs`, #593: between its turns it follows the operator in effect, resolved from
   the registry's registered hostname and the vault's signer at the latest block each turn and after a failed
@@ -1722,7 +1726,8 @@ an index: load only the rule whose hint matches the current action.
   gets a sample past the grace, the operator's stop through a paused chain,
   and a failed operator's fence before the promotion that moves the vault's signer to the next member's
   standby key; then the promotion on real nodes, the node binary's own start for A, B and C on a chain
-  running on true time: A killed under load, the next member promoted, its first fill within its
+  running on true time: A killed under load, the next member promoted, its notice naming the rollback its cut made and
+  BTC-USD in its pre-open window, its first order, which waits, within its
   start budget (printed), its first checkpoint once the promotion is final, under both halves of the standby pair
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,

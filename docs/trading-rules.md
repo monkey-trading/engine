@@ -66,8 +66,11 @@ that opens or increases a position in a share must be worth at least $10.
 Every market reopens through a pre-open window. The window runs for the five minutes before each
 opening of the market's session, daily, weekend and holiday openings alike, so it ends at the opening
 and delays nothing. After the trading server resumes from a rollback, every market enters a window of
-30 minutes. A crypto market, which never closes, enters one only then. When two windows overlap, the
-market stays in its window until the later one ends.
+30 minutes, and a crypto market, which never closes, enters one only then. When two windows overlap, the
+market stays in its window until the later one ends. A rollback follows a restore from a checkpoint, and a
+standby taking over from a failed server: the standby goes on from the last instruction the failed server
+signed, which can be a few seconds before the failure, and drops any it had acknowledged after it. A takeover
+that drops none is no rollback.
 
 In the window you can place orders, cancel them, and set or move take profits, stop losses and
 trailing stops, and nothing is executed. A market order waits for the reopening and counts as a
@@ -97,9 +100,10 @@ reach otherwise execute after the last order, as after the orders any price trig
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be
 executed is cancelled. Accounts below their close-out level are then closed out at the same price.
 
-After a rollback, the trading server publishes the checkpoint it resumed from and the span of trading
-time rolled back, with its status notice. Every trade and request in that span is undone, so an order
-you cancelled in it may be working again until you cancel it in the window.
+After a rollback, the trading server publishes the checkpoint it resumed from, or after a standby takes
+over the last instruction it kept, and the span of trading time rolled back, with its status notice. Every
+trade and request in that span is undone, so an order you cancelled in it may be working again until you
+cancel it in the window.
 
 ### Linked orders
 

@@ -1,6 +1,7 @@
-//! The resumption after a rollback: a start that cut its log back to a checkpoint, dropping commands after it,
-//! sequences `ResumeAfterRollback` naming the checkpoint before any other command, so the engine records the
-//! rollback for clients and every market reopens through its pre-open window (`engine_core::pre_open`).
+//! The resumption after a rollback: a start that cut its log back to a checkpoint, or a promoted member's to its
+//! predecessor's last seal, dropping commands after it, sequences `ResumeAfterRollback` naming the checkpoint before
+//! any other command, so the engine records the rollback for clients and every market reopens through its pre-open
+//! window (`engine_core::pre_open`).
 
 use std::path::Path;
 

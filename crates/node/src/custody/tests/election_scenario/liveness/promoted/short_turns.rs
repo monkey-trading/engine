@@ -108,8 +108,15 @@ async fn run() -> anyhow::Result<()> {
         let checkpoints = chain.impersonated(&format!("short-turns-checkpoints-{name}")).await;
         let heads = chain.impersonated(&format!("short-turns-heads-{name}")).await;
         let relayers = Some((checkpoints, heads));
-        let deployment =
-            Deployment { chain: &chain, services: &services, schedule, log_heads, staking_start_ms, relayers };
+        let deployment = Deployment {
+            chain: &chain,
+            services: &services,
+            schedule,
+            log_heads,
+            staking_start_ms,
+            relayers,
+            hybrid: false,
+        };
         seats.push(Seat::new(name, (chain.accounts[2 + i], KEYS[i], digest), caller, &deployment)?);
     }
     adopt(&mut chain, &seats, schedule, &signing).await;

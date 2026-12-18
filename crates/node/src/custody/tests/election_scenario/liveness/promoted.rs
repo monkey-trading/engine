@@ -4,18 +4,20 @@
 //! on true time with a block a second. A, B and C run the node binary's own start as child processes:
 //! A holds the turn, posting heads at the seqs B and C confirm, and B and C follow it with their member
 //! links and liveness callers. Under load, A takes a deposit, fills an order and authorizes a withdrawal
-//! it then never sees paid, and is killed. It checks that the callers promote the next member, whose
-//! node starts from its copy under its standby key and fills an order within its start budget, printed,
-//! of the promotion and within `(heartbeatMisses + 1) x heartbeatInterval` plus that budget of A's
-//! last head; that it posts no checkpoint while the promotion is not final, finality held a block short, and
-//! that its first checkpoint, over the one the promotion fixed, lands once it is, under both halves of the standby pair
-//! the promotion installed; that it vouches for its replacement standby key pair with the signer pair it now holds, in a
-//! registration its candidate sends as written; that it reissues A's
-//! authorization under the promotion's epoch, which pays once while A's reverts; and that its log
-//! replays across the change of signer.
+//! it then never sees paid, and is killed. It checks that the callers promote the next member, whose node starts from
+//! its copy under its standby key, records the rollback its cut makes with every market in its pre-open window, and
+//! takes an order, which waits, within its start budget, printed, of the promotion and within `(heartbeatMisses + 1) x
+//! heartbeatInterval` plus that budget of A's last head; that it posts no checkpoint while the promotion is not final,
+//! finality held a block short, and that its first checkpoint, over the one the promotion fixed, lands once it is,
+//! under both halves of the standby pair the promotion installed; that it vouches for its replacement standby key pair
+//! with the signer pair it now holds, in a registration its candidate sends as written; that it reissues A's
+//! authorization under the promotion's epoch, which pays once while A's reverts; and that its log replays across the
+//! change of signer.
 
+mod claims;
 mod nodes;
 mod registered;
+mod rollback;
 #[cfg(feature = "short-turns")]
 mod short_turns;
 mod third;
@@ -44,21 +46,20 @@ use crate::custody::tests::election_scenario::chain::{
 };
 use crate::custody::tests::election_scenario::{DEPLOYER_DIGEST, DIGEST_A, DIGEST_B, dev_parameters, monkey};
 use crate::log::CheckpointDomain;
-use crate::sequencer::SignedWithdrawal;
 use crate::sequencer::replay_path_with_attested;
 use crate::sequencer::withdrawal_scenario::client::User;
-use crate::sequencer::withdrawal_scenario::rpc::{Withdrawal, withdrawCall};
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::{KeyStore, MockSealer};
+use claims::{claim, claim_unchecked};
 use nodes::{Deployment, Seat, now_s};
 
 alloy::sol! {
     function latestSeq() external view returns (uint64);
 }
 
-/// How long a promoted member may take from the promotion to its first fill: the start budget the
+/// How long a promoted member may take from the promotion to its first order: the start budget the
 /// criterion's bound adds to the detection window.
 const START_BUDGET: Duration = Duration::from_secs(60);
 /// Boundaries closer than this when the leg starts are waited out, so the leg runs inside one turn.
@@ -114,8 +115,15 @@ async fn run() -> anyhow::Result<()> {
     let mut seats = Vec::new();
     for (i, (name, digest)) in [("A", DIGEST_A), ("B", DIGEST_B), ("C", DIGEST_C)].into_iter().enumerate() {
         let caller = chain.impersonated(&format!("promoted-caller-{name}")).await;
-        let deployment =
-            Deployment { chain: &chain, services: &services, schedule, log_heads, staking_start_ms, relayers: None };
+        let deployment = Deployment {
+            chain: &chain,
+            services: &services,
+            schedule,
+            log_heads,
+            staking_start_ms,
+            relayers: None,
+            hybrid: true,
+        };
         seats.push(Seat::new(name, (chain.accounts[2 + i], KEYS[i], digest), caller, &deployment)?);
     }
     adopt(&mut chain, &seats, schedule, &signing).await;
@@ -240,34 +248,34 @@ async fn run() -> anyhow::Result<()> {
         seats[p].name
     );
 
-    // The promoted member serves from its copy under its standby key and fills an order.
+    // The promoted member serves from its copy. Its cut dropped A's commands past its last seal: every market is in a
+    // window, so the order it takes waits.
     let promoted = seats[p].client(vault)?;
-    let first_fill = timeout(START_BUDGET, async {
+    let (first_order, order_events) = timeout(START_BUDGET, async {
         loop {
             seats[p].check()?;
             if let Ok(events) = promoted.order(&trader, Side::Sell, "1").await
-                && events.iter().any(|event| matches!(event, Event::Fill(_)))
+                && events.iter().any(|event| matches!(event, Event::OrderAccepted { .. }))
             {
-                return anyhow::Ok(Instant::now());
+                return anyhow::Ok((Instant::now(), events));
             }
             sleep(Duration::from_millis(250)).await;
         }
     })
     .await
-    .with_context(|| format!("{} filled no order within the start budget", seats[p].name))??;
-    let start = first_fill - promoted_at;
+    .with_context(|| format!("{} took no order within the start budget", seats[p].name))??;
     let since_head = Duration::from_secs(now_s().saturating_sub(last_head.postedAt));
     println!(
-        "PASS: {}'s first fill came {:.1} s after the promotion (the start budget measured), {:.1} s after A's \
-         last head at seq {}, within (misses + 1) x interval + the start budget = {:?}",
+        "PASS: {}'s first order came {:.1} s after the promotion, {:.1} s after A's last head at seq {}, within \
+         (misses + 1) x interval + the start budget = {:?}",
         seats[p].name,
-        start.as_secs_f64(),
+        (first_order - promoted_at).as_secs_f64(),
         since_head.as_secs_f64(),
         last_head.seq,
         window + START_BUDGET
     );
-    ensure!(since_head <= window + START_BUDGET, "the first fill came {since_head:?} after A's last head");
-
+    ensure!(since_head <= window + START_BUDGET, "the first order came {since_head:?} after A's last head");
+    rollback::opened_the_windows(&promoted, seats[p].name, &order_events).await?;
     // While finality is held it posts no checkpoint, though it trades and its relayer is funded: nothing
     // of its relayer's is in the pool, and with one block after the promotion, which is still not final,
     // nothing of its relayer's lands.
@@ -466,34 +474,4 @@ async fn until<T>(
     })
     .await
     .with_context(|| format!("waiting for {what}"))?
-}
-
-/// The vault call paying `signed`, checked against `signer`.
-/// Error cases:
-/// - the authorization does not verify, or is malformed
-fn claim(vault: Address, signed: &SignedWithdrawal, signer: AccountId) -> anyhow::Result<withdrawCall> {
-    crate::withdrawals::verify(signed, CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) }, signer)?;
-    claim_unchecked(signed)
-}
-
-/// The vault call paying `signed`, unchecked.
-/// Error cases:
-/// - the authorization is malformed
-fn claim_unchecked(signed: &SignedWithdrawal) -> anyhow::Result<withdrawCall> {
-    let auth = signed.authorization.as_ref().context("a typed authorization")?;
-    Ok(withdrawCall {
-        withdrawal: Withdrawal {
-            account: Address::from(signed.account.0),
-            amount: crate::withdrawals::token_units(signed.amount)?,
-            nonce: signed.nonce,
-            approvedSeq: signed.approved_seq.context("approval seq")?,
-            signerEpoch: auth.signer_epoch,
-            issuedAt: auth.issued_at,
-            expiresAt: auth.expires_at,
-        },
-        checkpointSeq: auth.checkpoint_seq,
-        siblings: auth.siblings.clone(),
-        signature: hex::decode(signed.signature.trim_start_matches("0x"))?.into(),
-        pqSignature: crate::sequencer::withdrawal_scenario::rpc::pq_bytes(signed.pq_signature.as_deref())?.into(),
-    })
 }

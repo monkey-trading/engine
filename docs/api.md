@@ -776,7 +776,7 @@ Once the server has resumed from a rollback, the answer also holds `rollback`, t
 
 | Field | Meaning |
 | --- | --- |
-| `checkpoint_seq`, `checkpoint_root` | The checkpoint the log was cut back to, by its sequence number and state root. The state the server resumed from is the state at that checkpoint. |
+| `checkpoint_seq`, `checkpoint_root` | The checkpoint the log was cut back to, by its sequence number and state root, or after a promotion the last instruction the new server kept, with the state root after it. The state the server resumed from is the state there. |
 | `from_ms`, `to_ms` | The span of trading time rolled back: from the checkpoint's time to the time of the last command the cut dropped. Every trade and request in it is undone, so an order cancelled in it may be working again. |
 | `resumed_at_ms` | When the server resumed, which started every market's pre-open window for the window after a rollback that the protocol parameters name, 30 minutes at launch. |
 

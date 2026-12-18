@@ -22,7 +22,7 @@ use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::sequencer::withdrawal_scenario::{CHILD_ALERTS, CHILD_CONFIG, CHILD_FEED, CHILD_LAUNCH_DIGEST, CHILD_TEST};
 use crate::standby_key::StandbyKeys;
 use crate::tee::sealing::Release;
-use crate::test_support::{ANVIL_CONFIG, keep_scratch, quiet_addr, scratch_dir};
+use crate::test_support::{ANVIL_CONFIG, DEV_CONFIG, keep_scratch, quiet_addr, scratch_dir};
 
 /// How long a node gets to serve its API after it starts.
 const SERVE_WAIT: Duration = Duration::from_secs(120);
@@ -42,6 +42,8 @@ pub(super) struct Deployment<'a> {
     pub log_heads: Address,
     pub staking_start_ms: i64,
     pub relayers: Option<(Address, Address)>,
+    /// Whether the operator's key is the pair a V108 log needs, which the pre-open window's rollback also needs.
+    pub hybrid: bool,
 }
 
 /// A member as the leg runs it: its candidate, admin key and release, its node's addresses,
@@ -249,7 +251,7 @@ fn write_config(
     caller: Address,
     admin: &SigningKey,
 ) -> anyhow::Result<()> {
-    let Deployment { chain, services, schedule, log_heads, staking_start_ms, relayers } = deployment;
+    let Deployment { chain, services, schedule, log_heads, staking_start_ms, relayers, hybrid } = deployment;
     let (checkpoint_relayer, log_head_relayer) = relayers.unwrap_or((chain.accounts[8], chain.accounts[5]));
     let path_of = |name: &str| dir.join(name).to_string_lossy().into_owned();
     let source: toml::Value = toml::from_str(&std::fs::read_to_string(ANVIL_CONFIG)?)?;
@@ -316,6 +318,13 @@ fn write_config(
     cfg["operator"]["rotation_enabled"] = true.into();
     let public = admin.verifying_key().to_sec1_point(false);
     cfg["operator"]["public_key"] = format!("0x{}", hex::encode(public.as_bytes())).into();
+    if *hybrid {
+        // A hybrid operator, whose log reaches the versions from `V108`, and the dev genesis's pre-open windows, which
+        // the rollback of a promotion's cut opens.
+        let dev: toml::Value = toml::from_str(&std::fs::read_to_string(DEV_CONFIG)?)?;
+        cfg["operator"]["pq_public_key"] = serde_json::to_value(&dev["operator"]["pq_public_key"])?;
+        cfg["genesis"]["params"]["pre_open"] = serde_json::to_value(&dev["genesis"]["params"]["pre_open"])?;
+    }
     cfg["tee"]["use_published_mock_key"] = false.into();
     cfg["tee"]["sealing"] = json!({
         "dir": path_of("keys"),
