@@ -145,8 +145,8 @@ that the reopening price passes closes at its level. The executions happen in th
    order they were placed or last set.
 3. Every other order, in the order it was placed.
 
-An execution can change the market's stress level, and so move the closing price of other
-positions. Take profits and stop losses that such a change brings within reach execute before the
+An execution can change the market's stress level, and so move the price at which other positions
+would close. Take profits and stop losses that such a change brings within reach execute before the
 next order, in step 2's order.
 
 The executions can also bring other take profits and stop losses within reach without changing the
@@ -380,21 +380,23 @@ market has gapped past it. You can therefore never lose more than the margin hel
   trades a knock-out. You see a buy as a buy, and your position as positive, in a bear knock-out as
   in a bull one.
 - The level must lie at least the market's guaranteed-stop minimum distance from the price at which
-  the position would close, which is wider while the market is under stress. For a bull the level
-  lies below the price, and for a bear above it. In either case it lies no further away than the
-  distance at which the margin equals the position's value.
+  the position would close. That distance is wider while the market is under stress. For a bull the
+  level lies below the price, and for a bear above it. In either case it lies no further away than
+  the distance at which the margin equals the position's value.
 - Your [volume tier](#volume-tiers) is set by your trading volume over the last 30 days. A tier can
-  have a margin floor, a minimum margin rate. Where your tier has one, the level must also lie at
-  least that floor from the price at which your order opens. No tier has a margin floor at launch,
-  so the guaranteed-stop distances alone limit the level.
+  have a margin floor, a minimum margin rate. The same floor is the least rate of every margin band
+  in your initial requirement, as [Margin and close-out](#margin-and-close-out) describes.
+- Where your tier has a margin floor, the level must also lie at least that floor from the price at
+  which your order opens. No tier has a margin floor at launch, so the guaranteed-stop distances
+  alone limit the level.
 - Where a floor applies, the wider of the two distances applies, and an order inside it is rejected
   with a message naming your tier. The floor that applies is your tier's when you place the order.
   No floor is added to the margin, which stays the most that the position can lose.
-- An order that adds to a position specifies the level that the position holds. That level must
-  meet the distances that a new level must meet when the order is placed.
+- An order that adds to a position specifies the level that the position holds. That level must meet
+  the distances that a new level must meet when the order is placed.
   - It must lie at least the wider of the minimum level distance and the guaranteed-stop minimum
     distance from the price at which the position would close.
-  - It must also lie at least your tier's margin floor, if your tier has one, from the order's
+  - If your tier has a margin floor, the level must also lie at least that floor from the order's
     execution price.
 - An order that adds to a position is rejected if its level does not meet these distances. To add in
   that case, close the position and open it again at a level that meets them.
@@ -505,8 +507,9 @@ towards the score, and neither does a close-out.
 ### Stress levels
 
 Each market has a stress level, which widens its spreads during turbulent conditions. The level
-rises as soon as one of its triggers fires. The level steps down once its triggers call for a lower
-level, but only after the current level has applied for at least five minutes.
+rises as soon as one of its triggers fires. The level cannot step down until the current level has
+applied for at least five minutes. After that, it steps down once its triggers call for a lower
+level.
 
 The operator, who runs the trading server, can hold a market at level 1 for at most 72 hours.
 
@@ -535,8 +538,9 @@ each part was added. Any part held for longer than 15 minutes counts as 15 minut
 position therefore neither restarts its holding time nor lets a large new trade benefit from the age
 of a small old one.
 
-Reducing a position leaves its opening time unchanged. Reversing a position closes all of it at its
-holding time, and opens the remainder as a new position.
+Reducing a position leaves its opening time unchanged. An order that reverses a position closes the
+whole position, and the profit fee on it uses the position's holding time. The rest of the order
+opens a new position.
 
 ## Financing
 
@@ -650,6 +654,9 @@ initial margin requirement. The initial requirement is the portfolio requirement
 lowered by your volume tier's margin discount, rounded up to the basis point. While a market's
 weekend margin applies, the initial requirement is never below it.
 
+Each band of the initial requirement is also never below your tier's margin floor, if your tier has
+one. No tier has a margin floor at launch.
+
 The close-out level, described below, limits the discount. The discount never takes the initial
 requirement below the close-out level, so a raised close-out level can lower the discount. A
 position on its own reaches the market's own leverage at tier 0, and more at a tier with a discount.
@@ -678,7 +685,7 @@ in the comparison is never checked.
 A close-all request, a triggered stop or limit order, a take profit or stop loss, and a close-out
 are never rejected because closing a position raises the requirement. A close-all request for one
 market can therefore close a position that an order could not. A triggered order that opens,
-increases or turns around a position is checked on the risk it adds, and is cancelled if that check
+increases or reverses a position is checked on the risk it adds, and is cancelled if that check
 fails.
 
 The order preview shows, for any size, the execution price, the margin after the order, and any
@@ -690,8 +697,8 @@ bring your equity back to at least the close-out level, it closes the one that d
 least value closed.
 
 If none would, the engine looks at the difference between your equity and the close-out level. It
-closes the one that improves that difference the most for each dollar of value closed, even when
-every choice makes the difference worse.
+compares how much closing each one would change that difference, for each dollar of value closed. It
+closes the one whose result is best, even when every result makes the difference smaller.
 
 The positions in a group are closed together while all of them can be traded. A position in a market
 that is closed or has no price waits until the market can be traded again. Meanwhile, the other
@@ -738,8 +745,9 @@ the discount.
 
 A wallet may open up to 10 sub-accounts. Each holds its own cash, positions and margin, so a
 close-out in one never touches your other accounts. Your wallet signs for every sub-account. A
-sub-account is screened, and checked for its
-[eligibility declaration](#deposits-withdrawals-and-the-exit), as your wallet is.
+sub-account is screened as your wallet is. Your wallet's
+[eligibility declaration](#deposits-withdrawals-and-the-exit) covers it, and it needs no declaration
+of its own.
 
 A session key is a short-lived key, held by your browser, that you register so that it can place and
 cancel orders without your wallet signing each one. A session key that you register for a
@@ -783,9 +791,10 @@ two wallets.
 ## Deposits, withdrawals and the exit
 
 Collateral is USDC, held in the vault contract on Arbitrum One. A deposit must be between 10 and
-1,000,000,000 USDC. The trading server follows the chain through several RPC providers. A deposit
-can be used as margin once a majority of them report that Arbitrum has confirmed it. The deposit can
-be withdrawn once its block is final on Ethereum.
+1,000,000,000 USDC. An RPC provider is a service that supplies blockchain data to the trading
+server. The trading server reads the chain through several of them. A deposit can be used as margin
+once a majority of them report that Arbitrum has confirmed it. The deposit can be withdrawn once its
+block is final on Ethereum.
 
 Before an account's first deposit is credited or its first order is accepted, the account must sign
 an eligibility declaration. The server screens both the account and the IP address of the client
@@ -799,10 +808,13 @@ The host is the machine that the trading server runs on. The enclave is the prot
 trading server. The host cannot read or change the enclave's memory, and the enclave holds the
 server's signing keys.
 
-Withdrawals join a public first-in, first-out queue. If the vault holds too little USDC, the request
-at the head of the queue is paid in part. Once a checkpoint that the vault has accepted includes the
-approval, the enclave signs an authorisation for it. Anyone can submit that authorisation to the
-vault within 24 hours. An authorisation that expires unpaid is signed again when its account asks.
+Withdrawals join a public first-in, first-out queue. The engine approves the request at the head of
+the queue when the vault holds the USDC to pay it. If the vault holds too little USDC, the request
+is approved, and paid, in part.
+
+Once a checkpoint that the vault has accepted includes a withdrawal's approval, the enclave signs an
+authorisation for that withdrawal. Anyone can submit that authorisation to the vault within 24
+hours. An authorisation that expires unpaid is signed again when its account asks.
 
 Each withdrawal, USDC distribution or MONKEY claim carries a proof. The proof shows that the payment
 is owed in the state at one checkpoint, and the payment is proven against that checkpoint. The vault
@@ -814,10 +826,10 @@ Withdrawals and USDC distributions proven against checkpoints younger than a day
 tenth of the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a
 day old, and is then paid whatever its size.
 
-The payment's authorisation expires minutes after that, because it was signed once its checkpoint
-was final. Once it has expired, the account asks for it to be signed again. The new authorisation
-is proven against the same checkpoint, unless the trading server has restarted or handed over to the
-next operator since.
+The payment's authorisation expires minutes after that. The authorisation was signed once the block
+that posted its checkpoint was final on Ethereum, and it is valid for 24 hours. Once it has expired,
+the account asks for it to be signed again. The new authorisation is proven against the same
+checkpoint, unless the trading server has restarted or handed over to the next operator since.
 
 In that case, the new authorisation is proven against a newer checkpoint. The payment then waits
 until that checkpoint's 60-minute challenge window ends. A payment past the cap also waits until
@@ -928,20 +940,24 @@ that voids an expiry's bets are decided.
   holding back. The strike stays in the list of binaries, past its cut-off. Once paid, the holding
   is gone and the payout is in your cash.
 - **A missing reference price.** If the reference price is missing for up to a sixth of the window,
-  5 of its proposed 30 minutes, the average changes slightly. If it is missing for longer, every bet
-  on the expiry is void, and each holder is refunded what they paid.
+  the average changes slightly. A sixth of the proposed 30-minute window is 5 minutes. If the
+  reference price is missing for longer, every bet on the expiry is void, and each holder is
+  refunded what they paid.
 - **The reference price's availability.** Settlement is a deterministic result of the log, and of
   the prices that the price feeds delivered. **The host controls when the price feeds reach the
   trading server, so the host can leave the reference price missing for part of the window.**
 - **The volatility level.** The operator sets each underlying's 30-day volatility level. The
-  level is limited to a proposed 10 to 175 volatility points for BTC-USD, and a proposed 10 to 225
-  for ETH-USD. The operator can
-  set a new level at most once every 5 seconds.
-- **The level's steps.** The level moves by at most a proposed 0.75 points over any minute. Over any
-  hour it moves by at most a proposed 6.5 points for BTC-USD, and a proposed 7.5 points for ETH-USD.
-- **The level's age.** A BTC-USD level can be used to price contracts for a proposed 10 minutes
-  after the operator sets it, and an ETH-USD level for a proposed 15 minutes. Once a level is older
-  than its limit, every strike on the underlying rejects every order.
+  operator can set a new level at most once every 5 seconds. The table gives each level's proposed
+  limits. They are its range, and how far it moves over any minute and over any hour. They are also
+  how long after the operator sets it the level can be used to price contracts.
+
+| Underlying | Range, volatility points | Move over a minute, points | Move over an hour, points | Usable for |
+| --- | --- | --- | --- | --- |
+| BTC-USD | 10 to 175, proposed | 0.75, proposed | 6.5, proposed | 10 minutes, proposed |
+| ETH-USD | 10 to 225, proposed | 0.75, proposed | 7.5, proposed | 15 minutes, proposed |
+
+- **The level's age.** Once a level is older than the time that the table gives, every strike on the
+  underlying rejects every order.
 - **A level that is not current.** Trading resumes when the operator sets a new level. Settlement is
   not affected by an old level. No ladder is listed on an underlying without a current level. A
   level is not current when the underlying has none, or when its level is older than these limits.
@@ -962,13 +978,14 @@ that voids an expiry's bets are decided.
 
 - **Checks.** Every order is checked, including a sale back. An order is rejected only when
   executing it would raise one of these measures past its cap. A sale back does not raise them, so a
-  holder can always leave. `GET /v1/binaries` shows the contracts that each side can still take.
+  holder can always leave. `GET /v1/binaries` shows how many more contracts each side of a strike
+  can accept.
 - **Reduce-only.** The market, its underlying or every market can be made reduce-only. While any of
   these is reduce-only, the strike accepts only orders that reduce a holding. New bets stop, and
   sales back continue.
 - **Close-outs.** When an account is closed out, the bets it holds are sold back at the quote before
-  any debt is written off. A bet in its cut-off waits for settlement, whose payout pays the debt
-  first.
+  any debt is written off. A bet whose cut-off has passed waits for settlement. Its payout then pays
+  the debt first.
 - **The exit.** If the vault's exit is ever started, a bet you hold is paid at the yes price's mid.
   That is the yes price for a yes contract, and 1 USD less it for a no contract. The mid is half the
   spread above what selling the bet back would pay.
@@ -1000,13 +1017,12 @@ year. This boost is separate from the tier's MONKEY weighting.
   holding is a claim in USD. It is not margin, and your account's equity leaves it out. Subscribing
   is rejected until staking has been set up, because the coupon is added at the end of each staking
   period, which is a day.
-
 - **When the coupon is added.** The coupon is added to your claim at the end of each staking period,
   at the boost of the tier you hold then. The coupon is owed before anything is distributed to
   stakers, the operator or bug bounty awards.
-- **Losses.** Your notes lose value only once the house's own equity is gone. That equity is its net
-  asset value less what the notes are worth. The notes then share what is left of the house's net
-  asset value in proportion to their claims, and recover with it.
+- **Losses.** Your notes lose value only once the house's own equity is gone. That equity is the
+  house's net asset value less what the notes are worth. The notes then share what is left of the
+  house's net asset value in proportion to their claims, and recover with it.
 - **Capacity.** The notes' claims can be at most k times the house's own equity, where k is a
   multiple that a vote sets. The notes are closed at launch, because k is zero until a vote raises
   it.
