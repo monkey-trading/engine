@@ -1632,9 +1632,10 @@ is recorded with the level, in the account endpoint's `levels`, and the preview 
 that rate.
 
 An order that adds to a position must meet the same two distances to its level as a new position.
-The first distance is measured from the closing reference price, and the tier's margin floor from
-the price at which the order fills. The order is rejected while the held level lies nearer either
-price than a new level may. To add in that case, close the position and open it again.
+The minimum distance is measured from the closing reference price, as for a new position. The tier's
+margin floor is measured from the price at which the order fills. The order is rejected while the
+held level lies nearer either price than a new level may. To add in that case, close the position
+and open it again.
 
 A `take_profit` may be named with the order, or set afterwards with `POST /v1/positions/levels`. For
 a knock-out, that request cannot name a stop loss, a trail or a guarantee.
@@ -1698,10 +1699,11 @@ the index at the order's execution.
 The index that a trailing stop follows is the one at which the market trades. A high or low made
 while the market is shut, unpriced or without its FX price therefore moves no stop.
 
-A market holds at most 100,000 trailing stops. The market keeps a record of the index's new highs
-for the trailing stops of long positions, and a record of its new lows for those of short positions.
-It also rejects a new trailing stop when the record for the stop's direction holds 10,000 entries
-and the index has not reached that record's newest entry.
+A market holds at most 100,000 trailing stops. The market records the index's new highs for the
+trailing stops of long positions. It records the index's new lows for the trailing stops of short
+positions. Each record holds at most 10,000 entries. A new trailing stop is rejected when the record
+for its direction is full. It is still accepted when the index has reached that record's newest
+entry.
 
 A limit or stop order may find the market full when it fills, or find no valid price for its first
 stop. The order then takes effect without its trailing stop. `position_levels_removed` names
@@ -2238,11 +2240,17 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 - `emissions`: the emission schedule and the totals allocated.
 - `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown.
 
-  A log can start from another log's carried state. While such a log is still reading the staking
-  contract's events again, `staking` also holds `remirror`. `remirror` names `through_block`, the
-  chain block up to which the log reads them again, and `staked_total`, the total staked at that
-  block. Until the log has read the events up to `through_block`, the stake figures are partial and
-  no staking period closes.
+  A log can start from another log's carried state. Such a log reads the staking contract's events
+  again. While it does, `remirror` describes that reading, and at any other time `remirror` is
+  `null`.
+
+  `remirror` names `through_block`, the chain block up to which the log reads the events again, and
+  `staked_total`, the total staked at that block. `read_through_block` is the block up to which the
+  log has read them so far, and `blocks_left` is the number of blocks still to read. Both are `null`
+  until the log has read its first range of blocks.
+
+  Until the log has read the events up to `through_block`, the stake figures are partial and no
+  staking period closes.
 - `distribution`: the distribution schedule, the house's net asset value, its liquidity floor,
   `excess_usd`, and the current `epoch`. `excess_usd` is the amount the engine would distribute at
   the last account scan.
@@ -2694,9 +2702,12 @@ number and root that the checkpoint store's `latestPastWindow()` gives.
 
 A server configured with `[daily_snapshots]` keeps the engine's state at the first checkpoint it
 writes on each UTC day. The day is set by the sequenced time of the instruction that the checkpoint
-covers. A member of the rotation set runs the trading server only on the days of its daily turns.
-Its server therefore keeps only those days' snapshots. An auditor can combine the snapshots of
-several servers, since a replay checks each against the log.
+covers.
+
+A server keeps snapshots only for the UTC days on which it writes checkpoints. A member of the
+rotation set writes checkpoints only while it is the operator, so it keeps only those days'
+snapshots. An auditor can combine the snapshots of several servers, since a replay checks each
+against the log.
 
 `GET /v1/archive/snapshots/manifest.jsonl` returns their manifest, with one JSON line for each
 snapshot:
