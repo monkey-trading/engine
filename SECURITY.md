@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Security policy
 
 monkeytrading is designed to be trusted without trusting the people who run it. Its rules are public
