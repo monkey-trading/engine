@@ -13,8 +13,8 @@ from altering the rate of the guest's clock.
 
 The guest runs under AMD SEV-SNP, which encrypts its memory. The host runs the guest, but cannot
 read or change that memory. This page calls the guest the enclave. QEMU is the program on the host
-that emulates the guest's hardware, and a vCPU is one of the guest's virtual processors. The page
-uses the following terms:
+that emulates the guest's hardware. A vCPU is one of the guest's virtual processors. The page uses
+the following terms:
 
 - The **launch measurement** is a digest of the code and settings that the guest launched with.
 - An **attestation report**, also called a quote, is a statement that the processor signs. The
@@ -42,15 +42,15 @@ Configuration keys call a running trading server a node, as the first key below 
   enclave's keys. The request and the answer are attested. The keys travel encrypted, so the host
   only carries them.
 - **The delivery port**, `tee.sealing.secrets.listen`, is where the operator delivers the trading
-  server's secrets. The trading server's offer carries a one-time key, to which the operator
-  encrypts the secrets. The offer and the trading server's receipt are both attested. The operator
-  also signs the bundle of secrets.
+  server's secrets. When the operator connects, the trading server answers with an offer that
+  carries a one-time key. The operator encrypts the secrets to that key. The offer and the trading
+  server's receipt are both attested. The operator also signs the bundle of secrets.
 - **The metrics port**, `metrics.listen`, serves `GET /metrics` over plain HTTP.
 
-In a handover, each side accepts the other's attestation report only from a CPU model that its
-configuration's `[[tee.cpu_models]]` lists. The firmware and microcode must also be at or above that
-model's minimum versions. A host therefore cannot offer a peer on a processor whose older versions
-lack fixes that the minimum versions carry.
+In a handover, each side accepts the other's attestation report only from a CPU model that the
+accepting side's configuration lists in `[[tee.cpu_models]]`. The firmware and microcode must also
+be at or above that model's minimum versions. A host therefore cannot offer a peer on a processor
+whose older versions lack fixes that the minimum versions carry.
 
 ### The outbound network
 
@@ -73,16 +73,16 @@ chip's certificate names the product line that `tee.processor` names.
 
 The kernel sets the wall clock once at boot from the emulated real-time clock. The trading server
 takes its own time from signed Roughtime readings once the first trusted time sample arrives.
-[The rounds of samples](#the-rounds-of-samples) describes a sample. After that, the trading server
-keeps the wall clock within about 100 milliseconds of its own time.
-[Where the engine's time comes from](#where-the-engines-time-comes-from) describes how.
+[Where the engine's time comes from](#where-the-engines-time-comes-from) describes a sample. After
+that, the trading server keeps the wall clock within about 100 milliseconds of its own time, as that
+section also describes.
 
 ### The data and log disks
 
 The data disk is an ext4 filesystem on the first virtio disk, a disk device that the host emulates.
-The data disk is mounted at `/data` with `nosuid`, `nodev` and `noexec`. Those options stop any file
-on the disk from running as a program, acting as a device or raising its privileges. The data disk
-holds the following:
+The data disk is mounted at `/data` with `nosuid`, `nodev` and `noexec`. Those options stop a file
+on the disk from being run directly as a program, or treated as a device. They also stop a file from
+raising the privileges of a program that runs it. The data disk holds the following:
 
 - `config.toml`;
 - the history index, from which the trading server answers clients' account history;
@@ -94,7 +94,7 @@ holds the following:
 The log is on the second virtio disk, mounted at `/data/log` with the same options. The buffered
 writes to the first disk therefore never delay the log's flushes to disk. A production build rejects
 a configuration whose log directory shares a device with the history index, the recovery caches or
-the daily snapshots. The daily snapshots are copies of the state, one for each day.
+the daily snapshots. The daily snapshots are copies of the state, taken at most once a day.
 
 The root filesystem and `/dev` are read-only. A path in the configuration outside `/data` therefore
 fails at boot. The launch policy is the set of guest settings that the processor enforces. The
@@ -111,10 +111,10 @@ first program, removes both before the trading server starts:
 - `/data/predecessor` holds the `host:port` of the running release from which to take the keys.
 
 A third file, `/data/frozen`, stays until the operator removes it. While the file exists, init
-starts the trading server with `--frozen`, and the trading server admits no client request. The
-operator creates this file for the last starts of a trading server before its log's state moves to a
-new log and vault. The operator also creates it for each start on the new log, until the new log
-opens to clients.
+starts the trading server with `--frozen`, and the trading server accepts no client request. The
+file must be present for the last starts of a trading server before its log's state moves to a new
+log and vault. It must also be present for every start on the new log, until the trading server on
+the new log opens to the public.
 
 ### Input that the launch measurement does not cover
 
@@ -133,13 +133,14 @@ The data and log disks are not yet authenticated. The ACPI tables are not yet me
 The guest runs no login or other service. [init](../image/init) mounts the filesystems and runs the
 trading server. When the trading server exits, init syncs the disk and powers the guest off.
 
-The guest writes the trading server's logs to the serial console. The guest ignores an ACPI shutdown
-request, which is the host's request to shut down. Every stop is therefore a hard stop.
+The guest writes the trading server's diagnostic messages to the serial console. The guest ignores
+an ACPI shutdown request, which is the host's request to shut down. Every stop is therefore a hard
+stop.
 
-The trading server syncs each command to disk, which makes the command durable, before it
-acknowledges the command. A hard stop therefore loses no command that a client was told about. A
-drained shutdown, which finishes the work in hand first, writes a final checkpoint. A hard stop does
-not write that checkpoint.
+The trading server syncs each command to disk before it acknowledges the command. A synced command
+is durable. A hard stop therefore loses no command that a client was told about. A drained shutdown,
+which finishes the work in hand first, writes a final checkpoint. A hard stop does not write that
+checkpoint.
 
 The commands after the last checkpoint are already on disk. They wait until a trading server that
 runs after the stop signs a checkpoint that covers them.
@@ -147,17 +148,19 @@ runs after the stop signs a checkpoint that covers them.
 ## The guest's clock
 
 Monotonic time is the kernel's clock of elapsed time, which only moves forward. The trading server
-keeps several limits in monotonic time, so every such limit depends on the rate of monotonic time.
-The limits include the following:
+measures several limits in monotonic time, so every such limit depends on the rate of monotonic
+time. The limits include the following:
 
-- the limits on a price's age;
+- the limits on a price's age, such as a venue connection's `max_delay`, the furthest behind the
+  venue that the connection's stream may run, as its pings measure;
 - the pace of sequenced time;
 - the age of a trusted time sample.
 
-`time.max_drift` is the furthest that a sample may place true time from the trading server's clock.
-Through the limits above, `time.max_drift` depends on the rate of monotonic time as well.
+`time.max_drift` is the most that the trading server's clock, or a command's timestamp, may differ
+from the time that the latest sample gives. It depends on the rate of monotonic time too, because
+the age of a sample and the round trips that place it are measured in monotonic time.
 
-The image keeps the clock's rate out of the host's control in three ways:
+The image keeps the rate of monotonic time out of the host's control in three ways:
 
 1. Secure TSC fixes the rate of the guest's timestamp counter, the TSC.
 2. The kernel keeps time with the TSC.
@@ -191,8 +194,9 @@ TSC at 1000 MHz or more. Otherwise, it raises the Critical alert `clocksource_un
 not start.
 
 The attestation report does not carry the SEV features, but the launch measurement covers each
-vCPU's features. A launch without Secure TSC therefore measures to a different digest. Each
-release's manifest records, as `guest_features`, the SEV features that its vCPUs launch with. A
+vCPU's features. A launch without Secure TSC therefore measures to a different digest. Each release
+has a manifest, the file that a verifier checks the release's attestation reports against. The
+manifest records, as `guest_features`, the SEV features that the release's vCPUs launch with. A
 verifier requires that value to include both bits.
 
 The `dev` variant of the image launches with the same features. Under plain QEMU, which has no
@@ -216,8 +220,9 @@ seconds away from true time.
 
 The trading server timestamps no command, and opens no venue connection, before its first trusted
 time sample. A sample is a set of signed readings of true time, taken from several Roughtime servers
-in one round. From the first sample on, the trading server reads its own clock. That clock counts
-monotonic time from the samples, and the samples correct it as the rest of this section describes.
+in one round. From the first sample on, the trading server reads its own clock. That clock starts at
+the time that the first sample gives, and advances with monotonic time. Later samples correct it, as
+the rest of this section describes.
 
 The following parts of the trading server use its own clock:
 
@@ -241,9 +246,10 @@ round starts within a second of the end of the earlier round. The next round sti
 point within the second. The rounds therefore spread evenly across the second, however the host
 delays the replies.
 
-The servers that the release configurations name sign whole seconds, rounded down. Each sample
-therefore places true time within the second past the middle of the times on which its servers
-agree. That second is the sample's second. On average, true time is half a second past that middle.
+The servers that the release configurations name sign whole seconds, rounded down. The times on
+which a sample's servers agree form an interval. Each sample therefore places true time within the
+second that follows the middle of that interval. That second is the sample's second. On average,
+true time is half a second past that middle.
 
 #### How samples correct the clock
 
@@ -254,7 +260,8 @@ rules:
 - The first sample sets the clock.
 - A later sample that puts true time more than `time.max_drift` from the clock does not move the
   clock. The sequencer halts on that sample with the Critical alert `clock_drift`. The sequencer
-  halts in the same way for any clock beyond that limit.
+  also halts whenever the clock, or a command's timestamp, is more than `time.max_drift` from the
+  time that the latest sample gives.
 - An outage is a gap of more than 60 seconds since the last sample. The sample that ends an outage
   can set the clock afresh, within a wider limit. [After an outage](#after-an-outage) describes this
   case.
@@ -279,22 +286,24 @@ first. It leaves out the first sample that would leave no possible course, and e
 The agreed times therefore contain true time whenever the samples are honest. That holds whatever
 the samples' points within the second, their cadence or the fitted rate.
 
-The clock slews towards the nearest time that lies within half a second of every agreed time. The
-clock is therefore slewed to within half a second of true time. A sample's estimate of true time is
-half a second past the sample's middle. That estimate is also within half a second of true time.
-Once the agreed times span half a second or less, the clock is slewed into them.
+The clock slews towards the nearest time that lies within the agreed times, and within half a second
+of every agreed time. The clock is therefore slewed to within half a second of true time. A sample's
+estimate of true time is half a second past the sample's middle. That estimate is also within half a
+second of true time. Once the agreed times span half a second or less, the clock is slewed into
+them.
 
 A clock that slewed to each sample's estimate would chase the servers' rounding by hundreds of
 milliseconds. Instead, rounds that start across the second narrow the agreed times.
 
 Assume that the servers are honest, and that replies take as long in each direction. The clock then
 settles within 50 milliseconds of true time within an hour of its first sample. After an outage
-shorter than three hours, the clock keeps its fitted rate and settles again within ten minutes.
-After a longer outage, the clock loses that rate and settles within half an hour.
+shorter than three hours, the clock settles again within ten minutes. After a longer outage, it
+settles within half an hour.
 
 Between the samples that set the clock, the clock never runs backwards. Between those samples, it
 also never runs more than 0.75% faster or slower than monotonic time. That is inside the 1% by which
-sequenced time may fall behind the pace of monotonic time.
+sequenced time may fall behind the pace of monotonic time. Sequenced time can therefore always
+follow the clock.
 
 #### After an outage
 
@@ -317,9 +326,9 @@ After an outage shorter than three hours, the clock keeps its fitted rate. The r
 three hours of samples, so a longer outage loses it.
 
 When the servers are honest, the clock therefore recovers from an outage of any length without a
-restart. A sample whose time the servers moved further than the widened limit halts sequencing with
-`clock_drift`. When sequencing resumes, the pace of sequenced time starts from the clock, not from
-the timestamps before the halt.
+restart. A sample that puts true time beyond the widened limit does not set the clock, and
+sequencing stays halted with the Critical alert `clock_drift`. When sequencing resumes, the pace of
+sequenced time starts from the clock, not from the timestamps before the halt.
 
 #### What the host can do to the clock
 
@@ -346,7 +355,8 @@ The following parts of the trading server still read the wall clock:
 
 - TLS certificate checks;
 - the signatures on the log archive's uploads;
-- the dates checked on attestation collateral;
+- the dates checked on attestation collateral, the certificates and revocation lists against which
+  an attestation report is checked;
 - the custody endpoint's block age;
 - alert timestamps.
 
@@ -389,5 +399,5 @@ counter run at the frequency that the kernel assumes.
 The trading server's corrections remove the error from its own clock. A price's age, which sequenced
 time measures, is therefore unaffected. Monotonic time stays 0.2% fast on this host, so every limit
 kept in monotonic time runs out 0.2% sooner in true time. Such limits include a venue connection's
-`max_delay`, the furthest that its stream may run behind. They also include the pace of sequenced
-time, and the 60-second grace. The grace ends after about 59.88 seconds.
+`max_delay`, the pace of sequenced time, and the 60-second grace. The grace ends after about 59.88
+seconds.
