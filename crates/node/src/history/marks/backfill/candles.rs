@@ -139,14 +139,18 @@ impl Candles {
     }
 }
 
-/// The request windows, newest first, that cover the `depth` before `now` at `granularity`
-/// seconds a bucket width: each window asks for the `MAX_CANDLES` buckets ending at its `end`, and
-/// the next window ends one bucket before the previous window's oldest.
+/// The request windows, newest first, that cover the `depth_ms` before `now` at `granularity_ms` a bucket width.
+#[cfg(test)]
 pub fn windows(now: Millis, depth_ms: Millis, granularity_ms: Millis) -> Vec<(Millis, Millis)> {
-    let oldest = now.saturating_sub(depth_ms);
+    windows_between(now.saturating_sub(depth_ms), now, granularity_ms)
+}
+
+/// The request windows, newest first, that cover [`oldest`, `newest`] at `granularity_ms` a bucket width: each asks for
+/// the `MAX_CANDLES` buckets ending at its end, and the next ends one bucket before the previous one's oldest.
+pub fn windows_between(oldest: Millis, newest: Millis, granularity_ms: Millis) -> Vec<(Millis, Millis)> {
     let step = MAX_CANDLES * granularity_ms;
     let mut windows = Vec::new();
-    let mut end = now;
+    let mut end = newest;
     // One past the page bound, so a depth over it is visible to the caller's refusal rather than
     // truncated; a depth near Millis' range cannot loop past it or underflow.
     while end >= oldest && windows.len() <= MAX_PAGES {

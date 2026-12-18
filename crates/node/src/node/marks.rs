@@ -48,6 +48,11 @@ pub(super) struct MarksStartup {
     active: bool,
 }
 
+/// The cache an earlier run left in `dir`, which a start takes: the one a deferred start set aside, else the live one.
+pub(crate) fn prior_cache(dir: &Path) -> Option<PathBuf> {
+    [PRIOR_FILE, MARKS_FILE].map(|file| dir.join(file)).into_iter().find(|path| path.exists())
+}
+
 /// The hidden file recovery seeds into, before activation moves it to `MARKS_FILE`.
 pub(crate) const SEED_FILE: &str = ".marks-seed";
 /// Where a deferred start's activation sets the prior cache aside until the marks task takes it:
@@ -85,7 +90,7 @@ pub(super) fn startup(
     // A previous run's cache carries provider-seeded rows and backfill markers the log cannot
     // rebuild; recovery's re-derivation resets only the log-derived content over them. A prior set
     // aside by a deferred start that never took it holds all the cache did.
-    let prior = [PRIOR_FILE, MARKS_FILE].map(|file| cfg.history.dir.join(file)).into_iter().find(|path| path.exists());
+    let prior = prior_cache(&cfg.history.dir);
     if deferred {
         store.defer();
     }

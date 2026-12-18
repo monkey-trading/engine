@@ -4,7 +4,8 @@
 //! marks (`MarkFold::stage`), and the marks task seeds them with the rest of the member's history,
 //! so the first answer after its start already holds the depth the operator it succeeds served.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,9 +17,11 @@ use tracing::{info, warn};
 
 use crate::config::{BackfillSection, NodeConfig};
 use crate::history::marks::Retentions;
-use crate::history::marks::backfill::{self, Listing, Providers, Source, fetch_market, listings, sources};
+use crate::history::marks::backfill::{
+    self, Listing, Providers, Source, fetch_lacking, lacking_plan, listings, sources,
+};
 use crate::history::marks::run::coverage;
-use crate::history::marks::store::{Coverage, Seed};
+use crate::history::marks::store::{Coverage, Seed, held_in_file};
 use crate::node::secrets::Delivered;
 
 /// How often the task looks for a listed market still to fetch.
@@ -71,12 +74,20 @@ impl Following {
             return Ok(None);
         }
         let providers = Providers::new(&backfill, keys)?;
-        Ok(Some(Self::spawn(providers, backfill, sources, Retentions::of(marks)?)))
+        let cache = crate::node::marks::prior_cache(&cfg.history.dir);
+        Ok(Some(Self::spawn(providers, backfill, sources, Retentions::of(marks)?, cache)))
     }
 
-    fn spawn(providers: Providers, cfg: BackfillSection, sources: BTreeMap<MarketId, Source>, r: Retentions) -> Self {
+    /// `cache` is the marks cache an earlier turn left, whose span says what the fetch need not.
+    fn spawn(
+        providers: Providers,
+        cfg: BackfillSection,
+        sources: BTreeMap<MarketId, Source>,
+        r: Retentions,
+        cache: Option<PathBuf>,
+    ) -> Self {
         let shared = Arc::<Mutex<Shared>>::default();
-        let task = tokio::spawn(fetch(shared.clone(), providers, cfg, sources, r));
+        let task = tokio::spawn(fetch(shared.clone(), providers, cfg, sources, (r, cache)));
         Self { shared, task }
     }
 
@@ -104,22 +115,26 @@ impl Drop for Following {
     }
 }
 
-/// Fetches, one market at a time, each listed mapped market once, retrying a failed one later.
+/// Fetches, one market at a time, what the cache lacks of each listed mapped market once, retrying a failed one later.
 async fn fetch(
     shared: Arc<Mutex<Shared>>,
     providers: Providers,
     cfg: BackfillSection,
     sources: BTreeMap<MarketId, Source>,
-    retentions: Retentions,
+    (retentions, cache): (Retentions, Option<PathBuf>),
 ) {
     let mut retry_at: BTreeMap<MarketId, Instant> = BTreeMap::new();
+    // The markets whose cache lacks nothing: none is staged, and the cache's own markers stand.
+    let mut held: BTreeSet<MarketId> = BTreeSet::new();
     loop {
         tokio::time::sleep(EVERY).await;
         let next = {
             let shared = shared.lock().expect("the staged fetch is never poisoned");
             let (listed, now, listings) = &shared.listing;
             let waiting = |market: &MarketId| retry_at.get(market).is_some_and(|at| Instant::now() < *at);
-            let done = |market: &MarketId| shared.staged.done.iter().any(|done| done.market == *market);
+            let done = |market: &MarketId| {
+                held.contains(market) || shared.staged.done.iter().any(|done| done.market == *market)
+            };
             // No command applied yet: no proven time to anchor the windows on.
             listed.iter().filter(|market| *now != 0 && !done(market) && !waiting(market)).find_map(|market| {
                 backfill::resolve(&sources, listings, *market)
@@ -136,7 +151,21 @@ async fn fetch(
                 continue;
             }
         };
-        match fetch_market(&providers, &source, market, (&cfg, &listing), now).await {
+        let present = cache.as_deref().map(|path| held_in_file(path, market)).unwrap_or_default();
+        let lacking = match lacking_plan(&present, &backfill::depths(&cfg, source.venue), Some(retentions), now) {
+            Ok(lacking) => lacking,
+            Err(e) => {
+                warn!(alert = "marks_backfill_failed", market, venue = source.venue.name(), "{e:#}");
+                retry_at.insert(market, Instant::now() + RETRY_AFTER);
+                continue;
+            }
+        };
+        if lacking.is_empty() {
+            info!(market, venue = source.venue.name(), "the marks cache lacks no provider history, so none is fetched");
+            held.insert(market);
+            continue;
+        }
+        match fetch_lacking(&providers, &source, market, &listing, &lacking, now).await {
             Ok(rows) => {
                 info!(
                     market,

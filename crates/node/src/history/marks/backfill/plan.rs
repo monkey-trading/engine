@@ -5,7 +5,6 @@
 //! dropped, and a series with no bar is left out, which fails the market only when its deepest series has none.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use engine_core::session::Schedule;
@@ -13,10 +12,11 @@ use engine_core::types::{MarketId, Millis};
 
 use crate::config::Venue;
 use crate::history::marks::Resolution;
+use crate::history::marks::backfill::gaps::merged;
 use crate::history::marks::backfill::massive::Step;
 use crate::history::marks::backfill::roll::{self, GAP_LOOKBACK_MS, Roll};
 use crate::history::marks::backfill::vendor::{Providers, Vendor};
-use crate::history::marks::backfill::{Candle, Kind, Source, alpaca, massive};
+use crate::history::marks::backfill::{Candle, Kind, Lacking, Source, alpaca, massive};
 use crate::history::marks::store::Seed;
 
 /// What the engine's listing says of a market that decides how its bars are read.
@@ -60,14 +60,14 @@ pub(crate) fn listings(engine: &engine_core::Engine) -> BTreeMap<MarketId, Listi
         .collect()
 }
 
-/// The seed rows of every series in `depths`, from `source`'s provider, back from `now`.
+/// The seed rows of the stretches `lacking` names, from `source`'s provider, none past `now`.
 /// Error cases:
 /// - a request fails, a futures market has no listing to follow, a roll's gap cannot be measured, or the
-///   provider answers with no bar in the market's hours for a series
+///   provider answers with no bar in the market's hours for a series whose whole depth is asked for
 pub(super) async fn rows(
     providers: &Providers,
     (source, listing): (&Source, &Listing),
-    (market, depths): (MarketId, &[(Resolution, Duration)]),
+    (market, lacking): (MarketId, &[Lacking]),
     now: Millis,
     mut between: impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Seed>> {
@@ -76,40 +76,45 @@ pub(super) async fn rows(
         _ => providers.alpaca.as_ref(),
     }
     .context("no backfill client for the venue")?;
-    let oldest_of = |resolution: Resolution, depth: Duration| -> anyhow::Result<Millis> {
-        Ok(resolution.bucket(now.saturating_sub(Millis::try_from(depth.as_millis()).context("backfill depth")?)))
-    };
     let mut seeds = Vec::new();
     if matches!(source.kind, Kind::Futures | Kind::Stock) {
-        let deepest = depths.iter().map(|(_, depth)| *depth).max().context("no depth to backfill")?;
-        let window = (oldest_of(Resolution::D1, deepest)?, now);
-        let mut minutes = minutes(vendor, source, listing, window, &mut between).await?;
-        minutes.retain(|bar| listing.hours.is_open(bar.ts));
-        for (resolution, depth) in depths {
-            let oldest = oldest_of(*resolution, *depth)?;
-            let bars: Vec<Candle> = minutes.iter().filter(|bar| bar.ts >= oldest).cloned().collect();
-            seeds.extend(aggregate(market, *resolution, now, bars));
+        // The minute bars of every stretch, fetched once over the ranges joined, and cut into each series from there.
+        let joined = merged(lacking.iter().flat_map(|lacking| lacking.ranges.iter().copied()).collect());
+        let mut minutes = Vec::new();
+        for window in joined {
+            minutes.extend(self::minutes(vendor, source, listing, window, &mut between).await?);
         }
-        return deepest_served(source, depths, seeds);
+        minutes.retain(|bar| listing.hours.is_open(bar.ts));
+        for lacking in lacking {
+            let within = |bar: &Candle| lacking.ranges.iter().any(|&(from, to)| bar.ts >= from && bar.ts <= to);
+            let bars: Vec<Candle> = minutes.iter().filter(|bar| within(bar)).cloned().collect();
+            seeds.extend(aggregate(market, lacking.resolution, now, bars));
+        }
+        return deepest_served(source, lacking, seeds);
     }
-    for (resolution, depth) in depths {
-        let step = if *resolution == Resolution::M1 { Step::Minute } else { Step::Hour };
-        let window = (oldest_of(*resolution, *depth)?, now);
-        let mut bars = massive::bars(vendor, (source.kind, &source.symbol), step, window, &mut between).await?;
-        bars.retain(|bar| listing.hours.is_open(bar.ts));
-        seeds.extend(aggregate(market, *resolution, now, bars));
+    for lacking in lacking {
+        let step = if lacking.resolution == Resolution::M1 { Step::Minute } else { Step::Hour };
+        for &window in &lacking.ranges {
+            let mut bars = massive::bars(vendor, (source.kind, &source.symbol), step, window, &mut between).await?;
+            bars.retain(|bar| listing.hours.is_open(bar.ts));
+            seeds.extend(aggregate(market, lacking.resolution, now, bars));
+        }
     }
-    deepest_served(source, depths, seeds)
+    deepest_served(source, lacking, seeds)
 }
 
-/// `seeds` once the deepest series is known to have a bar: a shorter series may fall wholly in a closure, but an
-/// empty deepest one is a plan or a ticker the provider does not serve, not history of nothing.
+/// `seeds` once the deepest series is known to have a bar, when its whole depth was asked for: a shorter series, or
+/// a stretch of the deepest one, may fall wholly in a closure, but an empty whole depth is a plan or a ticker the
+/// provider does not serve, not history of nothing.
 /// Error cases:
-/// - the deepest series has no seed
-fn deepest_served(source: &Source, depths: &[(Resolution, Duration)], seeds: Vec<Seed>) -> anyhow::Result<Vec<Seed>> {
-    let (deepest, _) = depths.iter().max_by_key(|(resolution, depth)| (*depth, *resolution)).context("no depth")?;
+/// - the deepest series was asked for whole and has no seed
+fn deepest_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyhow::Result<Vec<Seed>> {
+    let deepest =
+        lacking.iter().max_by_key(|lacking| (lacking.depth, lacking.resolution)).map(|lacking| lacking.resolution);
+    let Some(deepest) = deepest else { return Ok(seeds) };
+    let whole = lacking.iter().any(|lacking| lacking.resolution == deepest && lacking.whole);
     ensure!(
-        seeds.iter().any(|seed| seed.resolution == *deepest),
+        !whole || seeds.iter().any(|seed| seed.resolution == deepest),
         "{} returned no bars of {} in the market's hours for the {deepest:?} depth",
         source.venue.name(),
         source.symbol
