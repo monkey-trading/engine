@@ -234,9 +234,9 @@ The [trading rules](trading-rules.md) explain the trading terms used below. In b
 - A markout is how far the reference price moves in the seconds after a trade. The toxicity score
   is built from markouts.
 - An offset group is a set of markets whose positions can offset each other under portfolio margin.
-  A loading weights each market's exposure in its group. A residual shock is the move assumed for
-  exposure that does not offset. A floor share is the least share of the requirement on matched
-  exposure that a group keeps.
+  A loading weights each market's exposure in its group. A residual shock is the move assumed in
+  each market beyond the group's common move. On matched exposure, it reduces the group's credit. A
+  floor share is the least share of the requirement on matched exposure that a group keeps.
 
 The limits follow, by subject.
 
@@ -487,8 +487,8 @@ A classical release, below, is a release that does not support the operator's ML
   restores the account with the least value closed. A group's positions close together while all of
   them can trade.
 - Each step is assessed at the stress level and the volume tier at which its own trades execute. A
-  group's later positions are assessed at the house's net asset value, valued at the marks, and at
-  the volume tier that the group's earlier trades leave.
+  group's later positions are assessed at the house's net asset value and at the volume tier, both
+  as the group's earlier trades leave them. The net asset value is valued at the marks.
 - Every account that a trade, a triggered order, or a take profit or stop loss fills is checked for
   close-out once the instruction's trades are done.
 - The groups, their members, loadings and limits are fixed at launch. Each residual shock and floor
@@ -515,8 +515,8 @@ A classical release, below, is a release that does not support the operator's ML
 
 - An operator that loses either half of its pair, with no copy, can sign no administrative
   instruction, benchmark snapshot or secrets bundle. The engine rejects `rotate-operator` while
-  operator rotation is on. It also rejects it while daily turns name the operator. A rotation needs
-  both halves of the current pair.
+  operator rotation is on. It also rejects it while daily turns name the operator.
+- A rotation of the operator's key needs both halves of the current pair.
 - Under protocol version V111 and later, the log's key moves on from an operator that has lost a
   half of its pair in one of two ways. The log has no working admin key until one of them happens.
   - The next election or turn to another candidate hands the key to that candidate's pair.
@@ -565,9 +565,9 @@ A classical release, below, is a release that does not support the operator's ML
   whether or not votes govern.
 - The surface moves only inside the limits that the parameters name, which change only by a notice
   of seven days or a vote. The limits are a level range, a range for skew and curvature, and a
-  speed. A surface's lifetime is how long it stays usable after the operator sets it. The speed is
-  the most that the surface can change across one lifetime, so no run of instructions can move it
-  faster.
+  speed.
+- A surface's lifetime is how long it stays usable after the operator sets it. The speed is the most
+  that the surface can change across one lifetime, so no run of instructions can move it faster.
 - A surface older than its lifetime stops repricing the series. No option series can be traded, so
   these marks value no position. If option positions are ever held, the exit pays them at these
   marks, and the operator's surface is then the oracle.
@@ -1484,8 +1484,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   but cannot detect their deletion or rollback. Its age budget across restarts uses the host clock.
 - Without recovery snapshots, the account history index is read from the host's disk with only its
   schema and integrity checked, and its rows are not authenticated. It is matched to the log by one
-  instruction, the newest that it has taken. The time that its notifications give for where their
-  history begins must be that instruction's, which a start checks.
+  instruction, the newest that it has taken.
+- Each page that the history endpoint serves states, in `retained_from_ms`, where its history
+  begins. That time must be the time of the newest instruction that the index has taken, which a
+  start checks.
 - SQLite reads the history index in defensive mode. Each event that it serves names its place in the
   log, where anyone can check it.
 - An index behind the daily snapshot that a start went on from catches up through the host's
@@ -1851,8 +1853,9 @@ it signs these values:
 
 The assignment is the taken turn and its position, while that turn is the current one. It comes with
 the release and generation in which the enclave's keys are sealed, as a log head binds them.
-Otherwise the assignment is zeros. A replay checks the turn and position. The schedule contract, not
-the replay, checks the release and generation.
+Otherwise the assignment is zeros. A replay checks the turn and position. The vault stores the
+release and generation as signed, and neither a replay nor the checkpoint store checks them. The
+schedule's revisions of the assignment are the record to compare them with.
 
 The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance from
 the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
@@ -3033,10 +3036,10 @@ Known limits:
   settles in ten minutes.
 - After a longer gap, which loses the fitted rate, the clock settles in half an hour. Until it
   settles, the clock is within about half a second of true time.
-- A guest whose clock runs more than 0.25% off true time's rate is an exception to these times. It
-  drifts faster than the slew corrects, until five minutes of samples fit its rate, at the start and
-  after a gap that lost the fitted rate. It drifts by up to about a second and a half on a guest
-  0.5% off.
+- The half-second bound does not hold for a guest whose clock runs more than 0.25% off true time's
+  rate. Such a guest drifts faster than the slew corrects, until five minutes of samples fit its
+  rate, at the start and after a gap that lost the fitted rate. It drifts by up to about a second
+  and a half on a guest 0.5% off.
 
 ## Public certificates
 
