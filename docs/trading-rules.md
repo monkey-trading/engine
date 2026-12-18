@@ -158,9 +158,10 @@ executed is cancelled. Accounts below their [close-out level](#margin-and-close-
 out at the same price.
 
 After a rollback, the trading server publishes the checkpoint that it resumed from and the span of
-trading time rolled back. Both appear with the status notice, which is a short message that the
-operator posts for all clients. After a standby takes over, the standby publishes the last
-instruction that it kept, in place of the checkpoint.
+trading time rolled back. Both appear with the status notice. The operator is the party that runs
+the trading server, and the status notice is a short message that the operator posts for all
+clients. After a takeover that rolls back, the standby publishes the last instruction that it kept,
+in place of the checkpoint.
 
 **Every trade and request in the rolled-back span is undone. An order that you cancelled in that
 span may therefore be working again, until you cancel it in the window.**
@@ -389,9 +390,10 @@ market has gapped past it. You can therefore never lose more than the margin hel
 - Where your tier has a margin floor, the level must also lie at least that floor from the price at
   which your order opens. No tier has a margin floor at launch, so the guaranteed-stop distances
   alone limit the level.
-- Where a floor applies, the wider of the two distances applies, and an order inside it is rejected
-  with a message naming your tier. The floor that applies is your tier's when you place the order.
-  No floor is added to the margin, which stays the most that the position can lose.
+- Where your tier has a floor, the level must meet the wider of the two distances. An order whose
+  level lies nearer than that is rejected, with a message naming your tier. The floor that applies
+  is your tier's when you place the order. No floor is added to the margin, which stays the most
+  that the position can lose.
 - An order that adds to a position specifies the level that the position holds. That level must meet
   the distances that a new level must meet when the order is placed.
   - It must lie at least the wider of the minimum level distance and the guaranteed-stop minimum
@@ -471,9 +473,10 @@ The blended spread is the spread that the whole order pays per unit, across both
 closes the position and the part that opens the new one. A reduce-only order that closes the
 position still executes.
 
-A triggered order that the cap rejects as a reversal still executes the part that closes the
-position, and the rest of the order is cancelled. A market order waiting for its market's reopening
-is handled in the same way.
+A triggered order that the cap rejects as a reversal executes the part that closes the position, if
+that part can be executed. The rest of the order is cancelled. If the closing part cannot be
+executed either, the whole order is cancelled, and the position stays open. A market order waiting
+for its market's reopening is handled in the same way.
 
 | Markets | Closing spread cap |
 | --- | --- |
@@ -493,14 +496,15 @@ in your favour in the five seconds after each of your trades. It measures the mo
 market's typical five-second move over the last hour. That measurement is the trade's markout.
 
 From these measurements, the engine calculates a toxicity score. The score is the weighted sum of
-your markouts, divided by the square root of the sum of the squared weights. Markouts that are only
-chance keep the score near zero. The score therefore counts how many standard errors your recent
-advantage lies above zero, where a standard error is the variation that chance alone produces.
+your markouts, divided by the square root of the sum of the squared weights. Markouts that reflect
+only chance keep the score near zero. The score therefore counts how many standard errors your
+recent advantage lies above zero, where a standard error is the variation that chance alone
+produces.
 
 Each trade is weighted by its size, up to four times your average trade size. Both sums decay, so a
 trade's weight in each halves every seven days.
 
-Once the score rests on at least 20 trades, a score of 4 adds 2 bps to the spread of every trade.
+Once the score is based on at least 20 trades, a score of 4 adds 2 bps to the spread of every trade.
 A score of 8 adds 5 bps. A trade reversed at the same price within five seconds does not count
 towards the score, and neither does a close-out.
 
@@ -828,12 +832,15 @@ day old, and is then paid whatever its size.
 
 The payment's authorisation expires minutes after that. The authorisation was signed once the block
 that posted its checkpoint was final on Ethereum, and it is valid for 24 hours. Once it has expired,
-the account asks for it to be signed again. The new authorisation is proven against the same
-checkpoint, unless the trading server has restarted or handed over to the next operator since.
+the account asks for it to be signed again.
 
-In that case, the new authorisation is proven against a newer checkpoint. The payment then waits
-until that checkpoint's 60-minute challenge window ends. A payment past the cap also waits until
-that checkpoint is a day old.
+The new authorisation is proven against the same checkpoint. The exception is when the trading
+server has restarted since, or another operator has taken over, as
+[Changes to the rules](#changes-to-the-rules) describes. The new authorisation is then proven
+against a newer checkpoint.
+
+Such a payment waits until the newer checkpoint's 60-minute challenge window ends. A payment past
+the cap also waits until that checkpoint is a day old.
 
 An authorisation can also expire before its checkpoint is a day old, as it can when the chain's
 clock runs ahead. The authorisation is then signed again in the same way, and paid. The account's
@@ -856,9 +863,9 @@ to the vault's latest checkpoint, even with no server running.
 ## MONKEY and staking
 
 MONKEY is a token. It is minted when an account claims it, with a proof against one of the vault's
-checkpoints. A reward period lasts ten minutes. At the end of each reward period, a fixed amount of
-MONKEY is shared among the traders who realised a loss in it. Each trader's share is in proportion
-to the size of their losses. The amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
+checkpoints. At the end of each reward period, a fixed amount of MONKEY is shared among the traders
+who realised a loss in it. Each trader's share is in proportion to the size of their losses. The
+amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
 
 Staked MONKEY earns a share of the house's net asset value above a reserve of $30.5 million. The
 share is paid in USDC at the end of each day, to the extent that the house's cash covers it.
@@ -871,9 +878,9 @@ contracts. A dispute contract settles a challenge to the trading server's work. 
 contracts settle can slash a staker's stake. A slash takes part of the stake as a penalty. The slash
 can include MONKEY that the staker has asked to unstake and that is still in its 28-day wait.
 
-An operator's self-bond is the MONKEY that the operator stakes on itself as a candidate. Under the
-same contracts, a proven fault of an operator slashes the operator's self-bond. Slashed stake earns
-nothing from the next day's distribution onward.
+An operator's self-bond is the MONKEY that the operator stakes on itself as a candidate for
+election. Under the same contracts, a proven fault of an operator slashes the operator's self-bond.
+Slashed stake earns nothing from the next day's distribution onward.
 
 Each day's distribution first pays the bug bounty awards that a vote has approved, oldest first. At
 launch, awards take at most 5% of the day's distribution, and at most 50,000 USDC. If a day's
@@ -947,9 +954,10 @@ that voids an expiry's bets are decided.
   the prices that the price feeds delivered. **The host controls when the price feeds reach the
   trading server, so the host can leave the reference price missing for part of the window.**
 - **The volatility level.** The operator sets each underlying's 30-day volatility level. The
-  operator can set a new level at most once every 5 seconds. The table gives each level's proposed
-  limits. They are its range, and how far it moves over any minute and over any hour. They are also
-  how long after the operator sets it the level can be used to price contracts.
+  operator can set a new level at most once every 5 seconds. The table gives each underlying's
+  proposed limits on its level. The limits are the level's range, and the most that the level can
+  move in a minute and in an hour. The last limit is how long a level can be used after the operator
+  sets it.
 
 | Underlying | Range, volatility points | Move over a minute, points | Move over an hour, points | Usable for |
 | --- | --- | --- | --- | --- |
@@ -958,9 +966,9 @@ that voids an expiry's bets are decided.
 
 - **The level's age.** Once a level is older than the time that the table gives, every strike on the
   underlying rejects every order.
-- **A level that is not current.** Trading resumes when the operator sets a new level. Settlement is
-  not affected by an old level. No ladder is listed on an underlying without a current level. A
-  level is not current when the underlying has none, or when its level is older than these limits.
+- **A level that is not current.** A level is not current when the underlying has none, or when its
+  level is older than these limits. No ladder is listed on an underlying without a current level.
+  Trading resumes when the operator sets a new level. Settlement is not affected by an old level.
 - **A strike's loss.** The most that the house stands to lose is capped. For each side, the loss is
   1 USD for each of the side's contracts, less the prices that the side's holders paid for them. A
   strike's loss is the larger of the two sides' amounts. A holder who sells back therefore cannot
