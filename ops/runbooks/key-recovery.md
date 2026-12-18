@@ -29,8 +29,8 @@ Use this section when `enclave_key_failed` fires, or before you decide to make n
 whether the keys are lost.
 
 The enclave makes its keys itself, and seals them to the release, which is the launch measurement
-and the configuration, with a key that the SEV-SNP firmware derives from the chip. No one can read
-or export the keys, and there is no backup. Only two things carry the keys forward:
+and the configuration. It seals them with a key that the SEV-SNP firmware derives from the chip. No
+one can read or export the keys, and there is no backup. Only two things carry the keys forward:
 
 - a restart, in which the same release on the same chip opens the sealed file;
 - a handover to the release that the vault names next, as
@@ -77,9 +77,10 @@ a delay, three days at launch, which `cast call $TIMELOCK 'getMinDelay()(uint256
 reads. Meanwhile, the vault accepts no checkpoint, and no withdrawal authorisation is valid.
 
 **Start the clock now.** The vault's `exitPeriod`, 14 days, counts from the posting of the latest
-checkpoint whose challenge window has passed, the last value the checkpoint store's `latestPastWindow()` gives,
-and once it has passed, anyone may start the permanent exit. If fewer than about five
-days remain, the owner decides whether to start the installation anyway or to let the exit run.
+checkpoint whose challenge window has passed. That posting time is the last value that the
+checkpoint store's `latestPastWindow()` gives. Once the period has passed, anyone may start the
+permanent exit. If fewer than about five days remain, the owner decides whether to start the
+installation anyway or to let the exit run.
 
 1. **If the key may be exposed, retire the signer at once.** The guardian calls `retireSigner()`,
    which clears the vault's signer. No checkpoint, and no withdrawal signed in the current epoch, is
@@ -121,7 +122,9 @@ days remain, the owner decides whether to start the installation anyway or to le
    - **Same release, new generation.** This is the preferred way. The timelock calls
      `setCurrentRelease` with the release's own digest and configuration hash, which raises
      `releaseGeneration`. Nothing sealed in the old generation opens in the new one, so no old file
-     stands in the way. Follow
+     stands in the way.
+
+     Follow
      [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
      with:
 
@@ -148,8 +151,7 @@ days remain, the owner decides whether to start the installation anyway or to le
 
    After a rotation-on move to another approved release, the vault names that release instead.
    Boot that release's image and configuration, the candidacy's release `B`, with the preserved log.
-   The old release's start opens none of its keys, because with rotation on it only follows the
-   operator in effect.
+   The old release's start opens none of its keys, because with rotation on it only follows the current operator.
 
    **Changes the live system.** The owner must approve the deployment.
 
@@ -160,8 +162,8 @@ days remain, the owner decides whether to start the installation anyway or to le
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
    describes. **Do not skip this step. The timelock registers whatever address you give it.**
 
-6. **Install the new signer.** Deploy the new key's ML-DSA blob, check it, and have the timelock call
-   `setSigner` with the new pair, as
+6. **Install the new signer.** Deploy the new key's ML-DSA blob, check it, and have the timelock
+   call `setSigner` with the new pair, as
    [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes, with:
 
    ```shell
@@ -171,8 +173,7 @@ days remain, the owner decides whether to start the installation anyway or to le
    **Changes the live system.** The owner must approve this contract call. The vault accepts it from
    a retired state, and raises `signerEpoch`.
 
-   **While operator rotation is on, `setSigner` accepts only the enclave address that the operator
-   in effect registered. Any other address reverts with `NotTheRegisteredEnclave`.** The candidate
+   **While operator rotation is on, `setSigner` accepts only the enclave address that the current operator registered. Any other address reverts with `NotTheRegisteredEnclave`.** The candidate
    must first register the new address on the registry:
 
    ```shell
@@ -197,9 +198,10 @@ days remain, the owner decides whether to start the installation anyway or to le
      --attestation new.json --release release.toml --processor <name>
    ```
 
-   `<name>` is the product under which AMD's key distribution service issues the host's certificates:
-   `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. The replay prints a line that begins
-   `verified:`. **Keep the old attestation file. It is the only proof of what the old key was.**
+   `<name>` is the product under which AMD's key distribution service issues the host's
+   certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. The replay prints a line
+   that begins `verified:`. **Keep the old attestation file. It is the only proof of what the old
+   key was.**
 
 8. **Update the companion processes that pin the key.** The Certificate Transparency watcher accepts
    the new TLS key from the next verified attestation. Restart the benchmark worker with the new
@@ -225,10 +227,12 @@ the new keys are sealed for it.
 
 The operator key signs administrative instructions. The trading server knows only its public key,
 `operator.public_key`. The log records that key, and the trading server refuses a configuration that
-changes it for a log that has already begun. A configuration that also names
-`operator.pq_public_key` makes the key a pair, whose ML-DSA-65 half signs every instruction beside
-the secp256k1 half once the log records its id. [The operator's ML-DSA-65 key](operator-pq-key.md)
-covers that half: making it, signing with it on a Ledger, and backing it up.
+changes it for a log that has already begun.
+
+A configuration that also names `operator.pq_public_key` makes the key a pair. Once the log records
+the ML-DSA-65 key's id, that half signs every instruction beside the secp256k1 half.
+[The operator's ML-DSA-65 key](operator-pq-key.md) covers that half: making it, signing with it on a
+Ledger, and backing it up.
 
 ### Rotate the operator key
 
@@ -250,10 +254,11 @@ rotation off, and with no election waiting to take effect, the old key signs the
 
    Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, and the engine
    refuses one that names an address alone. Add `--new-pq-key-file <new key file>` after the
-   address, where `<new key file>` is the ML-DSA-65 key file that `pq-keygen` wrote for the new
-   pair, whose passphrase the command asks for, and sign with both halves of the pair in effect. To replace only the ML-DSA-65 key, keep the address
-   in effect, as [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key)
-   describes.
+   address. `<new key file>` is the ML-DSA-65 key file that `pq-keygen` wrote for the new pair, and
+   the command asks for its passphrase. Sign with both halves of the current pair.
+
+   To replace only the ML-DSA-65 key, keep the current address, as
+   [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes.
 
 2. Confirm the pending rotation:
 
@@ -274,14 +279,17 @@ rotation off, and with no election waiting to take effect, the old key signs the
    For a pair, add `--pq-key-file <new key file>` as well.
 
 When the rotation names a new address, `operator.public_key` and `operator.pq_public_key` in the
-configuration can stay as they are, because the trading server starts on a log under the key that a
-logged rotation names. A rotation that keeps the address and replaces only the ML-DSA-65 key needs
-the configuration to name the new key before it takes effect: the trading server refuses to start
-under another ML-DSA-65 key for the address that the log records, as
-[Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes. Until it
-has read the log, though, a restarted enclave takes a secrets bundle only from the key that its
-configuration names, as [The operator key is exposed](#the-operator-key-is-exposed) describes. Keep
-the old key until a release whose configuration names the new one runs.
+configuration can stay as they are. The trading server starts on a log under the key that a logged
+rotation names.
+
+A rotation that keeps the address and replaces only the ML-DSA-65 key needs the configuration to
+name the new key before it takes effect. The trading server refuses to start under another ML-DSA-65
+key for the address that the log records, as
+[Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes.
+
+Until it has read the log, though, a restarted enclave takes a secrets bundle only from the key that
+its configuration names, as [The operator key is exposed](#the-operator-key-is-exposed) describes.
+Keep the old key until a release whose configuration names the new one runs.
 
 ### The operator key is exposed
 
@@ -289,16 +297,19 @@ Use this procedure when the operator key may be known to someone else.
 
 With rotation off, the rotation above is the only fix, and the exposed key keeps signing for seven
 days. With rotation on, only an election replaces the key. Once the log records the operator's
-ML-DSA-65 key id, an instruction and a secrets bundle each need both halves of the pair, so one
-exposed half alone signs neither. Rotate it all the same. Every administrative instruction is
-public, and the protocol bounds what the operator can do. A profit fee or close-out level can move
-only within 50% of its launch value, after a seven-day notice, and the profit fee and its holding
-curve can only rise from their launch values.
+ML-DSA-65 key id, an instruction and a secrets bundle each need both halves of the pair. One exposed
+half alone therefore signs neither. Rotate it all the same.
+
+Every administrative instruction is public, and the protocol limits what the operator can do. A
+profit fee or close-out level can move only within 50% of its launch value, after a seven-day
+notice. The profit fee and its holding curve can only rise from their launch values.
 
 Rotating the key is not enough. Until a release whose configuration names the new key is running,
 the exposed key can also seal a secrets bundle into the enclave. At every restart, before the log's
 rotation has been read, the delivery listener accepts only the key that the configuration names.
-With rotation on, the listener accepts that key the whole time. A bundle that the exposed key seals
+With rotation on, the listener accepts that key the whole time.
+
+A bundle that the exposed key seals
 sets the webhook URLs that pages go to from the next restart. Nothing bounds its version, so a
 bundle sealed at the highest version refuses every later delivery on this release. The refusal lasts
 until a new release's own sealed file replaces it, or the host deletes the file.
@@ -320,9 +331,9 @@ until a new release's own sealed file replaces it, or the host deletes the file.
    [Make markets reduce-only](reduce-only.md) describes.
 
 4. Ship a new release whose configuration names the new key, as
-   [Upgrade to a new release](deploy-and-rollback.md#upgrade-to-a-new-release) describes. **The
-   trading server refuses, at recovery, a configuration that names a key the log has not rotated
-   to, so the rotation must be logged before the new release can take the log.**
+   [Upgrade to a new release](deploy-and-rollback.md#upgrade-to-a-new-release) describes. **At
+   recovery, the trading server refuses a configuration that names a key the log has not rotated
+   to. The rotation must therefore be logged before the new release can take the log.**
 
 5. Deliver the secrets bundle again, signed with the new key, as [Deliver secrets](#deliver-secrets)
    describes. The new release accepts a moved bundle only under the new key's signature.
@@ -342,13 +353,18 @@ places, so that this does not happen. For a pair, that holds for each half, and 
 key file's passphrase.
 
 Once the log activates V108 with the operator's ML-DSA-65 key id, the engine refuses an installation
-or an election that names an admin key without an ML-DSA-65 key id, under `installation_refused` or
-`election_refused`. From V111 the registry names every admin key as a pair, so the paths below seat
-a new pair: `installOperator` names the new admin key's ML-DSA-65 key id, and a candidate registers
-both halves. Before V111, every installation and election names none, so neither path can seat a
-new key, and losing either half of the pair, or the ML-DSA-65 key file's passphrase, leaves the log
-with no key that can sign an administrative instruction. The recovery there is a backup, as
-[Restore the key](operator-pq-key.md#restore-the-key) describes.
+or an election that names an admin key without an ML-DSA-65 key id. It refuses them under
+`installation_refused` or `election_refused`.
+
+In protocol version V111 and later, the registry names every admin key as a pair, so the paths below
+seat a new pair. `installOperator` names the new admin key's ML-DSA-65 key id, and a candidate
+registers both halves.
+
+In versions up to V110, every installation and election names no ML-DSA-65 key id, so neither path
+can seat a new key. Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then
+leaves the log with no key that can sign an administrative instruction.
+
+The recovery there is a backup, as [Restore the key](operator-pq-key.md#restore-the-key) describes.
 [If the key or its passphrase is lost](operator-pq-key.md#if-the-key-or-its-passphrase-is-lost)
 describes what follows without one. Call the owner at once.
 
@@ -373,7 +389,9 @@ checkpoint relayer cannot pay for gas, or when the checkpoint endpoint's key is 
 `checkpoints.relayer` is an account on the checkpoint RPC endpoint, which signs and pays for the
 transactions that post checkpoints. It has no authority over funds, because only the enclave's
 signature authorises a checkpoint. If its balance runs out, or the endpoint's key is lost, posts
-fail and `checkpoint_post_failed` pages. With `[checkpoints.relayer_gas]`, which the production
+fail and `checkpoint_post_failed` pages.
+
+With `[checkpoints.relayer_gas]`, which the production
 template sets, `checkpoint_relayer_low` warns first, once the balance falls below
 `checkpoints.relayer_gas.min_balance`. Withdrawals wait while no checkpoint posts.
 
@@ -407,13 +425,13 @@ alerts_critical_url = "https://..."
 The delivery tool checks the enclave's quote against `release.toml`, or a staging guest's against
 `release-staging.toml`, and encrypts the bundle only after that check passes.
 
-A real enclave accepts a bundle only under the signature of the operator key in effect:
+A real enclave accepts a bundle only under the signature of the current operator key:
 
 - before the log is recovered, the key that the attested configuration names;
 - once the trading server runs, the key that the log records;
-- while rotation is on and an election that governs the key is in force, either handing over or
-  with its key recorded in the log, only the key that its own configuration names. An elected key
-  has no business in another operator's enclave;
+- while rotation is on and an election that governs the key applies, only the key that its own
+  configuration names. That holds while the election hands over, and once its key is recorded in the
+  log. An elected key has no business in another operator's enclave;
 - under daily turns, until an installation ends them, whether or not rotation is still on, only the
   key that its own configuration names. A turn's admin key has no business in another member's
   enclave.
@@ -421,12 +439,14 @@ A real enclave accepts a bundle only under the signature of the operator key in 
 A rotated operator's old key therefore stays the one that the enclave accepts at a restart, until a
 release's configuration names the new key. An upgrade's new release accepts a moved bundle only
 under the signature of the operator that its own configuration names. A bundle signed before a
-rotation is refused there, and the operator delivers again. A fallback trading server whose
+rotation is refused there, and the operator delivers again.
+
+A fallback trading server whose
 configuration names the key that the registry installed also accepts only that key, even before the
 log mirrors the installation.
 
 When the operator that the enclave expects has an ML-DSA-65 key id, the bundle needs the signatures
-of both halves of its pair, and the enclave refuses a bundle signed with the secp256k1 key alone.
+of both halves of its pair. The enclave refuses a bundle signed with the secp256k1 key alone.
 
 ### See what an enclave holds
 
