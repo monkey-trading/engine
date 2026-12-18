@@ -26,8 +26,11 @@
 //! stamp its venue gave it for the session checks, so one a leading venue clock stamped inside a
 //! closure is not re-dated into the session before it.
 //!
-//! This rests on a venue writing its pong behind what it sent before reading the ping, which was
-//! measured on Coinbase, Kraken and Bitstamp, so only their connections re-date books.
+//! This rests on a venue writing its pong behind what it sent before reading the ping. That was
+//! measured on Coinbase, Kraken and Bitstamp. Massive's and Alpaca's documentation says nothing of
+//! pings, heartbeats or quote cadence, so for them the proof of life is the RFC 6455 pong itself
+//! (their connections stay up on it), and the ordering is assumed, not measured. Only those five
+//! venues' connections re-date books.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -306,11 +309,12 @@ impl VenueFeed {
     }
 }
 
-/// Whether `venue`'s connections re-date quiet books: those measured to write a pong behind what
-/// they sent before reading its ping. Massive's, TraderMade's and Coinbase Exchange's are not
-/// measured.
+/// Whether `venue`'s connections re-date quiet books: the crypto venues measured to write a pong
+/// behind what they sent before reading its ping, and Massive and Alpaca, whose feeds send a symbol
+/// only when its quote changes and are taken to do the same. TraderMade's, CME's and Coinbase
+/// Exchange's are not.
 pub(super) fn redates(venue: Venue) -> bool {
-    matches!(venue, Venue::Bitstamp | Venue::Coinbase | Venue::Kraken)
+    matches!(venue, Venue::Alpaca | Venue::Bitstamp | Venue::Coinbase | Venue::Kraken | Venue::Massive)
 }
 
 #[cfg(test)]

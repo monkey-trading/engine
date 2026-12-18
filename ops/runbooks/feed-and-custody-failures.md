@@ -895,4 +895,4 @@ mark, which is the last price before the market closed, however old that price i
 A market priced from two sources has no price when either source fails, or goes quiet for longer
 than `max_age_ms`. That holds for the crypto markets and for the markets that data vendors price.
 The seven futures markets (20 to 22, 25 and 30 to 32) take `min_sources = 1` and price from Massive's
-futures feed alone, so they have no price while Massive's futures connection is down or quiet.
+futures feed alone, so they have no price while Massive's futures connection is down, or quiet for longer than 5 seconds plus `max_age_ms`.

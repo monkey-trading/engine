@@ -473,9 +473,9 @@ Known limits:
   venue and, for Massive and Alpaca, by the path of the endpoint the attested config names.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
-- A venue sends a book only when the book changes. On a Coinbase, Kraken or Bitstamp connection, a
-  ping reply with no change to a symbol's book since a read before the ping went out processes that
-  book's mid price again, which re-dates the book. The re-dated book is stamped no later than the
+- A venue sends a book, or a vendor a quote, only when it changes. On a Coinbase, Kraken, Bitstamp,
+  Massive or Alpaca connection, a ping reply with no change to a symbol's quote since a read before
+  the ping went out processes that quote's mid price again, which re-dates it. The re-dated book is stamped no later than the
   venue's clock, or the trading server's, when the ping went out, and is held to that ping's
   deadline. It therefore keeps the same bound, and a host that delays the reply only ages it.
 - Pings re-date a book for at most 5 seconds after the newest ping that had been answered when the
@@ -488,9 +488,22 @@ Known limits:
   two venues with a 25 bps limit, a stalled venue moves the reference price at most about 13 bps
   from the venue still quoting. That is half the limit, plus the rounding to whole basis points.
   Beyond it, the market has no price.
-- Re-dating rests on these venues writing a ping reply behind everything they sent before reading
-  the ping, as they were measured to do. The Massive, TraderMade and Alpaca connections
-  were not measured and re-date nothing, and neither does the Coinbase Exchange connection.
+- Re-dating rests on a venue writing a ping reply behind everything it sent before reading the
+  ping. Coinbase, Kraken and Bitstamp were measured to do so. Massive's and Alpaca's documentation
+  says nothing of pings, heartbeats or how often a quote is sent; their connections show they are
+  alive by answering the WebSocket ping every client must answer (RFC 6455), and a connection
+  whose ping goes unanswered for `feeds.venues.timeout` is dropped. That they write the reply
+  behind what they sent is assumed, not measured. A vendor that answered a ping ahead of a quote
+  still queued behind it would have its previous quote re-dated for at most 5 seconds, and
+  Massive's futures feed, which prices seven markets with no second source, has no divergence
+  check to catch it. The TraderMade, CME and Coinbase Exchange connections re-date nothing.
+- A re-dated vendor quote is never carried across its market's closure: a quote read before the
+  market's hours end is not re-dated into the closure or past it. A dropped connection holds no
+  quote, and one whose stream is past `max_delay` re-dates nothing. A vendor price is therefore
+  sent by the vendor at most about 5 seconds plus `max_delay` plus `max_age_ms` before it sets a
+  price, 8 seconds under the production values, or about 6 seconds when nothing delays the stream.
+  A vendor that is quiet for longer than 5 seconds leaves the market without a price until it
+  sends again.
 - The ping bound holds against the host, which cannot make a ping reply overtake what the venue sent
   before it. It does not hold against a venue that lags upstream of its own send queue. Coinbase has
   served one product's book from a source minutes behind its own, while answering pings at once and
