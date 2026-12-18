@@ -30,8 +30,7 @@ within the last second. The engine and its API also call the reference price the
 A market can be traded only while at least its minimum number of venues have quoted within that
 second. Their quotes must also agree to within the market's divergence limit. Every market requires
 two venues, except the foreign exchange and futures markets below, which are priced from Massive
-alone. When either
-condition fails, the market has no price, and no order in it can be executed.
+alone. When either condition fails, the market has no price, and no order in it can be executed.
 
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
@@ -45,8 +44,8 @@ A market can be traded only during its exchange's trading hours, and a quote rec
 hours never sets its price.
 
 Index and commodity markets are priced from their front-month futures contract. Massive is the only
-source for these markets. **These markets have no price while Massive is unavailable, and no second
-source checks a Massive quote.**
+source for these markets and for the foreign exchange markets. **None of them has a price while
+Massive is unavailable, and no second source checks a Massive quote.**
 
 When the contract rolls to the next month, the engine adds the price gap between the two contracts,
 so that the roll does not move the market's price. A contract may stop being quoted before that gap
