@@ -301,6 +301,10 @@ fn a_checkpoint_whose_points_cannot_be_computed_is_withheld_while_sequencing_goe
     seq.checkpoint().unwrap();
     seq.flush().unwrap();
     let signed = v3_checkpoints(&log_entries(&dir)).len();
+    // The process's first signed checkpoint ends any episode an earlier process left open, which here is none.
+    assert!(
+        std::iter::from_fn(|| resolved.try_recv().ok()).any(|a| a["alert_resolved"] == "checkpoint_points_unavailable")
+    );
     let parent = seq.gate.as_ref().unwrap().parent;
     // A parent past the tip, which no point, kept or recent prefix stands for.
     seq.gate.as_mut().unwrap().parent = crate::log::CheckpointParent { seq: seq.last_seq().unwrap() + 100, ..parent };

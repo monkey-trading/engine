@@ -114,6 +114,13 @@ async fn checkpoints_never_sent_add_no_superseded_call() {
     server.state.lock().unwrap().reject_send = true;
     assert!(chain.post(&checkpoint(40)).await.is_err());
     assert!(read_record(&dir).get("send_attempted").is_none(), "the refused send is not an attempt");
+    // A later refused send does not erase an earlier one that may have been broadcast.
+    let path = dir.join("checkpoint-submission.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["send_attempted"] = json!(true);
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(chain.post(&checkpoint(40)).await.is_err());
+    assert_eq!(read_record(&dir)["send_attempted"], json!(true), "the earlier send may have been broadcast");
     server.state.lock().unwrap().reject_send = false;
     chain.post(&checkpoint(40)).await.unwrap();
 }

@@ -208,6 +208,7 @@ and each episode resolves when its hold clears.
 | --- | --- | --- |
 | `collateral` | No checkpoint was signed at the sequence number in the message, because collateral is not yet validated or has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `custody_prefix` | The custody prefix is waiting for a canonical scan, or a deposit was reversed and the next finalised custody frontier has not yet applied. | Follow [`collateral_pending_deposits`](#collateral_pending_deposits). After `deposit_reversed`, the hold clears at the next finalised frontier. If it does not, follow the `custody_deposits_stalled` and `custody_finality_stalled` rows in [Find the cause](#find-the-cause). |
+| `points` | The checkpoint's prefix points cannot be computed, because the trading server holds no prefix at the checkpoint's parent. Critical `checkpoint_points_unavailable` fires with it, and the trading server keeps sequencing. | Tell the owner, and do not restart the trading server until told: see `checkpoint_points_unavailable` in [Alerts](alerts.md). |
 | `post_diverged` | A checkpoint is not posted while the reconciliation has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `signer_retired` | The vault's signer has been retired. | Follow [The cause is `signer_retired`](#the-cause-is-signer_retired). |
 

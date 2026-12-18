@@ -16,7 +16,9 @@ use crate::log::{Checkpoint, CheckpointParent};
 /// Whether an endpoint's error answer to a send may mean the call is already in its pool, which then may be mined.
 fn may_be_known(message: &str) -> bool {
     let message = message.to_lowercase();
-    ["already known", "known transaction", "replacement", "already imported"].iter().any(|s| message.contains(s))
+    ["already known", "alreadyknown", "known transaction", "replacement", "already imported", "timed out", "timeout"]
+        .iter()
+        .any(|s| message.contains(s))
 }
 
 /// What a post's gas limit adds to its estimate. An estimate is exact for the state it ran on, and
@@ -126,13 +128,16 @@ impl CheckpointRpc {
         let estimate: u64 = estimate.to();
         let tx = TransactionRequest { gas: Some(estimate.saturating_add(estimate / POST_GAS_MARGIN_DIVISOR)), ..tx };
         // Durable before the send, so a call that may have been broadcast is never forgotten once superseded.
+        let attempted_before = reservation.send_attempted;
         reservation.send_attempted = true;
         self.submissions()?.store(&reservation)?;
         let sent = timeout(self.timeout, self.client.request::<_, B256>("eth_sendTransaction", (tx,))).await;
         let hash = match sent {
             Ok(Ok(hash)) => hash,
             Ok(Err(error)) => {
-                if let Some(response) = error.as_error_resp()
+                // An earlier send of this reservation may have been broadcast, whatever this one's answer says.
+                if !attempted_before
+                    && let Some(response) = error.as_error_resp()
                     && !may_be_known(&response.message)
                 {
                     reservation.send_attempted = false;
@@ -299,4 +304,21 @@ fn same_transaction(left: &TransactionRequest, right: &TransactionRequest) -> an
         && left.chain_id == right.chain_id
         && left.value.unwrap_or_default() == right.value.unwrap_or_default()
         && left.input.unique_input()? == right.input.unique_input()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_be_known;
+
+    /// An answer that may mean the call is in the endpoint's pool, or that the endpoint gave up waiting, keeps the
+    /// attempt; one that says it refused the call does not.
+    #[test]
+    fn an_answer_that_may_mean_the_call_is_pooled_keeps_the_attempt() {
+        for message in ["Already Known", "AlreadyKnown", "replacement transaction underpriced", "request timed out"] {
+            assert!(may_be_known(message), "{message}");
+        }
+        for message in ["insufficient funds for gas", "rejected before acceptance", "nonce too low"] {
+            assert!(!may_be_known(message), "{message}");
+        }
+    }
 }
