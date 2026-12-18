@@ -669,7 +669,9 @@ The trading server sequences instructions, which means that it orders them, time
 applies them to the engine. It publishes every instruction, together with the events that the
 instruction produced. At regular intervals, called checkpoints, the enclave signs the state root and
 posts it to the vault. The state root is a fingerprint of the entire state. It is the top hash of a
-tree whose leaves each hold one part of the state, such as an account or a market. Anyone can replay
+tree whose leaves each hold one part of the state, such as an account or a market.
+
+Anyone can replay
 the log with this repository's code, and check the signed root at each checkpoint.
 
 A receipt-backed deposit is one that the engine records from the vault's deposit receipt. A root
