@@ -544,8 +544,8 @@ A classical release, below, is a release that does not support the operator's ML
   account with the least value of positions closed. A group's positions close together while all of
   them can trade.
 - At the start of a weekend closure, an account is restored once its equity meets the whole
-  requirement with the weekend margins. At every other check, it is restored once its equity reaches
-  its close-out level.
+  requirement with the weekend margins. At every other close-out check, the account is restored once
+  its equity reaches its close-out level.
 - Each step is assessed at the stress level and the volume tier at which its own trades execute. A
   group's later positions are assessed at the house's net asset value and at the volume tier, both
   as the group's earlier trades leave them. The net asset value is valued at the marks.
@@ -2504,9 +2504,9 @@ Known limits:
 - A proposal takes votes from the members of the rotation set in which it opened, at the weights
   that the set adopted. It takes votes only while rotation is on. It also takes them only until its
   window closes.
-- A proposal passes when the yes weight first passes two thirds.
-- A proposal can therefore pass after a later set with no members has taken effect. The engine
-  records the pass while rotation is on and any set applies, with members or none.
+- A proposal passes when the yes weight first passes two thirds. Because its voters are the members
+  of the set in which it opened, it can pass after a later set with no members has taken effect. The
+  engine records the pass while rotation is on and any set applies, with members or none.
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
   meantime. An award can therefore be approved, or the cap moved, while rotation is off. The queue
   is paid whether or not rotation is on.
@@ -2520,9 +2520,11 @@ Known limits:
   allows it. The minter then releases the reward periods that end in that lead before the engine
   allocates them, and a false root could mint them early.
 - A window's range read stands on the custody quorum alone for a block in which it returns no event.
-  A strict majority of providers may have log backends that lag behind their own header at the
-  window's end. If they all return the same range, without any of one block's events, the mirror
-  passes that block.
+  The mirror therefore passes a block that holds mirrored events when all of these hold:
+  - a strict majority of providers have log backends that lag behind their own header at the
+    window's end;
+  - those providers all return the same events for the window;
+  - every event of that block is missing from that answer.
 - Reading every block's header, whose logs bloom flags any mirrored event, would catch an event that
   such lagging providers leave out, at one header read per Arbitrum block.
 
