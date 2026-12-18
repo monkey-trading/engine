@@ -166,14 +166,15 @@ under the sequencer's timestamps. It keeps sequenced time advancing at no less t
 time's rate, even when the clock that the sequencer reads stalls or steps back.
 
 A trusted time sample, or sample, is a set of signed readings of true time, taken from several
-Roughtime servers in one round. A sample allows a range of true times, which
-[The rounds of samples](#the-rounds-of-samples) describes. That range moves on with monotonic time
-after the sample is taken. A sample's estimate of true time is the middle of its range.
+Roughtime servers in one round. The servers' readings agree on an interval of true times, the
+sample's interval. That interval moves on with monotonic time after the sample is taken.
+[The rounds of samples](#the-rounds-of-samples) describes how a sample also places true time within
+a narrower second, and the sample's estimate of true time.
 
 `time.max_drift` is the furthest that the trading server's clock, or a command's timestamp, may lie
-from any time in the range that the latest sample allows. This limit depends on the rate of
-monotonic time too. The reason is that the age of a sample, and the round-trip time of each query
-that produces it, are measured in monotonic time.
+from any time in the latest sample's interval. This limit depends on the rate of monotonic time too.
+The reason is that the age of a sample, and the round-trip time of each query that produces it, are
+measured in monotonic time.
 
 The image keeps the rate of monotonic time out of the host's control in three ways:
 
@@ -266,9 +267,10 @@ round. The next round still starts at its own fraction. The rounds' starts there
 across the fractions of a second, however the host delays the replies.
 
 The servers that the release configurations name sign whole seconds, rounded down. The times on
-which a sample's servers agree form an interval. Each sample therefore places true time within the
-second that follows the middle of that interval. That second is the range that the sample allows,
-the sample's second. On average, true time is half a second past that middle.
+which a sample's servers agree form the sample's interval. Each sample therefore places true time
+within the second that follows the middle of that interval. That second is the sample's second. On
+average, true time is half a second past the interval's middle. A sample's estimate of true time is
+therefore the middle of the sample's second.
 
 #### How samples correct the clock
 
@@ -277,10 +279,10 @@ it slightly fast or slow until it shows the right time. The trading server's clo
 rules:
 
 - The first sample sets the clock.
-- A later sample that allows any time more than `time.max_drift` from the clock does not move the
-  clock. The sequencer halts on that sample with the Critical alert `clock_drift`. The sequencer
-  also halts whenever the clock, or a command's timestamp, is more than `time.max_drift` from any
-  time in the range that the latest sample allows.
+- A later sample whose interval holds any time more than `time.max_drift` from the clock does not
+  move the clock. The sequencer halts on that sample with the Critical alert `clock_drift`. The
+  sequencer also halts whenever the clock, or a command's timestamp, is more than `time.max_drift`
+  from any time in the latest sample's interval.
 - An outage is a gap of more than 60 seconds since the last sample. The sample that ends an outage
   can set the clock afresh, within a wider limit. [After an outage](#after-an-outage) describes this
   case.
@@ -320,7 +322,7 @@ settles within half an hour.
 
 Between the samples that set the clock, the clock never runs backwards. Between those samples, it
 also never runs more than 0.75% faster or slower than monotonic time. That is inside the 1% by which
-sequenced time may fall behind the pace of monotonic time. Sequenced time can therefore always
+sequenced time may fall behind monotonic time. Sequenced time can therefore always
 follow the clock.
 
 #### After an outage
@@ -338,18 +340,18 @@ sample. The 1.25% has three parts:
 
 The limit for the next sample therefore widens. The combined limit is `time.max_drift` plus 1.25% of
 the time since the clock last took a sample. The next sample sets the clock if the clock is within
-the combined limit of every time in the range that the sample allows. Setting the clock in this way
-can move it backwards.
+the combined limit of every time in the sample's interval. Setting the clock in this way can move it
+backwards.
 
 After an outage shorter than three hours, the clock keeps its fitted rate. The rate is fitted across
 the samples of the last three hours. After a longer outage, those samples hold none from before the
 outage, so the clock loses the fitted rate.
 
 When the servers are honest, the clock therefore recovers from an outage of any length without a
-restart. A sample that allows any time beyond the combined limit from the clock does not set the
-clock. Sequencing remains halted, and the trading server raises the Critical alert `clock_drift`.
-When sequencing resumes, the pace of sequenced time starts from the clock, not from the timestamps
-before the halt.
+restart. A sample whose interval holds any time beyond the combined limit from the clock does not
+set the clock. Sequencing remains halted, and the trading server raises the Critical alert
+`clock_drift`. When sequencing resumes, the pace of sequenced time starts from the clock, not from
+the timestamps before the halt.
 
 #### What the host can do to the clock
 
@@ -375,7 +377,7 @@ trading server raises the Warning `wall_clock_unset`.
 The following parts of the trading server still read the wall clock:
 
 - TLS certificate checks;
-- the signatures on the log archive's uploads;
+- the request signatures on uploads of the log to its storage bucket, which carry the current time;
 - the dates checked on attestation collateral, the certificates and revocation lists against which
   an attestation report is checked;
 - the custody endpoint's block age;
@@ -389,9 +391,9 @@ retries an alert notification dated after the wall clock's time, instead of reje
 retries such a notification for no longer than the notification's own lifetime. Setting the wall
 clock moves neither monotonic time nor the trading server's own clock.
 
-A check that runs before the first sample reads the wall clock as the host set it. During a
-handover, the trading server running the new release checks the attestation report of the trading
-server it takes over from. That check is an example.
+A check that runs before the first sample reads the wall clock as the host set it. One such check is
+made during a handover. The trading server running the new release then checks the attestation
+report of the trading server it takes over from.
 
 ### The clock's rate on the EPYC 8224P host
 
