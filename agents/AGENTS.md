@@ -411,7 +411,8 @@ an index: load only the rule whose hint matches the current action.
   they are published, and uploaded at once, before the vault finalizes the checkpoint, create-only and read back,
   through a store narrowed to the tail's directory (`Store::within`) (`archive/uploader/tails.rs`, `archive_tail_seq`); none from a copy stalled at a range or superseded; so `engine
   replay` and `engine exit-proof` read a log's URL in the bucket, `.../log/<chain id>/<vault>/`, from the bucket alone
-  through the vault's `latestSeq` and `latestRoot`, `--seq` and `--state-root`: its ranges until the first it lacks,
+  through a checkpoint's seq and root, `--seq` and `--state-root` (the vault's `latestSeq` and `latestRoot`, or the
+  exit's `exitSeq` and `exitRoot`): its ranges until the first it lacks,
   then the tail's pieces, the checkpoint's entry holding the root (`archive/read/tail.rs`); with `[archive] local_window`,
   the log's local window (`archive/window/`) runs
   beside the uploader and, once the uploader's resume has found what the bucket holds, removes a completed segment from
@@ -828,7 +829,10 @@ an index: load only the rule whose hint matches the current action.
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
-  `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
+  `pq_signature` and the vault's `pqSignature` (#1600), the payouts read's `payable_from` and `uncapped_from` for each
+  authorization and the claim answers' `payable_from`, from the store's times of the checkpoint each proves against,
+  which the worker reads at its finalized blocks for the checkpoints the gate names (`checkpoints/times.rs`,
+  `sequencer/payouts/times.rs`), a start refused, as `signer_unregistered`, under a vault whose
   signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
   with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
   `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, a checkpoint the vault took under
@@ -1017,7 +1021,18 @@ an index: load only the rule whose hint matches the current action.
   attestation-verified enclave signer, each as `engine.checkpoint.v3`: the root and the log's command prefix, the
   last command's stamp, which it holds within its tolerance of block time, the epoch, the assignment, the seal link
   and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`);
-  the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. Withdrawals require its current signer and
+  the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. From #1688 the store also holds
+  the challenge window and the cap, constructor terms within bounds (`CheckpointStore.Terms`: a window of 1 s to 12 h,
+  a share of 1 to 10,000 bps of the vault's USDC, a young age past the window and at most 7 days; production's 60
+  minutes, 10% and a day): `withdraw`, `claimDistribution` and `claimRoot` (so `MonkeyMinter`) refuse a checkpoint
+  inside its window with `ChallengeWindowOpen`, and the store's `spend`, which only the vault calls, after every other
+  check of a withdrawal or claim (`paymentRoot` gives the root its proof checks against first), holds withdrawals
+  and distribution claims against young checkpoints together to the share of the vault's USDC now plus what they took
+  in 25 hourly buckets, each payment counted 24 to 25 hours, `YoungCheckpointCapReached` past it naming when the
+  checkpoint is no longer young;
+  `startExit` freezes `latestPastWindow()`, the latest checkpoint whose window has passed (`exitSeq`), its period
+  counting from that posting, every registration and refund proving against it, and deposits stop once the exit has
+  started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). Withdrawals require its current signer and
   epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
   (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
@@ -1639,11 +1654,13 @@ an index: load only the rule whose hint matches the current action.
   naming the range, an overtaking head with a junk ML-DSA half freezes nothing and pages Critical
   `log_head_pq_invalid`, and a second copy on the same key posting an overtaking head with both halves, signed
   by the `mock_pq_sign` example (`crates/node/examples/mock_pq_sign.rs`), freezes sequencing;
-  `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil;
+  `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil, a claim refused inside its checkpoint's 10 s
+  challenge window and paid after it;
   `dev-minter-released.sh`, the minter's limit on released emissions on Anvil: a stand-in vault's root proving more
   MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
   pays, and the refused one pays once the periods that release it end;
-  `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil;
+  `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil, a distribution claim refused
+  inside its checkpoint's 10 s challenge window and paid after it;
   `dev-launch-values.sh`, the launch values scenario on Anvil: the vault, token, timelock and staking
   contract deploy from `ops/runbooks/production-deployment.toml`, and the node's `InitEmissions` and
   `InitStaking` checks read them back and accept those values and no other budget, epoch or cooldown;
@@ -1861,8 +1878,12 @@ an index: load only the rule whose hint matches the current action.
   stripped or swapped ML-DSA half refused,
   pre-log crash, unpaid redelivery, FIFO liquidity, a checkpoint stamped past the store's tolerance refused while the
   node's next waits and once it was sent, every stored field as the log holds it, the node's own checkpoint superseded
-  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, and guardian
-  pause and signer retirement scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
+  once its relayer could not pay for longer than the store's minute and the next, over its parent, posted, on a vault
+  with a 30 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
+  one past the cap refused until its checkpoint is no longer young and then paid, the payouts read's times checked
+  against the store (`withdrawal_scenario/window.rs`), and guardian
+  pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
+  which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts
@@ -2579,9 +2600,11 @@ Run from the repo root:
   time or Unix ms> --leg <market>:<buy|sell|long|short> [--leg ...] [--window-hours 168] [--out <file>]` writes the report
   to `--out`, which must not exist yet, or standard output; `--archive-config` puts a trimmed directory's segments back first
 - Exit proofs from a published log: `cargo run -p engine-node -- exit-proof --log <path> --seq
-  <the vault's latestSeq> --account <address>` (or `--house`, or `--deposit <id>`), printing the proofs and each vault
+  <the exit's checkpoint: the vault's exitSeq, or before the exit the store's latestPastWindow> --account <address>`
+  (or `--house`, or `--deposit <id>`), printing the proofs and each vault
   call ABI-encoded; the log's commands must reproduce that checkpoint's root; with a log's URL in an archive's bucket
-  for `--log`, `--state-root <the vault's latestRoot>` reads it from the bucket alone
+  for `--log`, `--state-root <that checkpoint's root: the vault's exitRoot, or the store's latestPastWindow>` reads it
+  from the bucket alone
 - Sign and submit an admin command as the operator: `cargo run -p engine-node -- admin --pin <the
   TLS key hash in the node's attested bundle> <command>`, with the key from `--key-file`,
   `OPERATOR_KEY_FILE`, or `OPERATOR_KEY`, or `--ledger` in a build with `--features ledger`, and the ML-DSA-65 key from

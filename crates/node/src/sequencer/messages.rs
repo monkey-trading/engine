@@ -91,6 +91,8 @@ pub enum Request {
         health: Option<crate::checkpoints::Health>,
         lifecycle: Option<crate::checkpoints::LifecycleEvidence>,
     },
+    /// The checkpoint store's times for checkpoints unpaid authorizations name, read by the checkpoint worker.
+    CheckpointTimes(Vec<crate::checkpoints::CheckpointTimes>),
     /// The vault refuses this checkpoint for good, as its durable reservation now records: the next checkpoint is
     /// signed over its parent (`Sequencer::checkpoint_superseded`), under `signer`, the vault's signer and epoch as the
     /// latest and finalized blocks agree on them, when they could be read.
@@ -202,6 +204,12 @@ pub struct PayoutView {
     pub nonce: u64,
     pub amount: Fixed,
     pub withdrawal: Option<SignedWithdrawal>,
+    /// When the challenge window of the checkpoint the authorization proves against ends, in Unix seconds: the
+    /// vault pays it from then. `None` until it is signed and the checkpoint store's time is read.
+    pub payable_from: Option<u64>,
+    /// When that checkpoint stops being young, in Unix seconds: until then the payment counts against the vault's
+    /// cap on payments against young checkpoints, and past the cap waits for this time. `None` as `payable_from`.
+    pub uncapped_from: Option<u64>,
     /// What the approval's next signature waits for, while the last log check has not verified the
     /// log through it.
     #[serde(skip_serializing_if = "Option::is_none")]

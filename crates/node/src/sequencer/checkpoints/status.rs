@@ -32,10 +32,8 @@ impl Sequencer {
             }
         }
         self.checkpoint_status(posted, health)?;
-        match lifecycle {
-            Some(evidence) => self.release_payouts(&evidence),
-            None => Ok(()),
-        }
+        let Some(evidence) = lifecycle else { return Ok(()) };
+        self.release_payouts(&evidence)
     }
 
     /// Releases only approvals covered by the confirmed prefix, and only after reconciliation.

@@ -20,7 +20,7 @@ use crate::checkpoints::rpc::{
     latestRootCall, latestSeqCall, signerAtEpochCall, signerEpochCall, totalDepositedCall, totalWithdrawnCall,
     usdcCall, usedNoncesCall, withdrawalsPausedCall,
 };
-use crate::checkpoints::store::stampToleranceCall;
+use crate::checkpoints::store::{payableFromCall, stampToleranceCall, uncappedFromCall};
 use crate::log::Checkpoint;
 use crate::tee::EnclaveKey;
 
@@ -53,6 +53,8 @@ pub struct RpcState {
     pub deposited_through: BTreeMap<u64, U256>,
     pub claimed: BTreeSet<(alloy::primitives::Address, u64)>,
     pub accepted: BTreeMap<u64, (Checkpoint, u64)>,
+    /// The store's `payableFrom` and `uncappedFrom` by seq: zero for a seq it holds no checkpoint at.
+    pub times: BTreeMap<u64, (u64, u64)>,
     pub calls: Vec<(String, B256)>,
     pub finalized_signer: Option<alloy::primitives::Address>,
     pub consumer: Option<Value>,
@@ -101,6 +103,7 @@ impl Server {
             deposited_through: BTreeMap::new(),
             claimed: Default::default(),
             accepted: Default::default(),
+            times: Default::default(),
             calls: Vec::new(),
             consumer: None,
             consumed_at: 6,
@@ -301,6 +304,12 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
                 distributionsPaidCall::abi_encode_returns(&U256::ZERO)
             } else if selector == hex::encode(stampToleranceCall::SELECTOR) {
                 stampToleranceCall::abi_encode_returns(&STAMP_TOLERANCE)
+            } else if selector == hex::encode(payableFromCall::SELECTOR) {
+                let seq = payableFromCall::abi_decode(&hex::decode(&input[2..]).unwrap()).unwrap().seq;
+                payableFromCall::abi_encode_returns(&U256::from(state.times.get(&seq).map_or(0, |times| times.0)))
+            } else if selector == hex::encode(uncappedFromCall::SELECTOR) {
+                let seq = uncappedFromCall::abi_decode(&hex::decode(&input[2..]).unwrap()).unwrap().seq;
+                uncappedFromCall::abi_encode_returns(&U256::from(state.times.get(&seq).map_or(0, |times| times.1)))
             } else if selector == hex::encode(withdrawalsPausedCall::SELECTOR) {
                 withdrawalsPausedCall::abi_encode_returns(&state.withdrawals_paused)
             } else {

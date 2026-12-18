@@ -79,6 +79,7 @@ mod tests {
             newest_seq: 12,
             newest_entitled: UsdcUnits(9_000),
             claimable: true,
+            payable_from: Some(1_800_003_600),
         };
         let (status, body) = get(Some(answer)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -86,8 +87,8 @@ mod tests {
         assert_eq!(body["entitled"], json!("5000"));
         assert_eq!(body["newest_entitled"], json!("9000"));
         assert_eq!(
-            (&body["accepted_seq"], &body["newest_seq"], &body["claimable"]),
-            (&json!(10), &json!(12), &json!(true))
+            (&body["accepted_seq"], &body["newest_seq"], &body["claimable"], &body["payable_from"]),
+            (&json!(10), &json!(12), &json!(true), &json!(1_800_003_600))
         );
         assert_eq!(serde_json::from_value::<ClaimAnswer<DistributionProof>>(body).unwrap().proof, proof);
     }

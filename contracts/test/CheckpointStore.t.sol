@@ -7,10 +7,14 @@ import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier, encodingPqVerifier, pqSign} from "./mocks/MockPqVerifier.sol";
 import {
+    CHALLENGE_WINDOW,
     STAMP_TOLERANCE,
+    YOUNG_CAP_BPS,
+    YOUNG_FOR,
     checkpointDigestOf,
     checkpointPreimage,
     nextCheckpoint,
+    postNextCheckpoint,
     signCheckpoint
 } from "./helpers/CheckpointSigning.sol";
 
@@ -322,10 +326,10 @@ contract CheckpointStoreTest is WithdrawalTest {
 
     /// @notice A later checkpoint moves the latest and the time of the last, and leaves the earlier one as kept.
     function test_aLaterCheckpointLeavesTheEarlierAsKept() public {
-        _post(vault, 5, keccak256("root 5"), KEY);
+        postNextCheckpoint(vault, 5, keccak256("root 5"), KEY);
         uint256 first = block.timestamp;
         vm.warp(block.timestamp + 10 minutes);
-        _post(vault, 9, keccak256("root 9"), KEY);
+        postNextCheckpoint(vault, 9, keccak256("root 9"), KEY);
         assertEq(store.checkpointAt(5).postedAt, first);
         assertEq(store.checkpointAt(9).postedAt, block.timestamp);
         assertEq(store.checkpointRoots(5), keccak256("root 5"));
@@ -388,9 +392,9 @@ contract CheckpointStoreTest is WithdrawalTest {
 
     /// @notice The exit falls due `exitPeriod` after the store's last checkpoint, and starts against its latest.
     function test_startExitReadsTheStoresLatest() public {
-        _post(vault, 5, keccak256("root 5"), KEY);
+        postNextCheckpoint(vault, 5, keccak256("root 5"), KEY);
         vm.warp(block.timestamp + 1 days);
-        _post(vault, 6, keccak256("root 6"), KEY);
+        postNextCheckpoint(vault, 6, keccak256("root 6"), KEY);
         uint256 dueAt = block.timestamp + EXIT_PERIOD;
         vm.warp(dueAt - 1);
         vm.expectRevert(abi.encodeWithSelector(Vault.ExitNotDue.selector, dueAt));
@@ -425,7 +429,7 @@ contract CheckpointStoreTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            tolerance
+            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR)
         );
     }
 

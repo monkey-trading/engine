@@ -1,4 +1,4 @@
-//! The exit against the last posted root, from a published log alone: the proofs an account or the
+//! The exit against the root the vault froze for it, from a published log alone: the proofs an account or the
 //! house exits with at one checkpoint, or the receipt the root holds at one vault deposit id, and the
 //! vault calls that carry them, ABI-encoded for anyone to send (`engine exit-proof`).
 
@@ -98,9 +98,9 @@ pub enum ExitSubject {
     Deposit(u64),
 }
 
-/// Applies the log at `path`'s commands through its checkpoint at `seq`, which must be the vault's
-/// `latestSeq`, and builds `subject`'s exit bundle against that checkpoint's root. Every approval the
-/// account holds is included; one the vault's `usedNonces` already marks paid is refused there.
+/// Applies the log at `path`'s commands through its checkpoint at `seq`, which must be the exit's, the latest
+/// checkpoint past its challenge window, and builds `subject`'s exit bundle against that checkpoint's root.
+/// Every approval the account holds is included; one the vault's `usedNonces` already marks paid is refused there.
 /// Error cases:
 /// - the log cannot be read, or holds no checkpoint at `seq` whose root its commands reproduce (see
 ///   `engine_at_checkpoint`)
@@ -281,8 +281,8 @@ fn start(terms: &ExitTermsProof) -> ExitCall {
     };
     let calldata = startExitCall { terms: exit_terms, siblings: terms.siblings.clone() }.abi_encode();
     call(
-        "startExit: once no checkpoint has been posted for the exit period; refused with ExitActive once \
-         anyone has started it",
+        "startExit: once the exit period has passed since the posting of the latest checkpoint whose challenge \
+         window has passed; refused with ExitActive once anyone has started it",
         calldata,
     )
 }

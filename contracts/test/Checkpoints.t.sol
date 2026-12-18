@@ -5,7 +5,7 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 contract CheckpointsTest is GovernanceTest {
     Vault private vault;
@@ -25,7 +25,7 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         store = vault.checkpointStore();
     }
@@ -104,7 +104,7 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         CheckpointStore otherStore = other.checkpointStore();
 
@@ -127,7 +127,7 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.chainId(uint256(type(uint64).max) + 1);
         vm.expectRevert(Vault.UnsupportedChain.selector);
@@ -141,7 +141,7 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 

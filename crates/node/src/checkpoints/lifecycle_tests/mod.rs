@@ -11,12 +11,15 @@ use engine_core::types::AccountId;
 use tokio::sync::mpsc;
 
 use crate::checkpoints::{
-    APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, LifecycleEvidence,
-    Observation, Poster, VaultState, View, Work,
+    APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, CheckpointTimes,
+    LifecycleEvidence, Observation, Poster, VaultState, View, Work,
 };
-use crate::log::{Checkpoint, CheckpointDomain};
+use crate::log::Checkpoint;
 use crate::sequencer::Request;
 use crate::tee::EnclaveKey;
+
+mod fixture;
+use fixture::fixture;
 
 #[derive(Clone)]
 struct Chain {
@@ -31,9 +34,28 @@ struct Chain {
     fail_once: Arc<Mutex<Option<u64>>>,
     /// Running deposit totals through earlier deposit counts than the observed one.
     deposited_through: Arc<Mutex<BTreeMap<u64, Fixed>>>,
+    /// The store's times by seq, and each read of them: its block and the seqs it named.
+    times: Arc<Mutex<BTreeMap<u64, CheckpointTimes>>>,
+    time_reads: TimeReads,
+    /// How many reads of the store's times, and of a claimable checkpoint's window, fail before one succeeds.
+    times_fail: Arc<Mutex<usize>>,
+    window_fail: Arc<Mutex<usize>>,
 }
 
+/// Each read of the store's times: its block and the seqs it named.
+type TimeReads = Arc<Mutex<Vec<(B256, Vec<u64>)>>>;
+
 impl Chain {
+    /// The store's times at `seqs`, unless a failure `fails` counts is still due.
+    fn read_times(&self, fails: &Mutex<usize>, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
+        let mut fail = fails.lock().unwrap();
+        if *fail > 0 {
+            *fail -= 1;
+            anyhow::bail!("injected checkpoint times failure");
+        }
+        Ok(seqs.iter().filter_map(|seq| self.times.lock().unwrap().get(seq).copied()).collect())
+    }
+
     fn statuses(&self, approvals: &[ApprovalId]) -> Vec<ApprovalStatus> {
         approvals
             .iter()
@@ -76,6 +98,15 @@ impl CheckpointChain for Chain {
         drop(fail);
         self.pages.lock().unwrap().push(approvals.to_vec());
         Ok(self.statuses(approvals))
+    }
+
+    async fn checkpoint_times(&self, at: &LifecycleEvidence, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
+        self.time_reads.lock().unwrap().push((at.block_hash, seqs.to_vec()));
+        self.read_times(&self.times_fail, seqs)
+    }
+
+    async fn payable_from(&self, _: &Observation, seq: u64) -> anyhow::Result<Option<u64>> {
+        Ok(self.read_times(&self.window_fail, &[seq])?.first().map(|times| times.payable_from))
     }
 
     async fn deposited_through(&self, at: &Observation, count: u64) -> anyhow::Result<Fixed> {
@@ -249,7 +280,8 @@ async fn registry_polling_repeats_claims_until_sequencer_acknowledgement() {
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), approvals.clone()));
+    let task =
+        tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), approvals.clone(), Default::default()));
     let first = match status_rx.recv().await.unwrap() {
         Request::CheckpointStatus { health: Some(Health::Healthy), lifecycle: Some(evidence), .. } => evidence,
         _ => panic!("missing finalized lifecycle evidence"),
@@ -296,7 +328,7 @@ async fn each_retry_sweeps_bounded_pages_at_its_own_finalized_block() {
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), approvals));
+    let task = tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), approvals, Default::default()));
     let first = evidence(&mut status_rx).await;
     assert_eq!(first.approvals.first().unwrap().approval.nonce, 0);
     let mut next = APPROVAL_PAGE_SIZE as u64;
@@ -330,8 +362,13 @@ async fn a_failed_sweep_read_resumes_from_its_page_at_the_next_retry() {
     let (work_tx, work_rx) = mpsc::channel(4);
     let (status_tx, mut status_rx) = mpsc::channel(4);
     work_tx.send(work).await.unwrap();
-    let task =
-        tokio::spawn(poster.run_with_approvals(work_rx, status_tx, Vec::new(), registry(2 * APPROVAL_PAGE_SIZE + 2)));
+    let task = tokio::spawn(poster.run_with_approvals(
+        work_rx,
+        status_tx,
+        Vec::new(),
+        registry(2 * APPROVAL_PAGE_SIZE + 2),
+        Default::default(),
+    ));
     let mut seen = Vec::new();
     for _ in 0..4 {
         let page = evidence(&mut status_rx).await;
@@ -391,83 +428,5 @@ async fn evidence(rx: &mut mpsc::Receiver<Request>) -> LifecycleEvidence {
     }
 }
 
-fn fixture() -> (Poster<Chain>, Work) {
-    let key = EnclaveKey::test_key();
-    let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([7; 20]) };
-    let root = [3; 32];
-    let parent = Default::default();
-    let checkpoint = Checkpoint {
-        seq: 5,
-        root: format!("0x{}", hex::encode(root)),
-        signer: key.address_hex(),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 5, &root, parent).unwrap().ecdsa,
-        domain: Some(domain),
-        parent: Some(parent),
-        pq_signature: None,
-        deferred_withdrawals: true,
-        v3: None,
-    };
-    let state = VaultState {
-        height: 8,
-        signer: AccountId(key.address()),
-        checkpoint: Some((5, checkpoint.root.clone())),
-        balance: Fixed::from_int(100),
-        deposits: 1,
-        deposited: Fixed::from_int(100),
-        distributions_paid: engine_core::Fixed::ZERO,
-    };
-    let lifecycle = LifecycleEvidence {
-        height: 8,
-        block_hash: B256::repeat_byte(8),
-        signer: state.signer,
-        signer_epoch: 1,
-        withdrawals_paused: false,
-        total_withdrawn: Fixed::ZERO,
-        checkpoint_seq: Some(5),
-        checkpoint_root: Some(checkpoint.root.clone()),
-        approvals: Vec::new(),
-    };
-    let at = Observation { view: View::Finalized, state, lifecycle: Some(lifecycle) };
-    let chain = Chain {
-        latest: Arc::new(Mutex::new(at.clone())),
-        finalized: Arc::new(Mutex::new(at)),
-        accepted: Arc::new(Mutex::new(BTreeMap::from([(
-            5,
-            AcceptedCheckpoint {
-                seq: 5,
-                root: checkpoint.root.clone(),
-                signer: AccountId(key.address()),
-                signer_epoch: 1,
-            },
-        )]))),
-        claimed: Default::default(),
-        pages: Default::default(),
-        blocks: Default::default(),
-        fail_once: Default::default(),
-        deposited_through: Default::default(),
-    };
-    let work = Work {
-        checkpoint,
-        liabilities: Fixed::from_int(100),
-        authorized: Fixed::from_int(10),
-        deposits: 1,
-        distributed: Default::default(),
-        coverage: crate::checkpoints::DepositCoverage::Historical,
-    };
-    (
-        Poster {
-            chain,
-            registry: None,
-            domain,
-            signer: AccountId(key.address()),
-            retry: Duration::from_millis(1),
-            pending_deposits_critical_after: Duration::from_secs(1),
-            post_withheld: Default::default(),
-            episodes: Default::default(),
-            relayer_gas: None,
-        },
-        work,
-    )
-}
-
 mod halt;
+mod times;

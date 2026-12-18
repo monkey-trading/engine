@@ -104,6 +104,7 @@ pub(crate) fn config<'a>(
         segment_commands: SEGMENT_COMMANDS,
         checkpoint_registry: Some(Registry::default()),
         approval_registry: Some(Default::default()),
+        times_registry: None,
         chain_id: CHAIN_ID,
         vault: VAULT,
         client_auth: ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT },

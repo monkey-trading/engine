@@ -18,12 +18,14 @@ use tokio::time::{interval, sleep, timeout};
 mod claims;
 mod pq;
 pub(super) mod registry;
+mod window;
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, free_port};
 use crate::tee::EnclaveKey;
 use crate::test_support::LOADED_WAIT;
 use crate::test_support::dev_config;
 use crate::test_support::pq_stack::{PqStack, deploy_pq_stack};
 pub(crate) use pq::pq_bytes;
+pub(super) use window::{ChallengeWindowOpen, YoungCheckpointCapReached};
 
 sol! {
     struct Withdrawal {
@@ -147,14 +149,14 @@ impl Chain {
     /// Error cases:
     /// - Anvil, compiled artifacts, RPC, or a deployment is unavailable
     pub async fn start(dir: &Path) -> anyhow::Result<Self> {
-        Self::start_with(dir, crate::test_support::DEV_STAMP_TOLERANCE).await
+        Self::start_with(dir, crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE)).await
     }
 
-    /// `start`, the vault's checkpoint store holding stamps to `tolerance` seconds of block time: a scenario that
-    /// warps the chain's clock days past its nodes' gives one as long as its warps.
+    /// `start`, the vault's checkpoint store taking `terms`: a scenario that warps the chain's clock days past its
+    /// nodes' gives a stamp tolerance as long as its warps.
     /// Error cases:
     /// - as `start`
-    pub async fn start_with(dir: &Path, tolerance: u64) -> anyhow::Result<Self> {
+    pub async fn start_with(dir: &Path, terms: crate::test_support::CheckpointTerms) -> anyhow::Result<Self> {
         let port = free_port()?;
         let mut anvil = ChildProcess::spawn(
             "anvil",
@@ -227,8 +229,7 @@ impl Chain {
         let signer_pq = chain.store_key(key.pq_public_key()).await?;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
-        let vault =
-            (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2, tolerance);
+        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2, terms);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,

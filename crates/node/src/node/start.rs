@@ -29,8 +29,7 @@ use crate::config::{AuthMode, CustodyProvider, NodeConfig};
 use crate::limits::{ApiLimits, run_retain};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
-use crate::sequencer::turns::TurnSealing;
-use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands};
+use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands, turns::TurnSealing};
 use crate::tls::acme::{CertificateTask, Sealed};
 use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::Relay};
 
@@ -207,6 +206,7 @@ pub(super) async fn serve_node(
             checkpoint_registry: checkpoint_setup.as_ref().and_then(|setup| setup.poster.registry.clone()),
             checkpoint_stalled_after: cfg.custody.evm.as_ref().map_or(Duration::MAX, |evm| evm.finality_stalled_after),
             approval_registry: checkpoint_setup.as_ref().map(|setup| setup.approvals.clone()),
+            times_registry: checkpoint_setup.as_ref().map(|setup| setup.times.clone()),
             checkpoint_parent: checkpoint_setup.as_ref().map(|setup| setup.parent).unwrap_or_default(),
             signer_epoch: checkpoint_setup.as_ref().map_or(0, crate::checkpoints::setup::Setup::signer_epoch),
             checkpoints: checkpoint_setup.as_ref().map(|setup| setup.tx.clone()),

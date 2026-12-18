@@ -138,18 +138,20 @@ enum Cmd {
     /// on, against the same legs' fills before it, with each fill's markout, clamped as the toxicity score clamps it, at 5 seconds, 1 hour and 1 day.
     FlowReport(FlowReportArgs),
     /// Build the proofs an account, or the house, exits the vault with, or the receipt the root holds at a vault
-    /// deposit id, from a published log alone, against the root of its checkpoint at `--seq`, which must be the vault's
-    /// `latestSeq`. Prints them as JSON with each vault call ABI-encoded, to send in the order listed, skipping a call
-    /// the vault refuses for the reason its description names. The log's commands must reproduce that checkpoint's
-    /// root; signatures are not checked, since the vault checks every proof against the root it accepted.
+    /// deposit id, from a published log alone, against the root of its checkpoint at `--seq`, which must be the exit's:
+    /// the vault's `exitSeq` once the exit has started, before it the checkpoint store's `latestPastWindow`. Prints them
+    /// as JSON with each vault call ABI-encoded, to send in the order listed, skipping a call the vault refuses for the
+    /// reason its description names. The log's commands must reproduce that checkpoint's root; signatures are not
+    /// checked, since the vault checks every proof against the root it accepted.
     ExitProof {
         /// The published log, as `engine replay --log` takes it.
         #[arg(short, long)]
         log: PublishedLog,
-        /// The checkpoint the vault last posted.
+        /// The exit's checkpoint: the vault's `exitSeq`, or before the exit the checkpoint store's `latestPastWindow`.
         #[arg(long)]
         seq: u64,
-        /// With a log in an archive's bucket for `--log`: the vault's `latestRoot`, which names its tail there.
+        /// With a log in an archive's bucket for `--log`: that checkpoint's root, the vault's `exitRoot` or the
+        /// store's `latestPastWindow`, which names its tail there.
         #[arg(long)]
         state_root: Option<B256>,
         /// The account whose proofs to build.

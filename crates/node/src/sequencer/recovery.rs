@@ -338,6 +338,7 @@ impl Sequencer {
                 gate.registry = cfg.checkpoint_registry;
                 gate.stalled_after = cfg.checkpoint_stalled_after;
                 gate.approvals = cfg.approval_registry;
+                gate.times.wanted = cfg.times_registry;
                 gate.signing = cfg.checkpoint_signing;
                 gate
             }),

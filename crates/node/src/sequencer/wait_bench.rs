@@ -68,6 +68,7 @@ impl Rig {
             segment_commands: u64::MAX,
             checkpoint_registry: Some(Registry::default()),
             approval_registry: Some(Default::default()),
+            times_registry: None,
             ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
         };
         let mut seq =

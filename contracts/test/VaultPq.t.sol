@@ -16,7 +16,7 @@ import {
     pqSign,
     storePqVerifier
 } from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// @notice Stands in for the operator registry, naming `schedule` as the one contract that may promote.
 contract ScheduleOnlyRegistry {
@@ -168,7 +168,7 @@ contract VaultPqTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(Vault.ZeroAddress.selector);
         new Vault(
@@ -181,7 +181,7 @@ contract VaultPqTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         assertEq(vault.signerPqAtEpoch(1), TEST_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), TEST_PQ_KEY);

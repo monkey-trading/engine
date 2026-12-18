@@ -12,7 +12,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
 import {ReentrantToken} from "./mocks/ReentrantToken.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 contract VaultTest is GovernanceTest {
     uint256 internal constant ONE_USDC = 1e6;
@@ -36,7 +36,7 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         min = vault.MIN_DEPOSIT();
@@ -269,7 +269,7 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 
@@ -285,7 +285,7 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
 
         token.mint(trader, 100 * ONE_USDC);
@@ -317,7 +317,7 @@ contract VaultTest is GovernanceTest {
                 EXIT_PERIOD,
                 CLAIM_WINDOW,
                 STALE_AFTER,
-                STAMP_TOLERANCE
+                checkpointTerms()
             );
 
             token.mint(trader, min);

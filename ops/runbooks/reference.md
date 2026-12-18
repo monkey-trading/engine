@@ -179,9 +179,10 @@ from the monitoring network.
 ## Read the vault and the registry
 
 These calls read the contracts' state at the latest block. `$STORE` is the vault's checkpoint store, which
-`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt` and
-`claimRoot`, and the store holds the rest: `checkpointAt`, `checkpointRoots`, `hasCheckpointAt`,
-`checkpointSignerAt`, `checkpointEpochAt` and the `CheckpointPosted` event.
+`checkpointStore()` prints. The vault keeps `latestSeq`, `latestRoot`, `hasCheckpoint`, `lastCheckpointAt`,
+`claimRoot` and, once the exit has started, `exitSeq` and `exitRoot`, and the store holds the rest: `checkpointAt`,
+`checkpointRoots`, `hasCheckpointAt`, `checkpointSignerAt`, `checkpointEpochAt`, the `CheckpointPosted` event, and
+the challenge window and the cap on payments against young checkpoints.
 
 ```shell
 cast call $VAULT 'checkpointStore()(address)'     --rpc-url $RPC   # the contract that holds the checkpoints
@@ -189,6 +190,10 @@ cast call $VAULT 'latestSeq()(uint64)'            --rpc-url $RPC   # sequence nu
 cast call $VAULT 'latestRoot()(bytes32)'          --rpc-url $RPC
 cast call $VAULT 'lastCheckpointAt()(uint64)'     --rpc-url $RPC   # block time of the last checkpoint
 cast call $STORE 'checkpointAt(uint64)((bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,address,uint64,uint16,uint64,uint64,uint64,uint64))' <seq> --rpc-url $RPC   # every field stored for a seq (root, prefix, inputs, seal link, points, release, signer, epoch, position, stamp, turn, generation, posted at)
+cast call $STORE 'payableFrom(uint64)(uint256)' <seq> --rpc-url $RPC   # when a checkpoint's challenge window ends
+cast call $STORE 'uncappedFrom(uint64)(uint256)' <seq> --rpc-url $RPC  # when it stops being young, so uncapped
+cast call $STORE 'youngCapRoom()(uint256)'        --rpc-url $RPC   # USDC payments against young checkpoints may still take
+cast call $STORE 'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC   # the checkpoint an exit would take, and its posting
 cast call $VAULT 'checkpointSigner()(address)'    --rpc-url $RPC   # the zero address means the guardian retired it
 cast call $VAULT 'signerEpoch()(uint64)'          --rpc-url $RPC
 cast call $VAULT 'checkpointSignerPq()(bytes32)'  --rpc-url $RPC   # the epoch's PQ key id
@@ -418,7 +423,8 @@ Use this procedure in either of two cases:
 
 - **A stall:** the vault's `PqVerifier` refuses valid signatures, as a flaw in the verifier, the key store or the
   wrapper would cause. Checkpoints and withdrawals of an epoch that holds an ML-DSA key stop until the timelock's
-  call executes, and the exit can start once no checkpoint has posted for `exitPeriod()`, so schedule the call as
+  call executes, and the exit can start `exitPeriod()` after the latest checkpoint past its challenge window was
+  posted, so schedule the call as
   soon as the replacement checks out: the timelock's delay is 3 of the exit period's 14 days, as
   [Deadlines that run while the trading server is down](#deadlines-that-run-while-the-trading-server-is-down)
   describes.
@@ -645,7 +651,9 @@ once its block is `finalized`.
 
 ## Deadlines that run while the trading server is down
 
-These deadlines count from the vault's last accepted checkpoint, `lastCheckpointAt()`. The table
+These deadlines count from the vault's last accepted checkpoint, `lastCheckpointAt()`, but for `exitPeriod`,
+which counts from the posting of the latest checkpoint whose challenge window has passed, the last value the
+checkpoint store's `latestPastWindow()` gives: a checkpoint holds the exit off only once its window has passed. The table
 gives each deadline's launch value. The contract's own value is the one that applies, so read it.
 
 | After | What happens | Read it with |
@@ -653,7 +661,7 @@ gives each deadline's launch value. The contract's own value is the one that app
 | `staleAfter`, 1 day at launch | The vault refuses every deposit, including house capital, until a checkpoint is posted. | `cast call $VAULT 'staleAfter()(uint64)' --rpc-url $RPC` |
 | The liveness timeout, 3 days | While rotation is on, anyone may promote the top standby, as [Running as a standby](standby.md) describes. | `cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC`, whose last value is the timeout |
 | The timelock's delay, 3 days | Any governance fix, including `setSigner`, takes at least this long to run. | `cast call $TIMELOCK 'getMinDelay()(uint256)' --rpc-url $RPC` |
-| `exitPeriod`, 14 days | Anyone may start the permanent exit against the last posted root. Signed withdrawals, checkpoints and distribution claims then stop for good. | `cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC` |
+| `exitPeriod`, 14 days | Anyone may start the permanent exit against the latest checkpoint past its challenge window, which the vault then keeps as `exitSeq` and `exitRoot`. Signed withdrawals, checkpoints and distribution claims then stop for good. | `cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC` |
 
 **A recovery that needs the timelock must start early enough for the delay to run out before
 `exitPeriod`.** [Checkpoints cannot resume](incident-response.md#checkpoints-cannot-resume) says

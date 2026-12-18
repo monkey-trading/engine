@@ -9,7 +9,7 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The exit against the last posted root: when it may start, what it stops, and how claims,
 /// refunds and the house remainder are paid. Roots are trees `test/helpers/TreeBuilder.sol` builds.
@@ -33,7 +33,7 @@ contract ExitTestCases is ExitTest {
             delay,
             WINDOW,
             STALE,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -46,7 +46,7 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             0,
             STALE,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -59,7 +59,7 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             WINDOW,
             0,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -72,7 +72,7 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             WINDOW,
             PERIOD + 1,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         new Vault(
             usdc,
@@ -84,7 +84,7 @@ contract ExitTestCases is ExitTest {
             delay + 1,
             WINDOW,
             delay + 1,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 
@@ -92,14 +92,13 @@ contract ExitTestCases is ExitTest {
         ExitVerifier.ExitTerms memory terms = _addTerms(0, 0, 0);
         _post();
         bytes32[] memory siblings = _siblings(keccak256(abi.encodePacked(uint8(24))));
-        uint256 due = block.timestamp + PERIOD;
+        uint256 due = uint256(vault.lastCheckpointAt()) + PERIOD;
         vm.warp(due - 1);
         vm.expectRevert(abi.encodeWithSelector(Vault.ExitNotDue.selector, due));
         vault.startExit(terms, siblings);
 
-        // A checkpoint posted in time restarts the period.
+        // A checkpoint posted in time restarts the period once its challenge window has passed (`_post`).
         _post();
-        vm.warp(due);
         vm.expectRevert(abi.encodeWithSelector(Vault.ExitNotDue.selector, due - 1 + PERIOD));
         vault.startExit(terms, siblings);
         vm.warp(due - 1 + PERIOD);

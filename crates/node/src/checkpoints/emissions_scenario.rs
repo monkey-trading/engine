@@ -4,9 +4,8 @@
 mod api;
 mod claims;
 mod funding;
+mod node;
 
-use std::net::SocketAddr;
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
@@ -17,7 +16,6 @@ use alloy::rpc::client::RpcClient;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolError, SolValue};
 use axum::Router;
-use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
 use engine_core::Engine;
 use engine_core::auth::Operator;
@@ -26,23 +24,19 @@ use engine_core::emissions::{EmissionSchedule, Emissions, PERIODS_PER_HALVING, T
 use engine_core::event::Event;
 use engine_core::price::SourceQuote;
 use engine_core::types::{AccountId, Millis, Side};
-use governor::{Quota, clock::DefaultClock};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::api::{ApiState, router};
+use crate::api::ApiState;
 use crate::checkpoints::scenario::{Anvil, deploy, deploy_pq};
-use crate::checkpoints::{CheckpointChain, CheckpointRpc, Health, Poster, View};
 use crate::clock::{Clock, test_clock::TestClock};
-use crate::config::{CheckpointSection, FinalityTag, RateLimit};
-use crate::history::{INDEX_FILE, Reader};
-use crate::limits::ApiLimits;
-use crate::log::{CheckpointDomain, CheckpointParent, Manifest};
-use crate::sequencer::{Request, Sequencer, SequencerConfig, replay_path};
-use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config};
+use crate::config::CheckpointSection;
+use crate::log::CheckpointDomain;
+use crate::sequencer::{Request, replay_path};
+use crate::tee::EnclaveKey;
+use crate::test_support::{dev_config, sample_around, scratch_dir};
 
 /// Tue 20 Oct 2026 14:00 UTC: where the scenario's clock starts, and period 0 with it.
 const NOW: Millis = 1_792_504_800_000;
@@ -63,6 +57,7 @@ sol! {
     error NothingToClaim(uint256 entitled, uint256 claimed);
     error InvalidSignerEpoch();
     error NoSigner();
+    error ChallengeWindowOpen(uint64 seq, uint256 payableFrom);
 }
 
 #[tokio::test]
@@ -112,12 +107,14 @@ async fn dev_scenario_emissions_share_fixed_budgets_halve_survive_restart_and_cl
     );
     assert_eq!(s.entitlements().await, [2 * quarter, 6 * quarter]);
 
-    // 4. A proof read now still claims after two later checkpoints post, relayed by another account;
-    // the same proof, and the newest one, then mint nothing.
-    let proof = s.posted_proof(ALICE).await;
+    // 4. A proof read now mints nothing inside its checkpoint's challenge window, and still claims after two later
+    // checkpoints post and the window, relayed by another account; it, and the newest proof, then mint nothing.
+    let proof = s.just_posted_proof(ALICE).await;
+    assert_eq!(s.refused_proof(&proof).await, ChallengeWindowOpen::SELECTOR);
     s.later_checkpoint().await;
     s.later_checkpoint().await;
     assert!(s.view(s.vault, latestSeqCall {}).await > proof.seq);
+    s.past_window(proof.seq).await;
     assert_eq!(s.claim_proof(&proof).await, U256::from(2 * quarter));
     assert_eq!(s.refused_proof(&proof).await, NothingToClaim::SELECTOR);
     assert_eq!(s.refused_claim(ALICE).await, NothingToClaim::SELECTOR);
@@ -274,104 +271,6 @@ impl Scenario {
         s.start_node().await;
         s.fund(None, dev_config().genesis.house_capital).await;
         s
-    }
-
-    /// Recovers the sequencer from the log, as a node boot does: from the vault's posted checkpoint,
-    /// with zero-capital genesis, the V23 rules its unsigned accounts need, and unposted checkpoints queued.
-    async fn start_node(&mut self) {
-        let poster = Poster {
-            chain: CheckpointRpc::new(
-                &self.section,
-                self.domain,
-                self.usdc,
-                FinalityTag::Latest,
-                0,
-                &self.dir,
-                AccountId(self.key.address()),
-            )
-            .unwrap(),
-            registry: None,
-            domain: self.domain,
-            signer: AccountId(self.key.address()),
-            retry: self.section.retry_interval,
-            pending_deposits_critical_after: Duration::from_secs(1),
-            post_withheld: Default::default(),
-            episodes: Default::default(),
-            relayer_gas: None,
-        };
-        let custody = self.custody();
-        let minter_schedule = crate::custody::minter::read(&custody, self.minter).await.unwrap();
-        let deployed = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET) };
-        assert_eq!(minter_schedule, deployed, "the minter gives back the schedule it was deployed with");
-        self.outdated_minter_refused(&custody).await;
-        let parent = match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
-            Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },
-            None => CheckpointParent::default(),
-        };
-        let (work_tx, work_rx) = mpsc::channel(64);
-        let (stream, _) = broadcast::channel(1024);
-        let (withdrawals, _) = mpsc::unbounded_channel();
-        let (manifest_tx, manifest) = watch::channel(Manifest::default());
-        let genesis = crate::config::Genesis { house_capital: engine_core::Fixed::ZERO, ..dev_config().genesis };
-        let cfg = SequencerConfig {
-            segment_commands: 1_000,
-            checkpoint_every: CHECKPOINT_EVERY,
-            checkpoint_parent: parent,
-            checkpoints: Some(work_tx),
-            vault: self.domain.vault,
-            operator: self.operator,
-            clock: self.clock.clone(),
-            genesis: crate::sequencer::genesis_commands(&genesis),
-            close_spread_ceilings: genesis.close_spread_ceilings.clone(),
-            ..sequencer_config(&self.dir, manifest_tx)
-        };
-        let mut seq = Sequencer::recover(cfg, self.key.clone(), stream.clone(), withdrawals).unwrap();
-        seq.activate_legacy_protocol().unwrap();
-        if seq.needs_genesis() {
-            seq.genesis(&genesis).unwrap();
-        }
-        seq.trust(sample_around(self.clock.as_ref())).unwrap();
-        let recovery = seq.take_recovery_checkpoints();
-        let (tx, rx) = mpsc::channel(1024);
-        let sequencer = tokio::spawn(seq.run(rx));
-        let (status_tx, status, ready) = api::status_channel(tx.clone());
-        let poster = tokio::spawn(poster.run_with_recovery(work_rx, status_tx, recovery));
-        let unlimited = |_: RateLimit| Quota::per_second(NonZeroU32::MAX);
-        let bundle = AttestationBundle {
-            enclave_address: self.key.address(),
-            config_sha256: [0; 32],
-            tls_public_key_sha256: [0; 32],
-            pq_public_key: None,
-        };
-        let state = ApiState {
-            tx,
-            stream,
-            attestation: Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap()),
-            operator: self.operator,
-            payouts_enabled: true,
-            clock: Arc::new(TestClock::at(NOW)),
-            log_dir: self.dir.clone(),
-            manifest,
-            limits: Arc::new(ApiLimits::with_quota(&dev_config().api, unlimited, DefaultClock::default())),
-            history: Reader::new(self.dir.join(INDEX_FILE), watch::channel(true).1),
-            minter_schedule: Some(minter_schedule),
-            ..crate::api::tests::api_state(false).0
-        };
-        let app = router(state.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
-        self.node = Some(Node { app, state, sequencer, poster, status });
-        let health = crate::test_support::wait_for("the worker to revalidate custody", ready).await.unwrap();
-        assert_eq!(health, Health::Healthy, "the scenario starts from proven healthy collateral");
-    }
-
-    /// Stops the checkpoint worker and the sequencer, which drains and writes a final checkpoint.
-    async fn stop(&mut self) {
-        let Node { app, state, sequencer, poster, status } = self.node.take().expect("the node is running");
-        poster.abort();
-        let _ = poster.await;
-        status.abort();
-        let _ = status.await;
-        drop((app, state));
-        sequencer.await.unwrap().unwrap();
     }
 
     /// The running node.

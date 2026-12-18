@@ -170,7 +170,8 @@ async fn checkpoints(
         crate::checkpoints::setup::await_signer_final(&setup.poster.chain, signer, setup.poster.retry).await;
         info!("the promotion is final: checkpoints resume");
     }
-    ("checkpoints", setup.poster.run_with_approvals(setup.rx, sequencer, recovery, setup.approvals).await)
+    let run = setup.poster.run_with_approvals(setup.rx, sequencer, recovery, setup.approvals, setup.times);
+    ("checkpoints", run.await)
 }
 
 /// The watch over the release a node's keys are sealed in (`keys::watch_release`): a promoted node's,

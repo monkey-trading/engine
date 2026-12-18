@@ -88,6 +88,8 @@ mod tests {
                 nonce: 3,
                 amount: Fixed::from_int(40),
                 withdrawal: None,
+                payable_from: None,
+                uncapped_from: None,
                 check: None,
                 usable_until: None,
             }],
@@ -104,7 +106,13 @@ mod tests {
             json!({
                 "seq": 7,
                 "loaded": true,
-                "payouts": [{ "nonce": 3, "amount": "40", "withdrawal": null }],
+                "payouts": [{
+                    "nonce": 3,
+                    "amount": "40",
+                    "withdrawal": null,
+                    "payable_from": null,
+                    "uncapped_from": null,
+                }],
                 "next": 3,
             })
         );

@@ -300,6 +300,7 @@ pub(super) fn config<'a>(
         checkpoint_stalled_after: STALLED_AFTER,
         checkpoint_signing: signing,
         approval_registry: Some(Default::default()),
+        times_registry: None,
         ..sequencer_config(dir, watch::channel(Manifest::default()).0)
     }
 }

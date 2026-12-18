@@ -16,6 +16,10 @@ const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/pr
 const RUNBOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/deploy-and-rollback.md");
 const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vault-move.md");
 
+#[path = "production_deployment/bond_escrow.rs"]
+mod bond_escrow;
+use bond_escrow::BondEscrow;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Inputs {
@@ -45,6 +49,9 @@ struct Vault {
     claim_window: u64,
     stale_after: u64,
     stamp_tolerance: u64,
+    challenge_window: u64,
+    young_cap_bps: u64,
+    young_for: u64,
 }
 
 #[derive(Deserialize)]
@@ -144,19 +151,6 @@ struct ParameterVote {
     fast_window: u64,
 }
 
-/// `BondEscrow`'s base bonds, in USDC base units, the share of an inconclusive challenge's bond it forfeits, in basis
-/// points, the most its multiplier reaches, and the seconds after which the multiplier halves.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BondEscrow {
-    availability_bond: u64,
-    price_bond: u64,
-    replay_bond: u64,
-    inconclusive_forfeit_bps: u64,
-    max_multiple: u64,
-    halving_period: u64,
-}
-
 /// The vault's ML-DSA-65 verifier as deployed: each part's address and the commit that built it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +203,8 @@ fn every_value_is_the_owners_decision_on_436() {
     assert_eq!((timelock.min_delay, vault.exit_period), (3 * DAY, 14 * DAY));
     assert_eq!((staking.epoch, staking.cooldown), (DAY, 28 * DAY));
     assert_eq!((init_staking.liquidity_floor, vault.stamp_tolerance), (Fixed::from_int(30_500_000), 15 * 60));
+    // The challenge window and the cap on payments against young checkpoints, the owner's interim values (#1668).
+    assert_eq!((vault.challenge_window, vault.young_cap_bps, vault.young_for), (60 * 60, 1_000, DAY));
 }
 
 #[test]
@@ -308,6 +304,13 @@ fn the_contracts_accept_the_values() {
     assert!(timelock.min_delay > 0 && vault.exit_period > timelock.min_delay);
     assert!(vault.claim_window > 0 && vault.stale_after > 0 && vault.stale_after <= vault.exit_period);
     assert!((60..=30 * DAY).contains(&vault.stamp_tolerance), "the checkpoint store takes a minute to 30 days");
+    assert!((1..=12 * 60 * 60).contains(&vault.challenge_window), "the store takes a window of a second to 12 hours");
+    assert!((1..=10_000).contains(&vault.young_cap_bps), "the store takes a share of 1 to 10,000 bps");
+    assert!(
+        vault.young_for > vault.challenge_window && vault.young_for <= 7 * DAY,
+        "young past the window, a week at most"
+    );
+    assert!(vault.exit_period > vault.challenge_window, "the vault takes an exit period past the window");
     // The budget the engine accepts, whose token cap `2 x PERIODS_PER_HALVING x budget` fits a u128 and
     // gives the budget back, as the node's check reads it from the minter.
     assert!((1..=MAX_PERIOD_BUDGET).contains(&minter.period_budget.0));
@@ -455,46 +458,4 @@ fn the_runbooks_record_the_vote_and_the_fault_proof_in_the_schedules_governance_
         "no batch of the move records the vote and the fault proof"
     );
     assert!(moving.contains("TARGETS=\"[$VAULT,$RECORD]\""), "the move's batch C is not to the record");
-}
-
-#[test]
-fn every_bond_escrow_value_is_1675s_interim_value() {
-    let escrow = inputs().bond_escrow;
-    // Availability $5,000, price and replay $25,000 and an inconclusive challenge forfeiting 20% of its bond (#1675),
-    // and each bond reaching at most eight times its base and halving back after 30 days (#1689, owner 2026-12-17),
-    // until the watcher calibration (#1683) sizes them.
-    let bonds = (escrow.availability_bond, escrow.price_bond, escrow.replay_bond);
-    assert_eq!(bonds, (5_000 * USDC, 25_000 * USDC, 25_000 * USDC));
-    assert_eq!(escrow.inconclusive_forfeit_bps, 2_000);
-    assert_eq!((escrow.max_multiple, escrow.halving_period), (8, 30 * DAY));
-}
-
-#[test]
-fn the_bond_escrow_accepts_its_values() {
-    let escrow = inputs().bond_escrow;
-    // The constructor: a cap that is a power of two from 2 to 2^64 (every u64 power of two from 2 is), nonzero bonds
-    // whose largest multiple fits (a u64 times a u64 always does), a share from 1 to 10,000 basis points and a nonzero
-    // halving period.
-    assert!(escrow.max_multiple >= 2 && escrow.max_multiple.is_power_of_two());
-    assert!([escrow.availability_bond, escrow.price_bond, escrow.replay_bond].iter().all(|&bond| bond > 0));
-    assert!((1..=BPS).contains(&escrow.inconclusive_forfeit_bps));
-    assert!(escrow.halving_period > 0);
-}
-
-#[test]
-fn the_runbooks_bond_escrow_deployment_carries_the_inputs() {
-    let BondEscrow { availability_bond, price_bond, replay_bond, .. } = inputs().bond_escrow;
-    let BondEscrow { inconclusive_forfeit_bps: bps, max_multiple, halving_period, .. } = inputs().bond_escrow;
-    let args = format!(
-        "--constructor-args $USDC $VAULT {availability_bond} {price_bond} {replay_bond} {bps} {max_multiple} \
-         {halving_period}"
-    );
-    let runbook = fs::read_to_string(RUNBOOK).unwrap();
-    let line = runbook
-        .lines()
-        .find(|line| line.contains("BondEscrow.sol:BondEscrow"))
-        .expect("the runbook deploys the bond escrow");
-    assert!(line.trim().ends_with(&args), "the runbook's bond escrow deployment lacks `{args}`");
-    let moving = fs::read_to_string(MOVE).unwrap();
-    assert!(moving.contains("(deploy-and-rollback.md#deploy-the-bond-escrow)"), "the move does not deploy the escrow");
 }

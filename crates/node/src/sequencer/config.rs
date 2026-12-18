@@ -36,6 +36,8 @@ pub struct SequencerConfig<'a> {
     /// How long a checkpoint may stay held back, with none becoming final, before `checkpoint_backlog`.
     pub(crate) checkpoint_stalled_after: Duration,
     pub(crate) approval_registry: Option<crate::checkpoints::ApprovalRegistry>,
+    /// The checkpoints whose times the sequencer asks the checkpoint worker to read.
+    pub(crate) times_registry: Option<crate::checkpoints::TimesRegistry>,
     pub(crate) checkpoint_parent: crate::log::CheckpointParent,
     /// The vault signer epoch this key holds, as the checkpoint setup read it; zero with no vault.
     pub(crate) signer_epoch: u64,

@@ -23,6 +23,18 @@ impl Episodes {
         self.lock().insert(name, false) != Some(false)
     }
 
+    /// Records that `name`'s episode is open, and whether it was not already: for a failing read logged once per
+    /// episode, with no alert behind it.
+    pub(crate) fn open(&self, name: &'static str) -> bool {
+        self.lock().insert(name, true) != Some(true)
+    }
+
+    /// Records that `name` is clear, and whether this run had opened it, so its recovery is logged once and none
+    /// after a start.
+    pub(crate) fn close(&self, name: &'static str) -> bool {
+        self.lock().insert(name, false) == Some(true)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, bool>> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -42,5 +54,15 @@ mod tests {
 
         assert!(episodes.clear("a"));
         assert!(!episodes.clear("a"));
+    }
+
+    #[test]
+    fn an_opened_episode_is_logged_once_and_its_close_only_after_it() {
+        let episodes = Episodes::default();
+        assert!(!episodes.close("a"), "nothing opened in this run");
+        assert!(episodes.open("a"));
+        assert!(!episodes.open("a"));
+        assert!(episodes.close("a"));
+        assert!(!episodes.close("a"));
     }
 }

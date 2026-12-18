@@ -70,11 +70,15 @@ pub struct ClaimAnswer<P: Proved> {
     /// The account's cumulative amount at that checkpoint: what the proof will name once the vault
     /// accepts it. Never below the proof's own `entitled`.
     pub newest_entitled: P::Amount,
-    /// Whether the proof is against `accepted_seq`, so the vault checks it now, and goes on checking
-    /// it as later checkpoints post; a withdrawal pause still holds a USDC claim. Otherwise the proof
-    /// waits for the vault to record its seq, and a seq a replaced or retired signer recorded never
-    /// pays again, so a client asks again rather than keep it.
+    /// Whether the proof is against `accepted_seq`, so the vault checks it once `payable_from` has
+    /// passed, and goes on checking it as later checkpoints post; a withdrawal pause still holds a USDC
+    /// claim, and the cap on payments against young checkpoints a USDC claim against a young one.
+    /// Otherwise the proof waits for the vault to record its seq, and a seq a replaced or retired signer
+    /// recorded never pays again, so a client asks again rather than keep it.
     pub claimable: bool,
+    /// When the challenge window of `accepted_seq` ends, in Unix seconds, from which the vault pays the
+    /// proof, while it is `claimable`; `null` otherwise, or before the node has read it.
+    pub payable_from: Option<u64>,
 }
 
 type Held<P> = BTreeMap<(u64, AccountId), P>;
@@ -85,6 +89,8 @@ pub(crate) struct Claims {
     watched: BTreeMap<AccountId, u64>,
     asked: u64,
     accepted: Option<u64>,
+    /// When the accepted checkpoint's challenge window ends, once read.
+    payable_from: Option<u64>,
     entitlements: Held<EntitlementProof>,
     distributions: Held<DistributionProof>,
 }
@@ -95,10 +101,13 @@ impl Claims {
     /// does; the proofs held for its first checkpoint stay.
     pub(super) fn accept(&mut self, latest: LatestCheckpoint) {
         if !latest.claimable {
-            self.accepted = None;
+            (self.accepted, self.payable_from) = (None, None);
             return;
         }
         let accepted = self.accepted.map_or(latest.seq, |known| known.max(latest.seq));
+        if accepted == latest.seq {
+            self.payable_from = latest.payable_from;
+        }
         self.accepted = Some(accepted);
         self.entitlements = self.entitlements.split_off(&(accepted, AccountId([0; 20])));
         self.distributions = self.distributions.split_off(&(accepted, AccountId([0; 20])));
@@ -126,7 +135,7 @@ impl Claims {
         self.watch(account);
         let newest = tree.entitlement_proof(newest, account)?;
         Self::keep(&mut self.entitlements, Some(newest.clone()), account);
-        Some(Self::answer(&self.entitlements, self.accepted, account, newest))
+        Some(Self::answer(&self.entitlements, (self.accepted, self.payable_from), account, newest))
     }
 
     /// The account's USDC distribution proof, at the accepted checkpoint when one is retained for it,
@@ -140,7 +149,7 @@ impl Claims {
         self.watch(account);
         let newest = tree.distribution_proof(newest, account)?;
         Self::keep(&mut self.distributions, Some(newest.clone()), account);
-        Some(Self::answer(&self.distributions, self.accepted, account, newest))
+        Some(Self::answer(&self.distributions, (self.accepted, self.payable_from), account, newest))
     }
 
     fn watch(&mut self, account: AccountId) {
@@ -161,11 +170,17 @@ impl Claims {
         }
     }
 
-    fn answer<P: Proved>(held: &Held<P>, accepted: Option<u64>, account: AccountId, newest: P) -> ClaimAnswer<P> {
+    fn answer<P: Proved>(
+        held: &Held<P>,
+        (accepted, payable_from): (Option<u64>, Option<u64>),
+        account: AccountId,
+        newest: P,
+    ) -> ClaimAnswer<P> {
         let at_accepted = accepted.and_then(|seq| held.get(&(seq, account)));
         let (newest_seq, newest_entitled) = (newest.seq(), newest.entitled());
         ClaimAnswer {
             claimable: at_accepted.is_some(),
+            payable_from: at_accepted.and(payable_from),
             proof: at_accepted.cloned().unwrap_or(newest),
             accepted_seq: accepted,
             newest_seq,
@@ -182,7 +197,7 @@ mod tests {
 
     /// The vault's latest checkpoint under the signer that recorded it.
     fn recorded(seq: u64) -> LatestCheckpoint {
-        LatestCheckpoint { seq, claimable: true }
+        LatestCheckpoint { seq, claimable: true, payable_from: Some(1_800_000_000 + seq) }
     }
 
     /// A distribution proof at `seq` naming `entitled`; its path is not checked here.
@@ -199,7 +214,7 @@ mod tests {
     /// The distribution answer the watched `claims` give for `newest`.
     fn ask(claims: &mut Claims, newest: DistributionProof) -> ClaimAnswer<DistributionProof> {
         Claims::keep(&mut claims.distributions, Some(newest.clone()), STAKER);
-        Claims::answer(&claims.distributions, claims.accepted, STAKER, newest)
+        Claims::answer(&claims.distributions, (claims.accepted, claims.payable_from), STAKER, newest)
     }
 
     #[test]
@@ -211,6 +226,26 @@ mod tests {
         let answer = ask(&mut claims, distribution(12, 5_000));
         assert_eq!((answer.proof.seq, answer.claimable), (10, true));
         assert_eq!((answer.accepted_seq, answer.newest_seq), (Some(10), 12));
+    }
+
+    /// A claimable proof names when the vault pays it, the end of the accepted checkpoint's challenge window,
+    /// which a lower report leaves as it was; a proof that is not claimable names none.
+    #[test]
+    fn a_claimable_proof_names_when_its_checkpoints_window_ends() {
+        let mut claims = Claims::default();
+        Claims::keep(&mut claims.distributions, Some(distribution(10, 5_000)), STAKER);
+        let answer = ask(&mut claims, distribution(12, 5_000));
+        assert_eq!((answer.claimable, answer.payable_from), (false, None));
+        claims.accept(recorded(10));
+        let answer = ask(&mut claims, distribution(12, 5_000));
+        assert_eq!((answer.claimable, answer.payable_from), (true, Some(1_800_000_010)));
+        claims.accept(recorded(9));
+        assert_eq!(ask(&mut claims, distribution(12, 5_000)).payable_from, Some(1_800_000_010));
+        Claims::keep(&mut claims.distributions, Some(distribution(11, 5_000)), STAKER);
+        claims.accept(recorded(11));
+        assert_eq!(ask(&mut claims, distribution(12, 5_000)).payable_from, Some(1_800_000_011));
+        claims.accept(LatestCheckpoint { seq: 11, claimable: false, payable_from: None });
+        assert_eq!(ask(&mut claims, distribution(12, 5_000)).payable_from, None);
     }
 
     #[test]
@@ -265,7 +300,7 @@ mod tests {
         assert_eq!(ask(&mut claims, distribution(11, 5_000)).proof.seq, 10);
 
         // The vault's latest is still the old signer's.
-        claims.accept(LatestCheckpoint { seq: 10, claimable: false });
+        claims.accept(LatestCheckpoint { seq: 10, claimable: false, payable_from: None });
         let answer = ask(&mut claims, distribution(11, 5_000));
         assert_eq!((answer.proof.seq, answer.accepted_seq, answer.claimable), (11, None, false));
 

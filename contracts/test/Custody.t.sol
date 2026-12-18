@@ -8,7 +8,7 @@ import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// The registry's vault and schedule, named together by the timelock and moved to another pair only
 /// while rotation is off and no drawn turn of either schedule runs; the pair it leaves cannot act on the
@@ -351,7 +351,7 @@ contract CustodyTest is ScheduleTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 

@@ -76,7 +76,7 @@ pub(super) async fn elected_operator_takes_over() -> anyhow::Result<()> {
     ensure!(!dir.join("a.toml").exists(), "scenario needs a fresh artifact directory: {}", dir.display());
     // Each election's notice warps the chain a week past the nodes' clocks, so their stamps stay within a tolerance
     // as long as every warp.
-    let mut chain = Chain::start_with(&dir, WARPED_STAMP_TOLERANCE).await?;
+    let mut chain = Chain::start_with(&dir, crate::test_support::checkpoint_terms(WARPED_STAMP_TOLERANCE)).await?;
     let domain = engine_core::eip712::domain(31337, engine_core::types::AccountId(chain.vault.into()));
     let services = super::services::Services::start(&chain.url, chain.mining.clone(), domain).await?;
 

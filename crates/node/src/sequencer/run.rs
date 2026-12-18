@@ -72,6 +72,7 @@ impl Sequencer {
                         }
                         self.custody_status(posted, health, lifecycle)?;
                     }
+                    Request::CheckpointTimes(times) => self.checkpoint_times(times)?,
                     Request::CheckpointSuperseded { checkpoint, signer } => {
                         self.checkpoint_superseded(&checkpoint, signer)?;
                     }

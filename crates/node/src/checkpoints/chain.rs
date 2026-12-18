@@ -6,8 +6,8 @@ use engine_core::types::{AccountId, Millis};
 use engine_core::{Engine, Fixed};
 
 use crate::checkpoints::{
-    APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, LifecycleEvidence, Observation, VaultState,
-    View,
+    APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointTimes, LifecycleEvidence,
+    Observation, VaultState, View,
 };
 use crate::log::Checkpoint;
 
@@ -163,6 +163,24 @@ pub(crate) trait CheckpointChain: Send + Sync {
             .collect()
     }
 
+    /// The times of the checkpoints at `seqs` the vault's checkpoint store holds at the block of `at`, in query
+    /// order, none for a seq it holds no checkpoint at. An adapter with no store has none.
+    /// Error cases:
+    /// - the block was orphaned, or a read or its decoding fails
+    async fn checkpoint_times(&self, at: &LifecycleEvidence, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
+        let _ = (at, seqs);
+        Ok(Vec::new())
+    }
+
+    /// When the challenge window of the vault's checkpoint `seq` ends at `at`'s block, from which a claim proven
+    /// against it pays; none from an adapter with no store.
+    /// Error cases:
+    /// - the read or its decoding fails, or the store holds no checkpoint at `seq`
+    async fn payable_from(&self, at: &Observation, seq: u64) -> anyhow::Result<Option<u64>> {
+        let _ = (at, seq);
+        Ok(None)
+    }
+
     /// Reads nonce use for one bounded page of approvals, in query order, at the block of earlier
     /// finalized evidence, so the worker sweeps further pages without sampling a block for each.
     /// Error cases:
@@ -247,8 +265,8 @@ pub(crate) trait CheckpointChain: Send + Sync {
         anyhow::bail!("this checkpoint chain reads no releases")
     }
 
-    /// Whether the vault's exit against the last posted root has started, after which no checkpoint
-    /// can be posted. Error cases: the chain cannot be read; a chain with no exit reads `false`.
+    /// Whether the vault's exit, against the latest checkpoint past its challenge window, has started, after which no
+    /// checkpoint can be posted. Error cases: the chain cannot be read; a chain with no exit reads `false`.
     async fn exit_started(&self) -> anyhow::Result<bool> {
         Ok(false)
     }

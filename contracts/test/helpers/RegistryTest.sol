@@ -12,7 +12,7 @@ import {Staking} from "../../src/Staking.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier, pqSign} from "../mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./CheckpointSigning.sol";
+import {checkpointTerms} from "./CheckpointSigning.sol";
 
 /// @dev A stand-in for the ML-DSA-65 public key of `adminKey`'s pair: 1,952 bytes distinct per key, which the tests'
 /// verifiers (`acceptingPqVerifier`, `encodingPqVerifier`) take without a blob.
@@ -65,7 +65,7 @@ abstract contract RegistryTest is GovernanceTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         minter = new MonkeyMinter(governance, 1e24, EMISSIONS_START);
         monkey = minter.monkey();

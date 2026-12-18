@@ -50,7 +50,8 @@ checked with its standby keys, so a member restarted while the operator is down 
 signer epoch moves past it to an epoch other than the one the member's own promotion opened.
 
 From step 1 to step 5, the vault accepts no checkpoint and no withdrawal is authorised. The vault's
-`exitPeriod`, 14 days at launch, counts from the last checkpoint throughout. The 3 days of the
+`exitPeriod`, 14 days at launch, counts throughout from the posting of the latest checkpoint whose challenge window
+has passed, so a checkpoint posted once the promotion is done holds the exit off only once its window has passed. The 3 days of the
 liveness timeout and the 3 days of the timelock's delay leave about a week of margin. **A standby
 that is not ready when the promotion comes has none of that margin.**
 
@@ -350,11 +351,13 @@ with its delay, and nothing here can be shortened. **Decide the fallback before 
 needs a host, a built and approved release, an archive mirror that it can read, the fallback
 operator's admin key, and the people who can sign the timelock calls.
 
-1. Check the clock. The `exitPeriod` counts from the last checkpoint, and each timelock step takes 3
-   days. If the exit would start first, the owner decides whether to let it start.
+1. Check the clock. The `exitPeriod` counts from the posting of the latest checkpoint whose challenge window
+   has passed, the last value `latestPastWindow()` prints, and each timelock step takes 3 days. If the exit would
+   start first, the owner decides whether to let it start.
 
    ```shell
-   cast call $VAULT 'lastCheckpointAt()(uint64)' --rpc-url $RPC
+   cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) \
+     'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC
    cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC
    cast call $TIMELOCK 'getMinDelay()(uint256)' --rpc-url $RPC
    ```

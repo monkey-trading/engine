@@ -123,11 +123,14 @@ impl Scenario {
         }
         let governance =
             deploy(&provider, accounts[0], "TimelockController.sol/TimelockController.json", &governance_args).await;
-        let (exit, tolerance) = (crate::test_support::DEV_EXIT_SCHEDULE, crate::test_support::DEV_STAMP_TOLERANCE);
+        let exit = crate::test_support::DEV_EXIT_SCHEDULE;
+        let (tolerance, _, cap, young) =
+            crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
+        let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young);
         let (signer_pq, pq_verifier) =
             crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
         let signer = Address::from(key.address());
-        let args = (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit.0, exit.1, exit.2, tolerance);
+        let args = (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit.0, exit.1, exit.2, terms);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.

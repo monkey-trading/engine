@@ -489,6 +489,7 @@ fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoi
         tx,
         rx,
         approvals: Default::default(),
+        times: Default::default(),
         observation: Observation { view: View::Finalized, state, lifecycle: None },
         parent,
         posted_seq: Some(anchor.seq),

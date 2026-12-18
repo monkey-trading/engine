@@ -3,12 +3,13 @@ pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 
+import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {STAMP_TOLERANCE, YOUNG_CAP_BPS, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
 /// `crates/core/tests/fixtures/emissions_released.json` holds what the engine finalised by a command
@@ -17,6 +18,8 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
     uint256 private constant KEY = 0x1234;
     uint256 private constant BUDGET = 1e23;
     uint256 private constant PERIOD = 600;
+    /// The least challenge window, so a claim follows its checkpoint well within one of the schedule's periods.
+    uint64 private constant WINDOW = 1;
     uint256 private constant ERA = 26_280 * PERIOD;
     uint8 private constant ENTITLEMENT_LEAF = 8;
 
@@ -125,7 +128,8 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
 
     function testFuzzAClaimPaysUpToTheReleasedAndNoFurther(uint256 elapsed, uint256 extra) public {
         address alice = makeAddr("alice");
-        vm.warp(start + bound(elapsed, 0, 80 * ERA));
+        // At a period's start, so the two checkpoints' windows end within the period.
+        vm.warp(start + bound(elapsed, 0, 80 * ERA) / PERIOD * PERIOD);
         uint256 released = minter.released(vm.getBlockTimestamp());
         extra = bound(extra, 1, monkey.cap());
         _post(_leaf(alice, released + extra));
@@ -227,7 +231,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR)
         );
     }
 
@@ -241,7 +245,10 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         _sign(vault, KEY, ++seq, root);
     }
 
+    /// @dev Posts the checkpoint at `checkpointSeq` with `root` to `to`, signed by `key`, and moves past its
+    /// challenge window.
     function _sign(Vault to, uint256 key, uint64 checkpointSeq, bytes32 root) private {
         postNextCheckpoint(to, checkpointSeq, root, key);
+        vm.warp(block.timestamp + WINDOW);
     }
 }

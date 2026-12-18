@@ -7,6 +7,23 @@ import {VM} from "../mocks/MockPqVerifier.sol";
 
 // The stamp tolerance the vault tests deploy with: production's 15 minutes.
 uint64 constant STAMP_TOLERANCE = 15 minutes;
+// The challenge window the vault tests deploy with: production's 60 minutes.
+uint64 constant CHALLENGE_WINDOW = 60 minutes;
+// The cap's share the vault tests deploy with: the whole of the vault, so it binds only where a test lowers it.
+uint16 constant YOUNG_CAP_BPS = 10_000;
+// How long a checkpoint is young in the vault tests: production's day.
+uint64 constant YOUNG_FOR = 1 days;
+
+/// @notice The checkpoint store's terms the vault tests deploy with.
+function checkpointTerms() pure returns (CheckpointStore.Terms memory) {
+    return CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR);
+}
+
+/// @notice Moves the block's time past the challenge window of a checkpoint posted now, so a withdrawal or claim
+/// proven against it pays.
+function pastWindow() {
+    VM.warp(block.timestamp + CHALLENGE_WINDOW);
+}
 
 /// @notice The `engine.checkpoint.v3` checkpoint at `seq` with `root` that extends `vault`'s latest: stamped at
 /// the block's time in milliseconds, under the signer epoch in force, with a turn assignment and log digests of

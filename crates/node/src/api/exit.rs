@@ -1,4 +1,4 @@
-//! Every proof an account exits the vault with, against the last checkpoint's state root.
+//! Every proof an account exits the vault with, against the state root of the server's last checkpoint.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -13,8 +13,9 @@ use crate::sequencer::Request;
 
 /// The exit terms and the account's balance and positions, approvals, queued requests,
 /// distribution, and pending deposits, each with its proof against the state root of the last
-/// checkpoint. The vault's exit checks them against its latest posted root, so they serve once the
-/// vault's `latestSeq` is the proof's `seq`; `engine exit-proof` builds the same from the public log.
+/// checkpoint. The vault's exit checks them against the root it froze, the latest checkpoint past its challenge
+/// window when the exit started, so they serve once the vault's `exitSeq` is the proof's `seq`; `engine
+/// exit-proof` builds the same, at any checkpoint, from the public log.
 /// Error cases:
 /// - the address is malformed
 /// - no checkpoint under protocol `V38` exists yet

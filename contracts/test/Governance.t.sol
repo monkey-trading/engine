@@ -6,7 +6,7 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 
 /// The timelock's powers: access and delay, signer rotation, independent pauses and release approvals.
 contract GovernanceTestCases is WithdrawalTest {
@@ -22,7 +22,7 @@ contract GovernanceTestCases is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         vm.expectRevert(Vault.InvalidGovernance.selector);
         new Vault(
@@ -35,7 +35,7 @@ contract GovernanceTestCases is WithdrawalTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
@@ -50,7 +50,7 @@ contract GovernanceTestCases is WithdrawalTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
     }
 

@@ -4,12 +4,14 @@
 use std::time::Duration;
 
 use alloy::rpc::client::RpcClient;
-use engine_core::types::Millis;
+use alloy::sol_types::SolCall;
+use engine_core::types::{AccountId, Millis};
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 
+use crate::checkpoints::store::{address, payableFromCall};
 use crate::sequencer::Request;
 use crate::test_support::trusted_now;
 
@@ -44,6 +46,23 @@ pub const DEV_STAMP_TOLERANCE: u64 = 900;
 /// store takes a stamp that far from block time, as theirs is not the bound they test.
 pub const WARPED_STAMP_TOLERANCE: u64 = 30 * 86_400;
 
+/// The vault's last constructor argument, its checkpoint store's terms, in `CheckpointStore.Terms`'s order: the
+/// stamp tolerance and the challenge window in seconds, the cap's share of the vault's USDC in basis points, and the
+/// age a checkpoint stops being young in seconds.
+pub type CheckpointTerms = (u64, u64, u16, u64);
+
+/// The checkpoint store's terms for local scenarios that do not exercise the window or the cap, with a stamp
+/// tolerance of `tolerance` seconds: a challenge window of a second, the least the store takes, so a payment pays
+/// from the next block, and a cap of the whole vault, which binds no payment it can cover, on payments against
+/// checkpoints younger than a day.
+pub const fn checkpoint_terms(tolerance: u64) -> CheckpointTerms {
+    (tolerance, 1, 10_000, 86_400)
+}
+
+/// The challenge window of the claim scenarios' vaults, ten seconds: a claim checked as the trading server first
+/// reads the checkpoint the vault just posted is inside it, and `past_window` waits it out.
+pub const CLAIM_SCENARIO_WINDOW: u64 = 10;
+
 /// Moves the Anvil chain at `chain` forward to `ms`, a scenario's sequenced time, rounded up to a whole second, and
 /// mines a block there, after which Anvil's blocks carry times from there on, as a live chain's follow the trusted
 /// time a node stamps by, so the checkpoint store takes the node's checkpoints. A chain already past it stays as it
@@ -57,6 +76,30 @@ pub async fn follow_clock(chain: &RpcClient, ms: Millis) {
         let _: Value = chain.request("evm_setNextBlockTimestamp", json!([at])).await.unwrap();
         let _: Value = chain.request("evm_mine", json!([])).await.unwrap();
     }
+}
+
+/// Mines empty blocks on the Anvil chain at `chain`, a moment apart, until the latest is stamped at or past the end of
+/// the challenge window of the checkpoint the vault at `vault` holds at `seq`, so a withdrawal or claim proven against
+/// it pays from the next block on.
+pub async fn past_window(chain: &RpcClient, vault: AccountId, seq: u64) {
+    let data = format!("0x{}", hex::encode(payableFromCall { seq }.abi_encode()));
+    let answer: String =
+        chain.request("eth_call", json!([{ "to": address(vault), "data": data }, "latest"])).await.unwrap();
+    let answer = hex::decode(answer.trim_start_matches("0x")).expect("a hex answer");
+    let payable_from: u64 = payableFromCall::abi_decode_returns(&answer).expect("a time").to();
+    assert!(payable_from != 0, "the vault holds no checkpoint at seq {seq}");
+    wait_for("the checkpoint's challenge window to pass", async {
+        loop {
+            let latest: Value = chain.request("eth_getBlockByNumber", ("latest", false)).await.unwrap();
+            let time = latest["timestamp"].as_str().expect("the latest block's time").trim_start_matches("0x");
+            if u64::from_str_radix(time, 16).expect("a block time") >= payable_from {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let _: Value = chain.request("evm_mine", json!([])).await.unwrap();
+        }
+    })
+    .await;
 }
 
 /// Awaits `condition` for up to `LOADED_WAIT`, panicking with `what` it waited for on a miss.

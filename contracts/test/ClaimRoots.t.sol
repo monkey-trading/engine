@@ -11,7 +11,7 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, pastWindow, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 
 /// @notice A contract that relays a claim for someone else.
@@ -107,7 +107,7 @@ contract ClaimRootsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
@@ -307,7 +307,7 @@ contract ClaimRootsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         token.mint(address(target), 1_000);
         bytes32 older = _singleLeaf(alice, 100);
@@ -401,6 +401,7 @@ contract ClaimRootsTest is GovernanceTest {
         CheckpointStore.Checkpoint memory checkpoint = nextCheckpoint(target, seq, root);
         (checkpoint.hasParent, checkpoint.parentSeq, checkpoint.parentRoot) = (hasParent, parent, parentHash);
         target.checkpointStore().postCheckpoint(checkpoint, signCheckpoint(address(target), checkpoint, key), "");
+        pastWindow();
     }
 
     function _install(uint256 key) private {

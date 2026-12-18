@@ -580,8 +580,20 @@ part. Once a checkpoint that the vault has accepted includes the approval, the e
 authorisation for it. Anyone can submit that authorisation to the vault within 24 hours. An
 authorisation that expires unpaid is signed again when its account asks.
 
-If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. After 14
-days without a checkpoint, anyone can start the vault's exit against the last checkpoint. Each
+The vault pays a withdrawal, a USDC distribution or a MONKEY claim only once the checkpoint it is proven
+against was posted 60 minutes ago, its challenge window, so that a false checkpoint can be stopped first.
+Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a tenth of
+the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a day old, and is
+then paid whatever its size. Its authorisation expires minutes after that, since it was signed once its
+checkpoint was final; once it has, the account asks for it to be signed again. The new authorisation proves against
+the same checkpoint, unless the trading server has restarted or handed over to the next operator since, in which
+case it proves against a newer checkpoint and waits that one's 60 minutes and, past the cap, its day. An authorisation
+that expires before its checkpoint is a day old, as it can when the chain's clock runs ahead, is signed again the same
+way and then paid. The account's payouts read gives both times for each authorisation.
+
+If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
+latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's exit
+against that checkpoint. Each
 account then has 30 days to register the amount that the checkpoint shows it is owed, including its
 equity at the checkpoint's prices and any unpaid withdrawals. The vault then pays every claim in
 proportion to the USDC it holds. `engine exit-proof` builds an account's claim from the public log,
@@ -694,7 +706,7 @@ fixed return rather than a share of the house's profit, which belongs to MONKEY'
   change that is worse for holders, while anyone holds notes, takes effect only after the cut notice,
   which is longer than the redemption notice, and no earlier than the last queued request is due, so
   you can redeem before it applies.
-- **The exit.** The vault's exit pays your notes at their value in the last checkpoint, with your
+- **The exit.** The vault's exit pays your notes at their value in the exit's checkpoint, with your
   other claims.
 
 The coupon, the tier boosts and the cut notice at launch are still to be set.

@@ -218,6 +218,7 @@ impl SlowNode {
             checkpoint_registry: Some(registry.clone()),
             checkpoint_stalled_after: STALLED_AFTER,
             approval_registry: Some(approvals.clone()),
+            times_registry: None,
             genesis: crate::sequencer::genesis_commands(&genesis),
             ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
         };
@@ -262,7 +263,13 @@ impl SlowNode {
             authorized: 0,
             deepest: 0,
             sequencer: tokio::spawn(seq.run(rx)),
-            poster: tokio::spawn(poster.run_with_approvals(queued, tx.clone(), vec![anchor], approvals)),
+            poster: tokio::spawn(poster.run_with_approvals(
+                queued,
+                tx.clone(),
+                vec![anchor],
+                approvals,
+                Default::default(),
+            )),
             tx,
         }
     }

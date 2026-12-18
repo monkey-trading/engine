@@ -9,7 +9,7 @@ import {Vault} from "../src/Vault.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 
 /// The record a schedule creates of the vote and fault proof contracts its nodes mirror: created over the
 /// schedule and its vault, filled once and only by the registry's timelock, and only with a vote contract
@@ -92,7 +92,7 @@ contract GovernanceRecordTest is ScheduleTest {
             7 days,
             3 days,
             1 days,
-            STAMP_TOLERANCE
+            checkpointTerms()
         );
         FaultProof elsewhere = new FaultProof(other);
         vm.expectRevert(GovernanceRecord.InvalidGovernanceContracts.selector);
