@@ -219,7 +219,7 @@ The limits follow, by subject.
   toxicity score's tiers change only after seven days' notice, and stay within 50% either side of
   their launch values.
 - The pre-open windows change only after seven days' notice, and each runs for no more than a day.
-  There are two windows: the one after a rollback, and the one ending at each opening of a market's
+  There are two windows. One follows a rollback, and the other ends at each opening of a market's
   session.
 - A signed benchmark rate moves from the rate already applied by at most 300 basis points for each
   calendar day between their dates. A market that holds positions stays on its benchmark.
@@ -267,9 +267,9 @@ The limits follow, by subject.
   no nonce, because no account key has an ML-DSA-65 half.
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
   signs nothing.
-- Once the log records the operator's ML-DSA-65 key id, a rotation names a pair: an address and a
-  nonzero ML-DSA-65 key id, other than the current pair. A rotation can therefore keep the address
-  and replace only the ML-DSA-65 key.
+- Once the log records the operator's ML-DSA-65 key id, a rotation names a pair. The pair is an
+  address and a nonzero ML-DSA-65 key id, other than the current pair. A rotation can therefore keep
+  the address and replace only the ML-DSA-65 key.
 - Before the log records the id, the admin route and `engine admin` keep out of the log a signed
   rotation that names an ML-DSA-65 key id. The release before would read such a rotation without
   the id.
@@ -1251,9 +1251,9 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - The disk figures are for the operator, who runs the host. No engine rule, checkpoint, client
   answer or signature depends on them. A host that fills or stalls the log's disk is caught by
   `log_sync_held`, not by these figures.
-- Four writes run on the thread that processes instructions, outside the 5-second limit: the
-  snapshot capture's sync, the checkpoint's catalog maintenance, a rotation's catalog fold, and a
-  handover's segment seal. A hold there also stops sequencing, and raises `sequencer_stalled`.
+- Four writes run on the thread that processes instructions, outside the 5-second limit. They are
+  the snapshot capture's sync, the checkpoint's catalog maintenance, a rotation's catalog fold, and
+  a handover's segment seal. A hold there also stops sequencing, and raises `sequencer_stalled`.
 - What a hold can gain the host is limited as its ordinary trading is. Its instructions are still
   priced at their timestamps under the size, stress and toxicity rules. The house's exposure caps
   still limit what it can open.
@@ -1268,9 +1268,9 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - Heads are posted at most once per `log_heads.interval`, which is an hour by default, and only when
   the head has moved. While a turn names the operator, heads are posted twice per heartbeat interval
   instead, as [liveness and promotion](#liveness-and-promotion) describes.
-- To pass unnoticed, a cut must land near the log's end: within about one posting interval, plus the
-  time to include a post on chain. A host that stalls or withholds the poster's submissions extends
-  that window by however long the tail stays unposted.
+- To pass unnoticed, a cut must land near the log's end. It must land within about one posting
+  interval, plus the time to include a post on chain. A host that stalls or withholds the poster's
+  submissions extends that window by however long the tail stays unposted.
 - The running trading server adopts an on-chain head as the parent of its next post only on one
   condition. The head's digest must be the one that its own log holds at that sequence number. That
   is because a second copy of the key signs correctly too.
@@ -1458,7 +1458,7 @@ The trading server writes keys of three kinds:
 Each upload refuses, before any request, a key that is not a plain file name directly under its own
 prefix. A tail's prefix is the directory named for its checkpoint. No name that the host writes
 therefore leads an upload out of its prefix, or onto another object's key. The bucket is not
-trusted: a reader replays what it reads, as it does any copy of the log.
+trusted. A reader replays what it reads, as it does any copy of the log.
 
 ### Reading from the bucket
 
@@ -1467,7 +1467,7 @@ A listed segment that the host no longer holds is redirected to the bucket's obj
 that holds its first sequence number.
 
 A reader works out each key it needs from the sequence numbers it needs. It checks each range that
-it reads: the range must decompress within a limit, and it must hold its own sequence numbers in
+it reads. The range must decompress within a limit, and it must hold its own sequence numbers in
 order, from the first. A segment rebuilt from the ranges is taken only if its length and SHA-256
 equal its manifest line, as for a segment that a trading server or a mirror serves.
 
@@ -1859,7 +1859,7 @@ Known limits:
   amount sent. The token address is immutable. If the issuer adds a transfer fee, pauses the token
   or blocks the vault's address, every payout reverts, including the exit's.
 - Neither the operator nor the timelock can work around that, as the token cannot be changed once
-  the vault is deployed. The exact-transfer check is deliberate: it stops a fee from being paid out
+  the vault is deployed. The exact-transfer check is deliberate. It stops a fee from being paid out
   of other clients' funds.
 
 ## The challenge window and the cap
@@ -3332,7 +3332,7 @@ another signer's command, every MAC is its own. A MAC that does not verify there
 there.
 
 A checkpoint's signer and signature stand outside the command prefix and the seal link. A checkpoint
-naming another signer therefore ends no run: every signer's first entry after another's is a
+naming another signer therefore ends no run, because every signer's first entry after another's is a
 command.
 
 The replay checks every MAC in those runs again. It checks them in the bytes that it reads itself,
@@ -4282,7 +4282,7 @@ number.
 
 `FaultProof` checks both heads' ECDSA and ML-DSA signatures against that epoch's signer and its
 ML-DSA key. It checks both heads against the schedule's assignment, once per assignment. It also
-requires that the assignment held office under that epoch: `LogHeads` must have accepted a head of
+requires that the assignment held office under that epoch. `LogHeads` must have accepted a head of
 the epoch binding the assignment while it was the turn's current one.
 
 A key of an epoch that ended before the assignment took office, or began after it left, therefore
