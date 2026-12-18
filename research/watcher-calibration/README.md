@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Watcher calibration
 
 This study sets the values that the paid watchers leave to evidence. A watcher checks each
