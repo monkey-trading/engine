@@ -657,4 +657,11 @@ pub enum ProtocolVersion {
     /// triggers at it, reduce-only orders and triggered closes first, then the rest, each in sequence order, before
     /// its close-outs run.
     V112,
+    /// A reopening's triggered orders leave the levels they attach to fire among its closes, in sequence order: after
+    /// the last order, or before the next one when a fill has moved the stress level, not at once. The activation that
+    /// crosses it starts the sessions' refresh time (`Engine::sessions_at`) at its stamp where no refresh has set it,
+    /// so a closure before the first refresh reopens through a window, and a shut market enters the pre-open window of
+    /// an open anywhere within the window's length ahead, found from the instants its schedule turns open, whether or
+    /// not the session still runs at the lookahead's end.
+    V113,
 }

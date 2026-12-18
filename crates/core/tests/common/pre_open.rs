@@ -32,21 +32,25 @@ pub fn genesis() -> (Harness, Client, Client) {
 
 /// `genesis`, its parameters naming `windows`.
 pub fn genesis_naming(windows: Option<PreOpenWindows>) -> (Harness, Client, Client) {
-    let mut h = genesis_with(
-        ProtocolVersion::LATEST,
-        globex(vec![]),
-        0,
-        0,
-        ProtocolParams { pre_open: windows, ..v54_params() },
-    );
+    genesis_naming_at(ProtocolVersion::LATEST, windows)
+}
+
+/// `genesis_naming` at `version`.
+pub fn genesis_naming_at(version: ProtocolVersion, windows: Option<PreOpenWindows>) -> (Harness, Client, Client) {
+    let mut h = genesis_with(version, globex(vec![]), 0, 0, ProtocolParams { pre_open: windows, ..v54_params() });
     let (a, b) = (client(&mut h, 1, "100000"), client(&mut h, 2, "100000"));
     (h, a, b)
 }
 
 /// `genesis` with `params` as its parameters, naming the launch windows.
 pub fn genesis_from(params: ProtocolParams) -> (Harness, Client, Client) {
+    genesis_from_version(ProtocolVersion::LATEST, params)
+}
+
+/// `genesis_from` at `version`.
+pub fn genesis_from_version(version: ProtocolVersion, params: ProtocolParams) -> (Harness, Client, Client) {
     let params = ProtocolParams { pre_open: Some(windows()), ..params };
-    let mut h = genesis_with(ProtocolVersion::LATEST, globex(vec![]), 0, 0, params);
+    let mut h = genesis_with(version, globex(vec![]), 0, 0, params);
     let (a, b) = (client(&mut h, 1, "100000"), client(&mut h, 2, "100000"));
     (h, a, b)
 }

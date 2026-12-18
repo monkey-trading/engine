@@ -9,6 +9,8 @@ mod common;
 
 #[path = "pre_open/bounds.rs"]
 mod bounds;
+#[path = "pre_open/levels.rs"]
+mod levels;
 #[path = "pre_open/orders.rs"]
 mod orders;
 #[path = "pre_open/preview.rs"]
@@ -24,9 +26,12 @@ use common::f;
 use common::levels::{levels, open_with, set};
 use common::pre_open::{accepted, genesis, genesis_naming, pre_open_until, reopened_at, tuesday};
 use common::weekend::{OIL, client, genesis_with, globex, period};
-use engine_core::command::{Command, OrderKind};
+use engine_core::command::{AdminCommand, Command, OrderKind};
 use engine_core::event::{CancelReason, Event, Reject};
+use engine_core::params::ProtocolParams;
 use engine_core::pre_open::PreOpen;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::session::Schedule;
 use engine_core::types::Side;
 
 #[test]
@@ -188,9 +193,9 @@ fn with_no_windows_named_a_market_opens_on_its_first_price_as_before() {
 fn a_closure_no_command_read_reopens_through_a_window_that_has_ended() {
     // Oil shuts for half an hour on Wednesday morning, and no command falls in the closure.
     let windows = Some(common::pre_open::windows());
-    let params = engine_core::params::ProtocolParams { pre_open: windows, ..common::toxicity::v54_params() };
+    let params = ProtocolParams { pre_open: windows, ..common::toxicity::v54_params() };
     let schedule = globex(vec![period("2026-10-21 10:00", "2026-10-21 10:30")]);
-    let mut h = genesis_with(engine_core::protocol::ProtocolVersion::LATEST, schedule, 0, 0, params);
+    let mut h = genesis_with(ProtocolVersion::LATEST, schedule, 0, 0, params);
     let (a, b) = (client(&mut h, 1, "100000"), client(&mut h, 2, "100000"));
     h.advance_to(common::weekend::chicago(2026, 10, 21, 9, 50));
     h.price(OIL, "70");
@@ -229,4 +234,56 @@ fn a_reopening_fills_closes_in_sequence_order_whether_orders_or_levels() {
     let events = h.price(OIL, "68");
     let filled: Vec<_> = fills(&events).iter().map(|fill| fill.account).collect();
     assert_eq!(filled, [a.account, b.account, c.account], "{events:?}");
+}
+
+#[test]
+fn an_activation_starts_the_sessions_refresh_so_a_closure_before_the_first_refresh_reopens_through_a_window() {
+    // A log at `V111` names the windows, oil shuts for half an hour on Wednesday morning, and the log activates the
+    // latest version at 09:59, with no command in the closure.
+    let params = ProtocolParams { pre_open: Some(common::pre_open::windows()), ..common::toxicity::v54_params() };
+    let schedule = globex(vec![period("2026-10-21 10:00", "2026-10-21 10:30")]);
+    let mut h = genesis_with(ProtocolVersion::V111, schedule, 0, 0, params);
+    let a = client(&mut h, 1, "100000");
+    h.advance_to(common::weekend::chicago(2026, 10, 21, 9, 50));
+    h.price(OIL, "70");
+    let limit = accepted(&rest(&mut h, &a, OIL, Side::Buy, "100", OrderKind::Limit { price: f("69") }))[0];
+    h.advance_to(common::weekend::chicago(2026, 10, 21, 9, 59));
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let at = common::weekend::chicago(2026, 10, 21, 10, 31);
+    h.advance_to(at);
+    let events = h.price(OIL, "68.5");
+    assert_eq!(pre_open_until(&events, OIL), Some(at), "{events:?}");
+    assert_eq!(reopened_at(&events, OIL), Some(f("68.5")), "{events:?}");
+    assert_eq!(only_fill(&events).order_id, limit);
+}
+
+/// Oil on Globex hours with a two-minute special session on Saturday 24 October at 09:30 Chicago, and a session window
+/// of five minutes. The first command since Tuesday is a tick at 09:28, whose lookahead ends after the session does,
+/// and A's market order follows at 09:29: the tick's events and the answer to A's order.
+fn order_before_a_session_shorter_than_the_window(version: ProtocolVersion) -> (Vec<Event>, Vec<Event>) {
+    let params = ProtocolParams { pre_open: Some(common::pre_open::windows()), ..common::toxicity::v54_params() };
+    let Schedule::Weekly { tz, windows, closed_dates, closures, .. } = globex(vec![]) else {
+        unreachable!("a weekly schedule")
+    };
+    let special_sessions = vec![period("2026-10-24 09:30", "2026-10-24 09:32")];
+    let schedule = Schedule::Weekly { tz, windows, closed_dates, closures, special_sessions };
+    let mut h = genesis_with(version, schedule, 0, 0, params);
+    let a = client(&mut h, 1, "100000");
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    h.advance_to(common::weekend::chicago(2026, 10, 24, 9, 28));
+    let tick = h.cmd(Command::Tick);
+    h.advance_to(common::weekend::chicago(2026, 10, 24, 9, 29));
+    (tick, trade(&mut h, &a, OIL, Side::Buy, "100", "70"))
+}
+
+#[test]
+fn a_session_shorter_than_the_window_still_has_one_ending_at_its_open() {
+    let open = common::weekend::chicago(2026, 10, 24, 9, 30);
+    let (tick, order) = order_before_a_session_shorter_than_the_window(ProtocolVersion::LATEST);
+    assert_eq!(pre_open_until(&tick, OIL), Some(open), "{tick:?}");
+    assert_eq!(accepted(&order).len(), 1, "{order:?}");
+    let (tick, order) = order_before_a_session_shorter_than_the_window(ProtocolVersion::V112);
+    assert_eq!(pre_open_until(&tick, OIL), None, "{tick:?}");
+    assert_eq!(rejection(&order), &Reject::MarketClosed, "{order:?}");
 }

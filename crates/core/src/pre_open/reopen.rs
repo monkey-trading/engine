@@ -9,11 +9,20 @@ use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::PriceGuard;
 use crate::levels::FillCause;
+use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 
 /// Why a guaranteed stop is refused on an order that waits for its market's reopening.
 pub(crate) const GUARANTEED_STOP_WAITING: &str =
     "the market is in its pre-open window: a guaranteed stop is set once it trades";
+
+/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
+/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
+/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
+struct Closes {
+    orders: BTreeSet<(OrderId, AccountId)>,
+    fired: BTreeSet<(OrderId, AccountId)>,
+}
 
 impl Engine {
     /// Takes market order `req`, which has passed authorisation, screening and validation, to wait for its
@@ -145,7 +154,9 @@ impl Engine {
             return;
         };
         if !matches!(order.kind, OrderKind::Market { .. }) {
-            return self.trigger_order(order_id, account, mid, events);
+            // From `V113` the levels the fill attaches take their turn among the closes, not at once.
+            let fire_levels = self.protocol_version < ProtocolVersion::V113;
+            return self.trigger_order_firing(order_id, account, mid, fire_levels, events);
         }
         let req = OrderRequest {
             account,
@@ -171,12 +182,4 @@ impl Engine {
             Err(_) => events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable }),
         }
     }
-}
-
-/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
-/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
-/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
-struct Closes {
-    orders: BTreeSet<(OrderId, AccountId)>,
-    fired: BTreeSet<(OrderId, AccountId)>,
 }

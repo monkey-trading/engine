@@ -1,14 +1,14 @@
 use super::*;
 
-fn w(open: &str, close: &str) -> Window {
+pub(super) fn w(open: &str, close: &str) -> Window {
     Window { open: open.parse().unwrap(), close: close.parse().unwrap() }
 }
 
-fn ny_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> Millis {
+pub(super) fn ny_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> Millis {
     chrono_tz::America::New_York.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp_millis()
 }
 
-fn us_equities() -> Schedule {
+pub(super) fn us_equities() -> Schedule {
     Schedule::Weekly {
         tz: chrono_tz::America::New_York,
         windows: DAYS[..5].iter().map(|d| w(&format!("{d} 09:30"), &format!("{d} 16:00"))).collect(),

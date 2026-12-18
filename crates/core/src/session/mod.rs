@@ -10,6 +10,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike, U
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+mod opens;
 mod weekend;
 pub use weekend::*;
 
@@ -249,5 +250,7 @@ fn regular_open(windows: &[Window], closed_dates: &[NaiveDate], t: NaiveDateTime
     !closed_dates.contains(&t.date()) && windows.iter().any(|w| w.contains(week_time))
 }
 
+#[cfg(test)]
+mod opens_tests;
 #[cfg(test)]
 mod tests;
