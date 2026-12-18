@@ -1602,10 +1602,10 @@ A withdrawal goes through three stages:
    once the vault has accepted a checkpoint that covers the approval and the chain has finalised it.
 
 The account then submits the authorisation to the vault's `withdraw` function to be paid, once the
-challenge window of the checkpoint it proves against has passed: 60 minutes after the checkpoint was
-posted at launch. Withdrawals and distribution claims against checkpoints younger than a day share a cap,
-a tenth of the vault's USDC per rolling 24 hours at launch, and a payment past it waits until its
-checkpoint is a day old. The vault refuses an early payment with `ChallengeWindowOpen(seq, payableFrom)`
+challenge window of the checkpoint it proves against has passed: 60 minutes at launch, counted from the
+checkpoint's posting. Withdrawals and distribution claims against checkpoints younger than a day share a cap,
+a tenth of the vault's USDC per rolling 24 hours at launch, each payment counting for 24 to 25 hours, and a
+payment past it waits until its checkpoint is a day old. The vault refuses an early payment with `ChallengeWindowOpen(seq, payableFrom)`
 and one past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`, each naming the time from which
 it pays, and the payouts route gives both times for each authorisation.
 
@@ -1663,8 +1663,9 @@ An authorisation lasts 24 hours from its signing, which follows its checkpoint's
 one that waits out the cap has those minutes to be paid once its checkpoint is a day old. Once it
 expires, its account asks for a new one, which proves against the same checkpoint and is not capped, unless the
 server has restarted or a daily turn has handed over since: a start proves every unpaid approval again at its own
-checkpoint, so the new authorisation waits that checkpoint's window and, past the cap, until it is a day old, which
-is always within the new authorisation's 24 hours.
+checkpoint, so the new authorisation waits that checkpoint's window and, past the cap, until it is a day old. A
+client compares `uncapped_from` with the authorisation's `expires_at`: block time may run ahead of the server's, so
+an authorisation can expire before its checkpoint is a day old, and is then signed again, as above, and pays.
 
 A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
 `vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object
@@ -1815,7 +1816,8 @@ that address, and the clone's `sweep(token)`, which pays its whole balance of th
 The proofs serve the exit when it takes the proof's `seq`: the latest checkpoint whose challenge window
 has passed when the exit starts, which the checkpoint store's `latestPastWindow()` gives before it and the
 vault's `exitSeq()` after. The route proves at the server's latest checkpoint, so when the exit takes an earlier
-one, `engine exit-proof --seq <exitSeq>` builds the proofs at it from the published log. The route answers
+one, `engine exit-proof` builds the proofs at it from the published log, with `--seq` the vault's `exitSeq()` once
+the exit has started, or before it the seq `latestPastWindow()` gives. The route answers
 for any address, with `account` set to `null` for an account that the checkpoint does not hold, and
 answers 404 before the first checkpoint. `engine exit-proof` builds the same proofs from the
 published log after the server has gone.
@@ -2169,7 +2171,8 @@ with the checkpoint's entry. With the vault's `latestSeq` and `latestRoot`, a re
 until the first that the bucket lacks, then the tail's from there: the bucket alone holds the log
 through the vault's latest checkpoint. `engine replay` reads it so with
 `--log <public URL>/log/<chain id>/<vault>/ --seq <latestSeq> --state-root <latestRoot>`, and `engine exit-proof`
-with the exit's checkpoint in place of the latest, `--seq <exitSeq> --state-root <exitRoot>`.
+with the exit's checkpoint in place of the latest: `--seq <exitSeq> --state-root <exitRoot>` once the exit has
+started, and before it the seq and root that the checkpoint store's `latestPastWindow()` gives.
 
 ### Daily snapshots
 

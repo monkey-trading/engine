@@ -437,9 +437,10 @@ in both cases the trading server stops itself.
    while the covering checkpoint is on its way, as
    [The log check before withdrawals](#the-log-check-before-withdrawals) describes.
 4. The vault pays an authorisation once the challenge window of the checkpoint it proves against has
-   passed, 60 minutes after the checkpoint was posted at launch, and before then refuses it with
+   passed, 60 minutes at launch counted from the checkpoint's posting, and before then refuses it with
    `ChallengeWindowOpen`. While that checkpoint is younger than a day, the payment counts against a
-   cap shared with distribution claims, a tenth of the vault's USDC per rolling 24 hours at launch;
+   cap shared with distribution claims, a tenth of the vault's USDC per rolling 24 hours at launch, each
+   payment counting for 24 to 25 hours;
    past it, the vault refuses it with `YoungCheckpointCapReached` until the checkpoint is a day old.
    The account's payouts read gives both times, `payable_from` and `uncapped_from`.
 5. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
@@ -448,7 +449,8 @@ in both cases the trading server stops itself.
    and its authorisation's expiry; the reissued authorisation proves against the same checkpoint and
    pays with no cap, unless the trading server has restarted or a daily turn has handed over since. A start
    proves every unpaid approval again at its own checkpoint, so a reissue after it waits that checkpoint's window
-   and, past the cap, until it is a day old, within the reissue's own 24 hours.
+   and, past the cap, until it is a day old. An authorisation whose `expires_at` falls before its `uncapped_from`,
+   as when block time runs ahead of the server's, is signed again once it expires, and then pays.
 
 ### How long a withdrawal takes
 

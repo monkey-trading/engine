@@ -1347,7 +1347,7 @@ and at most 7 days, and nothing changes them after deployment.
 The exit takes the latest checkpoint whose window has passed, and its period counts from that checkpoint's posting, so
 a root nobody could still challenge is never the exit's.
 
-The trading server signs authorizations as before, once their checkpoint is final, and its payouts read names, for
+The trading server signs each authorization once its checkpoint is final, and its payouts read names, for
 each authorization, when its checkpoint's window ends and when the checkpoint is a day old.
 
 Known limits:
@@ -1361,20 +1361,26 @@ Known limits:
   day old and its authorization's expiry. Once it expires, its account asks for it to be signed again, and the new
   authorization proves against the same checkpoint, by then not capped. A restart or a daily turn's handover proves
   every unpaid approval again at the start's checkpoint, so a reissue after one names that checkpoint, which may be
-  inside its window or young again; its own 24 hours always outlast that checkpoint's day, as the checkpoint was
-  posted before the reissue was signed. A distribution claim past the cap pays at its refusal's `uncappedFrom` with
+  inside its window or young again. With a day of at most 24 hours, the reissue's own 24 hours outlast that
+  checkpoint's day, as the checkpoint was posted before the reissue was signed, unless block time runs ahead of the
+  trading server's, which the store allows by up to its stamp tolerance; an authorization whose `expires_at` falls
+  before its `uncapped_from` is signed again once it expires, and then pays. A distribution claim past the cap pays at its refusal's `uncappedFrom` with
   the proof it was refused with; the trading server serves a proof at the vault's newest checkpoint only, which a
   later ask finds younger.
 - The window protects only if a watcher's proof or challenge is included within it. Arbitrum's sequencer can leave a
   watcher's transaction out, and forced inclusion through Ethereum takes about a day, longer than the window, so a
   sequencer that censors watchers defeats the window. The sequencer also sets the block times the window and the day
-  are measured in, up to an hour ahead of Ethereum's, so a sequencer working with whoever posts a false checkpoint
-  can end the window before a watcher could act, with nobody censored.
+  are measured in, up to an hour ahead of Ethereum's and a day behind it, so a sequencer working with whoever posts a
+  false checkpoint can end the window before a watcher could act, with nobody censored. Censoring watchers for the
+  day forced inclusion takes, or holding block time back and then moving it forward, ends the cap's day the same
+  way, after which the checkpoint pays uncapped; a longer day at deployment raises what that takes.
 - The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
   every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
   minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
 - The vault names no dispute contract yet, so nothing holds payments against a challenged checkpoint: within the
-  window, the guardian's pause and its retirement of the signer are what stop a false checkpoint from paying. A hold
+  window, the guardian's pause and its retirement of the signer are what stop a false checkpoint from paying. A pause
+  stops withdrawals and distribution claims only; `MonkeyMinter` reads `claimRoot`, which a pause leaves open, so
+  only retiring the signer also stops MONKEY claims against a false checkpoint. A hold
   that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest of that
   day, and a hold that ends later releases everything the checkpoint proves at once. The challenge bonds' holding cost
   assumes a dispute ends within about a day; one that ends 21.5 to 23.5 hours after the posting leaves half an hour to

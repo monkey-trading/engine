@@ -134,8 +134,8 @@ takes longer than `archive.lag_alert`. Nothing needs to be done unless it stops 
 ## Read the log from the bucket alone
 
 Use this when no trading server or mirror serves the log, as when every operator's host is gone and
-accounts exit the vault. The bucket cannot say where the log ends, so the vault's latest checkpoint
-names it.
+accounts exit the vault. The bucket cannot say where the log ends, so a checkpoint the vault holds names
+it: the latest for a replay, and the exit's for exit proofs.
 
 1. Read the vault's latest checkpoint, as [Read the vault and the registry](reference.md#read-the-vault-and-the-registry)
    does:
@@ -153,10 +153,21 @@ names it.
    ```
 
    It prints `verified:` with `final root` equal to `$ROOT`.
-3. Build an account's exit proofs from it:
+3. Build an account's exit proofs at the exit's checkpoint: the vault's `exitSeq()` and `exitRoot()` once
+   the exit has started, and before that the checkpoint the store's `latestPastWindow()` gives, which the
+   bundle's first call, `startExit`, freezes as the exit's:
 
    ```shell
-   $ENGINE exit-proof --log $ARCHIVE/ --seq $SEQ --state-root $ROOT --account <address>
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   if [ "$(cast call $VAULT 'exitStartedAt()(uint64)' --rpc-url $RPC | cut -d' ' -f1)" = 0 ]; then
+     EXIT=$(cast call $STORE 'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC)
+     EXIT_SEQ=$(echo "$EXIT" | sed -n 2p | cut -d' ' -f1)
+     EXIT_ROOT=$(echo "$EXIT" | sed -n 3p)
+   else
+     EXIT_SEQ=$(cast call $VAULT 'exitSeq()(uint64)' --rpc-url $RPC | cut -d' ' -f1)
+     EXIT_ROOT=$(cast call $VAULT 'exitRoot()(bytes32)' --rpc-url $RPC)
+   fi
+   $ENGINE exit-proof --log $ARCHIVE/ --seq $EXIT_SEQ --state-root $EXIT_ROOT --account <address>
    ```
 
 **How to tell it worked.** Both commands exit with status 0. The download goes to the system's
@@ -511,9 +522,10 @@ failure. Nothing is lost, and clients see no change.
   is taken only if it matches its manifest line, and every copy built from the archive replays before
   a node relies on it. `engine replay`, `engine exit-proof` and `engine carry` take a server's URL
   for `--log`, download the log through the server and the bucket, and read it as a log on disk.
-  `engine replay` and `engine exit-proof` also read the log from the bucket alone, through the vault's
-  latest checkpoint, as [Read the log from the bucket alone](#read-the-log-from-the-bucket-alone)
-  shows: the ranges until the first the bucket lacks, then that checkpoint's tail.
+  `engine replay` and `engine exit-proof` also read the log from the bucket alone, through a checkpoint
+  the vault holds (the latest, or the exit's), as
+  [Read the log from the bucket alone](#read-the-log-from-the-bucket-alone) shows: the ranges until the
+  first the bucket lacks, then that checkpoint's tail.
 - **The daily snapshots.** Each goes up as soon as it is published, as the file the node wrote, at
   `snapshots/<custody chain id>/<vault>/<file>`, uncompressed, so its object is the bytes its manifest
   line names. The upload is create-only and sends only those bytes: a file that differs from its line

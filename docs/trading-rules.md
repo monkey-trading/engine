@@ -587,9 +587,9 @@ the vault's USDC in any 24 hours. A payment past the cap waits until its checkpo
 then paid whatever its size. Its authorisation expires minutes after that, since it was signed once its
 checkpoint was final; once it has, the account asks for it to be signed again. The new authorisation proves against
 the same checkpoint, unless the trading server has restarted or handed over to the next operator since, in which
-case it proves against a newer checkpoint and waits that one's 60 minutes and, past the cap, its day, within the new
-authorisation's 24 hours. The account's payouts read
-gives both times for each authorisation.
+case it proves against a newer checkpoint and waits that one's 60 minutes and, past the cap, its day. An authorisation
+that expires before its checkpoint is a day old, as it can when the chain's clock runs ahead, is signed again the same
+way and then paid. The account's payouts read gives both times for each authorisation.
 
 If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
 latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's exit

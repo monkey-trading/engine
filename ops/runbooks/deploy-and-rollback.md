@@ -538,7 +538,8 @@ again before the registry records it.**
    a distribution claim or a MONKEY claim proven against a checkpoint pays only once
    `challenge_window` seconds have passed since its posting, 3,600 at launch; withdrawals and
    distribution claims against checkpoints younger than `young_for` seconds, 86,400 at launch, take
-   at most `young_cap_bps` of the vault's USDC per rolling 24 hours, 1,000 at launch; and the exit
+   at most `young_cap_bps` of the vault's USDC per rolling 24 hours, each payment counting for 24 to 25
+   hours, 1,000 at launch; and the exit
    takes the latest checkpoint whose window has passed. The
    constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when `$PQ_VERIFIER` has
    no code, and with `InvalidGovernance` when the timelock has no code or no delay. It reverts with

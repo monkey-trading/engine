@@ -357,10 +357,15 @@ for good.
    account's equity at the root's marks.
 
 4. Build the vault calls from the log alone, for an account, for the house, or for a vault deposit
-   id, at the exit's checkpoint, which the vault froze as the exit started:
+   id, at the exit's checkpoint: the vault's `exitSeq()` once the exit has started, and before that the
+   checkpoint `latestPastWindow()` gives, which the bundle's first call, `startExit`, freezes as the exit's:
 
    ```shell
-   SEQ=$(cast call $VAULT 'exitSeq()(uint64)' --rpc-url $RPC)
+   if [ "$(cast call $VAULT 'exitStartedAt()(uint64)' --rpc-url $RPC | cut -d' ' -f1)" = 0 ]; then
+     SEQ=$(cast call $STORE 'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC | sed -n 2p | cut -d' ' -f1)
+   else
+     SEQ=$(cast call $VAULT 'exitSeq()(uint64)' --rpc-url $RPC | cut -d' ' -f1)
+   fi
    $ENGINE exit-proof --log archive --seq $SEQ --account <address> > exit-$SEQ.json
    $ENGINE exit-proof --log archive --seq $SEQ --house > exit-house-$SEQ.json
    $ENGINE exit-proof --log archive --seq $SEQ --deposit <id> > exit-deposit-$SEQ.json
