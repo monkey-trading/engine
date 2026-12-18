@@ -74,6 +74,14 @@ impl PreOpenWindows {
 }
 
 impl Engine {
+    /// For an activation to `version`: crossing `V113` starts the sessions' refresh time at the activation's stamp
+    /// where no refresh has set it, so a closure between the activation and the first refresh is read as one.
+    pub(crate) fn start_sessions_refresh(&mut self, version: ProtocolVersion) {
+        if self.protocol_version < ProtocolVersion::V113 && version >= ProtocolVersion::V113 {
+            self.sessions_at.get_or_insert(self.now);
+        }
+    }
+
     /// The pre-open windows in force: from `V112`, those the parameters name.
     pub(crate) fn pre_open_windows(&self) -> Option<PreOpenWindows> {
         if self.protocol_version < ProtocolVersion::V112 {
@@ -110,10 +118,19 @@ impl Engine {
             let ahead = now.saturating_add(windows.session_ms);
             // A window ending after every open the scan could find already covers them.
             if !scheduled && until.is_none_or(|until| until < ahead) {
-                // Shut now and open a window on: the open, which `next_change` finds, is within it.
-                if schedule.is_open(ahead)
-                    && let Some(opens) = schedule.next_change(now, ahead)
+                if self.protocol_version < ProtocolVersion::V113 {
+                    // Shut now and open a window on: the open, which `next_change` finds, is within it.
+                    if schedule.is_open(ahead)
+                        && let Some(opens) = schedule.next_change(now, ahead)
+                    {
+                        until = until.max(Some(opens));
+                    }
+                } else if !until
+                    .is_some_and(|until| until > now && schedule.is_open(until) && !schedule.is_open(until - 1))
+                    && let Some(opens) = schedule.next_open_after(now, ahead)
                 {
+                    // From `V113` an open anywhere in the lookahead counts, whether the session still runs at its end,
+                    // found from the instants a schedule turns open; a window already ending at an open is not scanned again.
                     until = until.max(Some(opens));
                 }
             } else if scheduled && !was_open && until.is_none() && state.mark.is_some() {
@@ -172,7 +189,8 @@ impl Engine {
     /// puts it into a pre-open window that has ended (`Engine::refresh_pre_open`): every reopening after a closure goes
     /// through one, observed or not. Called as the sessions are refreshed, at a command's time or at a boundary it
     /// walks to, so a boundary before the closure finds the market as it was. A derived mark takes no window, as at an
-    /// observed open.
+    /// observed open. It checks each minute of the span since the last refresh once for each open market, so the first
+    /// refresh after a long outage walks the whole gap and the next walks nothing.
     pub(crate) fn enter_crossed_closures(&mut self, events: &mut Events) {
         let now = self.now;
         let Some(since) = self.sessions_at.filter(|since| *since < now) else { return };

@@ -28,5 +28,6 @@ impl Engine {
         self.start_owner_standing(version);
         self.start_knock_outs(version);
         self.start_binaries(version);
+        self.start_sessions_refresh(version);
     }
 }

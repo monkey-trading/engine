@@ -236,11 +236,11 @@ an index: load only the rule whose hint matches the current action.
   from `V112` the pre-open window (`pre_open/`: a market reopens through it for the parameters' `pre_open.rollback_ms`
   after the node's `ResumeAfterRollback`, which names the checkpoint its log was cut back to and the span dropped, is
   recorded for clients (`Engine::rollback`, `pre_open/rollback.rs`) and applies alone (`engine/alone.rs`), and for
-  `session_ms` ending at every open of its session, overlapping windows running to the later end; in the window the
+  `session_ms` ending at every open of its session, overlapping windows running to the later end, from `V113` for an open anywhere in that span, found from the instants a schedule turns open (`session/opens.rs`); in the window the
   market reads as shut, takes orders, cancels and level changes and fills nothing, a market order resting as an order
   of its own kind on a resting-order slot (`execution/place.rs`), a guaranteed stop on it, a close-all entry and a
   multi-leg order refused, and after a window that ended while the market is shut no market order until its next
-  window; a closure no command read enters an ended window (`Engine::enter_crossed_closures`); once its window ends
+  window; a closure no command read enters an ended window (`Engine::enter_crossed_closures`, from the time every session was last refreshed, `Engine::sessions_at`, which an activation to `V113` starts where none is set); once its window ends
   the market reads shut until it has an index (`Engine::open_reopenings`), then reopens at that one price
   (`pre_open/reopen.rs`, `marks.rs`): its guaranteed stops, then its waiting and triggered reduce-only orders and the
   levels the price reaches together in sequence order (an order's id, the order id a level took when last set,
