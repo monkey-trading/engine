@@ -827,15 +827,17 @@ computes. `engine replay --every-seal` checks every seal in full, as described b
 in `<dir>`. A trading server with `[daily_snapshots]` keeps the engine's state at the first
 checkpoint of each UTC day, and serves it beside the archive.
 
-Beside the state, each snapshot carries what a replay of the log holds after that checkpoint, folded
-from every entry before it. That replay state is made of these parts:
+Beside the state, each snapshot carries the replay state. That is what a replay of the log holds
+after that checkpoint, built up from every entry before it. It is made of these parts:
 
 - the instruction count;
 - the running digest of every instruction, and the latest instructions' digests;
-- the checkpoint accounting, and the genesis progress;
+- the number of checkpoints, and the collateral accounting that each checkpoint reconciles with
+  custody;
+- how far the genesis instructions have applied;
 - the protocol activations, and the sequence number of the latest parameters;
 - every checkpoint's signing key and root;
-- the turn takings;
+- the daily turns taken, with the instruction that took each;
 - the withdrawal approvals in payout order, with their latest authorizations, and the approvals that
   a checkpoint deferred;
 - each signing key's last `pq` seal through the checkpoint. The encoding leaves this part out while
@@ -883,7 +885,7 @@ The replay accepts the ranges only where each range starts from what the range b
 - the checkpoint at which the range before ended;
 - the state that range ended in, compared by the SHA-256 of the whole state's encoding, which also
   binds the parts of the state that the root leaves out;
-- the replay state that range folded, compared by the SHA-256 of its encoding.
+- the replay state that range built, compared by the SHA-256 of its encoding.
 
 A snapshot whose replay state is not the log's therefore fails the replay, naming the snapshot. A
 replay in ranges applies the log as one history from genesis, as a whole replay does, barring a
@@ -928,10 +930,11 @@ The snapshot files and the manifest are the host's. A host can remove or alter a
 upload, as it can remove one at any time. The upload sends only the bytes that the file's line
 names, so an altered file creates no object.
 
-A line whose file name is not the one its offset gives names no key. However many lines share that
-name, none is uploaded, read or removed. The trading server raises `daily_snapshot_unreadable` for
-that name. Wherever a reader takes a snapshot from, it checks it as above. It fetches, writes or
-redirects to a snapshot only under the name that its offset gives.
+A manifest line whose file name is not the one that its offset gives maps to no object key in the
+bucket. An object key is the name of an object in the bucket, not a cryptographic key. However many
+lines share that name, none is uploaded, read or removed. The trading server raises
+`daily_snapshot_unreadable` for that name. Wherever a reader takes a snapshot from, it checks it as
+above. It fetches, writes or redirects to a snapshot only under the name that its offset gives.
 
 ### Starting from a daily snapshot
 
@@ -1082,7 +1085,7 @@ the attested signing keys, or the vault's signing-key history. It computes every
 log.
 
 A replay in ranges trusts the same, and nothing that a snapshot says. A snapshot changes only where
-a range starts, and its replay state must be the one that the range before it folded. With
+a range starts, and its replay state must be the one that the range before it built. With
 `--custody-config`, no range starts after the vault's finalized checkpoint.
 
 ### The cost of a replay in ranges
@@ -1241,7 +1244,7 @@ index, which a whole replay would have kept as it went. If the member's turn sta
 thread finishes, the thread stops. The history index then derives the remaining financing rows by
 replaying the log.
 
-The marks history that the member folds starts at the snapshot. For the markets that the provider
+The marks history that the member builds starts at the snapshot. For the markets that the provider
 backfill does not cover, it serves log-derived marks from there until a whole replay at its next
 start.
 
