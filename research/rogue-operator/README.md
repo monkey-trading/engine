@@ -133,7 +133,7 @@ cost exactly nothing. Fresh accounts serve the same purpose. Each starts at the 
 counts as $5.6M of history, and costs only a deposit.
 
 Request limits do not stop laundering. The production template allows each account 10 requests a
-second. The arbitrage decides four times a second in each market, washes included, across as many
+second. The arbitrage decides four times a second in each market, including washes, across as many
 accounts as it likes.
 
 Under the engine's current toxicity score, a trade reversed at the same price within five seconds
