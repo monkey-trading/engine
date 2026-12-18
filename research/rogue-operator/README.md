@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Rogue operator
 
 This study asks how much the operator can take while it keeps to every rule the enclave enforces,
