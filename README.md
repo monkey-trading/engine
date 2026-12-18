@@ -62,10 +62,12 @@ has no price, and no order in it can be executed. The same is true while the mar
 closed.
 
 Every market requires two venues, except the foreign exchange, index and commodity markets. Massive
-is the only source for those markets. The index and commodity markets are priced from their
-front-month futures contracts. Those markets have no price while Massive is unavailable. The
-divergence limit is measured in basis points, abbreviated to bps. One basis point is one hundredth
-of one percent.
+is the only source for the foreign exchange, index and commodity markets. None of them has a price
+while Massive is unavailable. The index and commodity markets are priced from their front-month
+futures contracts.
+
+The divergence limit is measured in basis points, abbreviated to bps. One basis point is one
+hundredth of one percent.
 
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
@@ -91,12 +93,15 @@ price at a fixed distance.
 
 ### Costs
 
-
-
 Every trade pays a spread, which is charged when you open a position and again when you close it.
-The spread rises in bands as a position grows. On BTC-USD, for example, an account at volume tier 2
-pays 2 bps on the first $2 million of a position. The account pays 4 bps on the part up to $10
-million, and 8 bps on any part above that.
+The spread rises in bands as a position grows.
+
+Your volume tier depends on the trading volume you have built up over the last 30 days, and every
+new wallet starts at tier 0. A higher tier extends the band in which you pay the lowest spread, and
+raises your maximum leverage. Tiers 2 and 3 also reduce the profit fee and the financing markup.
+
+On BTC-USD, for example, an account at volume tier 2 pays 2 bps on the first $2 million of a
+position. The account pays 4 bps on the part up to $10 million, and 8 bps on any part above that.
 
 No fee is charged on a losing trade. On a winning trade, a share of the realised profit is charged
 as a fee, after the spreads paid on opening and closing. The fee falls the longer the position has
@@ -111,10 +116,6 @@ A toxicity add-on of 2 or 5 bps widens the spread for accounts whose trades are 
 followed by price moves in their favour. A market's stress level also widens its spreads in
 turbulent conditions. Neither can raise the spread on closing a position above the market's closing
 spread cap, which ranges from 17 bps on FX to 35 bps on ETH-USD and SOL-USD.
-
-Your volume tier depends on the trading volume you have built up over the last 30 days, and every
-new wallet starts at tier 0. A higher tier extends the band in which you pay the lowest spread, and
-raises your maximum leverage. Tiers 2 and 3 also reduce the profit fee and the financing markup.
 
 ### Margin and close-out
 
@@ -157,9 +158,9 @@ has signed an authorisation for it. The authorisation carries a proof against a 
 enclave posted to the vault.
 
 The vault pays only once 60 minutes have passed since that checkpoint was posted. This period is the
-checkpoint's challenge window. Within it, the vault's guardian, a multisig that can pause
-withdrawals and retire the enclave's key, can stop a false checkpoint from paying, as
-[the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
+checkpoint's challenge window. Within it, the vault's guardian can stop a false checkpoint from
+paying, as [the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
+The guardian is a multisig that can pause withdrawals and retire the enclave's key.
 
 Withdrawals against checkpoints younger than a day share a cap. The cap is a tenth of the vault's
 USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
@@ -167,13 +168,14 @@ USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a 
 If the enclave stops posting checkpoints for 14 days, anyone can start the vault's exit. The exit
 pays each account what it is owed in the latest checkpoint whose challenge window has ended.
 
-MONKEY is a token that each account claims from its minter, with a proof against the vault's
-checkpoints. Every ten minutes, a fixed amount of MONKEY is distributed among the traders who
-realised a loss in that period, in proportion to the size of their losses.
+MONKEY is a token. Each account claims its MONKEY from the MONKEY minter contract, with a proof
+against one of the vault's checkpoints. Every ten minutes, a fixed amount of MONKEY is distributed
+among the traders who realised a loss in that period, in proportion to the size of their losses.
 
 Staked MONKEY earns a daily share, paid in USDC, of the house's net asset value above a reserve of
-$30.5 million. Bug bounty awards that a stake-weighted vote of the operators approves are paid first
-from each day's distribution, within a cap, as the
+$30.5 million. Bug bounty awards are paid first from each day's distribution, within a cap. An award
+is paid only after a vote of the operators who take turns running the trading server, weighted by
+their stake, approves it, as the
 [security model](docs/security-model.md#monkey-staking-and-distributions) describes.
 
 ### Changes to the rules

@@ -2,8 +2,9 @@
 
 This page shows how anyone can check the trading server without trusting whoever runs it. Each check
 runs from a clone of this repository. The [README](../README.md) shows how to build the `engine`
-binary and run a local server. The replay, enclave and signed-answer checks run against that server.
-The archive check needs a server with a public certificate, and the watcher needs a chain.
+binary and run a local server. The replay and signed-answer checks run against that server. The
+enclave check also needs a published release, and none has been published yet. The archive check
+needs a server with a public certificate, and the watcher needs a chain.
 
 ## The log
 
@@ -44,8 +45,10 @@ A server redirects the download of a segment that it no longer holds to the buck
 reads each later segment from the bucket first. It reads a segment from the server when the bucket
 lacks that segment.
 
-The bucket may lack a range, or may not be reachable for it. From that range on, the command asks
-the server first, and asks the bucket again only for a segment that the server does not serve.
+The bucket stores the log in ranges of 10,000 sequence numbers, whose boundaries need not match the
+segments' boundaries. The bucket may lack a range, or may not be reachable for it. From that range
+on, the command asks the server first, and asks the bucket again only for a segment that the server
+does not serve.
 
 The bucket alone holds the log up to the vault's latest checkpoint. You can therefore replay the log
 and build exit proofs with no server running, using the commands in
@@ -68,9 +71,9 @@ cargo run -p engine-node -- watch --config <config>
 ```
 
 `<config>` names the chain, the vault, three or more RPC providers and the operators to follow.
-[config/watch.toml](../config/watch.toml) is a config for a local chain. The watcher takes it only
-when run with `--allow-mock`, which also lets it read plain HTTP on loopback with the certificate
-check off. [Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs and needs.
+[config/watch.toml](../config/watch.toml) is a config for a local chain. The watcher accepts that
+config only when it runs with `--allow-mock`. That option also lets the watcher read plain HTTP from
+a loopback address, and accept a server certificate without checking it. [Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs and needs.
 
 ## The enclave
 
@@ -94,9 +97,10 @@ Among those conditions, the launch measurement must match the release's image. T
 bind the signing key, the id of the enclave's ML-DSA-65 key, and a configuration that the release
 lists. Anyone can [rebuild the image](../image/README.md) to confirm its measurement.
 
-`release.toml` comes with a published release, and a fresh clone has none. Given one, against the
-local server, which simulates its enclave, the command prints
-`the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
+`release.toml` comes with each published release, and a fresh clone has none. With a release's
+manifest, the command run against the local server prints
+`the quote is not an SEV-SNP attestation report; a mock quote never verifies`. The local server
+simulates its enclave, so its quote never verifies.
 
 ## A signed answer
 
