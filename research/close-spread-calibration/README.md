@@ -54,9 +54,10 @@ limit is an assumption of the study, not a rule of the engine. Every proposed ce
 of that margin.
 
 ETH-USD exceeds the limit at 35%, because its need sets its ceiling. FX, at 34%, and the indices, at
-36% to 38%, exceed it because their floors do. A floor is the launch settings' own charge for closing
-a first-band position at the top stress level. The engine refuses a ceiling below that charge. Only
-lower launch spreads or stress minimums could therefore bring those markets within the limit.
+36% to 38%, exceed it because their floors do. A floor is the launch settings' own charge for
+closing a first-band position at the top stress level. The engine refuses a ceiling below that
+charge. Only lower launch spreads or stress minimums could therefore bring those markets within the
+limit.
 
 ### Price gaps
 
