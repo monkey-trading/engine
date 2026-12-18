@@ -341,14 +341,14 @@ The limits follow, by subject.
   contract has had no price for seven days. It rolls at the first command past the next contract's
   roll time at which the next contract has a price. It rolls from the market's last mark, so the
   move between the last mark and that price is never booked.
-- The seven days count sequenced time, the market's closed hours included. They count only while a
+- The seven days count sequenced time, including the market's closed hours. They count only while a
   next contract is listed, and start again whenever the next contract changes.
 - A front contract that stops being quoted before a gap is measured therefore leaves the market
   without a price for at least seven days. The wait is longer when the next contract is listed after
   the front stops.
 - While the front's venues quote it, a roll from the mark takes seven days in which the front has
-  had no price, closed hours included. That needs an outage of those venues together with the closed
-  hours before, within and after it. A market rolled from its mark sooner is in scope.
+  had no price, including closed hours. That needs an outage of those venues together with the
+  closed hours before, within and after it. A market rolled from its mark sooner is in scope.
 - A calendar change by the operator cannot close a listed market within seven days, at any time that
   its current calendar has it open. That holds whatever the market's weekend margin, and whether or
   not it holds positions.
@@ -2036,7 +2036,7 @@ Known limits:
   index in two of an owner's accounts each count toward its volume, and each score its toxicity.
 - In the score, the markouts of such fills cancel while their weights add. The same is true of any
   fills without edge, such as one account's own buys and sells as the index moves, at the same
-  spread a fill. A report of this alone is not a new finding.
+  spread on each fill. A report of this alone is not a new finding.
 
 ## The vault's governance
 
@@ -2545,9 +2545,9 @@ The mirror reaches the old log's point only at its block hash, and only with the
 the old log's total staked. The old log's stakes come from those same events, in the same order. The
 new log then holds the old log's stake set, which `--carry-source` checks account by account.
 
-The stakes add nothing to the carry. No number of stakers, one-unit stakes included, can therefore
-make a source impossible to carry. The carry file is limited to 1 GiB, about 700,000 entitlements
-with their proofs.
+The stakes add nothing to the carry. No number of stakers, including stakes of one unit, can
+therefore make a source impossible to carry. The carry file is limited to 1 GiB, about 700,000
+entitlements with their proofs.
 
 The genesis spreads over log segments that a member fetches whole. An archive reader takes a range
 of that size beside the range's other entries, as the archive's range that holds the genesis may
@@ -3286,9 +3286,9 @@ journal key. It covers these values:
 - the chain id and the vault;
 - the entry's own place in the log;
 - the seal chain's link before it;
-- the SHA-256 of the bytes of every line, its line break included, from the `mac` line before it,
-  that line included, or from the log's start. The lines run through the line before the entry,
-  whatever segment files they are in.
+- the SHA-256 of the bytes of every line in a span, including each line break. The span starts at
+  the `mac` line before the entry, including that line, or at the log's start. It ends at the line
+  before the entry, whatever segment files the lines are in.
 
 A MAC that verifies therefore binds every line since the MAC before it. That covers `signer`, `pq`,
 `mac` and `withdrawal` lines, as well as commands and checkpoints. It also binds that earlier MAC's
