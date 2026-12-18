@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Security model
 
 This page states what each component of monkeytrading guarantees, and then its known limits. The
