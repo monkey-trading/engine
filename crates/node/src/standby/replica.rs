@@ -162,6 +162,11 @@ impl Follower {
         &mut self.replica
     }
 
+    /// The state root at the copy's tip.
+    pub(crate) fn state_root(&mut self) -> B256 {
+        self.replica.state_root().into()
+    }
+
     /// Records the replica's anchor work at its tip when the copy holds no checkpoint entry there (see
     /// `LiveReplay::capture_tip`).
     pub(crate) fn capture_tip(&mut self) {

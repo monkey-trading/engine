@@ -4,18 +4,19 @@
 //! on true time with a block a second. A, B and C run the node binary's own start as child processes:
 //! A holds the turn, posting heads at the seqs B and C confirm, and B and C follow it with their member
 //! links and liveness callers. Under load, A takes a deposit, fills an order and authorizes a withdrawal
-//! it then never sees paid, and is killed. It checks that the callers promote the next member, whose
-//! node starts from its copy under its standby key and fills an order within its start budget, printed,
-//! of the promotion and within `(heartbeatMisses + 1) x heartbeatInterval` plus that budget of A's
-//! last head; that it posts no checkpoint while the promotion is not final, finality held a block short, and
-//! that its first checkpoint, over the one the promotion fixed, lands once it is, under both halves of the standby pair
-//! the promotion installed; that it vouches for its replacement standby key pair with the signer pair it now holds, in a
-//! registration its candidate sends as written; that it reissues A's
-//! authorization under the promotion's epoch, which pays once while A's reverts; and that its log
-//! replays across the change of signer.
+//! it then never sees paid, and is killed. It checks that the callers promote the next member, whose node starts from
+//! its copy under its standby key, records the rollback its cut makes with every market in its pre-open window, and
+//! takes an order, which waits, within its start budget, printed, of the promotion and within `(heartbeatMisses + 1) x
+//! heartbeatInterval` plus that budget of A's last head; that it posts no checkpoint while the promotion is not final,
+//! finality held a block short, and that its first checkpoint, over the one the promotion fixed, lands once it is,
+//! under both halves of the standby pair the promotion installed; that it vouches for its replacement standby key pair
+//! with the signer pair it now holds, in a registration its candidate sends as written; that it reissues A's
+//! authorization under the promotion's epoch, which pays once while A's reverts; and that its log replays across the
+//! change of signer.
 
 mod nodes;
 mod registered;
+mod rollback;
 #[cfg(feature = "short-turns")]
 mod short_turns;
 mod third;
@@ -240,33 +241,33 @@ async fn run() -> anyhow::Result<()> {
         seats[p].name
     );
 
-    // The promoted member serves from its copy under its standby key and fills an order.
+    // The promoted member serves from its copy under its standby key. Its cut dropped A's commands past A's last seal,
+    // a rollback, so every market is in its window and the order it takes waits.
     let promoted = seats[p].client(vault)?;
-    let first_fill = timeout(START_BUDGET, async {
+    let (first_order, order_events) = timeout(START_BUDGET, async {
         loop {
             seats[p].check()?;
-            if let Ok(events) = promoted.order(&trader, Side::Sell, "1").await
-                && events.iter().any(|event| matches!(event, Event::Fill(_)))
-            {
-                return anyhow::Ok(Instant::now());
+            if let Ok(events) = promoted.order(&trader, Side::Sell, "1").await {
+                return anyhow::Ok((Instant::now(), events));
             }
             sleep(Duration::from_millis(250)).await;
         }
     })
     .await
-    .with_context(|| format!("{} filled no order within the start budget", seats[p].name))??;
-    let start = first_fill - promoted_at;
+    .with_context(|| format!("{} took no order within the start budget", seats[p].name))??;
+    let start = first_order - promoted_at;
     let since_head = Duration::from_secs(now_s().saturating_sub(last_head.postedAt));
     println!(
-        "PASS: {}'s first fill came {:.1} s after the promotion (the start budget measured), {:.1} s after A's \
-         last head at seq {}, within (misses + 1) x interval + the start budget = {:?}",
+        "PASS: {}'s first order came {:.1} s after the promotion, {:.1} s after A's last head at seq {}, within \
+         (misses + 1) x interval + the start budget = {:?}",
         seats[p].name,
         start.as_secs_f64(),
         since_head.as_secs_f64(),
         last_head.seq,
         window + START_BUDGET
     );
-    ensure!(since_head <= window + START_BUDGET, "the first fill came {since_head:?} after A's last head");
+    ensure!(since_head <= window + START_BUDGET, "the first order came {since_head:?} after A's last head");
+    rollback::opened_the_windows(&promoted, seats[p].name, &order_events).await?;
 
     // While finality is held it posts no checkpoint, though it trades and its relayer is funded: nothing
     // of its relayer's is in the pool, and with one block after the promotion, which is still not final,

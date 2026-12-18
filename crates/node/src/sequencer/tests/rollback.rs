@@ -110,6 +110,80 @@ fn a_kept_rollback_is_sequenced_only_when_it_stands_and_its_record_goes_once_the
     assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None);
 }
 
+/// A promotion's cut back to its predecessor's last seal that drops commands keeps a rollback the start records, with
+/// the state root at the seal, and every market then enters its window; a copy that ends on the seal keeps none.
+#[tokio::test]
+async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_of_nothing_records_none() {
+    let dir = scratch_dir("seq-rollback-promotion");
+    crate::test_support::sealed_ticks(&dir, 6).await;
+    let (sealed, last) = (clean_seals(&dir), last_command(&dir));
+    let to = sealed[sealed.len() - 2];
+    assert!(to < last.0, "commands follow the seal");
+    crate::standby::keep_seal_rollback(&dir, to).unwrap();
+    crate::standby::cut_to_seal(&dir, to).unwrap();
+    let mut cut = replay(&log_entries(&dir)).unwrap().engine;
+    let root = B256::from(cut.state_root());
+    crate::standby::set_seal_root(&dir, to, root).unwrap();
+    let kept = crate::standby::pending_rollback(&dir).unwrap().expect("the cut dropped commands");
+    assert_eq!((kept.checkpoint_seq, kept.checkpoint_root, kept.to_ms), (to, root, last.1));
+
+    let clock = Arc::new(TestClock::at(last.1 + 60_000));
+    let mut seq = recovered(&dir, &clock);
+    assert!(seq.engine.markets()[&1].pre_open.is_none(), "no window before the record");
+    assert_eq!(B256::from(seq.state_root()), root, "the root is the state the start resumes from");
+    seq.resume_kept_rollback(&dir, kept.clone()).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).last(), Some(&Command::ResumeAfterRollback(kept.clone())));
+    let record = seq.engine.rollback().expect("the rollback is recorded");
+    assert_eq!((record.checkpoint_seq, record.checkpoint_root, record.to_ms), (to, root, last.1));
+    assert!(seq.engine.markets()[&1].pre_open.is_some(), "BTC is in its window");
+
+    let whole = scratch_dir("seq-rollback-promotion-whole");
+    crate::test_support::sealed_ticks(&whole, 6).await;
+    crate::standby::keep_seal_rollback(&whole, last_command(&whole).0).unwrap();
+    assert_eq!(crate::standby::pending_rollback(&whole).unwrap(), None, "a cut that drops nothing keeps no rollback");
+    let mut seq = recovered(&whole, &Arc::new(TestClock::at(last_command(&whole).1 + 60_000)));
+    assert!(seq.engine.rollback().is_none());
+    assert!(seq.engine.markets()[&1].pre_open.is_none(), "no window opens");
+    seq.flush().unwrap();
+}
+
+/// A sequencer on a test clock recovered from the log in `dir`, trusted at the clock.
+fn recovered(dir: &Path, clock: &Arc<TestClock>) -> Sequencer {
+    let cfg = SequencerConfig {
+        clock: clock.clone(),
+        genesis: genesis_commands(&dev_config().genesis),
+        ..sequencer_config(dir, watch::channel(Manifest::default()).0)
+    };
+    let key = Arc::new(EnclaveKey::test_key());
+    let mut seq = Sequencer::recover(cfg, key, broadcast::channel(16).0, mpsc::unbounded_channel().0).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq
+}
+
+/// The seqs of the commands in `dir`'s log that a `pq` seal follows with no command between, in order.
+fn clean_seals(dir: &Path) -> Vec<u64> {
+    let (mut last, mut clean) = (None, Vec::new());
+    for entry in log_entries(dir) {
+        match entry {
+            LogEntry::Command(command) => last = Some(command.sequenced.seq),
+            LogEntry::Pq(seal) if Some(seal.seq) == last => clean.push(seal.seq),
+            _ => {}
+        }
+    }
+    clean
+}
+
+/// The seq and stamp of the last command in `dir`'s log.
+fn last_command(dir: &Path) -> (u64, Millis) {
+    let entries = log_entries(dir);
+    let last = entries.iter().rev().find_map(|entry| match entry {
+        LogEntry::Command(command) => Some((command.sequenced.seq, command.sequenced.ts)),
+        _ => None,
+    });
+    last.expect("a command")
+}
+
 /// The rollback to the last checkpoint the log in `dir` holds, from its command's stamp to a second after it.
 fn last_checkpoint(dir: &Path) -> Rollback {
     let entries = log_entries(dir);

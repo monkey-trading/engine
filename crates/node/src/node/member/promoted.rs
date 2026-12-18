@@ -136,7 +136,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             warn!(to = clean.seq, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
             let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
             drop((follower, stats, history, marks));
-            crate::standby::cut_to_seal(&self.cfg.node.log_dir, clean.seq)?;
+            cut_with_rollback(&self.cfg.node.log_dir, &clean)?;
             // A cut copy that does not replay, or not to that seal, stays so however often it is read: the start is
             // refused, as the restart's is; a copy that cannot be read, a failed read of the chain and a stop are not.
             (follower, stats, history, marks) =
@@ -146,10 +146,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     }
                     rebuilt => rebuilt?,
                 };
-            // The copy read again from disk holds exactly the commands the live replica held under that seal.
             if let Err(changed) = read_back(follower.replica(), &clean) {
                 return Err(refuse_start(standby, &promotion, changed).await);
             }
+            name_cut_root(&self.cfg.node.log_dir, &mut follower, &clean)?;
         }
         // The vault's checkpoint at the copy's tip may be one no member received: the copy's state
         // there anchors the start when its root is the vault's.
@@ -489,7 +489,7 @@ pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<Str
 
 mod gap;
 mod outgoing;
-use outgoing::{confirm_outgoing, covered, outgoing, provisional, restart_expects};
+use outgoing::{confirm_outgoing, covered, cut_with_rollback, name_cut_root, outgoing, provisional, restart_expects};
 mod record;
 pub(crate) use record::{RECORD, Record, Standing};
 mod refusals;

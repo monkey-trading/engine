@@ -110,6 +110,9 @@ pub(super) async fn serve_node(
         let mut rollback = None;
         if replica.is_none() {
             rollback = keys::cut_to_finalized_anchor(cfg, &key).await?;
+        } else if ready.as_ref().is_some_and(|ready| ready.promoted.is_some()) {
+            // A promoted member's cut to its predecessor's last seal kept its rollback beside the copy.
+            rollback = crate::standby::pending_rollback(&cfg.node.log_dir)?;
         }
 
         // The relay fetches in the background, so the API serves the attestation while it is pending.

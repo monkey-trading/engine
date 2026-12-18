@@ -256,7 +256,6 @@ impl LiveReplay {
     }
 
     /// The state root of the entries applied so far.
-    #[cfg(test)]
     pub(crate) fn state_root(&mut self) -> [u8; 32] {
         self.replay.engine.state_root()
     }

@@ -112,3 +112,28 @@ pub(super) fn restart_expects(keys: &KeySet, promoted: AccountId) -> anyhow::Res
     };
     Ok(([Some(own), outgoing.clone()].into_iter().flatten().collect(), outgoing))
 }
+
+/// Cuts the copy in `dir` back to the clean seal `clean`, keeping beside it first the rollback the commands the cut drops
+/// make, so a crash anywhere after the cut still reopens every market through its pre-open window
+/// (`Sequencer::resume_kept_rollback`); a cut that drops nothing keeps none.
+/// Error cases:
+/// - the rollback cannot be kept, or the cut fails
+pub(super) fn cut_with_rollback(
+    dir: &std::path::Path,
+    clean: &crate::sequencer::journal::Sealable,
+) -> anyhow::Result<()> {
+    crate::standby::keep_seal_rollback(dir, clean.seq)?;
+    crate::standby::cut_to_seal(dir, clean.seq)
+}
+
+/// Sets the state root of `follower`'s cut copy, at the seal `clean`, on the rollback its cut kept in `dir`, which the
+/// notice names: known only once the copy has replayed.
+/// Error cases:
+/// - the record cannot be read or rewritten
+pub(super) fn name_cut_root(
+    dir: &std::path::Path,
+    follower: &mut Follower,
+    clean: &crate::sequencer::journal::Sealable,
+) -> anyhow::Result<()> {
+    crate::standby::set_seal_root(dir, clean.seq, follower.state_root())
+}

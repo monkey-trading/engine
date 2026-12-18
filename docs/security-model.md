@@ -951,14 +951,18 @@ Known limits:
   gap owes, or, on a log whose version does not record one yet, right after the activation that
   brings that version, and every market then reopens through its pre-open window, in which nothing
   executes. The file is removed by a later start once the log records
-  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, the
+  it. It is host storage: a start honours it only when the log holds its checkpoint at its root, or a
+  `pq` seal at its seq where a promotion's cut names no checkpoint, the
   instruction there carries its stamp, and only the trading server's own administrative instructions
   follow; a host that forges one can hold the markets in their windows, as stopping the server would,
   and name that span in the notice, and one that deletes it before the start leaves the rollback
   unrecorded. A promoted member resumes from its copy, cut back to the outgoing signer's last seal
-  rather than to the vault's checkpoint, and records no rollback: the few seconds of acknowledged
-  instructions that cut drops (see Log heads, confirmations and promotions) reopen no market through
-  a window.
+  rather than to the vault's checkpoint, and that cut is a rollback too: when it drops instructions,
+  the few seconds of acknowledged ones (see Log heads, confirmations and promotions), the member keeps
+  the rollback beside the copy before the cut runs, naming the seal's instruction in place of a
+  checkpoint and, once the cut copy replays, its state root there, and records it as its first
+  instruction, so every market reopens through its window. A promotion whose cut drops nothing
+  records none.
 - A key that `setSigner` reinstalls, as after the guardian retires it, also starts a new, empty
   epoch. While that epoch holds no head, startup walks back through the earlier epochs the key
   signed and checks the newest head any of them holds, all at one block that the custody quorum
