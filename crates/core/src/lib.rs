@@ -113,7 +113,9 @@ pub mod engine;
 pub use engine::{Engine, SequenceError};
 pub mod event;
 mod execution;
-pub use execution::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter};
+pub use execution::{
+    MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter, ReopeningWait,
+};
 pub mod financing;
 pub mod fixed;
 pub use fixed::Fixed;

@@ -449,7 +449,7 @@ mod multi;
 mod oco;
 mod place;
 mod quote;
-pub use quote::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter};
+pub use quote::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter, ReopeningWait};
 mod risk;
 use risk::HouseTotals;
 mod trigger;

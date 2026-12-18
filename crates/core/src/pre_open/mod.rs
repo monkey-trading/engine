@@ -33,6 +33,7 @@ use crate::types::{MarketId, Millis};
 mod bounds;
 pub(crate) use bounds::spend_pre_open_notice;
 mod reopen;
+pub(crate) use reopen::GUARANTEED_STOP_WAITING;
 mod rollback;
 pub use rollback::{Rollback, RollbackRecord};
 

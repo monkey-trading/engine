@@ -20,6 +20,9 @@ use crate::spread_tier::SpreadTier;
 use crate::types::{AccountId, MarketId, Millis, Side};
 use crate::volume_tier::{AccountBands, VolumeTier};
 
+mod wait;
+pub use wait::ReopeningWait;
+
 /// What a market order of the quoted size would pay now, were it sequenced next with nothing moved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quote {
@@ -55,6 +58,10 @@ pub struct OrderPreview {
     /// Why the order would be refused: by pricing, for margin or for house capacity; `None` when it would
     /// fill.
     pub refused: Option<Reject>,
+    /// From `V112`, set when the order would wait for its market's reopening price, because the market is in its
+    /// pre-open window: there is no `fill`, and `equity` and the margins are the account's now. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_for_reopening: Option<ReopeningWait>,
     /// From `V103`, a knock-out order's premium, margin and level; absent for any other order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub knock_out: Option<KnockOutPreview>,
@@ -111,6 +118,18 @@ pub struct PreviewFill {
     pub spread_bps: i64,
     /// Whether the order grows the account's absolute position in the market.
     pub increases: bool,
+}
+
+impl PreviewFill {
+    fn of(priced: &Priced) -> Self {
+        Self {
+            qty: priced.qty,
+            price: priced.price,
+            mid: priced.mid,
+            spread_bps: priced.spread_bps,
+            increases: priced.increases,
+        }
+    }
 }
 
 /// Quotes over one state of the engine, which compute the house totals once however many orders
@@ -260,6 +279,11 @@ impl Quoter<'_> {
             }
             _ => (side, reduce_only, None),
         };
+        if order.is_ok()
+            && let Some(waiting) = self.waiting(account, market, qty, turned.as_ref())
+        {
+            return Some(waiting);
+        }
         Some(match order.and_then(|_| self.priced(account, market, side, qty, reduce_only, named)) {
             Ok((exec, priced)) => {
                 let after = engine.margin_after(&exec, &priced, tier_margin);
@@ -267,32 +291,16 @@ impl Quoter<'_> {
                     .declined(&exec, &priced)
                     .or_else(|| turned.as_ref().and_then(|turned| self.knock_out_levels_refusal(turned, &priced)));
                 OrderPreview {
-                    fill: Some(PreviewFill {
-                        qty: priced.qty,
-                        price: priced.price,
-                        mid: priced.mid,
-                        spread_bps: priced.spread_bps,
-                        increases: priced.increases,
-                    }),
+                    fill: Some(PreviewFill::of(&priced)),
                     equity: after.equity,
                     initial_margin: after.initial_margin,
                     maintenance_margin: after.maintenance_margin,
                     refused,
+                    waits_for_reopening: None,
                     knock_out: engine.knock_out_preview(&exec, &priced),
                 }
             }
-            Err(reason) => {
-                let standing = engine.margin_standing(account).expect("credited");
-                let (equity, _) = engine.equity_and_margin(&engine.accounts[&account], None);
-                OrderPreview {
-                    fill: None,
-                    equity,
-                    initial_margin: standing.initial_margin,
-                    maintenance_margin: standing.maintenance_margin,
-                    refused: Some(reason),
-                    knock_out: None,
-                }
-            }
+            Err(reason) => self.unchanged(account, Some(reason), None),
         })
     }
 
@@ -340,17 +348,7 @@ impl Quoter<'_> {
             {
                 return Some(refused(Some(leg), reason, shown));
             }
-            shown.push(MultiPreviewLeg {
-                market: *market,
-                side: *side,
-                fill: PreviewFill {
-                    qty: priced.qty,
-                    price: priced.price,
-                    mid: priced.mid,
-                    spread_bps: priced.spread_bps,
-                    increases: priced.increases,
-                },
-            });
+            shown.push(MultiPreviewLeg { market: *market, side: *side, fill: PreviewFill::of(&priced) });
             priced_legs.push((exec, priced));
         }
         let sim = engine.account_after_legs(account, &priced_legs);

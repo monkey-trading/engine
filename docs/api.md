@@ -900,8 +900,13 @@ applies only to a buy in a knock-out market, where it is the level the order wou
 [Knock-outs](#knock-outs). Screening and an order's take profit and stop loss are not part of it. The answer is read off the server's copy of the
 account, like the account read, and is limited by the client's request rate like every read. It answers
 404 for an account that has never been credited, and 400 for a malformed address or parameter. In a
-market's pre-open window, which prices nothing, it answers `market_closed`, while the order route takes
-the market order to wait for the reopening.
+market's pre-open window, which prices nothing, the order route takes a market order to wait for the
+reopening price, and the preview answers the same: `waits_for_reopening` names the end of the window, `fill`
+is `null`, and `equity` and the margins are the account's now, since the price and the requirements the fill
+leaves are not known until the reopening. It refuses what the route refuses a waiting order without a price,
+a buy in a knock-out market, which names a guaranteed stop, and an account with no resting-order slot free,
+and it does not check the minimum order notional, which the route checks at the price the order quotes. The
+preview of a multi-leg order refuses a leg in the window as the order does.
 
 ```json
 {"seq": 4211, "account": "0x…", "market": 1, "side": "sell", "qty": "10", "reduce_only": true,
@@ -917,6 +922,7 @@ the market order to wait for the reopening.
 | `fill` | The fill: its quantity `qty`, which for a reduce-only order is at most the position; its average price `price`, spread included; the reference price `mid`; the spread `spread_bps`; and `increases`, whether it grows the position. `null` when the order cannot be priced, and `refused` says why. |
 | `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after the fill, the order's market valued at `mid` and every other at its current price. When `fill` is `null`, the account as it is now. |
 | `level` | The `level` the request named. Absent when it named none. |
+| `waits_for_reopening` | Present only when the order would wait for its market's reopening price: `until`, when the market's pre-open window ends, in milliseconds since the epoch. Once the window has ended, the order still waits for the first price at which the market is in its session. Absent otherwise. |
 | `knock_out` | For a buy in a knock-out market that names a level: the `level`, the `premium` the position the order leaves would pay if the level were reached, and the `margin` it would hold back, the most it could lose, both in US dollars. Absent otherwise. |
 | `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed. |
 
