@@ -23,7 +23,7 @@ const MIN: Millis = 60_000;
 fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     let (now, depth) = (NOW, 600 * MIN);
     let held = |oldest, newest| Some(Span { oldest, newest, seeded: true });
-    let m1 = |held: Option<Span>| lacking(held.as_ref(), Resolution::M1, depth, now);
+    let m1 = |held: Option<Span>| lacking(held.as_ref(), Resolution::M1, depth, (now, false));
 
     let whole = m1(None);
     assert_eq!((whole.ranges, whole.expects_bars), (vec![(now - depth, now)], true));
@@ -42,9 +42,10 @@ fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     // A cache whose newest bucket is older than the depth lacks the whole of it, not more.
     let stale = m1(held(now - 2 * depth, now - depth - 5 * MIN));
     assert_eq!((stale.ranges, stale.expects_bars), (vec![(now - depth, now)], true));
-    // A gap in a cache no provider seeded is a first fetch, so bars are expected of it; in a seeded one they may not be.
+    // A gap is a first fetch, so bars are expected of it, only in a market no series of which a provider seeded; the
+    // 1m series alone loses its seeded buckets to the log's marks and the retention, so one never decides it.
     let live = Some(Span { oldest: now - 50 * MIN, newest: now, seeded: false });
-    assert!(lacking(live.as_ref(), Resolution::M1, depth, now).expects_bars);
+    assert!(lacking(live.as_ref(), Resolution::M1, depth, (now, true)).expects_bars);
     assert!(!m1(held(now - 50 * MIN, now - 30 * MIN)).expects_bars);
 }
 

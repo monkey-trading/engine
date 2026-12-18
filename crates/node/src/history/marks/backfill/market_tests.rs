@@ -273,7 +273,7 @@ fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
 /// gap, as a fetch to the present is, not by the adjustment in force now.
 #[tokio::test]
 async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
-    let roll_at = NOW - 110 * MINUTE;
+    let roll_at = NOW - 50 * MINUTE;
     let url = serve(futures_app(Seen::default(), roll_at, None)).await;
     let mut section = vendor(&url);
     section.depth_1m = Duration::from_secs(6 * 3_600);
@@ -300,7 +300,8 @@ async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
     // The minutes from an hour before the roll to now are held, and the hours and days the depths ask for.
     let oldest = roll_at - HOUR;
     let mut held: Vec<_> = buckets(oldest, NOW, MINUTE).map(|ts| seed(Resolution::M1, ts)).collect();
-    held.extend(buckets(NOW - 3 * HOUR, NOW, HOUR).map(|ts| seed(Resolution::H1, ts)));
+    let oldest_hour = Resolution::H1.bucket(NOW - 60 * MINUTE);
+    held.extend(buckets(oldest_hour, NOW, HOUR).map(|ts| seed(Resolution::H1, ts)));
     held.extend(buckets(NOW - 2 * DAY, NOW, DAY).map(|ts| seed(Resolution::D1, ts)));
     store.seed(&held, NOW).unwrap();
     let (_tx, rx) = tokio::sync::mpsc::channel(8);
@@ -312,4 +313,11 @@ async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
     assert_eq!(close_at(roll_at - 4 * HOUR), fixed("50000") - fixed("240") + fixed("2") + fixed("10"));
     // The bucket just below the oldest held is whole.
     assert!(minutes.entries.iter().any(|e| e.ts == oldest - MINUTE));
+    // The hour just below the oldest held hour is built from its sixty minutes, not its first: ESH7's drift is a unit a
+    // minute, so it opens at its first minute's price and closes at its last's.
+    let hours = store.reader().page(20, Resolution::H1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
+    let below = hours.entries.iter().find(|e| e.ts == oldest_hour - HOUR).expect("the hour just below the oldest held");
+    let at =
+        |minute: i64| fixed(&(50_000 + (oldest_hour - HOUR + minute * MINUTE - roll_at) / MINUTE + 12).to_string());
+    assert_eq!((below.open, below.close), (at(0), at(59)));
 }

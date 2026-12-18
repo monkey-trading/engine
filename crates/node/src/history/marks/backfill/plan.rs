@@ -77,7 +77,7 @@ pub(super) async fn rows(
     }
     .context("no backfill client for the venue")?;
     // The providers read a window half-open, so each range, which ends at the start of its last bucket, is read to the
-    // end of that bucket, and one that runs to `now` to `now`.
+    // end of that bucket, and one that runs to `now` ends there.
     let windows: Vec<(Resolution, Vec<(Millis, Millis)>)> = lacking
         .iter()
         .map(|lacking| {

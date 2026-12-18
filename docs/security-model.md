@@ -833,10 +833,11 @@ keeps the financing rows of the rollovers there for the member's history index, 
 would have kept as it went; a turn that comes first leaves the rest to the history index, which
 replays the log for them. The marks history it folds starts at the snapshot, so for the markets the
 provider backfill does not cover it serves log-derived marks from there until a whole replay at its
-next start. A member that follows fetches that backfill only for the stretches its marks cache lacks, read from
-the cache file without its key: a host that alters the file can make the member fetch more or less than it
-lacks. What the member did not fetch, the start's backfill fetches, so the first answers after the start may lack that
-stretch until it finishes. The log proves nothing less. A failure of the snapshot or of the copy raises the Warning alert
+next start. A member that follows fetches that backfill only for the stretches its marks cache lacks, which it reads from the
+cache file without the cache's key. A host that alters the file can make the member fetch more or less than it lacks.
+If the member leaves a stretch unfetched and the cache it later imports already records that market's backfill as
+complete, the trading server serves no provider history for that stretch until its next full replay. This costs
+only the history shown on a chart. Nothing that the public log proves is affected.
 `snapshot_start_refused`, and the replica replays the whole copy instead, which refuses a faulty copy
 for itself. What the member trusts is the state at the
 snapshot's checkpoint, on the word of the vault-recorded key that signed that checkpoint and the

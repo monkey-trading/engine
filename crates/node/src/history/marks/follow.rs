@@ -1,6 +1,7 @@
 //! The provider backfill of a member that follows (#884). It holds no enclave key, so it cannot write
 //! the cache's authenticated rows; but the candles it fetches need nothing from its turn. A task
-//! fetches what the cache lacks of each listed market's depth while the member follows and stages the rows beside the folded
+//! fetches what the cache lacks of each listed market's depth while the member
+//! follows and stages the rows beside the folded
 //! marks (`MarkFold::stage`), and the marks task seeds them with the rest of the member's history,
 //! so the first answer after its start already holds the depth the operator it succeeds served.
 

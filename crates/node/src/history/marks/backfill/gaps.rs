@@ -14,7 +14,8 @@ use crate::history::marks::{Resolution, Retentions};
 pub struct Span {
     pub oldest: Millis,
     pub newest: Millis,
-    /// Whether any of its buckets came from a provider, which a market that was fetched before has.
+    /// Whether any of its buckets came from a provider. A retention and the log's own marks erase this at a series, so
+    /// whether a market was fetched before is read across its series.
     pub seeded: bool,
 }
 
@@ -29,16 +30,22 @@ pub struct Lacking {
     pub depth: Millis,
     /// Newest first.
     pub ranges: Vec<(Millis, Millis)>,
-    /// Whether the provider is expected to answer with bars: the cache holds nothing a provider seeded, so this is
-    /// the market's first fetch and an answer with none is a plan or a ticker the provider does not serve.
+    /// Whether the provider is expected to answer with bars: this is the market's first fetch, or the stretch is its
+    /// whole depth, so an answer with none is a plan or a ticker the provider does not serve.
     pub expects_bars: bool,
 }
 
 /// The ranges `resolution` lacks of the `depth` before `now`, given what the cache `held` of it: the stretch from the
 /// newest bucket held to `now` once a whole bucket past it has gone by, and the stretch from `depth` before `now` up
 /// to the oldest bucket held, unless that reaches within a bucket of it. A cache that holds nothing within the depth
-/// lacks the whole of it.
-pub(super) fn lacking(held: Option<&Span>, resolution: Resolution, depth: Millis, now: Millis) -> Lacking {
+/// lacks the whole of it. `first` is whether the market has no provider-seeded bucket at any resolution, which makes
+/// a gap's answer with no bars a refusal too.
+pub(super) fn lacking(
+    held: Option<&Span>,
+    resolution: Resolution,
+    depth: Millis,
+    (now, first): (Millis, bool),
+) -> Lacking {
     let (width, wanted) = (resolution.ms(), resolution.bucket(now.saturating_sub(depth)));
     let Some(held) = held.filter(|held| held.newest >= wanted) else {
         return Lacking { resolution, depth, ranges: vec![(wanted, now)], expects_bars: true };
@@ -52,7 +59,7 @@ pub(super) fn lacking(held: Option<&Span>, resolution: Resolution, depth: Millis
     if held.oldest > wanted + width {
         ranges.push((wanted, held.oldest - width));
     }
-    Lacking { resolution, depth, ranges, expects_bars: !held.seeded }
+    Lacking { resolution, depth, ranges, expects_bars: first }
 }
 
 /// What each resolution of `depths` lacks, given what the cache `held`, each depth held to its resolution's retention,
@@ -65,11 +72,12 @@ pub(crate) fn plan(
     retentions: Option<Retentions>,
     now: Millis,
 ) -> anyhow::Result<Vec<Lacking>> {
+    let first = !held.values().any(|span| span.seeded);
     let mut wanted = Vec::new();
     for (resolution, depth) in depths {
         let depth = Millis::try_from(depth.as_millis()).context("backfill depth")?;
         let depth = retentions.and_then(|r| r.of_resolution(*resolution)).map_or(depth, |keep| depth.min(keep));
-        let lacking = lacking(held.get(resolution), *resolution, depth, now);
+        let lacking = lacking(held.get(resolution), *resolution, depth, (now, first));
         if !lacking.ranges.is_empty() {
             wanted.push(lacking);
         }

@@ -235,3 +235,15 @@ async fn a_partial_fetch_is_marked_complete_only_over_a_cache_that_holds_the_res
     drop(foreign);
     assert!(start("follow-foreign-start", Some(&dir.join(MARKS_FILE))).backfilled().unwrap().is_empty());
 }
+
+/// A prior cache of another schema than this release's, which its start does not import, holds nothing the follower may
+/// rely on: it fetches every resolution of every market in full.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prior_cache_of_another_schema_is_fetched_over_in_full() {
+    let cache = cache_holding("follow-other-schema", NOW - 600_000, NOW);
+    rusqlite::Connection::open(&cache).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let (staged, asked, rows) = follow_with(cache).await;
+    assert_eq!(staged, [1, 2]);
+    assert_eq!(asked.len(), 6, "three resolutions of each market: {asked:?}");
+    assert_eq!(rows.iter().filter(|row| row.resolution == Resolution::M1).count(), 11, "the ten minutes, both ends");
+}
