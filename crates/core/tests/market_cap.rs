@@ -25,7 +25,8 @@ use engine_core::types::{AssetClass, MarketId};
 
 /// The first filler market's id, with the next ones counting up from it.
 const FILL: MarketId = 1_000;
-/// The ids the tests list at the cap, each with a ceiling adopted at genesis, and `NEW` and the one after it.
+// The ids the tests list at the cap, each with a ceiling adopted at genesis.
+/// The id of a market listed after the others.
 const NEW: MarketId = 4_000;
 const BULL: MarketId = 2_000;
 const BEAR: MarketId = 2_001;
@@ -115,7 +116,7 @@ fn refused_at_the_cap(events: &[Event]) {
     );
 }
 
-fn call(h: &Harness, id: MarketId, kind: OptionKind) -> MarketSpec {
+fn series(h: &Harness, id: MarketId, kind: OptionKind) -> MarketSpec {
     let expiry = chrono::DateTime::from_timestamp_millis(h.ts + 30 * 86_400_000).unwrap();
     MarketSpec { option: Some(OptionSpec { underlying: BTC, kind, strike: f("100000"), expiry }), ..filler(h, id) }
 }
@@ -152,26 +153,24 @@ fn a_knock_out_pair_fits_only_where_both_have_places() {
 #[test]
 fn an_option_series_counts_towards_the_cap() {
     let mut h = harness(MAX_LISTED_MARKETS - 1, ProtocolVersion::LATEST);
-    let series = call(&h, CALL, OptionKind::Call);
-    applied(&upsert(&mut h, series));
-    let put = call(&h, PUT, OptionKind::Put);
+    let call = series(&h, CALL, OptionKind::Call);
+    applied(&upsert(&mut h, call));
+    let put = series(&h, PUT, OptionKind::Put);
     refused_at_the_cap(&upsert(&mut h, put));
     assert!(!h.engine.markets().contains_key(&PUT));
 }
 
 #[test]
 fn binary_strikes_list_on_at_the_cap_and_take_no_place_from_the_markets() {
-    let mut h = harness(MAX_LISTED_MARKETS - 1, ProtocolVersion::LATEST);
+    let mut h = harness(MAX_LISTED_MARKETS, ProtocolVersion::LATEST);
     let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4500 }));
     assert_eq!(events.first(), Some(&Event::AdminApplied));
     let strikes = h.engine.markets().values().filter(|m| m.spec.binary.is_some()).count();
     assert!(strikes > 10, "{strikes} strikes listed");
-    // With the strikes listed one place is still free, then none.
-    let last = filler(&h, NEW);
-    applied(&upsert(&mut h, last));
-    let next = filler(&h, NEW + 1);
-    refused_at_the_cap(&upsert(&mut h, next));
     assert_eq!(h.engine.markets().len(), MAX_LISTED_MARKETS + strikes);
+    // The strikes take no place, and the markets still have none free.
+    let next = filler(&h, NEW);
+    refused_at_the_cap(&upsert(&mut h, next));
 }
 
 #[test]
