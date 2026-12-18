@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use alloy::primitives::B256;
+use crate::checkpoints::{CheckpointChain, LifecycleEvidence, VaultState};
+use alloy::primitives::{B256, U256};
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::{Json, Router, routing::post};

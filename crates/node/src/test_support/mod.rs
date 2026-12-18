@@ -21,7 +21,9 @@ pub use alerts::{
     capture_alerts, capture_alerts_and_logs, capture_alerts_and_resolutions, capture_alerts_everywhere, capture_field,
 };
 pub use copy::copy_dir;
-pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
+pub use dev_config::{
+    dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config, sequencer_config_on,
+};
 pub use events::every_event;
 pub use journal::{
     assert_checkpoints_follow_their_signers_commands, end_with_mac, final_checkpoint, forge_command, is_journal,
@@ -48,7 +50,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine_core::auth::ClientAuth;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::Event;
@@ -338,46 +339,6 @@ pub fn signing_with(time: TrustedClock) -> Arc<Signing> {
 pub fn trusted(clock: Arc<dyn Clock>) -> TrustedClock {
     let sample = sample_around(clock.as_ref());
     TrustedClock::new(clock, watch::channel(Some(sample)).1, dev_config().time.max_drift)
-}
-
-/// The sequencer settings the harness runs with, publishing the manifest on `manifest`.
-pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> SequencerConfig<'_> {
-    SequencerConfig {
-        access_policy: None,
-        log_dir: dir,
-        segment_commands: SEGMENT_COMMANDS,
-        manifest,
-        checkpoint_every: CHECKPOINT_EVERY,
-        checkpoint_registry: None,
-        checkpoint_stalled_after: Duration::from_secs(30 * 60),
-        approval_registry: None,
-        times_registry: None,
-        checkpoint_parent: Default::default(),
-        signer_epoch: 1, // a fresh vault's first signer epoch
-        checkpoints: None,
-        history_sealing: None,
-        daily_snapshots: None,
-        checkpoint_signing: None,
-        registry_operator: None,
-        promoted_operator: None,
-        log_heads: None,
-        turn_release: None,
-        turn_sealing: None,
-        log_check: None,
-        governance: None,
-        fault_proof: None,
-        sub_account_factory: None,
-        governance_record: None,
-        chain_id: 31337,
-        vault: AccountId([0; 20]),
-        clock: Arc::new(SystemClock),
-        max_drift: Duration::from_secs(10),
-        client_auth: ClientAuth::Unsigned,
-        operator: dev_config().operator().expect("the dev operator parses"),
-        metrics: Arc::new(Metrics::new()),
-        genesis: genesis_commands(&dev_config().genesis),
-        close_spread_ceilings: dev_config().genesis.close_spread_ceilings.clone(),
-    }
 }
 
 /// A trusted time sample putting true time within a second of `clock`'s wall clock, now.

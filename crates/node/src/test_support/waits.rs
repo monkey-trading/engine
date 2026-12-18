@@ -4,12 +4,14 @@
 use std::time::Duration;
 
 use alloy::rpc::client::RpcClient;
-use engine_core::types::Millis;
+use alloy::sol_types::SolCall;
+use engine_core::types::{AccountId, Millis};
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 
+use crate::checkpoints::store::{address, payableFromCall};
 use crate::sequencer::Request;
 use crate::test_support::trusted_now;
 
@@ -79,9 +81,7 @@ pub async fn follow_clock(chain: &RpcClient, ms: Millis) {
 /// Mines empty blocks on the Anvil chain at `chain`, a moment apart, until the latest is stamped at or past the end of
 /// the challenge window of the checkpoint the vault at `vault` holds at `seq`, so a withdrawal or claim proven against
 /// it pays from the next block on.
-pub async fn past_window(chain: &RpcClient, vault: engine_core::types::AccountId, seq: u64) {
-    use crate::checkpoints::store::{address, payableFromCall};
-    use alloy::sol_types::SolCall;
+pub async fn past_window(chain: &RpcClient, vault: AccountId, seq: u64) {
     let data = format!("0x{}", hex::encode(payableFromCall { seq }.abi_encode()));
     let answer: String =
         chain.request("eth_call", json!([{ "to": address(vault), "data": data }, "latest"])).await.unwrap();

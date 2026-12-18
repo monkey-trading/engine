@@ -16,6 +16,7 @@ const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/pr
 const RUNBOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/deploy-and-rollback.md");
 const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vault-move.md");
 
+#[path = "production_deployment/bond_escrow.rs"]
 mod bond_escrow;
 use bond_escrow::BondEscrow;
 
