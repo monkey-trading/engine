@@ -725,7 +725,7 @@ The study adds no market data. It reads:
   and the genesis's spread limits. Only the margin therefore changes between runs.
 - **The buffer before a close-out.** Close-outs use the market's own bands, so an account that posts
   30% less margin sits nearer its close-out level, and the trigger study counts that buffer. A run
-  that sets a discount, 0 included, takes the balance less half the market's requirement as the
+  that sets a discount, including 0, takes the balance less half the market's requirement as the
   buffer. A run with none keeps half the balance, as the study's committed results do.
 - **The 0% run's income.** The 0% run's income is 0.1% above the committed run's on current flow,
   and 0.6% above it on target flow.
