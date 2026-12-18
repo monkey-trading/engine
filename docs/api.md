@@ -13,9 +13,11 @@ run one on your own machine.
 - [Markets and prices](#markets-and-prices)
 - [Accounts](#accounts)
 - [Orders and positions](#orders-and-positions)
+- [Sub-accounts](#sub-accounts)
 - [Funding an account](#funding-an-account)
 - [Withdrawals](#withdrawals)
 - [MONKEY, distributions and the exit](#monkey-distributions-and-the-exit)
+- [Senior notes](#senior-notes)
 - [The house and the operator](#the-house-and-the-operator)
 - [Attestation and the log archive](#attestation-and-the-log-archive)
 - [The stream](#the-stream)
@@ -59,6 +61,29 @@ The last command prints `ok`. When the server presents any other key, curl print
 with code 90. The second command reads the hash from the server only to show the form. Against a
 live server, take the hash from an attestation that you have verified with
 `engine verify-attestation`, as the [README](../README.md) describes.
+
+### Terms
+
+The [trading rules](trading-rules.md) explain the trading terms. This page also uses these terms:
+
+- **Notional.** A position's or an order's notional is its value at the current price.
+- **Offset group.** An offset group is a set of markets whose opposite positions partly offset each
+  other's margin, while the protocol parameters name such groups. A loading weights each market's
+  exposure in its group. A group's floor share is the least share of the margin on its matched
+  exposure that the group keeps.
+- **Staking period.** Distributions are paid for each staking period, a day at launch, which the
+  answers call an `epoch`.
+- **Signer epoch.** The vault starts a new signer epoch each time that it installs a signing key.
+- **Rotation set and daily turn.** The rotation set is the group of elected operators. Each day, a
+  daily turn assigns one of them to run the trading server.
+- **Log check.** During a daily turn of two or more members, another member checks the log before
+  the enclave signs a withdrawal.
+- **Tick and catch-up.** A tick is a command that moves the engine's time forward when nothing else
+  happens. A catch-up is the scheduled work, such as rollovers, that a command first runs for the
+  time since the command before it. The engine may defer part of a catch-up to later commands.
+- **Position map and quote ladder.** A position map is `/v1/house/positions`, one market's client
+  positions. A quote ladder is the list of executable prices by order size that the stream's quote
+  subscription sends.
 
 ### Values in requests and answers
 
@@ -2731,7 +2756,7 @@ holds its time.
 
 The server sends a bare chain point before a long message, as above. It also sends one when its time
 stops being trustworthy. It can then sign no new frame, so its bare point leaves no frame
-unconfirmed into the halt.
+unconfirmed while it cannot sign.
 
 A client routes each message by its top-level `type` before it reads it as a frame. `point` is a
 bare point, `log_head` is a bare log head, and anything else is a frame.
