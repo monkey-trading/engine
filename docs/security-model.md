@@ -41,6 +41,31 @@ finding.
 The operator runs the trading server, and signs its administrative instructions with the operator's
 key. A node, in commands, configuration keys and output, is a running trading server.
 
+This page uses these terms:
+
+- **Engine.** The engine is the deterministic program that applies the trading rules to each
+  instruction.
+- **Trading server.** The trading server sequences instructions into the engine, serves the API and
+  publishes the log.
+- **Enclave.** An enclave is a protected area of a server, whose memory the host machine cannot read
+  or change. The trading server runs inside one.
+- **Attestation.** An attestation is a report, signed by the processor, that names the code that an
+  enclave runs and the keys that it holds. Anyone can check it against a release manifest.
+- **Log and replay.** The log is the published record of every instruction that the trading server
+  processes, with the events that each produced. To replay the log is to run its instructions again
+  through this repository's code, and to check that they produce the signed state.
+- **Session key.** A session key is a short-lived key that an account registers, so that it can
+  place and cancel orders without the account's wallet signing each one.
+- **Nonce.** A nonce is a number that a signed request carries once, so that the request cannot be
+  executed twice.
+- **Stream frame and chain point.** A frame is one message on the API's WebSocket stream. A chain
+  point is a frame that the enclave signs with ML-DSA-65, covering every frame before it.
+- **Operators.** A candidate is an operator registered for election. A rotation set is the group of
+  elected candidates, its members, among whom the daily turns rotate. A standby key is a key that a
+  member's enclave seals, which a promotion can install as the vault's signing key.
+- **Handovers.** At a handover, the holder is the enclave that holds the keys, and the successor is
+  the enclave that takes them. An admission is a signed approval of a successor's standby key.
+
 A log written under an earlier protocol version replays under that version's rules. Where a limit
 applies only to such a log, it says so, and the
 [version list](../crates/core/src/protocol/versions.rs) describes each version.
@@ -49,9 +74,8 @@ applies only to such a log, it says so, and the
 
 Every request that acts for an account must carry the account's EIP-712 signature, or the signature
 of a session key that the account registered. Such requests include an order, a cancellation and a
-withdrawal. The
-engine accepts no contract signatures. A contract wallet therefore trades through a key that it
-funds with the vault's `depositFor`.
+withdrawal. The engine accepts no contract signatures. A contract wallet therefore trades through a
+key that it funds with the vault's `depositFor`.
 
 The enclave signs every API response that a client relies on with both of its attested keys, ECDSA
 and ML-DSA-65. A client accepts the response only when both signatures verify, as
@@ -62,11 +86,10 @@ therefore tell a forged, replayed or substituted response from a genuine one.
 The enclave signs only while its clock is within the limit of its trusted time, which it takes from
 public Roughtime servers.
 
-On a stream connection opened with `signed=1` and a challenge, the enclave
-numbers and chains every frame. The client can therefore also tell when a frame was dropped,
-repeated or taken from another connection. The enclave signs each frame with ECDSA, and signs the
-chain with ML-DSA-65 at chain points. A client holds a frame as confirmed only once a chain point
-covers it.
+On a stream connection opened with `signed=1` and a challenge, the enclave numbers and chains every
+frame. The client can therefore also tell when a frame was dropped, repeated or taken from another
+connection. The enclave signs each frame with ECDSA, and signs the chain with ML-DSA-65 at chain
+points. A client holds a frame as confirmed only once a chain point covers it.
 
 Known limits:
 
