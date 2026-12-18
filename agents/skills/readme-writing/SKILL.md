@@ -421,9 +421,12 @@ reads the page against the list below.
 
 ## Check before it lands
 
-A reviewer reads every public page that a change adds or edits against this list. A page that fails
-an item is a Medium finding, except a dropped or changed fact, figure or limit, which is at least
-High ([severity](../agent-code-review/references/severity.md)).
+A reviewer reads every passage that a change adds or edits on a public page against this list. A
+passage that fails an item is a Medium finding, except a dropped or changed fact, figure or limit,
+which is at least High ([severity](../agent-code-review/references/severity.md)). A page that a
+change rewrites whole is read whole. The rest of a page that a change only touches is not a finding
+against it. The prose check holds a listed page whole, and a page not yet rewritten waits for its
+own rewrite.
 
 - [ ] The first line says what this is, in words a stranger understands.
 - [ ] A reader can find their case from the headings alone.
