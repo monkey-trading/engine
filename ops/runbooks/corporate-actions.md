@@ -4,7 +4,9 @@ Use this runbook to schedule a dividend or a split on a share, or a dividend in 
 index, and to act when `corporate_action_failed` fires. A corporate action is scheduled by a signed
 administrative instruction before the market's previous close. The engine records each account's
 holdings at that close, and applies the adjustment at the ex-date open, before any execution at the
-opening. [What the engine does](#what-the-engine-does) explains how the engine treats the money and
+opening.
+
+[What the engine does](#what-the-engine-does) explains how the engine treats the money and
 the books.
 
 The steps use the shell variables that [Variables](reference.md#variables) sets up. Commands and
@@ -15,10 +17,13 @@ deciding the remedy, not by sending another instruction, so take your time over 
 
 ## Knock-out markets
 
-A share's bull and bear knock-out markets (`<SYMBOL>-BULL` and `<SYMBOL>-BEAR`) are separate markets, so each
-dividend and split is scheduled on the underlying and again on both knock-out markets, with the same ratio,
-amount, previous close and ex-date and an id of its own, in the same sitting. A split scheduled on the underlying
-alone leaves the knock-outs' positions and levels unscaled. The engine does not schedule them for you.
+A share's bull and bear knock-out markets (`<SYMBOL>-BULL` and `<SYMBOL>-BEAR`) are separate
+markets. Each dividend and split is therefore scheduled on the underlying, and again on both
+knock-out markets, in the same sitting. Each copy has the same ratio, amount, previous close and
+ex-date, and an id of its own.
+
+A split scheduled on the underlying alone leaves the knock-outs' positions and levels unscaled. The
+engine does not schedule them for you.
 
 ## The bounds on an instruction
 
@@ -40,10 +45,10 @@ The command prints `null` while the launch bounds apply. At launch, `max_dividen
 - **Dividends on short notice.** A dividend logged less than seven days before its
   `previous_close` is capped at `max_dividend_bps` of the market's mark at the time it is logged,
   which is 10% at launch. The cap counts together every such dividend on the market whose ex-date
-  open is within seven days of its own, in the shares held at its capture. For a dividend after a
-  split that is scheduled to go ex first, enter the amount for each post-split share, against the
-  mark divided by the split. A larger dividend must be logged at least seven days before its
-  `previous_close`.
+  open is within seven days of its own, in the shares held at its capture.
+- **A dividend after a split.** For a dividend after a split that is scheduled to go ex first, enter
+  the amount for each post-split share, against the mark divided by the split. A larger dividend
+  must be logged at least seven days before its `previous_close`.
 - **Splits.** A split's ratio is at most `max_split_ratio` either way, which is 20 to 1 or 1 to 20
   at launch. A split must be logged at least seven days before its `previous_close`. A split may not
   go ex at or before the previous close of a dividend already pending on the market, so schedule the
@@ -59,7 +64,9 @@ Use this procedure when a venue or an issuer announces a dividend or a split on 
 dividend in points on a listed index. **Submit the instruction strictly before `previous_close`.**
 An instruction submitted at the close or later is rejected, because the engine cannot infer
 historical holdings. It must also leave the trading days that
-[The bounds on an instruction](#the-bounds-on-an-instruction) requires. Aim to submit at least one
+[The bounds on an instruction](#the-bounds-on-an-instruction) requires.
+
+Aim to submit at least one
 full session earlier than that, so that a rejection can be fixed in time.
 
 1. Gather the inputs for each action from the venue's or the issuer's announcement:
@@ -82,18 +89,23 @@ full session earlier than that, so that a rejection can be fixed in time.
    curl -sf $API/v1/markets | jq '.[] | select(.id == <id>) | .schedule'
    ```
 
-   In the output, `tz` is the venue's time zone, `windows` are the weekly sessions, `closed_dates`
-   are whole days on which the market is shut, `closures` are dated periods shut inside the
-   windows, and `special_sessions` are dated extra sessions. Find the session that opens on the
-   ex-date, and the session that closes before it.
+   The output has these fields:
+
+   - `tz` is the venue's time zone, and `windows` are the weekly sessions;
+   - `closed_dates` are whole days on which the market is shut;
+   - `closures` are dated periods shut inside the windows;
+   - `special_sessions` are dated extra sessions.
+
+   Find the session that opens on the ex-date, and the session that closes before it.
 
    **If the calendar does not list a close or an open that you expect, such as a half day or a
    holiday, stop.** The calendar is changed by an `upsert-market` instruction, which is a protocol
-   change for the owner, and a pending action locks the calendar once it is scheduled. The
-   operator's change may not close the market within seven days at any time the calendar has it
-   open. While votes govern, only a normal vote changes the calendar, and the change applies seven
-   days after the engine logs it. Until then, schedule an action only at an open that the calendar
-   already lists.
+   change for the owner. A pending action locks the calendar once it is scheduled.
+
+   The operator's change may not close the market within seven days at any time that the calendar
+   has it open. While votes govern, only a normal vote changes the calendar, and the change applies
+   seven days after the engine logs it. Until then, schedule an action only at an open that the
+   calendar already lists.
 
 3. Convert each local time to milliseconds with the zone's rules. For example, for the close at
    16:00 New York time on Tuesday 3 November 2026:
@@ -207,9 +219,12 @@ Use this procedure when `corporate_action_failed` fires. The event of the same n
 and the alert carries `action` and `market` in its fields. The engine commits no partial change, and
 other markets keep their normal rules.
 
-- **A failed split** stops the market. The causes are a price or an entry price that rounds to zero,
-  a value that overflows, a position that would exceed the input bound, or a rounded-off fraction
-  with no mark or no usable FX valuation. The market then stops trading, including closing
+- **A failed split** stops the market. These are the causes:
+  - a price or an entry price that rounds to zero;
+  - a value that overflows, or a position that would exceed the input limit;
+  - a rounded-off fraction with no mark or no usable FX valuation.
+
+  The market then stops trading, including closing
   positions, refuses quotes and further actions, keeps its listing locked, and stops accruing
   financing. **Nothing in the protocol unblocks the market.**
 - **A failed dividend** pays nothing, and the market keeps trading. The causes are no usable FX
@@ -242,21 +257,23 @@ that time, and keeps the record across restarts.
   a rollover at that instant follows.
 - A dividend credits a long position the gross amount less `withholding_rate`, and debits a short
   position the gross amount. Every step rounds against the account, a credit down and a debit up,
-  and the house takes the exact opposite of each transfer. An amount not in USD converts to USD at
-  the market's recorded FX valuation mark, which is the mark that financing uses, even if it is
-  stale. With no usable mark, the dividend fails, as [When an action fails](#when-an-action-fails)
-  describes. A dividend does not count towards an account's MONKEY emission weight.
+  and the house takes the exact opposite of each transfer.
+
+  An amount not in USD converts to USD at the market's recorded FX valuation mark, which is the mark
+  that financing uses, even if it is stale. With no usable mark, the dividend fails, as
+  [When an action fails](#when-an-action-fails) describes. A dividend does not count towards an
+  account's MONKEY emission weight.
 - A split checks every scaled value and cash transfer before it changes anything. It then scales
   positions and their entry prices, working orders, stored quotes, marks and indices, aggregates,
   stress price references and pending markouts. Each scaled price rounds once, at nine decimals:
   - an entry price rounds against its holder, up for a long position and down for a short one;
-  - a working limit or stop price rounds so that it never executes sooner than the client asked,
-    down for a buy limit and a sell stop, and up for a sell limit and a buy stop;
+  - a working limit or stop price rounds so that it never executes sooner than the client asked. It
+    rounds down for a buy limit and a sell stop, and up for a sell limit and a buy stop;
   - marks, quotes, indices, stress references and markout prices round towards zero.
 
   Quantities round towards zero. A position's take profit scales as the limit order that would
   close the position, and its stop loss as the stop order, so that neither fires sooner. A level
-  that rounds to zero, or that leaves the input bound, is removed, with the event
+  that rounds to zero, or that leaves the input limit, is removed, with the event
   `position_levels_removed` and the reason `split`.
 - The fraction that rounding removes from a position is closed at the post-split mark. Its profit
   or loss against the rounded entry price, rounded down and converted at the FX valuation mark,
@@ -271,7 +288,9 @@ that time, and keeps the record across restarts.
   past executions, and the age of each stored quote.
 
 **Quotes around a split.** While a split is pending, the market rejects every quote from its
-previous close onwards, and any quote stamped at or after its opening, because a venue may publish
-the new units during the closure. Once the split applies, the market rejects a quote stamped before
-the opening, and takes the first quote at the opening in the new units. After a failed split, the
-market rejects every quote, as [When an action fails](#when-an-action-fails) describes.
+previous close onwards. It also rejects any quote stamped at or after its opening, because a venue
+may publish the new units during the closure.
+
+Once the split applies, the market rejects a quote stamped before the opening, and takes the first
+quote at the opening in the new units. After a failed split, the market rejects every quote, as [When an action fails](#when-an-action-fails)
+describes.
