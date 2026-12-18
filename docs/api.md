@@ -2044,10 +2044,14 @@ by minutes. An authorisation that waits out the cap therefore has those minutes 
 checkpoint is a day old.
 
 Once an authorisation expires, its account asks for a new one. The new one proves against the same
-checkpoint and is not capped. A restart of the server, or a daily turn's handover, changes that. The
-restarted server, or the server of the member whose daily turn begins, proves every unpaid approval
-again at a checkpoint of its own. The new authorisation then waits for that checkpoint's window and,
-past the cap, until that checkpoint is a day old.
+checkpoint as the expired one, and the cap no longer applies to it. This also holds after the server
+restarts, or hands over to another member at a daily turn, because the server rebuilds the proof
+from the authorisation that it logged.
+
+A payout also holds `reproved: true` when the logged proof does not verify. The server then proves
+the approval again at the checkpoint that it holds when it restarts. The next authorisation waits
+for that checkpoint's challenge window. Past the cap, it also waits until that checkpoint is a day
+old. The field is absent otherwise.
 
 A client compares `uncapped_from` with the authorisation's `expires_at`. Block time may run ahead of
 the server's time, so an authorisation can expire before its checkpoint is a day old. It is then
