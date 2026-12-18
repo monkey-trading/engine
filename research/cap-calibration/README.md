@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Exposure-cap calibration
 
 The house is the engine's own account. It takes the other side of every trade, and starts with no
