@@ -4,7 +4,7 @@
 use crate::Fixed;
 use crate::corporate::Adjustment;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::market::QuoteCurrency;
 use crate::price::{Index, MAX_QUOTE_LEAD_MS, SourceQuote};
 use crate::protocol::ProtocolVersion;
@@ -13,7 +13,7 @@ use crate::types::MarketId;
 impl Engine {
     /// Before `V12`, stores venue quotes, then marks the market from them (`reprice`). From `V12`,
     /// `apply` stores them and brings every market to the sequenced time instead.
-    pub(crate) fn on_prices(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Vec<Event>) {
+    pub(crate) fn on_prices(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Events) {
         if self.store_quotes(market_id, quotes, events) {
             self.reprice(market_id, events);
         }
@@ -27,12 +27,7 @@ impl Engine {
     /// quote is refused unless its market stays open from its venue stamp to the sequenced time
     /// (`MarketState::in_session`), so no quote from outside the session it prices ever counts.
     /// Returns whether the market is listed.
-    pub(crate) fn store_quotes(
-        &mut self,
-        market_id: MarketId,
-        quotes: &[SourceQuote],
-        events: &mut Vec<Event>,
-    ) -> bool {
+    pub(crate) fn store_quotes(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Events) -> bool {
         let now = self.now;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
         let v21 = self.protocol_version >= ProtocolVersion::V21;
@@ -116,7 +111,7 @@ impl Engine {
 
     /// Marks a market from its stored quotes, as a price update does: if it is open with a valid
     /// index, processes it at that index (`process_indices`).
-    pub(crate) fn reprice(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn reprice(&mut self, market_id: MarketId, events: &mut Events) {
         self.refresh_session(market_id, events);
         let market = &self.markets[&market_id];
         if !market.open || self.params.is_none() {
@@ -134,7 +129,7 @@ impl Engine {
     /// a market whose pre-open window has ended, at its reopening. From `V21`, markets priced from
     /// futures roll first where a roll is due. Its cost per command grows with the listed markets,
     /// which only operator commands add.
-    pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Vec<Event>) {
+    pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Events) {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {
             self.roll_futures(events);
@@ -189,7 +184,7 @@ impl Engine {
     /// price. Each step runs over every market before the next: only once every mark is set does
     /// each marked market update its stress (before `V13`), then trigger its resting orders and, from
     /// `V79`, its levels, and then close-outs run in every market whose value moved.
-    fn process_indices(&mut self, indices: &[(MarketId, Index)], events: &mut Vec<Event>) {
+    fn process_indices(&mut self, indices: &[(MarketId, Index)], events: &mut Events) {
         let ids: Vec<MarketId> = indices.iter().map(|(id, _)| *id).collect();
         // The markets each index converts, apart from the FX market itself: those outside `indices`
         // are marked below from their own quotes, and those in it already have their index.

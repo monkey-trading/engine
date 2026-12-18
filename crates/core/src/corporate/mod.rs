@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::market::MarketSpec;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, AssetClass, MAX_STAMP_MS, MarketId, Millis};
@@ -109,7 +109,7 @@ impl Engine {
         &mut self,
         action: &CorporateAction,
         voted: bool,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V23 {
             return Err("corporate actions need protocol V23".into());

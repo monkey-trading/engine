@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::eip712::B256;
 use crate::election::Election;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::operator_bounds::NOTICE_MS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
@@ -120,7 +120,7 @@ impl Engine {
     /// address alone is refused (`refuse_handover`), so no handover clears the id, and the waiting elections
     /// whose time has come are taken in turn, each naming another address alone refused and each naming a pair
     /// (`V111`) handing it over (`Engine::due_elections_in_turn`).
-    pub(crate) fn apply_due_rotation(&mut self, ts: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn apply_due_rotation(&mut self, ts: Millis, events: &mut Events) {
         let refusing = self.refuses_address_only_handovers();
         if refusing && self.due_waiting_key(ts).is_some() {
             let (left, refusals) = self.due_elections_in_turn(ts);

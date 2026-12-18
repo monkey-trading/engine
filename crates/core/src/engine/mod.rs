@@ -1,7 +1,7 @@
 //! The engine state machine: `apply(sequenced command) -> events`.
 //!
-//! Single-threaded and deterministic. Time comes only from the sequencer's stamp. This file holds the state, dispatch,
-//! time, sessions, and USD valuation; house NAV and the exposure caps set from it live in `house.rs`; per-market state
+//! Single-threaded and deterministic. Time comes only from the sequencer's stamp. This file holds the state; `apply`
+//! runs a command's phases in `machine/`; house NAV and the exposure caps set from it live in `house.rs`; per-market state
 //! lives in `market.rs`, the engine's constructor and read accessors in `reads.rs`, venue prices and marks in `marks.rs`, funds in
 //! `funds.rs`, the rollover's financing in `financing/`, admin in `admin/`, stress levels in `stress.rs`, client
 //! request auth in `auth.rs`, session-key registrations and revocations in `session_keys.rs`, orders and pricing in
@@ -9,7 +9,7 @@
 //! MONKEY staking and USDC distributions in `staking.rs`, and the elected operator key in `election.rs`, and an
 //! account's equity and margin in `margin.rs`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 mod alone;
 mod house;
@@ -25,21 +25,18 @@ use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
-use crate::access::{AccessDeposit, AccessPolicy, CreditScreening, EligibilityClass, HeldDeposit};
+use crate::access::{AccessDeposit, AccessPolicy, EligibilityClass, HeldDeposit};
 use crate::account::Account;
-use crate::admin::{admin_event, push_admin_event};
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::{Award, AwardCap};
 use crate::benchmark::BenchmarkHistory;
 use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
-use crate::command::{Command, Sequenced};
 use crate::corporate::CorporateEntitlement;
 use crate::deposits::{CustodyCheckpoint, LegacyDeposit, RecordedDeposit, ReversedDeposits};
 use crate::election::OperatorElection;
 use crate::emissions::{EmissionLedger, Emissions, PeriodResult, TokenUnits};
-use crate::event::Event;
 use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
 pub(crate) use crate::markouts::Markout;
@@ -57,9 +54,9 @@ use crate::staking::{Staking, UsdcUnits};
 pub use crate::stress::{MoveBucket, StressState};
 use crate::sub_accounts::{SubAccount, SubAccountFactory};
 use crate::toxicity::{MarkoutSpread, ToxicityScore};
-use crate::tracked::{TrackedMap, TrackedSet};
+use crate::tracked::{TrackedMap, TrackedQueue, TrackedSet};
 use crate::turns::DailyTurns;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId, Millis, OrderId};
+use crate::types::{AccountId, MarketId, Millis, OrderId};
 use crate::volume_tier::AccountVolume;
 use crate::withdrawal::{QueuedWithdrawal, WithdrawalApproval};
 
@@ -82,7 +79,7 @@ pub struct Engine {
     pub(crate) global_stress_floor: usize,
     pub(crate) next_order_id: OrderId,
     pub(crate) next_rollover: Option<Millis>,
-    pub(crate) markouts: VecDeque<Markout>,
+    pub(crate) markouts: TrackedQueue<Markout>,
     pub(crate) last_seq: Option<u64>,
     pub(crate) now: Millis,
     // The fields below are left out of the encoding while they hold their defaults, so a log that
@@ -289,212 +286,4 @@ pub struct Engine {
     pub(crate) fill_times: Vec<Millis>,
     #[serde(skip)]
     pub(crate) markouts_seq: Option<u64>,
-}
-
-impl Engine {
-    /// Applies one sequenced command and returns the events it produced. A refused command is an
-    /// event, not an error; an error means the sequencer broke its own contract.
-    /// Error cases:
-    /// - `seq` is not exactly one more than the last applied (or 0 for the first)
-    /// - `ts` is earlier than the last applied
-    /// - `ts` is later than the end of 9999, the latest stamp the engine accepts
-    pub fn apply(&mut self, sequenced: &Sequenced) -> Result<Vec<Event>, SequenceError> {
-        let expected = self.last_seq.map_or(0, |n| n + 1);
-        if sequenced.seq != expected {
-            return Err(SequenceError::Gap { expected, got: sequenced.seq });
-        }
-        if sequenced.ts < self.now {
-            return Err(SequenceError::TimeReversed { last: self.now, got: sequenced.ts });
-        }
-        if sequenced.ts > MAX_STAMP_MS {
-            return Err(SequenceError::StampOutOfRange { seq: sequenced.seq, got: sequenced.ts });
-        }
-        debug_assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
-        self.ensure_hot_indexes();
-        self.derived = crate::derived::DerivedOutput::default();
-        self.fill_times.clear();
-        self.last_seq = Some(sequenced.seq);
-        let last_now = self.now;
-        self.now = sequenced.ts;
-        self.command_ms = sequenced.ts;
-        // From `V50` the time since the last command was served under the office it left, before
-        // this command's handover moves it.
-        self.accrue_time_in_office(last_now);
-        let mut events = Vec::new();
-        // From `V35` a rotation whose notice has run hands over before the command is authorised.
-        self.apply_due_rotation(sequenced.ts, &mut events);
-        // From `V51` a turn whose time has come hands over after any rotation, before authorisation.
-        self.apply_due_turn(sequenced.ts, &mut events);
-        // From `V47` the candidate seated moves with the key, before any distribution closes.
-        self.settle_operator_candidate();
-        // From `V40` a ceiling adoption whose notice has run applies before the command acts.
-        self.apply_due_ceiling(sequenced.ts);
-        // From `V54` each market's index is sampled at the grid points since the last command.
-        self.sample_markout_spreads(last_now);
-        self.count_binary_windows(last_now);
-
-        // From `V21`, a quote held across a closure could never count under the hours rules, so it
-        // drops before anything this command does: catch-up at an intermediate boundary, a close-out
-        // check, or an early outcome for a rejected batch or activation must never act on it.
-        if self.protocol_version >= ProtocolVersion::V21 {
-            self.drop_quotes_across_closures(last_now);
-        }
-        // From `V19`, a period the sequenced time has passed is final before anything this command
-        // does, so every effect of the command, market processing and rollovers included, belongs to
-        // the next period.
-        self.finalise_emissions(&mut events);
-        // From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`); from `V100` a
-        // command past more epochs than the bound accrues its share and closes nothing, and is deferred below.
-        let notes_behind = self.settle_notes(&mut events);
-        let staking_activation = sequenced.cmd.changes_staking_reserves(self.protocol_version);
-        if !staking_activation && !notes_behind {
-            self.finalise_staking(&mut events);
-        }
-        // From `V51` a turn taken, and from `V112` a resumption after a rollback, apply alone (`alone`).
-        if self.apply_alone(&sequenced.cmd, &mut events) {
-            return Ok(events);
-        }
-        let corporate = self.protocol_version >= ProtocolVersion::V23;
-        let mut corporate_margin = false;
-        let mut early_outcome = None;
-        if corporate {
-            let activation = sequenced.cmd.is_activation() || staking_activation;
-            // Install authenticated dated history before catch-up, without letting today's
-            // incoming quote price any earlier rollover or corporate boundary.
-            if sequenced.cmd.is_benchmark_batch() || activation {
-                let result = match &sequenced.cmd {
-                    Command::Admin(cmd) => self.unsigned_admin(cmd, &mut events),
-                    Command::SignedAdmin(req) => self.signed_admin(req, &mut events),
-                    Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut events),
-                    _ => unreachable!("benchmark batches and activations are admin commands"),
-                };
-                if staking_activation && result.is_ok() {
-                    self.finalise_staking(&mut events);
-                }
-                early_outcome = Some(admin_event(result));
-            }
-            // An activation, like a rejected benchmark batch, leaves every missed rollover and due
-            // corporate boundary to the next admitted command, which the node holds until the
-            // dated snapshot is in.
-            if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
-                self.check_filled_accounts(None, &mut events);
-                events.extend(early_outcome);
-                return Ok(events);
-            }
-            if notes_behind {
-                return Ok(self.defer_notes_catch_up(events, early_outcome));
-            }
-            // From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command,
-            // reporting the outcome of a benchmark batch already applied above. The boundaries it walked
-            // may have filled triggered orders and levels, whose accounts it checks first.
-            let Some(margin) = self.run_corporate_timeline(last_now, sequenced.ts, &mut events) else {
-                self.check_filled_accounts(None, &mut events);
-                events.extend(early_outcome);
-                return Ok(events);
-            };
-            corporate_margin = margin;
-        }
-        // From `V12`, a price command's quotes are stored first, then every market is brought to the
-        // sequenced time, so no fill or check, a rollover's included, acts on an index the market
-        // does not have at that time, or before it is processed.
-        let v12 = self.protocol_version >= ProtocolVersion::V12;
-        if v12 {
-            let priced = match &sequenced.cmd {
-                Command::Prices { market, quotes } => self.store_family_quotes(*market, quotes, &mut events),
-                _ => Vec::new(),
-            };
-            self.advance_markets(&priced, &mut events);
-        }
-        if corporate {
-            if corporate_margin {
-                self.check_all_closeouts(&mut events);
-            }
-            if self.next_rollover == Some(self.now) {
-                self.run_one_rollover(&mut events);
-            }
-        }
-        let benchmark_batch = self.protocol_version >= ProtocolVersion::V18 && sequenced.cmd.is_benchmark_batch();
-        let activating_dated_rates = sequenced.cmd.is_dated_rate_activation();
-        if !corporate && !benchmark_batch && !activating_dated_rates {
-            self.run_rollovers(&mut events);
-        }
-        if self.access_dispatch(&sequenced.cmd, &mut events) {
-            // The access-screened commands and the V24 raw-funding wraps are handled.
-        } else {
-            match &sequenced.cmd {
-                _ if early_outcome.is_some() => events.extend(early_outcome),
-                // From `V12` the quotes are stored and processed above.
-                Command::Prices { .. } if v12 => {}
-                Command::Prices { market, quotes } => self.on_prices(*market, quotes, &mut events),
-                Command::Tick => self.refresh_all_sessions(&mut events),
-                Command::Deposit { account, amount, chain_ref } => {
-                    self.deposit(*account, *amount, chain_ref, &mut events)
-                }
-                Command::CustodyFinalised(checkpoint) => self.advance_custody_checkpoint(*checkpoint, &mut events),
-                Command::CustodyDeposit(update) => self.update_deposit(update, CreditScreening::default(), &mut events),
-                Command::CustodyReorganisation { moves } => self.reorganise_deposits(moves, &mut events),
-                Command::Withdraw { account, amount, auth } => {
-                    self.withdraw(*account, *amount, auth.as_ref(), None, &mut events)
-                }
-                Command::HouseCapital { amount, chain_ref } => self.house_capital(*amount, chain_ref, &mut events),
-                Command::PlaceOrder(req) => self.place_order(req, None, &mut events),
-                Command::CancelOrder { account, order_id, auth } => {
-                    self.cancel_order(*account, *order_id, auth.as_ref(), &mut events)
-                }
-                Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), &mut events),
-                Command::Admin(cmd) => push_admin_event(self.unsigned_admin(cmd, &mut events), &mut events),
-                Command::SignedAdmin(req) => push_admin_event(self.signed_admin(req, &mut events), &mut events),
-                Command::ApplyProposal(voted) => push_admin_event(self.apply_proposal(voted, &mut events), &mut events),
-                Command::PassProposal(passed) => self.pass_proposal(passed, &mut events),
-                Command::ProveFault(fault) => self.prove_fault(fault, &mut events),
-                Command::Stake { account, amount, block, chain_ref } => {
-                    self.stake(*account, *amount, *block, chain_ref, &mut events)
-                }
-                Command::StakingProgress { block, block_hash, block_time, named_turn } => {
-                    self.staking_progress(*block, *block_hash, *block_time, *named_turn, &mut events)
-                }
-                Command::Unstake { account, amount, block, chain_ref } => {
-                    self.unstake(*account, *amount, *block, chain_ref, &mut events)
-                }
-                Command::Slash(slash) => self.slash_stake(slash, &mut events),
-                Command::SwitchRotation { enabled, election_cancelled, block, chain_ref } => {
-                    self.switch_rotation(*enabled, *election_cancelled, *block, chain_ref, &mut events)
-                }
-                Command::ElectOperator(election) => self.elect_operator(election, &mut events),
-                Command::InstallOperator(installation) => {
-                    self.install_operator(installation, &mut events);
-                    self.note_turns_drawn(&events);
-                }
-                Command::AdoptRotationSet(adoption) => self.adopt_rotation_set(adoption, &mut events),
-                Command::AssignTurn(assignment) => {
-                    self.assign_turn(assignment, &mut events);
-                    self.note_turns_drawn(&events);
-                }
-                Command::TurnTaken { turn, release } => self.take_turn(*turn, *release, &mut events),
-                Command::RegisterSessionKey { account, session_key, expires_at, auth } => {
-                    self.register_session_key(*account, *session_key, *expires_at, auth.as_ref(), &mut events)
-                }
-                Command::RevokeSessionKey { account, session_key, auth } => {
-                    self.revoke_session_key(*account, *session_key, auth.as_ref(), &mut events)
-                }
-                // The access variants always dispatch to `access_dispatch` first.
-                _ => unreachable!("access command dispatched above"),
-            }
-        }
-        if !corporate && benchmark_batch && events.contains(&Event::AdminApplied) {
-            self.run_rollovers(&mut events);
-        }
-        self.check_filled_accounts(Some(&sequenced.cmd), &mut events);
-        self.refresh_all_stress(&sequenced.cmd, &mut events);
-        // After the command, so a price arriving at the horizon is the one marked against.
-        self.process_markouts();
-        if self.protocol_version >= ProtocolVersion::V22 {
-            self.process_withdrawal_queue(&mut events);
-        }
-        self.process_notes(&mut events);
-        // From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, then the next ladders list.
-        self.settle_binaries(&sequenced.cmd, &mut events);
-        self.list_binaries(&mut events);
-        Ok(events)
-    }
 }

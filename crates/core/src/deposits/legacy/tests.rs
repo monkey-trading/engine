@@ -3,6 +3,7 @@
 use super::*;
 use crate::access::CreditScreening;
 use crate::deposits::{DepositStatus, DepositUpdate};
+use crate::event::Events;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -11,7 +12,7 @@ const TRADER: AccountId = AccountId([7; 20]);
 #[test]
 fn legacy_adoption_locks_principal_without_cash_and_only_finality_releases_it() {
     let (mut e, old, receipt) = legacy();
-    e.deposit(TRADER, cash(50), "dev:unrelated", &mut Vec::new());
+    e.deposit(TRADER, cash(50), "dev:unrelated", &mut Events::default());
     e.lock_legacy_deposits(std::slice::from_ref(&old)).unwrap();
     assert_eq!((e.accounts[&TRADER].balance, e.accounts[&TRADER].unfinalised_deposits), (cash(150), cash(100)));
     transition(&mut e, DepositUpdate::Credit { receipt: receipt.clone() });
@@ -31,7 +32,7 @@ fn independent_final_legacy_funds_release_without_unlocking_an_unresolved_credit
     second.tx_hash = B256::repeat_byte(3);
     second.amount = cash(50);
     let second_ref = format!("{}:{}", second.tx_hash, second.log_index);
-    e.deposit(TRADER, second.amount, &second_ref, &mut Vec::new());
+    e.deposit(TRADER, second.amount, &second_ref, &mut Events::default());
     let known = LegacyDeposit { chain_ref: second_ref, beneficiary: second.beneficiary, amount: second.amount };
     e.lock_legacy_deposits(&[old.clone(), known]).unwrap();
     transition(&mut e, DepositUpdate::Credit { receipt: second.clone() });
@@ -47,12 +48,12 @@ fn legacy_house_capital_and_mock_credits_are_distinct_and_apply_no_cash_twice() 
     receipt.tx_hash = B256::repeat_byte(4);
     receipt.beneficiary = DepositBeneficiary::House;
     let reference = format!("{}:{}", receipt.tx_hash, receipt.log_index);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     e.house_capital(receipt.amount, &reference, &mut events);
     let house =
         LegacyDeposit::from_command(&Command::HouseCapital { amount: receipt.amount, chain_ref: reference }, &events)
             .unwrap();
-    e.deposit(TRADER, cash(25), "dev:mock", &mut Vec::new());
+    e.deposit(TRADER, cash(25), "dev:mock", &mut Events::default());
     e.lock_legacy_deposits(&[old, house]).unwrap();
     assert_eq!((e.accounts[&TRADER].unfinalised_deposits, e.unfinalised_house_deposits), (cash(100), cash(100)));
     let house_cash = e.house_cash;
@@ -74,7 +75,7 @@ fn changed_or_missing_legacy_receipts_never_credit_again_or_release_the_lock() {
             e.apply_deposit_update(
                 &DepositUpdate::Credit { receipt: candidate },
                 CreditScreening::default(),
-                &mut Vec::new()
+                &mut Events::default()
             ),
             Err(DepositReject::ConflictingReceipt)
         );
@@ -132,7 +133,7 @@ fn legacy_receipt_amounts_are_committed_independently_of_the_aggregate_principal
         beneficiary: receipt.beneficiary,
         amount: receipt.amount,
     };
-    e.deposit(TRADER, second.amount, &second.chain_ref, &mut Vec::new());
+    e.deposit(TRADER, second.amount, &second.chain_ref, &mut Events::default());
     e.lock_legacy_deposits(&[old.clone(), second.clone()]).unwrap();
     let root = e.state_root();
     e.legacy_deposits.get_mut(&old.chain_ref).unwrap().amount = cash(99);
@@ -248,15 +249,15 @@ fn legacy() -> (Engine, LegacyDeposit, DepositReceipt) {
         beneficiary: receipt.beneficiary,
         amount: receipt.amount,
     };
-    e.deposit(TRADER, old.amount, &old.chain_ref, &mut Vec::new());
+    e.deposit(TRADER, old.amount, &old.chain_ref, &mut Events::default());
     (e, old, receipt)
 }
 
 fn transition(e: &mut Engine, update: DepositUpdate) -> Vec<Event> {
     let before = crate::deposits::tests::cash_total(e);
     e.last_seq = Some(e.last_seq.unwrap() + 1);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     e.apply_deposit_update(&update, CreditScreening::default(), &mut events).unwrap();
     crate::deposits::tests::assert_principal_delta(e, before, &events);
-    events
+    events.into_vec()
 }

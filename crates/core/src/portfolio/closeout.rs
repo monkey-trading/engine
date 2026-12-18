@@ -43,7 +43,7 @@ use crate::account::{Account, Position};
 use crate::closeout_index::Valuation;
 use crate::command::Command;
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::execution::{Exec, PriceGuard, profit_fee};
 use crate::fixed::Rounding;
 use crate::levels::FillCause;
@@ -136,12 +136,7 @@ impl CloseoutContext<'_> {
 
 impl Engine {
     /// Closes `account` out in `ctx`, step by step (`next_portfolio_step`), then settles any bad debt.
-    pub(crate) fn close_out_portfolio(
-        &mut self,
-        account: AccountId,
-        ctx: CloseoutContext<'_>,
-        events: &mut Vec<Event>,
-    ) {
+    pub(crate) fn close_out_portfolio(&mut self, account: AccountId, ctx: CloseoutContext<'_>, events: &mut Events) {
         let mut announced = false;
         'steps: while let Some(step) = self.next_portfolio_step(account, ctx) {
             if !announced {
@@ -351,14 +346,14 @@ impl Engine {
     /// that may follow a fill, so the set never outlives its command: a snapshot holds none. An admin
     /// `cmd`'s outcome, its last event so far, stays its last event; with no `cmd`, the outcome is still
     /// to come.
-    pub(crate) fn check_filled_accounts(&mut self, cmd: Option<&Command>, events: &mut Vec<Event>) {
+    pub(crate) fn check_filled_accounts(&mut self, cmd: Option<&Command>, events: &mut Events) {
         let accounts = std::mem::take(&mut self.filled_accounts);
         let level_bps = self.params.as_ref().map(|params| params.closeout_level_bps);
         let Some(level_bps) = level_bps.filter(|_| !accounts.is_empty() && self.portfolio_rules().is_some()) else {
             return;
         };
         let admin = matches!(cmd, Some(Command::Admin(_) | Command::SignedAdmin(_) | Command::ApplyProposal(_)));
-        let outcome = if admin { events.pop() } else { None };
+        let outcome = if admin { events.take_last() } else { None };
         for account in accounts {
             self.close_out_portfolio(account, CloseoutContext::Price { level_bps }, events);
         }

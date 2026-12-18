@@ -23,7 +23,7 @@ use crate::auth::RequestScope;
 use crate::command::{MAX_MULTI_LEGS, MIN_MULTI_LEGS, MultiLeg, MultiOrderRequest};
 use crate::eip712::multi_order_hash;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::execution::risk::{HouseTotals, LegFill};
 use crate::execution::{Exec, PriceGuard};
 use crate::levels::FillCause;
@@ -42,9 +42,9 @@ impl Engine {
     /// - a leg the market refuses as a single order is refused, but for its margin (see
     ///   `Engine::price`), or its house capacity
     /// - the account's equity after every leg below its initial requirement
-    pub(crate) fn multi_order(&mut self, req: &MultiOrderRequest, evidence: &AccessEvidence, events: &mut Vec<Event>) {
+    pub(crate) fn multi_order(&mut self, req: &MultiOrderRequest, evidence: &AccessEvidence, events: &mut Events) {
         let account = req.account;
-        let reject = |leg, reason, events: &mut Vec<Event>| {
+        let reject = |leg, reason, events: &mut Events| {
             events.push(Event::MultiOrderRejected { account, leg, reason });
         };
         if self.protocol_version < ProtocolVersion::V101 {
@@ -74,14 +74,14 @@ impl Engine {
             }
         }
 
-        let start = events.len();
+        let group = events.begin_group();
         let undo = self.begin_multi(account, req.legs.iter().map(|leg| leg.market));
         let mut filled = Vec::with_capacity(req.legs.len());
         for (index, leg) in req.legs.iter().enumerate() {
             match self.fill_leg(req, leg, events) {
                 Ok(done) => filled.push(done),
                 Err(reason) => {
-                    self.rollback_multi(undo, events, start);
+                    self.rollback_multi(undo, events, group);
                     return reject(Some(leg_index(index)), reason, events);
                 }
             }
@@ -91,12 +91,12 @@ impl Engine {
         if let Err(reason) =
             self.check_multi_margin(&self.accounts[&account], undo.account_before(), &fills, tier_margin)
         {
-            self.rollback_multi(undo, events, start);
+            self.rollback_multi(undo, events, group);
             return reject(None, reason, events);
         }
-        let group = self.last_seq.expect("a command being applied has a seq");
+        let seq = self.last_seq.expect("a command being applied has a seq");
         let legs = filled.iter().enumerate().map(|(index, (order_id, _))| (leg_index(index), *order_id)).collect();
-        events.insert(start, Event::MultiOrderAccepted { account, group, legs });
+        events.accept_group(group, Event::MultiOrderAccepted { account, group: seq, legs });
     }
 
     /// Prices, checks the house's caps for and books one leg as a market order of the account, as
@@ -109,7 +109,7 @@ impl Engine {
         &mut self,
         req: &MultiOrderRequest,
         leg: &MultiLeg,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(OrderId, LegFill), Reject> {
         self.refresh_session(leg.market, events);
         let house_bound = self.markets[&leg.market].spec.max_slippage_bps;

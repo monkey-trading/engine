@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use crate::eip712::B256;
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 
@@ -282,7 +282,7 @@ impl Engine {
     /// Mirrors the schedule's `RotationSetAdopted` event: records the set, and forgets each set no
     /// turn that has yet to end can draw from (`still_drawable`), but from `V71` the set that drew
     /// the turn in effect, and from `V72` those of refused turns (`prune_sets`).
-    pub(crate) fn adopt_rotation_set(&mut self, adoption: &RegistryRotationSet, events: &mut Vec<Event>) {
+    pub(crate) fn adopt_rotation_set(&mut self, adoption: &RegistryRotationSet, events: &mut Events) {
         let RegistryRotationSet { set, epoch, effective_at, ref members, block, ref chain_ref, .. } = *adoption;
         let members: Vec<SetMember> = members
             .iter()
@@ -356,7 +356,7 @@ impl Engine {
     /// mirrored set, or its turn is over, which credits it as refused; from `V71` a promotion of an
     /// ended turn that no later turn in effect superseded is not refused for that, and from `V72` the
     /// set of a turn's first refused assignment is kept for it.
-    pub(crate) fn assign_turn(&mut self, assignment: &RegistryTurn, events: &mut Vec<Event>) {
+    pub(crate) fn assign_turn(&mut self, assignment: &RegistryTurn, events: &mut Events) {
         let RegistryTurn { turn, set, position, reason, candidate, admin_key, block, ref chain_ref } = *assignment;
         let refusal = self.turns_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
@@ -406,7 +406,7 @@ impl Engine {
     /// it supersedes are dropped. From `V108`, once the operator's ML-DSA-65 key id is recorded, each due turn is
     /// taken in turn order instead, and each naming another address alone refused (`apply_due_turns_keeping_the_pair`).
     /// From `V111` a turn names its set's pair, which hands over.
-    pub(crate) fn apply_due_turn(&mut self, ts: Millis, events: &mut Vec<Event>) {
+    pub(crate) fn apply_due_turn(&mut self, ts: Millis, events: &mut Events) {
         let Some(due) = self.due_turn(ts) else { return };
         if self.refuses_address_only_handovers() {
             self.apply_due_turns_keeping_the_pair(due, ts, events);
@@ -427,7 +427,7 @@ impl Engine {
     }
 
     /// Records that this node's enclave, running `release`, took the turn in effect, `turn`.
-    pub(crate) fn take_turn(&mut self, turn: u64, release: B256, events: &mut Vec<Event>) {
+    pub(crate) fn take_turn(&mut self, turn: u64, release: B256, events: &mut Events) {
         let in_effect = self.daily_turns.in_effect;
         let reason = if self.protocol_version < ProtocolVersion::V51 {
             Some(format!("taking a turn needs protocol {:?}", ProtocolVersion::V51))

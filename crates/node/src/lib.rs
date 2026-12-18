@@ -38,6 +38,7 @@ pub mod log;
 mod log_check;
 mod log_heads;
 mod metrics;
+pub mod micro_steps;
 mod monitor;
 mod node;
 pub use node::{KeyStart, parse_launch_digest, run};

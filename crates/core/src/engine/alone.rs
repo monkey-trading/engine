@@ -5,12 +5,12 @@
 
 use crate::command::Command;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::Events;
 use crate::protocol::ProtocolVersion;
 
 impl Engine {
     /// Applies `cmd` if it is applied alone, returning whether it was.
-    pub(super) fn apply_alone(&mut self, cmd: &Command, events: &mut Vec<Event>) -> bool {
+    pub(crate) fn apply_alone(&mut self, cmd: &Command, events: &mut Events) -> bool {
         match cmd {
             Command::TurnTaken { turn, release } if self.protocol_version >= ProtocolVersion::V51 => {
                 self.take_turn(*turn, *release, events)

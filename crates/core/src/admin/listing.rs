@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::Events;
 use crate::futures::FuturesState;
 use crate::listing_bounds::ListingChange;
 use crate::market::MarketSpec;
@@ -26,12 +26,7 @@ impl Engine {
     /// Lists or relists `spec`'s market (`AdminCommand::UpsertMarket`).
     /// Error cases:
     /// - any error case of `check_listing`, or of `check_grid_fit` over the listing
-    pub(super) fn upsert_market(
-        &mut self,
-        spec: &MarketSpec,
-        voted: bool,
-        events: &mut Vec<Event>,
-    ) -> Result<(), String> {
+    pub(super) fn upsert_market(&mut self, spec: &MarketSpec, voted: bool, events: &mut Events) -> Result<(), String> {
         // From `V103` an underlying's relisting moves its knock-out markets' terms with it, all or nothing.
         if let Some(family) = self.knock_out_family(spec) {
             return self.relist_markets(&family, voted, events);
@@ -58,7 +53,7 @@ impl Engine {
         &mut self,
         specs: &[MarketSpec],
         voted: bool,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V81 {
             return Err(format!("relisting several markets at once needs protocol {:?}", ProtocolVersion::V81));
@@ -233,7 +228,7 @@ impl Engine {
     /// market's weekend gap, then its session, then the markets' processing, as a price update for a
     /// market others convert at or whose currency changed, and then, from `V6`, the close-out checks of
     /// each market's holders.
-    fn after_listings(&mut self, applied: &[(MarketId, bool)], events: &mut Vec<Event>) {
+    fn after_listings(&mut self, applied: &[(MarketId, bool)], events: &mut Events) {
         let ids: Vec<MarketId> = applied.iter().map(|(id, _)| *id).collect();
         self.relist_weekends(&ids, events);
         for (id, _) in applied {

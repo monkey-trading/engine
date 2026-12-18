@@ -1,0 +1,123 @@
+//! The state a micro-step's unit reads: each read of the engine's committed keyed collections, with how it read, which
+//! the witness a unit's proof needs follows from. An account's own parts are read through its key. The derived indexes
+//! record nothing: a step rebuilds them from the accounts its witness lists (`classes`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use crate::engine::Engine;
+use crate::tracked::ReadLog;
+
+/// How a read covered a collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadMode {
+    /// One key, present or not.
+    Key,
+    /// The entries in order, all or a range of them.
+    Iteration,
+    /// How many entries there are, or whether there are none.
+    Len,
+    /// The entry with the least key.
+    First,
+    /// The entry with the greatest key.
+    Last,
+}
+
+/// One read of a keyed collection of the state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Read {
+    pub collection: &'static str,
+    pub mode: ReadMode,
+    /// The key a key read named, as JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The entries the read covered: one for a key, first or last, none for a length, every one for an iteration.
+    pub entries: u64,
+}
+
+/// The reads of one unit, collection by collection, each collection's in the order the unit made them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct UnitReads {
+    pub reads: Vec<Read>,
+}
+
+impl UnitReads {
+    /// The entries the unit read: for each collection, the most any one iteration of it covered, or else its
+    /// distinct keys, and one for a first or last entry.
+    pub fn entries(&self) -> u64 {
+        let mut by_collection: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
+        for read in &self.reads {
+            let (widest, keys) = by_collection.entry(read.collection).or_default();
+            match read.mode {
+                ReadMode::Iteration => *widest = (*widest).max(read.entries),
+                ReadMode::Key | ReadMode::First | ReadMode::Last => {
+                    keys.insert(read.key.as_deref().unwrap_or(match read.mode {
+                        ReadMode::First => "first",
+                        _ => "last",
+                    }));
+                }
+                ReadMode::Len => {}
+            }
+        }
+        by_collection.values().map(|(widest, keys)| (*widest).max(keys.len() as u64)).sum()
+    }
+}
+
+impl Engine {
+    /// Each keyed collection of the state, by name, with its read log.
+    fn read_logs(&self) -> Vec<(&'static str, &ReadLog)> {
+        let mut logs = vec![
+            ("markets", self.markets.read_log()),
+            ("accounts", self.accounts.read_log()),
+            ("credited_refs", self.credited_refs.read_log()),
+            ("staking_refs", self.staking_refs.read_log()),
+            ("request_nonces", self.request_nonces.read_log()),
+            ("period_results", self.period_results.read_log()),
+            ("entitlements", self.entitlements.read_log()),
+            ("corporate_actions", self.corporate_actions.read_log()),
+            ("corporate_refs", self.corporate_refs.read_log()),
+            ("emission_ledgers", self.emission_ledgers.read_log()),
+            ("deposits", self.deposits.read_log()),
+            ("deposit_transactions", self.deposit_transactions.read_log()),
+            ("legacy_deposits", self.legacy_deposits.read_log()),
+            ("reversed_deposits", self.reversed_deposits.read_log()),
+            ("withdrawal_queue", self.withdrawal_queue.read_log()),
+            ("withdrawal_approvals", self.withdrawal_approvals.read_log()),
+            ("staked", self.staked.read_log()),
+            ("distributions", self.distributions.read_log()),
+            ("awards", self.awards.read_log()),
+            ("session_keys", self.session_keys.read_log()),
+            ("toxicity_scores", self.toxicity_scores.read_log()),
+            ("markout_spreads", self.markout_spreads.read_log()),
+            ("volumes", self.volumes.read_log()),
+            ("sub_accounts", self.sub_accounts.read_log()),
+            ("eligibility", self.eligibility.read_log()),
+            ("held_deposits", self.held_deposits.read_log()),
+            ("pending_deposits", self.pending_deposits.read_log()),
+            ("markouts", self.markouts.read_log()),
+        ];
+        if let Some(notes) = &self.notes {
+            logs.extend([("note_holdings", notes.holdings.read_log()), ("note_queue", notes.queue.read_log())]);
+        }
+        logs
+    }
+
+    /// Starts recording the reads of every keyed collection, for one unit.
+    pub(crate) fn start_reads(&self) {
+        self.read_logs().iter().for_each(|(_, log)| log.start());
+    }
+
+    /// Stops recording, returning the unit's reads, collection by collection.
+    pub(crate) fn take_reads(&self) -> UnitReads {
+        let reads = self
+            .read_logs()
+            .iter()
+            .flat_map(|(collection, log)| {
+                log.take().into_iter().map(|(mode, key, entries)| Read { collection, mode, key, entries })
+            })
+            .collect();
+        UnitReads { reads }
+    }
+}

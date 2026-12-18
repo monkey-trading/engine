@@ -38,7 +38,7 @@ use alloy_primitives::U256;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::operator_faults::WHOLE_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::staking::UsdcUnits;
@@ -159,7 +159,7 @@ impl Engine {
 
     /// Credits each part of the operator's share of the close of epoch `closed`, `share` USDC base units,
     /// reporting what a proven fault's haircut withheld from it, and returns the total credited.
-    pub(crate) fn credit_operator_shares(&mut self, share: u128, closed: u64, events: &mut Vec<Event>) -> u128 {
+    pub(crate) fn credit_operator_shares(&mut self, share: u128, closed: u64, events: &mut Events) -> u128 {
         let mut credited = 0;
         for (account, amount, withheld) in self.operator_shares(share) {
             if amount > 0 {

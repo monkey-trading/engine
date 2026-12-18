@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::AdminCommand;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::staking::UsdcUnits;
 use crate::types::{AccountId, Millis};
@@ -206,7 +206,7 @@ impl Engine {
         &mut self,
         proposal: u64,
         approval: &AwardApproval,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), String> {
         self.check_awards_version()?;
         check_award_vote(&AdminCommand::ApproveAward(approval.clone()))?;
@@ -246,7 +246,7 @@ impl Engine {
     /// Pays the queue from a close of `epoch` whose distributable excess is `excess` USDC base units, oldest
     /// award first, up to the cap in force, crediting each payment to its recipient's cumulative
     /// distribution; returns the total paid.
-    pub(crate) fn pay_awards(&mut self, excess: u128, epoch: u64, events: &mut Vec<Event>) -> u128 {
+    pub(crate) fn pay_awards(&mut self, excess: u128, epoch: u64, events: &mut Events) -> u128 {
         let mut left = self.award_cap().of(excess);
         let queue: Vec<u64> = self.awards.iter().filter(|(_, award)| award.owed() > 0).map(|(id, _)| *id).collect();
         let mut total = 0;

@@ -144,7 +144,6 @@ fn bands() -> Vec<SpreadTier> {
 #[test]
 fn the_boost_grows_the_weight_left_after_the_emission_debt() {
     use crate::emissions::{EmissionLedger, EmissionSchedule, Emissions, PERIOD_MS, TokenUnits};
-    use crate::event::Event;
     use crate::volume_tier::DayVolume;
 
     // A tier 2 account (the day cap of $5M on five days reaches its $25M) lost 50 in period 0 and owes
@@ -174,13 +173,10 @@ fn the_boost_grows_the_weight_left_after_the_emission_debt() {
     let result = engine.period_results.entry(account).or_default();
     (result.realised, result.losses) = (usd(-50), usd(50));
     *engine.emission_ledgers.entry(account).or_default() = EmissionLedger { earned: usd(0), debt: usd(10) };
-    let mut events = Vec::new();
-    engine.finalise_emissions(&mut events);
-    let weight = events.iter().find_map(|event| match event {
-        Event::EmissionAllocated { account: got, weight, .. } if *got == account => Some(*weight),
-        _ => None,
-    });
-    assert_eq!(weight, Some(usd(50)), "{events:?}");
+    let mut close = engine.open_emission_close().expect("the sequenced time has passed the period's end");
+    let result = engine.period_results.take_all().remove(&account).expect("the account's result");
+    engine.weigh_emission(account, &result, &mut close);
+    assert_eq!(close.weights, vec![(account, usd(50))]);
 }
 
 #[test]

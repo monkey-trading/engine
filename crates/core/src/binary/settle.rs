@@ -27,7 +27,7 @@ use super::{BinaryPayoutRow, BinarySettled, BinaryUnderlying};
 use crate::Fixed;
 use crate::command::Command;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis};
 
@@ -97,7 +97,7 @@ impl Engine {
     /// outcome over its holders' payouts, derives each payout's row, and removes the markets and the windows. From
     /// `V109` only a `Tick` settles, at most `MAX_BINARY_PAYOUTS_PER_COMMAND` holders, once every strike due is marked
     /// at what it pays.
-    pub(crate) fn settle_binaries(&mut self, cmd: &Command, events: &mut Vec<Event>) {
+    pub(crate) fn settle_binaries(&mut self, cmd: &Command, events: &mut Events) {
         if self.protocol_version < ProtocolVersion::V107 || self.binaries.windows.is_empty() {
             return;
         }
@@ -209,7 +209,7 @@ impl Engine {
         void: bool,
         average: Option<Fixed>,
         budget: &mut usize,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> bool {
         let spec = self.markets[&market].spec.binary.clone().expect("a due market is a binary");
         let yes = yes_wins(void, average, spec.strike);

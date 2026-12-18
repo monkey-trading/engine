@@ -17,7 +17,7 @@ fn a_move_whose_cash_cannot_be_represented_leaves_every_balance_and_receipt_as_i
     let receipts = [receipt(0, first), receipt(1, second)];
     for receipt in &receipts {
         e.last_seq = Some(e.last_seq.unwrap() + 1);
-        let mut events = Vec::new();
+        let mut events = Events::default();
         e.apply_deposit_update(
             &DepositUpdate::Credit { receipt: receipt.clone() },
             CreditScreening::default(),
@@ -47,7 +47,7 @@ fn a_move_whose_cash_cannot_be_represented_leaves_every_balance_and_receipt_as_i
         })
         .collect();
     e.last_seq = Some(e.last_seq.unwrap() + 1);
-    let mut events = Vec::new();
+    let mut events = Events::default();
     e.reorganise_deposits(&moves, &mut events);
     assert_eq!(
         events,

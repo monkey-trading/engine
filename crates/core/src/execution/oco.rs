@@ -14,7 +14,7 @@ use crate::auth::RequestScope;
 use crate::command::{OcoRequest, OrderKind, OrderRequest};
 use crate::eip712::oco_hash;
 use crate::engine::Engine;
-use crate::event::{CancelReason, Event, Reject};
+use crate::event::{CancelReason, Event, Events, Reject};
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -29,9 +29,9 @@ impl Engine {
     /// - a leg `Engine::validate_order` refuses, as a single order of its own would be, naming its
     ///   `client_id`
     /// - fewer than two resting-order slots free (`Engine::check_order_slots`), naming the second leg
-    pub(crate) fn place_oco(&mut self, req: &OcoRequest, evidence: &AccessEvidence, events: &mut Vec<Event>) {
+    pub(crate) fn place_oco(&mut self, req: &OcoRequest, evidence: &AccessEvidence, events: &mut Events) {
         let account = req.account;
-        let reject = |client_id, reason, events: &mut Vec<Event>| {
+        let reject = |client_id, reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id, reason });
         };
         if self.protocol_version < ProtocolVersion::V99 {
@@ -98,7 +98,7 @@ impl Engine {
 
     /// Cancels the partner of `removed`, an order that has just left `account`'s book, if it still rests,
     /// with an `OrderCancelled` naming `CancelReason::Linked`.
-    pub(crate) fn cancel_linked(&mut self, account: AccountId, removed: &RestingOrder, events: &mut Vec<Event>) {
+    pub(crate) fn cancel_linked(&mut self, account: AccountId, removed: &RestingOrder, events: &mut Events) {
         let Some(partner) = removed.link else { return };
         if self.remove_order(account, partner).is_some() {
             events.push(Event::OrderCancelled { account, order_id: partner, reason: CancelReason::Linked });

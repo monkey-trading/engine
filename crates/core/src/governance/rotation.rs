@@ -53,7 +53,7 @@ impl Engine {
     /// From `V56`, records a mirrored turn assignment the engine credited, accepted or refused, as a drawn
     /// turn, from `V65` naming the operator from its boundary, and an installation, which ends the drawn
     /// turns, as none.
-    pub(crate) fn note_turns_drawn(&mut self, events: &[Event]) {
+    pub(crate) fn note_turns_drawn<'a>(&mut self, events: impl IntoIterator<Item = &'a Event>) {
         if self.protocol_version < ProtocolVersion::V56 {
             return;
         }

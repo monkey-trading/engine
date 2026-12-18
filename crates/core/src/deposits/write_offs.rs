@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::deposits::{DepositBeneficiary, DepositReceipt};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -50,7 +50,7 @@ pub struct ReversedDeposit {
 impl Engine {
     /// Closes out the beneficiary of `receipt`, whose credited principal has just left its cash, having
     /// from `V83` first kept the deposit against the account for its next credit.
-    pub(crate) fn close_out_after_reversal(&mut self, receipt: &DepositReceipt, events: &mut Vec<Event>) {
+    pub(crate) fn close_out_after_reversal(&mut self, receipt: &DepositReceipt, events: &mut Events) {
         let Some(account) = self.keep_reversed_principal(receipt) else { return };
         self.close_out_after_balance_change(account, events);
     }
@@ -85,7 +85,7 @@ impl Engine {
     /// the same amount, releases it and repays the house the write-offs counted against it and the
     /// deposits kept after it, oldest first, up to its principal, taking that back out of the account's
     /// emission result. What is left of its own count passes to the deposit kept before it.
-    pub(crate) fn repay_write_off(&mut self, receipt: &DepositReceipt, events: &mut Vec<Event>) {
+    pub(crate) fn repay_write_off(&mut self, receipt: &DepositReceipt, events: &mut Events) {
         let DepositBeneficiary::Trader { account } = receipt.beneficiary else { return };
         if self.protocol_version < ProtocolVersion::V83 {
             return;

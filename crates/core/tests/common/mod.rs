@@ -16,6 +16,7 @@ pub mod house_loss;
 pub mod knock_out;
 pub mod launch_book;
 pub mod levels;
+pub mod micro;
 pub mod notes;
 pub mod oco;
 pub mod portfolio;

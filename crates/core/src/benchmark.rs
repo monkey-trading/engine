@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 
@@ -187,7 +187,7 @@ impl Engine {
 
     /// Records missing and stale observations, and their recovery, for every required benchmark. An
     /// observation more than five weekdays before the rollover's local date is stale, and still applies.
-    pub(crate) fn benchmark_status(&self, date: NaiveDate, events: &mut Vec<Event>) {
+    pub(crate) fn benchmark_status(&self, date: NaiveDate, events: &mut Events) {
         let mut markets = BTreeMap::<&str, Vec<MarketId>>::new();
         for (id, market) in self.markets.iter() {
             markets.entry(&market.spec.financing.benchmark).or_default().push(*id);

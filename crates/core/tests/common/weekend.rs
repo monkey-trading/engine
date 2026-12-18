@@ -120,6 +120,18 @@ pub fn genesis_with_params(
     gold_weekend_bps: i64,
     params: ProtocolParams,
 ) -> Harness {
+    genesis_listing(version, schedule, (oil_weekend_bps, gold_weekend_bps), params, &[])
+}
+
+/// `genesis_with_params`, listing also crypto markets of `extra` ids, each as BTC-USD is listed but for its id and
+/// symbol, with the close-spread ceiling of BTC-USD.
+pub fn genesis_listing(
+    version: ProtocolVersion,
+    schedule: Schedule,
+    (oil_weekend_bps, gold_weekend_bps): (i64, i64),
+    params: ProtocolParams,
+    extra: &[MarketId],
+) -> Harness {
     let mut h = Harness::empty();
     h.admin(AdminCommand::SetClientAuth(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT }));
     h.admin(AdminCommand::SetOperator(operator()));
@@ -156,9 +168,18 @@ pub fn genesis_with_params(
     let nikkei = commodity(NIKKEI, "JP225", globex(vec![]), NIKKEI_WEEKEND_BPS);
     let nikkei = MarketSpec { quote_currency: yen, asset_class: AssetClass::Index, ..nikkei };
     h.admin(AdminCommand::UpsertMarket(listed(nikkei)));
+    let btc = h.engine.markets()[&BTC].spec.clone();
+    for id in extra {
+        h.admin(AdminCommand::UpsertMarket(MarketSpec { id: *id, symbol: format!("C{id}-USD"), ..btc.clone() }));
+    }
     h.cmd(Command::HouseCapital { amount: h.house_capital, chain_ref: "genesis".into() });
     let mut entries = ceilings();
     entries.extend([OIL, GOLD, USDJPY, NIKKEI].map(|market| CloseSpreadCeiling { market, max_close_spread_bps: 25 }));
+    let btc_ceiling = entries.iter().find(|entry| entry.market == BTC).map(|entry| entry.max_close_spread_bps);
+    entries.extend(extra.iter().map(|market| CloseSpreadCeiling {
+        market: *market,
+        max_close_spread_bps: btc_ceiling.expect("BTC-USD has a ceiling"),
+    }));
     h.admin(AdminCommand::SetCloseSpreadCeilings { ceilings: entries });
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 }));
     h

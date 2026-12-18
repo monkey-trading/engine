@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::futures::FuturesState;
 use crate::levels::TrailPeaks;
@@ -130,7 +130,7 @@ impl Engine {
     /// Refreshes every market's session, so opens and closes fire even without price traffic.
     /// From `V112` a closure since every session was last brought up reads as shut first, so the market reopens
     /// through a window (`Engine::enter_crossed_closures`), and the time is kept (`Engine::sessions_at`).
-    pub(crate) fn refresh_all_sessions(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn refresh_all_sessions(&mut self, events: &mut Events) {
         self.enter_crossed_closures(events);
         let ids: Vec<MarketId> = self.markets.keys().copied().collect();
         for market_id in ids {
@@ -198,7 +198,7 @@ impl Engine {
     /// open cleared the market's move window; from `V17` the window survives the halt, so prices
     /// observed within it before the halt still count after the reopening. From `V112` a market reads
     /// as shut while its pre-open window runs (`Engine::refresh_pre_open`).
-    pub(crate) fn refresh_session(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn refresh_session(&mut self, market_id: MarketId, events: &mut Events) {
         let now = self.now;
         let Some(market) = self.markets.get(&market_id) else { return };
         let scheduled =
@@ -231,7 +231,7 @@ impl Engine {
     /// none of them predates the closure. From `V33`, a gap longer than the market's freshness window
     /// checks for a closure only within that window after `last_now` and at `now`: later, every quote
     /// held from before the gap is stale and cannot price, at `now` or at a catch-up boundary between.
-    pub(super) fn drop_quotes_across_closures(&mut self, last_now: Millis) {
+    pub(crate) fn drop_quotes_across_closures(&mut self, last_now: Millis) {
         let now = self.now;
         let bounded = self.protocol_version >= ProtocolVersion::V33;
         let ids: Vec<MarketId> = self

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::Fixed;
 use crate::engine::{Engine, MarketState};
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::market::MarketSpec;
 use crate::notes::NOTES_MARKET;
 use crate::types::{AssetClass, MarketId, Millis};
@@ -73,7 +73,7 @@ impl Engine {
     /// Lists, for each underlying and expiry kind the parameters name, the ladder expiring at the first expiry that
     /// can still trade, once none is listed for it and the underlying has an index and a volatility level in force.
     /// A ladder is fixed for its life; a weekly's lists with the daily step its week's dailies then keep.
-    pub(crate) fn list_binaries(&mut self, events: &mut Vec<Event>) {
+    pub(crate) fn list_binaries(&mut self, events: &mut Events) {
         let Some(params) = self.binary_params().cloned() else { return };
         for terms in &params.underlyings {
             let level = self.binaries.levels.get(&terms.market).filter(|level| level.fresh(terms, self.now));
@@ -143,7 +143,7 @@ impl Engine {
         terms: &BinaryExpiry,
         expiry_ms: Millis,
         ladder: &Ladder,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let base = self.markets[&underlying].spec.clone();
         let listed = self.markets.values().filter(|market| market.spec.binary.is_some()).count();

@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::fixed::Rounding;
 use crate::params::StressLevel;
 use crate::protocol::ProtocolVersion;
@@ -144,7 +144,7 @@ impl Engine {
     /// From `V62`, records the trading result at house NAV `nav` in the current slot, drops the slots
     /// before the window's start, and emits `HouseLossChanged` when the level the loss sets changed.
     /// Runs after every command, at the NAV the stress readings take.
-    pub(crate) fn record_house_loss(&mut self, nav: Fixed, events: &mut Vec<Event>) {
+    pub(crate) fn record_house_loss(&mut self, nav: Fixed, events: &mut Events) {
         if self.protocol_version < ProtocolVersion::V62 {
             return;
         }

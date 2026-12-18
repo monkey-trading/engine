@@ -1,7 +1,7 @@
 //! Firing levels: on each price in their market, and when an entry's fill attaches them.
 
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::execution::PriceGuard;
 use crate::levels::{FillCause, LevelKind};
 use crate::protocol::ProtocolVersion;
@@ -20,14 +20,14 @@ impl Engine {
     /// fill, so each level fires on the price its fill pays; a fill that moves the stress level starts
     /// the round again from the first account, as every closing price has moved. Nothing fires while the
     /// market cannot trade.
-    pub(crate) fn trigger_levels(&mut self, market: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn trigger_levels(&mut self, market: MarketId, events: &mut Events) {
         self.trigger_levels_of(market, false, events);
     }
 
     /// `trigger_levels`, or from `V97` with `guaranteed_only` only the guaranteed stops: a price fires them
     /// before its resting orders fill, so units such an order buys at a gap price never inherit a guarantee
     /// the price had already reached.
-    pub(crate) fn trigger_levels_of(&mut self, market: MarketId, guaranteed_only: bool, events: &mut Vec<Event>) {
+    pub(crate) fn trigger_levels_of(&mut self, market: MarketId, guaranteed_only: bool, events: &mut Events) {
         if self.protocol_version < ProtocolVersion::V79 || self.trigger_mid(market).is_none() {
             return;
         }
@@ -64,7 +64,7 @@ impl Engine {
     /// From `V112`, the levels in `market` the closing price of their position reaches at the live index, each with
     /// its place in sequence order (`PositionLevels::sequence`, 0 for levels set before it), for a reopening to fire
     /// among its reduce-only orders (`Engine::reopen`). The market's trails follow the index first, as on any price.
-    pub(crate) fn reached_levels(&mut self, market: MarketId, events: &mut Vec<Event>) -> Vec<(OrderId, AccountId)> {
+    pub(crate) fn reached_levels(&mut self, market: MarketId, events: &mut Events) -> Vec<(OrderId, AccountId)> {
         let Some(mid) = self.trigger_mid(market) else { return Vec::new() };
         self.ensure_hot_indexes();
         self.sync_market_trails(market);
@@ -85,7 +85,7 @@ impl Engine {
 
     /// From `V79`, fires a level of `account`'s position in `market` its closing price reaches now, after
     /// an entry's fill attached them or at its turn in a reopening, at the stress level the market's inputs set now.
-    pub(crate) fn check_attached_levels(&mut self, account: AccountId, market: MarketId, events: &mut Vec<Event>) {
+    pub(crate) fn check_attached_levels(&mut self, account: AccountId, market: MarketId, events: &mut Events) {
         if self.trigger_mid(market).is_none() {
             return;
         }
@@ -98,7 +98,7 @@ impl Engine {
 
     /// Closes `account`'s whole position in `market` on its `kind` level: a stop loss at the closing price
     /// that reached it, a take profit at its level or better. The fill removes both levels.
-    fn fire_level(&mut self, account: AccountId, market: MarketId, kind: LevelKind, events: &mut Vec<Event>) {
+    fn fire_level(&mut self, account: AccountId, market: MarketId, kind: LevelKind, events: &mut Events) {
         let pos = self.accounts[&account].positions[&market];
         let levels = self.accounts[&account].levels[&market];
         let price = self.level_price(market, &levels, kind).expect("a reached level is set");

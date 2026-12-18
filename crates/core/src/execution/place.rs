@@ -4,7 +4,7 @@
 use crate::account::RestingOrder;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::execution::{Exec, PriceGuard, Priced};
 use crate::levels::FillCause;
 use crate::types::OrderId;
@@ -23,7 +23,7 @@ impl Engine {
         order_id: OrderId,
         cause: FillCause,
         waited: bool,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), Reject> {
         let OrderKind::Market { quoted, max_slippage_bps } = req.kind else {
             unreachable!("only a market order fills at once")
@@ -62,7 +62,7 @@ impl Engine {
         req: &OrderRequest,
         order_id: OrderId,
         link: Option<OrderId>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let order = RestingOrder {
             order_id,

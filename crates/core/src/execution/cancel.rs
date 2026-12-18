@@ -5,7 +5,7 @@ use crate::account::RestingOrder;
 use crate::auth::{RequestAuth, RequestScope};
 use crate::eip712::{cancel_all_hash, cancel_hash};
 use crate::engine::Engine;
-use crate::event::{CancelReason, Event, Reject};
+use crate::event::{CancelReason, Event, Events, Reject};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, OrderId};
 
@@ -16,7 +16,7 @@ impl Engine {
         account: AccountId,
         order_id: OrderId,
         auth: Option<&RequestAuth>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         if let Err(reason) = self.authorise(account, auth, RequestScope::Trade, |domain, auth| {
             cancel_hash(domain, account, order_id, auth.nonce, auth.expires_at)
@@ -37,8 +37,8 @@ impl Engine {
     /// Error cases:
     /// - before `V44`
     /// - the signature, nonce, or request expiry fails (see `Engine::authorise`)
-    pub(crate) fn cancel_all(&mut self, account: AccountId, auth: Option<&RequestAuth>, events: &mut Vec<Event>) {
-        let reject = |reason, events: &mut Vec<Event>| {
+    pub(crate) fn cancel_all(&mut self, account: AccountId, auth: Option<&RequestAuth>, events: &mut Events) {
+        let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id: 0, reason });
         };
         if self.protocol_version < ProtocolVersion::V44 {

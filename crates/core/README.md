@@ -36,6 +36,10 @@ The other entry points are on `Engine` too:
   `src/merkle/mod.rs` documents it.
 - `Engine::quote` prices an order with the same functions that execute it, without changing state.
 - `Engine::exit_proof` builds the proof that an account presents to the vault's exit.
+- `Engine::step` runs one unit of a command, such as one account of the MONKEY emission close, from a
+  committed machine state: the state the root commits and a `Continuation` holding everything else a later unit
+  reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
+  `apply` runs the same units, all in one call.
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under
@@ -62,7 +66,7 @@ server against a root without trusting the server.
 
 | Area | Modules | Responsibility |
 | --- | --- | --- |
-| State and dispatch | `engine/`, `command/`, `event/`, `account`, `market/`, `params/`, `types` | The engine's state, the commands it accepts, the events and refusals it returns, accounts, market listings and protocol parameters |
+| State and dispatch | `engine/`, `machine/`, `command/`, `event/`, `account`, `market/`, `params/`, `types` | The engine's state, a command's phases as resumable units with the continuation between them, the commands it accepts, the events and refusals it returns, accounts, market listings and protocol parameters |
 | Prices and calendars | `price`, `marks`, `session/`, `pre_open/`, `futures`, `benchmark`, `corporate/`, `options/`, `binary/` | The multi-venue reference price, marks, trading hours, the pre-open window a market reopens through at each open and after a rollback, at one price, futures rolls, dated benchmark rates, dividends and splits, option series, whose mark the engine derives from an underlying's index, a volatility surface and time, and binary options, yes/no bets the engine lists in ladders and settles on the index's average |
 | Orders and charges | `execution/`, `spread_tier/`, `close_spread`, `stress`, `holding_fee/`, `volume_tier/`, `levels/`, `guaranteed_stop/`, `knock_out/` | Order placement and execution, spread bands, the closing spread cap, stress levels, the profit fee, volume tiers, take profit and stop loss, guaranteed stops and knock-outs |
 | Risk | `closeout`, `closeout_index/`, `weekend/`, `portfolio/`, `house_loss/`, `hot_indexes/` | Margin and close-out, weekend margin, portfolio margin, which close-outs read from `V81` and new risk and withdrawals from `V84`, the house loss trigger, and the indexes that find the accounts and orders a price affects |
@@ -96,7 +100,9 @@ This command runs the unit, protocol and property tests. CI also runs two of the
 aarch64 Linux, because they guard replay:
 
 - `cargo test -p engine-core --test reference_logs` replays every log in `tests/reference/` and
-  fails at the first sequence number whose state root differs from the committed one.
+  fails at the first sequence number whose state root differs from the committed one. It replays
+  each log again unit by unit, each unit resumed from the continuation's encoding with every field
+  the root leaves out dropped and rebuilt, to the same roots, events and entry digests.
   `scripts/check-reference-logs.sh` fails a branch that changes, renames or deletes one of them.
 - `cargo test -p engine-core --test invariants` runs 1,024 generated sessions from a fixed seed and
   checks the accounting invariants after every command.

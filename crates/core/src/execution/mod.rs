@@ -21,7 +21,7 @@ use crate::auth::RequestScope;
 use crate::command::{OrderKind, OrderRequest};
 use crate::eip712::order_hash;
 use crate::engine::Engine;
-use crate::event::{Event, Fill, Reject};
+use crate::event::{Event, Events, Fill, Reject};
 use crate::fixed::Rounding;
 use crate::guaranteed_stop::NamedStop;
 use crate::holding_fee;
@@ -83,13 +83,8 @@ impl Engine {
     /// Authorises the request, then fills a market order now or rests a limit or stop order,
     /// emitting acceptance or rejection. A resting order is checked against the live price at once:
     /// from `V14` only that order, and before `V14` the market's whole book.
-    pub(crate) fn place_order(
-        &mut self,
-        req: &OrderRequest,
-        evidence: Option<&AccessEvidence>,
-        events: &mut Vec<Event>,
-    ) {
-        let reject = |reason, events: &mut Vec<Event>| {
+    pub(crate) fn place_order(&mut self, req: &OrderRequest, evidence: Option<&AccessEvidence>, events: &mut Events) {
+        let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
         };
         if let Err(reason) = crate::guaranteed_stop::check_no_guaranteed_trail(req.guaranteed_stop, req.trail_bps) {
@@ -120,8 +115,8 @@ impl Engine {
     /// booked as `cause`. Emits acceptance or rejection, as `place_order` does after those checks. From
     /// `V79` a market order's levels are checked against its priced fill before it is booked, and the
     /// position the fill leaves on the order's side takes them.
-    fn place_validated(&mut self, req: &OrderRequest, cause: FillCause, events: &mut Vec<Event>) {
-        let reject = |reason, events: &mut Vec<Event>| {
+    fn place_validated(&mut self, req: &OrderRequest, cause: FillCause, events: &mut Events) {
+        let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
         };
         self.refresh_session(req.market, events);
@@ -162,7 +157,7 @@ impl Engine {
     ///   the risk the fill adds
     /// - from `V84`, while a grid applies, not enough margin for the requirement a fill that only reduces
     ///   raises, unless `exec` is one margin never refuses (`Exec::close_checked`)
-    pub(crate) fn execute(&mut self, exec: Exec, events: &mut Vec<Event>) -> Result<Fill, Reject> {
+    pub(crate) fn execute(&mut self, exec: Exec, events: &mut Events) -> Result<Fill, Reject> {
         self.execute_checked(exec, events, |_, _, _| Ok(()))
     }
 
@@ -174,7 +169,7 @@ impl Engine {
     pub(crate) fn execute_checked(
         &mut self,
         exec: Exec,
-        events: &mut Vec<Event>,
+        events: &mut Events,
         check: impl FnOnce(&Self, &Priced, Option<i64>) -> Result<(), Reject>,
     ) -> Result<Fill, Reject> {
         if self.protocol_version >= ProtocolVersion::V13 {
@@ -213,7 +208,7 @@ impl Engine {
     /// off any balance the account can no longer cover, and from `V81`, while a grid applies, notes the
     /// account of a fill but a close-out's for the check once the command's fills are done
     /// (`Engine::note_filled`).
-    pub(crate) fn after_fill(&mut self, fill: Fill, cause: FillCause, events: &mut Vec<Event>) {
+    pub(crate) fn after_fill(&mut self, fill: Fill, cause: FillCause, events: &mut Events) {
         let (account, market, side, qty, position) = (fill.account, fill.market, fill.side, fill.qty, fill.position);
         self.fill_times.push(self.now);
         events.push(Event::Fill(fill));

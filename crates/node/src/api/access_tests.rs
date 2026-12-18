@@ -13,6 +13,7 @@ mod knock_outs;
 mod levels;
 mod levels_scenario;
 mod margin_discount;
+mod micro_steps;
 mod portfolio_margin;
 mod pre_deposit;
 mod pre_deposit_budgets;

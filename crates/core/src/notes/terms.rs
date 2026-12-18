@@ -14,7 +14,7 @@
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::notes::{
     BOOST_BPS, COUPON_BPS, COVERAGE_BPS, MAX_BOOSTS, MAX_CUT_NOTICE_MS, NOTES_MARKET, NoteTerms, NoteTermsSet,
     REDEMPTION_NOTICE_MS, SeniorNotes, WaitingTerms,
@@ -76,7 +76,7 @@ impl Engine {
     /// - once any account or reference is credited
     /// - terms `check_note_terms` refuses
     /// - a market listed at the notes' market id
-    pub(crate) fn init_notes(&mut self, terms: &NoteTerms, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn init_notes(&mut self, terms: &NoteTerms, events: &mut Events) -> Result<(), String> {
         self.check_notes_version()?;
         self.check_notes_market()?;
         if self.notes.is_some() {
@@ -97,7 +97,7 @@ impl Engine {
     /// - before `V95`
     /// - terms `check_note_terms` refuses
     /// - starting the notes with a market listed at their market id
-    pub(crate) fn set_note_terms(&mut self, terms: &NoteTerms, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn set_note_terms(&mut self, terms: &NoteTerms, events: &mut Events) -> Result<(), String> {
         self.check_notes_version()?;
         check_note_terms(terms)?;
         if self.notes.is_none() {
@@ -128,7 +128,7 @@ impl Engine {
     /// From `V95`, before every command acts (`by` the command's time) and at each epoch's end the notes accrue to
     /// (`by` that end): puts a waiting change of terms in force once its time has come by `by`, after accruing every
     /// holding to that time under the terms it replaces. Returns what that accrual added to the claims.
-    pub(crate) fn apply_waiting_terms(&mut self, by: Millis, events: &mut Vec<Event>) -> Fixed {
+    pub(crate) fn apply_waiting_terms(&mut self, by: Millis, events: &mut Events) -> Fixed {
         if self.protocol_version < ProtocolVersion::V95 {
             return Fixed::ZERO;
         }
@@ -146,7 +146,7 @@ impl Engine {
 
     /// Starts the notes under `terms`, with nothing held, their first accrual at the end of the staking epoch now
     /// falls in.
-    fn start_notes(&mut self, terms: &NoteTerms, events: &mut Vec<Event>) {
+    fn start_notes(&mut self, terms: &NoteTerms, events: &mut Events) {
         let accrued_epochs = self.staking.as_ref().map_or(0, |staking| staking.config.epochs_elapsed(self.now));
         self.notes = Some(SeniorNotes {
             terms: terms.clone(),

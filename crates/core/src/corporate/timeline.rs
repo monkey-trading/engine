@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::corporate::{Adjustment, MAX_CATCH_UP_BOUNDARIES};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
@@ -61,7 +61,7 @@ impl Engine {
         &mut self,
         previous: Millis,
         target: Millis,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Option<bool> {
         self.now = previous;
         let bounded = self.protocol_version >= ProtocolVersion::V33;

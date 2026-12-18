@@ -60,7 +60,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::Fixed;
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 mod close;
@@ -276,7 +276,7 @@ impl Engine {
         block_hash: alloy_primitives::B256,
         block_time: Option<Millis>,
         named_turn: Option<Option<Millis>>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let reached = self.staking.as_ref().and_then(|staking| staking.completed_through).and_then(|c| c.time);
         let valid = self.protocol_version >= ProtocolVersion::V27
@@ -363,7 +363,7 @@ impl Engine {
         amount: TokenUnits,
         block: u64,
         chain_ref: &str,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let total = self.staked.get(&account).copied().unwrap_or_default().0.checked_add(amount.0);
         let staked_total = self.staking.as_ref().and_then(|staking| staking.staked_total);
@@ -401,7 +401,7 @@ impl Engine {
         amount: TokenUnits,
         block: u64,
         chain_ref: &str,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         if self.remove_stake(account, amount, block, chain_ref, events) {
             events.push(Event::Unstaked { account, amount });
@@ -418,7 +418,7 @@ impl Engine {
         amount: TokenUnits,
         block: u64,
         chain_ref: &str,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> bool {
         let reason = if self.staking.is_none() {
             Some(crate::event::Reject::StakingNotInitialised)

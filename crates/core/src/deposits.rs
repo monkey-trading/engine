@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::access::{CreditScreening, UncreditedReceipt};
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::types::AccountId;
 mod cash;
 mod conflicts;
@@ -167,7 +167,7 @@ impl Engine {
     }
 
     /// Records the finalised frontier after every receipt below it has settled.
-    pub(crate) fn advance_custody_checkpoint(&mut self, checkpoint: CustodyCheckpoint, events: &mut Vec<Event>) {
+    pub(crate) fn advance_custody_checkpoint(&mut self, checkpoint: CustodyCheckpoint, events: &mut Events) {
         self.ensure_hot_indexes();
         let pending_below =
             self.hot_indexes.as_ref().expect("indexes initialised").pending_deposits.first().is_some_and(|reference| {
@@ -225,7 +225,7 @@ impl Engine {
         &mut self,
         update: &DepositUpdate,
         screening: CreditScreening<'_>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let result = if self.deposit_finality_enabled() {
             self.apply_deposit_update(update, screening, events)
@@ -246,7 +246,7 @@ impl Engine {
         &mut self,
         update: &DepositUpdate,
         screening: CreditScreening<'_>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), DepositReject> {
         let receipt = update.subject();
         self.check_subject(receipt)?;
@@ -391,7 +391,7 @@ impl Engine {
         status: DepositStatus,
         principal_delta: Fixed,
         uncredited: Option<UncreditedReceipt>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Result<(), DepositReject> {
         self.ensure_hot_indexes();
         if status != DepositStatus::Reversed {

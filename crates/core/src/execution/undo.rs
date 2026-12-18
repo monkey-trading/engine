@@ -13,7 +13,7 @@ use crate::account::Account;
 use crate::deposits::ReversedDeposits;
 use crate::emissions::PeriodResult;
 use crate::engine::{Engine, Markout};
-use crate::event::Event;
+use crate::event::{Events, Group};
 use crate::levels::TrailPeaks;
 use crate::stress::StressState;
 use crate::toxicity::HORIZON_MS;
@@ -96,11 +96,11 @@ impl Engine {
         }
     }
 
-    /// Puts back what `undo` kept, drops the events from `start` on, and re-derives each index the legs
+    /// Puts back what `undo` kept, drops the events of `group`, and re-derives each index the legs
     /// moved from the restored state.
-    pub(super) fn rollback_multi(&mut self, undo: MultiUndo, events: &mut Vec<Event>, start: usize) {
+    pub(super) fn rollback_multi(&mut self, undo: MultiUndo, events: &mut Events, group: Group) {
         let MultiUndo { account, before, markets, house_cash, next_order_id, .. } = undo;
-        events.truncate(start);
+        events.discard_group(group);
         *self.accounts.get_mut(&account).expect("the account was credited when the order began") = before;
         self.house_cash = house_cash;
         self.next_order_id = next_order_id;

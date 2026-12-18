@@ -105,6 +105,10 @@ enum Cmd {
         /// Check every instruction's seal in full, as a copy of the log does, not only each run's first and last.
         #[arg(long)]
         every_seal: bool,
+        /// Then run every command again unit by unit, as a replay dispute dissects it: each to the events the log
+        /// holds and its entry's digest, each checkpoint to its root; print each command's units and largest read.
+        #[arg(long)]
+        micro_steps: bool,
         /// Threads that check command seals ahead of the replay with `--every-seal`, each range's with `--snapshots`;
         /// one per core when unset.
         #[arg(long, requires = "every_seal")]
@@ -302,6 +306,7 @@ fn main() -> anyhow::Result<()> {
             kds,
             root,
             every_seal,
+            micro_steps,
             replay_workers,
             snapshots,
             jobs,
@@ -389,7 +394,11 @@ fn main() -> anyhow::Result<()> {
                 &replayed.engine,
                 log.path(),
                 source.as_ref().map(|source| source.path()),
-            )
+            )?;
+            if micro_steps {
+                engine_node::micro_steps::run(log.path())?;
+            }
+            Ok(())
         }
         Cmd::Carry(args) => {
             init_logging("error")?;

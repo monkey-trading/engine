@@ -64,7 +64,7 @@ use crate::awards::check_award_vote;
 use crate::command::AdminCommand;
 use crate::eip712::B256;
 use crate::engine::Engine;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::market::Tier;
 use crate::notes::check_note_terms;
 use crate::operator_bounds::NOTICE_MS;
@@ -334,7 +334,7 @@ impl Engine {
     /// fast-path restriction applies at once, unless the rules refuse it, which credits it as refused.
     /// From `V65`, one passed while any set is in effect applies, and if the engine sees no rotation then
     /// it records a drawn turn naming the operator from now.
-    pub(crate) fn pass_proposal(&mut self, passed: &PassedProposal, events: &mut Vec<Event>) {
+    pub(crate) fn pass_proposal(&mut self, passed: &PassedProposal, events: &mut Events) {
         let PassedProposal { proposal, fast, command_hash: hash, ref command, block, ref chain_ref } = *passed;
         let refusal = if self.protocol_version < ProtocolVersion::V56 {
             Some(format!("parameter votes need protocol {:?}", ProtocolVersion::V56))
@@ -382,12 +382,7 @@ impl Engine {
     /// Error cases:
     /// - a command no normal vote may carry, or `MAX_PENDING_CHANGES` already waiting
     /// - an award or award cap `check_award_vote` refuses, or notes' terms `check_note_terms` refuses
-    fn schedule_change(
-        &mut self,
-        proposal: u64,
-        command: &AdminCommand,
-        events: &mut Vec<Event>,
-    ) -> Result<(), String> {
+    fn schedule_change(&mut self, proposal: u64, command: &AdminCommand, events: &mut Events) -> Result<(), String> {
         if !self.votes_carry(command) {
             return Err("a normal vote changes only the governed parameters, listings, toxicity weighting, close-spread ceilings, the access policy or the protocol version".into());
         }
@@ -415,7 +410,7 @@ impl Engine {
     ///   which it would otherwise undo, or a ceiling adoption while another waits, which it would replace
     /// - any error case of the command (`Engine::admin`), with the notices the vote's own replaces, or of
     ///   `Engine::approve_award`, `Engine::set_award_cap` and `Engine::set_note_terms`
-    pub(crate) fn apply_proposal(&mut self, voted: &VotedChange, events: &mut Vec<Event>) -> Result<(), String> {
+    pub(crate) fn apply_proposal(&mut self, voted: &VotedChange, events: &mut Events) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V56 {
             return Err(format!("parameter votes need protocol {:?}", ProtocolVersion::V56));
         }

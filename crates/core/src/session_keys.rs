@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{RequestAuth, RequestScope};
 use crate::eip712;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
@@ -138,7 +138,7 @@ impl Engine {
         session_key: AccountId,
         expires_at: Millis,
         auth: Option<&RequestAuth>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let rejected = |reason| Event::SessionKeyRejected { account, session_key, reason };
         if self.protocol_version < ProtocolVersion::V41 {
@@ -213,7 +213,7 @@ impl Engine {
         account: AccountId,
         session_key: AccountId,
         auth: Option<&RequestAuth>,
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) {
         let rejected = |reason| Event::SessionKeyRejected { account, session_key, reason };
         if self.protocol_version < ProtocolVersion::V41 {

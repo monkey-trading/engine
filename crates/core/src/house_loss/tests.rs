@@ -133,7 +133,7 @@ fn a_close_out_reads_the_loss_at_the_nav_now_and_never_pays_below_its_market() {
     engine.protocol_version = ProtocolVersion::V67;
     engine.params = Some(params(vec![level(None), level(None), level(Some(0))]));
     engine.markets.insert(1, market());
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.record_house_loss(usd(100), &mut events);
     assert_eq!((engine.house_loss_level(), engine.close_out_stress_level(1)), (0, 0));
     // The house falls behind with no command since: the level recorded is still 0, and the loss at the
@@ -163,7 +163,7 @@ fn opened(now: Millis, nav: i64) -> Engine {
 }
 
 fn record(engine: &mut Engine, nav: i64) {
-    let mut events = Vec::new();
+    let mut events = Events::default();
     engine.record_house_loss(usd(nav), &mut events);
     assert!(events.is_empty(), "no parameters, so no level: {events:?}");
 }

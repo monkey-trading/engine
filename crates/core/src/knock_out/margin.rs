@@ -8,7 +8,7 @@ use crate::Fixed;
 use crate::account::Account;
 use crate::engine::Engine;
 use crate::engine::MarketState;
-use crate::event::Event;
+use crate::event::{Event, Events};
 use crate::execution::{Exec, Priced};
 use crate::fixed::Rounding;
 use crate::guaranteed_stop::NamedStop;
@@ -47,7 +47,7 @@ impl Engine {
         &mut self,
         market: MarketId,
         quotes: &[SourceQuote],
-        events: &mut Vec<Event>,
+        events: &mut Events,
     ) -> Vec<MarketId> {
         if self.knock_out_spec(market).is_some() {
             let reason = "a knock-out market takes its underlying's quotes".into();
@@ -64,7 +64,7 @@ impl Engine {
                 .map(|(id, _)| *id)
                 .collect();
             for id in knock_outs {
-                if self.store_sampled_quotes(id, quotes, &mut Vec::new()) {
+                if self.store_sampled_quotes(id, quotes, &mut Events::default()) {
                     stored.push(id);
                 }
             }

@@ -18,7 +18,7 @@ use crate::auth::RequestScope;
 use crate::command::{CloseAllRequest, CloseEntry, OrderKind, OrderRequest};
 use crate::eip712::close_all_hash;
 use crate::engine::Engine;
-use crate::event::{Event, Reject};
+use crate::event::{Event, Events, Reject};
 use crate::levels::FillCause;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Side};
@@ -33,9 +33,9 @@ impl Engine {
     /// - the signature, nonce, or request expiry fails (see `Engine::authorise`), or access
     ///   screening refuses the account
     /// - no entries, more entries than listed markets, or a market named twice
-    pub(crate) fn close_all(&mut self, req: &CloseAllRequest, evidence: &AccessEvidence, events: &mut Vec<Event>) {
+    pub(crate) fn close_all(&mut self, req: &CloseAllRequest, evidence: &AccessEvidence, events: &mut Events) {
         let account = req.account;
-        let reject = |reason, events: &mut Vec<Event>| {
+        let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id: 0, reason });
         };
         if self.protocol_version < ProtocolVersion::V44 {
