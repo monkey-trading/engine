@@ -1842,8 +1842,8 @@ funds.
 Known limits:
 
 - While a daily turn is in effect whose set names two or more members, the enclave signs a
-  withdrawal only once a check by another member covers its approval. [The log check before
-  withdrawals](#the-log-check-before-withdrawals) describes it.
+  withdrawal only once a check by another member covers its approval.
+  [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
 - Every USDC payout that the vault makes depends on USDC's issuer. The payouts are withdrawals,
   distribution claims, exit claims, deposit refunds and the release of the house remainder.
 - Each payout reverts unless the vault's balance falls, and the recipient's rises, by exactly the
@@ -3146,8 +3146,8 @@ text `engine.hybrid.v1` and the digest.
 
 The vault records each signer epoch's pair, the enclave's address and its ML-DSA-65 key's id. It
 takes a checkpoint, or pays a withdrawal, only when the ECDSA signature recovers the epoch's address
-and then the ML-DSA signature verifies under the epoch's key. [The vault's
-governance](#the-vaults-governance) describes the vault's side.
+and then the ML-DSA signature verifies under the epoch's key.
+[The vault's governance](#the-vaults-governance) describes the vault's side.
 
 A trading server whose vault names its address with another key id serves only its attestation,
 under `signer_unregistered`. It does the same for another address, until the timelock installs its
