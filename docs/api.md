@@ -288,8 +288,8 @@ carries the session key's own next nonce, which the same route returns for the s
 address.
 
 A request whose nonce is not the signing key's next is refused with 409 and
-`{"error": "invalid nonce", "expected": <n>}`. Once a request reaches the log, it uses its nonce,
-even if the engine then rejects it, so the same signed request can never take effect twice.
+`{"error": "invalid nonce", "expected": <n>}`. A request uses its nonce once it reaches the log,
+even if the engine then rejects it. The same signed request can therefore never take effect twice.
 
 ### Expiry
 
@@ -2007,8 +2007,8 @@ field takes one of three values, and a client should treat any other value as a 
 
 An approval stays listed until the server observes the vault's payment, so an approval that the
 client has already submitted can still appear. The vault's `usedNonces` shows whether it has been
-paid. A nonce missing from the list shows that the approval was paid, but only when `loaded` is true
-and the client has followed every `next` from the first page.
+paid. A nonce missing from the list shows that the approval was paid, under two conditions. `loaded`
+must be true, and the client must have followed every `next` from the first page.
 
 `loaded` is false while a restarting server is still loading approvals, and on a server with
 simulated custody. A restarting server first loads the approvals whose authorisation was still
@@ -2643,7 +2643,7 @@ serving it.
 
 A server with `[archive]` uploads each snapshot to the bucket as soon as it is published, under
 `snapshots/<chain id>/<vault>/<file>`, with its bytes as the file holds them. The server removes a
-snapshot from its host once the bucket holds it and it is timestamped more than
+snapshot from its host once two things hold. The bucket holds it, and it is timestamped more than
 `daily_snapshots.local_window`, 30 days, before the newest. It keeps the newest such snapshot. The
 manifest keeps listing every snapshot.
 
@@ -2809,8 +2809,7 @@ server has stored, or `null` before the first.
 
 A client treats the stream as stale when no heartbeat has arrived for about two intervals.
 
-When the server ends a connection itself while it can still sign, as when it stops, its last frame
-is `{"type": "close", "reason": "…"}`, a chain point. It then closes the connection. While the
+The server may end a connection itself, as when it stops. If it can still sign, its last frame is then `{"type": "close", "reason": "…"}`, a chain point. It then closes the connection. While the
 server's time is not trustworthy, it cannot sign a frame. It then closes the connection without one,
 and the client resumes it with `after`.
 
@@ -2860,8 +2859,7 @@ of a sell that only reduces. `close` sells a position shown as positive.
 
 A step that the account cannot open carries `declined`, with the reason `insufficient_margin`,
 `weekend_margin` or `house_capacity`. A step's `declined` is the answer for an order of exactly the
-step's size. While the protocol parameters name offset groups, an order between two steps can be
-declined when both steps are admitted, or admitted when both are declined. The order's own preview,
+step's size. The steps do not settle every size between them while the protocol parameters name offset groups. An order between two admitted steps can then be declined, and an order between two declined steps can be admitted. The order's own preview,
 described under the account routes, then gives its answer.
 
 An order sent with a step's price as `quoted` and a slippage limit is executed if nothing has moved.
