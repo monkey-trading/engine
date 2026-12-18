@@ -69,8 +69,9 @@ The [trading rules](trading-rules.md) explain the trading terms. This page also 
 - **The house.** The house is the engine's own account, which takes the other side of every trade.
 - **Margin.** Margin is the collateral that an account must hold against its positions.
 - **Notional.** A position's or an order's notional is its value at the current price.
-- **Toxicity score.** An account's toxicity score measures how far the price moves in its favour
-  just after its trades. A high score adds to the spread that the account pays.
+- **Toxicity score.** A trade's markout is how far the reference price moves in the trade's favour
+  in the five seconds after it. An account's toxicity score is built from its trades' markouts. A
+  high score adds to the spread that the account pays.
 - **Replay and the state tree.** To replay the log is to run its commands again through this
   repository's code, and to check the signed state roots. The state tree holds the state as leaves,
   one entry each, and the state root is the hash over all of them.
@@ -78,7 +79,7 @@ The [trading rules](trading-rules.md) explain the trading terms. This page also 
   toxicity score and the MONKEY entitlement.
 - **Promotion.** A promotion makes a member's standby key the vault's signing key, after the
   operator in office has failed.
-- **Round trip.** A round trip is a trade reversed at the same price within five seconds.
+- **Round trip.** A round trip is a trade reversed at the same reference price within five seconds.
 - **Offset group.** An offset group is a set of markets whose opposite positions partly offset each
   other's margin. Offset groups apply only while the protocol parameters define them. A loading
   weights each market's exposure in its group. A group's floor share is the least share of the
@@ -656,11 +657,11 @@ The new vault's servers run frozen until the public opening.
 
 A frozen server answers every client `POST` and `DELETE` with 503
 `the node is frozen for a move to a new vault and takes no client request`, and the request never
-reaches the log. These requests are all refused:
+reaches the log. The refused requests include these:
 
 - orders, cancellations and requests to close positions;
 - take profit and stop loss requests;
-- session keys and eligibility declarations;
+- session-key registrations and revocations, and eligibility declarations;
 - withdrawals and payout reissues;
 - simulated deposits.
 
@@ -716,7 +717,7 @@ specification and its state.
 | `house_cap_bps`, `house_cap_floor` | The cap on the house's net exposure in the market, as a share of its net asset value with a floor in US dollars. |
 | `min_order_notional` | The smallest value, in US dollars, of an order that opens or increases a position. |
 | `contracts` | For a market priced from futures, the contracts it rolls through. |
-| `markout_floor_bps` | The least value, in basis points as a decimal string, of the market's markout spread. The markout spread is the typical short-term price move, and the toxicity score measures each trade's markout in units of it. |
+| `markout_floor_bps` | The least value, in basis points as a decimal string, of the market's markout spread. The markout spread is the typical short-term price move. The toxicity score measures each trade's markout in units of it. |
 | `weekend_margin_bps`, `weekend_margin` | The margin rate over the market's weekend gap, and when it next applies, as described below. Both are absent for a market without a weekend margin. The production trading settings give no market a weekend margin. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
 | `guaranteed_stop` | Present only for a market that offers guaranteed stops. The list after this table gives its fields. |
@@ -755,7 +756,7 @@ level at which the stop is set. The rate is fixed when the stop is set or moved.
 
 `weekend_margin` holds four fields. `weekend_margin_bps` is the rate. `from` is when an order that
 adds risk in any market, and a withdrawal, must leave the account's equity at or above the weekend
-margin requirement. That is two hours before the gap. `close` is when the gap starts. An account
+margin requirement. `from` is two hours before the gap. `close` is when the gap starts. An account
 whose equity is then below the weekend margin requirement is closed out in the market. `reopen` is
 when the market reopens and its normal margin applies again.
 
@@ -1070,16 +1071,16 @@ window, as the order does.
 | `seq` | The last command processed in the state the answer read, or `null` before the first. |
 | `account`, `market`, `side`, `qty`, `reduce_only` | The order previewed. |
 | `fill` | The fill. It gives the quantity, `qty`, which for a reduce-only order is at most the position, and the average price, `price`, including the spread. It also gives the reference price, `mid`, the spread, `spread_bps`, and `increases`, whether the fill grows the position. `fill` is `null` when the order cannot be priced, and `refused` then says why. It is also `null` when the order waits for the reopening. |
-| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after the fill, the order's market valued at `mid` and every other at its current price. When `fill` is `null`, the account as it is now. |
+| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after the fill. The order's market is valued at `mid`, and every other market at its current price. When `fill` is `null`, these are the account's figures as it is now. |
 | `level` | The `level` the request named. Absent when it named none. |
 | `waits_for_reopening` | Present while the order would wait in the pre-open window for the reopening price. `until` is when the window ends, in milliseconds since the epoch. Once the window has ended, the order still waits for the first price at which the market is in its session. `refused` says whether the waiting order would be rejected. Absent when the order does not wait. |
 | `knock_out` | For a buy in a knock-out market that names a level. It gives the `level`, and the `premium` that the resulting position would pay if the level were reached. It also gives the `margin` that the position would hold back, the most that it could lose. The premium and margin are in US dollars. Absent otherwise. |
 | `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed or would wait for the reopening. |
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its
-size in either direction. An account below its initial margin may have a small order rejected that
-hedges part of a position, and admitted a larger one that hedges more. A hedge that grows past the
-position it offsets adds risk of its own.
+size in either direction. For an account below its initial margin, a small order that hedges part of
+a position may be rejected, while a larger one that hedges more is admitted. A hedge that grows past
+the position it offsets adds risk of its own.
 
 Closing one leg of a hedge can be rejected, as described under closing positions. The preview
 answers for one size, and the executable quotes answer only for the sizes of their steps.
@@ -1114,8 +1115,8 @@ for a malformed address or parameter, or more than ten legs.
 | Field | Meaning |
 | --- | --- |
 | `seq`, `account`, `reduce_only` | As for an order's preview. |
-| `legs` | The legs that price, in list order, each with its `market`, `side` and `fill` as an order's preview gives it. With a rejected leg, only those before it. |
-| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after every leg, each leg's market valued at its fill's `mid` and every other at its current price. With a rejected leg, the account as it is now. |
+| `legs` | The legs that the preview priced and that pass the house's caps, in list order, each with its `market`, `side` and `fill` as an order's preview gives it. When a leg is rejected, `legs` holds only the legs before it. |
+| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after every leg. Each leg's market is valued at its fill's `mid`, and every other market at its current price. When a leg is rejected, or the order is rejected as a whole before any leg is priced, these are the account's figures as it is now. |
 | `refused` | Why the order would be rejected, or `null` when it would be executed. It gives the `leg` whose rejection it is, as its list index, or `null` for the order as a whole. It also gives the `reason`. |
 
 ### Eligibility
@@ -1302,11 +1303,11 @@ latest checkpoint is not in its root yet, and gets 404 until the next checkpoint
 | POST | `/v1/positions/close-all` | Closes whole positions in the markets named |
 | POST | `/v1/positions/levels` | Sets a position's take profit and stop loss |
 
-Every route in this section takes a signed body. The server records each accepted request as a
-command, and answers with that command's events, in order. Besides the events about the request, the
-answer can hold other events that the engine produced at the same moment, including events about
-other accounts. A market opening and a daily financing charge are examples. A client finds its own
-outcome by `account` and `client_id`.
+Every route in this section takes a signed body. The server records each request that passes its
+checks as a command, and answers with that command's events, in order. Besides the events about the
+request, the answer can hold other events that the engine produced at the same moment, including
+events about other accounts. A market opening and a daily financing charge are examples. A client
+finds its own outcome by `account` and `client_id`.
 
 ### Placing an order
 
@@ -1368,7 +1369,7 @@ The most common rejection reasons are these:
 | `close_spread_ceiling` | The spread for reversing the position would exceed the market's closing spread cap. Closing the position alone stays possible. |
 | `tier_order_limit`, `too_many_orders` | The account already has as many working orders as its volume tier, or the trading settings, allow. A pair of linked orders needs two places free. |
 | `trail_out_of_range` | A trailing stop's `trail_bps` is below the market's minimum distance or above 5,000. The rejection gives `bps`, `min_bps` and `max_bps`. |
-| `too_many_trails` | The market already holds the most trailing stops that it allows. The other case is that the record of its highs or lows has no room for a stop that attaches short of its newest entry. `max` gives the limit reached. |
+| `too_many_trails` | The market already holds the most trailing stops that it allows, or its record of prices for the stop's direction is full. The trailing stops section after this table explains that record. `max` gives the limit reached. |
 | `level_too_close` | A take profit or stop loss lies closer than the market's minimum distance, as described below. |
 | `invalid_order` | The order cannot be accepted as written, with the cause in `reason`, such as `qty out of range` or `below minimum order notional`. |
 | `invalid_nonce`, `expired`, `expiry_too_far` | The nonce or expiry failed when the engine processed the request. |
@@ -1415,9 +1416,9 @@ A cancel of either leg cancels both. The `order_cancelled` with the reason `clie
 one with the reason `linked` for the other leg. A cancel-all cancels both legs, each with the reason
 `client`.
 
-A leg that cannot fill when the price reaches it takes its partner with it in the same way, and so
-does a leg that a share split cancels. The leg's reason is `unfillable` or `split`, and the other
-leg's is `linked`. A split lists its cancels in order id order.
+A leg that cannot fill when the price reaches it is cancelled, and the other leg is cancelled with
+it. The same holds for a leg that a share split cancels. The leg's reason is `unfillable` or
+`split`, and the other leg's is `linked`. A split lists its cancels in order id order.
 
 Both legs are placed before either is checked against the price. A leg that the price has already
 reached therefore fills at once, in the same answer, and cancels the other.
@@ -1630,11 +1631,13 @@ minimum distance widens by the market's stress multiples. The rejections are
 is recorded with the level, in the account endpoint's `levels`, and the preview shows the premium at
 that rate.
 
-An order that adds to a position holds the same distance to its level, measured from the price at
-which it fills. It is rejected while the held level lies nearer, and to add in that case, close the
-position and open it again. A `take_profit` may be named with the order, or set afterwards with
-`POST /v1/positions/levels`. For a knock-out, that request cannot name a stop loss, a trail or a
-guarantee.
+An order that adds to a position must meet the same two distances to its level as a new position.
+The distances are measured from the closing reference price and from the price at which the order
+fills. The order is rejected while the held level lies nearer the price than a new level may. To add
+in that case, close the position and open it again.
+
+A `take_profit` may be named with the order, or set afterwards with `POST /v1/positions/levels`. For
+a knock-out, that request cannot name a stop loss, a trail or a guarantee.
 
 A sell only reduces a position. It closes at most what the position holds, names no level, and is
 rejected when there is no position to reduce.
@@ -1695,9 +1698,10 @@ the index at the order's execution.
 The index that a trailing stop follows is the one at which the market trades. A high or low made
 while the market is shut, unpriced or without its FX price therefore moves no stop.
 
-A market holds at most 100,000 trailing stops. It also rejects a new trailing stop when two things
-hold together. The market's record of prices holds 10,000 entries for the stop's side, and the index
-is not at or beyond the newest entry.
+A market holds at most 100,000 trailing stops. The market keeps a record of new highs of the
+reference price for long positions' trailing stops, and of new lows for short positions'. It also
+rejects a new trailing stop when that direction's record holds 10,000 entries and the reference
+price has not reached the newest entry.
 
 A limit or stop order may find the market full when it fills, or find no valid price for its first
 stop. The order then takes effect without its trailing stop. `position_levels_removed` names
@@ -1743,8 +1747,9 @@ The cases of `binary_unavailable` include these:
 - the price is more than the account's withdrawable cash;
 - a cap is reached.
 
-An expiry settles in the `tick` commands that the server sequences on its timer, four a second, from
-the first at or after the expiry. Its payouts therefore arrive within one `tick` or a few.
+An expiry settles in the `tick` commands that the server records in its log on its timer, four a
+second, from the first at or after the expiry. Its payouts therefore arrive within one `tick` or a
+few.
 
 Each `tick` pays at most 50,000 holders, in this order:
 
@@ -1798,8 +1803,8 @@ that paid it. The engine lists a ladder with `binary_listed` for each strike.
 - `floor_bps` and `ceiling_bps`, the limits on the level.
 
 `staleness_ms` and the limits are those of the model under which the underlying is quoted. That is
-the parameters' model while they name it. After a notice drops it, it is the newest model with which
-a listed strike was listed.
+the parameters' model while they name it. After a notice drops the underlying, the model is the
+newest one with which a listed strike was listed.
 
 A strike keeps the model with which it was listed. `shortest_staleness_ms` is therefore the least
 staleness of that model and of every listed strike's own model. To keep every strike trading, set
@@ -2037,10 +2042,10 @@ by minutes. An authorisation that waits out the cap therefore has those minutes 
 checkpoint is a day old.
 
 Once an authorisation expires, its account asks for a new one. The new one proves against the same
-checkpoint and is not capped. That changes after a restart of the server, or after a daily turn has
-handed over. A start proves every unpaid approval again at the start's own checkpoint. The new
-authorisation then waits for that checkpoint's window and, past the cap, until that checkpoint is a
-day old.
+checkpoint and is not capped. A restart of the server, or a daily turn's handover, changes that. The
+restarted server, or the new holder, proves every unpaid approval again at a checkpoint of its own.
+The new authorisation then waits for that checkpoint's window and, past the cap, until that
+checkpoint is a day old.
 
 A client compares `uncapped_from` with the authorisation's `expires_at`. Block time may run ahead of
 the server's time, so an authorisation can expire before its checkpoint is a day old. It is then
@@ -2212,9 +2217,9 @@ store's `latestPastWindow()` gives that checkpoint, and after it the vault's `ex
 
 The route proves at that checkpoint. Once the exit has started, that is the vault's `exitSeq()`.
 Before then, it is the checkpoint that `latestPastWindow()` gives, which the server reads from the
-vault through its checkpoint endpoint. A failed read leaves the last checkpoint read in use. Where
-the server has read none, as with no checkpoint store, the route proves at the server's latest
-checkpoint.
+vault through the server's configured checkpoint endpoint. A failed read leaves the last checkpoint
+read in use. Where the server has read none, as with no checkpoint store, the route proves at the
+server's latest checkpoint.
 
 The route answers for any address, with `account` set to `null` for an account that the checkpoint
 does not hold. It answers 404 before the first checkpoint. It also answers 404 while the server
@@ -2231,11 +2236,11 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 `GET /v1/monkey` returns three sections. Each section is `null` until the operator initialises it.
 
 - `emissions`: the emission schedule and the totals allocated.
-- `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown. It also holds
-  `remirror` while a log whose genesis carried another log's state is still mirroring the staking
-  contract's events again. `remirror` names `through_block`, the frontier to which the log mirrors
-  them, and `staked_total`, the total staked that it reaches there. Until the mirroring reaches that
-  frontier, the stake figures are partial and no staking period closes.
+- `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown. A log can start
+  from another log's carried state. While such a log is still reading the staking contract's events
+  again, `staking` also holds `remirror`. `remirror` names `through_block`, the chain block up to
+  which the log reads them, and `staked_total`, the total staked that it reaches there. Until the
+  mirroring reaches that frontier, the stake figures are partial and no staking period closes.
 - `distribution`: the distribution schedule, the house's net asset value, its liquidity floor,
   `excess_usd`, and the current `epoch`. `excess_usd` is the amount the engine would distribute at
   the last account scan.
@@ -2353,7 +2358,7 @@ A request that the engine rejects produces `notes_rejected` with one of these re
 | `session_key_scope` | A session key signed the request. |
 | `access` | Screening rejected the account. |
 
-The cases of `notes_refused` are these:
+The cases of `notes_refused` include these:
 
 - the notes are not initialised, or are closed;
 - the notes have no staking to accrue their coupon at;
@@ -2398,10 +2403,10 @@ page calls the house's equity:
 - while the house's equity is positive but short of the claims, `junior_nav` is 0;
 - while the house's equity is at or below zero, `junior_nav` is the house's equity.
 
-`GET /v1/accounts/{address}` gives an account's holding as `notes`. It holds the `claim`, the time
-to which it is `accrued_to`, its `value` now, and the part that a queued redemption is `redeeming`.
-For a whole redemption, `redeeming` is the claim as of the request, and the coupon that the claim
-earns while it waits is paid too.
+`GET /v1/accounts/{address}` gives an account's holding as `notes`. It holds the `claim`,
+`accrued_to`, the time to which the claim has accrued, its `value` now, and the part that a queued
+redemption is `redeeming`. For a whole redemption, `redeeming` is the claim as of the request, and
+the coupon that the claim earns while it waits is paid too.
 
 Every holding accrues to each staking period's end before that period's close measures its excess.
 This happens in the first command at or after the period's end. After a gap of more than four
@@ -2539,7 +2544,7 @@ that the engine enforces.
 | Field | Meaning |
 | --- | --- |
 | `operator` | The key whose signed administrative commands apply now. |
-| `pq_key_id` | The id of the ML-DSA-65 key that the log records beside `operator`, which signs every administrative command with it, or `null` while the log records none. A command carries an ML-DSA-65 signature only while this is set. |
+| `pq_key_id` | The id of the ML-DSA-65 key that the log records beside `operator`, or `null` while the log records none. While this is set, every administrative command carries both the `operator` key's signature and this ML-DSA-65 key's signature. |
 | `pending_rotation` | A key that takes over at its `effective_at`, or `null`. `pq_key_id` gives its ML-DSA-65 key's id when the rotation names one, as every election and installation from the registry does. |
 | `rotation_enabled` | Whether the operator registry's elections and daily turns choose the operator. |
 | `last_election` | The registry's last election, with the admin key pair it names in `admin_key` and `admin_pq_key_id`, or `null`. |
@@ -2552,9 +2557,9 @@ that the engine enforces.
 | `signer` | The vault's signer epoch and the signing key that it names, where the server reads them. The vault starts a new signer epoch each time that it installs a signing key. |
 
 The turn history takes `before`, a sequence number from a previous page's `next`, and `limit`, from
-1 to 100, with a default of 20. Each record is one mirrored assignment, with the admin key pair its
-set named in `admin_key` and `admin_pq_key_id`. A turn that the engine rejected when it came due
-keeps its record, with `refused` set and `applies_at` null.
+1 to 100, with a default of 20. Each record is one turn assignment read from the chain, with the
+admin key pair its set named in `admin_key` and `admin_pq_key_id`. A turn that the engine rejected
+when it came due keeps its record, with `refused` set and `applies_at` null.
 
 `GET /v1/operators` lists the operator registry's approved candidates, at most 100, in registration
 order. Each candidate gives these fields:
@@ -2687,9 +2692,9 @@ number and root that the checkpoint store's `latestPastWindow()` gives.
 
 A server configured with `[daily_snapshots]` keeps the engine's state at the first checkpoint it
 writes on each UTC day. The day is set by the sequenced time of the instruction that the checkpoint
-covers. A server that sequences only on some days, as a member of a rotation does, keeps those days'
-snapshots only. An auditor can combine the snapshots of several servers, since a replay checks each
-against the log.
+covers. A server that runs the log only on some days, as a member of a rotation does, keeps those
+days' snapshots only. An auditor can combine the snapshots of several servers, since a replay checks
+each against the log.
 
 `GET /v1/archive/snapshots/manifest.jsonl` returns their manifest, with one JSON line for each
 snapshot:
@@ -2759,8 +2764,8 @@ snapshot only under three conditions:
 
 It skips, and names, a snapshot of a checkpoint that the log does not hold. A rotation member with
 an empty copy starts its replica from a snapshot only when two things hold. The snapshot's signature
-must cover its state, and it must be by the key that signed its checkpoint, which the vault
-recorded.
+must cover the snapshot's state. The key that signed the snapshot must be the key that signed the
+snapshot's checkpoint, as the vault recorded that checkpoint.
 
 ## The stream
 
@@ -2829,7 +2834,8 @@ fields:
 - the `assignment`, with `turn`, `position`, `release` and `generation`, all zero while no turn
   runs;
 - the `seal_link` after the command at `seq`;
-- the `points` root over the prefix points from `parent`.
+- the `points` root. A prefix point is a sequence number with the cumulative command prefix after
+  it, and `points` is the root over the prefix points from `parent`.
 
 The vault's checkpoint store accepts the checkpoint only when both signatures verify under the pair
 of its signer epoch.
@@ -2890,8 +2896,9 @@ chain point covers it. The client requires chain points because the attestation 
 the ML-DSA key, never because the frames carry them.
 
 The client closes the connection when a `pq` does not verify. It also closes it when the oldest
-frame that no chain point has confirmed waits too long for one. The wait is too long past the
-server's heartbeat interval plus 2 seconds, on the client's own monotonic clock, or past 512 frames.
+frame that no chain point has confirmed waits too long for one. The wait is too long once it passes
+the server's heartbeat interval plus 2 seconds, on the client's own monotonic clock. It is also too
+long once 512 frames have passed.
 
 The client checks that deadline on a timer as well as on each frame. A connection that falls silent
 while it holds an unconfirmed frame is therefore closed too. When a connection ends, the frames
@@ -2987,9 +2994,10 @@ A step that the account cannot open carries `declined`, with the reason `insuffi
 `weekend_margin` or `house_capacity`. A step's `declined` is the answer for an order of exactly the
 step's size.
 
-The steps do not settle every size between them while the protocol parameters name offset groups. An
-order between two admitted steps can then be declined, and an order between two declined steps can
-be admitted. The order's own preview, described under the account routes, then gives its answer.
+While the protocol parameters name offset groups, a step's answer does not determine the answer for
+every size between two steps. An order between two admitted steps can then be declined, and an order
+between two declined steps can be admitted. The order's own preview, described under the account
+routes, then gives its answer.
 
 An order sent with a step's price as `quoted` and a slippage limit is executed if nothing has moved.
 It is rejected with `slippage` if the price has moved by more than the limit. `toxicity_bps` is the
@@ -2997,9 +3005,9 @@ spread that the account's toxicity adds to every price in the message.
 
 `close` is the side, quantity and price of closing the account's whole position, or of 1,000,000,000
 units of a larger one. It is `null` when the account holds no position. It carries `declined` when
-an order that closes the position this way would be rejected. A close-all request for the market
-would not be rejected. When the market has no price, `unavailable` gives the reason as a rejection
-reason, and `ask` and `bid` are empty.
+an order that closes the position this way would be rejected for margin. A close-all request for the
+market would not be rejected for that margin. When the market has no price, `unavailable` gives the
+reason as a rejection reason, and `ask` and `bid` are empty.
 
 A quote does not include screening, so an order can still be rejected by screening at its quoted
 price. A subscription that the server cannot serve, such as one for an account never credited, an
