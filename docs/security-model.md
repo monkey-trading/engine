@@ -202,6 +202,19 @@ processes. A notice can be used from its time until seven days after it, in sequ
 that, a change that it names needs a new notice. No notice therefore stays armed for the operator to
 use at a moment of its choosing.
 
+The [trading rules](trading-rules.md) explain the trading terms used below. In brief:
+
+- A spread band is a range of trade sizes with its own spread. A margin band is a range of position
+  sizes with its own margin rate, the share of a position's value that the account must hold.
+- The mark is the price at which the engine values open positions.
+- A basis point (bps) is a hundredth of a percent.
+- A markout is how far the reference price moves in the seconds after a trade. The toxicity score
+  is built from markouts.
+- An offset group is a set of markets whose positions can offset each other under portfolio margin.
+  A loading weights each market's exposure in its group. A residual shock is the move assumed for
+  exposure that does not offset. A floor share is the least share of the requirement on matched
+  exposure that a group keeps.
+
 The limits follow, by subject.
 
 ### Spreads, margins and notices
@@ -303,14 +316,16 @@ The limits follow, by subject.
 - When you add to a position, its opening time becomes a size-weighted average. In that average, the
   part already held counts as no older than the last holding time of the curve that the log launched
   with. This holds whatever curve is current.
-- The volume tier table changes only after seven days' notice, and it keeps its launch tiers. No
-  volume threshold or day divisor falls below its launch value, and no best-price share rises above
-  its launch value.
+- The volume tier table changes only after seven days' notice, and it keeps its launch tiers. A
+  tier's day divisor is the number of days over which its threshold must be traded. Its best-price
+  share sets where an account's first spread band ends, as a share of the market's own first band.
+- No volume threshold or day divisor falls below its launch value, and no best-price share rises
+  above its launch value.
 - At every tier and position size, each market's spread stays between that tier's launch spread and
   twice it. So does the spread of every tier below one whose threshold or day divisor was raised.
 - Each tier's margin floor stays at or above its launch value, and a higher tier's floor is never
   above a lower tier's. The initial requirement, which new positions and withdrawals must meet,
-  charges every margin band at least the account's tier floor. Close-outs read only the market's own
+  charges every margin band at least the account's tier floor. Close-outs use only the market's own
   bands. A trade or withdrawal admitted below that requirement is in scope, and so is a close-out
   caused by a tier or a floor.
 - Each tier's limit on working orders, and its request rate, is set for every tier or for none.
@@ -436,19 +451,20 @@ The limits follow, by subject.
 - The stress levels keep that trigger at its launch level or above, with a threshold no higher than
   its launch value. A trade or close-out executed below that level while the house is behind on the
   day is in scope, and so is a change beyond this limit.
-- While the parameters name offset groups, close-outs read each account's portfolio requirement.
-  That is its per-position requirement at the market's bands, less each group's credit. A group's
-  credit is on the exposure that its positions on one side match on the other.
+- While the parameters name offset groups, close-outs use each account's portfolio requirement. That
+  requirement is what each position needs alone at the market's margin bands, less each group's
+  credit. A group's credit applies to its matched exposure, which its positions on one side offset
+  with positions on the other.
 - The portfolio requirement is never above the per-position one. It is never below each group's
-  floor share of its matched part's requirement.
+  floor share of the requirement on that group's matched exposure.
 - A close-out closes one step at a time. Each step closes the position or group whose closing
   restores the account with the least value closed. A group's positions close together while all of
   them can trade.
-- Each step is judged at the stress level and the volume tier that its own trades pay. A group's
-  later positions are judged at the house's net asset value, valued at the marks, and at the volume
-  tier, each as the group's earlier trades leave it.
-- Every account that a trade, a triggered order or a level fills is checked for close-out once the
-  instruction's trades are done.
+- Each step is assessed at the stress level and the volume tier at which its own trades execute. A
+  group's later positions are assessed at the house's net asset value, valued at the marks, and at
+  the volume tier that the group's earlier trades leave.
+- Every account that a trade, a triggered order, or a take profit or stop loss fills is checked for
+  close-out once the instruction's trades are done.
 - The groups, their members, loadings and limits are fixed at launch. Each residual shock and floor
   share moves only up, within its limit, after seven days' notice or by a vote. A fast-path vote may
   raise a floor share. The grid's shocks are the same at every time.
@@ -456,12 +472,13 @@ The limits follow, by subject.
   group keeps its credit. An account below that whole requirement when such a closure starts is
   closed out in the closing markets at their last prices. A market without a weekend margin has no
   weekend close-out.
-- New risk and withdrawals read the same requirement at initial bands. Each band is at least the
-  account's tier floor. A group is credited nothing while a member that the account holds cannot
-  trade.
-- An order that only reduces is held to that requirement when it would raise the requirement judged
-  with every group's credit kept, including a shut member's credit. A close-all, a triggered order,
-  a level and a close-out never are.
+- New risk and withdrawals are checked against the same requirement at initial bands. Each band is
+  at least the account's tier floor. A group is credited nothing while a member that the account
+  holds cannot trade.
+- An order that only reduces a position is checked against that requirement only when it would raise
+  the requirement, calculated with every group's credit kept, including a shut member's credit. A
+  close-all request, a triggered order, a take profit or stop loss, and a close-out are never
+  checked against it.
 - These are in scope:
   - an account left open below its close-out level after an instruction;
   - a close-out of an account above that level;
