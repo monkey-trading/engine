@@ -77,6 +77,8 @@ pub enum Withheld {
     CustodyPrefix,
     /// The vault's signer is retired.
     SignerRetired,
+    /// The checkpoint's points cannot be computed.
+    Points,
 }
 
 impl Withheld {
@@ -85,6 +87,7 @@ impl Withheld {
             Withheld::Collateral => "collateral",
             Withheld::CustodyPrefix => "custody_prefix",
             Withheld::SignerRetired => "signer_retired",
+            Withheld::Points => "points",
         }
     }
 }
@@ -319,15 +322,27 @@ impl Sequencer {
             return Ok(());
         }
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
-        // Points the walk holds no prefix for withhold the checkpoint, which the next paced one retries, rather than
-        // stop the sequencer.
+        // Points that cannot be computed withhold the checkpoint, which the next paced one retries, rather than stop the
+        // sequencer.
         let signed = match self.checkpoint_signatures(seq, &root) {
-            Err(e) if e.downcast_ref::<crate::log::points::PrefixNotHeld>().is_some() => {
-                error!(alert = "checkpoint_points_unavailable", seq, "withholding the checkpoint: {e:#}");
+            Err(e) if e.downcast_ref::<sign::PointsUnavailable>().is_some() => {
+                if let Some(gate) = &mut self.gate {
+                    gate.withhold(Withheld::Points);
+                }
+                error!(alert = "checkpoint_points_unavailable", "no checkpoint signed at seq {seq}: {e:#}");
                 return Ok(());
             }
             signed => signed?,
         };
+        if let Some(gate) = &mut self.gate
+            && gate.withheld.contains(&Withheld::Points)
+        {
+            gate.clear_withheld(Withheld::Points, seq);
+            info!(
+                alert_resolved = "checkpoint_points_unavailable",
+                "the points of the checkpoint at seq {seq} are computed"
+            );
+        }
         let sign::Signed { signature, pq_signature, v3 } = signed;
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),

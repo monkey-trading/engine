@@ -290,3 +290,37 @@ async fn the_custody_audit_matches_the_stores_fields_counts_unposted_entries_and
     let error = check(StoredVault { latest: last.seq, records }).await.unwrap_err();
     assert!(format!("{error:#}").contains("stamp"), "{error:#}");
 }
+
+/// A checkpoint whose points cannot be computed is withheld under Critical `checkpoint_points_unavailable` and the
+/// sequencer goes on stamping; the episode ends with the next checkpoint it signs.
+#[test]
+fn a_checkpoint_whose_points_cannot_be_computed_is_withheld_while_sequencing_goes_on() {
+    let (_guard, mut alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let (dir, mut seq, _queued) = gated("checkpoint-v3-points-withheld");
+    ticks(&mut seq, 3);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let signed = v3_checkpoints(&log_entries(&dir)).len();
+    let parent = seq.gate.as_ref().unwrap().parent;
+    // A parent past the tip, which no point, kept or recent prefix stands for.
+    seq.gate.as_mut().unwrap().parent = crate::log::CheckpointParent { seq: seq.last_seq().unwrap() + 100, ..parent };
+    ticks(&mut seq, 2);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    assert_eq!(v3_checkpoints(&log_entries(&dir)).len(), signed, "nothing is signed");
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).map(|alert| alert["alert"].clone()).collect();
+    assert!(paged.iter().any(|alert| alert == "checkpoint_points_unavailable"), "{paged:?}");
+    assert!(seq.gate.as_ref().unwrap().withheld.contains(&crate::sequencer::checkpoints::Withheld::Points));
+    ticks(&mut seq, 2);
+    let ended = |resolved: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>| {
+        std::iter::from_fn(|| resolved.try_recv().ok())
+            .any(|alert| alert["alert_resolved"] == "checkpoint_points_unavailable")
+    };
+    assert!(!ended(&mut resolved), "not while the points are unavailable");
+    seq.gate.as_mut().unwrap().parent = parent;
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    assert_eq!(v3_checkpoints(&log_entries(&dir)).len(), signed + 1, "the next checkpoint signs");
+    assert!(ended(&mut resolved), "the next signed checkpoint ends it");
+    assert!(seq.gate.as_ref().unwrap().withheld.is_empty());
+}

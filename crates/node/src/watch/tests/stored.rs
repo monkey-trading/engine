@@ -96,7 +96,9 @@ async fn a_link_path_mismatch_stays_open_as_the_replica_passes_the_links_window(
         epoch: 1,
         ..StoredCheckpoint::absent()
     };
-    watcher.stored.insert((seq, root), record);
+    // The stamp and the inputs digest differ too: the store's order names the inputs first, after the prefix.
+    let record = StoredCheckpoint { inputs: B256::repeat_byte(0x55), stamp: record.stamp + 1, ..record };
+    watcher.stored.insert((seq, root), record.clone());
     watcher.judge(&observed).unwrap();
     let paged = alerts.try_recv().expect("a page for the prefix");
     assert_eq!(paged["field"].as_str(), "prefix");
@@ -107,6 +109,10 @@ async fn a_link_path_mismatch_stays_open_as_the_replica_passes_the_links_window(
     assert_eq!(paged["field"].as_str(), "prefix");
     assert!(resolved.try_recv().is_err(), "the episode does not resolve while the record differs");
     assert!(!watcher.matched.contains(&(seq, root)));
+    // With the prefix right, the first field of the store's order that differs is the inputs digest, not the stamp.
+    watcher.stored.insert((seq, root), StoredCheckpoint { prefix: held.link.0.into(), ..record });
+    watcher.judge(&observed).unwrap();
+    assert_eq!(alerts.try_recv().expect("a page for the inputs")["field"].as_str(), "inputs");
 }
 
 /// A stored record that matches the copy is a provisional match while its posting's block is not final: a replacement

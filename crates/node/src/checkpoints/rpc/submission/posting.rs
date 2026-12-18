@@ -4,12 +4,20 @@ use alloy::eips::{BlockId, BlockNumberOrTag};
 use alloy::primitives::{B256, U64};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::SolCall;
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, ensure};
+use tokio::time::timeout;
 
 use crate::checkpoints::rpc::submission::Reservation;
 use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall};
 use crate::checkpoints::{CheckpointChain, VaultState, View};
+use crate::config::redact;
 use crate::log::{Checkpoint, CheckpointParent};
+
+/// Whether an endpoint's error answer to a send may mean the call is already in its pool, which then may be mined.
+fn may_be_known(message: &str) -> bool {
+    let message = message.to_lowercase();
+    ["already known", "known transaction", "replacement", "already imported"].iter().any(|s| message.contains(s))
+}
 
 /// What a post's gas limit adds to its estimate. An estimate is exact for the state it ran on, and
 /// the vault's write of the block's time costs less when it writes the time already there, so a
@@ -117,7 +125,23 @@ impl CheckpointRpc {
         let estimate: U64 = self.deadline(self.client.request("eth_estimateGas", (tx.clone(),))).await?;
         let estimate: u64 = estimate.to();
         let tx = TransactionRequest { gas: Some(estimate.saturating_add(estimate / POST_GAS_MARGIN_DIVISOR)), ..tx };
-        let hash = self.deadline(self.client.request("eth_sendTransaction", (tx,))).await?;
+        // Durable before the send, so a call that may have been broadcast is never forgotten once superseded.
+        reservation.send_attempted = true;
+        self.submissions()?.store(&reservation)?;
+        let sent = timeout(self.timeout, self.client.request::<_, B256>("eth_sendTransaction", (tx,))).await;
+        let hash = match sent {
+            Ok(Ok(hash)) => hash,
+            Ok(Err(error)) => {
+                if let Some(response) = error.as_error_resp()
+                    && !may_be_known(&response.message)
+                {
+                    reservation.send_attempted = false;
+                    self.submissions()?.store(&reservation)?;
+                }
+                return Err(anyhow!("checkpoint RPC failed: {}", redact(&error.to_string(), &self.redactions)));
+            }
+            Err(_) => return Err(anyhow!("checkpoint RPC timed out")),
+        };
         reservation.transaction_hash = Some(hash);
         self.submissions()?.store(&reservation)?;
         Ok(())

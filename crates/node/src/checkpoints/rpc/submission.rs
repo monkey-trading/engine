@@ -63,6 +63,11 @@ pub(super) struct Reservation {
     /// takes this reservation's nonce.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    /// A send of `checkpoint` was attempted and its outcome is not known to be a refusal: it may have been broadcast,
+    /// and so may still consume the nonce. Stored before the send, and cleared when the endpoint answers with an error
+    /// that says it did not take the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_attempted: bool,
     /// The keccak-256 of the calldata of each superseded checkpoint that held this nonce before `checkpoint` took it,
     /// newest last: a call that may have been sent, and may still consume the nonce, reverting.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -259,6 +264,7 @@ impl SubmissionStore {
             transaction_hash: None,
             reused_through,
             superseded: false,
+            send_attempted: false,
             superseded_calls,
         };
         self.store(&reservation)?;

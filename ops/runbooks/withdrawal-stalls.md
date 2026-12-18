@@ -296,8 +296,9 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
      tolerance it can be superseded this way after its parent finalizes; its successor's first checkpoint then waits for
      the next to be signed and posted. A reservation that already holds sixteen superseded calls that may consume its
      nonce hands it to no further checkpoint: the post fails with "already holds 16 superseded calls" under
-     `checkpoint_post_failed` until the nonce is consumed, so look at the relayer's transactions for it. A stamp ahead of block time means the chain's clock or the trading server's trusted time is wrong:
-     compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
+     `checkpoint_post_failed` until the nonce is consumed, so look at the relayer's transactions for it. Only a send
+     the endpoint may have broadcast counts toward the sixteen. A stamp ahead of block time means the chain's clock
+     or the trading server's trusted time is wrong: compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
      follows a signer change: the trading server supersedes the checkpoint the same way once the change is final.
      `StampBeforeParent` should not occur, as each checkpoint's stamp is its last command's: tell the owner.
    - **A revert with `InvalidPqSignature`.** The checkpoint store refused the checkpoint's ML-DSA half. A post whose
