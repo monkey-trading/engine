@@ -107,6 +107,8 @@ impl Engine {
     /// - from `V87`, `UpsertMarket` or `RelistMarkets` tightening a listed market's price rules, or changing
     ///   a futures market's contracts from its front on other than by adding after the last, without a
     ///   notice or a vote (`Engine::check_listing_change`)
+    /// - from `V113`, `UpsertMarket` listing a new market when `MAX_LISTED_MARKETS` markets that are not binary
+    ///   strikes are listed (`Engine::check_listing`)
     ///
     /// A `voted` command is a passed vote's, whose seven days' notice replaces the parameter, markup
     /// and ceiling notices. From `V56` new parameters and listings set the baseline, and the values in

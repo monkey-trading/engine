@@ -137,6 +137,32 @@ fn genesis_markets_need_a_close_spread_ceiling_each_and_one_the_engine_refuses_f
 }
 
 #[test]
+fn a_genesis_listing_past_the_market_cap_fails_the_boot() {
+    let dev = std::fs::read_to_string(DEV).unwrap();
+    let btc = &dev[dev.find("[[genesis.markets]]\nid = 1\n").unwrap()..];
+    let btc = &btc[..btc[1..].find("[[genesis.markets]]").unwrap() + 1];
+    let ceiling = &dev[dev.find("[[genesis.close_spread_ceilings]]").unwrap()..];
+    let ceiling = &ceiling[..ceiling[1..].find("[[genesis.close_spread_ceilings]]").unwrap() + 1];
+    let listed = dev.matches("[[genesis.markets]]").count();
+    // Copies of BTC-USD with their ceilings, taking the genesis to `total` markets.
+    let with = |total: usize| {
+        let mut text = dev.clone();
+        for n in 0..total - listed {
+            let id = 1_000 + n;
+            text += &btc.replace("id = 1\n", &format!("id = {id}\n")).replace("\"BTC-USD\"", &format!("\"FILL-{n}\""));
+            text += &ceiling.replace("market = 1\n", &format!("market = {id}\n"));
+        }
+        text
+    };
+    toml::from_str::<NodeConfig>(&with(256)).unwrap().validate().unwrap();
+    let err = toml::from_str::<NodeConfig>(&with(257)).unwrap().validate().unwrap_err();
+    assert!(
+        format!("{err:#}").contains("the engine rejects it: at most 256 markets other than binary strikes"),
+        "{err:#}"
+    );
+}
+
+#[test]
 fn the_dev_config_names_margin_discounts_as_fixtures_and_a_test_config_takes_them_off() {
     let discounts = |cfg: &NodeConfig| -> Vec<i64> {
         cfg.genesis.params.volume_tiers.iter().map(|tier| tier.margin_discount_bps).collect()

@@ -1075,6 +1075,12 @@ splits, and can suspend new positions in one market or in all of them. No operat
 prevent you from reducing or closing a position in a market that is open and has a price. Every
 operator action is a signed instruction in the public log.
 
+At most 256 markets other than binary strikes can be listed, and a listing that would pass that
+number is refused. Every knock-out counts, and so does every option series. An option series is a
+market whose price is that of an option on another market. The launch lists 102 markets, which are 34
+markets and the bull and bear knock-out of each. The engine lists binary strikes itself, and at most
+2,000 of them can be listed at a time.
+
 The following settings can change only after seven days' public notice:
 
 - the profit fee, spreads, margins, financing markups, stress settings, volume tiers and weekend

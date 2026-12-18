@@ -16,6 +16,8 @@ use crate::toxicity::MARKOUT_FLOOR_BPS;
 use crate::types::{AssetClass, MarketId};
 use crate::volume_tier::TierMargin;
 
+/// The most markets that are not binary strikes the engine lists, knock-outs and option series included.
+pub const MAX_LISTED_MARKETS: usize = 256;
 /// The most any per-trade rate may be: 100%.
 const MAX_RATE_BPS: i64 = 10_000;
 /// The most a house exposure cap may be: ten times house NAV.
