@@ -402,9 +402,9 @@ The limits follow, by subject.
 - A dividend or split stays within the corporate limits in the parameters. Those limits move only
   after seven days' notice, and never beyond their launch values. While votes govern, only a vote
   can schedule a dividend or split. At launch, the limits are:
-    - the cash dividends that a market pays with less than seven days' notice total at most 10% of
-      the share's reference price within any seven days. The units are counted as held at each
-      dividend's capture;
+  - the cash dividends that a market pays with less than seven days' notice total at most 10% of
+    the share's reference price within any seven days. The units are counted as held at each
+    dividend's capture;
   - a split is at most 20 to 1 in either direction, needs seven days' notice, and applies only after
     the capture of every pending dividend;
   - at least two of the market's trading sessions close, on distinct dates, between the action's
@@ -465,7 +465,7 @@ The limits follow, by subject.
   - an account left open below its close-out level after an instruction;
   - a close-out of an account above that level;
   - a fill or withdrawal that leaves equity below the initial requirement that it is held to;
-    - a requirement or grid beyond these limits.
+  - a requirement or grid beyond these limits.
 
 ### Known limits of the trading rules
 
