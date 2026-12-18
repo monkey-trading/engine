@@ -1079,7 +1079,7 @@ window, as the order does.
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its
 size in either direction. For an account below its initial margin, a small order that hedges part of
-a position may be rejected, while a larger one that hedges more is admitted. A hedge that grows past
+a position may be rejected, while a larger one that hedges more may be admitted. A hedge that grows past
 the position it offsets adds risk of its own.
 
 Closing one leg of a hedge can be rejected, as described under closing positions. The preview
@@ -1632,9 +1632,9 @@ is recorded with the level, in the account endpoint's `levels`, and the preview 
 that rate.
 
 An order that adds to a position must meet the same two distances to its level as a new position.
-The distances are measured from the closing reference price and from the price at which the order
-fills. The order is rejected while the held level lies nearer the price than a new level may. To add
-in that case, close the position and open it again.
+The first distance is measured from the closing reference price, and the tier's margin floor from
+the price at which the order fills. The order is rejected while the held level lies nearer either
+price than a new level may. To add in that case, close the position and open it again.
 
 A `take_profit` may be named with the order, or set afterwards with `POST /v1/positions/levels`. For
 a knock-out, that request cannot name a stop loss, a trail or a guarantee.
@@ -1698,10 +1698,10 @@ the index at the order's execution.
 The index that a trailing stop follows is the one at which the market trades. A high or low made
 while the market is shut, unpriced or without its FX price therefore moves no stop.
 
-A market holds at most 100,000 trailing stops. The market keeps a record of new highs of the
-reference price for long positions' trailing stops, and of new lows for short positions'. It also
-rejects a new trailing stop when that direction's record holds 10,000 entries and the reference
-price has not reached the newest entry.
+A market holds at most 100,000 trailing stops. The market keeps a record of the index's new highs
+for the trailing stops of long positions, and a record of its new lows for those of short positions.
+It also rejects a new trailing stop when the record for the stop's direction holds 10,000 entries
+and the index has not reached that record's newest entry.
 
 A limit or stop order may find the market full when it fills, or find no valid price for its first
 stop. The order then takes effect without its trailing stop. `position_levels_removed` names
@@ -1747,9 +1747,9 @@ The cases of `binary_unavailable` include these:
 - the price is more than the account's withdrawable cash;
 - a cap is reached.
 
-An expiry settles in the `tick` commands that the server records in its log on its timer, four a
-second, from the first at or after the expiry. Its payouts therefore arrive within one `tick` or a
-few.
+The server records a `tick` command in its log four times a second, on its own timer. An expiry
+settles in the ticks that start with the first one at or after the expiry. Its payouts therefore
+arrive within one `tick` or a few.
 
 Each `tick` pays at most 50,000 holders, in this order:
 
@@ -2043,9 +2043,9 @@ checkpoint is a day old.
 
 Once an authorisation expires, its account asks for a new one. The new one proves against the same
 checkpoint and is not capped. A restart of the server, or a daily turn's handover, changes that. The
-restarted server, or the new holder, proves every unpaid approval again at a checkpoint of its own.
-The new authorisation then waits for that checkpoint's window and, past the cap, until that
-checkpoint is a day old.
+restarted server, or the server of the member whose daily turn begins, proves every unpaid approval
+again at a checkpoint of its own. The new authorisation then waits for that checkpoint's window and,
+past the cap, until that checkpoint is a day old.
 
 A client compares `uncapped_from` with the authorisation's `expires_at`. Block time may run ahead of
 the server's time, so an authorisation can expire before its checkpoint is a day old. It is then
@@ -2239,8 +2239,9 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 - `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown. A log can start
   from another log's carried state. While such a log is still reading the staking contract's events
   again, `staking` also holds `remirror`. `remirror` names `through_block`, the chain block up to
-  which the log reads them, and `staked_total`, the total staked that it reaches there. Until the
-  mirroring reaches that frontier, the stake figures are partial and no staking period closes.
+  which the log reads them again, and `staked_total`, the total staked at that block. Until the log
+  has read the events up to `through_block`, the stake figures are partial and no staking period
+  closes.
 - `distribution`: the distribution schedule, the house's net asset value, its liquidity floor,
   `excess_usd`, and the current `epoch`. `excess_usd` is the amount the engine would distribute at
   the last account scan.
@@ -2404,9 +2405,9 @@ page calls the house's equity:
 - while the house's equity is at or below zero, `junior_nav` is the house's equity.
 
 `GET /v1/accounts/{address}` gives an account's holding as `notes`. It holds the `claim`,
-`accrued_to`, the time to which the claim has accrued, its `value` now, and the part that a queued
-redemption is `redeeming`. For a whole redemption, `redeeming` is the claim as of the request, and
-the coupon that the claim earns while it waits is paid too.
+`accrued_to`, the holding's `value` now, and the part that a queued redemption is `redeeming`.
+`accrued_to` is the time to which the claim has accrued. For a whole redemption, `redeeming` is the
+claim as of the request, and the coupon that the claim earns while it waits is paid too.
 
 Every holding accrues to each staking period's end before that period's close measures its excess.
 This happens in the first command at or after the period's end. After a gap of more than four
@@ -2692,9 +2693,9 @@ number and root that the checkpoint store's `latestPastWindow()` gives.
 
 A server configured with `[daily_snapshots]` keeps the engine's state at the first checkpoint it
 writes on each UTC day. The day is set by the sequenced time of the instruction that the checkpoint
-covers. A server that runs the log only on some days, as a member of a rotation does, keeps those
-days' snapshots only. An auditor can combine the snapshots of several servers, since a replay checks
-each against the log.
+covers. A member of the rotation set runs the trading server only on the days of its daily turns.
+Its server therefore keeps only those days' snapshots. An auditor can combine the snapshots of
+several servers, since a replay checks each against the log.
 
 `GET /v1/archive/snapshots/manifest.jsonl` returns their manifest, with one JSON line for each
 snapshot:
@@ -2835,7 +2836,7 @@ fields:
   runs;
 - the `seal_link` after the command at `seq`;
 - the `points` root. A prefix point is a sequence number with the cumulative command prefix after
-  it, and `points` is the root over the prefix points from `parent`.
+  it. `points` is the root over the prefix points from `parent`.
 
 The vault's checkpoint store accepts the checkpoint only when both signatures verify under the pair
 of its signer epoch.
