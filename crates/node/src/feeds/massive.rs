@@ -110,10 +110,13 @@ impl Session {
                 }
                 ("C" | "Q", _) => {
                     let (symbol, book) = quote(&event).map_err(Refusal::Message)?;
-                    match book {
-                        Some(_) => self.withdrawn.remove(&symbol),
-                        None => self.withdrawn.insert(symbol),
-                    };
+                    // Only a subscribed symbol is kept, so the set cannot grow with the vendor's input.
+                    if self.symbols.contains(&symbol) {
+                        match book {
+                            Some(_) => self.withdrawn.remove(&symbol),
+                            None => self.withdrawn.insert(symbol),
+                        };
+                    }
                     books.extend(book);
                 }
                 (other, _) => return Err(Refusal::Message(format!("unexpected event {other}"))),

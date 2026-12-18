@@ -131,3 +131,29 @@ fn malformed_messages_are_refused() {
         assert!(matches!(session.read(&case), Err(Refusal::Message(_))), "accepted {case}");
     }
 }
+
+#[test]
+fn a_symbol_stands_only_while_its_latest_quote_has_both_sides() {
+    let one_sided = FOREX.replace(r#""a":1.16272,"#, "");
+    let mut forex = Session::new("wss://socket.massive.com/forex", "ms-key", &["EUR-USD"]);
+    assert!(forex.tops("EUR-USD"), "nothing read yet");
+    assert_eq!(forex.read(&one_sided), Ok(Frame::Books(vec![])));
+    assert!(!forex.tops("EUR-USD"), "no ask");
+    forex.read(FOREX).unwrap();
+    assert!(forex.tops("EUR-USD"), "both sides again");
+
+    // In one array the last quote for a symbol decides.
+    let both = format!("[{},{}]", &FOREX[1..FOREX.len() - 1], &one_sided[1..one_sided.len() - 1]);
+    forex.read(&both).unwrap();
+    assert!(!forex.tops("EUR-USD"), "two-sided, then one-sided");
+    let both = format!("[{},{}]", &one_sided[1..one_sided.len() - 1], &FOREX[1..FOREX.len() - 1]);
+    forex.read(&both).unwrap();
+    assert!(forex.tops("EUR-USD"), "one-sided, then two-sided");
+}
+
+#[test]
+fn a_one_sided_quote_for_a_symbol_not_subscribed_is_not_kept() {
+    let mut forex = Session::new("wss://socket.massive.com/forex", "ms-key", &["GBP-USD"]);
+    forex.read(&FOREX.replace(r#""a":1.16272,"#, "")).unwrap();
+    assert!(forex.withdrawn.is_empty());
+}

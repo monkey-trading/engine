@@ -171,7 +171,8 @@ impl Session {
     }
 
     /// The book a quote carries for a symbol this session subscribed to, stamped with its time, or
-    /// none while a side quotes nothing.
+    /// none while a side quotes nothing. A quote that gives no book, or is refused, leaves no top
+    /// standing for its symbol (see `tops`).
     /// Error cases:
     /// - a message other than a quote, or a quote for a symbol this session did not subscribe to
     /// - a quote without its time, or one that is not RFC 3339, or a side that does not check (see
@@ -184,20 +185,26 @@ impl Session {
             .symbol
             .as_deref()
             .and_then(|symbol| self.symbols.get(symbol))
-            .ok_or("a quote for a symbol the connection did not subscribe to")?;
+            .ok_or("a quote for a symbol the connection did not subscribe to")?
+            .clone();
+        let book = Self::book(&symbol, message);
+        match &book {
+            Ok(Some(_)) => self.withdrawn.remove(&symbol),
+            _ => self.withdrawn.insert(symbol),
+        };
+        book
+    }
+
+    /// `symbol`'s book from its quote `message`, none while a side quotes nothing.
+    fn book(symbol: &str, message: &Message) -> Result<Option<Book>, String> {
         let time = message.t.as_deref().ok_or_else(|| format!("{symbol} quote without a time"))?;
         let ts = DateTime::parse_from_rfc3339(time)
             .map_err(|_| format!("{symbol} quote time is not RFC 3339"))?
             .timestamp_millis();
         let bid = side(symbol, "bid", message.bp, message.bs)?;
         let ask = side(symbol, "ask", message.ap, message.size_ask)?;
-        let symbol = symbol.clone();
-        let (Some(bid), Some(ask)) = (bid, ask) else {
-            self.withdrawn.insert(symbol);
-            return Ok(None);
-        };
-        self.withdrawn.remove(&symbol);
-        Ok(Some(Book { symbol, bid, ask, ts }))
+        let (Some(bid), Some(ask)) = (bid, ask) else { return Ok(None) };
+        Ok(Some(Book { symbol: symbol.to_owned(), bid, ask, ts }))
     }
 }
 

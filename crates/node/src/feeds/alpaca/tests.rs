@@ -218,6 +218,29 @@ fn book(book: &Book) -> Book {
     Book { symbol: book.symbol.clone(), ..*book }
 }
 
+#[test]
+fn a_symbol_stands_only_while_its_latest_quote_has_both_sides() {
+    let one_sided = QUOTE.replace(r#""ap":87.68,"as":4"#, r#""ap":0,"as":0"#);
+    let refused = QUOTE.replace(r#""as":4"#, r#""as":0"#);
+    let mut session = session();
+    assert!(session.tops("AAPL"), "nothing read yet");
+    session.read(&format!("[{one_sided}]")).unwrap();
+    assert!(!session.tops("AAPL"), "no ask");
+    session.read(&format!("[{QUOTE}]")).unwrap();
+    assert!(session.tops("AAPL"), "both sides again");
+
+    // In one array the last quote for a symbol decides, a refused one included.
+    session.read(&format!("[{QUOTE},{one_sided}]")).unwrap();
+    assert!(!session.tops("AAPL"), "two-sided, then one-sided");
+    session.read(&format!("[{one_sided},{QUOTE}]")).unwrap();
+    assert!(session.tops("AAPL"), "one-sided, then two-sided");
+    let Ok(Frame::PartlyRefused { books, .. }) = session.read(&format!("[{QUOTE},{refused}]")) else {
+        panic!("a refused quote beside a good one is read partly")
+    };
+    assert_eq!(books.len(), 1, "the good quote's book is taken");
+    assert!(!session.tops("AAPL"), "a refused quote after it leaves no top standing");
+}
+
 /// A session for AAPL and MSFT.
 fn session() -> Session {
     Session::new(KEY_ID, SECRET_KEY, &["MSFT", "AAPL"])
