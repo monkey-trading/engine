@@ -117,10 +117,9 @@ which gives its place in the order of processing and starts at 0. Each command a
 timestamp, `ts`, the time at which the server processed it, which this page calls its sequenced
 time.
 
-Each command produces events, which describe its effects. An event is a JSON
-object whose `type` names it in snake case, such as `fill` or `order_rejected`. A rejection's
-`reason` is an object whose `kind` names it, such as
-`{"kind": "insufficient_margin", "equity": "…", "required": "…"}`.
+Each command produces events, which describe its effects. An event is a JSON object whose `type`
+names it in snake case, such as `fill` or `order_rejected`. A rejection's `reason` is an object
+whose `kind` names it, such as `{"kind": "insufficient_margin", "equity": "…", "required": "…"}`.
 
 At regular intervals the enclave signs a checkpoint. A checkpoint names a sequence number and the
 state root after that command. The state root is a Merkle root over the entire state, a fingerprint
@@ -370,9 +369,7 @@ Before a signed request reaches the log, the server checks it in the following w
   and the expiry must not have passed.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
-- The server then screens certain requests, as [Screening](#screening) describes. They are orders,
-  multi-leg orders, pairs of linked orders, close-all requests, take profit and stop loss requests,
-  withdrawals, declarations, sub-account openings and transfers.
+- The server then screens certain requests, as [Screening](#screening) lists.
 - A sub-account's request is screened as its owner's, and takes its owner's share of the screening
   capacity.
 
@@ -420,10 +417,9 @@ the answer came from the attested enclave, and that it answers the request the c
 answer carries two signatures over the same digest, an ECDSA signature and an ML-DSA-65 signature,
 and a client accepts the answer only when both verify.
 
-Five routes are not signed:
-`/v1/health`, `/v1/attestation`, `/v1/attestation/collateral`, `/v1/archive/{file}` and
-`/v1/archive/snapshots/{file}`. The
-attestation and the archive carry their own proofs, and the health check carries nothing to rely on.
+Five routes are not signed: `/v1/health`, `/v1/attestation`, `/v1/attestation/collateral`,
+`/v1/archive/{file}` and `/v1/archive/snapshots/{file}`. The attestation and the archive carry their
+own proofs, and the health check carries nothing to rely on.
 
 ### The challenge
 
@@ -591,9 +587,16 @@ its own. [`config/access-source.md`](../config/access-source.md) describes the b
 
 ### Screening
 
-The server screens these requests before they reach the log: orders, multi-leg orders, pairs of
-linked orders, close-all requests, take profit and stop loss requests, withdrawals, payout reissues
-and declarations. Cancels, cancel-all requests and session-key requests are not screened.
+The server screens these requests before they reach the log:
+
+- orders, multi-leg orders and pairs of linked orders;
+- close-all requests, and take profit and stop loss requests;
+- withdrawals and payout reissues;
+- eligibility declarations;
+- sub-account openings and transfers;
+- senior note subscriptions and redemptions.
+
+Cancels, cancel-all requests and session-key requests are not screened.
 
 Screening uses the configured access source's decision about the account and the client's address.
 The server keeps one decision for each account and address, and uses it for each of their requests
@@ -1270,11 +1273,11 @@ in the same cases, and for a command that paid no holder.
 `GET /v1/accounts/{address}/proof` returns a proof of the account's balance and positions against
 the state root of the latest checkpoint.
 
-The answer names that checkpoint's `seq` and `root`. It
-holds the account's leaf with its sibling hashes, each position with its proof, and the leaf and
-proof of each market in which the account holds a position. For each position, it also holds either
-the proof of its take profit and stop loss levels, in `levels`, or a proof that it holds none, in
-`no_levels`. A proof that leaves out a position's levels therefore fails to verify.
+The answer names that checkpoint's `seq` and `root`. It holds the account's leaf with its sibling
+hashes, each position with its proof, and the leaf and proof of each market in which the account
+holds a position. For each position, it also holds either the proof of its take profit and stop loss
+levels, in `levels`, or a proof that it holds none, in `no_levels`. A proof that leaves out a
+position's levels therefore fails to verify.
 
 To check a proof, a client first checks `root` against the signed checkpoint at `seq` in the log,
 then checks the proof with `AccountProof::verify` in `engine-core`. An account credited since the
@@ -1467,11 +1470,10 @@ rejection reason:
 A rejected order leaves the account, its markets and the house as they were. No leg fills, and
 nothing that a leg changed stays.
 
-A request that the server refuses before it reaches the log uses
-no nonce. Nor does one that the engine rejects for a nonce that is not the signing key's next, or
-for the protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any
-other `multi_order_rejected` in the log has used its nonce, including an expiry or screening
-rejection.
+A request that the server refuses before it reaches the log uses no nonce. Nor does one that the
+engine rejects for a nonce that is not the signing key's next, or for the protocol version, which
+the answer shows as `invalid_nonce` or `batch_unsupported`. Any other `multi_order_rejected` in the
+log has used its nonce, including an expiry or screening rejection.
 
 ### Closing positions
 
@@ -1855,10 +1857,9 @@ account or its sub-accounts. The amount must be at least 1 USDC and at most the 
 `withdrawable`. A transfer therefore never moves a deposit that the chain has not finalised, nor the
 margin that the source's positions need.
 
-The server refuses a destination that is not another account of the
-source's owner with 400 before the request reaches the log. The answer is `funds_transferred` for
-the source and `funds_received` for the destination, or `transfer_rejected` with one of these
-reasons:
+The server refuses a destination that is not another account of the source's owner with 400 before
+the request reaches the log. The answer is `funds_transferred` for the source and `funds_received`
+for the destination, or `transfer_rejected` with one of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
@@ -1976,10 +1977,10 @@ from which the payment is made, and the payouts route gives both times for each 
 key. The amount is rounded down to whole USDC base units, and must be at least 10 USDC and no more
 than `withdrawable`.
 
-The answer holds `withdrawal_queued`, with the request's `requested_seq`. It
-also holds any approval that the queue made at once, as `withdrawal_approved` with its payout
-`nonce`, followed by `withdrawal_queue_updated` with the amount still `remaining`. A request that
-the engine rejects produces `withdrawal_rejected` with one of these reasons:
+The answer holds `withdrawal_queued`, with the request's `requested_seq`. It also holds any approval
+that the queue made at once, as `withdrawal_approved` with its payout `nonce`, followed by
+`withdrawal_queue_updated` with the amount still `remaining`. A request that the engine rejects
+produces `withdrawal_rejected` with one of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
@@ -2037,11 +2038,11 @@ A client compares `uncapped_from` with the authorisation's `expires_at`. Block t
 the server's time, so an authorisation can expire before its checkpoint is a day old. It is then
 signed again, as above, and pays.
 
-A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
-`vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object
-holds the `signer`, its `signer_epoch`, `issued_at` and `expires_at` in Unix seconds, and the
-`checkpoint_seq`, `checkpoint_root` and `siblings` that prove the approval against an accepted
-checkpoint. An authorisation is valid for 24 hours.
+A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`, `vault`, `signature`,
+`pq_signature`, `approved_seq` and `authorization`. The `authorization` object holds the `signer`,
+its `signer_epoch`, `issued_at` and `expires_at` in Unix seconds, and the `checkpoint_seq`,
+`checkpoint_root` and `siblings` that prove the approval against an accepted checkpoint. An
+authorisation is valid for 24 hours.
 
 `signature` is the signing key's ECDSA signature over the vault's EIP-712 digest of the withdrawal.
 `pq_signature` is the signing key's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1`
@@ -2239,10 +2240,9 @@ first. Each entry's `type` is one of `loss_close`, `stake`, `unstake` and `slash
 stake that a dispute contract took from the account, where the contract belongs to the vault that
 the operator registry follows. A slash lowers the totals that `GET /v1/monkey` gives.
 
-The route takes `limit`, from 1 to 200, with a default of 50, and
-`before`, an entry id from a previous page's `next`. Ids and `next` are decimal strings. Once older
-entries have been dropped, `truncated` is true and `retained_from_ms` names the time of the oldest
-entry held.
+The route takes `limit`, from 1 to 200, with a default of 50, and `before`, an entry id from a
+previous page's `next`. Ids and `next` are decimal strings. Once older entries have been dropped,
+`truncated` is true and `retained_from_ms` names the time of the oldest entry held.
 
 `GET /v1/monkey/distributions` returns the staking periods that have closed, newest first. The
 answer calls each staking period an epoch. It takes `limit`, from 1 to 200, with a default of 50,
