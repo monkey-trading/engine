@@ -66,7 +66,16 @@ live server, take the hash from an attestation that you have verified with
 
 The [trading rules](trading-rules.md) explain the trading terms. This page also uses these terms:
 
+- **The house.** The house is the engine's own account, which takes the other side of every trade.
+- **Margin.** Margin is the collateral that an account must hold against its positions.
 - **Notional.** A position's or an order's notional is its value at the current price.
+- **Toxicity score.** An account's toxicity score measures how far the price moves in its favour
+  just after its trades. A high score adds to the spread that the account pays.
+- **Replay and the state tree.** To replay the log is to run its commands again through this
+  repository's code, and to check the signed state roots. The state tree holds the state as leaves,
+  one entry each, and the state root is the hash over all of them.
+- **Standing.** A sub-account's standing, its volume tier, toxicity score and MONKEY results, is its
+  owner's.
 - **Offset group.** An offset group is a set of markets whose opposite positions partly offset each
   other's margin, while the protocol parameters name such groups. A loading weights each market's
   exposure in its group. A group's floor share is the least share of the margin on its matched
