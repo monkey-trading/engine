@@ -78,6 +78,19 @@ fn every_unit_of_senior_notes_redeemed_one_a_unit_proves_from_its_witness() {
 }
 
 #[test]
+fn every_unit_of_the_latest_reference_log_under_v113_proves_from_its_witness() {
+    let name = format!("{:?}.jsonl", ProtocolVersion::LATEST).to_lowercase();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference").join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let log: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<common::reference::ReferenceEntry>(line).expect("an entry").sequenced)
+        .collect();
+    let proved = prove_log(&log, |_| {});
+    assert!(proved.sparse > 100, "{proved:?}");
+}
+
+#[test]
 fn padding_the_honest_list_with_genuine_accounts_absent_addresses_and_families_gives_the_same_claim() {
     let (h, owner) = family_session(ProtocolVersion::LATEST);
     let genuine: Vec<AccountId> = h.engine.accounts().keys().copied().collect();

@@ -73,8 +73,11 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether market `id` holds positions.
+    /// Whether market `id` holds positions: from `V113` as its leaf counts them, so the test reads no account.
     pub(crate) fn holds_positions(&self, id: MarketId) -> bool {
+        if self.protocol_version >= ProtocolVersion::V113 {
+            return self.markets.get(&id).is_some_and(|market| market.spec.binary.is_none() && market.holders > 0);
+        }
         let holders = &self.hot_indexes.as_ref().expect("apply builds derived indexes").holders;
         holders.get(&id).is_some_and(|accounts| !accounts.is_empty())
     }
@@ -90,8 +93,7 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V46 || *current == spec.financing.benchmark {
             return Ok(());
         }
-        let holders = &self.hot_indexes.as_ref().expect("apply builds derived indexes").holders;
-        if holders.get(&spec.id).is_some_and(|accounts| !accounts.is_empty()) {
+        if self.holds_positions(spec.id) {
             return Err(format!("market {} has open positions, so it stays on benchmark {current}", spec.id));
         }
         Ok(())

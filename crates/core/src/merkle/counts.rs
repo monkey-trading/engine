@@ -131,7 +131,7 @@ impl Engine {
         }
     }
 
-    /// From `V113`'s activation: sets each market's holders from the index of them, which touches every market, so
+    /// From `V113`'s activation: sets each market's holders from the indexes of positions and bets, which touches every market, so
     /// each leaf takes its new encoding; records the peaks of each market that has any, for their own leaf; and starts
     /// the walk over the accounts with orders, markouts or bets, if any has some.
     pub(crate) fn start_witness_leaves(&mut self) {
@@ -144,7 +144,8 @@ impl Engine {
             .map(|(market, held)| (*market, u32::try_from(held.len()).expect("a market's holders are counted")))
             .collect();
         for (id, market) in self.markets.iter_mut() {
-            market.holders = holders.get(id).copied().unwrap_or(0);
+            let bets = u32::try_from(market.binary_holders.len()).expect("a market's holders are counted");
+            market.holders = holders.get(id).copied().unwrap_or(0) + bets;
         }
         let peaked = self.peaked_markets();
         self.changed.peaks.extend(peaked);

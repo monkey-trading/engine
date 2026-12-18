@@ -1451,7 +1451,8 @@ The witness gives the following for each address in the union:
 
 The witness also gives every listed market's leaf and its markout spread history, since every step reads them, and
 the leaf of the remaining state. That leaf names every listed market and the size of each set that a step counts,
-walks or tests for emptiness. A step that holds only some members of a set reads its size from that leaf.
+walks or tests for emptiness. A market's leaf counts the accounts that hold a position in it or, for a binary
+strike, its contracts. A step that holds only some members of a set reads its size from one of these leaves.
 
 A step may leave out an account's bet holdings, a market's trailing-stop peaks and the pending markouts of accounts
 it does not list. The account leaf still counts the bets, and the market leaf still counts the stops the peaks cover.
@@ -1476,7 +1477,7 @@ allows. A second test fails on any kind of leaf that has no class.
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks |
 | Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, resting orders and holders per market, holders per strike, the withdrawal queue's head |
 | Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
-| Emptiness by a committed count | the set's size, from the remaining-state leaf | every set a step counts or tests for emptiness |
+| Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
 | Scan | every member | receipts and staking references, as the custody activations scan them |
 
 ### Why a superset gives the same result
@@ -1494,6 +1495,15 @@ under families, gives the same result. The argument differs by the kind of step.
   the account's own entries, its family's and the market's state. An account that the honest list leaves out is
   therefore one the test does not select, and adding it to the witness leaves it unselected. The honest list names
   every account the step reads by address and every member of each set it reads whole.
+
+  A few of these steps also test an index for emptiness or size without acting on its members. Whether a market
+  holds positions decides how an operator may change its price rules, benchmark, calendar, futures contracts or
+  quote currency. A binary settlement reports how many holders of a strike it leaves unpaid, and keeps the strike
+  listed until none is left. Both read the count in the market's leaf. Whether a market holds any take-profit or
+  stop-loss levels decides whether a price first brings the market's stress level to its inputs. That test reads the
+  account of the market's first holder of levels, so the honest list names a holder and the index the union rebuilds
+  holds at least one. A test runs every unit of every mass event on a small book, and every unit of the latest
+  reference log, from its witness and requires the claim the whole state reaches.
 - **The emission close's weighing pass, one account a step.** The step takes the account with the least address
   that still has a period result. The honest list names that account, and any listed address below it has no period
   result, which the witness proves absent. The union therefore yields the same account, and the number left comes

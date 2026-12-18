@@ -469,7 +469,7 @@ impl Engine {
         if let Some(moved) = moved.filter(|_| self.protocol_version >= ProtocolVersion::V113)
             && let Some(state) = self.markets.get_mut(&market)
         {
-            state.holders = u32::try_from(i64::from(state.holders) + moved).expect("a market's holders are counted");
+            state.count_holders(moved);
         }
     }
 }

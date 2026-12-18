@@ -67,7 +67,8 @@ struct MarketRest<'a> {
     /// From `V113`, the trailing stops the market's peaks cover. Left out while zero.
     #[serde(skip_serializing_if = "is_zero")]
     trail_stops: u32,
-    /// From `V113`, the accounts holding a position in the market. Left out while zero.
+    /// From `V113`, the accounts holding a position in the market or, in a binary market, its contracts. Left out
+    /// while zero.
     #[serde(skip_serializing_if = "is_zero")]
     holders: u32,
     /// Left out while zero, as it is before `V97`, so earlier roots stand.

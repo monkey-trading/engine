@@ -1,8 +1,8 @@
 //! The per-version invariant checks run after every generated command: the `V14` resting-order
 //! cap, placement isolation, and unrated-benchmark financing, the `V15` below-minimum resting
-//! reduction, and the `V16` toxicity-history memory.
+//! reduction, the `V16` toxicity-history memory, and the `V113` holder counts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::Engine;
 use engine_core::command::{Command, OrderKind};
@@ -120,5 +120,26 @@ pub(crate) fn check_v16(engine: &Engine) -> Result<(), String> {
             return Err(format!("toxicity history {} exceeds the memory {memory}", acct.toxicity_history));
         }
         Ok(())
+    })
+}
+
+/// Fails unless, under `V113`, each market's leaf counts the accounts holding a position in it or, in a binary market,
+/// its contracts, which a step reads in place of the accounts.
+/// Error cases:
+/// - a market's count differs from the accounts holding it
+pub(crate) fn check_v113(engine: &Engine) -> Result<(), String> {
+    let mut held: BTreeMap<MarketId, u32> = BTreeMap::new();
+    for account in engine.accounts().values() {
+        for market in account.positions.keys().chain(account.binaries.keys()) {
+            *held.entry(*market).or_default() += 1;
+        }
+    }
+    engine.markets().iter().try_for_each(|(id, market)| {
+        let holders = held.get(id).copied().unwrap_or(0);
+        if market.holders == holders {
+            Ok(())
+        } else {
+            Err(format!("market {id} counts {} holders, against {holders}", market.holders))
+        }
     })
 }

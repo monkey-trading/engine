@@ -48,6 +48,11 @@ impl<'a> Builder<'a> {
         keep.accounts.extend(family(engine, addresses));
         for account in keep.accounts.clone() {
             keep.markouts.extend(engine.markouts_of(account));
+            // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes.
+            let trailed = (*engine.accounts).get(&account).into_iter().flat_map(|acct| {
+                acct.levels.iter().filter(|(_, levels)| levels.trail.is_some()).map(|(market, _)| *market)
+            });
+            keep.peaks.extend(trailed);
         }
         let given = Given {
             sets: engine.set_counts(),

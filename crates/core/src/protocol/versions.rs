@@ -660,7 +660,9 @@ pub enum ProtocolVersion {
     /// A micro-step's complete witness (`witness`): each account's resting orders, pending markouts and open bet
     /// holdings are counted in a leaf of its own (kind 44), the remaining-state leaf names the listed markets and
     /// the size of each set a command counts, walks or tests for emptiness, a market's leaf counts the accounts
-    /// holding a position in it, and a market's trailing-stop peaks move to a leaf of their own (kind 50). The
-    /// activation writes the count leaf of each account with orders, markouts or bets, one account a unit.
+    /// holding a position in it or, in a binary market, its contracts, which a test of the market for positions and a
+    /// settlement's count of the holders left read, and a market's trailing-stop peaks move to a leaf of their own
+    /// (kind 50). The activation writes the count leaf of each account with orders, markouts or bets, one account a
+    /// unit.
     V113,
 }

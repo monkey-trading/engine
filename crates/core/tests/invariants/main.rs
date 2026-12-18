@@ -36,7 +36,7 @@ mod toxicity;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use checks::{check_v14, check_v15, check_v16};
+use checks::{check_v14, check_v15, check_v16, check_v113};
 use common::{HOUSE_CAPITAL, Harness, acct};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::engine::MarketState;
@@ -164,6 +164,9 @@ fn generated_sessions_hold_the_invariants_and_reach_every_checked_path() {
                 }
                 if version >= ProtocolVersion::V16 {
                     check_v16(&h.engine).map_err(fail)?;
+                }
+                if version >= ProtocolVersion::V113 {
+                    check_v113(&h.engine).map_err(fail)?;
                 }
             }
             let seen = h.engine.closeout_coverage();

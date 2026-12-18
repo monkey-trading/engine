@@ -217,9 +217,12 @@ impl Engine {
         *budget -= paying.len();
         let first = self.derived.binary_payouts.len();
         let mut paid = Fixed::ZERO;
+        let counted = self.protocol_version >= ProtocolVersion::V113;
         for account in paying {
             let state = self.markets.get_mut(&market).expect("a due market is listed");
-            state.binary_holders.remove(&account);
+            if state.binary_holders.remove(&account) && counted {
+                state.count_holders(-1);
+            }
             let Some(holding) = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied() else {
                 continue;
             };
@@ -238,7 +241,9 @@ impl Engine {
             self.record_binary(account, market);
             self.derived.binary_payouts.push(BinaryPayoutRow { account, market, qty: holding.qty, payout });
         }
-        let remaining = self.markets[&market].binary_holders.len();
+        // From `V113` the market's leaf counts the holders left, which a step reads in place of the accounts.
+        let state = &self.markets[&market];
+        let remaining = if counted { state.holders as usize } else { state.binary_holders.len() };
         if remaining == 0 {
             self.markets.remove(&market);
         }

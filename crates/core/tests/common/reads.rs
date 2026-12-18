@@ -7,6 +7,8 @@ use engine_core::event::Event;
 use engine_core::machine::{CommandInput, Continuation, Read};
 use engine_core::witness::collection_kind;
 
+use super::witness::{self, Proved};
+
 /// Why a read is not one its kind's classes allow, or `None` when it is.
 pub fn unclassed(read: &Read) -> Option<String> {
     match collection_kind(read.collection) {
@@ -42,6 +44,10 @@ pub fn apply_classified(engine: &mut Engine, sequenced: &Sequenced) -> (Vec<Even
 }
 
 thread_local! {
+    /// While on, the units `Harness::cmd` and `Book::apply` ran, each also from its witness.
+    static PROVING: std::cell::Cell<Option<Proved>> = const { std::cell::Cell::new(None) };
+    /// Whether a case's measure is timing the commands applied now (`measured`).
+    static MEASURED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// While on, the reads no class allows that `Harness::cmd` and `Book::apply` met on this thread, which then run
     /// each command unit by unit.
     static CLASSIFYING: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
@@ -58,8 +64,37 @@ pub fn unclassed_reads() -> Vec<String> {
     CLASSIFYING.take().unwrap_or_default()
 }
 
-/// `engine.apply(sequenced)`, or while reads are being classified its units, keeping the reads no class allows.
+/// From now on this thread, runs each command `Harness::cmd` and `Book::apply` apply within `measured` unit by unit,
+/// each unit also from its witness (`witness::prove_command`).
+pub fn prove_units() {
+    witness::quiet_missing();
+    PROVING.set(Some(Proved::default()));
+}
+
+/// The units run since `prove_units`, ending the proofs.
+pub fn proved_units() -> Proved {
+    PROVING.take().unwrap_or_default()
+}
+
+/// Runs `work`, the part of a case its measure times, whose commands `prove_units` proves.
+pub fn measured<T>(work: impl FnOnce() -> T) -> T {
+    let outer = MEASURED.replace(true);
+    let out = work();
+    MEASURED.set(outer);
+    out
+}
+
+/// `engine.apply(sequenced)`, or while reads are being classified its units, keeping the reads no class allows, or
+/// while units are being proved and a case's measure times it its units, each also from its witness.
 pub fn apply(engine: &mut Engine, sequenced: &Sequenced) -> Vec<Event> {
+    if MEASURED.get()
+        && let Some(mut proved) = PROVING.take()
+    {
+        let mut lead = witness::copy(engine);
+        let events = witness::prove_command(&mut lead, engine, sequenced, false, &mut proved, &mut |_| {});
+        PROVING.set(Some(proved));
+        return events;
+    }
     if CLASSIFYING.with_borrow(Option::is_none) {
         return engine.apply(sequenced).expect("in sequence");
     }

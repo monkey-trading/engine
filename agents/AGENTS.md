@@ -295,7 +295,9 @@ an index: load only the rule whose hint matches the current action.
   leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves, and the remaining
   state, which names the market ids and each counted set's size (`merkle/sets.rs`, a sparse map's length the
   committed one); a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
-  the stops they cover and its holders (read by the quote-currency change from `V113`); bets, peaks and pending
+  the stops they cover and its holders, a binary strike's its contracts' (read from `V113` by every test of a market for
+  positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
+  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); bets, peaks and pending
   markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree (`witness/part.rs`,
   `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step` checks the part
   against the claim's root, every leaf the given engine encodes and every leaf the closure, the markets and the lists
@@ -306,7 +308,8 @@ an index: load only the rule whose hint matches the current action.
   the activation writes each account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the
   remaining state; the notes queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from
   its witness, padded lists, omissions, the activation), `tests/read_classes.rs` and `mass_events_benchmark`'s
-  `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its kind's classes), and
+  `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its kind's classes) and
+  `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts, `common::reads::prove_units`), and
   `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
   with house NAV and exposure caps in `engine/house.rs`, per-market state in `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
