@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Senior notes: coupon, tier boosts and cut notice
 
 Senior notes lend USDC to the house for a coupon. The junior equity is the house's net asset value
