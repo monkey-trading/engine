@@ -2,8 +2,8 @@
 
 Binary options on BTC-USD and ETH-USD are priced from a volatility level. Use this runbook to run
 the worker that keeps that level set, and to act when `binary_vol_stale` or the worker's alerts
-fire. Use it also to refresh the caps of the ladders when the index leaves the band that they were
-derived for.
+fire. Use it also to refresh the caps of the ladders when the index leaves the band of prices for
+which they were derived.
 
 A ladder is the set of strikes that the engine lists for one expiry of an underlying, daily or
 weekly. Its caps limit what the house can lose on each strike and expiry. The index is the
@@ -18,8 +18,8 @@ sets up. Commands, configuration keys and output call a running trading server a
 ## What the level does
 
 Each underlying has one level, the 30-day volatility that every strike's price is scaled from. The
-level is in basis points of one, so 4500 is 45 volatility points. Setting it is an administrative
-instruction that the operator's key signs, and the public log records it.
+level is in basis points, each a hundredth of a percent, so 4500 is a volatility of 45%. Setting it
+is an administrative instruction that the operator's key signs, and the public log records it.
 
 - A level is accepted only inside the underlying's limits: 1000 to 17500 for BTC-USD and 1000 to
   22500 for ETH-USD.
@@ -60,17 +60,18 @@ the next nonce, up to three times. The owner approves the worker once, when it i
 each level that it signs.
 
 The worker reads the 30-day volatility index of a crypto options venue, with a plain request that
-needs no API key. The worker reads the index for each underlying that `GET /v1/binaries` shows a
-`vol_range` for, and that `[binary_vol]` names a source currency for. It signs `set-binary-vol` with
-the operator key. Each pass takes these steps:
+needs no API key. The worker reads the index for each underlying that meets two conditions.
+`GET /v1/binaries` shows a `vol_range` for it, and `[binary_vol]` names a source currency for it. It
+signs `set-binary-vol` with the operator key. Each pass takes these steps:
 
 1. It reads `GET /v1/binaries`. That gives each underlying's level, when the level was set,
    `vol_range` and `min_set_interval_ms`. `vol_range` is the lowest and highest level that can be
-   set now.
+   set now. `min_set_interval_ms` is the least time between two settings of the level, 5 seconds at
+   launch.
 2. It reads the source's newest one-minute reading, and rejects one older than `max_age`.
-3. It will not sign a reading further than `sanity_margin_bps` outside the underlying's limits, or
-   `max_jump_bps` from a level that can still price strikes. In that case it signs nothing, and
-   pages `binary_vol_source_implausible`.
+3. It will not sign a reading more than `sanity_margin_bps` outside the underlying's limits. Nor
+   will it sign a reading more than `max_jump_bps` from the current level, when that level can still
+   price strikes. In either case it signs nothing, and pages `binary_vol_source_implausible`.
 4. It clamps any other reading into `vol_range`, and waits out `min_set_interval_ms` since the level
    was last set. It then signs the clamped level.
 
@@ -98,18 +99,27 @@ releases:
 | `interval` | How often a pass runs, at most 3 minutes. |
 | `timeout` | One source request's deadline. |
 | `max_age` | How old the source's newest reading may be. Default 10 minutes. |
-| `sanity_margin_bps`, `max_jump_bps` | The limits in step 3. Defaults 2000 and 3000. |
+| `sanity_margin_bps`, `max_jump_bps` | The limits in step 3, in basis points. The defaults are 2000 and 3000. |
 | `[[underlyings]]` | Each underlying's `market` id and the source's `currency` for it. |
 
 Deploy the worker as the benchmark worker is deployed, with these parts:
 
 - its own service, on a host of its own;
 - `OPERATOR_KEY_FILE` for that process alone, and the trading server's pin;
+- once the configuration names `operator.pq_public_key`, `OPERATOR_PQ_KEY_FILE` and its passphrase,
+  as [Run the workers](operator-pq-key.md#run-the-workers) describes;
 - an alert outbox of its own, in a directory named after the trading server's outbox directory with
   `-binary-vol-worker` added. That directory must be creatable, writable and persistent on the
   worker's host.
 
-As with the benchmark worker, a production configuration gives it no webhook. Its alerts therefore
+Start it with this command, with `[binary_vol]` in the configuration:
+
+```shell
+$ENGINE admin --config $CONFIG --node $API --pin $PIN sync-binary-vol --watch
+```
+
+Once it runs, `GET /v1/binaries` shows each underlying's level set again within each `interval`. As
+with the benchmark worker, a production configuration gives it no webhook. Its alerts therefore
 appear only in its own log, so watch that log.
 
 ## When `binary_vol_stale` fires
@@ -124,9 +134,9 @@ The alert resolves only when a level that can price strikes is set, or when neit
 nor a listed strike name the underlying. Its `market` field names the underlying. When the trading
 server starts with no level set, the alert fires until the worker first sets one.
 
-1. Check that the trading server is sequencing, as
+1. Check that the trading server is processing instructions, as
    [Restart and recovery](restart-and-recovery.md) describes. A level cannot be set while the trading
-   server is stopped or held.
+   server is stopped, or while it holds instructions back.
 2. Check that the worker is running, then read its log. Its alerts name the cause:
 
    | Alert | Cause | What to do |
@@ -177,8 +187,9 @@ the study's `ladder` stage, given each underlying's price with `--spot`, then it
 them.
 
 The result is a proposal. The new values reach the engine only through a notice of seven days or a
-vote, as the other trading settings do, and apply to ladders listed after them. The week's daily
-ladders keep the strike step that they were listed with until the next weekly ladder is listed.
+vote, as the other trading settings do. They apply only to ladders listed after they take effect.
+The week's daily ladders keep the strike step that they were listed with until the next weekly
+ladder is listed.
 
 ## How to tell it is resolved
 
