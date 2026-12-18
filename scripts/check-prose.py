@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Checks the prose of the public pages written to the readme-writing skill's standard.
 
-    python3 -I scripts/check-prose.py            # every page in PAGES
+    python3 -I scripts/check-prose.py            # every marked page
     python3 -I scripts/check-prose.py <file>...  # the files named
-    python3 -I scripts/check-prose.py --list     # print PAGES
+    python3 -I scripts/check-prose.py --list     # print the marked pages
+
+A page joins the check by its first line, the comment `<!-- prose-check -->`, which a rendered page
+does not show. The check finds the marked pages among the Markdown files that git tracks, so a pull
+request that rewrites a page touches only that page.
 
 A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
@@ -16,14 +20,13 @@ after it has reported the pages that it could read.
 """
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-# The pages rewritten to the standard. A page joins in the pull request that rewrites it, and stays.
-PAGES = [
-    "docs/trading-rules.md",
-    "research/zkvm-replay/README.md",
-]
+# The first line of a page rewritten to the standard. A page takes it in the pull request that
+# rewrites it, and keeps it.
+MARKER = "<!-- prose-check -->"
 
 MAX_WORDS = 30
 MAX_LINES = 5
@@ -270,12 +273,29 @@ def check(path, text):
     return findings
 
 
+def marked_pages(root):
+    """The tracked Markdown files under `root` whose first line is the marker, sorted."""
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"], capture_output=True, check=True
+    ).stdout.decode("utf-8")
+    pages = []
+    for name in sorted(filter(None, tracked.split("\0"))):
+        try:
+            with open(root / name, encoding="utf-8") as page:
+                first = page.readline()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if first.strip() == MARKER:
+            pages.append(name)
+    return pages
+
+
 def main(arguments):
     root = Path(__file__).resolve().parent.parent
     if arguments == ["--list"]:
-        print("\n".join(PAGES))
+        print("\n".join(marked_pages(root)))
         return 0
-    paths = [Path(a) for a in arguments] or [root / page for page in PAGES]
+    paths = [Path(a) for a in arguments] or [root / page for page in marked_pages(root)]
     findings, unreadable = [], []
     for path in paths:
         try:

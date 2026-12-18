@@ -1536,8 +1536,9 @@ an index: load only the rule whose hint matches the current action.
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
-  `check-prose.py`, readme-writing's mechanical rules on the public pages listed in its `PAGES`, each
-  added once rewritten, with `check-prose-test.sh` running it on fixtures;
+  `check-prose.py`, readme-writing's mechanical rules on the public pages whose first line is the
+  marker `<!-- prose-check -->`, each marked once rewritten, which it finds among the Markdown files
+  git tracks, with `check-prose-test.sh` running it on fixtures;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
   whole replay gives, a member's replica from it taking the node's turn, an altered snapshot passed over, the ranges

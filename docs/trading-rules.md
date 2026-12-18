@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Trading rules
 
 This page sets out the rules that apply to every account, with the values that the engine launches

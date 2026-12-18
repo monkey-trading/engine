@@ -296,11 +296,27 @@ else
   echo "FAIL findings before an unreadable page: exit $partial"; sed 's/^/     got: /' "$work/out"; failures=1
 fi
 
+# A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
+expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
+$thirty extra."
+
 pages=$("${check[@]}" --list)
-if [[ -n "$pages" ]] && (while read -r page; do [[ -f "$root/$page" ]] || exit 1; done <<< "$pages"); then
-  echo "ok   every listed page exists"
+if [[ -n "$pages" ]] && (while read -r page; do
+  [[ -f "$root/$page" ]] && [[ "$(head -n 1 "$root/$page")" == "<!-- prose-check -->" ]] || exit 1
+done <<< "$pages"); then
+  echo "ok   every listed page exists and starts with the marker"
 else
-  echo "FAIL a listed page does not exist"; failures=1
+  echo "FAIL a listed page does not exist, or does not start with the marker"; failures=1
+fi
+
+# The list holds every tracked Markdown file that starts with the marker, and no other.
+marked=$(cd "$root" && git ls-files -z -- '*.md' | { xargs -0 grep -lx -- '<!-- prose-check -->' || true; } \
+  | while read -r file; do if [[ "$(head -n 1 "$file")" == "<!-- prose-check -->" ]]; then echo "$file"; fi; done \
+  | LC_ALL=C sort)
+if [[ "$marked" == "$pages" ]]; then
+  echo "ok   the list is the marked pages"
+else
+  echo "FAIL the list is not the marked pages"; failures=1
 fi
 
 exit "$failures"
