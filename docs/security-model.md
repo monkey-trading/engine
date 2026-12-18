@@ -2085,10 +2085,12 @@ Known limits:
   checkpoint becoming a day old and its authorization's expiry.
 - Once the authorization expires, its account asks for it to be signed again. The new authorization
   proves against the same checkpoint, which by then is not capped.
-- A restart, or a daily turn's handover, proves every unpaid approval again at the start's
-  checkpoint. A reissue after one therefore names that checkpoint, which may be inside its window or
-  young again.
-- With a day of at most 24 hours, the reissue's own 24 hours outlast that checkpoint's day, as the
+- That also holds after a restart or a daily turn's handover, because the trading server rebuilds
+  the proof from the authorization that it logged.
+- A logged proof may not verify. The approval is then proved again at the checkpoint that the
+  trading server holds when it restarts, which may be inside its window or young again. The Warning
+  `payout_proof_unusable` is raised, and the payout reads `reproved`.
+- With a day of at most 24 hours, a reissue's own 24 hours outlast its checkpoint's day, as the
   checkpoint was posted before the reissue was signed. The exception is when block time runs ahead
   of the trading server's time, which the store allows by up to its timestamp tolerance.
 - An authorization whose `expires_at` falls before its `uncapped_from` is signed again once it
