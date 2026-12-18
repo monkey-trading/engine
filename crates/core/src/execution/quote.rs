@@ -46,7 +46,7 @@ pub struct Quote {
 /// what the fill leaves the account at, and why it would be refused.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OrderPreview {
-    /// The fill, once the order prices; `None` when pricing refuses it, and `refused` says why.
+    /// The fill, once the order prices; `None` when pricing refuses it (`refused` says why) or it waits.
     pub fill: Option<PreviewFill>,
     /// The account's equity after the fill, its market at the fill's index and every other at its mark;
     /// with no fill, at its marks now.
@@ -56,10 +56,11 @@ pub struct OrderPreview {
     /// The close-out level of the requirement its close-out reads after the fill, valued as `equity` is.
     pub maintenance_margin: Fixed,
     /// Why the order would be refused: by pricing, for margin or for house capacity; `None` when it would
-    /// fill.
+    /// fill, or when it would wait for its market's reopening and be accepted.
     pub refused: Option<Reject>,
-    /// From `V112`, set when the order would wait for its market's reopening price, because the market is in its
-    /// pre-open window: there is no `fill`, and `equity` and the margins are the account's now. Absent otherwise.
+    /// From `V112`, set while the market's pre-open window takes the order to wait for its reopening price: there is
+    /// no `fill`, and `equity` and the margins are the account's now. `refused` says whether the waiting order would
+    /// be rejected. Absent when the order does not wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_for_reopening: Option<ReopeningWait>,
     /// From `V103`, a knock-out order's premium, margin and level; absent for any other order.
@@ -121,6 +122,7 @@ pub struct PreviewFill {
 }
 
 impl PreviewFill {
+    /// The fill a preview shows for the priced fill `priced`.
     fn of(priced: &Priced) -> Self {
         Self {
             qty: priced.qty,

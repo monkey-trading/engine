@@ -919,12 +919,12 @@ preview of a multi-leg order refuses a leg in the window as the order does.
 | --- | --- |
 | `seq` | The last command processed in the state the answer read, or `null` before the first. |
 | `account`, `market`, `side`, `qty`, `reduce_only` | The order previewed. |
-| `fill` | The fill: its quantity `qty`, which for a reduce-only order is at most the position; its average price `price`, spread included; the reference price `mid`; the spread `spread_bps`; and `increases`, whether it grows the position. `null` when the order cannot be priced, and `refused` says why. |
+| `fill` | The fill: its quantity `qty`, which for a reduce-only order is at most the position; its average price `price`, spread included; the reference price `mid`; the spread `spread_bps`; and `increases`, whether it grows the position. `null` when the order cannot be priced, and `refused` says why, or when it waits for the reopening. |
 | `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after the fill, the order's market valued at `mid` and every other at its current price. When `fill` is `null`, the account as it is now. |
 | `level` | The `level` the request named. Absent when it named none. |
-| `waits_for_reopening` | Present only when the order would wait for its market's reopening price: `until`, when the market's pre-open window ends, in milliseconds since the epoch. Once the window has ended, the order still waits for the first price at which the market is in its session. Absent otherwise. |
+| `waits_for_reopening` | Present while the market's pre-open window takes the order to wait for its reopening price: `until`, when the window ends, in milliseconds since the epoch. Once the window has ended, the order still waits for the first price at which the market is in its session. `refused` says whether the waiting order would be rejected. Absent when the order does not wait. |
 | `knock_out` | For a buy in a knock-out market that names a level: the `level`, the `premium` the position the order leaves would pay if the level were reached, and the `margin` it would hold back, the most it could lose, both in US dollars. Absent otherwise. |
-| `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed. |
+| `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed or would wait for the reopening. |
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its size
 either way. An account below its initial margin may be refused a small order that hedges part of a

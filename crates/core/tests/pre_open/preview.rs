@@ -2,20 +2,23 @@
 //! no fill, and what the order refuses in the window the preview refuses, a multi-leg order's legs included.
 
 use engine_core::ReopeningWait;
-use engine_core::command::{Command, OrderKind};
+use engine_core::command::{AdminCommand, Command, OrderKind};
 use engine_core::event::{Event, Reject};
+use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::ProtocolParams;
-use engine_core::types::Side;
+use engine_core::types::{Millis, Side};
 
 use crate::common::batch::{legs, multi_order};
 use crate::common::close_spread::{reduce, rest, trade};
 use crate::common::events::{only_fill, rejection};
 use crate::common::knock_out::{BULL, funded as knock_outs};
-use crate::common::levels::{guaranteed, open_with};
-use crate::common::pre_open::{ROLLBACK_MS, accepted, genesis, genesis_from, resume, rollback, tuesday, windows};
+use crate::common::levels::{guaranteed, levels, open_with, order_with};
+use crate::common::pre_open::{
+    ROLLBACK_MS, accepted, genesis, genesis_from, market_kind, resume, rollback, tuesday, windows,
+};
 use crate::common::toxicity::v54_params;
 use crate::common::weekend::{GOLD, OIL};
-use crate::common::{Client, f};
+use crate::common::{Client, Harness, f};
 
 #[test]
 fn a_market_order_in_the_window_waits_in_the_preview_as_it_does_on_the_route() {
@@ -109,9 +112,46 @@ fn a_multi_leg_order_is_refused_in_the_window_in_the_preview_as_on_the_route() {
 
 #[test]
 fn a_knock_out_buy_is_refused_in_the_window_in_the_preview_as_on_the_route() {
-    use engine_core::command::AdminCommand;
-    use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
     let (mut h, a) = knock_outs();
+    let now = in_the_window(&mut h);
+
+    let preview = h.engine.preview_knock_out(a.account, BULL, Side::Buy, f("1"), Some(f("90000"))).expect("credited");
+    assert!(matches!(preview.refused, Some(Reject::GuaranteedStopUnavailable { .. })), "{preview:?}");
+    assert_eq!(preview.waits_for_reopening, Some(ReopeningWait { until: now + ROLLBACK_MS }), "{preview:?}");
+    assert!(preview.fill.is_none() && preview.knock_out.is_none());
+    let events = open_with(&mut h, &a, BULL, Side::Buy, "1", "100000", guaranteed("90000"));
+    assert_eq!(rejection(&events), preview.refused.as_ref().unwrap(), "{events:?}");
+}
+
+/// An order refused for its form or its size in the window is refused in the preview, which then says nothing of waiting.
+#[test]
+fn an_order_refused_before_it_could_wait_is_refused_in_the_preview_as_on_the_route() {
+    let (mut h, a, _) = genesis();
+    h.advance_to(tuesday(10, 0));
+    h.price(OIL, "70");
+    h.advance_to(tuesday(16, 56));
+    h.cmd(Command::Tick);
+    let preview = h.engine.preview_order(a.account, OIL, Side::Buy, f("0"), false).expect("credited");
+    assert_eq!((preview.waits_for_reopening, preview.fill.is_none()), (None, true));
+    assert!(matches!(preview.refused, Some(Reject::InvalidOrder { .. })), "{preview:?}");
+    let events = trade(&mut h, &a, OIL, Side::Buy, "0", "70");
+    assert_eq!(rejection(&events), preview.refused.as_ref().unwrap(), "{events:?}");
+}
+
+#[test]
+fn a_knock_out_sell_with_nothing_to_reduce_is_refused_in_the_window_in_the_preview_as_on_the_route() {
+    let (mut h, a) = knock_outs();
+    in_the_window(&mut h);
+    let preview = h.engine.preview_knock_out(a.account, BULL, Side::Sell, f("1"), None).expect("credited");
+    assert!(matches!(preview.refused, Some(Reject::KnockOutUnavailable { .. })), "{preview:?}");
+    assert_eq!(preview.waits_for_reopening, None, "{preview:?}");
+    let events = order_with(&mut h, &a, BULL, Side::Sell, "1", market_kind("100000"), false, levels(None, None));
+    assert_eq!(rejection(&events), preview.refused.as_ref().unwrap(), "{events:?}");
+}
+
+/// Names the pre-open windows by notice, as after launch, and resumes the knock-out harness from a rollback, which
+/// puts every market in its window; the time it did.
+fn in_the_window(h: &mut Harness) -> Millis {
     let due = h.ts + NOTICE_MS;
     let notice = ParamsNotice { pre_open: Some(windows()), effective_at: due, ..ParamsNotice::default() };
     assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
@@ -120,12 +160,6 @@ fn a_knock_out_buy_is_refused_in_the_window_in_the_preview_as_on_the_route() {
     assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     h.price(crate::common::BTC, "100000");
     let (checkpoint, now) = (h.log.len() as u64 - 1, h.ts);
-    resume(&mut h, rollback(checkpoint, now, now));
-
-    let preview = h.engine.preview_knock_out(a.account, BULL, Side::Buy, f("1"), Some(f("90000"))).expect("credited");
-    assert!(matches!(preview.refused, Some(Reject::GuaranteedStopUnavailable { .. })), "{preview:?}");
-    assert_eq!(preview.waits_for_reopening, Some(ReopeningWait { until: now + ROLLBACK_MS }), "{preview:?}");
-    assert!(preview.fill.is_none() && preview.knock_out.is_none());
-    let events = open_with(&mut h, &a, BULL, Side::Buy, "1", "100000", guaranteed("90000"));
-    assert_eq!(rejection(&events), preview.refused.as_ref().unwrap(), "{events:?}");
+    resume(h, rollback(checkpoint, now, now));
+    now
 }
