@@ -703,17 +703,18 @@ level, the engine closes one position or group at a time. If closing some positi
 bring your equity back to at least the close-out level, it closes the one that does so with the
 least value closed.
 
-If none would, the engine measures your equity less the close-out level. For each position or group,
-it calculates how much closing it would change that amount, for each dollar of value closed. It
-closes the one that raises the amount most. When every one would lower it, the engine closes the one
-that lowers it least.
+If none would, the engine looks at your equity less the close-out level. For each position or group,
+it calculates how much closing that position or group would change this amount, for each dollar of
+value closed. It closes the one that raises the amount most for each dollar closed. When every one
+would lower the amount, it closes the one that lowers it least for each dollar closed.
 
 The positions in a group are closed together while all of them can be traded. A position in a market
 that is closed or has no price waits until the market can be traded again. Meanwhile, the other
 positions in its group are closed on their own.
 
-After any order, triggered order or close-all request, your account is checked for close-out once
-every trade that it causes is done. Any loss beyond your balance is borne by the house, not by you.
+After any order, triggered order, take profit, stop loss or close-all request, your account is
+checked for close-out once every trade that it causes is done. Any loss beyond your balance is borne
+by the house, not by you.
 
 The house also limits its own exposure. An order that opens or increases a position, and raises the
 house's net exposure in its market, is rejected if it would take that exposure past the market's
@@ -866,9 +867,10 @@ to the vault's latest checkpoint, even with no server running.
 ## MONKEY and staking
 
 MONKEY is a token. It is minted when an account claims it, with a proof against one of the vault's
-checkpoints. At the end of each reward period, which lasts ten minutes, a fixed amount of MONKEY is
-shared among the traders who realised a loss in it. Each trader's share is in proportion to the size
-of their losses. The amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
+checkpoints. A reward period lasts ten minutes. At the end of each reward period, a fixed amount of
+MONKEY is shared among the traders who realised a loss in that period. Each trader's share is in
+proportion to the size of their losses. The amount is 100,000 MONKEY at launch, and it halves every
+182.5 days.
 
 Staked MONKEY earns a share of the house's net asset value above a reserve of $30.5 million. The
 share is paid in USDC at the end of each day, to the extent that the house's cash covers it.
@@ -1052,9 +1054,10 @@ year. This boost is separate from the tier's MONKEY weighting.
   coupon that it earns while it waits. Coupon that has not been added to your claim by the time
   the redemption is paid is not paid.
 - **Terms.** Only a vote of the rotation set changes the coupon, the coupon boosts, k, the
-  redemption notice or the cut notice. The rotation set is the group of elected operators from whom
-  each day's operator is drawn. Each member's vote is weighted by the MONKEY staked with it, and the
-  vote acts within limits that the current [protocol version](#changes-to-the-rules) sets.
+  redemption notice or the cut notice. The cut notice is the wait before a change that is worse for
+  holders takes effect. The rotation set is the group of elected operators from whom each day's
+  operator is drawn. Each member's vote is weighted by the MONKEY staked with it, and the vote acts
+  within limits that the current [protocol version](#changes-to-the-rules) sets.
 - **Changes that hurt holders.** While anyone holds notes, a change that is worse for holders takes
   effect only after the cut notice, which is 56 days at launch. The cut notice is always longer than
   the redemption notice.
