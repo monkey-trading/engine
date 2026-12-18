@@ -47,9 +47,10 @@ reads each later segment from the bucket first. It reads a segment from the serv
 lacks that segment.
 
 The bucket stores the log in ranges of 10,000 sequence numbers, whose boundaries need not match the
-segments' boundaries. The bucket may lack a range, or may not be reachable for it. From that range
-on, the command asks the server first, and asks the bucket again only for a segment that the server
-does not serve.
+segments' boundaries. The command rebuilds each segment that it reads from the bucket out of those
+ranges, and checks the segment against its manifest line. The bucket may lack a range, or may not be
+reachable for it. From that range on, the command asks the server first, and asks the bucket again
+only for a segment that the server does not serve.
 
 The bucket alone holds the log up to the vault's latest checkpoint. You can therefore replay the log
 and build exit proofs with no server running, using the commands in
@@ -74,7 +75,8 @@ cargo run -p engine-node -- watch --config <config>
 `<config>` names the chain, the vault, three or more RPC providers and the operators to follow.
 [config/watch.toml](../config/watch.toml) is a config for a local chain. The watcher accepts that
 config only when it runs with `--allow-mock`. That option also lets the watcher read plain HTTP from
-a loopback address, and accept a server certificate without checking it. [Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs and needs.
+a loopback address, and accept a server certificate without checking it.
+[Running a watcher](../ops/runbooks/watcher.md) says what a watcher costs and needs.
 
 ## The enclave
 
@@ -90,8 +92,9 @@ cargo run -p engine-node -- verify-attestation --attestation attestation.json \
 `--processor` names the product under which AMD's key distribution service issues the host's
 certificates. It is `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host.
 
-The launch measurement is the hash of the image that the processor started. The check passes only
-when AMD's certificate chain signed the report, and the report meets every condition that
+The launch measurement is the hash of the image that the processor started. The quote is the report
+that the processor signs, which the attestation carries. The check passes only when AMD's
+certificate chain signed the report, and the report meets every condition that
 [the image's README](../image/README.md#attestation) lists.
 
 Among those conditions, the launch measurement must match the release's image. The report must also

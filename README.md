@@ -99,7 +99,7 @@ The spread rises in bands as a position grows.
 
 Your volume tier depends on the trading volume you have built up over the last 30 days, and every
 new wallet starts at tier 0. A higher tier extends the band in which you pay the lowest spread, and
-raises your maximum leverage. Tiers 2 and 3 also reduce the profit fee and the financing markup.
+raises your maximum leverage.
 
 On BTC-USD, for example, an account at volume tier 2 pays 2 bps on the first $2 million of a
 position. The account pays 4 bps on the part up to $10 million, and 8 bps on any part above that.
@@ -111,7 +111,8 @@ minutes or more.
 
 A position held through the daily rollover at 22:00 London time pays or receives a day's financing.
 A long position pays a benchmark interest rate plus a markup, and a short position receives the
-benchmark rate less the markup.
+benchmark rate less the markup. Volume tiers 2 and 3 also reduce the fee on profit and the financing
+markup.
 
 A toxicity add-on of 2 or 5 bps widens the spread for accounts whose trades are consistently
 followed by price moves in their favour. A market's stress level also widens its spreads in
@@ -159,9 +160,9 @@ has signed an authorisation for it. The authorisation carries a proof against a 
 enclave posted to the vault.
 
 The vault pays only once 60 minutes have passed since that checkpoint was posted. This period is the
-checkpoint's challenge window. Within it, the vault's guardian can stop a false checkpoint from
+checkpoint's challenge window. The vault's guardian is a multisig that can pause withdrawals and
+retire the enclave's key. Within the challenge window, the guardian can stop a false checkpoint from
 paying, as [the security model](docs/security-model.md#the-challenge-window-and-the-cap) describes.
-The guardian is a multisig that can pause withdrawals and retire the enclave's key.
 
 Withdrawals against checkpoints younger than a day share a cap. The cap is a tenth of the vault's
 USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
@@ -175,9 +176,11 @@ among the traders who realised a loss in that period, in proportion to the size 
 
 Staked MONKEY earns a daily share, paid in USDC, of the house's net asset value above a reserve of
 $30.5 million. Bug bounty awards are paid first from each day's distribution, within a cap. An award
-is paid only after a vote of the operators who take turns running the trading server, weighted by
-their stake, approves it, as the
+is paid only after a vote approves it, as the
 [security model](docs/security-model.md#monkey-staking-and-distributions) describes.
+
+The voters are the operators who take turns running the trading server. Each operator's vote is
+weighted by the MONKEY that stakers have voted for that operator.
 
 ### Changes to the rules
 
