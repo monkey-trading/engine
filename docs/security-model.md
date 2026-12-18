@@ -1447,10 +1447,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   therefore writes none of them until the next instruction is sequenced.
 - A host that times a crash there can delay those entries until then. It cannot erase or reorder any
   of them by doing so, and the delayed entries are written afterwards.
-- **A standby's check.** A standby is a trading server that follows the operator's signed stream
-  into a copy of the log. It compares the operator's stream with its copy. It takes an instruction
-  only when its seal continues the copy, and is the followed enclave's, or one that a checkpoint in
-  the copy names. History sealed before a handover therefore still extends the copy.
+- **A standby's check.** A standby compares the operator's signed stream with its copy of the log.
+  It takes an instruction only when its seal continues the copy, and is the followed enclave's, or
+  one that a checkpoint in the copy names. History sealed before a handover therefore still extends
+  the copy.
 - Each stream that a standby resumes must first repeat the copy's last instruction and every entry
   after it exactly. Each signature and signing key is compared as the bytes it holds.
 - **A standby's cold start.** A standby backfills completed segments from the archive, its bucket
