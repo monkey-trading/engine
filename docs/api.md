@@ -793,10 +793,10 @@ server first saw it, `since_ms`. The causes are as follows:
 | `log_sync_held` | Writing a batch of commands to storage has taken more than 5 seconds. |
 | `log_rollback` | A log head posted on chain is ahead of, or differs from, the server's own log, so the server has stopped processing until it restarts. |
 
-A market that is reduce-only, closed or without a price refuses orders of its own, which
-`GET /v1/markets` shows. None of these is a hold. `trusted_time.state` is `starting` before the
-first reading, `sampled` while readings are current, or `held` with a `cause` of `no_sample` or
-`drift`.
+A market that is reduce-only, closed or without a price rejects some orders, as `GET /v1/markets`
+shows. Those rejections affect only that market's orders. None of these is a hold.
+`trusted_time.state` is `starting` before the first reading, `sampled` while readings are current,
+or `held` with a `cause` of `no_sample` or `drift`.
 
 Each venue's `state`, and each of its symbols', is one of `quoting`, `stale`, `silent`, `delayed`,
 `down`, `off` and `not_expected`. A venue shows the state of its worst symbol. A symbol whose market
@@ -971,11 +971,11 @@ for the reopening price, and the preview answers the same way. `waits_for_reopen
 of the window, and `fill` is `null`. `equity` and the margins are the account's now, because the
 price and the requirements that the fill leaves are not known until the reopening.
 
-In the window, the preview refuses what the order route refuses a waiting order without a price.
-That covers a buy in a knock-out market, which names a guaranteed stop, and an account with no free
-resting-order slot. It does not check the minimum order notional, which the route checks at the
-price that the order quotes. The preview of a multi-leg order refuses a leg in the window, as the
-order does.
+In the window, the preview rejects the same orders that the order route rejects while an order waits
+for a price. That covers a buy in a knock-out market, which names a guaranteed stop, and an account
+with no free resting-order slot. It does not check the minimum order notional, which the route
+checks at the price that the order quotes. The preview of a multi-leg order rejects a leg in the
+window, as the order does.
 
 ```json
 {"seq": 4211, "account": "0x…", "market": 1, "side": "sell", "qty": "10", "reduce_only": true,
@@ -996,12 +996,12 @@ order does.
 | `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed or would wait for the reopening. |
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its
-size in either direction. An account below its initial margin may be refused a small order that
+size in either direction. An account below its initial margin may have a small order rejected that
 hedges part of a position, and admitted a larger one that hedges more. A hedge that grows past the
 position it offsets adds risk of its own.
 
-Closing one leg of a hedge can be refused, as described under closing positions. The preview answers
-for one size, and the executable quotes answer only for the sizes of their steps.
+Closing one leg of a hedge can be rejected, as described under closing positions. The preview
+answers for one size, and the executable quotes answer only for the sizes of their steps.
 
 ### Previewing a multi-leg order
 
@@ -1016,7 +1016,7 @@ preview leaves out screening and each leg's quoted price.
 
 The preview prices each leg after the first before the legs ahead of it have moved the market's
 stress level or the house's exposure, which the order itself sees. Near a house limit or a slippage
-limit, the preview can therefore pass a leg that the order refuses. It can also refuse one that the
+limit, the preview can therefore pass a leg that the order rejects. It can also reject one that the
 order fills, as when an earlier leg frees the capacity that a later one needs.
 
 The route answers like the order preview: 404 for an account that has never been credited, and 400
@@ -1033,9 +1033,9 @@ for a malformed address or parameter, or more than ten legs.
 | Field | Meaning |
 | --- | --- |
 | `seq`, `account`, `reduce_only` | As for an order's preview. |
-| `legs` | The legs that price, in list order, each with its `market`, `side` and `fill` as an order's preview gives it. With a refused leg, only those before it. |
-| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after every leg, each leg's market valued at its fill's `mid` and every other at its current price. With a refused leg, the account as it is now. |
-| `refused` | Why the order would be rejected, or `null` when it would be executed: the `leg` whose refusal it is, as its list index, or `null` for the order as a whole, and the `reason`. |
+| `legs` | The legs that price, in list order, each with its `market`, `side` and `fill` as an order's preview gives it. With a rejected leg, only those before it. |
+| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after every leg, each leg's market valued at its fill's `mid` and every other at its current price. With a rejected leg, the account as it is now. |
+| `refused` | Why the order would be rejected, or `null` when it would be executed: the `leg` whose rejection it is, as its list index, or `null` for the order as a whole, and the `reason`. |
 
 ### Eligibility
 
@@ -1255,7 +1255,7 @@ daily financing charge are examples. A client finds its own outcome by `account`
 An order that the engine accepts produces `order_accepted`, with its `client_id` and the engine's
 `order_id`. A market order's `fill` follows in the same answer. A limit or stop order is checked
 against the current price at once, so its `fill` can also follow in the same answer. An order that
-the engine refuses produces `order_rejected` with its `client_id` and `reason`.
+the engine rejects produces `order_rejected` with its `client_id` and `reason`.
 
 A `fill` event holds these fields:
 
@@ -1274,7 +1274,7 @@ The most common rejection reasons are these:
 
 | Reason | Meaning |
 | --- | --- |
-| `access` | Screening refused the account, with the screening `reason`. |
+| `access` | Screening rejected the account, with the screening `reason`. |
 | `unknown_market` | No market has this id. |
 | `market_closed` | The market's exchange is closed, or the market is in its pre-open window: there a market order waits, and a close-all entry or a pair or basket order's leg is rejected. |
 | `no_price`, `no_fx_price` | The market, or the currency market it converts through, has no price. |
@@ -1314,13 +1314,13 @@ A breakout pair is a buy stop above the price and a sell stop below it. A pair o
 reduce-only orders against a position, such as a take profit as a limit order and a stop loss as a
 stop order.
 
-Each leg is checked as an order of its own, and a refusal of either refuses the pair. The rejection
-carries the `client_id` of the leg it refuses. It carries 0 when the request is refused before its
-legs are checked, for its signature, nonce, expiry or screening.
+Each leg is checked as an order of its own, and a rejection of either rejects the pair. The
+rejection carries the `client_id` of the leg that it rejects. It carries 0 when the request is
+rejected before its legs are checked, for its signature, nonce, expiry or screening.
 
 The legs must be in the same market, and each must be a limit or a stop order. Otherwise the pair is
-refused as `invalid_order`. The pair takes two of the account's working-order places. Unless two are
-free, it is refused with `tier_order_limit` or `too_many_orders`, naming the second leg. A
+rejected as `invalid_order`. The pair takes two of the account's working-order places. Unless two
+are free, it is rejected with `tier_order_limit` or `too_many_orders`, naming the second leg. A
 reduce-only leg is clamped to the position, as a reduce-only order is when it fills.
 
 Each leg is a working order of its own, listed in `orders` with its `link`, which is the other leg's
@@ -1352,7 +1352,7 @@ shown for it. The client works out any weights or ratios between the legs, and t
 leg's size as given.
 
 The legs name distinct markets. A request with fewer than two legs, or a market named twice, is
-refused as a whole. A request with more than ten legs is refused with 400
+rejected as a whole. A request with more than ten legs is refused with 400
 `more legs than a multi-leg order has` before the signature is checked, and uses no nonce.
 
 The legs run in the order listed, each as a market order of its own. Each leg pays what a single
@@ -1363,15 +1363,15 @@ pair.
 
 One `max_slippage_bps` limits every leg, and each market's own limit caps it. With `reduce_only`,
 every leg only reduces. Each leg is capped at what the account holds in its market, and a leg with
-nothing to reduce is refused.
+nothing to reduce is rejected.
 
 The account's margin is checked once, after the last leg, on what all the legs leave it, under the
 rules that apply to an order. A pair that adds risk must leave equity at or above the initial
 margin. While the protocol parameters name offset groups, that margin credits a hedge. A pair that
 only reduces is checked only when it raises the margin.
 
-No leg is refused for margin alone. The house's exposure caps are checked leg by leg, in list order,
-and each leg sees the legs before it.
+No leg is rejected for margin alone. The house's exposure caps are checked leg by leg, in list
+order, and each leg sees the legs before it.
 
 An order whose legs all fill produces `multi_order_accepted`, then one `fill` for each leg:
 
@@ -1385,19 +1385,19 @@ merges into that position. A group therefore names the order that opened or clos
 position. A client that shows a pair groups its fills by `group`, and closes the pair with another
 multi-leg order sized to match.
 
-An order that is refused produces one `multi_order_rejected`. Its `leg` is the index of the leg
-whose refusal it is, or `null` when the order as a whole is refused, and its `reason` is a rejection
-reason:
+An order that is rejected produces one `multi_order_rejected`. Its `leg` is the index of the leg
+whose rejection it is, or `null` when the order as a whole is rejected, and its `reason` is a
+rejection reason:
 
 ```json
 {"type": "multi_order_rejected", "account": "0x…", "leg": 1, "reason": {"kind": "slippage", "quoted": "4000", "live": "3999.6", "slippage_bps": 1}}
 ```
 
-A refused order leaves the account, its markets and the house as they were: no leg fills and nothing
-a leg changed stays. A request that the server refuses before it reaches the log uses no nonce. Nor
-does one that the engine refuses for a nonce that is not the signer's next, or for the protocol
-version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any other
-`multi_order_rejected` in the log has used its nonce, including an expiry or screening refusal.
+A rejected order leaves the account, its markets and the house as they were: no leg fills and
+nothing a leg changed stays. A request that the server refuses before it reaches the log uses no
+nonce. Nor does one that the engine rejects for a nonce that is not the signer's next, or for the
+protocol version, which the answer shows as `invalid_nonce` or `batch_unsupported`. Any other
+`multi_order_rejected` in the log has used its nonce, including an expiry or screening rejection.
 
 ### Closing positions
 
@@ -1471,7 +1471,8 @@ with no spread, and the account pays the market's premium. The engine produces
 the `level`, the `closing_price` an ordinary stop would have paid, the `shortfall` in US dollars
 between the two that the house took, the `premium` and the `order_id`.
 
-A request or order marking a guaranteed stop can be refused with these reasons, besides those above:
+A request or order marking a guaranteed stop can be rejected with these reasons, besides those
+above:
 
 | Reason | Meaning |
 | --- | --- |
@@ -1525,18 +1526,19 @@ its value. For a bear knock-out, the level can therefore be at most twice the cl
 price.
 
 The level is a guaranteed stop, so it also lies within the market's maximum distance, and the
-minimum distance widens by the market's stress multiples. The refusals are `GuaranteedStopTooFar`
-and `GuaranteedStopTooClose`. The premium rate that rises with distance is recorded with the level,
-in the account endpoint's `levels`, and the preview shows the premium at that rate.
+minimum distance widens by the market's stress multiples. The rejections are
+`guaranteed_stop_too_far` and `guaranteed_stop_too_close`. The premium rate that rises with distance
+is recorded with the level, in the account endpoint's `levels`, and the preview shows the premium at
+that rate.
 
 An order that adds to a position holds the same distance to its level, measured from the price at
-which it fills. It is refused while the held level lies nearer, and to add in that case, close the
+which it fills. It is rejected while the held level lies nearer, and to add in that case, close the
 position and open it again. A `take_profit` may be named with the order, or set afterwards with
 `POST /v1/positions/levels`. For a knock-out, that request cannot name a stop loss, a trail or a
 guarantee.
 
 A sell only reduces a position. It closes at most what the position holds, names no level, and is
-refused when there is no position to reduce.
+rejected when there is no position to reduce.
 
 The account pays a premium only when the level is reached, as a guaranteed stop does. The premium is
 the market's guaranteed-stop rate on the value of the position at the level, and it appears in the
@@ -1550,7 +1552,7 @@ of it, before the level is reached costs nothing, and the part closed is release
 `GET /v1/accounts/{address}/preview` answers a buy with the `level` it names, and gives the premium
 and the margin the order would take in `knock_out`.
 
-A request that a knock-out market does not allow is refused with this reason:
+A request that a knock-out market does not allow is rejected with this reason:
 
 | Reason | Meaning |
 | --- | --- |
@@ -1620,7 +1622,7 @@ yes, at the yes bid. `kind.quoted` is the yes price the client expects. A fill c
 
 A binary takes market orders only, with no `take_profit`, `stop_loss`, `trail_bps` or
 `guaranteed_stop`. It has no preview, no quote ladder and no position map, and each of those answers
-that the market is a binary. An order that the binary rules refuse produces `order_rejected` with
+that the market is a binary. An order that the binary rules reject produces `order_rejected` with
 this reason:
 
 | Reason | Meaning |
@@ -1721,7 +1723,7 @@ with one of these reasons:
 | `not_credited` | The owner has never been credited. |
 | `sub_account_refused` | The account is itself a sub-account. |
 | `sub_accounts_unavailable` | No sub-account factory is recorded. |
-| `access` | Screening refused the owner, or the owner has not declared. |
+| `access` | Screening rejected the owner, or the owner has not declared. |
 
 ### Transfers
 
@@ -1743,7 +1745,7 @@ reasons:
 | `invalid_amount` | The amount is zero, negative or too large. |
 | `transfer_target` | The destination is the source, or an account of another owner. |
 | `session_key_scope` | A session key signed the request. |
-| `access` | Screening refused the owner, or the owner has not declared. |
+| `access` | Screening rejected the owner, or the owner has not declared. |
 
 ## Funding an account
 
@@ -1842,7 +1844,7 @@ Withdrawals and distribution claims against checkpoints younger than a day share
 the cap is a tenth of the vault's USDC per rolling 24 hours, and each payment counts against it for
 24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
 
-The vault refuses an early payment with `ChallengeWindowOpen(seq, payableFrom)`. It refuses a
+The vault rejects an early payment with `ChallengeWindowOpen(seq, payableFrom)`. It rejects a
 payment past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`. Each error names the time
 from which the payment is made, and the payouts route gives both times for each authorisation.
 
@@ -1855,7 +1857,7 @@ than `withdrawable`.
 The answer holds `withdrawal_queued`, with the request's `requested_seq`. It
 also holds any approval that the queue made at once, as `withdrawal_approved` with its payout
 `nonce`, followed by `withdrawal_queue_updated` with the amount still `remaining`. A request that
-the engine refuses produces `withdrawal_rejected` with one of these reasons:
+the engine rejects produces `withdrawal_rejected` with one of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
@@ -1865,7 +1867,7 @@ the engine refuses produces `withdrawal_rejected` with one of these reasons:
 | `payout_unavailable` | The server cannot pay withdrawals, because its custody has no payout path. |
 | `session_key_scope` | A session key signed the request. |
 | `sub_account_refused` | The account is a sub-account, whose cash leaves through its owner's main account. |
-| `access` | Screening refused the account. |
+| `access` | Screening rejected the account. |
 
 The server refuses a withdrawal signed for a sub-account before it reaches the log, with 403
 `a sub-account withdraws through its owner's account`.
@@ -2020,18 +2022,18 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 The vault pays a distribution against the vault's checkpoint, and `MonkeyMinter` mints an emission
 against it. Each pays the amount that a proof holds, less what it has already paid or minted the
 account. The minter counts what it minted across every vault it has followed. The minter also
-refuses, with `PastReleased`, a claim that would take the MONKEY it has minted past what the
+rejects, with `PastReleased`, a claim that would take the MONKEY it has minted past what the
 emission schedule has released by the block's time.
 
-Both refuse a claim with `ChallengeWindowOpen` until its checkpoint's challenge window has passed.
-The vault also refuses a distribution claim past the cap on payments against young checkpoints, with
+Both reject a claim with `ChallengeWindowOpen` until its checkpoint's challenge window has passed.
+The vault also rejects a distribution claim past the cap on payments against young checkpoints, with
 `YoungCheckpointCapReached`, as it does a withdrawal.
 
 When `claimable` is true, the proof is at `accepted_seq`, and the vault accepts it from
 `payable_from`. Its `entitled` can be below `newest_entitled`, and a later claim pays the rest. A
-distribution claim refused past the cap pays with the same proof from the `uncappedFrom` that its
-refusal names. The client should keep that proof, because once the vault accepts a later checkpoint,
-the server answers with a proof at that one, which is younger.
+distribution claim rejected past the cap pays with the same proof from the `uncappedFrom` that its
+rejection names. The client should keep that proof, because once the vault accepts a later
+checkpoint, the server answers with a proof at that one, which is younger.
 
 When `claimable` is false, the proof is at the newest checkpoint, which the vault has not recorded
 yet. The client then asks again later rather than keeping the proof. The server keeps proofs for the
@@ -2139,7 +2141,7 @@ is true once older epochs have been dropped.
 
 A bug bounty award is approved only by a passed vote of the rotation set, at the amount that the
 scale fixes for the finding's severity. An advisory is awarded once, and a second award naming an
-awarded advisory is refused when its vote applies.
+awarded advisory is rejected when its vote applies.
 
 Each epoch close that distributes pays the queue of awards first, oldest award first, up to the cap.
 It pays them before the operator's share and the stakers' shares. Each payment is added to the
@@ -2187,7 +2189,7 @@ Only a passed vote of the rotation set changes the notes' terms.
 
 `POST /v1/notes/subscribe` and `POST /v1/notes/redeem` each take `account`, `amount` and `auth`. A
 redemption also takes `whole`. Each request must be signed by the account's own key. As for a
-withdrawal, a session key's signature is refused with `session_key_scope`. Both are screened, and a
+withdrawal, a session key's signature is rejected with `session_key_scope`. Both are screened, and a
 subscription needs the account's eligibility declaration.
 
 A subscription moves `amount` of the account's withdrawable cash into its notes at par. The answer
@@ -2198,23 +2200,23 @@ amount of at least the claim as last accrued, takes the whole claim. A whole red
 the coupon of each epoch's end that it waits through. A client that means the whole claim sets
 `whole`, because an epoch's end can accrue the claim between the account read and the request.
 
-A subscription with `whole` is refused. An account with a redemption queued cannot subscribe until
-the redemption is paid. The answer holds `notes_redemption_queued`, with its `ticket` and the time
-it is `due`. That time is the redemption notice that applies after the request, and no earlier than
-the ticket before it.
+A subscription with `whole` is refused with 400. An account with a redemption queued cannot
+subscribe until the redemption is paid. The answer holds `notes_redemption_queued`, with its
+`ticket` and the time it is `due`. That time is the redemption notice that applies after the
+request, and no earlier than the ticket before it.
 
 The first command at or after that time pays the queue in ticket order, into each account's cash, at
 a note's value then, while house cash covers it. The account's history then holds `notes_redeemed`.
 It records the claim the redemption took, the note's `value`, the cash `paid` and the `claim` left.
 
-A request that the engine refuses produces `notes_rejected` with one of these reasons:
+A request that the engine rejects produces `notes_rejected` with one of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
-| `notes_refused` | The notes' rules refuse it, as its `reason` says: the notes are not initialised or are closed, or have no staking to accrue their coupon at, the subscription is below 10 USD or past the notes' capacity, the account has a redemption queued, the account holds no notes, or a redemption is below 10 USD and below the claim. |
+| `notes_refused` | The notes' rules reject it, as its `reason` says: the notes are not initialised or are closed, or have no staking to accrue their coupon at, the subscription is below 10 USD or past the notes' capacity, the account has a redemption queued, the account holds no notes, or a redemption is below 10 USD and below the claim. |
 | `insufficient_funds` | A subscription exceeds the account's withdrawable cash, which the rejection gives as `available`. |
 | `session_key_scope` | A session key signed the request. |
-| `access` | Screening refused the account. |
+| `access` | Screening rejected the account. |
 
 ### The notes
 
@@ -2389,7 +2391,7 @@ that the engine enforces.
 
 The turn history takes `before`, a seq from a previous page's `next`, and `limit`, from 1 to 100,
 with a default of 20. Each record is one mirrored assignment, with the admin key pair its set named
-in `admin_key` and `admin_pq_key_id`. A turn that the engine refused when it came due keeps its
+in `admin_key` and `admin_pq_key_id`. A turn that the engine rejected when it came due keeps its
 record, with `refused` set and `applies_at` null.
 
 `GET /v1/operators` lists the operator registry's approved candidates, at most 100, in registration
@@ -2451,7 +2453,7 @@ data, and reads the fields from the bundle. It then checks that the keccak-256 h
 address and the PQ key id. A simulated enclave's quote never verifies.
 
 A 105-byte bundle that starts with `engine.attestation.v1` and ends after the TLS key hash binds no
-ML-DSA key. Every verifier refuses one, so a server cannot drop the ML-DSA half by serving an
+ML-DSA key. Every verifier rejects one, so a server cannot drop the ML-DSA half by serving an
 earlier v1 attestation of the same address.
 
 ### Collateral
@@ -2808,7 +2810,7 @@ an order making that close would be rejected, which a close-all of the market wo
 market has no price, `unavailable` gives the reason as a rejection reason, and `ask` and `bid` are
 empty.
 
-A quote does not include screening, so an order can still be refused by screening at its quoted
+A quote does not include screening, so an order can still be rejected by screening at its quoted
 price. A subscription that the server cannot serve, such as one for an account never credited, an
 unknown market or too many markets, receives `{"type": "quote_error", "error": "…"}` and no quotes.
 Without `signed=1`, the server ignores what the client sends.
@@ -2854,7 +2856,7 @@ refuses with 401 `invalid signature` a request that carries no `pq`, or a `pq` t
 signature by that key. It refuses any `pq` in the same way while the log records no id. A `pq` whose
 values are not base64 of those lengths does not match the request, and is refused with 422.
 
-The engine checks both signatures again when it applies the command, so a replay of the log refuses
+The engine checks both signatures again when it applies the command, so a replay of the log rejects
 the same requests. `rotate_operator` names the new key's `address`. Once the log records the id, it
 also names the new ML-DSA-65 key's `pq_key_id`. Before then, the server refuses with 400 a
 `rotate_operator` that names a `pq_key_id`, and the command never reaches the log.
