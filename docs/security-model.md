@@ -2478,9 +2478,10 @@ What the engine guarantees:
   period closes before every ended staking period has accrued.
 - An activation, a turn taken and a rejected benchmark snapshot are not deferred. An applied
   snapshot reports its outcome with the deferral.
-- New claims, with the coupon that the subscriber's holding has accrued, stay within k times the
-  junior equity. The junior equity is counted in full from the liquidity floor up. Below the floor,
-  it counts only as far as house capital given with no claim since the notes started covers it.
+- The notes' terms set a multiplier, k. New claims, with the coupon that the subscriber's holding
+  has accrued, stay within k times the junior equity. The junior equity is counted in full from the
+  liquidity floor up. Below the floor, it counts only as far as house capital given with no claim
+  since the notes started covers it.
 - An account with a redemption queued cannot subscribe. No subscription is therefore paid out
   without its own notice.
 - A redemption is paid in ticket order, no earlier than the redemption notice that applied when it
