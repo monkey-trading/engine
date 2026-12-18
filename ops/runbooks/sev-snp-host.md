@@ -1,10 +1,11 @@
 # SEV-SNP host
 
-Use this runbook to order a bare-metal AMD SEV-SNP server from OVHcloud, to set it up, and to boot
-the enclave image on it as three confidential guests, one for each operator. Each guest runs the
-trading server against a local chain, and you verify each guest's attestation from outside it. The
-last procedure measures the trading server inside a guest and on the same host outside it, so that
-the guest's vCPU count, memory and disk can be set from the figures.
+Use this runbook to order a bare-metal AMD SEV-SNP server from OVHcloud and set it up. It then boots
+the enclave image on the server as three confidential guests, one for each operator. Each guest runs
+the trading server against a local chain, and you verify each guest's attestation from outside it.
+
+The last procedure measures the trading server inside a guest, and on the same host outside it. The
+guest's vCPU count, memory and disk can then be set from the figures.
 
 Commands, configuration keys and output call a running trading server a node. A guest is one
 confidential virtual machine that runs the image. The host is the bare-metal server that runs the
@@ -12,10 +13,12 @@ guests.
 
 Every procedure from [Set up the host](#set-up-the-host) to
 [Boot the production variant](#boot-the-production-variant) has run on an Advance-5 with an EPYC
-8224P, and the outputs this runbook quotes are that server's. [Measure inside the guest](#measure-inside-the-guest)
-has not yet run. A step whose outcome the server has not yet shown is marked **UNVERIFIED**, with
-the check that settles it. Record each check's result where the step says, and change the step once
-the server has answered it.
+8224P. The outputs that this runbook quotes are that server's.
+[Measure inside the guest](#measure-inside-the-guest) has not yet run.
+
+A step whose outcome the server has not yet shown is marked **UNVERIFIED**, with the check that
+settles it. Record each check's result where the step says, and change the step once the server has
+answered it.
 
 - [Know before you start](#know-before-you-start)
 - [Order the server](#order-the-server)
@@ -32,21 +35,24 @@ the server has answered it.
 
 - **The server is OVHcloud's Advance-5, with an AMD EPYC 8224P.** That processor is a Siena part:
   AMD's fourth EPYC generation, built on Zen 4c cores. OVHcloud lists the Advance-5 as its AMD
-  server for confidential computing. The EPYC 8224P reports the SEV-SNP and Secure TSC CPUID bits,
-  and KVM on Ubuntu 26.04's kernel accepts Secure TSC for its guests. AMD's key distribution service
-  issues Siena's certificates under the name `Genoa`, so the guest's `tee.processor` and
-  `engine verify-attestation --processor` take `Genoa`.
+  server for confidential computing.
+- **Secure TSC.** The EPYC 8224P reports the SEV-SNP and Secure TSC CPUID bits, and KVM on Ubuntu
+  26.04's kernel accepts Secure TSC for its guests.
+- **The product name.** AMD's key distribution service issues Siena's certificates under the name
+  `Genoa`. The guest's `tee.processor` and `engine verify-attestation --processor` therefore take
+  `Genoa`.
 - **The release accepts one CPU model: Siena.** AMD numbers each firmware and microcode security
-  version per CPU model, so a release lists each model it accepts with that model's own minimum,
-  and refuses a quote from any other. Siena reports CPUID family 19h, model A0h and stepping 2 (the
-  A2 stepping of AMD's bulletins). Its VCEK names the product `Genoa`, the product line alone with
-  no stepping, and the release lists that name beside the CPUID.
+  version per CPU model. A release therefore lists each model that it accepts with that model's own
+  minimum, and refuses a quote from any other. Siena reports CPUID family 19h, model A0h and
+  stepping 2 (the A2 stepping of AMD's bulletins). Its VCEK names the product `Genoa`, the product
+  line alone with no stepping, and the release lists that name beside the CPUID.
 - **The launch measurement does not depend on the host's processor generation.** The digest in
   `measurement.json` covers the firmware, kernel, initramfs, command line and each vCPU's state.
   That state carries the vCPU type that QEMU presents (`EPYC-v4`) and the SEV features `0x201`
-  (SNPActive and SecureTSC), not the host's model. A host matters to the measurement only through
-  whether it can launch those features at all, which [the host check](#run-the-host-check)
-  settles. On the EPYC 8224P, each guest's report carries the digest in `measurement.json`.
+  (SNPActive and SecureTSC), not the host's model.
+- **What the host decides.** A host matters to the measurement only through whether it can launch
+  those features at all, which [the host check](#run-the-host-check) settles. On the EPYC 8224P,
+  each guest's report carries the digest in `measurement.json`.
 - **A Turin server (EPYC 9005, which OVHcloud's Scale 2026 range uses) cannot be verified today.**
   `engine verify-attestation` implements the certificate layout of Milan, Genoa and Siena only, and
   refuses Turin's. Do not order a Scale 2026 server for this work.
@@ -62,32 +68,38 @@ the server has answered it.
   [Enable SEV-SNP in the BIOS](#enable-sev-snp-in-the-bios) changes two settings.
 - **The SEV firmware's version decides whether a report verifies.** AMD's guide says that EPYC 9004
   servers take SEV firmware updates through BIOS updates, which OVHcloud controls on its servers.
-  Whether the Advance-5 can load a newer firmware any other way is **UNVERIFIED**. OVHcloud's own
-  attestation service, in its alpha, has not yet verified a Siena server, because the one it
-  measured reported a firmware version below that service's minimum. The Advance-5's BIOS 2.03.OV05
-  carries SEV firmware 1.58 build 2, whose SNP security version, 0x1C, is one below the floor that
-  AMD's bulletins set for EPYC 8004 processors. A release that holds this server to that floor
-  refuses its guests until OVHcloud ships a BIOS with a newer firmware. Read the version that the
-  host reports in [Check SEV-SNP on the host](#check-sev-snp-on-the-host), and compare it with
-  AMD's latest SEV security bulletin for the processor.
+  Whether the Advance-5 can load a newer firmware any other way is **UNVERIFIED**.
+- **OVHcloud's own attestation service,** in its alpha, has not yet verified a Siena server. The one
+  that it measured reported a firmware version below that service's minimum.
+- **The Advance-5's BIOS 2.03.OV05** carries SEV firmware 1.58 build 2. Its SNP security version,
+  0x1C, is one below the floor that AMD's bulletins set for EPYC 8004 processors. A release that
+  holds this server to that floor refuses its guests until OVHcloud ships a BIOS with a newer
+  firmware.
+- **Check the version.** Read the version that the host reports in
+  [Check SEV-SNP on the host](#check-sev-snp-on-the-host), and compare it with AMD's latest SEV
+  security bulletin for the processor.
 - **`engine verify-attestation` accepts attestation reports of versions 3 to 6.** Revision 1.59
-  of AMD's firmware specification defines versions 2, 3, 5 and 6, and the verifier reads the
+  of AMD's firmware specification defines versions 2, 3, 5 and 6. The verifier reads the
   unpublished version 4, which SEV firmware 1.55.31 issues, as version 3. SEV firmware 1.58 issues
-  version 5. From version 3 a report names the processor's CPUID family, model and stepping. The
-  verifier refuses version 2, which names none, and every family but 19h, which covers Milan, Genoa,
-  Bergamo and Siena. It also refuses a report signed
-  with a VLEK or with the chip-secret VCEK, because only the VCEK that AMD's key distribution
-  service issues can be checked. [Verify each guest's attestation](#verify-each-guests-attestation)
-  prints the version and the family. A guest reads its own report before it opens its keys, so
-  firmware that issues a later version stops every guest at its next start. **Before a BIOS update
-  on a host that runs guests, check the SEV-SNP API version of the firmware it carries: above 1.59,
+  version 5.
+- **What a report names.** From version 3, a report names the processor's CPUID family, model and
+  stepping. The verifier refuses version 2, which names none. It refuses every family but 19h,
+  which covers Milan, Genoa, Bergamo and Siena.
+- **The signing key.** The verifier also refuses a report signed with a VLEK or with the
+  chip-secret VCEK. Only the VCEK that AMD's key distribution service issues can be checked.
+  [Verify each guest's attestation](#verify-each-guests-attestation) prints the version and the
+  family.
+- **A later report version.** A guest reads its own report before it opens its keys. Firmware that
+  issues a later version therefore stops every guest at its next start. **Before a BIOS update on a
+  host that runs guests, check the SEV-SNP API version of the firmware that it carries. Above 1.59,
   it may issue a report version that the release refuses.**
 - **A guest with real attestation reaches the chain only over HTTPS, with a certificate that a
   public authority issued.** The trading server refuses plain HTTP to any address other than its own
   loopback, and it trusts only the public roots compiled into it. The local chain therefore sits
-  behind a TLS proxy on the host, under a public DNS name for the host. The name that OVHcloud gives
-  the server, of the form `ns<number>.ip-<a>-<b>-<c>.eu`, already resolves to its address, so it
-  serves without a DNS change.
+  behind a TLS proxy on the host, under a public DNS name for the host.
+- **The host's name.** The name that OVHcloud gives the server, of the form
+  `ns<number>.ip-<a>-<b>-<c>.eu`, already resolves to its address. It therefore serves without a
+  DNS change.
 - **A guest with real attestation refuses the keys that the repository publishes for
   development.** The operator key is therefore a fresh key for each guest. The local screening
   source signs with a published key, so a guest runs without screening, and the trading server
@@ -103,13 +115,15 @@ Advance-5 configurator:
 
 - [ ] **Server:** Advance-5, AMD EPYC 8224P, 24 cores and 48 threads at 2.55 GHz (3.0 GHz boost).
 - [ ] **Memory:** 192 GB. The configurator offers 96 GB to 576 GB.
-- [ ] **Storage:** at least 2 × 1.92 TB NVMe. Each guest's log goes on one drive and its derived
-  stores, which are the history index, the marks cache, the recovery caches and the daily snapshots,
-  on the other. Their buffered writes hold the log's batch syncs when they share its disk, and a
-  production build refuses a log directory on the device of any of them. The confidential computing page lists 2 × 960 GB to
-  8 × 7.68 TB. Which sizes the configurator offers for this server is **UNVERIFIED**. The host
-  whose outputs this runbook quotes has less than this sizing: 93 GiB of memory, as Linux reports it,
-  and 2 × 960 GB NVMe, which hold its three 16 GiB guests.
+- [ ] **Storage:** at least 2 × 1.92 TB NVMe. Each guest's log goes on one drive. Its derived
+  stores, which are the history index, the marks cache, the recovery caches and the daily
+  snapshots, go on the other. Their buffered writes hold the log's batch syncs when they share its
+  disk. A production build refuses a log directory on the device of any of them.
+
+  The confidential computing page lists 2 × 960 GB to 8 × 7.68 TB. Which sizes the configurator
+  offers for this server is **UNVERIFIED**. The host whose outputs this runbook quotes has less than
+  this sizing. It has 93 GiB of memory, as Linux reports it, and 2 × 960 GB NVMe, which hold its
+  three 16 GiB guests.
 - [ ] **Public bandwidth:** the default 1 Gbit/s.
 - [ ] **Operating system:** Ubuntu Server 26.04 LTS, without a hypervisor template.
 - [ ] **Datacentre:** any that offers the Advance-5. Nothing in this runbook depends on it.
@@ -131,28 +145,38 @@ a development machine at 100,000 accounts on the launch book.
 | Disk | See [Plan each store's capacity](#plan-each-stores-capacity) | | The soak's measured growth of each store, and for the history index a recorded log's. The history index keeps 30 days of account events, about 85 GB to 97 GB projected at launch flow. |
 
 The memory figure is not covered by the launch measurement, so a guest's memory can change without a
-new release. The vCPU count is covered by it, so a different count is a new image. The 192 GB
-covers three 16 GiB guests, a 32 GiB benchmark guest, the same benchmarks run on the host, and the
-64 GB that a full 30-day replay at 100,000 accounts is projected to need. The memory of an
-SEV-SNP guest is private to it and cannot be swapped, so the guests' memory must fit in the host's.
+new release. The vCPU count is covered by it, so a different count is a new image.
+
+The 192 GB covers three 16 GiB guests, a 32 GiB benchmark guest and the same benchmarks run on the
+host. It also covers the 64 GB that a full 30-day replay at 100,000 accounts is projected to need.
+The memory of an SEV-SNP guest is private to it, and cannot be swapped. The guests' memory must
+therefore fit in the host's.
 
 ## Plan each store's capacity
 
-The trading server keeps six stores on disk, and its log's archive in a bucket. This section sizes each from
-the soak's measurements and, for the history index, a recorded log's, says what the server alerts on, and says
-what can and cannot be relied on in the figures it reports. **With `archive.local_window` and without `[snapshots]`,
-the log on the host is bounded by its window: 30 days, up to a day more, and what the archive's bucket does not hold
-yet. The history index keeps 30 days of account events, and with `[archive]` the host keeps 30 days of daily
-snapshots; each is bounded by its window.**
+The trading server keeps six stores on disk, and its log's archive in a bucket. This section sizes
+each store from the soak's measurements, and the history index from a recorded log's. It says what
+the server alerts on. It says what can and cannot be relied on in the figures that the server
+reports.
+
+**With `archive.local_window` and without `[snapshots]`, each store on the host is bounded by its
+window.**
+
+- **The log** is bounded to 30 days, up to a day more, and what the archive's bucket does not hold
+  yet.
+- **The history index** keeps 30 days of account events.
+- **The daily snapshots,** with `[archive]`, are kept on the host for 30 days.
 
 ### What each store grows by
 
-The figures, but for the history index's, come from the soak at ten times launch flow, at 10,000 accounts and
-about 263 commands a second.
-Launch flow's daily log of 5.7 GB, which the sizing above gives, is about 7.5
-million commands a day at the soak's 715 to 800 bytes a command, or about 87 a second: the price commands
-are the same at every multiple, so ten times launch flow's trading is about three times its commands. The
-launch-flow rows assume the soak's bytes a command hold at the launch mix.
+The figures, except the history index's, come from the soak at ten times launch flow, at 10,000
+accounts and about 263 commands a second.
+
+- Launch flow's daily log of 5.7 GB, which the sizing above gives, is about 7.5 million commands a
+  day at the soak's 715 to 800 bytes a command. That is about 87 commands a second.
+- The price commands are the same at every multiple. Ten times launch flow's trading is therefore
+  about three times its commands.
+- The launch-flow rows assume that the soak's bytes a command hold at the launch mix.
 
 | Store | Per command | Launch flow, a day | Ten times launch flow, a day | Bounded |
 | --- | --- | --- | --- | --- |
@@ -176,16 +200,24 @@ On the two drives, the log's own and the data drive that holds everything else:
 | History index once it holds 30 days, without `[snapshots]` | about 18 GB | about 142 GB |
 | Daily snapshots once the host holds their window | about 13 GB | about 13 GB |
 
-The data drive's rows take the larger index, the one with `[snapshots]`, and the daily snapshots' window: once
-both hold 30 days, up to about 110 GB at launch flow and 765 GB at ten times it, nothing grows the drive. A drive's
-usable size is below its label, since the filesystem keeps some of it, so each figure is a little optimistic.
-The three guests of the test host share its two drives, so a table for one node does not hold for three.
+The data drive's rows take the larger index, the one with `[snapshots]`, and the daily snapshots'
+window. Once both hold 30 days, up to about 110 GB at launch flow and 765 GB at ten times it,
+nothing grows the drive.
+
+A drive's usable size is below its label, since the filesystem keeps some of it. Each figure is
+therefore a little optimistic. The three guests of the test host share its two drives, so a table
+for one node does not hold for three.
 
 ### The log's bound
 
-With `archive.local_window = "30d"`, a segment leaves the host once every command in it is 30 days old in
-sequenced time, the archive's bucket gives back its bytes, and no daily snapshot or history need holds it
-([Keep a window of the log on the host](log-archive.md#keep-a-window-of-the-log-on-the-host)). The host keeps:
+With `archive.local_window = "30d"`, a segment leaves the host once three things hold
+([Keep a window of the log on the host](log-archive.md#keep-a-window-of-the-log-on-the-host)):
+
+- every command in it is 30 days old in sequenced time;
+- the archive's bucket gives back its bytes;
+- no daily snapshot or history need holds it.
+
+The host keeps:
 
 | Part | Launch flow | Ten times launch flow |
 | --- | --- | --- |
@@ -194,29 +226,46 @@ sequenced time, the archive's bucket gives back its bytes, and no daily snapshot
 | What the bucket does not hold yet, the ranges past the vault's finalized checkpoint | minutes of flow | minutes of flow |
 | In all | about 177 GB | about 560 GB |
 
-The window does not run with `[snapshots]`: a configuration with recovery caches keeps every segment, as without
-the window. An outage of the bucket holds segments back for as long as it lasts, about 5.7 GB a day at launch flow,
-under `archive_upload_lagging`. A rotation member holds only the daily snapshots of its own turns and those it
-fetched, so it keeps its copy from the newest of them before the history's retention and from the one before its
-history index's last command: one drawn every few days keeps a few days more, and one not drawn for weeks keeps
-weeks more. A member whose copy was empty keeps it whole until it holds a daily snapshot from before the history's
-retention, about 30 days. Three things need room for the whole log, about 2.1 TB a year at launch flow, while they run:
-a start that replays the whole log, which a start from a daily snapshot avoids, and which first puts back every
-segment the window removed; a member whose copy is empty, which takes every segment from the archive before its
-window trims it; and a member's whole-log take, which does the same. From about the eleventh month at launch flow
-the whole log no longer fits one 1.92 TB drive, so keep each member's copy rather than start one empty, and check
-that starts go on from a daily snapshot (`snapshot_start_refused` stays quiet).
+The window does not run with `[snapshots]`. A configuration with recovery caches keeps every
+segment, as without the window. An outage of the bucket holds segments back for as long as it lasts,
+about 5.7 GB a day at launch flow, under `archive_upload_lagging`.
+
+A rotation member holds only the daily snapshots of its own turns, and those that it fetched. It
+therefore keeps its copy from the newest of them before the history's retention, and from the one
+before its history index's last command.
+
+- A member drawn every few days keeps a few days more.
+- A member not drawn for weeks keeps weeks more.
+- A member whose copy was empty keeps it whole until it holds a daily snapshot from before the
+  history's retention, about 30 days.
+
+Three things need room for the whole log while they run, about 2.1 TB a year at launch flow:
+
+- a start that replays the whole log, which first puts back every segment that the window removed.
+  A start from a daily snapshot avoids it;
+- a member whose copy is empty, which takes every segment from the archive before its window trims
+  it;
+- a member's whole-log take, which does the same.
+
+From about the eleventh month at launch flow, the whole log no longer fits one 1.92 TB drive. Keep
+each member's copy rather than start one empty. Check that starts go on from a daily snapshot
+(`snapshot_start_refused` stays quiet).
 
 ### The archive's bucket
 
-The bucket that `[archive]` names is not on the host, and grows without a bound, since its lock keeps
-every object ([Log archive](log-archive.md)). It holds the log once in its ranges, compressed about 6.1
-times, and about once more in the tails of the checkpoints: each tail holds the ranges between the vault's
-finalized checkpoint and its own, and consecutive tails share a range or two. With `[daily_snapshots]` it also
-keeps every day's snapshot ([The daily snapshots' bound](#the-daily-snapshots-bound)). The figures take the
-log's daily growth above, that compression, a checkpoint every 15 to 20 minutes, one for each time the vault
-finalizes one, about two ranges more a tail, and the daily snapshots' estimate. They are estimates and **have
-not been measured**.
+The bucket that `[archive]` names is not on the host. It grows without a bound, since its lock keeps
+every object ([Log archive](log-archive.md)).
+
+- **The log's ranges.** The bucket holds the log once in its ranges, compressed about 6.1 times.
+- **The checkpoints' tails.** It holds the log about once more in the tails of the checkpoints. Each
+  tail holds the ranges between the vault's finalized checkpoint and its own. Consecutive tails
+  share a range or two.
+- **The daily snapshots.** With `[daily_snapshots]`, the bucket also keeps every day's snapshot
+  ([The daily snapshots' bound](#the-daily-snapshots-bound)).
+
+The figures take the log's daily growth above, and that compression. They take a checkpoint every 15
+to 20 minutes, one for each time the vault finalizes one, and about two ranges more a tail. They
+take the daily snapshots' estimate. They are estimates, and **have not been measured**.
 
 | Bucket | Launch flow | Ten times launch flow |
 | --- | --- | --- |
@@ -226,17 +275,18 @@ not been measured**.
 | After a year | about 880 GB | about 2.4 TB |
 | Storage a month, after a year, at $0.015 a GB-month | about $13 | about $36 |
 
-Each range and each tail's piece is one upload and one read back, under 4,000 operations a day at launch
-flow, within R2's free million uploads and ten million reads a month. R2 charges nothing for reads leaving
-the bucket, so readers of the archive add nothing to the bill but their reads.
+Each range and each tail's piece is one upload and one read back. That is under 4,000 operations a
+day at launch flow, within R2's free million uploads and ten million reads a month. R2 charges
+nothing for reads leaving the bucket, so readers of the archive add nothing to the bill but their
+reads.
 
 ### The history index's bound
 
-The history index keeps the account events of the newest 30 days of sequenced time (`history.retention`), so
-its size is the events it holds times what each costs on disk. The figures come from a recorded log of two
-hours of ten times launch flow at 100,000 accounts: 1.85 million commands and 0.59 account events a command.
-Launch flow's trading, and so its trading events, are a tenth of the recording's; the rollover's rows are the
-same at both.
+The history index keeps the account events of the newest 30 days of sequenced time
+(`history.retention`), so its size is the events it holds times what each costs on disk. The figures
+come from a recorded log of two hours of ten times launch flow at 100,000 accounts: 1.85 million
+commands and 0.59 account events a command. Launch flow's trading, and so its trading events, are a
+tenth of the recording's; the rollover's rows are the same at both.
 
 | Input | Launch flow | Ten times launch flow |
 | --- | --- | --- |
@@ -249,44 +299,63 @@ same at both.
 | With `[snapshots]`, the authenticated index | about 1,620, up to 1,850 | about 85 GB, up to 97 GB | about 655 GB, up to 750 GB |
 | Without `[snapshots]` | about 350 | about 18 GB | about 142 GB |
 
-The production release configurations leave `[snapshots]` out while rotation is on, so a node at launch runs
-the index without it. The authenticated index's figure held from 0.1 GB to 1 GB of index on a development
-machine, before expiry removed any event; its upper figure allows for the eighth of the file's pages that
-collection leaves free for later writes. The other index's figure held as it reached 545,000 events and then stayed level while it dropped
-events past its retention. The rollover's rows are taken to cost what a trading event does. Both 30-day
-figures are projections from those costs: neither index has been run at that size. Collection also keeps the
-versions the two newest recovery caches pin, a few minutes of writes, which these figures leave out.
+The production release configurations leave `[snapshots]` out while rotation is on. A node at launch
+therefore runs the index without it.
 
-A shorter `history.retention` lowers the bound in proportion. A release sets it, and a node whose index was
-built under another retention discards the index and rebuilds it from the log on its first start. Under
-`[snapshots]` the old index stays on the drive until the recovery caches that name it are pruned, so the
-rebuild needs room for a second index.
+- **The authenticated index's figure** held from 0.1 GB to 1 GB of index on a development machine,
+  before expiry removed any event. Its upper figure allows for the eighth of the file's pages that
+  collection leaves free for later writes.
+- **The other index's figure** held as it reached 545,000 events. It then stayed level while it
+  dropped events past its retention.
+- **The rollover's rows** are taken to cost what a trading event does.
+- **Both 30-day figures are projections** from those costs. Neither index has been run at that
+  size.
+- **Collection also keeps** the versions that the two newest recovery caches pin, a few minutes of
+  writes, which these figures leave out.
+
+A shorter `history.retention` lowers the bound in proportion. A release sets it, and a node whose
+index was built under another retention discards the index and rebuilds it from the log on its first
+start. Under `[snapshots]` the old index stays on the drive until the recovery caches that name it
+are pruned, so the rebuild needs room for a second index.
 
 ### The daily snapshots' bound
 
-With `[archive]`, each daily snapshot goes to the bucket as soon as it is published, and counts as there only
-once a read of it from the bucket's public URL gives back the bytes its listing names. The host removes its
-copy of a snapshot once that read has passed and the snapshot is stamped more than `daily_snapshots.local_window`
-(30 days in the release configurations) before the newest, but keeps the newest of those, from which a replay of
-the window's commands starts. So the host holds at most the snapshots of the last 30 days and the one before
-them: 32, about 13 GB at 100,000 accounts. A snapshot the bucket has not taken stays on the host whatever its
-age, and `archive_upload_lagging` fires while one waits; one whose object reads back otherwise, or whose file
-differs from its listing, stays too, and fires `archive_object_mismatch` or `daily_snapshot_unreadable`. One the
-host cannot remove fires `daily_snapshot_unremovable`, and one the window keeps that left the host before the
-bucket held it fires `daily_snapshot_lost`. Without
-`[archive]`, or without its delivered keys, every day's snapshot stays on the host, by about 0.4 GB a day.
+With `[archive]`, each daily snapshot goes to the bucket as soon as it is published. It counts as in
+the bucket only once a read of it from the bucket's public URL gives back the bytes that its listing
+names.
 
-A shorter `daily_snapshots.local_window` lowers the bound in proportion, but keep it at least `history.retention`:
-the history index re-derives a command's rows from the newest snapshot before it that the host holds.
+The host removes its copy of a snapshot once that read has passed, and once its timestamp is more
+than `daily_snapshots.local_window` (30 days in the release configurations) before the newest. The
+host keeps the newest of those, from which a replay of the window's commands starts. The host
+therefore holds at most the snapshots of the last 30 days and the one before them: 32, about 13 GB
+at 100,000 accounts.
+
+- **A snapshot that the bucket has not accepted** stays on the host whatever its age.
+  `archive_upload_lagging` fires while one waits.
+- **A snapshot whose object reads back otherwise,** or whose file differs from its listing, stays
+  too. It fires `archive_object_mismatch` or `daily_snapshot_unreadable`.
+- **A snapshot that the host cannot remove** fires `daily_snapshot_unremovable`.
+- **A snapshot that the window keeps** and that left the host before the bucket held it fires
+  `daily_snapshot_lost`.
+- **Without `[archive]`,** or without its delivered keys, every day's snapshot stays on the host, by
+  about 0.4 GB a day.
+
+A shorter `daily_snapshots.local_window` lowers the bound in proportion. Keep it at least
+`history.retention`, because the history index re-derives a command's rows from the newest snapshot
+before it that the host holds.
 
 ### What the server alerts on
 
 Each store's bytes and each volume's free space are metrics, read every `alerts.storage.interval` (a
-minute). A volume is named by the first store on it, in the order of the list below, so adding or removing an
-optional store on a volume that holds the log or the history directory leaves its name. The production layout
-has the volumes `log` and `history_index`, and an alert's message lists every store on its volume with its
-size. Each read lists the log's directory and reads each of its files but the sealed segments, which it reads
-once, since a sealed segment never changes.
+minute).
+
+- **A volume is named by the first store on it,** in the order of the list below. Adding or removing
+  an optional store on a volume that holds the log or the history directory therefore leaves its
+  name.
+- **The production layout** has the volumes `log` and `history_index`. An alert's message lists
+  every store on its volume with its size.
+- **Each read** lists the log's directory, and reads each of its files but the sealed segments. It
+  reads a sealed segment once, since a sealed segment never changes.
 
 | Metric | Meaning |
 | --- | --- |
@@ -296,48 +365,58 @@ once, since a sealed segment never changes.
 | `engine_volume_growth_bytes_per_second{volume}` | Growth of used bytes over `alerts.storage.rate_window`, once the window is sampled |
 | `engine_volume_fill_seconds{volume}` | Seconds to full at that growth, present only while the volume grows |
 
-The server raises `disk_space_low` (Warning) and `disk_space_critical` (Critical) for a volume, and the
-operator's Prometheus rules `EngineVolumeNearlyFull` and `EngineVolumeFillingSoon` repeat them from outside,
-because a full volume can stall the page about itself on the alert outbox. The production defaults are in
-`[alerts.storage]`, with the reasoning beside each:
+The server raises `disk_space_low` (Warning) and `disk_space_critical` (Critical) for a volume. The
+operator's Prometheus rules `EngineVolumeNearlyFull` and `EngineVolumeFillingSoon` repeat them from
+outside, because a full volume can stall the page about itself on the alert outbox. The production
+defaults are in `[alerts.storage]`, with the reasoning beside each:
 
 | Setting | Warning | Critical |
 | --- | --- | --- |
 | Free share of the volume below | 15% | 5% |
 | Projected to fill within | 14 days | 3 days |
 
-The projection reads the growth over the last six hours and makes none until the node has run that long.
-It follows the day's rhythm, so a quiet weekend projects a longer time than the Monday that follows. A level
-clears only once its measure is a tenth past the threshold.
+The projection reads the growth over the last six hours and makes none until the node has run that
+long. It follows the day's rhythm, so a quiet weekend projects a longer time than the Monday that
+follows. A level clears only once its measure is a tenth past the threshold.
 
-**The figures are the host's.** The host reports the size and free space of its disks, and its clock times
-the growth, so a host can make a volume look empty or full. The alerts are for the operator, who runs the
-host; the engine reads none of them, and no protocol rule, checkpoint or client answer depends on them. They
-do not replace the log's own checks: a host that stalls or fills the disk is also caught by `log_sync_held`.
+**The figures are the host's.** The host reports the size and free space of its disks, and its clock
+times the growth, so a host can make a volume look empty or full. The alerts are for the operator,
+who runs the host; the engine reads none of them, and no protocol rule, checkpoint or client answer
+depends on them. They do not replace the log's own checks: a host that stalls or fills the disk is
+also caught by `log_sync_held`.
 
 ### When a disk alert fires
 
-1. Name the volume from the alert, and read `engine_store_bytes` for the stores on it. The largest is the
-   one that grows.
-2. For the history index, the lever is `history.retention`, which a new release sets. For the daily
-   snapshots, check that the archive takes them, as [Daily snapshots](restart-and-recovery.md#daily-snapshots)
-   step 4 describes: the host removes only those the bucket holds. For the log, the window removes segments once
-   the archive's bucket holds them: check `engine_log_local_held_seconds`, and follow `log_window_held` or
-   `archive_upload_lagging` if either is open. Without `archive.local_window`, nothing removes segments: add
-   disk, or move the data to a larger drive during a planned stop.
-3. Do not delete the log's segments or a recovery cache by hand to make room. A segment missing after the oldest
-   on the host fails recovery, as [The trading server will not start](restart-and-recovery.md#the-trading-server-will-not-start)
-   describes, and one the bucket does not hold yet is not in the archive.
-4. Tell the owner for any `disk_space_critical`, with the volume, the free space and the largest store.
+1. Name the volume from the alert, and read `engine_store_bytes` for the stores on it. The largest
+   is the one that grows.
+2. Use the lever for the store that is growing.
+   - **For the history index,** the lever is `history.retention`, which a new release sets.
+   - **For the daily snapshots,** check that the archive accepts them, as
+     [Daily snapshots](restart-and-recovery.md#daily-snapshots) step 4 describes. The host removes
+     only those that the bucket holds.
+   - **For the log,** the window removes segments once the archive's bucket holds them. Check
+     `engine_log_local_held_seconds`, and follow `log_window_held` or `archive_upload_lagging` if
+     either is open.
+   - **Without `archive.local_window`,** nothing removes segments. Add disk, or move the data to a
+     larger drive during a planned stop.
+3. Do not delete the log's segments or a recovery cache by hand to make room. A segment missing
+   after the oldest on the host fails recovery, as
+   [The trading server will not start](restart-and-recovery.md#the-trading-server-will-not-start)
+   describes. A segment that the bucket does not hold yet is not in the archive.
+4. Tell the owner for any `disk_space_critical`, with the volume, the free space and the largest
+   store.
 
 ## Set up the host
 
-Run these steps on the host, over SSH as the `ubuntu` user that OVHcloud's template creates. A step
-marked **Changes the host** installs software, changes the host's settings or firmware, runs a guest
-or a service, or sends transactions to the local chain. Each such step needs the owner's approval
-for that step, as [How the steps are marked](README.md#how-the-steps-are-marked) describes. A step
-that only reads, or only writes files under `~/engine` and `~/snp`, carries no mark. The host holds
-no funds, and its chain is local, so no step in this runbook changes the live system.
+Run these steps on the host, over SSH as the `ubuntu` user that OVHcloud's template creates.
+
+- **A step marked Changes the host** installs software, changes the host's settings or firmware,
+  runs a guest or a service, or sends transactions to the local chain. Each such step needs the
+  owner's approval for that step, as [How the steps are marked](README.md#how-the-steps-are-marked)
+  describes.
+- **A step that only reads,** or only writes files under `~/engine` and `~/snp`, carries no mark.
+- **The host holds no funds,** and its chain is local. No step in this runbook therefore changes the
+  live system.
 
 ### Install the operating system
 
@@ -398,11 +477,12 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
    sudo parted -s /dev/nvme1n1 unit GB print free
    ```
 
-   On an Advance-5 whose root filesystem is mirrored across its two 960 GB drives, each drive has
-   about 740 GB of free space after the root, the EFI partition and the swap. The last partition of
-   `nvme0n1`, `nvme0n1p4`, is OVHcloud's 2 MB configuration drive. Leave it as it is. Make one
-   partition in each drive's largest free space, with the next unused partition number, which is 5
-   on `nvme0n1` and 4 on `nvme1n1` in that layout, then format and mount both:
+   On an Advance-5, the root filesystem is mirrored across its two 960 GB drives. Each drive then
+   has about 740 GB of free space after the root, the EFI partition and the swap. The last partition
+   of `nvme0n1`, `nvme0n1p4`, is OVHcloud's 2 MB configuration drive. Leave it as it is.
+
+   Make one partition in each drive's largest free space, with the next unused partition number.
+   That is 5 on `nvme0n1` and 4 on `nvme1n1` in that layout. Then format and mount both:
 
    **Changes the host.**
 
@@ -422,13 +502,13 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
    df -h /srv/snp-data /srv/snp-log
    ```
 
-   `sgdisk` warns that the kernel still uses the old partition table, which `partprobe` then
-   updates while the mirrored root stays mounted. The last command shows each volume at about 678 GiB.
+   `sgdisk` warns that the kernel still uses the old partition table, which `partprobe` then updates
+   while the mirrored root stays mounted. The last command shows each volume at about 678 GiB.
 
 ### Enable SEV-SNP in the BIOS
 
-1. In the OVHcloud Control Panel, open the server's **IPMI/KVM** tab and start a console: the HTML
-   KVM console, or the Serial over LAN console over SSH, which shows the BIOS setup as text.
+1. In the OVHcloud Control Panel, open the server's **IPMI/KVM** tab, and start a console. Use the
+   HTML KVM console, or the Serial over LAN console over SSH, which shows the BIOS setup as text.
 2. Reboot into the BIOS setup. From the running host, OVHcloud's guide uses `ipmiutil reset -b`.
    Alternatively, press `DEL` in the console while the server starts.
 
@@ -482,11 +562,15 @@ for EPYC 8004 processors.
    the IOMMU, its SNP feature or the RMP table.
 
 2. Record the firmware version, and compare it with the minimum in AMD's latest SEV security
-   bulletin for EPYC 8004 processors. The Advance-5's BIOS 2.03.OV05 carries SEV firmware 1.58
-   build 2 and microcode `0x0aa0021c`. Its guests' reports give the TCB that these stand for:
-   TCB[SNP] 0x1C and TCB[MICROCODE] 0x1C. AMD-SB-3038 sets TCB[SNP] 0x1D for EPYC 8004, so this
-   firmware is one version below that bulletin's minimum. A version below the minimum needs a BIOS
-   update from OVHcloud, because the report's TCB falls below a release's minimum.
+   bulletin for EPYC 8004 processors.
+
+   The Advance-5's BIOS 2.03.OV05 carries SEV firmware 1.58 build 2 and microcode `0x0aa0021c`. Its
+   guests' reports give the TCB that these stand for: TCB[SNP] 0x1C and TCB[MICROCODE] 0x1C.
+   AMD-SB-3038 sets TCB[SNP] 0x1D for EPYC 8004, so this firmware is one version below that
+   bulletin's minimum.
+
+   A version below the minimum needs a BIOS update from OVHcloud, because the report's TCB falls
+   below a release's minimum.
 
 ### Build QEMU
 
@@ -513,14 +597,21 @@ for EPYC 8004 processors.
    ```
 
    The command prints a line with `secure-tsc=<bool>`, and
-   `/opt/qemu/bin/qemu-system-x86_64 --version` prints `QEMU emulator version 11.1.92 (v11.2.0-rc2)`.
+   `/opt/qemu/bin/qemu-system-x86_64 --version` prints
+   `QEMU emulator version 11.1.92 (v11.2.0-rc2)`.
 
 ### Run the host check
 
 `scripts/snp-host-check.sh` reads, without changing anything, everything that a launch with Secure
-TSC needs. It checks the processor and its generation, the CPUID bits for SEV-SNP and Secure TSC,
-the C-bit position that the launch flags name, the ASIDs left for guests, the kernel and its SEV-SNP
-initialisation, the SEV features that KVM accepts, the TSC, QEMU and the host's memory.
+TSC needs. It checks these:
+
+- the processor and its generation;
+- the CPUID bits for SEV-SNP and Secure TSC;
+- the C-bit position that the launch flags name;
+- the ASIDs left for guests;
+- the kernel and its SEV-SNP initialisation;
+- the SEV features that KVM accepts;
+- the TSC, QEMU and the host's memory.
 
 **Changes the host:** `modprobe cpuid` loads the kernel module through which the check reads
 CPUID. The check itself only reads.
@@ -579,12 +670,15 @@ same real attestation, key sealing and launch flags as the production variant.
    getent hosts $CHAIN_HOST
    ```
 
-   The last command prints the address in `$HOST_IP`, then the name. OVHcloud's template maps the
-   server's own name to `127.0.1.1` in `/etc/hosts`, and the host's resolver answers from that file.
-   QEMU's user networking passes each guest's DNS queries to that resolver, so without the `sed`
-   command a guest would look the chain up at `127.0.1.1`, which inside the guest is its own
-   loopback. A name of your own that points at the host serves as well, and needs a DNS change that
-   the owner approves.
+   The last command prints the address in `$HOST_IP`, then the name.
+
+   OVHcloud's template maps the server's own name to `127.0.1.1` in `/etc/hosts`, and the host's
+   resolver answers from that file. QEMU's user networking passes each guest's DNS queries to that
+   resolver. Without the `sed` command, a guest would therefore look the chain up at `127.0.1.1`,
+   which inside the guest is its own loopback.
+
+   A name of your own that points at the host serves as well, and needs a DNS change that the owner
+   approves.
 
 2. Start Anvil on the host's loopback, mining a block a second, in its own `tmux` session:
 
@@ -600,8 +694,9 @@ same real attestation, key sealing and launch flags as the production variant.
    `safe` and `finalized` soon after it is mined, which the trading server waits for.
 
 3. Put the chain behind TLS on four ports, for the three custody providers and the checkpoint
-   endpoint, open only to the host itself. Caddy obtains a certificate for `$CHAIN_HOST` from Let's
-   Encrypt, which needs the host's ports 80 and 443 free and reachable from the internet.
+   endpoint, open only to the host itself. Caddy obtains a certificate for `$CHAIN_HOST` from the
+   Let's Encrypt authority. That needs the host's ports 80 and 443 free, and reachable from the
+   internet.
 
    **Changes the host.** The owner approves this step, which also asks a public authority for a
    certificate.
@@ -621,24 +716,29 @@ same real attestation, key sealing and launch flags as the production variant.
 
    The last command prints `{"jsonrpc":"2.0","id":1,"result":"0x7a69"}`, which is chain 31337.
    Caddy obtains the certificate over HTTP on port 80 within seconds of the reload. If Caddy has no
-   certificate, `journalctl -u caddy` says why. A guest reaches the host's public address through
-   QEMU's user networking, which connects from the host to its own address, so the proxy sees each
-   guest's requests come from `$HOST_IP`. While the guests run,
-   `sudo ss -tn state all '( dport >= :18545 and dport <= :18548 )'` lists those connections, each
-   from `$HOST_IP` to `$HOST_IP`. The same request from any other machine fails, because the proxy
-   aborts it.
+   certificate, `journalctl -u caddy` says why.
+
+   A guest reaches the host's public address through QEMU's user networking, which connects from the
+   host to its own address. The proxy therefore sees each guest's requests come from `$HOST_IP`.
+   While the guests run, `sudo ss -tn state all '( dport >= :18545 and dport <= :18548 )'` lists
+   those connections, each from `$HOST_IP` to `$HOST_IP`. The same request from any other machine
+   fails, because the proxy aborts it.
 
    **Warning: Anvil signs any transaction for its published accounts.** Without the `remote_ip`
    matcher, anyone on the internet could send transactions on the chain. Keep the matcher.
 
 ### Prepare each guest
 
-`scripts/snp-local-chain.sh prepare` deploys a mock USDC, a timelock with a one-second delay, the
-ML-DSA-65 verifier with its key store and `PqVerifier`, and a vault whose signer pair is a placeholder. It writes the guest's `node.toml` from `config/anvil.toml`,
-with real attestation, paths under `/data` and the chain at `$CHAIN_HOST`. It has the timelock name
-the release, which is the image's launch digest and the SHA-256 of `node.toml`. It also writes
-`release.toml`, a fresh operator key, the chain's addresses in `chain.env`, and the data disk's two
-files under `disk/`.
+`scripts/snp-local-chain.sh prepare` does these things:
+
+- It deploys a mock USDC, a timelock with a one-second delay, the ML-DSA-65 verifier with its key
+  store and `PqVerifier`, and a vault whose signer pair is a placeholder.
+- It writes the guest's `node.toml` from `config/anvil.toml`, with real attestation, paths under
+  `/data` and the chain at `$CHAIN_HOST`.
+- It has the timelock name the release, which is the image's launch digest and the SHA-256 of
+  `node.toml`.
+- It writes `release.toml`, a fresh operator key, the chain's addresses in `chain.env`, and the data
+  disk's two files under `disk/`.
 
 1. Prepare the three guests, each with its own checkpoint relayer:
 
@@ -655,8 +755,8 @@ files under `disk/`.
    accounts 3, 4 and 5.
 
 2. Make each guest's data disk and its log disk, which are the guest's first and second virtio
-   disks, on the two volumes: the data disk on `$DATA_VOL` and the log disk on `$LOG_VOL`. The file
-   `new-key` on the data disk makes the first boot seal new keys:
+   disks, on the two volumes. Put the data disk on `$DATA_VOL`, and the log disk on `$LOG_VOL`. The
+   file `new-key` on the data disk makes the first boot seal new keys:
 
    ```shell
    for guest in a b c; do
@@ -694,12 +794,13 @@ command without running it.
    8082 and 9466, and guest `c` on 8083 and 9467.
 
    `--forward` uses QEMU's user networking, which shows the guest every peer under one address. That
-   is enough for these guests, which take no turns. A guest that serves members or clients needs
-   networking that keeps each peer's own address, such as a bridged or TAP device: its handover and
-   delivery listeners, and its API, count connections per address, so behind user networking one
-   peer can hold every place. `scripts/snp-launch.sh --tap <ifname>,<mac>` attaches the guest to a
-   TAP device on a host bridge instead, as staging's guests run
-   ([Staging](deploy-and-rollback.md#staging)).
+   is enough for these guests, which take no turns.
+
+   A guest that serves members or clients needs networking that keeps each peer's own address, such
+   as a bridged or TAP device. Its handover and delivery listeners, and its API, count connections
+   per address. Behind user networking, one peer can therefore hold every place.
+   `scripts/snp-launch.sh --tap <ifname>,<mac>` attaches the guest to a TAP device on a host bridge
+   instead, as staging's guests run ([Staging](deploy-and-rollback.md#staging)).
 
 2. Check that each guest launched with SEV-SNP and Secure TSC:
 
@@ -708,13 +809,15 @@ command without running it.
    ```
 
    Each guest prints `SEV: Status: SEV SEV-ES SEV-SNP SecureTSC`, and its console shows
-   `clocksource: Switched to clocksource tsc` a second later. A guest whose kernel does not time on a
-   protected TSC stops before its trading server opens its keys, with the Critical alert
-   `clocksource_unprotected`. A guest launched
-   without Secure TSC also carries another launch digest, which the next procedure's step 2 shows.
-   If QEMU exits at launch instead, its last lines in `console.log` name the cause:
-   `VMSA contains unsupported sev_features` means that KVM does not offer Secure TSC, and a C-bit
-   error means that `cbitpos` does not match the processor.
+   `clocksource: Switched to clocksource tsc` a second later.
+
+   A guest whose kernel does not time on a protected TSC stops before its trading server opens its
+   keys, with the Critical alert `clocksource_unprotected`. A guest launched without Secure TSC also
+   carries another launch digest, which the next procedure's step 2 shows.
+
+   If QEMU exits at launch instead, its last lines in `console.log` name the cause.
+   `VMSA contains unsupported sev_features` means that KVM does not offer Secure TSC. A C-bit error
+   means that `cbitpos` does not match the processor.
 
 3. Wait for each guest to serve its attestation. Until the vault names its key, the trading server
    serves only `/v1/attestation`:
@@ -728,9 +831,12 @@ command without running it.
 
 ### Verify each guest's attestation
 
-Verify from outside the guests, with an `engine` built on the host. The verifier checks the report's
-signature up to AMD's root, the launch digest and policy, the reported firmware versions, and the
-report data's binding of the enclave address, the configuration and the TLS key.
+Verify from outside the guests, with an `engine` built on the host. The verifier checks these:
+
+- the report's signature, up to AMD's root;
+- the launch digest and policy;
+- the reported firmware versions;
+- the report data's binding of the enclave address, the configuration and the TLS key.
 
 1. Build the verifier:
 
@@ -761,19 +867,25 @@ report data's binding of the enclave address, the configuration and the TLS key.
    a reported TCB 0c00000000001c1c CPUID 19a002
    ```
 
-   The version is 5. The policy is `0x30000` in little-endian order, and the key byte `00` names the
-   VCEK as the report's signing key. The reported TCB's bytes are, in order, the boot loader, the
-   TEE, four reserved bytes, the SNP firmware and the microcode security versions: 0x0C, 0, 0x1C and
-   0x1C. The CPUID bytes are the processor's family, model and stepping, `19a002`, which is Siena.
-   The digest equals the last line, which is `measurement.json`'s `launch_digest`. The report data
-   equals the bundle hash, which shows that the report binds the enclave address, the configuration
-   and the TLS key that the guest serves.
+      - **The version** is 5.
+   - **The policy** is `0x30000` in little-endian order. The key byte `00` names the VCEK as the
+     report's signing key.
+   - **The reported TCB's bytes** are, in order, the boot loader, the TEE, four reserved bytes, the
+     SNP firmware and the microcode security versions: 0x0C, 0, 0x1C and 0x1C.
+   - **The CPUID bytes** are the processor's family, model and stepping, `19a002`, which is Siena.
+   - **The digest** equals the last line, which is `measurement.json`'s `launch_digest`.
+   - **The report data** equals the bundle hash. That shows that the report binds the enclave
+     address, the configuration and the TLS key that the guest serves.
 
-   The verifier refuses a version below `03000000` or above `06000000`, a family byte other than
-   `19`, and a key byte that names a VLEK, the chip-secret VCEK or no key, and needs a change before
-   step 3 can pass. A CPUID other than `19a002` is not a Siena part, and the release does not accept
-   it. A digest that differs from `measurement.json` means that `sev-snp-measure` and this QEMU
-   disagree about the launch. If any of these holds, record the values and stop.
+   Any of these needs a change before step 3 can pass. If any of them holds, record the values and
+   stop.
+
+   - The verifier refuses a version below `03000000` or above `06000000`.
+   - It refuses a family byte other than `19`.
+   - It refuses a key byte that names a VLEK, the chip-secret VCEK or no key.
+   - A CPUID other than `19a002` is not a Siena part, and the release does not accept it.
+   - A digest that differs from `measurement.json` means that `sev-snp-measure` and this QEMU
+     disagree about the launch.
 
 3. Run the verifier for each guest, ten seconds apart:
 
@@ -785,10 +897,12 @@ report data's binding of the enclave address, the configuration and the TLS key.
    done
    ```
 
-   Each run prints `verified: release <guest>, enclave 0x... and ML-DSA key 0x..., config node.toml`.
-   The verifier fetches the chip's VCEK from AMD's key distribution service, and the three guests share
-   one chip. The service answers `429 Too Many Requests` to a request for the same VCEK a second after
-   the last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
+   Each run prints
+   `verified: release <guest>, enclave 0x... and ML-DSA key 0x..., config node.toml`. The verifier
+   fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
+
+   The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
+   last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
    check again after the pause.
 
    A run that fails with `the quote's VCEK names product <name>, not the Genoa the release lists`
@@ -800,13 +914,16 @@ report data's binding of the enclave address, the configuration and the TLS key.
    each guest's `attestation.json` and `release.toml` from the host, and run the loop there.
 
 4. Set the Siena entry's `minimum_tcb` in each `release.toml` to the floor that AMD's bulletins give
-   for EPYC 8004 processors, and run step 3 again. Take each component's highest level across the
-   bulletins' EPYC 8004 rows whose fix has shipped: TCB[SNP] 0x1D from AMD-SB-3038 and
-   TCB[MICROCODE] 0x1B from AMD-SB-3027 as of 2026-11-22, with the boot loader and TEE at 0, since
-   no bulletin sets them. Never take a number from another model's row: the same microcode level
-   on a Genoa or Milan part stands for other fixes. A reported TCB below the floor fails the check,
-   and needs the BIOS update that [Check SEV-SNP on the host](#check-sev-snp-on-the-host) describes.
-   The production configuration's `[[tee.cpu_models]]` carries the same entry.
+   for EPYC 8004 processors, and run step 3 again.
+
+   - Take each component's highest level across the bulletins' EPYC 8004 rows whose fix has
+     shipped. As of 2026-11-22, that is TCB[SNP] 0x1D from AMD-SB-3038 and TCB[MICROCODE] 0x1B from
+     AMD-SB-3027. The boot loader and TEE are at 0, since no bulletin sets them.
+   - Never take a number from another model's row. The same microcode level on a Genoa or Milan part
+     stands for other fixes.
+   - A reported TCB below the floor fails the check. It needs the BIOS update that
+     [Check SEV-SNP on the host](#check-sev-snp-on-the-host) describes.
+   - The production configuration's `[[tee.cpu_models]]` carries the same entry.
 
    On the Advance-5 with BIOS 2.03.OV05, the check fails at TCB[SNP]:
 
@@ -819,8 +936,8 @@ report data's binding of the enclave address, the configuration and the TLS key.
 
 ### Register each guest's key and confirm it runs
 
-1. Have each guest's timelock install the signer pair that its verified attestation names, the enclave
-   address and its ML-DSA key, whose blob the step deploys first:
+1. Have each guest's timelock install the signer pair that its verified attestation names, the
+   enclave address and its ML-DSA key, whose blob the step deploys first:
 
    **Changes the host:** the step sends timelock calls on the local chain.
 
@@ -832,8 +949,8 @@ report data's binding of the enclave address, the configuration and the TLS key.
    done
    ```
 
-   Each run ends with `the vault's signer is 0x..., with ML-DSA key 0x...`, the guest's enclave address and
-   the `ML-DSA key` that `verify-attestation` printed for it.
+   Each run ends with `the vault's signer is 0x..., with ML-DSA key 0x...`, the guest's enclave
+   address and the `ML-DSA key` that `verify-attestation` printed for it.
 
 2. Wait about a minute, then check that each trading server serves its whole API and posts
    checkpoints:
@@ -870,9 +987,10 @@ report data's binding of the enclave address, the configuration and the TLS key.
    For each guest, the product name follows the extension `1.3.6.1.4.1.3704.1.2` after two
    characters of encoding: `..Genoa`. The verifier then prints the same `verified:` line as in
    [Verify each guest's attestation](#verify-each-guests-attestation), from the relayed collateral
-   alone, without calling AMD's service. A product name other than `Genoa` stops the run earlier, at
-   step 3 of [Verify each guest's attestation](#verify-each-guests-attestation), which says what to
-   do.
+   alone, without calling AMD's service.
+
+   A product name other than `Genoa` stops the run earlier, at step 3 of
+   [Verify each guest's attestation](#verify-each-guests-attestation), which says what to do.
 
    A trading server fetches its collateral only once the vault names its key, and before that it
    serves only `/v1/attestation`, so this step follows the registration. Three guests that are
@@ -890,9 +1008,9 @@ report data's binding of the enclave address, the configuration and the TLS key.
    because the first boot removed it. The guest logs `opened this release's sealed keys`, serves
    `health 200` within a minute of its launch, and serves the same enclave address and bundle.
 
-Record in the release notes the vCPU model and count that the guests launched with, `EPYC-v4` and 4,
-and the host's processor and SEV firmware version: an AMD EPYC 8224P with SEV firmware 1.58 build 2
-on the Advance-5.
+Record in the release notes the vCPU model and count that the guests launched with, `EPYC-v4` and 4.
+Record the host's processor and SEV firmware version too. On the Advance-5, that is an AMD EPYC
+8224P with SEV firmware 1.58 build 2.
 
 ## Boot the production variant
 
@@ -928,16 +1046,22 @@ tool and this host agree.
 ## Measure inside the guest
 
 These measurements set the production guest's vCPU count, memory and disk. Each benchmark runs
-twice: inside an SEV-SNP guest that boots the image's own firmware and kernel with Secure TSC, and
-on the host outside it, pinned to the same number of CPUs. Both runs use the same static binaries,
-built with the release profile and with the musl C library and allocator of the image's own engine,
-so the difference between the two is the guest's.
+twice:
 
-The benchmark guest boots an initramfs of its own, which holds the test binaries, busybox, a `ps`
-that reads the benchmarks' resident memory and CPU time from `/proc`, and an init that runs a list
-of benchmarks and powers off. Its launch digest is not the image's, which does not matter for a
-measurement. Run it only while the three guests are stopped, or on a quiet host, because the figures
-are latency measurements.
+- inside an SEV-SNP guest that boots the image's own firmware and kernel with Secure TSC;
+- on the host outside it, pinned to the same number of CPUs.
+
+Both runs use the same static binaries, built with the release profile, and with the musl C library
+and allocator of the image's own engine. The difference between the two is therefore the guest's.
+
+The benchmark guest boots an initramfs of its own, which holds these:
+
+- the test binaries and busybox;
+- a `ps` that reads the benchmarks' resident memory and CPU time from `/proc`;
+- an init that runs a list of benchmarks and powers off.
+
+Its launch digest is not the image's, which does not matter for a measurement. Run it only while the
+three guests are stopped, or on a quiet host, because the figures are latency measurements.
 
 Keep the benchmark guest's disks, and the host run's scratch files, on the two data volumes,
 `$DATA_VOL` and `$LOG_VOL`, as the three guests' disks are. A file under `$SNP` is on the system's
@@ -995,9 +1119,10 @@ mirrored root, whose every write and sync reaches both drives.
 
 4. Run the same list on the host, pinned to four CPUs that are separate cores. The command below
    pins it to CPUs 0 to 3. Check with `lscpu -e` that those four CPUs show four different `CORE`
-   values, and name four that do if they do not. The `sed` moves the log disk's sync to the log
-   volume, and `ulimit` raises the open-file limit for the load test's 2,000 traders and 256
-   subscribers, as the guest's init does:
+   values, and name four that do if they do not.
+
+   The `sed` moves the log disk's sync to the log volume. `ulimit` raises the open-file limit for
+   the load test's 2,000 traders and 256 subscribers, as the guest's init does:
 
    ```shell
    sed -i "s|/log/tmp|$LOG_VOL/bench-tmp|g" $DATA_VOL/bench/disk/bench.list
@@ -1006,20 +1131,26 @@ mirrored root, whose every write and sync reaches both drives.
    cat $DATA_VOL/bench/host-results/status.txt
    ```
 
-5. Run the load test again with more CPUs, in the guest and on the host. The load test's process
-   holds the price stand-ins and the screening source beside the trading server, and its load
-   generator runs as a second process on the same CPUs. At 4 CPUs the two keep every CPU busy, so the
-   latencies at 4 measure the shortage of CPUs as much as the trading server. Build a list holding
-   only the `load` line in its own directory, as in step 2, then launch it in guests of 8 and 16
-   vCPUs, adding `--smp 8` or `--smp 16` after `--initrd`, and run it on the host pinned to `0-7`
-   and `0-15`. A guest of more vCPUs is a benchmark guest only: the production guest's vCPU count is
-   the image's measurement.
+5. Run the load test again with more CPUs, in the guest and on the host.
+
+   The load test's process holds the price stand-ins and the screening source beside the trading
+   server. Its load generator runs as a second process on the same CPUs. At 4 CPUs the two keep
+   every CPU busy. The latencies at 4 therefore measure the shortage of CPUs as much as the trading
+   server.
+
+   Build a list holding only the `load` line in its own directory, as in step 2. Launch it in guests
+   of 8 and 16 vCPUs, adding `--smp 8` or `--smp 16` after `--initrd`. Run it on the host pinned to
+   `0-7` and `0-15`.
+
+   A guest of more vCPUs is a benchmark guest only. The production guest's vCPU count is the image's
+   measurement.
 
 6. Put the guest's and the host's figures side by side, for each budget the benchmarks print, in the
    evidence on the engine's performance at launch scale. Include these:
    - the price, rollover, batch-command and mass-event latencies, against their budgets;
-   - a price's wait, at p50 and p99, and the batch sync time on each disk (`batch_tail_flush_data_sync`
-     in `price_wait` for the data disk and in `log_disk_sync` for the log disk);
+   - a price's wait, at p50 and p99, and the batch sync time on each disk
+     (`batch_tail_flush_data_sync` in `price_wait` for the data disk and in `log_disk_sync` for the
+     log disk);
    - the stats scans and the worker's lag;
    - the load test's order-to-fill, price-to-stamp and stream-lag percentiles, its busy share, and
      its CPU and resident memory, at each CPU count;
@@ -1031,40 +1162,49 @@ mirrored root, whose every write and sync reaches both drives.
    disk covers 90 days of the soak's measured growth of the stores on it. A vCPU count other than 4
    changes the image's measurement, so it is a new image and a new release.
 
-The load test drives a trading server that runs in the test's own process, so this procedure runs it
-whole inside the guest, with its clients and price stand-ins beside it. Driving the image's own
-trading server from outside the guest needs the load test to target a trading server at an address,
-which it does not do yet.
+The load test drives a trading server that runs in the test's own process. This procedure therefore
+runs it whole inside the guest, with its clients and price stand-ins beside it. Driving the image's
+own trading server from outside the guest needs the load test to target a trading server at an
+address, which it does not do yet.
 
-The eight-hour soak at ten times launch flow runs the same way, in a guest of its own, with its log on
-the log disk as the image mounts it. It runs the launch configuration's storage by default: the log's
-ranges, tails and daily snapshots go to a stand-in bucket held in the soak's memory, and the log's and
-the snapshots' windows remove segments and snapshots from the disk, so the log and the snapshots are the
-disk it needs and the guest's memory holds the bucket (`scripts/dev-soak.sh` gives the figures). Add
-`SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can grow
-by about 400 GB in a run. Give it a list with this one line, make its data disk and its log disk 600G
-each, and give it the vCPUs at which step 5's load test stops being short of CPUs:
+The eight-hour soak at ten times launch flow runs the same way, in a guest of its own, with its log
+on the log disk as the image mounts it. It runs the launch configuration's storage by default
+(`scripts/dev-soak.sh` gives the figures):
+
+- the log's ranges, tails and daily snapshots go to a stand-in bucket held in the soak's memory;
+- the log's and the snapshots' windows remove segments and snapshots from the disk;
+- the log and the snapshots are therefore the disk that it needs, and the guest's memory holds the
+  bucket.
+
+Add `SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can
+grow by about 400 GB in a run. Give it a list with this one line, and make its data disk and its log
+disk 600G each. Give it the vCPUs at which step 5's load test stops being short of CPUs:
 
 ```text
 soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
 ```
 
-Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and its
-days begin at even hours, so each restart, every two hours from the soak's start, then goes on from a
-daily snapshot a few minutes old. The load generator's clients give up once the trading server has been
-unreachable for 7 minutes. A restart from an older snapshot takes longer: in the guest at ten times
-launch flow, one that went on from a snapshot taken 1 hour 44 minutes earlier replayed 1.96 million
-commands in 412 seconds. A trusted-time fault straight after it kept the clients out past their
-limit, which stopped the generator, and every later interval measured nothing.
+Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and
+its days begin at even hours. Each restart, every two hours from the soak's start, then goes on from
+a daily snapshot a few minutes old.
+
+The load generator's clients give up once the trading server has been unreachable for 7 minutes. A
+restart from an older snapshot takes longer. In the guest at ten times launch flow, a restart that
+went on from a snapshot taken 1 hour 44 minutes earlier replayed 1.96 million commands in 412
+seconds. A trusted-time fault straight after it kept the clients out past their limit. That stopped
+the generator, and every later interval measured nothing.
 
 ### The log's own disk under the soak
 
-A flush of the derived stores' buffered writes on the log's disk can hold the log's batch syncs, which
-is why the image mounts the log on a disk of its own. Measure the difference in the guest, with the
-soak at ten times launch flow and the launch configuration's storage, which writes the history index
-and the daily snapshots on the data disk as a production trading server does. The eight-hour soak
-above is the separate leg. Run the shared leg in a second guest of the same shape, with no log disk,
-for at least two hours, so that it holds two intervals with their faults. Its list's line is:
+A flush of the derived stores' buffered writes on the log's disk can hold the log's batch syncs.
+That is why the image mounts the log on a disk of its own.
+
+Measure the difference in the guest, with the soak at ten times launch flow and the launch
+configuration's storage. That storage writes the history index and the daily snapshots on the data
+disk, as a production trading server does. The eight-hour soak above is the separate leg.
+
+Run the shared leg in a second guest of the same shape, with no log disk, for at least two hours, so
+that it holds two intervals with their faults. Its list's line is:
 
 ```text
 soak_shared SOAK_HOURS=2 SOAK_DIR=/data/tmp/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
@@ -1074,21 +1214,25 @@ Run both with the same `LOAD_ACCOUNTS` (100,000 unless set) and `SOAK_MULTIPLE` 
 reports. The soak prints these lines for each interval, and the figures to record come from them:
 
 - the `LOAD leg=… order_to_fill_us` line, which holds the interval's `p50`, `p99`, `p999` and `max`;
-- the `LOAD leg=… sequencer_batch_us` line, which holds the batch time, the log's write and sync among it,
-  since the trading server's last start;
-- each `SOAK interval_… window=…` line, which says whether a fault, a restart or the start excuses that
-  window and holds its `breaches` against the launch bar, with the figure of each one it breaks.
+- the `LOAD leg=… sequencer_batch_us` line, which holds the batch time, the log's write and sync
+  among it, since the trading server's last start;
+- each `SOAK interval_… window=…` line. It says whether a fault, a restart or the start excuses that
+  window. It holds the window's `breaches` against the launch bar, with the figure of each one that
+  it breaks.
 
-Put the two legs side by side over the intervals both ran: each interval's `order_to_fill_us` and
-`sequencer_batch_us`, and, over the windows nothing excuses, the median and the worst order-to-fill figure each
-window breached at p50, p99 and p999. State which leg has the lower order-to-fill tail and the lower batch tail,
-and by how much.
+Put the two legs side by side over the intervals that both ran:
+
+- each interval's `order_to_fill_us` and `sequencer_batch_us`;
+- over the windows that nothing excuses, the median and the worst order-to-fill figure that each
+  window breached at p50, p99 and p999.
+
+State which leg has the lower order-to-fill tail and the lower batch tail, and by how much.
 
 ### The history index at its 30-day size
 
 The history index must keep up with ten times launch flow while it holds 30 days of account events.
-Measure it on the host, outside any guest, on a recorded log. It measures a rate, not a latency, so the
-host's other guests may run beside it.
+Measure it on the host, outside any guest, on a recorded log. It measures a rate, not a latency, so
+the host's other guests may run beside it.
 
 1. Record twelve hours of ten times launch flow at 100,000 accounts, with the recovery test's flow
    generator, into the log volume. It takes about 80 minutes:
@@ -1099,11 +1243,13 @@ host's other guests may run beside it.
      $B --ignored --exact --nocapture sequencer::recovery_scale::bench::replay_bench
    ```
 
-2. Feed the recording to both indexes at once, each on its own volume: the index without `[snapshots]`,
-   which a release runs, and the authenticated index of `[snapshots]`. Each reads the log nine times, every
-   pass's commands moved past the last's, under a retention of four days of sequenced time. Four days
-   of ten times launch flow hold about 52 million account events, as 30 days of launch flow do, so each
-   index reaches its 30-day size while it takes commands at ten times launch flow's mix:
+2. Feed the recording to both indexes at once, each on its own volume. One is the index without
+   `[snapshots]`, which a release runs. The other is the authenticated index of `[snapshots]`.
+
+   Each index reads the log nine times, every pass's commands moved past the last's, under a
+   retention of four days of sequenced time. Four days of ten times launch flow hold about 52
+   million account events, as 30 days of launch flow do. Each index therefore reaches its 30-day
+   size while it accepts commands at ten times launch flow's mix:
 
    ```shell
    HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_LEGACY_STORE=$DATA_VOL/history-legacy.sqlite \
@@ -1118,12 +1264,15 @@ host's other guests may run beside it.
    wait
    ```
 
-3. Read the rate at the 30-day size. The index without `[snapshots]` prints a `HISTORY_LEGACY` line every
-   204,800 commands, with `commands_per_s`, `events_held` and `store_mb`; its 30-day size is reached once
-   `events_held` stops growing. The authenticated index prints a `HISTORY_SCALE` line every 20,480
-   commands, with `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
-   `events_held`. Ten times launch flow is about 250 commands a second, so each index keeps up while its
-   rate at that size stays above it.
+3. Read the rate at the 30-day size.
+   - **The index without `[snapshots]`** prints a `HISTORY_LEGACY` line every 204,800 commands, with
+     `commands_per_s`, `events_held` and `store_mb`. Its 30-day size is reached once `events_held`
+     stops growing.
+   - **The authenticated index** prints a `HISTORY_SCALE` line every 20,480 commands, with
+     `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
+     `events_held`.
+   - **The bar.** Ten times launch flow is about 250 commands a second. Each index keeps up while
+     its rate at that size stays above it.
 
 ## How to tell it is done, and when to escalate
 
@@ -1133,24 +1282,26 @@ The host is ready, and the image is proven on it, when each of these holds:
 - Each guest's console shows `SecureTSC` in its `SEV: Status` line.
 - Each guest's report carries `measurement.json`'s launch digest and policy `0x30000`, and its
   report data starts with the SHA-256 of the bundle that `/v1/attestation` serves.
-- `engine verify-attestation` verifies each guest against its `release.toml`, whose Siena entry
-  carries the host's product name and AMD's floor for EPYC 8004, both from AMD's service and from
-  the guest's relayed collateral.
+- `engine verify-attestation` verifies each guest against its `release.toml`, both from AMD's
+  service and from the guest's relayed collateral. The release's Siena entry carries the host's
+  product name and AMD's floor for EPYC 8004.
 - Each guest, once registered, serves its whole API and has a checkpoint accepted by its vault, and
   a restarted guest opens its sealed keys.
 - The production variant launches and refuses the simulated providers.
 - The benchmark figures are recorded for the guest and the host.
 
-On the Advance-5 with BIOS 2.03.OV05, every item holds but two. Its reported TCB is below AMD's floor
-for EPYC 8004, so a release that carries the floor refuses its guests, and the benchmark figures
-wait for [Measure inside the guest](#measure-inside-the-guest).
+On the Advance-5 with BIOS 2.03.OV05, every item holds but two. Its reported TCB is below AMD's
+floor for EPYC 8004, so a release that carries the floor refuses its guests, and the benchmark
+figures wait for [Measure inside the guest](#measure-inside-the-guest).
 
 Escalate to the owner, with the step and its output, when any of these holds:
 
 - the processor reports no Secure TSC, or the BIOS cannot enable SEV-SNP and OVHcloud will not;
 - the SEV firmware is below AMD's minimum, and OVHcloud has no BIOS update that raises it;
-- a report's version is below 3 or above 6, a report's CPUID is not Siena's `19a002`, a report
-  names a signing key other than the VCEK, or a report's digest differs from `measurement.json`;
+- a report's version is below 3 or above 6;
+- a report's CPUID is not Siena's `19a002`;
+- a report names a signing key other than the VCEK;
+- a report's digest differs from `measurement.json`;
 - a guest stops with `clocksource_unprotected`.
 
 ## Sources
@@ -1158,8 +1309,9 @@ Escalate to the owner, with the step and its output, when any of these holds:
 Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26, and QEMU's
 `v11.2.0-rc2` tag, read on 2026-12-02.
 
-- Cloudflare, R2's pricing: Standard storage at $0.015 a GB-month, a million Class A and ten million Class B
-  operations free a month, and no charge for egress: https://developers.cloudflare.com/r2/pricing/
+- Cloudflare, R2's pricing: Standard storage at $0.015 a GB-month, a million Class A and ten million
+  Class B operations free a month, and no charge for egress:
+  https://developers.cloudflare.com/r2/pricing/
 - OVHcloud, the confidential computing use case, listing the Advance-5 with the AMD EPYC 8224P,
   its memory and storage ranges:
   https://www.ovhcloud.com/en/bare-metal/uc-confidential-computing/
@@ -1208,7 +1360,7 @@ Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26, and 
   https://www.amd.com/en/resources/product-security/bulletin/amd-sb-3059.html and
   https://www.amd.com/en/resources/product-security/bulletin/amd-sb-3061.html
 - AMD, the SEV Secure Nested Paging Firmware ABI Specification, publication 56860, revision 1.59
-  (August 2026), whose Table 27 defines the attestation report of version 6 and the fields that
+  (August 2026). Its Table 27 defines the attestation report of version 6, and the fields that
   versions 3 and 5 added: https://docs.amd.com/v/u/en-US/56860_PUB_SEV_SNP
 - Google `go-sev-guest`, which reads the version-4 reports that SEV firmware 1.55.31 issues with
   version 3's layout:
