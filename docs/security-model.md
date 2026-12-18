@@ -65,7 +65,8 @@ This page uses these terms:
 - **Nonce.** A nonce is a number that a signed request carries once, so that the request cannot be
   executed twice.
 - **Stream frame and chain point.** A frame is one message on the API's WebSocket stream. A chain
-  point is a frame that the enclave signs with ML-DSA-65, covering every frame before it.
+  point is the enclave's ML-DSA-65 signature that covers every frame before it. It travels with a
+  frame, or alone as a bare point.
 - **Operators.** A candidate is an operator registered for election. A rotation set is the group of
   elected candidates, its members, among whom the daily turns rotate. A standby key is a key that a
   member's enclave seals, which a promotion can install as the vault's signing key. A standby is a
@@ -75,8 +76,10 @@ This page uses these terms:
   the enclave that takes them. An admission is a signed approval of a successor's standby key.
 - **Self-bond.** A self-bond is the MONKEY that an operator candidate stakes on itself.
 - **Custody quorum.** The custody quorum is the set of at least three independent RPC providers that
-  the configuration names. The trading server acts on a read of the chain only when a strict
-  majority of them agree on it. [Deposits](#deposits) describes how they vote.
+  the configuration names. The trading server acts on a read made through the quorum only when a
+  strict majority of them agree on it. [Deposits](#deposits) describes how they vote. Some reads go
+  instead to the checkpoint endpoint, which the trading server trusts for the vault's state, as the
+  sections below say.
 - **Fence.** The operator's enclave fences itself when, by its own clock, a promotion could soon
   replace it. While it is fenced, it signs no response, log head or instruction.
 - **Latch.** The `LogHeads` contract latches an assignment when it records the first log head posted
@@ -529,7 +532,7 @@ A classical release, below, is a release that does not support the operator's ML
   as the group's earlier trades leave them. The net asset value is valued at the marks.
 - Once an instruction's trades are done, the engine checks for close-out every account in which a
   trade, a triggered order, or a take profit or stop loss executed.
-- The groups, their members, loadings and limits are fixed at launch. Each residual shock and floor
+- The groups, their markets, loadings and limits are fixed at launch. Each residual shock and floor
   share moves only up, within its limit, after seven days' notice or by a vote. A fast-path vote may
   raise a floor share. The grid's shocks are the same at every time.
 - A market given a weekend margin raises only its own bands over its weekend closures, and each
@@ -537,12 +540,12 @@ A classical release, below, is a release that does not support the operator's ML
   closed out in the closing markets at their last prices. A market without a weekend margin has no
   weekend close-out.
 - New risk and withdrawals are checked against the same requirement at initial bands. Each band is
-  at least the account's tier floor. A group is credited nothing while a member that the account
-  holds cannot trade.
+  at least the account's tier floor. A group is credited nothing while a market in the group in
+  which the account holds a position cannot trade.
 - An order that only reduces a position is checked against that requirement only when it would raise
-  the requirement, calculated with every group's credit kept, including a shut member's credit. A
-  close-all request, a triggered order, a take profit or stop loss, and a close-out are never
-  checked against it.
+  the requirement. The requirement is then calculated with every group's credit kept, including the
+  credit of a group whose market cannot trade. A close-all request, a triggered order, a take profit
+  or stop loss, and a close-out are never checked against it.
 - These are in scope:
   - an account left open below its close-out level after an instruction;
   - a close-out of an account above that level;
@@ -920,7 +923,7 @@ When the directory holds snapshots that carry the replay state, only those split
 from such a snapshot goes on from its state and its replay state, as a whole replay would hold them
 there. It runs through the checkpoint where the next range starts. Each range checks its seals as a
 whole replay does, holding them to the ML-DSA keys that `--pq-key` and the attestations name. It
-rejects a snapshot whose replay state carries another key for such a signing key.
+rejects a snapshot whose replay state carries another ML-DSA key for such a signing address.
 
 The replay accepts the ranges only where each range starts from what the range before it ended with:
 
@@ -1144,8 +1147,9 @@ about 246 million instructions. The projection assumes a machine with 20 physica
 memory, with `--signer` and `--pq-key`, or `--attestation`.
 
 The projection takes about 79 CPU-microseconds an instruction with run-end seal checks. It takes
-about 40 CPU-seconds to load and root each day's snapshot. That is about 20,800 CPU-seconds in all.
-The projection assumes that each range keeps about 1.6 cores busy, as one replaying alone does.
+about 40 CPU-seconds to load each day's snapshot and compute its state root. That is about 20,800
+CPU-seconds in all. The projection assumes that each range keeps about 1.6 cores busy, as one
+replaying alone does.
 
 The default runs one range for every two physical cores, ten here, each taking the next day as it
 finishes. A range replays no faster than one core applies its instructions. More cores therefore
@@ -1172,7 +1176,7 @@ These replays check every seal in full:
 - the log-head prefix pass;
 - the startup history rebuild;
 - a member's replica build;
-- a taken copy's replay.
+- the replay of a log copy that one trading server takes from another.
 
 Each goes on to sign over, or hold as its own, the running digest of every instruction that log
 heads carry, as described below. That digest reads each seal's bytes.
@@ -1196,7 +1200,7 @@ be read a second time, such as a pipe, is checked entirely by the replay's own t
 A replay of a whole log reads the log on a thread of its own. That reading thread checks and parses
 the log. The replay applies each instruction on another thread, in log order. A fault in the log
 therefore stops the replay at the same entry, with the same error, as a read on one thread would.
-`engine replay`, a recovery and a taken copy's replay each read a whole log this way.
+`engine replay`, a recovery and the replay of such a copy each read a whole log this way.
 
 The replay computes its state roots on a third thread, once the engine holds its state tree. At each
 checkpoint, the replay reads that root's leaf writes from its own state and hands them to that
@@ -1450,14 +1454,16 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - **Signer changes.** Posted heads are kept per signer epoch, and a new signer epoch starts with no
   posted head. A standby's takeover, which drops the outgoing key's tail by design, is therefore not
   rejected.
-- **Rollbacks.** A cut back to a checkpoint may drop instructions. Examples are a standby's cut at
-  its takeover, and a takeover's first start under the new key. Such a cut keeps the rollback in a
-  file beside the log, synced before the cut runs.
+- **Rollbacks.** When a cut back to a checkpoint drops instructions, it keeps the rollback in a file
+  beside the log, synced before the cut runs. Examples of such cuts are a standby's cut at its
+  takeover, and a takeover's first start under the new key. A cut that drops no instruction keeps no
+  rollback, and the start then records none.
 - The rollback's file names the checkpoint and the span of sequenced time dropped. A later cut keeps
   the span running to the later end.
-- The start records the rollback as its first instruction, before the catch-up that its gap owes. On
-  a log whose version does not record one yet, it records it right after the activation that brings
-  that version. Every market then reopens through its pre-open window, in which nothing executes.
+- The start records a kept rollback as its first instruction, before the catch-up that its gap owes.
+  On a log whose version does not record one yet, it records it right after the activation that
+  brings that version. Every market then reopens through its pre-open window, in which nothing
+  executes.
 - A later start removes the rollback's file once the log records the rollback.
 - The rollback file is host storage. A start honours it only when three things hold:
   - the log holds its checkpoint at its root. Where the log holds no checkpoint at its sequence
@@ -2233,23 +2239,25 @@ same timelock. It moves the minter to another vault only once the guardian has r
 vault's signing key, so that vault's roots claim nothing more.
 
 The timelock also names the vault and the schedule that the registry follows. They must be built for
-the registry, over log heads that follow that vault. The timelock changes them only under these
-conditions:
+the registry, over a `LogHeads` contract that follows that vault. The timelock changes them only
+under these conditions:
 
 - rotation is off;
 - no drawn turn of the schedule that the registry follows runs;
-- no drawn turn runs of the schedule that the change names, if that schedule drew turns when the
-  registry named it before;
-- unless the change names a first schedule for the vault that the registry follows, the guardian has
-  retired that vault's signing key.
+- no drawn turn of the schedule that the change names runs. Such a turn can run only when the
+  registry named that schedule before, and it drew turns then;
+- the guardian has retired the signing key of the vault that the registry follows.
+
+A change that names a first schedule for that vault does not need the retirement.
+
 
 A vault reads its registry's schedule. After either change, it therefore reads one that drew none of
 its turns, and names again the release that it held before its own turns.
 
 The vault promotes a signing key, and hands out a turn's generation, only for the schedule that the
 registry names. A schedule that the registry has left therefore cannot act on the vault that it
-follows, and draws no turn and witnesses no slot. Log heads follow one vault for good, so those of a
-vault whose signing key is retired take no head.
+follows, and draws no turn and witnesses no slot. Each `LogHeads` contract follows one vault for
+good. The `LogHeads` contract of a vault whose signing key is retired therefore accepts no head.
 
 ### The guardian
 
@@ -2469,10 +2477,10 @@ Known limits:
 - The engine cannot check that an award's advisory is real and published, that its severity is
   right, or that two advisories do not describe one finding. The voters judge those, and the vote is
   only as independent as the stake behind it.
-- A proposal opens only while rotation is on and a rotation set applies, and only a member of
-  that set proposes it. It then takes votes from that set's members, at the weights that the set
-  adopted, until its window closes, while rotation is on. It passes when the yes weight first passes
-  two thirds.
+- A proposal opens only while rotation is on and a rotation set applies, and only a member of that
+  set proposes it. It then takes votes from that set's members, at the weights that the set adopted,
+  until its window closes. It takes votes only while rotation is on. It passes when the yes weight
+  first passes two thirds.
 - A proposal can therefore pass after a later set with no members has taken effect. The engine
   records the pass while rotation is on and any set applies, with members or none.
 - A vote that passed applies seven days after it is logged, even if rotation has turned off in the
@@ -2852,7 +2860,7 @@ A report names its model in three ways, and all three must agree with one entry:
 
 - its CPUID family, model and stepping, which reports carry from version 3, so a version 2 report is
   rejected;
-- its VCEK's product name;
+- the product name of its VCEK, the chip-specific key that signs its reports;
 - the product line for which the AMD root and intermediate above that VCEK are named.
 
 `--processor` and `tee.processor` must name that product line too. The launch release accepts Siena
@@ -2889,9 +2897,9 @@ CPU model that its attested configuration's `[[tee.cpu_models]]` lists. Those ar
 manifest's entries. It holds the peer to that model's own minimum, never to its own platform's
 versions.
 
-A trading server whose own processor its list does not admit raises the Critical
-`cpu_model_unlisted`. The operator's tool holds an enclave receiving secrets to the release
-manifest's entries the same way.
+A trading server raises the Critical `cpu_model_unlisted` when its own processor is not in its
+configuration's list of CPU models, `[[tee.cpu_models]]`. The operator's tool holds an enclave
+receiving secrets to the release manifest's entries the same way.
 
 The keys travel encrypted to the new release's attested one-time key. The new release takes them
 only if the vault already names their signing key.
@@ -2918,9 +2926,13 @@ The handover endpoint is public. The holder therefore sends each connection its 
 and serves the requests one at a time. One address holds at most two of its 64 connections. A
 connection that sends no request within five seconds of its challenge is dropped.
 
-A new connection may find every place taken, or both of its own address's places taken. The holder
-then drops the oldest connection in that group that has not yet sent its request, and admits the new
-one. The new release fetches the vendor collateral for its quote before it connects. Its request
+When both of a new connection's own address's places are taken, the holder drops the older of that
+address's connections that has not yet sent its request. That frees the place that the new
+connection needs, even when every place is taken. When every place is taken and the address has a
+place left, the holder drops the oldest connection that has not yet sent its request. Either way, it
+then admits the new one.
+
+The new release fetches the vendor collateral for its quote before it connects. Its request
 therefore follows the challenge after only the time that producing one quote takes. The delivery
 listener holds connections the same way, and produces quotes for at most eight of them at once.
 
@@ -3005,8 +3017,9 @@ Known limits:
   such as the measurement. Those bytes are `HOST_DATA`, `REPORT_DATA`, and the ID block's
   `FAMILY_ID` and `IMAGE_ID`. Whoever chose them could then satisfy the comparison with the release
   manifest.
-- The verifier does not check this. The mitigation vectors are read without comparison, so not every
-  field that it reads must match the VCEK's certificate, the release manifest or the served bundle.
+- The verifier does not check that version 4 keeps those bytes away from the offsets that it reads.
+  The mitigation vectors are read without comparison, so not every field that it reads must match
+  the VCEK's certificate, the release manifest or the served bundle.
 - The assumption rests on two facts. Public parsers read the version-4 reports that SEV firmware
   1.55.31 issues with version 3's layout. Every published revision has added fields only in space
   that version 3 reserved.
@@ -3039,8 +3052,8 @@ Known limits:
   configuration names. That can be a key from which the log has since rotated away. Once the trading
   server serves, it is the key that the log records.
 - While the registry elects operators, each trading server takes bundles only from its own
-  configured key. The same holds under daily turns, until an installation ends them, whether or not
-  rotation is still on.
+  configured key. The same holds under daily turns until an installation ends them, whether or not
+  rotation is still on then.
 - The image's kernel takes input from the host that the launch measurement does not cover, and does
   not limit it. That input is the following:
   - the data disk's filesystem;
@@ -3284,7 +3297,7 @@ The release that the quote proves must also meet one of two conditions:
 
 - it belongs, by the registry's `releaseOwner`, to the candidate that the registry names;
 - it belongs to a candidate and has signed the newest log head. That is the key holder that a member
-  follows while a down successor's turn waits for its skip.
+  follows while the turn's successor has not taken the keys, and the turn waits for its skip.
 
 That head is one that the vault's current signing key signed, which a host without the key cannot
 forge. It therefore names only the release that holds the keys.
@@ -3340,9 +3353,9 @@ from what its own enclave verified, never from the message alone.
 - A member's standby key signs its liveness statuses. The operator requires the ML-DSA half once its
   enclave has verified the attestation of that key, and from then on.
 - Until then, the operator counts the status on the ECDSA key that the schedule lists, under Warning
-  `standby_key_unattested`. The operator also counts the ECDSA key while the member's vendor
-  collateral does not answer, but only before the first verification. The operator's liveness
-  therefore never waits on a member's collateral.
+  `standby_key_unattested`. Before the first verification, the operator also counts the ECDSA key
+  while the member's vendor collateral does not answer. The operator's liveness therefore never
+  waits on a member's collateral.
 - A member keeps the latest attestation beside its sealed standby key. Its member link serves that
   attestation, or one quoted at its open, from its first answer.
 - The operator asks a link that did not answer its attestation question again, with that link's
@@ -3378,10 +3391,10 @@ A trading server whose vault names its address with another key id serves only i
 under `signer_unregistered`. It does the same for another address, until the timelock installs its
 pair.
 
-`engine replay --custody-config`, with the signing key from `--pq-key`, checks each checkpoint's
-and authorization's ML-DSA half against the vault's epochs. It checks a checkpoint against the epoch
-under which the vault recorded it. It rejects a half that fails or is missing, and reports the
-newest checkpoint's verdict.
+`engine replay --custody-config`, with the signing address's ML-DSA key from `--pq-key`, checks each
+checkpoint's and authorization's ML-DSA half against the vault's epochs. It checks a checkpoint
+against the epoch under which the vault recorded it. It rejects a half that fails or is missing, and
+reports the newest checkpoint's verdict.
 
 ### Daily snapshots and recovery files
 
@@ -3439,8 +3452,9 @@ covers every command before it. The previous sequence number chains each signing
 seal that the host removes breaks the next.
 
 The enclave signs the seals on a thread of its own. It writes one a second or more after the last,
-while commands arrive. It writes one at the next second once the log goes quiet, before every
-checkpoint entry, and before a handover, drain or stop ends its log.
+while commands arrive. It writes one at the next second once the log goes quiet, and one before
+every checkpoint entry. It also writes one before its log ends at a handover or a stop, whether the
+stop first drains the work in progress or not.
 
 Under flow, a seal that the thread signs is written after commands that the sequencer timestamped
 meanwhile. At least every 5 seconds, a batch's end therefore asks for a seal over its last command.
@@ -3545,9 +3559,10 @@ The scan keeps only a MAC of the enclave's that verifies, never the place where 
 binds the commands before it, but not the lines since the MAC before it, which only the MAC after it
 binds. A batch whose MAC is missing is therefore cut back to the MAC before it.
 
-In a run of the enclave's writes, from a command that it sealed or a checkpoint that it signed to
-another signing key's command, every MAC is its own. A MAC that does not verify therefore ends the
-scan there, and the start keeps the last MAC before it that verified.
+A run of the enclave's writes starts at a command that the enclave sealed, or at a checkpoint that
+it signed. The run ends at the next command of another signing key. Every MAC in the run is the
+enclave's own. A MAC in the run that does not verify therefore ends the scan there, and the start
+keeps the last MAC before it that verified.
 
 A checkpoint's signing key and signature stand outside the command prefix and the seal link. A
 checkpoint naming another signing key therefore ends no run, because every signing key's first entry
@@ -3712,9 +3727,9 @@ Known limits:
   whole log until its first snapshot of the current format.
 - A replay in ranges still reads such a snapshot, as it checks each range's state and replay state
   against the range before.
-- `engine replay --custody-config` holds the signing key from `--pq-key`, and the keys that the
-  log's `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported
-  unchecked, not rejected. The vault checked them when it took them.
+- `engine replay --custody-config` holds the ML-DSA key of the signing address from `--pq-key`, and
+  the keys that the log's `signer` entries carry. An epoch's ML-DSA halves whose key neither gives
+  are reported unchecked, not rejected. The vault checked them when it took them.
 - On a log that records no ML-DSA-65 key id for the operator, the operator signs administrative
   instructions and secrets bundles with ECDSA alone. The engine follows the registry's pairs only
   once its configuration names the operator's key, from which it records one. A quantum computer
@@ -4201,16 +4216,19 @@ first head therefore still leaves the next in time.
 
 At the first turn after none named the operator, the trading server reads the chain every second. It
 starts from the moment its latest trusted time sample allows that true time has reached the turn's
-boundary. It times this on a monotonic clock running up to 500 parts per million slow or fast,
-whatever the host clock reads.
+boundary. It measures that moment on a monotonic clock running up to 500 parts per million slow or
+fast, whatever the host clock reads.
 
-It keeps reading every second until true time has certainly passed the boundary by 30 seconds, or
-until the turn's first head has been sent or its send has failed.
+It keeps reading every second until one of these happens:
 
-The pace of a head that it posted before the turn does not hold that head back. The head goes out at
-the first of those reads after the chain names the turn and a member has confirmed the log. It waits
-only for any send that the relayer still has pending from before the turn to be included, as the
-next paragraphs limit it.
+- true time has certainly passed the boundary by 30 seconds;
+- the turn's first head has been sent;
+- the send of that head has failed.
+
+The pacing of a head posted before the turn does not hold back the turn's first head. The turn's
+first head goes out at the first of those reads after the chain names the turn and a member has
+confirmed the log. It waits only for any send that the relayer still has pending from before the
+turn to be included, as the next paragraphs limit it.
 
 Under the tightest rule, at 49-second slots, that is within half an interval of the boundary. The
 exception is when the agreed block and the confirmation together trail the boundary by about 23
@@ -4732,9 +4750,12 @@ longer than the staking cooldown. No member can unstake, withdraw and still vote
 is open.
 
 Votes govern only while a rotation set with members applies, since only its members can propose.
-From rotation's start until the first set takes effect, and while an empty set applies, the operator
-keeps its instructions, within their limits. A drawn turn keeps votes governing from its boundary
-until an installation.
+The operator keeps its instructions, within their limits, in two periods:
+
+- from rotation's start until the first set takes effect;
+- while an empty set applies.
+
+A drawn turn keeps votes governing from its boundary until an installation.
 
 Each mirrored staking frontier carries the registry's turn state at that finalised block, read
 through the custody quorum. That state includes a drawn turn that has yet to start.
