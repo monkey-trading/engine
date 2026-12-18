@@ -1,11 +1,12 @@
 # Certificate renewal failure
 
 Use this runbook when the API's public certificate is missing or does not renew, when the sealed
-certificate file does not open, and once before the first deployment. The alerts that bring you here
-are `certificate_pending`, `certificate_expiring`, `sealed_certificates_unreadable`,
-`sealed_certificate_write_failed` and `sealed_keys_write_failed`, and the Prometheus rules
-`EngineTlsCertificateMissing` and `EngineTlsCertificateExpiring`. Commands, configuration keys and
-their output call a running trading server a node.
+certificate file does not open, and once before the first deployment. Commands, configuration keys
+and their output call a running trading server a node.
+
+The alerts that bring you here are `certificate_pending`, `certificate_expiring`,
+`sealed_certificates_unreadable`, `sealed_certificate_write_failed` and `sealed_keys_write_failed`.
+So do the Prometheus rules `EngineTlsCertificateMissing` and `EngineTlsCertificateExpiring`.
 
 The enclave obtains the API's certificate itself, from a public certificate authority (CA), for the
 TLS key that the enclave generated and that its attestation names. While no certificate can be
@@ -21,10 +22,12 @@ describes the ordering and renewal behind the alerts.
 
 Use this procedure when `certificate_pending` or `certificate_expiring` fires, or when
 `EngineTlsCertificateMissing` or `EngineTlsCertificateExpiring` fires in Prometheus.
-`certificate_pending` is a Warning that no CA certificate has been issued yet.
-`certificate_expiring` is a Warning that fewer than 14 days of the certificate's life remain and
-renewal is failing. `EngineTlsCertificateMissing` fires when no certificate has been issued for 30
-minutes, and `EngineTlsCertificateExpiring` fires within 7 days of expiry.
+
+- `certificate_pending` is a Warning that no CA certificate has been issued yet.
+- `certificate_expiring` is a Warning that fewer than 14 days of the certificate's life remain, and
+  renewal is failing.
+- `EngineTlsCertificateMissing` fires when no certificate has been issued for 30 minutes.
+- `EngineTlsCertificateExpiring` fires within 7 days of expiry.
 
 1. Set the API's domain, which is `api.tls.acme.domain` in the configuration:
 
@@ -102,7 +105,7 @@ Use this procedure when `sealed_certificates_unreadable` fires. This Critical al
 trading server refused to start, because `<release id>.certificates.json` in `[tee.sealing].dir`
 does not open for this release. The disk damaged the file, or the host altered it, or the host put
 another release's file under its name. The trading server opens this file before the keys. A daily
-turn's member that refuses therefore leaves the keys with the operator in effect.
+turn's member that refuses therefore leaves the keys with the current operator.
 
 The file holds only the certificate, which is public, and nothing that the trading server needs in
 order to sign. Removing the file costs one new certificate order.
@@ -186,8 +189,8 @@ Use this procedure once, before the first deployment that
    trading server's host.
 
    **Start the watcher before the first certificate is issued. The first time it reads a log, it
-   starts at the log's current end, unless the log's `start_index` names an earlier entry, so it
-   cannot see a certificate logged before it started.**
+   starts at the log's current end, unless the log's `start_index` names an earlier entry. It
+   therefore cannot see a certificate logged before it started.**
 
 5. Rehearse against the CA's staging directory, which for Let's Encrypt is
    `https://acme-staging-v02.api.letsencrypt.org/directory`. Then change the configuration to the
@@ -213,9 +216,9 @@ The certificate is validated over TLS-ALPN-01 on the API's own port, and renewed
   makes it the account of the turn's keys.
 - **Renewal.** The trading server renews once `renew_before` of the certificate's life remains. The
   configuration refuses a `renew_before` shorter than 14 days. When `renew_before` is unset, or is
-  not shorter than the certificate's life, renewal starts with one third of the life remaining. A
-  failed attempt keeps the current certificate, and the next attempt follows after a minute, with
-  the wait doubling up to an hour. Once fewer than 14 days remain, each failure logs
+  not shorter than the certificate's life, renewal starts with one third of the life remaining. 
+- **A failed attempt.** A failed attempt keeps the current certificate. The next attempt follows after
+  a minute, with the wait doubling up to an hour. Once fewer than 14 days remain, each failure logs
   `certificate_expiring`.
 - **Deadlines.** Every request to the CA has a 30-second deadline, and each attempt has 10 minutes.
   A lost answer, or a passing fault at the CA, takes up the same order again and costs no new
