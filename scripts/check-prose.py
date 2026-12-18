@@ -44,16 +44,18 @@ CONTRACTION = re.compile(
     r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she)['’]s)\b"
 )
 HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
-COMMIT = re.compile(r"(?i:\b(?:commits?|on|at))\s+`?([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
+COMMIT = re.compile(r"(?i:\bcommits?)\s+`?([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 VERSION_HISTORY = re.compile(
     r"(?i:\b(?:from|since|before|until|till|after|prior\s+to|as\s+of|starting\s+(?:at|from|with))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?i:\b(?:pre|post)-)V\d+\b"
-    r"|\bV\d+(?i:\s+(?:onwards?|changed|added|introduced|removed|replaced|dropped|moved))\b"
-    r"|(?i:\b(?:changed|added|introduced|removed|replaced|dropped|moved)\s+(?:in|at|with|by)"
+    r"|\bV\d+(?i:\s+(?:onwards?|(?:chang|add|introduc|remov|replac|dropp|mov)(?:ed|es|s)))\b"
+    r"|(?i:\b(?:chang|add|introduc|remov|replac|dropp|mov)(?:ed|es|s)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
-    r"|(?i:\bin\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\s*,"
+    r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\s*,"
 )
+# A sentence may also start with a lower-case name, such as `macOS`, after a line break.
+LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s(?=[a-z])")
 SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
 # Abbreviations that sit inside a sentence. One that can end a sentence, such as "etc." or "ms.", is
 # left out.
@@ -76,7 +78,7 @@ def blocks(lines, unclosed):
     """Yields each paragraph or list item of prose as a list of (line number, text).
 
     The line of a code fence still open at the end of the page is left in `unclosed`."""
-    block, fence, indented, in_list, blank = [], None, False, False, True
+    block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
     tables = table_lines(lines)
     front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
     for number, line in enumerate(lines, 1):
@@ -90,11 +92,13 @@ def blocks(lines, unclosed):
                 fence = None
                 unclosed.clear()
             continue
-        if indented and (not line.strip() or line.startswith("    ")):
+        indent = len(line) - len(line.lstrip(" "))
+        if code and (not line.strip() or indent >= code):
             continue
-        indented = blank and not in_list and line.startswith("    ") and bool(line.strip())
+        threshold = list_indent + 4 if in_list else 4
+        code = threshold if blank and line.strip() and indent >= threshold else 0
         blank = not line.strip()
-        if indented:
+        if code:
             continue
         if opened:
             fence = opened.group(1)
@@ -107,6 +111,8 @@ def blocks(lines, unclosed):
             text = QUOTE.sub("", line, count=1)
             item = LIST_ITEM.match(text)
             in_list = bool(item) or (in_list and line[:1] in (" ", "\t"))
+            if item:
+                list_indent = item.end()
             if item and block:
                 yield block
                 block = []
@@ -136,6 +142,15 @@ def version_label(match):
     return " " * len(match.group(0))
 
 
+def link_text(match):
+    """A link read as its text alone, its length kept."""
+    whole = match.group(0)
+    if "](" not in whole:
+        return whole.replace("[", " ").replace("]", " ")
+    text = whole[whole.index("[") + 1 : whole.index("](")]
+    return " " + text + " " * (len(whole) - len(text) - 1)
+
+
 def one_word(match):
     """A code span read as one word: its spaces joined, its length kept."""
     return match.group(0).replace(" ", "_")
@@ -148,10 +163,11 @@ def check(path, text):
     labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
     for block in blocks(text.splitlines(), unclosed):
-        starts, offset = [], 0
+        starts, offset, joins = [], 0, set()
         for number, line in block:
             starts.append((offset, number))
             offset += len(line) + 1
+            joins.add(offset - 1)
         joined = " ".join(line for _, line in block)
 
         def line_at(position):
@@ -173,12 +189,13 @@ def check(path, text):
         hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
         for at, word in sorted(hashes.items()):
             report(at, f"commit hash that is not a link: {word}")
-        emphasis = re.sub(r"[*_]", " ", mask(without_urls, CODE_SPAN, version_label))
+        emphasis = re.sub(r"[*_]", " ", mask(mask(without_urls, LINK, link_text), CODE_SPAN, version_label))
         for found in VERSION_HISTORY.finditer(emphasis):
             report(found.start(), f"protocol version told as history: {' '.join(found.group(0).split())}")
         counted = mask(without_urls, CODE_SPAN, one_word)
         start = 0
-        for end in [m for m in SENTENCE_END.finditer(counted)] + [None]:
+        ends = list(SENTENCE_END.finditer(counted)) + [m for m in LOWER_END.finditer(counted) if m.end() - 1 in joins]
+        for end in sorted(ends, key=lambda m: m.start()) + [None]:
             if end is not None:
                 before = counted[start : end.start() + 1].split()
                 if before and before[-1].lower() in ABBREVIATIONS:

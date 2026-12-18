@@ -160,7 +160,7 @@ Use these sections in this order, and leave out any that has nothing true to say
    with no dates of past work and no list of everything that has landed.
 3. **How it works.** Give the model a user needs to predict the system's behaviour. Say what happens
    to an order, what it costs, when it can be rejected, and what the user can check. Describe the
-   rules in force, use a table where the reader compares values, and link the detail.
+   rules that apply, use a table where the reader compares values, and link the detail.
 4. **Getting it.** List the prerequisites with exact versions, then give the build command. Say
    where any releases or images are.
 5. **What you get.** Give a table of the binaries, packages or services, one line each, with an
@@ -217,7 +217,7 @@ operator follows in order stay together on one page.
 
 ## What never goes in a page
 
-- **History.** A page states the rules in force. It never narrates a change, with phrases such as
+- **History.** A page states the rules that apply. It never narrates a change, with phrases such as
   `from V59`, `now`, `no longer`, `previously` or `since #123`. Version history lives in the code's
   version list, the release notes and git.
 - **Versions a rule applies to**, except where a reader must know them. A replay of an old log is
@@ -283,14 +283,14 @@ limits.
 
 The model has one `##` heading per component, such as the engine, the trading server, custody, the
 enclave, price feeds and operator rotation. Each section says first what the component guarantees,
-then lists its known limits. It opens with links to its sections, grouped as a reader would look for
-them.
+then lists its known limits. The model opens with links to its sections, grouped as a reader would
+look for them.
 
 Each limit is one item of one to three sentences. It says what an attacker or a failure can do, and
-what bounds it. Where it applies, it says what a report about the limit must add to count as new.
+what limits it. Where it applies, it says what a report about the limit must add to count as new.
 Each limit sits under the component a reader would look in, never in one long running section.
 
-A limit is a commitment. A rewrite keeps every limit with its exact bound, and never softens or
+A limit is a commitment. A rewrite keeps every limit with its exact value, and never softens or
 drops one to shorten the page. A limit describes the system as it is today, never with "until", a
 version or an issue number.
 
@@ -391,7 +391,7 @@ put them in a disclaimer.
   passage that states it, in the same pull request.
 - A new feature updates "How it works" only if it changes a user's prediction of the system's
   behaviour. It then rewrites that passage, rather than adding a paragraph.
-- A protocol version that changes a rule users meet rewrites the passage as the rule in force.
+- A protocol version that changes a rule users meet rewrites the passage as the rule that applies.
 - A change to internals updates the module docs, not the README.
 
 ## The prose check
@@ -401,11 +401,11 @@ sentence of more than 30 words, each paragraph or list item of more than five li
 contraction. It also reports each commit hash that is not a link, and each protocol version told as
 history.
 
-A commit hash is 7 to 40 hexadecimal digits after the word "commit", "on" or "at". It is also a mix
-of digits and the letters a to f, in one case, outside a code span. A digest, or a name such as
-`ed25519`, therefore passes in a code span. The check leaves out front matter, code blocks, tables,
-headings and comments. Write a phrase this skill forbids as a code span when a page must quote it.
-Run the check on any page:
+A commit hash is 7 to 40 hexadecimal digits after the word "commit". It is also a mix of digits and
+the letters a to f, in one case, outside a code span. A digest, or a name such as `ed25519`,
+therefore passes in a code span unless the word "commit" comes before it. The check leaves out front
+matter, code blocks, tables, headings and comments. Write a phrase this skill forbids as a code span
+when a page must quote it. Run the check on any page:
 
 ```shell
 python3 -I scripts/check-prose.py <page>

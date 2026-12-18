@@ -79,6 +79,13 @@ Indented code follows.
     code that isn't prose, from V90, at 3d2fdb356
 
 “$thirty.” $thirty. Logs at protocol versions up to V97 keep separate tiers, and the name Ed25519 is not a hash.
+The test stops at 1000000 cycles, signatures are based on \`ed25519\`, and the run was measured in
+protocol version V111, using one worker. $thirty.
+macOS is a platform. $thirty.
+
+- An item.
+
+      code inside a list item that isn't prose, from V90
 
 <img alt=\"A picture that isn't prose\" src=\"picture.png\">
 
@@ -163,13 +170,12 @@ expect hash-digits 1 "1: commit hash that is not a link: 1234567" "Measured at c
 expect hash-letters 1 "1: commit hash that is not a link: deadbeef" "Measured at commit deadbeef."
 expect hash-upper 1 "1: commit hash that is not a link: 3D2FDB356" "Measured at commit 3D2FDB356."
 expect hash-upper-bare 1 "1: commit hash that is not a link: 3D2FDB356" "Built with 3D2FDB356 in place."
-expect hash-after-on 1 "1: commit hash that is not a link: d5cd3f64a" "Measured on \`d5cd3f64a\`."
 expect hash-full 1 "1: commit hash that is not a link: 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9" \
   "At 406381072a1b2c3d4e5f60718293a4b5c6d7e8f9."
 
 for phrase in "from V113" "since \`V90\`" "From protocol version V98" "before protocol versions V110" "until V40" \
   "as of V55" "prior to V22" "starting with V60" "pre-V90" "post-V90" "V90 onwards" "V39 changed" \
-  "from **V91**" "since _V92_" "added in V93" "introduced in protocol version V94"; do
+  "from **V91**" "since _V92_" "added in V93" "introduced in protocol version V94" "V95 adds"; do
   flat="${phrase//[\`*_]/}"
   expect "history-${flat// /-}" 1 "1: protocol version told as history: $flat" "The rule applies $phrase here."
 done
@@ -186,6 +192,7 @@ expect fence-unclosed 1 "3: code fence never closed" "Text.
 code
 \`\`\`"
 
+expect history-linked 1 "1: protocol version told as history: from V96" "Tiers apply from [V96](versions.md) on."
 expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
 
 missing=0
