@@ -17,8 +17,8 @@ use crate::common::weekend::OIL;
 use crate::common::weekend::client;
 use crate::common::{BTC, f};
 
-/// A's limit buy names a stop loss that the reopening price passes, and B's market buy waits in the window: the
-/// accounts of the fills, in order.
+/// A's limit buy names a stop loss that the reopening price passes, and B's market buy waits in the window: each
+/// fill's account (A's or not) and whether it closes the position, in order.
 fn fills_of_a_triggered_limit_naming_a_passed_stop(version: ProtocolVersion) -> Vec<(bool, bool)> {
     let (mut h, a, b) = genesis_from_version(version, v54_params());
     h.advance_to(tuesday(10, 0));
@@ -51,7 +51,8 @@ fn before_v113_a_triggered_limits_stop_loss_fires_inside_its_fill() {
 }
 
 /// Z's triggered limit names a stop loss that the reopening price reaches at stress level 0, then Y's buy takes the
-/// house to level 1, where two older stop losses are within reach: the accounts of the fills, in order.
+/// house to level 1, where two older stop losses are within reach: each fill's account (Z's or not) and whether it
+/// closes the position, in order.
 fn fills_of_a_fill_that_moves_the_stress_level(version: ProtocolVersion) -> Vec<(bool, bool)> {
     // House NAV of 100m and a 50% BTC cap, and level 1 at 80% use.
     let (mut h, _, _) = genesis_naming_at(version, Some(windows()));
@@ -78,7 +79,7 @@ fn fills_of_a_fill_that_moves_the_stress_level(version: ProtocolVersion) -> Vec<
 }
 
 #[test]
-fn a_stop_a_fill_that_moves_the_stress_level_finds_attached_takes_its_place_after_the_older_ones() {
+fn a_stop_loss_a_triggered_limit_names_fires_after_older_ones_a_later_fill_brings_within_reach() {
     // Z's limit, Y's buy, the two older stops, then Z's stop loss, set last.
     let order = fills_of_a_fill_that_moves_the_stress_level(ProtocolVersion::LATEST);
     assert_eq!(order, [(true, false), (false, false), (false, true), (false, true), (true, true)]);

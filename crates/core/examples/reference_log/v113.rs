@@ -64,7 +64,7 @@ fn triggered_limit(h: &mut Harness) {
     let events = h.price(AAPL, &price.mul_bps(9_600).to_string());
     assert!(events.iter().any(|e| matches!(e, Event::MarketReopened { .. })), "{events:?}");
     let orders: Vec<_> = fills(&events).iter().map(|fill| fill.order_id).collect();
-    assert_eq!(&orders[..2], [limit, waiting], "{events:?}");
     assert_eq!(orders.len(), 3, "{events:?}");
+    assert_eq!(&orders[..2], [limit, waiting], "{events:?}");
     assert!(!h.engine.accounts()[&client.account].positions.contains_key(&AAPL));
 }

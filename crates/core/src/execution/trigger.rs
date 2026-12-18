@@ -91,7 +91,7 @@ impl Engine {
                 self.after_fill(fill, FillCause::Order, events);
                 self.cancel_linked(account, &order, events);
                 // From `V79` the position the fill leaves on the order's side takes its levels, which
-                // are checked against its closing price at once.
+                // are checked against its closing price at once unless the caller fires them in its own order.
                 let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
                 self.attach_levels(account, order.market, order.side, named, events);
                 if fire_levels && named.is_some() && self.accounts[&account].levels.contains_key(&order.market) {
