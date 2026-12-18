@@ -54,8 +54,8 @@ This page uses these terms:
 - **Log and replay.** The log is the published record of every instruction that the trading server
   processes, with the events that each produced. To replay the log is to run its instructions again
   through this repository's code, and to check that they produce the signed state.
-- **Session key.** A session key is a short-lived key that an account registers, so that it can
-  place and cancel orders without the account's wallet signing each one.
+- **Session key.** A session key is a short-lived key that an account registers. The session key can
+  then sign orders and cancellations without the account's wallet signing each one.
 - **Nonce.** A nonce is a number that a signed request carries once, so that the request cannot be
   executed twice.
 - **Stream frame and chain point.** A frame is one message on the API's WebSocket stream. A chain
@@ -68,6 +68,8 @@ This page uses these terms:
 - **Self-bond.** A self-bond is the MONKEY that an operator candidate stakes on itself.
 - **Journal MAC.** A journal MAC is a message authentication code that the enclave writes into its
   own log. Only the enclave can check it.
+- **`pq` seal.** A `pq` seal is a log entry in which the signing key signs, with ML-DSA-65, every
+  command up to the one that it follows.
 - **Clean seal.** A command's clean seal is a `pq` seal that follows the command with no command
   between.
 - **Blob.** An ML-DSA-65 key's blob is the expanded form of the key that the on-chain verifier
@@ -123,8 +125,9 @@ Known limits:
     [promotion](#liveness-and-promotion).
 - While responses are unsigned, a signed stream connection closes. A connection that carries
   [log heads](#the-published-log) stays open, and sends the heads without frames.
-- The attestation, its collateral, the public archive and the health check are unsigned, because
-  they prove themselves or carry nothing to rely on.
+- The attestation, its collateral, the public archive and the health check are unsigned. The
+  collateral is the processor vendor's certificate chain and revocation list that verify the
+  attestation. These are unsigned because they prove themselves or carry nothing to rely on.
 - The time that a response carries is the trading server's clock, which signed Roughtime readings
   discipline, as [the enclave's clock](#the-enclaves-clock) describes. It is signed only while it
   lies within `time.max_drift` of trusted time, which is 15 seconds in production. It is therefore
@@ -205,9 +208,9 @@ Known limits:
     or withdrawing cash it has.
   - Refreshes never take the reserve, nor the last slot outside it.
 
-A client with enough addresses and credited accounts can still hold every slot while the source is
+  A client with enough addresses and credited accounts can still hold every slot while the source is
   answering. At the production values, with a source that takes its full 2 seconds, that is 68
-  accounts behind 34 addresses, two of the accounts holding a position or withdrawable cash.
+  accounts behind 34 addresses. Two of those accounts must hold a position or withdrawable cash.
 - The trading server keeps decisions for at most 50,000 pairs of an account and a client at once.
   Past that, a request from a new pair waits for the source each time, as no decision is kept for
   it.
@@ -358,9 +361,9 @@ A classical release, below, is a release that does not support the operator's ML
   part already held counts as no older than the last holding time of the curve that the log launched
   with. This holds whatever curve is current.
 - The volume tier table changes only after seven days' notice, and it keeps its launch tiers. A
-  tier's day divisor is the least number of trading days over which its threshold can be reached.
-  Its best-price share sets where an account's first spread band ends, as a share of the market's
-  own first band.
+  tier's day divisor is the least number of UTC days with counted volume over which its threshold
+  can be reached. Its best-price share sets where an account's first spread band ends, as a share of
+  the market's own first band.
 - No volume threshold or day divisor falls below its launch value, and no best-price share rises
   above its launch value.
 - At every tier and position size, each market's spread stays between that tier's launch spread and
@@ -428,9 +431,10 @@ A classical release, below, is a release that does not support the operator's ML
   - the minimum and maximum distance;
   - the multiples of the minimum distance at stress levels 1 and 2;
   - the premium slope;
-  - the gap budget.
+  - the gap budget, the price gap that the house assumes when it sizes its worst-case loss on
+    guaranteed stops.
 
-The cap on the market's share of the worst-case loss never rises above its launch value.
+  The cap on the market's share of the worst-case loss never rises above its launch value.
 - The house caps the shortfall on the guaranteed stops it holds at each market's gap budget, in each
   market and in total. The caps sit below the headroom that stress level 1's utilisation trigger
   leaves. The house rejects a stop, or an added fill, that would pass a cap. A gap past the budget
@@ -472,7 +476,7 @@ The cap on the market's share of the worst-case loss never rises above its launc
     scheduling and its previous close. That previous close falls at least one day after scheduling
     for each trading day beyond the first.
 
-A dividend scheduled by a vote is not held to the 10% limit, and a split scheduled by a vote does
+  A dividend scheduled by a vote is not held to the 10% limit, and a split scheduled by a vote does
   not need seven days' notice. The ratio limit, the trading-day rule and the order after pending
   dividends still apply to both. A corporate action already pending when these limits first applied
   to a log keeps the rules it was scheduled under. A corporate action applied outside these limits
@@ -508,8 +512,8 @@ A dividend scheduled by a vote is not held to the 10% limit, and a split schedul
 - Each step is assessed at the stress level and the volume tier at which its own trades execute. A
   group's later positions are assessed at the house's net asset value and at the volume tier, both
   as the group's earlier trades leave them. The net asset value is valued at the marks.
-- Every account that a trade, a triggered order, or a take profit or stop loss fills is checked for
-  close-out once the instruction's trades are done.
+- The engine checks every account in which a trade, a triggered order, or a take profit or stop loss
+  executed for close-out, once the instruction's trades are done.
 - The groups, their members, loadings and limits are fixed at launch. Each residual shock and floor
   share moves only up, within its limit, after seven days' notice or by a vote. A fast-path vote may
   raise a floor share. The grid's shocks are the same at every time.
@@ -598,9 +602,10 @@ endpoint is a `wss://` address on the venue's own domain, and its certificate is
 root certificates compiled into the binary. The host can therefore delay or drop a venue's quotes,
 but it cannot alter them.
 
-A production build rejects a configuration in which too few venues quote a launch market. It
-compares the market's `min_sources` with the venues that quote the market, and with the venues that
-quote each futures contract that its listing names.
+A production build rejects a configuration in which too few venues quote a launch market. A market's
+`min_sources` is the least number of venues that must quote it within `max_age_ms`, the most that a
+quote may age. The build compares the market's `min_sources` with the venues that quote the market,
+and with the venues that quote each futures contract that its listing names.
 
 Every production market needs fresh quotes from two venues, except the seven CME-traded futures
 markets and the four foreign exchange markets. A delay beyond the limits below on either venue
@@ -692,10 +697,11 @@ Known limits:
   book was read. A venue's book stream may stall while its connection still answers pings. The venue
   can then hold its part of the reference price for 5 seconds plus `max_delay` plus `max_age_ms`
   after it sent the stalled book.
-- Under the production values, a stalled venue holds its part of the price for 8 seconds, or about 6
-  seconds when nothing delays the stream.
-- While a venue is stalled, the market keeps a price only while its venues' quotes lie within
-  `max_divergence_bps` of their median, counted in whole basis points.
+- Under the production values, a stalled venue can hold its part of the price for up to 8 seconds
+  after it sent the stalled book. That is about 6 seconds when nothing delays the stream.
+- While a venue is stalled, the market's price depends on its venues' quotes. The market keeps a
+  price only while those quotes lie within `max_divergence_bps` of their median, counted in whole
+  basis points.
 - BTC-USD, ETH-USD and SOL-USD are each priced by two venues with a 25 bps limit. A stalled venue
   moves their reference price at most about 13 bps from the venue still quoting, which is half the
   limit plus the rounding to whole basis points. Beyond that move, the market has no price.
@@ -728,10 +734,10 @@ Known limits:
   no quote older than `max_age_ms`. Re-dating moves a book's timestamp on only by the time since the
   book was read, so the market loses that venue rather than taking its old price.
 - A book sent after a re-dated one takes the re-dated book's timestamp only when its own timestamp
-  would still count.
-- A product may send books that arrive already older than they count for, measured from when the
-  venue sent them. After 2 seconds of such books, the server raises `venue_stale` and resubscribes
-  the product.
+  is still within `max_age_ms`.
+- A product may send books that are already older than `max_age_ms` when they arrive, measured from
+  when the venue sent them. After 2 seconds of such books, the server raises `venue_stale` and
+  resubscribes the product.
 - The product is resubscribed alone on its connection where the venue allows that, and on a new
   connection if it stays stale. The server resubscribes again after each further 2 seconds of such
   books, with backoff.
@@ -1343,10 +1349,10 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   `log_sync_held`, not by these figures.
 - Four writes run on the thread that processes instructions, outside the 5-second limit. A hold
   there also stops sequencing, and raises `sequencer_stalled`. The four writes are these:
-  - the snapshot capture's sync;
-  - the checkpoint's catalog maintenance;
-  - a rotation's catalog fold;
-  - a handover's segment seal.
+  - the sync that writes a recovery snapshot to disk;
+  - the upkeep of the segment catalog that each checkpoint triggers;
+  - the catalog update that a segment rotation makes;
+  - the sealing of the log's tail segment for a handover.
 - What a hold can gain the host is limited as its ordinary trading is. Its instructions are still
   priced at their timestamps under the size, stress and toxicity rules. The house's exposure caps
   still limit what it can open.
@@ -1511,8 +1517,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   schema and integrity checked, and its rows are not authenticated. It is matched to the log by one
   instruction, the newest that it has taken.
 - Each page that the history endpoint serves states, in `retained_from_ms`, where its history
-  begins. That time must be the time of the newest instruction that the index has taken, which a
-  start checks.
+  begins. That time is the newest indexed instruction's timestamp, less the retention period. A
+  start checks that the index records that instruction's own timestamp.
 - SQLite reads the history index in defensive mode. Each event that it serves names its place in the
   log, where anyone can check it.
 - An index behind the daily snapshot that a start went on from catches up through the host's
@@ -1750,9 +1756,10 @@ the boundary therefore changes the boundary's hash. A reorganisation above the b
 block that the scan had read.
 
 On a mismatch, the scan goes back through the stored window ends, halving the stretch each time, to
-the highest end that still matches. It reads again from there. A search back that a failed read
-stops sends the scan back to the finalised frontier instead, so a mismatch once seen is not
-forgotten. Reconciliation then moves or reverses whatever the new chain does not hold.
+the highest end that still matches. It reads again from there. The finalised frontier is the latest
+finalised block that the scan has reached. A search back that a failed read stops sends the scan
+back to that frontier instead, so a mismatch once seen is not forgotten. Reconciliation then moves
+or reverses whatever the new chain does not hold.
 
 A reorganisation deeper than every stored end sends the scan back to the finalised frontier. That
 frontier's header is read each poll, and a change to it is rejected as inconsistent.
@@ -2062,15 +2069,15 @@ Known limits:
   its window and every challenge pays everything that it proves once it is a day old.
 - The cap counts neither MONKEY minting, which the minter limits by the emissions released, nor the
   exit's payouts. The exit's payouts ignore withdrawal pauses by design.
-- The vault names no dispute contract yet, so nothing holds payments against a challenged
-  checkpoint. Within the window, the guardian's pause and its retirement of the signing key are what
-  stop a false checkpoint from paying.
+- The alpha's vault names no dispute contract, so nothing holds payments against a challenged
+  checkpoint on it. Within the window, the guardian's pause and its retirement of the signing key
+  are what stop a false checkpoint from paying.
 - A pause stops withdrawals and distribution claims only. `MonkeyMinter` reads `claimRoot`, which a
   pause leaves open. Only retiring the signing key therefore also stops MONKEY claims against a
   false checkpoint.
-- A hold that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments
-  capped for the rest of that day. A hold that ends later releases everything that the checkpoint
-  proves at once.
+- A dispute contract may hold a challenged checkpoint's payments. A hold that ends in the
+  checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest of
+  that day. A hold that ends later releases everything that the checkpoint proves at once.
 - The challenge bonds' holding cost assumes that a dispute ends within about a day. A dispute that
   ends 21.5 to 23.5 hours after the posting leaves half an hour to two and a half hours of capped
   payments, under a day of 24 hours. The day may be set at deployment to up to 7 days, to outlast a
@@ -2277,6 +2284,9 @@ Known limits:
 distributions. Each pays against entitlements proven against the root of any recorded checkpoint of
 the current signer epoch, less what the account has already claimed.
 
+A distribution pays out part of the house's net asset value above a reserve, the liquidity floor.
+The amount that one distribution can pay out is its distributable excess.
+
 MONKEY is allocated for each reward period, which lasts ten minutes. The engine calls a reward
 period an emission period. USDC is distributed for each staking period, which lasts a day at launch.
 The staking contract calls a staking period an epoch.
@@ -2425,12 +2435,12 @@ Known limits:
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.
-- The host can delay a distribution by holding back the mirror. The excess that a delayed close pays
-  is the amount that the house holds above its floor when the period's close runs. It therefore
-  includes what the house earned during the delay, and it is paid to the stake set of the staking
-  period that closes.
-- The stake set of a delayed close also includes the stakes that the mirror's first scan past the
-  period's end delivered, as it does for a prompt close.
+- The host can delay a distribution by holding back the mirror. A delayed distribution pays the
+  amount that the house holds above its floor when the period's close runs.
+- That amount includes what the house earned during the delay. It is paid to the stake set of the
+  staking period that closes.
+- The stake set of a delayed distribution also includes the stakes that the mirror's first scan past
+  the period's end delivered, as it does for a prompt close.
 - The operator's share of each distribution is split among operators by their sequenced time in
   office. An incumbent whose host delays an elected successor's takeover therefore keeps earning the
   share through that delay.
@@ -2484,7 +2494,7 @@ What the engine guarantees:
   - no further from the level that applied when the hour began than a per-hour step;
   - at least 5 seconds after its last set.
 
-The steps are read over any rolling minute and hour. A level prices only while it is younger than
+  The steps are read over any rolling minute and hour. A level prices only while it is younger than
   the underlying's staleness.
 - The operator can therefore move prices only through the level, and only that fast. It can stop
   them only by letting the level lapse, or by not setting one.
@@ -2523,15 +2533,16 @@ The steps are read over any rolling minute and hour. A level prices only while i
 Limits:
 
 - The level is the operator's. A separate worker holding the operator key reads the volatility index
-  of a crypto options venue, and signs it, clamped to what a set may take now.
+  of a crypto options venue. The worker limits the level to the range that an update may take now,
+  and signs it.
 - A level set too low or too high prices bets cheaply or dearly until it is corrected, within its
-  step limits. A stale or missing level stops trading in the underlying's strikes. The trading
-  server raises `binary_vol_stale` for it, whether or not strikes are listed. The caps limit the
-  house's loss from a mispricing, but do not eliminate it.
+  step limits. The caps limit the house's loss from a mispricing, but do not eliminate it.
+- A stale or missing level stops trading in the underlying's strikes. The trading server raises
+  `binary_vol_stale` for it, whether or not strikes are listed.
 - Settlement depends on the price feeds, and the host that runs the system controls when its feeds
   reach it. It can make the index missing for up to a sixth of the settlement window, which changes
-  the average slightly. It can make it missing for more than a sixth, which voids the expiry and
-  refunds each holder what it paid.
+  the average slightly. The host can also make the index missing for more than a sixth of the
+  window, which voids the expiry and refunds each holder what it paid.
 - Nothing that the operator signs after the cut-off changes a settlement, with one exception. A
   price-rule change may take effect after the cut-off, in the 15 minutes before the window or inside
   it. It then changes how the window counts its intervals from then on.
@@ -2574,21 +2585,20 @@ What the engine guarantees:
   rounded down.
 - NAV here, as for the junior equity and the capacity, leaves out the house's own deposits still
   awaiting finality, which a reorganisation could reverse.
-- A staking period's close measures its distributable excess after what the notes are owed out of
-  net asset value. It does so from net asset value and from cash alike. It does so after the coupon
-  has accrued into every holding to the period's end, however late the staking mirror lets the
-  period close.
-- What the notes are owed is exactly `min(max(NAV, 0), claims)`, as the junior equity reads it. The
-  rounding of a written-down note's value therefore never reaches stakers. No note principal or
-  accrued coupon is distributed, to stakers, the operator or bug bounty awards.
-- The coupon accrues in commands that each take at most four staking periods' ends. A command
-  timestamped past more of them accrues four and is deferred. A long gap with no command therefore
-  cannot hold the sequencer on one pass over every holder. The trading server's ticks that follow
-  accrue the rest, as they catch up rollovers.
+- A staking period's close first reserves what the notes are owed, against both net asset value and
+  cash. Only then does it measure its distributable excess. The coupon has by then accrued into
+  every holding to the period's end, however late the staking mirror lets the period close.
+- What the notes are owed is exactly `min(max(NAV, 0), claims)`, the same amount that the junior
+  equity leaves out. The rounding of a written-down note's value therefore never reaches stakers. No
+  note principal or accrued coupon is distributed, to stakers, the operator or bug bounty awards.
+- Each command accrues the coupon for at most four ended staking periods. A command timestamped past
+  more of them accrues four, and the engine defers its other scheduled work to the next command. A
+  long gap with no command therefore cannot hold the sequencer on one pass over every holder. The
+  trading server's ticks that follow accrue the rest, as they catch up rollovers.
 - A change of terms waiting to apply takes effect at its time, as the accrual passes it. No staking
   period closes before every ended staking period has accrued.
-- An activation, a turn taken and a rejected benchmark snapshot are not deferred. An applied
-  snapshot reports its outcome with the deferral.
+- The engine never defers an activation, the taking of a turn, or the rejection of a benchmark
+  snapshot. A benchmark snapshot that applies reports its outcome together with the deferral.
 - The notes' terms set a multiplier, k. New claims, with the coupon that the subscriber's holding
   has accrued, stay within k times the junior equity. The junior equity is counted in full from the
   liquidity floor up. Below the floor, it counts only as far as house capital given with no claim
@@ -2881,11 +2891,11 @@ The handover endpoint is public. The holder therefore sends each connection its 
 and serves the requests one at a time. One address holds at most two of its 64 connections. A
 connection that sends no request within five seconds of its challenge is dropped.
 
-With every place taken, or both of the new connection's address's places, the oldest connection
-there that has not sent its request gives its place up to the new one. The new release fetches the
-vendor collateral for its quote before it connects. Its request therefore follows the challenge
-after only the time that producing one quote takes. The delivery listener holds connections the same
-way, and produces quotes for at most eight of them at once.
+A new connection may find every place taken, or both of its own address's places taken. The holder
+then drops the oldest connection in that group that has not yet sent its request, and admits the new
+one. The new release fetches the vendor collateral for its quote before it connects. Its request
+therefore follows the challenge after only the time that producing one quote takes. The delivery
+listener holds connections the same way, and produces quotes for at most eight of them at once.
 
 The holder reads what names a successor's release in two ways before it stops. Its checkpoint
 endpoint, a single provider, reads one of two things at the endpoint's finalized block:
@@ -2901,7 +2911,7 @@ block by the same hash, and hold it final. Any difference rejects the request, a
 Warning `checkpoint_endpoint_disagrees`. Sequencing goes on.
 
 While the custody providers' latest agreed block shows a turn naming the operator, that read fixes
-the successor's release itself, and the endpoint can only reject.
+the successor's release itself, and the endpoint can only reject the request.
 
 At the endpoint's block, the custody providers also read the registry's rotation switch and the
 operator that it names. These answer for a successor that no turn names. The delivered secrets move
@@ -3085,10 +3095,10 @@ Known limits:
   agree on.
 - A host that delays replies more one way than the other moves those seconds, and the clock with
   them, by up to half the delay.
-- With honest servers, and replies as slow each way, the clock settles within 50 milliseconds of
-  true time once rounds started at different fractions of a second agree. It settles within an hour
-  of its first sample. After a gap shorter than the three hours across which the rate is fitted, it
-  settles in ten minutes.
+- With honest servers whose replies take as long in each direction, the clock settles within 50
+  milliseconds of true time once rounds started at different fractions of a second agree. It settles
+  within an hour of its first sample. After a gap shorter than the three hours across which the rate
+  is fitted, it settles in ten minutes.
 - After a longer gap, which loses the fitted rate, the clock settles in half an hour. Until it
   settles, the clock is within about half a second of true time.
 - The half-second bound does not hold for a guest whose clock runs more than 0.25% off true time's
@@ -3568,7 +3578,8 @@ Handovers pass a turn's key from member to member. A member that held the key in
 therefore cuts the tail quietly only when the copy shows that the tail was another member's. That is
 shown when all of these hold:
 
-- the copy's latest `TurnTaken` names another member, under the tail's key;
+- the copy's latest `TurnTaken`, the instruction with which a member takes a daily turn, names
+  another member, under the tail's key;
 - no promotion or skip of the turn to this member has been mirrored since;
 - no later turn has begun by the tail's end.
 
@@ -3617,8 +3628,8 @@ the vault records, only for these heads:
 - a head that binds the epoch to an assignment;
 - a head that latches an assignment;
 - a head that changes the release from which the key holder is read;
-- the epoch's first head signed since the latest turn began that was drawn while the registry named
-  its own operator.
+- the epoch's first head signed since the start of a certain turn. That turn is the latest turn
+  drawn while the registry named its own operator.
 
 Anyone can verify any other head later (`verifyHead`) against the stored hash. Each verified head
 becomes the epoch's verified head. That head names the key holder, and is the head that a promotion
@@ -3629,8 +3640,9 @@ one. Every other head moves only the heartbeat clock, on its ECDSA signature.
 
 `LogHeads` emits each head's ML-DSA signature in the head's log, whoever relayed the head, and
 however. Off chain, the trading server checks each head's ML-DSA signature, read from that log. It
-checks it before it freezes on the head, or will not start below it. Each member's liveness caller
-checks it before it records the head as one that its copy has seen.
+checks the signature before it freezes on the head. It also checks the signature before it rejects a
+start below the head. Each member's liveness caller checks it before it records the head as one that
+its copy has seen.
 
 A head whose signature fails is never acted on, and raises the Critical alert `log_head_pq_invalid`.
 `FaultProof` checks both signatures of both heads.
@@ -3913,14 +3925,18 @@ Known limits:
 - A member's listing and admin key are read when the draw's transaction is included. A
   deregistration, or a withdrawal of approval, may be included within the draw window. The drawer
   can then choose the outcome by ordering the draw around it.
-- An election close's eligibility share and quorum count only the votes for listed candidates. Stake
-  that votes for no listed candidate therefore affects no election close.
+- A candidate's eligibility share is its share of the votes that an election close counts, which
+  must reach a minimum for the candidate to join the set. An election close's eligibility share and
+  quorum count only the votes for listed candidates. Stake that votes for no listed candidate
+  therefore affects no election close.
 - Votes for a listed candidate without a promotable standby key count towards the quorum's total.
   They are not part of the total from which a candidate's eligibility share is measured. Enough of
   them keep election closes below the quorum.
-- Each such election close adopts no one by votes. It keeps the latest set, less the members no
-  longer listed under their adopted keys, bonded under the minimum, or with no votes. It keeps the
-  rest at weights no higher than their votes.
+- Each such election close adopts no one by votes. It keeps the latest set, less three kinds of
+  member.
+- Such an election close drops a member no longer listed under its adopted keys, a member whose
+  self-bond is below the minimum, and a member with no votes. It keeps the rest at weights no higher
+  than their votes.
 - Such an election close adds no candidate, until that candidate holds a key or the votes move.
 - An election close reads the votes at the moment it runs, so stake delegated only for one election
   close counts in full.
@@ -4219,7 +4235,7 @@ log, the pause lasts about one stream delivery, one sync and one round trip.
 A checkpoint taken at the regular pace holds back timestamping for at most 250 ms. If no member
 confirms its sequence number by then, it is not signed, timestamping goes on, and the next
 checkpoint covers that sequence number. Members that trail the log, as they do while they move to
-follow a new operator, therefore never hold up price instructions.
+follow a new operator, therefore never cause a market to lose its price.
 
 Once such checkpoints have been skipped for 30 seconds, the next one waits for a member however long
 it takes, under Warning `checkpoint_deferred`. A handover's final checkpoint always waits.
@@ -4329,17 +4345,18 @@ and latch nothing.
 The incumbent, which holds the keys, comes last. Its own standby key, which fences its old key out,
 is promoted only when no other member qualifies.
 
-Who qualifies does not move either count. No listing, release or standby change therefore brings a
-promotion earlier. With no member qualifying, the promotion is rejected after the incumbent has
-stopped, and the governance fallback below applies. An unwitnessed slot restarts both counts, so a
-chain outage across a boundary gives the member a fresh window.
+Who qualifies does not move either the skip count or the promotion count. No listing, release or
+standby change therefore brings a promotion earlier. With no member qualifying, the promotion is
+rejected after the incumbent has stopped, and the governance fallback below applies. An unwitnessed
+slot restarts both of those counts, so a chain outage across a boundary gives the member a fresh
+window.
 
 ### Handing over after a skip or promotion
 
-Skips and promotions act once Arbitrum's sequencer confirms them. The key holder admits, and the
-member named takes, the assignment that the custody quorum's latest agreed block shows. The
-assignment is bound to the signer epoch and the turn. It is also bound to the assignment's position
-and its generation.
+Skips and promotions act once Arbitrum's sequencer confirms them. The key holder admits the
+assignment that the custody quorum's latest agreed block shows. The member that the assignment names
+takes the keys under it. The assignment is bound to the signer epoch and the turn. It is also bound
+to the assignment's position and its generation.
 
 The holder reads the assignment again before it stops, and before the keys go. The member reads it
 again before it seals them. A reassignment in between therefore leaves the keys with the holder,
@@ -4417,10 +4434,10 @@ ahead.
 Until that boundary, from which another set may apply, such a read lets checkpoints pass
 unconfirmed. Heads then go out at the tip of its own set's turn only.
 
-A signing key that the guardian retired ends no run, but its heads are no longer included.
-`promotionDueAt` goes on counting the retired epoch's deadline. The operator therefore fences itself
-once that deadline nears. A signing key that the timelock then installs starts a new epoch, with a
-fresh count.
+Retiring the signing key does not by itself stop the operator from sequencing. The retired key's
+heads are no longer included, and `promotionDueAt` goes on counting the retired epoch's deadline.
+The operator therefore fences itself once that deadline nears. A signing key that the timelock then
+installs starts a new epoch, with a fresh count.
 
 Known limits:
 
