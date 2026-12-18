@@ -1079,8 +1079,8 @@ window, as the order does.
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its
 size in either direction. For an account below its initial margin, a small order that hedges part of
-a position may be rejected, while a larger one that hedges more may be admitted. A hedge that grows past
-the position it offsets adds risk of its own.
+a position may be rejected, while a larger one that hedges more may be admitted. A hedge that grows
+past the position it offsets adds risk of its own.
 
 Closing one leg of a hedge can be rejected, as described under closing positions. The preview
 answers for one size, and the executable quotes answer only for the sizes of their steps.
@@ -2236,12 +2236,13 @@ server has gone. Its `--seq` is the vault's `exitSeq()`, or the sequence number 
 `GET /v1/monkey` returns three sections. Each section is `null` until the operator initialises it.
 
 - `emissions`: the emission schedule and the totals allocated.
-- `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown. A log can start
-  from another log's carried state. While such a log is still reading the staking contract's events
-  again, `staking` also holds `remirror`. `remirror` names `through_block`, the chain block up to
-  which the log reads them again, and `staked_total`, the total staked at that block. Until the log
-  has read the events up to `through_block`, the stake figures are partial and no staking period
-  closes.
+- `staking`: the MONKEY staked, the number of stakers and the unstaking cooldown.
+
+  A log can start from another log's carried state. While such a log is still reading the staking
+  contract's events again, `staking` also holds `remirror`. `remirror` names `through_block`, the
+  chain block up to which the log reads them again, and `staked_total`, the total staked at that
+  block. Until the log has read the events up to `through_block`, the stake figures are partial and
+  no staking period closes.
 - `distribution`: the distribution schedule, the house's net asset value, its liquidity floor,
   `excess_usd`, and the current `epoch`. `excess_usd` is the amount the engine would distribute at
   the last account scan.
