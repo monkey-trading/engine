@@ -2965,10 +2965,11 @@ of a sell that only reduces. `close` sells a position shown as positive.
 
 A step that the account cannot open carries `declined`, with the reason `insufficient_margin`,
 `weekend_margin` or `house_capacity`. A step's `declined` is the answer for an order of exactly the
-step's size. The steps do not settle every size between them while the protocol parameters name
-offset groups. An order between two admitted steps can then be declined, and an order between two
-declined steps can be admitted. The order's own preview, described under the account routes, then
-gives its answer.
+step's size.
+
+The steps do not settle every size between them while the protocol parameters name offset groups. An
+order between two admitted steps can then be declined, and an order between two declined steps can
+be admitted. The order's own preview, described under the account routes, then gives its answer.
 
 An order sent with a step's price as `quoted` and a slippage limit is executed if nothing has moved.
 It is rejected with `slippage` if the price has moved by more than the limit. `toxicity_bps` is the
