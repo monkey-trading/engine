@@ -292,10 +292,10 @@ priced without a gap from their minimum: the four FX markets, US30, BRK.B, MA, J
 US500. NFLX and ORCL end at 750 bps. Their sloped premiums at 1,000 bps, 375.3 and 357.9 bps, would
 exceed a third of the distance.
 
- The premium at the maximum is 29% to 33% of the distance in
-US500, BRK.B, NFLX, ORCL, AMZN and AVGO. A market's maximum rests on 1 to 13 priced grid distances
-beyond its minimum (median 9). WTI has 4, MSFT 1, META 3, NFLX 1 and ORCL 2. The premium at twice
-the minimum distance is in `report.md`'s sloped premium table.
+The premium at the maximum is 29% to 33% of the distance in US500, BRK.B, NFLX, ORCL, AMZN and AVGO.
+A market's maximum rests on 1 to 13 priced grid distances beyond its minimum (median 9). WTI has 4,
+MSFT 1, META 3, NFLX 1 and ORCL 2. The premium at twice the minimum distance is in `report.md`'s
+sloped premium table.
 
 ### Caps
 
@@ -394,9 +394,9 @@ interpolated in the logarithm of the distance, times the standard deviation. Poo
 class's gaps have one shape in their own units.
 
 A book can mix gap-timed stops, in the share `selection`, with random ones. Its premium is the
-trigger-weighted mean of the two costs: `(selection x p_gap x cost_gap + (1 - selection) x p_random
-x cost_random) / (selection x p_gap + (1 - selection) x p_random)`. Income is the premium times the
-triggers, and cost is the sum of each mode's chance times its cost.
+trigger-weighted mean of the two costs:
+`(selection x p_gap x cost_gap + (1 - selection) x p_random x cost_random) / (selection x p_gap + (1 - selection) x p_random)`.
+Income is the premium times the triggers, and cost is the sum of each mode's chance times its cost.
 
 Where the gap-timed cost is not priced, it keeps its last priced cost and chance, so a distance
 beyond the data is not cheaper.
