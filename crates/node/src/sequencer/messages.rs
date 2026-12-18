@@ -211,8 +211,8 @@ pub struct PayoutView {
     /// cap on payments against young checkpoints, and past the cap waits for this time. `None` as `payable_from`.
     pub uncapped_from: Option<u64>,
     /// Set when the logged authorization's proof could not be used again, so the next signature proves against the
-    /// newest checkpoint and waits its window and cap anew, rather than the checkpoint the last one named.
-    #[serde(skip_serializing_if = "not_set")]
+    /// checkpoint the start proved it against and waits its window and cap anew, rather than the one the last named.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reproved: bool,
     /// What the approval's next signature waits for, while the last log check has not verified the
     /// log through it.
@@ -222,11 +222,6 @@ pub struct PayoutView {
     /// signer epoch and not yet expired. The API refuses a reissue of it before screening the request.
     #[serde(skip)]
     pub usable_until: Option<u64>,
-}
-
-/// Whether a flag is clear, for a field that is read only while it is set.
-fn not_set(set: &bool) -> bool {
-    !*set
 }
 
 /// What a log check that will cover an approval waits for.

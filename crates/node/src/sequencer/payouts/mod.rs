@@ -19,7 +19,7 @@ use engine_core::eip712::B256;
 use engine_core::merkle::WithdrawalApprovalProof;
 use engine_core::types::AccountId;
 use engine_core::withdrawal::WithdrawalApproval;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::checkpoints::{APPROVAL_PAGE_SIZE, ApprovalId, LifecycleEvidence};
 use crate::log::LogEntry;
@@ -114,6 +114,10 @@ impl Sequencer {
             // verifies, and otherwise against the newest checkpoint, as an approval never signed does.
             payout.proof = payout.logged_proof();
             payout.reproved = payout.latest.is_some() && payout.proof.is_none();
+            if payout.reproved {
+                let (account, nonce, seq) = (key.0, key.1, payout.checkpoint_seq());
+                warn!(alert = "payout_proof_unusable", %account, nonce, checkpoint_seq = seq, "logged proof does not verify: proved again at the start's checkpoint");
+            }
             let released = payout.released;
             // A signed approval waits for rotation or a request; an unsigned one, or one signed by an
             // epoch other than the latest observed, is due. The epoch scan cannot see an approval
@@ -337,6 +341,7 @@ impl Sequencer {
             let named = payout.checkpoint_seq();
             payout.authorize(withdrawal);
             payout.requested = false;
+            payout.reproved = false;
             gate.times.rename(named, payout.checkpoint_seq())?;
             info!(account = %approval.account, nonce = approval.nonce, approval_seq = approval.approved_seq, "durable withdrawal authorization issued");
         }

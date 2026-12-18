@@ -1382,10 +1382,10 @@ Known limits:
   waits until its checkpoint is a day old. An authorization lasts 24 hours from its signing, which follows its
   checkpoint's finality by minutes, so a payment past the cap has only those minutes between its checkpoint becoming a
   day old and its authorization's expiry. Once it expires, its account asks for it to be signed again, and the new
-  authorization proves against the same checkpoint, by then not capped, also after a restart or a daily turn's
-  handover, which rebuild the proof from the logged authorization. An approval whose logged proof does not verify is
-  proved again at the start's checkpoint, which may be inside its window or young again, and its payout says so
-  (`reproved`). With a day of at most 24 hours, the reissue's own 24 hours outlast that
+  authorization proves against the same checkpoint, by then not capped. That holds after a restart or a daily
+  turn's handover too, as the server rebuilds the proof from the authorization it logged. If a logged proof does not
+  verify, the approval is proved again at the checkpoint the server holds when it restarts, which may be inside its
+  window or young again, the Warning `payout_proof_unusable` is raised and the payout reads `reproved`. With a day of at most 24 hours, the reissue's own 24 hours outlast that
   checkpoint's day, as the checkpoint was posted before the reissue was signed, unless block time runs ahead of the
   trading server's, which the store allows by up to its stamp tolerance; an authorization whose `expires_at` falls
   before its `uncapped_from` is signed again once it expires, and then pays. A distribution claim past the cap pays at its refusal's `uncappedFrom` with
