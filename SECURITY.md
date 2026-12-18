@@ -150,8 +150,9 @@ of this policy use these terms:
 - **Standby.** A standby is an eligible operator candidate, ready to take over when the operator in
   office fails.
 - **Parameter vote.** A parameter vote is a vote of the elected operators, weighted by stake, on a
-  proposal for the engine. A proposal can change the engine's settings or approve a bug bounty
-  award, among other changes. The vote contract, `ParameterVote.sol`, records it.
+  proposal for the engine. A proposal can change the engine's settings, approve a bug bounty award
+  or make another change to the engine. The vote contract, `ParameterVote.sol`, records each
+  proposal and the votes on it.
 - **Slash.** A slash is a penalty that takes some or all of a stake.
 - **Dispute contract.** A dispute contract settles a challenge to a checkpoint.
 - **Dispute vote.** A dispute vote is a vote of MONKEY stakers, weighted by stake, that a dispute
@@ -313,10 +314,10 @@ component whose code or deployment it breaks:
 | `engine-core` | A way to break a trading rule, the state that an instruction produces, or a guarantee in the [security model](docs/security-model.md#trading-rules-and-the-operators-bounds). |
 | `engine-node` | A way to make the trading server publish, sign or serve what its log does not support, or to get past one of its checks. Also a way to halt it with a request from a client. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should reject, or the reverse. |
-| The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
+| The vault and the MONKEY token | A way to take, freeze or mint funds, against the contracts' rules. |
 | The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move the votes that stakers delegate to candidates, against the contract's rules. |
 | The bond escrow | A way to take or freeze a bond, or to change the bond amount that a challenge must post, against the contract's rules. |
-| The operator contracts | A way to elect an operator, draw a daily turn, promote a standby, prove a fault or vote against the contracts' rules. |
+| The operator contracts | A way to elect an operator, draw a daily turn, promote a standby, prove a fault or cast a vote, against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
 | The enclave image | A flaw in what the image's code and build give the enclave, such as a key, clock or disk guarantee that `docs/enclave.md` states. |
 | `engine ct-watch` | A way to make the watcher miss or invent an unattested certificate. |
@@ -368,8 +369,8 @@ The [out of scope](#out-of-scope) list above applies, and so does
 
 You can be paid for a report if:
 
-- it is the earliest report of the issue from which we can reproduce the issue. A later report of
-  the same issue is credited, and not paid;
+- it is the first report of the issue. A later report of the same issue is credited, and not paid;
+- we can reproduce the issue;
 - you followed the [safe harbour](#safe-harbour) when you found the issue and sent the report, and
   you kept the issue private as this policy asks;
 - you are not a maintainer, an employee or contractor of the project, or anyone paid to write,
