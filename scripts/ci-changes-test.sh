@@ -2,7 +2,8 @@
 # Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git diff` stubbed: the areas
 # each event and path sets, from test-only modules, scenario scripts, contracts, the node's module
 # families and the shared foundations to the workflow itself, a failed diff, and the events that run
-# every job, and the range each event diffs, and that every page the prose check lists runs it.
+# every job, and the range each event diffs, and that every page the prose check lists runs it; and the
+# wiring of every job: its cancel companion, its place in ci-passed's needs and its area entry.
 # Prints one line per case and exits 1 if any case fails. Needs yq and Python 3.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -219,4 +220,23 @@ range() {
 range pull_request base...head
 range merge_group origin/main...group
 range push ""
+# The wiring every job needs: a `cancel-` companion that watches it, a place in ci-passed's needs and an entry in its
+# area table (the test jobs run on the rust area).
+wf="$root/.github/workflows/ci.yaml"
+workflow_case() {
+  local name=$1 got=$2 want=$3
+  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
+}
+passed_script="$(yq '.jobs."ci-passed".steps[0].run' "$wf")"
+while read -r job; do
+  workflow_case "cancel-$job watches $job" "$(yq ".jobs.\"cancel-$job\".needs" "$wf")" "$job"
+  workflow_case "$job is a need of ci-passed" "$(yq ".jobs.\"ci-passed\".needs | contains([\"$job\"])" "$wf")" "true"
+  workflow_case "ci-passed maps $job to an area" "$(grep -cE "(^|[ {,])\"?$job\"?: " <<<"$passed_script")" "1"
+done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
+for job in test-core test-rest; do
+  workflow_case "$job runs on the rust area" "$(yq ".jobs.\"$job\".if" "$wf")" "needs.changes.outputs.rust == 'true'"
+done
+workflow_case "the two test halves split engine-core from the rest" \
+  "$(yq '[.jobs."test-core".steps[-1].run, .jobs."test-rest".steps[-1].run] | join(" | ")' "$wf")" \
+  "cargo test -p engine-core --locked | cargo test --workspace --exclude engine-core --locked"
 exit "$failed"
