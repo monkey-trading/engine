@@ -49,7 +49,8 @@ async fn the_worker_reports_the_vaults_latest_checkpoint_ahead_of_the_finalized_
                 seq: works[0].checkpoint.seq,
                 claimable: true,
                 payable_from: None,
-                exit_seq: None
+                exit_seq: None,
+                past_window: None
             })
         )
     );
@@ -70,7 +71,13 @@ async fn the_worker_reports_no_claims_on_the_vaults_latest_checkpoint_once_its_s
     };
     assert_eq!(
         latest,
-        Some(LatestCheckpoint { seq: works[0].checkpoint.seq, claimable: false, payable_from: None, exit_seq: None })
+        Some(LatestCheckpoint {
+            seq: works[0].checkpoint.seq,
+            claimable: false,
+            payable_from: None,
+            exit_seq: None,
+            past_window: None
+        })
     );
     task.abort();
 }

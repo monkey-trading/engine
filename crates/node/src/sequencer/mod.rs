@@ -20,7 +20,7 @@ pub use replay::{
 };
 pub(crate) use replay::{replay_copy_from, replay_path_with_authorities};
 mod checkpoints;
-pub use crate::root_worker::ClaimAnswer;
+pub use crate::root_worker::{ClaimAnswer, Later};
 use checkpoints::publish::After;
 use checkpoints::{Gate, HandoverGate};
 pub(crate) mod journal;
