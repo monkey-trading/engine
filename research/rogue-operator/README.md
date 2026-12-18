@@ -57,11 +57,13 @@ flow described under [Data and sources](#data-and-sources), and 10x is ten times
 | All the crypto attacks together, score laundered | | | $65.2M ($60.0M to $71.1M) | |
 | All the crypto attacks together, add-on paid | | | $8.7M ($7.4M to $10.2M) | |
 
-Each row is a rate. The study takes the house to hold $107M, the liquidity floor that the [cap
-calibration](../cap-calibration/README.md) recommends. At the laundered rate, the house is therefore
-empty in about a day and a half. Beyond that point, the operator's balances are claims on clients'
-deposits in the vault. The combined rows add the operator's own latency arbitrage, held syncs and
-pairs on the three crypto markets to its share of skimming every client fill there, all at once.
+Each row is a rate. The study takes the house to hold $107M, the liquidity floor that the
+[cap calibration](../cap-calibration/README.md) recommends. At the laundered rate, the house is
+therefore empty in about a day and a half. Beyond that point, the operator's balances are claims on
+clients' deposits in the vault.
+
+The combined rows add the operator's own latency arbitrage, held syncs and pairs on the three crypto
+markets to its share of skimming every client fill there, all at once.
 
 Attacks run through the operator's own accounts cost the house. Skimming, censoring and altered
 quotes cost clients and pay the house, so the operator receives only its 20% share of what they
@@ -245,11 +247,10 @@ recording, the venues' mids sit 0.44 bps (BTC), 0.48 bps (ETH) and 0.38 bps (SOL
 midpoint on average. Choosing the worse venue for each client therefore adds about 0.46 bps to every
 crypto fill. That is $806k a day at launch flow, of which the operator receives $161k.
 
- While one
-venue is held back, the divergence check is also off, so the index can follow a single venue
-wherever that venue's own book is pushed. The cost of pushing a venue's book is not measured here.
-On the other hand, a single fresh venue keeps a market priced, so unpricing would then need both
-venues held back. The launch configuration sets `min_sources` to 2 in every market.
+While one venue is held back, the divergence check is also off, so the index can follow a single
+venue wherever that venue's own book is pushed. The cost of pushing a venue's book is not measured
+here. On the other hand, a single fresh venue keeps a market priced, so unpricing would then need
+both venues held back. The launch configuration sets `min_sources` to 2 in every market.
 
 The study also measures a vendor whose quotes arrive without TLS, which the host could rewrite in
 flight. Databento's gateway is such a source. On a market priced from such a source and one TLS
@@ -585,11 +586,11 @@ never enter a year's estimate.
 book mids. Public history has trades, not books, so the model's index is Coinbase's last trade on a
 50 ms grid (`derive/grids.py`).
 
- Coinbase prints several trades a second on these pairs, and its
-spread is a cent. Kraken trades a tenth as often, so its last trade lags its book, and the Kraken
-grid is kept only for checks. `derive/grids.py` stores the grids delta-encoded in
-`data/derived/grids.npz` (3 MB). `grids.json` records each hour's trade count, its longest gap
-between trades, and the SHA-256 of the raw file it came from.
+Coinbase prints several trades a second on these pairs, and its spread is a cent. Kraken trades a
+tenth as often, so its last trade lags its book, and the Kraken grid is kept only for checks.
+`derive/grids.py` stores the grids delta-encoded in `data/derived/grids.npz` (3 MB). `grids.json`
+records each hour's trade count, its longest gap between trades, and the SHA-256 of the raw file it
+came from.
 
 **A live recording.** `fetch/record_books.py` measured how far the proxy is from the engine's real
 index. It recorded both venues' top of book and trades on the three pairs on 2026-11-04, one whole
@@ -612,8 +613,8 @@ whole hour (`results/calibration.json`). It compares these measures:
 - each position at the market's maximum leverage under its margin bands;
 - the fill sizes of that study's size profile.
 
- At launch flow this is $12.0B of BTC-USD fills a day, 1.5 a second at
-$90k on average, $5.4B of ETH-USD and $0.18B of SOL-USD. The 10x flow multiplies the margin by ten.
+At launch flow this is $12.0B of BTC-USD fills a day, 1.5 a second at $90k on average, $5.4B of
+ETH-USD and $0.18B of SOL-USD. The 10x flow multiplies the margin by ten.
 
 **The house's honest income.** The cap calibration's baseline at its recommended $107M liquidity
 floor, under the crypto margin bands it planned, distributes a mean of $76.1M over 90 days at launch
