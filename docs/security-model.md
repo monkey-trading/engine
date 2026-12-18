@@ -241,6 +241,8 @@ The limits follow, by subject.
 
 ### The operator's key pair
 
+A classical release, below, is a release that does not support the operator's ML-DSA-65 key.
+
 - Once the log records the id of the operator's ML-DSA-65 key (FIPS 204), the operator's key is a
   pair. The id is the keccak-256 hash of the key's 1,952-byte public key. Every administrative
   instruction must then carry two signatures:
@@ -260,7 +262,7 @@ The limits follow, by subject.
   turn's member's candidacy.
 - A holder asks a successor for an admission's ML-DSA-65 signature when its configuration names the
   operator's ML-DSA-65 key or an operator registry. The challenge, the admissions, the secrets
-  bundles and the instructions keep the form that the release before reads while two conditions
+  bundles and the instructions keep the form that a classical release reads while two conditions
   hold. No configuration names either of them, and `engine admin` signs from a key file alone.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108. V108 does not activate before the id is recorded.
@@ -286,10 +288,10 @@ The limits follow, by subject.
   address and a nonzero ML-DSA-65 key id, other than the current pair. A rotation can therefore keep
   the address and replace only the ML-DSA-65 key.
 - Before the log records the id, the admin route and `engine admin` keep out of the log a signed
-  rotation that names an ML-DSA-65 key id. The release before would read such a rotation without
+  rotation that names an ML-DSA-65 key id. A classical release would read such a rotation without
   the id.
 - A passed vote mirrored from the chain cannot be rejected. A vote that carries such a rotation
-  therefore enters the log, and the engine rejects it. The release before reads that entry
+  therefore enters the log, and the engine rejects it. A classical release reads that entry
   differently, as it reads any command that a later release adds. At worst, a two-thirds vote of the
   rotation set puts into the log a command that both releases reject. No handover then clears the
   id.
@@ -2045,11 +2047,14 @@ A sub-account's standing is its owner's:
 - The owner's weight is forfeited for a reward period that ends while any of its accounts holds
   negative cash.
 
-A claim mints to the owner as to any account, so `MonkeyMinter` is unchanged. The version that moves
-standing to the owner joins each sub-account's toxicity score, open reward period result and
-emission ledger to its owner's. An entitlement that a sub-account earned before that version stays
-at the sub-account's address. A claim of that entitlement mints MONKEY to the sub-account's address,
-and the clone there sweeps it to the owner.
+A claim mints to the owner as to any account, so `MonkeyMinter` is unchanged. Under protocol version
+V98 and later, a sub-account's standing is its owner's. When that version activates, the engine
+joins each sub-account's toxicity score, open reward period result and emission ledger to its
+owner's.
+
+An entitlement that a sub-account earned under an earlier version stays at the sub-account's
+address. A claim of that entitlement mints MONKEY to the sub-account's address, and the clone there
+sweeps it to the owner.
 
 ### Recording the factory
 
@@ -2065,8 +2070,8 @@ any that differs. The pins are the code that this tree's contracts compile to, w
 configuration must name.
 
 No vote records the factory, so the release's configuration alone names it. The trading server
-records it only once the version that moves standing to the owner applies. No log therefore opens a
-sub-account with a standing of its own.
+records it only under protocol version V98 and later, which give a sub-account its owner's standing.
+No log therefore opens a sub-account with a standing of its own.
 
 Known limits:
 
@@ -2841,11 +2846,11 @@ not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
-- The upgrade into X-Wing is the one handover that a release with it takes under DHKEM(X25519). Its
-  successor takes the keys and the delivered secrets from the running release from before X-Wing, in
-  that release's format, and raises the Warning `handover_classical_kem`.
+- A release with X-Wing takes the keys under DHKEM(X25519) in one handover only: from a running
+  release without X-Wing. It takes the keys and the delivered secrets in that release's format, and
+  raises the Warning `handover_classical_kem`.
 - A quantum computer that recorded that handover could read them. The keys are classical keys, which
-  it reads from their public halves anyway. The delivered secrets are rotated after that upgrade.
+  it reads from their public halves anyway. The delivered secrets are rotated after that handover.
 - X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`. None of these has had
   a paid or independent audit.
 - The `x-wing` crate describes itself as implementing draft-connolly-cfrg-xwing-kem-06. `hpke`'s
@@ -3059,8 +3064,8 @@ Known limits:
   break to read a recorded session. That covers a browser without ML-KEM. It also covers a venue,
   provider, mirror or bucket whose server prefers a classical group.
 - Each venue connection's log line names the key exchange on which it agreed.
-- A trading server on a release with hybrid TLS will not follow one on an earlier release, to
-  vouch with it, or to read its archive. One on an earlier release still follows one on a release
+- A trading server on a release with hybrid TLS will not follow one on a release without it, vouch
+  with it, or read its archive. One on a release without hybrid TLS still follows one on a release
   with it, since the API serves a client without ML-KEM.
 - A release that brings hybrid TLS in therefore goes to the current operator first, then to every
   member and standby.
@@ -3226,10 +3231,10 @@ from what its own enclave verified, never from the message alone.
   keeps serving the last one.
 - The task starts no quote within 5 minutes of a boundary, where the member may be taking its own
   turn. Its take reuses the collateral that the quote fetched.
-- A holder names the hybrid signatures in its challenge, which an earlier successor cannot read.
-  Before it stops, it rejects every request signed on ECDSA alone.
-- The one exception is the upgrade into the hybrid signatures. A successor takes the keys and the
-  secrets once from an earlier holder, on ECDSA alone, under Warning
+- A holder names the hybrid signatures in its challenge, which a successor without hybrid signatures
+  cannot read. Before it stops, it rejects every request signed on ECDSA alone.
+- The one exception is the handover from a release without hybrid signatures. A successor takes the
+  keys and the secrets once from such a holder, on ECDSA alone, under Warning
   `handover_classical_signatures`.
 
 ### Checkpoints and withdrawal authorizations
