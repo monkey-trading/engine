@@ -175,7 +175,8 @@ expect hash-full 1 "1: commit hash that is not a link: 406381072a1b2c3d4e5f60718
 
 for phrase in "from V113" "since \`V90\`" "From protocol version V98" "before protocol versions V110" "until V40" \
   "as of V55" "prior to V22" "starting with V60" "pre-V90" "post-V90" "V90 onwards" "V39 changed" \
-  "from **V91**" "since _V92_" "added in V93" "introduced in protocol version V94" "V95 adds"; do
+  "from **V91**" "since _V92_" "added in V93" "introduced in protocol version V94" "V95 adds" "V112 drops" \
+  "dropped in V96"; do
   flat="${phrase//[\`*_]/}"
   expect "history-${flat// /-}" 1 "1: protocol version told as history: $flat" "The rule applies $phrase here."
 done
@@ -192,12 +193,43 @@ expect fence-unclosed 1 "3: code fence never closed" "Text.
 code
 \`\`\`"
 
+expect heading-ends-list 0 "" "- An item.
+
+## A heading
+
+    code after the list that isn't prose"
+
+expect tab-indented-code 0 "" "Text.
+
+	code indented by a tab that isn't prose"
+
+expect reference-label 0 "" "Read the [guide][don't use]. $twenty_nine [word][a b c d].
+
+[don't use]: guide.md
+[a b c d]: guide.md"
+
+expect initialism 1 "1: sentence of 31 words, over 30: One two three four five six ..." "$twenty_nine U.S. Treasury."
+
+expect inline-triple-backticks 0 "" "\`\`\`Tick\`\`\` is the timer command."
+
+expect mid-line-lower-case 1 "1: sentence of 32 words, over 30: One two three four five six ..." \
+  "$twenty_nine etc. and more."
+
 expect history-linked 1 "1: protocol version told as history: from V96" "Tiers apply from [V96](versions.md) on."
 expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
 
 missing=0
 "${check[@]}" "$work/no-such-page.md" > /dev/null 2>&1 || missing=$?
 if [[ "$missing" -eq 2 ]]; then echo "ok   missing page"; else echo "FAIL missing page: exit $missing, not 2"; failures=1; fi
+
+printf 'The prover can'"'"'t finish.\n' > "$work/bad.md"
+partial=0
+"${check[@]}" "$work/bad.md" "$work/no-such-page.md" > "$work/out" 2> /dev/null || partial=$?
+if [[ "$partial" -eq 2 ]] && [[ "$(cat "$work/out")" == "$work/bad.md:1: contraction: can't" ]]; then
+  echo "ok   findings before an unreadable page"
+else
+  echo "FAIL findings before an unreadable page: exit $partial"; sed 's/^/     got: /' "$work/out"; failures=1
+fi
 
 pages=$("${check[@]}" --list)
 if [[ -n "$pages" ]] && (while read -r page; do [[ -f "$root/$page" ]] || exit 1; done <<< "$pages"); then

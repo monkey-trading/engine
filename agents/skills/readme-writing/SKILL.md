@@ -401,11 +401,12 @@ sentence of more than 30 words, each paragraph or list item of more than five li
 contraction. It also reports each commit hash that is not a link, and each protocol version told as
 history.
 
-A commit hash is 7 to 40 hexadecimal digits after the word "commit". It is also a mix of digits and
-the letters a to f, in one case, outside a code span. A digest, or a name such as `ed25519`,
-therefore passes in a code span unless the word "commit" comes before it. The check leaves out front
-matter, code blocks, tables, headings and comments. Write a phrase this skill forbids as a code span
-when a page must quote it. Run the check on any page:
+A commit hash is 7 to 40 hexadecimal digits after the word "commit". Outside code spans and links,
+it also reports a word of 7 to 40 such digits, in one case, that mixes numbers and letters. A digest, or a name such as `ed25519`, therefore passes in a code span unless the
+word "commit" comes before it.
+
+The check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this
+skill forbids as a code span when a page must quote it. Run the check on any page:
 
 ```shell
 python3 -I scripts/check-prose.py <page>

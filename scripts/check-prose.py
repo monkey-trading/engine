@@ -9,9 +9,10 @@ A page's prose is everything but its front matter, code blocks, tables, headings
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
 each paragraph or list item of more than five lines, each contraction, each commit hash that is not
 a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
-digits that follows the word "commit", "on" or "at", or one that mixes digits and the letters a to
-f, in one case, outside a code span. A code fence left open is reported too. The check exits 1 when
-it reports anything, and 2 when a page cannot be read.
+digits that follows the word "commit". Outside a code span or a link, it is also any word of 7 to
+40 hexadecimal digits, in one case, that mixes digits and the letters a to f. A code fence left
+open is reported too. The check exits 1 when it reports anything, and 2 when a page cannot be read,
+after it has reported the pages that it could read.
 """
 
 import re
@@ -26,7 +27,8 @@ PAGES = [
 MAX_WORDS = 30
 MAX_LINES = 5
 
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+# A backtick fence's info string holds no backtick, so a line such as ```x``` is an inline span.
+FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
 HEADING = re.compile(r"^\s*#{1,6}(\s|$)")
 TABLE = re.compile(r"^\s*\|")
 TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
@@ -38,6 +40,8 @@ QUOTE = re.compile(r"^\s*>\s?")
 
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
+# The label of a reference link, `[text][label]`, which a reader never sees.
+REFERENCE_LABEL = re.compile(r"(?<=\])\[[^\]]*\]")
 URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 
 CONTRACTION = re.compile(
@@ -49,8 +53,8 @@ VERSION_HISTORY = re.compile(
     r"(?i:\b(?:from|since|before|until|till|after|prior\s+to|as\s+of|starting\s+(?:at|from|with))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?i:\b(?:pre|post)-)V\d+\b"
-    r"|\bV\d+(?i:\s+(?:onwards?|(?:chang|add|introduc|remov|replac|dropp|mov)(?:ed|es|s)))\b"
-    r"|(?i:\b(?:chang|add|introduc|remov|replac|dropp|mov)(?:ed|es|s)\s+(?:in|at|with|by)"
+    r"|\bV\d+(?i:\s+(?:onwards?|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
+    r"|(?i:\b(?:(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\s*,"
 )
@@ -60,6 +64,8 @@ SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_]
 # Abbreviations that sit inside a sentence. One that can end a sentence, such as "etc." or "ms.", is
 # left out.
 ABBREVIATIONS = {"e.g.", "i.e.", "vs.", "cf.", "approx.", "incl.", "fig.", "al."}
+# An initialism such as "U.S." sits inside a sentence too.
+INITIALISM = re.compile(r"(?:[A-Za-z]\.){2,}")
 
 
 def table_lines(lines):
@@ -92,7 +98,8 @@ def blocks(lines, unclosed):
                 fence = None
                 unclosed.clear()
             continue
-        indent = len(line) - len(line.lstrip(" "))
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip(" "))
         if code and (not line.strip() or indent >= code):
             continue
         threshold = list_indent + 4 if in_list else 4
@@ -100,9 +107,11 @@ def blocks(lines, unclosed):
         blank = not line.strip()
         if code:
             continue
+        outside = line.strip() and line[:1] not in (" ", "\t")
         if opened:
             fence = opened.group(1)
             unclosed.append(number)
+            in_list = in_list and not outside
         elif (
             line.strip()
             and number not in tables
@@ -119,6 +128,9 @@ def blocks(lines, unclosed):
             if text.strip():
                 block.append((number, text[item.end() :] if item else text.strip()))
                 continue
+        elif outside:
+            # A heading, table, rule, HTML line or link definition at the margin ends a list.
+            in_list = False
         if block:
             yield block
         block = []
@@ -178,7 +190,7 @@ def check(path, text):
 
         if len(block) > MAX_LINES:
             report(0, f"paragraph of {len(block)} lines, over {MAX_LINES}")
-        without_urls = mask(joined, URL)
+        without_urls = mask(mask(joined, URL), REFERENCE_LABEL)
         prose = mask(without_urls, CODE_SPAN)
         for found in CONTRACTION.finditer(prose):
             report(found.start(), f"contraction: {found.group(0)}")
@@ -198,7 +210,7 @@ def check(path, text):
         for end in sorted(ends, key=lambda m: m.start()) + [None]:
             if end is not None:
                 before = counted[start : end.start() + 1].split()
-                if before and before[-1].lower() in ABBREVIATIONS:
+                if before and (before[-1].lower() in ABBREVIATIONS or INITIALISM.fullmatch(before[-1])):
                     continue
             stop = len(counted) if end is None else end.end()
             words = [w for w in counted[start:stop].split() if re.search(r"[0-9A-Za-z]", w)]
@@ -217,16 +229,20 @@ def main(arguments):
         print("\n".join(PAGES))
         return 0
     paths = [Path(a) for a in arguments] or [root / page for page in PAGES]
-    findings = []
+    findings, unreadable = [], []
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
-            print(f"{path}: cannot read: {error}", file=sys.stderr)
-            return 2
+            unreadable.append(f"{path}: cannot read: {error}")
+            continue
         shown = path.relative_to(root) if path.is_relative_to(root) else path
         findings += check(shown, text)
-    print("\n".join(findings) if findings else f"The prose of {len(paths)} page(s) meets the standard.")
+    if findings or not unreadable:
+        print("\n".join(findings) if findings else f"The prose of {len(paths)} page(s) meets the standard.")
+    if unreadable:
+        print("\n".join(unreadable), file=sys.stderr)
+        return 2
     return 1 if findings else 0
 
 
