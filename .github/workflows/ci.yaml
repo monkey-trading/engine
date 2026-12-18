@@ -145,6 +145,9 @@ jobs:
                 # test reads to hold every listed page to the arms below.
                 scripts/check-prose.py) areas+=" prose ci_changes" ;;
                 scripts/check-prose-test.sh) areas+=" prose" ;;
+                # A README inside a crate's own directories may be a test's input, so it runs every job, as an
+                # unlisted path does; the arm below would take it as a public page.
+                crates/*/*/README.md) areas=$all ;;
                 # The public pages, any of which the prose check may list, and which nothing else reads.
                 README.md | SECURITY.md | docs/* | research/*/README.md | image/README.md | crates/*/README.md)
                   areas+=" prose" ;;

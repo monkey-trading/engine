@@ -3,8 +3,10 @@
 The trading server records every command in a public log, which anyone can replay. A replay dispute
 settles a disagreement about the state that the log produces. The two sides halve the range of
 disputed commands in rounds, until they agree on the state before one command and disagree on the
-state after it. A proof of that command then decides. This study measures what that proof costs to
-make on CPUs and to check on chain, and whether a dispute can settle while withdrawals are held.
+state after it. A proof of that command then shows which of the two claimed states is right.
+
+This study measures what that proof costs to make on CPUs and to check on chain. It also measures
+whether a dispute can settle while withdrawals are held.
 
 - [The answer](#the-answer)
 - [Recommendation](#recommendation)
@@ -30,15 +32,19 @@ one or more leaves of a Merkle tree. The state root is the root of that tree, a 
 of the entire state. The witness holds the entries that the command reads, with the part of the tree
 that holds the paths from their leaves to the root.
 
-The step is built from `engine-core`, the crate that holds the engine's trading rules. It is built
-from this repository's source, and both zkVMs run it. One patch adds functions that expose the leaf
-writes from which a state root is computed. The patch changes no trading rule and no root.
+The step is built from `engine-core`, the crate that holds the engine's trading rules. The step is
+built from this repository's source, and both zkVMs run the step. One patch adds functions that
+expose the leaf writes from which a state root is computed. The patch changes no trading rule and no
+root.
 
 **SP1 needs 5.3 to 6.7 times fewer CPU-hours per step.** At 100,000 accounts, a typical command's
 step takes 21 to 36 million cycles in SP1 and 92 to 217 million user cycles in RISC Zero. A cycle is
 each zkVM's own unit of work, so the two counts are not directly comparable. A CPU-hour is one hour
 of one hardware thread's time. The proofs ran on the SEV-SNP test host, the server on which the
 project tests AMD's confidential-computing hardware.
+
+Margin is the collateral that an account's positions require. A close-out is the forced closing of
+an account's positions when its equity falls below its close-out level.
 
 | Proof at 100,000 accounts | SP1 6.10.0 | RISC Zero 3.2.0 |
 | --- | --- | --- |
@@ -61,8 +67,9 @@ decision between [four options](#options-for-a-complete-witness).
 
 **Commands that process every account must first be split.** Some commands process every holder of a
 market, or every account. Examples are the daily rollover, which charges overnight financing on
-every position, and the close of each 10-minute emission period, which shares out MONKEY rewards.
-Each such command costs about 0.9 million SP1 cycles for every account it processes.
+every position, and the close of each 10-minute reward period, which shares out MONKEY rewards. The
+engine and its benchmark call a reward period an emission period. Each such command costs about 0.9
+million SP1 cycles for every account it processes.
 
 In a crash, the close-outs in a single price update can also read thousands of accounts. Each
 command of either kind must first be limited to a few hundred or a few thousand accounts.
@@ -106,7 +113,8 @@ owner's sub-accounts.
 
 Option 4 needs one protocol version, which commits the counts, indexes and lookups that
 [Option 4: a witness from each side](#option-4-a-witness-from-each-side) lists. Option 4 keeps
-today's account leaf, which holds each account's balance and its counts of positions and holdings.
+today's account leaf, which holds each account's balance and one count of its positions and binary
+holdings.
 It also keeps today's indexes and the vault's exit verifier.
 
 The vault is the contract that holds the clients' USDC. If the trading server stops, the vault's
@@ -121,9 +129,10 @@ A step also proves the presence or absence of each entry that it derives from th
 and the committed market ids. Those entries include each market's markout spreads, which every
 command reads.
 
-A markout is the move of the reference price after a client's trade, in the trade's favour. A
-market's markout spreads are the spread history against which clients' markouts are scored. An
-address's withdrawal approvals are authenticated only at the keys that the command reads or creates.
+A markout is the move of the index price after a client's trade, in the trade's favour, in basis
+points. A market's markout spreads are the spread history against which clients' markouts are
+scored. An address's withdrawal approvals are authenticated only at the keys that the command reads
+or creates.
 
 A leaf kind is the type of entry that a leaf belongs to, such as an account, a position or a market.
 The classification of leaf kinds behind option 4's list is a hand audit, not a proof that it is
@@ -207,8 +216,8 @@ Each walk must be split across commands, so that each command reads only its sli
 record, in entries that the state root commits, a cursor that marks how far the walk has reached and
 a count of what is left.
 
-The emission period close comes first, because it runs every ten minutes over the accounts with a
-result in the period.
+The reward period's close comes first. It runs every ten minutes, over every account that realised a
+profit or loss in the period.
 
 At the measured rates, a 6-hour proof carries about 390 accounts of these walks in SP1 on the
 SEV-SNP host, and about 1,030 on 64 cores. In RISC Zero it carries about 50 on the host and about
@@ -231,7 +240,7 @@ than N splits its migration in the same way.
 ### 4. Make the witness binary
 
 Most of a step's cost is in decoding the engine's JSON and re-encoding each leaf to check it. At
-1,000 accounts, the command itself is only 4% of the emission period close's step. A witness of
+1,000 accounts, the command itself is only 4% of the step of the reward period's close. A witness of
 leaves and paths in a fixed binary form, decoded once, would raise each of the limits above.
 
 ### 5. Verify the proof directly across several transactions
@@ -286,9 +295,9 @@ Taking subtrees in this way adds one keccak hash per subtree to each of the two 
 per subtree to the witness.
 
 The 1,000- and 4,000-account books were measured on an earlier commit, and so were the mass events,
-the commands that walk every member of a set, such as every account. Both were measured with an
-earlier step, as [Method](#method) states. That earlier step costs about 1 to 6 million SP1 cycles
-and 20 to 60 million RISC Zero cycles less per command than the committed step on the later commit.
+the cases of `crates/core/tests/mass_events_benchmark.rs`. Both were measured with an earlier step,
+as [Method](#method) states. That earlier step costs about 1 to 6 million SP1 cycles and 20 to 60
+million RISC Zero cycles less per command than the committed step on the later commit.
 
 | Command | Events | Witness | SP1 cycles, keccak on its syscall | Of which the transition | RISC Zero cycles, keccak in software | RISC Zero segments of 2^20 cycles |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -298,7 +307,7 @@ and 20 to 60 million RISC Zero cycles less per command than the committed step o
 | Cancel | 1 | 142 KB | 23.2M | 1.7M | 102.1M | 105 |
 | Deposit | 1 | 144 KB | 23.4M | 1.8M | 104.5M | 108 |
 | Withdrawal | 3 | 144 KB | 24.8M | 3.2M | 108.8M | 112 |
-| Price update that moves nothing | 0 | 139 KB | 21.5M | 0.4M | 94.0M | 97 |
+| Price update at the current price, filling and closing out nothing | 0 | 139 KB | 21.5M | 0.4M | 94.0M | 97 |
 | Price update closing out an account in every market | 36 | 237 KB | 86.1M | 53.3M | 370.1M | 386 |
 | Signed admin command (benchmark rates) | 22 | 146 KB | 43.2M | 22.2M | 129.8M | 133 |
 | Tick with nothing due | 0 | 137 KB | 21.3M | 0.4M | 92.0M | 95 |
@@ -317,10 +326,10 @@ does any work. That fixed cost has four parts:
 
 For an account holding every market, the fixed cost is 32 to 33 million cycles.
 
-The transition is 0.4 million cycles for a price update that moves nothing. It is 1.7 to 3.8 million
-for a signed request, which includes recovering its secp256k1 signature. It is 22.2 million for the
-signed admin command, with its ECDSA and ML-DSA-65 signature checks, and 53 million to close out an
-account holding every market.
+The transition is 0.4 million cycles for a price update at the market's current price, which fills
+and closes out nothing. It is 1.7 to 3.8 million for a signed request, which includes recovering its
+secp256k1 signature. It is 22.2 million for the signed admin command, with its ECDSA and ML-DSA-65
+signature checks, and 53 million to close out an account holding every market.
 
 On the earlier step, the same commands at 1,000 accounts cost about 1 million cycles less in SP1,
 and 9 million less in RISC Zero, than at 100,000 accounts. The Merkle paths at 100,000 accounts are
@@ -335,9 +344,9 @@ is the 87 commands a second that `ops/runbooks/sev-snp-host.md` projects. About 
 the commands are price updates, and a quarter are trading commands. The runbook's ten-times flow has
 ten times the trading commands and three times the commands in all.
 
-Every ten minutes, an interval also holds an emission period close. Once a day, it holds the
-rollover and the close of the staking epoch, the period at whose end stakers are paid. These are the
-costliest commands that an interval holds, as
+Every ten minutes, an interval also holds a reward period's close. Once a day, one interval also
+holds the rollover and the close of the staking period, the period at whose end stakers are paid.
+These are the costliest commands that an interval holds, as
 [Commands whose work grows with state](#commands-whose-work-grows-with-state) shows.
 
 The rollover at 100,000 accounts charges every position. Its pruned witness therefore holds all but
@@ -360,7 +369,7 @@ takes 110 million, and applying the command takes 1.7 million (`exec-a1k.jsonl`,
 | Book | SP1 cycles, keccak on its syscall | RISC Zero cycles, keccak in software |
 | --- | --- | --- |
 | 1,000 accounts, 11 commands | 0.90 to 0.96 billion | 4.58 to 4.80 billion |
-| 4,000 accounts | 3.64 to 3.90 billion | 18.05 billion (a cancel and a quiet price update) |
+| 4,000 accounts | 3.64 to 3.90 billion | 18.05 billion (a cancel and a price update at the current price) |
 | Each account | 0.91 million | 4.48 million |
 | 100,000 accounts, by the line through them | About 91 billion | About 450 billion |
 
@@ -393,10 +402,11 @@ number of rounds.
 | --- | --- | --- | --- | --- | --- | --- |
 | SP1 6.10.0, compressed | The step, an order at 100,000 accounts | 25.4M | 34.6 min | 14.4 h | 26,707 MiB | 1,272,705 bytes |
 | SP1 6.10.0, compressed | The step, the close-out of an account holding every market | 86.1M | 1 h 31 min | 38.8 h | 28,295 MiB | 1,272,705 bytes |
-| RISC Zero 3.2.0, succinct, segments of 2^20 cycles | The step, an order at 100,000 accounts | 110.9M (119.5M padded, 114 segments) | 2 h 07 min | 76.7 h | 9,457 MiB | 222,668-byte receipt |
-| RISC Zero 3.2.0, succinct, segments of 2^20 cycles | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.19M padded, 4 segments) | 4 min 22 s | 2.6 h | 9,388 MiB | 222,668-byte receipt |
+| RISC Zero 3.2.0, succinct, segments of 2^20 cycles | The step, an order at 100,000 accounts | 110.9M (119.5M padded, 114 segments) | 2 h 07 min | 76.7 h | 9,457 MiB | 222,668 bytes |
+| RISC Zero 3.2.0, succinct, segments of 2^20 cycles | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.19M padded, 4 segments) | 4 min 22 s | 2.6 h | 9,388 MiB | 222,668 bytes |
 
-RISC Zero calls its proof a receipt, which is the table's name for it. RISC Zero's close-out was not
+RISC Zero calls its proof a receipt. This page writes "proof" for it, and keeps "receipt" for the
+record of a vault deposit. RISC Zero's close-out was not
 proven. From the two RISC Zero runs, it is estimated at about 260 CPU-hours, about 7 hours of wall
 time on this host. That is past the dispute's 6-hour budget for a proof, and past the few hours this
 study allowed for one.
@@ -454,9 +464,10 @@ thousand times beyond SP1's 86.1M-cycle point.
 
 ### Commands whose work grows with state
 
-Some commands walk a whole set, such as every holder of a market, every account with a result, or
-every staker. Under any option, such a command carries every member of the set in its witness, so
-its proof grows with the book. These commands are the mass events.
+Most mass events walk a whole set, such as every holder of a market, every account that realised a
+profit or loss in the reward period, or every staker. Under any option, such a command carries every
+member of the set in its witness, so its proof grows with the book. The protocol activation, the
+second `Tick` of a binary settlement and the change of stress level walk no set.
 
 The table covers the mass-event cases of `crates/core/tests/mass_events_benchmark.rs` and the
 rollover, at 1,000 and 4,000 accounts. Each case uses the smallest witness that reproduces the
@@ -465,7 +476,7 @@ position, an order or a binary option in the market that the command prices. For
 the holders in every market.
 
 The house is the account that takes the other side of every client trade. The senior notes are loans
-of USDC to the house, which earn a coupon at the end of each staking epoch. The column at 100,000
+of USDC to the house, which earn a coupon at the end of each staking period. The column at 100,000
 accounts extends the line through the two books, assuming the accounts walked keep their share of
 the book (`analysis/mass.py`). That column is in SP1 cycles.
 
@@ -478,14 +489,14 @@ the book (`analysis/mass.py`). That column is in SP1 cycles.
 | Crash closing out 50% | pruned | 421 / 1,691 | 8391 | 1,172M | 4,715M | 2.79M | 117B | 5,087M |
 | Dividend capture | holders | 1,000 / 4,000 | 7 | 853M | 3,449M | 0.87M | 87B | 4,374M |
 | Dividend ex-date open | pruned | 552 / 2,186 | 2214 | 611M | 2,447M | 1.12M | 62B | 3,471M |
-| Emission period close | pruned | 999 / 3,999 | 4000 | 954M | 3,900M | 0.98M | 98B | 4,779M |
-| Senior notes epoch accrual | holders | 1,000 / 4,000 | 1 | 943M | 3,846M | 0.97M | 97B | 4,845M |
+| Reward period close | pruned | 999 / 3,999 | 4000 | 954M | 3,900M | 0.98M | 98B | 4,779M |
+| Senior notes accrual | holders | 1,000 / 4,000 | 1 | 943M | 3,846M | 0.97M | 97B | 4,845M |
 | Notes accrual after a gap, 1st command | holders | 1,000 / 4,000 | 7 | 1,011M | 4,103M | 1.03M | 103B | 4,984M |
 | Notes accrual after a gap, 2nd command | holders | 1,000 / 4,000 | 5 | 995M | 4,093M | 1.03M | 103B | 4,960M |
 | Notes accrual after a gap, 3rd command | holders | 1,000 / 4,000 | 2 | 961M | 3,934M | 0.99M | 99B | 4,885M |
 | Split capture | holders | 1,000 / 4,000 | 7 | 853M | 3,448M | 0.87M | 87B | 4,372M |
 | Split ex-date open | pruned | 552 / 2,186 | 29 | 733M | 2,865M | 1.30M | 72B | 3,860M |
-| Staking epoch close | holders | 1,000 / 4,000 | 401 | 877M | 3,546M | 0.89M | 89B | 4,505M |
+| Staking period close | holders | 1,000 / 4,000 | 401 | 877M | 3,546M | 0.89M | 89B | 4,505M |
 | Stress level 0 to 2 | pruned | 0 / 0 | 35 | 19M | 19M |  |  | 65M |
 | Weekend gap start, none below margin | pruned | 1,000 / 4,000 | 16 | 929M | 3,786M | 0.95M | 95B | 4,672M |
 | Weekend gap start, 20% below margin | pruned | 1,000 / 4,000 | 376 | 959M | 3,903M | 0.98M | 98B | 4,774M |
@@ -519,16 +530,18 @@ count of what is left.
 
 The settlement of binary options is split at `MAX_BINARY_PAYOUTS_PER_COMMAND`, 50,000 payouts a
 command. That limit is 5 to 90 times the payouts that these rates carry. Each command takes its
-slice from the holders index, and counts the holders left from that index. A command therefore still
+slice from a list of each strike's holders that the engine rebuilds from the accounts and that the
+state root does not commit. It counts the holders left from that list. A command therefore still
 reads every unpaid holder.
 
-The senior notes' accrual is limited by `MAX_NOTE_EPOCHS_PER_COMMAND`, four epochs a command, but
-each epoch still walks every holder. Both splits need the cursor and the count.
+The senior notes' accrual is limited by `MAX_NOTE_EPOCHS_PER_COMMAND`, four staking periods a
+command, but each staking period still walks every holder. Both splits need the cursor and the
+count.
 
 The dividend and split captures record each holder's position before a corporate action. On a
 `Tick`, the holders witness of a capture carries the holders of every market, and so does that of
-the staking epoch close. That is more accounts than the command reads. The rows of the dividend
-capture, the split capture and the staking epoch close therefore overstate what a witness of only
+the staking period's close. That is more accounts than the command reads. The rows of the dividend
+capture, the split capture and the staking period's close therefore overstate what a witness of only
 the accounts that the command reads would cost.
 
 ### What stops a witness leaving out a member
@@ -549,9 +562,9 @@ four kinds of information:
   leaf counts its positions and binary holdings (`AccountLeaf::open_positions`), but not its orders.
 - **An account's other entries.** Its volume book, which records the trading volume that sets its
   tier, is a leaf keyed by its address. So are its session keys, request nonce, toxicity score,
-  stake, emission and distribution entries, and the rest. The step checks them only when the witness
-  gives them. A witness can give an account without its volume book, and the step then computes as
-  if the account had none.
+  stake, MONKEY reward and distribution entries, and the rest. The step checks them only when the
+  witness gives them. A witness can give an account without its volume book, and the step then
+  computes as if the account had none.
 - **The sets outside the accounts.** Each market is a leaf keyed by its id, and no leaf lists the
   markets, although `Engine::house_nav` and the house's exposure sum over every one. Each market's
   markout spreads are a leaf of their own, keyed by the market's id, which every command reads. No
@@ -567,10 +580,10 @@ when the witness leaves out that account or order. The step then proves the post
 entries it was given.
 
 The captures show this. A witness of the accounts that a command changes or names passes every check
-of the step. Yet for the dividend's capture, the split's capture and the staking epoch's close, it
+of the step. Yet for the dividend's capture, the split's capture and the staking period's close, it
 gives a different post-state root. Those commands read accounts that they leave unchanged.
 
-The senior notes' epoch accrual rejected that witness, but only because the witness kept the notes'
+The senior notes' accrual rejected that witness, but only because the witness kept the notes'
 holdings while leaving out the holders' accounts. The holdings' leaves name those accounts. A
 witness that leaves out both is not caught.
 
@@ -579,8 +592,8 @@ terms are a leaf that commits what the vault checks when it pays out an exit. Th
 every pending and held deposit, and those totals fail to match when a witness leaves out a deposit.
 
 The dispute's statement binds the command's events to the log's prefix. That binding caught every
-omission captured here, because each omission changed the events. For example, the staking epoch
-close's pruned witness emits 1 event instead of 101, and the dividend capture's event counts the
+omission captured here, because each omission changed the events. For example, the pruned witness of
+the staking period's close emits 1 event instead of 101, and the dividend capture's event counts the
 holders it captured.
 
 The binding does not catch an omission that changes only the state. A market order filled for an
@@ -624,7 +637,8 @@ Option 2 commits the derived sets to the state root in key order, so that a witn
 range of keys complete. Each set needs a protocol version of its own. The sets are these:
 
 - the close-out keys;
-- the trigger, level and trail books;
+- the indexes of triggered orders, take-profit and stop-loss levels and trailing stops, each kept by
+  the price that reaches them;
 - the holders and the binary holders;
 - each owner's sub-accounts and each account's orders;
 - the market ids, and the other sets that a command walks.
@@ -663,9 +677,9 @@ which the 100,000-account state overflowed with the default allocator.
 Under option 4, each side posts the addresses that it says the command reads, at most N of them,
 with their families. The step proves the union of the two lists.
 
-Several entries below record custody of the vault's deposits. A receipt records a vault deposit as
-the trading server saw it on chain, and a deposit's principal is the amount deposited. The finalised
-frontier is the point below which those deposits are final.
+Several entries below record custody of the vault's deposits. A deposit receipt records a vault
+deposit as the trading server saw it on chain, and a deposit's principal is the amount deposited.
+The finalised frontier is the point below which those deposits are final.
 
 A terminal hold keeps a deposit's principal out of an account's cash for good. A credited reference
 names a deposit already credited, and a legacy one was credited without a block or finality proof. A
@@ -723,8 +737,9 @@ families, to give the same result. Whether an account is closed out, whether its
 and whether its stops fire depend only on entries that the command reads. Those are the account's
 own, its family's, and the committed market state.
 
-The close-out index keys an account outside those reads by the prices at which it stays above its
-close-out level. At the command's price, that account is found safe and left alone.
+The close-out index records, for each account, the range of prices within which the account stays
+above its close-out level. An account outside the command's reads is one whose range holds the
+command's price. The command therefore finds that account safe and leaves it alone.
 
 The close-out index relies on the same property for close-outs, and its test oracle checks it. Fills
 and triggered orders have no such check.
@@ -757,14 +772,15 @@ time sets its profit fee. The step requires each of those leaves to be given or 
 
 Only the account's orders need a count, because each is keyed by a global order id. The count is
 kept in a leaf of its own, so the account leaf stays as it is. The account leaf holds the account's
-balance and its counts of positions and holdings. The vault's exit verifier, the contract that
-checks an account's claim in an exit, rehashes that leaf. The verifier therefore stays unchanged
-too.
+balance and one count of its positions and binary holdings. The vault's exit verifier, the contract
+that checks an account's claim in an exit, rehashes that leaf. The verifier therefore stays
+unchanged too.
 
 An account's withdrawal approvals, keyed by its address and a payout nonce, stay outside that rule.
 A command only creates an approval at a fresh nonce, so the step authenticates only the approval
-keys that a command reads or creates. It leaves the address's earlier approvals in opaque subtrees.
-Otherwise an address added to a list would carry its whole withdrawal history.
+keys that a command reads or creates. It leaves the address's earlier approvals in subtrees that the
+witness gives only as hashes. Otherwise an address added to a list would carry its whole withdrawal
+history.
 
 An address need not hold an account. A staker with no trading account is listed by its address in
 the same way.
@@ -774,9 +790,9 @@ the same way.
 Each committed market id is complete in the same way. The step derives the keys of the market's leaf
 and of its markout spreads, and requires each to be given or proven absent.
 
-A markout is how far the index price moves after a fill, and it is measured in units of the market's
-markout spread. Every command reads the spreads. `sample_markout_spreads` walks each market's spread
-history at every 5-second grid point, and the open spread entries between them.
+Scoring measures each markout in units of the market's markout spread. Every command reads the
+spreads. `sample_markout_spreads` walks each market's spread history at every 5-second grid point,
+and the open spread entries between them.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
@@ -786,11 +802,11 @@ changing an event.
 
 #### Sets keyed by an address
 
-A set keyed by an address is a matter for the union. Some commands walk such a set and read every
-member, so the honest side lists them all. These commands are:
+The union of the listed addresses also covers each set keyed by an address. Some commands walk such
+a set and read every member, so the honest side lists them all. These commands are:
 
-- the emission period close, which walks the period results;
-- the staking epoch close, which walks the stakes;
+- the reward period's close, which walks each account's result in the period;
+- the staking period's close, which walks the stakes;
 - the last part of a carried genesis, which walks the entitlements and the stakes. A carried genesis
   is the start of a new log that carries state over from an earlier one;
 - an activation, which walks the set it migrates, as the activation of protocol version V42 does for
@@ -812,7 +828,7 @@ needs.
 
 | How commands read it | Leaf kinds | What the step needs |
 | --- | --- | --- |
-| Given whole | The remaining state; the exit terms; the senior notes' market leaf, written at every root | The leaf, checked against the root |
+| Given whole | The leaf of the engine's other state, kind 0, which holds what no keyed leaf holds; the exit terms; the senior notes' market leaf, written at every root | The leaf, checked against the root |
 | Keyed by an address | The account's own leaves, listed below the table | Each derived from each address in the union, given or proven absent. Positions and binary holdings are checked against the account leaf's count, and open times and levels are derived from them. Resting orders are checked against the new count leaf. |
 | Keyed by a committed market id | Market; markout spreads | Each derived from each market id, given or proven absent |
 | Keyed by the key of an entry given | A receipt's unfinalised credit; a pending or held deposit's record | Given or proven absent beside the entry |
@@ -823,9 +839,9 @@ needs.
 
 The leaves keyed by an address are these:
 
-- the account, request nonce, entitlement, period result, distribution, stake, session keys,
-  emission ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account link and
-  note holding;
+- the account, request nonce, entitlement, reward period result, distribution, stake, session keys,
+  MONKEY reward ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account
+  link and note holding;
 - keyed by address and market: the position, binary holding, open time and levels;
 - the resting order, which is keyed by its order id.
 
@@ -836,9 +852,9 @@ The walked sets are these:
   redemptions;
 - the pending and held deposits. The exit terms total them at every root. The activation of protocol
   version V91 walks them to write each deposit's record leaf;
-- keyed by address: the accounts, period results, stakes, entitlements, session keys, sub-account
-  links and note holdings. A staking epoch close's reserve for reversals reads every account. The
-  activation of protocol version V22 sums every balance.
+- keyed by address: the accounts, reward period results, stakes, entitlements, session keys,
+  sub-account links and note holdings. The reserve for reversals at a staking period's close reads
+  every account. The activation of protocol version V22 sums every balance.
 
 #### Retained history and scans
 
@@ -863,8 +879,9 @@ Several commands are rejected once a set is no longer empty:
 - the migration of legacy credits, once the legacy principals or the receipts are not empty.
 
 The senior notes' redemption queue is read at its two ends. Its first ticket is the next to be paid.
-Its last ticket sets the due date of the next request added to the queue. A holding does not name
-its ticket, so the queue's head and tail are committed with the queue.
+A new request falls due after its own notice, and no earlier than the due date of the queue's last
+ticket. A holding does not name its ticket, so the queue's head and tail are committed with the
+queue.
 
 The scans are these:
 
@@ -898,8 +915,8 @@ the pre-state's exit-terms leaf. A step may do so only when all of these hold:
 
 An activation that changes such a rule supplies the custody data instead. The activation of protocol
 version V39 is one example. It changes which missing ids the unheld principal leaves out. The unheld
-principal is the principal of some vault deposits below the cursor. It counts each such deposit for
-which the state holds no receipt, and whose id is not in the exit terms' list of missing ids.
+principal is the last recorded principal of the deposit ids below the cursor that no live receipt
+holds. It leaves out the ids that the exit terms' list of missing ids names.
 
 The live receipts grow with the receipts not yet final, and the terminal holds grow with the receipt
 history retained.
@@ -973,8 +990,8 @@ every witness except the pruned ones that
 [What stops a witness leaving out a member](#what-stops-a-witness-leaving-out-a-member) names.
 
 The one patch adds a module of functions that read out the leaf writes from which a root is
-computed, as keys and value hashes. It changes no transition and no root, and only the step calls
-it.
+computed, as keys and value hashes. The patch changes no transition and no root. Only the step calls
+the module's functions.
 
 A precompile is a circuit built into a zkVM that proves a common operation far more cheaply than the
 same work in ordinary instructions. This table gives the precompiles that each zkVM offers for what
@@ -1021,8 +1038,8 @@ Real round constants are wider than the stand-in's, so even the width-16 contrac
 limit. RISC Zero's permutation must be split across two contracts or looped, at a cost that the
 estimate below leaves out.
 
-Each proof has the same size for every program, apart from its public values. RISC Zero calls its
-proof a receipt, and the proof data inside it the seal. The table below uses "seal" for both zkVMs'
+Each proof has the same size for every program, apart from its public values. RISC Zero calls the
+proof data inside its proof the seal. The table below uses "seal" for both zkVMs'
 proof data. RISC Zero's proof is the same size for the loop guest and the step. SP1's proof for a
 loop guest is 104 bytes smaller than for the order and the close-out.
 
@@ -1034,7 +1051,7 @@ the verifier's gas from it:
 | RISC Zero 3.2.0 succinct | 222,668 bytes | 3.5 million gas | 3,479 to 6,958 | 272 to 548 million | 9 to 18 |
 | SP1 6.10.0 compressed | 1,272,705 bytes (15,005 of them zero, counted on the order's proof, `proof_zero_bytes`) | 20.2 million gas | 39,772 | 1,839 to 1,848 million | 58 |
 
-RISC Zero's calldata uses the 1,340 zero bytes counted in the 3.1.0 receipt, and the 3.2.0 receipt's
+RISC Zero's calldata uses the 1,340 zero bytes counted in the 3.1.0 proof, and the 3.2.0 proof's
 count may differ. Each 100 zero bytes more or fewer moves the calldata's cost by 1,200 gas.
 
 A direct verifier of either proof does not fit in one Arbitrum transaction, so it splits the check.
@@ -1090,7 +1107,7 @@ a release. The table comes from each project's GitHub security advisories.
 
 | zkVM | Published | Severity | What a prover could do | Fixed in |
 | --- | --- | --- | --- | --- |
-| RISC Zero | 2026-12-15 | Critical | Forge composite, succinct and Groth16 receipts for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0, the version measured here; 3.1.0 is affected |
+| RISC Zero | 2026-12-15 | Critical | Forge composite, succinct and Groth16 proofs for any image, journal and exit code, through three under-constrained circuits (rv32im paging, recursion, Groth16 range checks): [GHSA-2hwm-f3w3-mqh4](https://github.com/risc0/risc0/security/advisories/GHSA-2hwm-f3w3-mqh4) | 3.2.0, the version measured here; 3.1.0 is affected |
 | RISC Zero | 2026-11-11 | Critical | Have the Groth16 verifier accept a chosen invalid claim (GHSA-g6qg-9j8p-7j87) | |
 | RISC Zero | 2025-10-01 | Critical | Break guest memory safety through `sys_read` (GHSA-jqq4-c7wq-36h7) | |
 | RISC Zero | 2025-06-18 | Critical | Exploit an under-constrained zkVM circuit (GHSA-g3qg-6746-3mg9) | |
@@ -1109,8 +1126,8 @@ Both projects run bug bounties, which found the two most recent SP1 bugs.
 
 ### How long a dispute holds withdrawals
 
-A challenge must be opened within the checkpoint's 60-minute window. Once open, it holds that
-checkpoint and every later one until it is resolved.
+A challenge must be opened within the checkpoint's 60-minute window. An open challenge holds that
+checkpoint and every later checkpoint. The hold lasts until the challenge is resolved.
 
 A watcher, a party that replays the log to check each checkpoint, replays a 100,000-command interval
 in about 16 seconds. That rate is the 6,300 commands a second at which a recorded replay ran
@@ -1202,11 +1219,11 @@ of each kind that a checkpoint interval holds. The mass-event cases of
 
 ### Cycles and proofs
 
-A host program is the native program that runs a guest in its zkVM, to execute it or to prove it
-(`hosts/`). The guests run in each zkVM's executor (`hosts/`, `scripts/execute.sh`), which reports
-the cycles of each phase of the step. The SP1 guest is measured on SP1's patch of the `sha3` crate,
-which runs every keccak-f permutation the engine takes on SP1's syscall (`guests/sp1-keccak`). Four
-commands were also measured without the patch (`guests/sp1`).
+The host programs (`hosts/`) run each guest in its zkVM, to execute it or to prove it. The guests
+run in each zkVM's executor (`hosts/`, `scripts/execute.sh`), which reports the cycles of each phase
+of the step. The SP1 guest is measured on SP1's patch of the `sha3` crate, which runs every keccak-f
+permutation the engine takes on SP1's syscall (`guests/sp1-keccak`). Four commands were also
+measured without the patch (`guests/sp1`).
 
 Proofs run on the CPU only, one at a time, under a watchdog (`scripts/measure.py`). The watchdog
 stops a run whose memory passes a cap, or whose time passes a limit. Memory is the physical
@@ -1289,7 +1306,7 @@ field for the verifier's algebra.
   unmeasured below and above them.
 - **RISC Zero 3.2.0's parameters were not re-read.** The post-quantum table's query counts and
   security levels are from 3.1.0's crates. The release notes of 3.2.0 list no change to them or to
-  the precompiles, and name changes to three circuits and to the receipt's control root.
+  the precompiles, and name changes to three circuits and to the control root of its proofs.
 - **Some operations run in software.** Keccak runs in software on RISC Zero, and secp256k1 recovery
   and ML-DSA-65 verification run in software on both. The precompiles that each zkVM offers would
   lower the cycle counts of those operations.
@@ -1321,7 +1338,8 @@ You need macOS on Apple silicon or Linux on x86_64. `fetch-toolchains.sh` pins t
 and `protoc` for those two platforms only. It stops on any other platform, which needs its own
 archives and checksums.
 
-You also need a Rust toolchain, a C compiler, Python 3, and Foundry for the gas parts. The guest
+You also need a Rust toolchain that builds edition 2024 (Rust 1.85 or later), a C compiler, Python
+3, and Foundry for the gas parts. The guest
 toolchains and `protoc` download at pinned tags, and each is checked against its SHA-256.
 
 The commands run from the repository's root. `<repository>` is the root's absolute path. Every other
@@ -1445,15 +1463,15 @@ python -I <study>/scripts/measure.py risc0-loop-100k 56000 <results>/proofs-snp-
   loop/rounds-100000.bin succinct poseidon2 20 <proof dir>/risc0-loop.receipt
 ```
 
-The gas estimate needs the number of zero bytes in the SP1 proof file, which the host does not
-print. This command prints the file's size and its zero bytes:
+The gas estimate needs the number of zero bytes in the SP1 proof file, which the host program does
+not print. This command prints the file's size and its zero bytes:
 
 ```shell
 python3 -I -c "b = open('<proof dir>/sp1-order.proof', 'rb').read(); print(len(b), b.count(0))"
 ```
 
 The run names matter to `analysis/proving.py`. It reads the zkVM from a name's prefix. For a proof
-that stopped before its host printed, it reads the step from `-order-` in the name.
+that stopped before its host program printed, it reads the step from `-order-` in the name.
 
 Measure the gas parts with `forge test -vv` in `gas/`. If you change the unrolled permutation, first
 run `python -I gas/unrolled.py > gas/test/Unrolled.t.sol`. Compute the direct verifier's gas from a

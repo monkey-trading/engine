@@ -407,7 +407,8 @@ that mixes numbers and letters. A digest, or a name such as `ed25519`, therefore
 span unless the word "commit" comes before it.
 
 The check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this
-skill forbids as a code span when a page must quote it. Run the check on any page:
+skill forbids as a code span when a page must quote it. A commit hash after the word "commit" is
+reported even in a code span, so link it instead. Run the check on any page:
 
 ```shell
 python3 -I scripts/check-prose.py <page>

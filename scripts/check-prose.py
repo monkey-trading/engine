@@ -52,13 +52,18 @@ CONTRACTION = re.compile(
 HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 COMMIT = re.compile(r"(?i:\bcommits?)\s+[`*_]*([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 VERSION_HISTORY = re.compile(
-    r"(?i:\b(?:from|since|before|until|till|after|prior\s+to|as\s+of|starting\s+(?:at|from|with))"
+    r"(?i:\b(?:from|since|before|until|till|after|once|prior\s+to|as\s+of"
+    r"|(?:starting|beginning)\s+(?:at|from|with|in))"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?i:\b(?:pre|post)-)V\d+\b"
-    r"|\bV\d+(?i:\s+(?:onwards?|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
+    # What an activation command does is a rule, not history: "the activation of V39 changes".
+    r"|(?<!activation of )(?<!activation of version )(?<!activation of protocol version )"
+    r"\bV\d+(?i:\s+(?:onwards?|brought|brings|(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops))\b"
     r"|(?i:\b(?:(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\s*,"
+    r"|\bV\d+(?i:\s+(?:was|were|has\s+been|have\s+been|had\s+been)\s+"
+    r"(?:(?:chang|add|introduc|remov|replac|mov|drop|releas|ship|launch)(?:ed|ped)))\b"
 )
 # A sentence may also start with a lower-case name that holds a capital, such as `macOS` or `iOS`.
 LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[a-z]+[A-Z])")
@@ -118,7 +123,7 @@ def blocks(lines, unclosed):
         elif (
             line.strip()
             and number not in tables
-            and not any(p.match(line) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION))
+            and not any(p.match(unquoted) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION))
         ):
             text = QUOTE.sub("", line, count=1)
             item = LIST_ITEM.match(text)
@@ -196,12 +201,14 @@ def check(path, text):
         if len(block) > MAX_LINES:
             report(0, f"paragraph of {len(block)} lines, over {MAX_LINES}")
         without_urls = mask(mask(joined, URL), REFERENCE_LABEL)
-        prose = mask(without_urls, CODE_SPAN)
+        # Emphasis markers are not part of a word, so `_can't_` is still a contraction.
+        prose = re.sub(r"[*_]", " ", mask(without_urls, CODE_SPAN))
         for found in CONTRACTION.finditer(prose):
             report(found.start(), f"contraction: {found.group(0)}")
         linked = mask(mask(joined, LINK), URL)
         linked = shortcut.sub(lambda m: " " * len(m.group(0)) if m.group(1).lower() in labels else m.group(0), linked)
-        hashes = {m.start(): m.group(0) for m in HASH.finditer(mask(linked, CODE_SPAN)) if re.search(r"\d", m.group(0))}
+        bare = re.sub(r"[*_]", " ", mask(linked, CODE_SPAN))
+        hashes = {m.start(): m.group(0) for m in HASH.finditer(bare) if re.search(r"\d", m.group(0))}
         hashes = {at: word for at, word in hashes.items() if re.search(r"[a-fA-F]", word)}
         hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
         for at, word in sorted(hashes.items()):

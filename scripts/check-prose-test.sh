@@ -239,6 +239,25 @@ expect fence-with-inner-opener 0 "" "Text.
 the code can't count
 \`\`\`"
 
+expect contraction-in-emphasis 1 "1: contraction: can't" "The prover _can't_ finish."
+
+expect hash-in-emphasis 1 "1: commit hash that is not a link: d5cd3f64a" "Measured at _d5cd3f64a_ on the host."
+
+expect history-passive 1 "1: protocol version told as history: V98 was introduced" "V98 was introduced to share tiers."
+
+expect quoted-table 0 "" "> | Head | Head |
+> | --- | --- |
+> | row | row |
+> | row | row |
+> | row | row |
+> | row | row |"
+
+expect history-starting-in 1 "1: protocol version told as history: Starting in V98" "Starting in V98, stops trail."
+
+expect history-once 1 "1: protocol version told as history: Once V98" "Once V98 activates, stops trail."
+
+expect activation-rule 0 "" "The activation of protocol version V39 changes which ids are missing."
+
 expect history-linked 1 "1: protocol version told as history: from V96" "Tiers apply from [V96](versions.md) on."
 expect history-in-version 1 "1: protocol version told as history: In V98," "In V98, family tiers were introduced."
 
