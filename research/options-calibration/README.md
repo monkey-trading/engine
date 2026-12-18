@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Options calibration
 
 This study sets the inputs that the options feature needs before any of it is built. It sets these:
