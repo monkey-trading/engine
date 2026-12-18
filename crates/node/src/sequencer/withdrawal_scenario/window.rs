@@ -1,5 +1,5 @@
 //! The challenge window and the cap on payments against young checkpoints, on a vault with a short window, a cap
-//! of a tenth of its USDC and checkpoints young for a minute: a withdrawal refused inside its checkpoint's window and
+//! of a tenth of its USDC and checkpoints young for two minutes: a withdrawal refused inside its checkpoint's window and
 //! paid once it has passed, and one past the cap refused until its checkpoint is no longer young and then paid, the
 //! payouts read naming both times of each.
 
@@ -66,7 +66,7 @@ pub(super) async fn window_and_cap() -> anyhow::Result<()> {
     println!("PASS: a withdrawal waits for its checkpoint's {WINDOW} s challenge window, then pays");
 
     // 15 more takes the payments against young checkpoints past a tenth of the vault's USDC now plus what they
-    // took, 10: refused until its checkpoint is a day old, here a minute, and then paid.
+    // took, 10: refused until its checkpoint is a day old, here two minutes, and then paid.
     node.client.request_withdrawal(&node.client.withdrawal(&trader, "15").await?).await?;
     let second = stream.payout(trader.account, 15).await?;
     let (payable_from, uncapped_from) = named_times(&node, &trader, second.nonce).await?;
