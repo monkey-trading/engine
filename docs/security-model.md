@@ -882,9 +882,9 @@ upload, as it can remove one at any time. The upload sends only the bytes that t
 names, so an altered file creates no object.
 
 A line whose file name is not the one its offset gives names no key. However many lines share that
-name, none is uploaded, read or removed, and the name pages `daily_snapshot_unreadable`. Wherever a
-reader takes a snapshot from, it checks it as above. It fetches, writes or redirects to a snapshot
-only under the name that its offset gives.
+name, none is uploaded, read or removed. The trading server raises `daily_snapshot_unreadable` for
+that name. Wherever a reader takes a snapshot from, it checks it as above. It fetches, writes or
+redirects to a snapshot only under the name that its offset gives.
 
 ### Starting from a daily snapshot
 
@@ -959,7 +959,7 @@ snapshot carries.
 
 A snapshot whose signature, root or checkpoint does not pass is passed over for the next newest,
 three at most. A snapshot whose state's root or replay state then does not check gives way to a
-whole replay. So does the start when no snapshot passes. Each rejection is paged with Warning
+whole replay. So does the start when no snapshot passes. Each rejection raises the Warning
 `snapshot_start_refused`.
 
 ### The dashboard and chart history after a start
@@ -1251,8 +1251,8 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
   a log directory on the same device as the history index, the marks cache, the recovery caches or
   the daily snapshots.
 - The check reads device ids at load, so it does not see two volumes that share one physical drive.
-- The alert's webhook page is first written to the alert outbox, on the same disk. A hold of the
-  whole disk therefore delays the page, and a kill during the hold loses it.
+- The alert's webhook notification is first written to the alert outbox, on the same disk. A hold of
+  the whole disk therefore delays the notification, and a kill during the hold loses it.
 - During such a hold, the `engine_log_sync_held` gauge, served from memory on the metrics listener,
   reports the hold (`EngineLogSyncHeld`). A host that holds the disk can also answer for that
   listener.
@@ -1279,7 +1279,7 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - Heads are posted at most once per `log_heads.interval`, which is an hour by default, and only when
   the head has moved. While a turn names the operator, heads are posted twice per heartbeat interval
   instead, as [liveness and promotion](#liveness-and-promotion) describes.
-- To pass unnoticed, a cut must land near the log's end. It must land within about one posting
+- To pass unnoticed, a cut must fall near the log's end. It must fall within about one posting
   interval, plus the time to include a post on chain. A host that stalls or withholds the poster's
   submissions extends that window by however long the tail stays unposted.
 - The running trading server adopts an on-chain head as the parent of its next post only on one
@@ -1423,12 +1423,12 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 - A replay in ranges accepts a snapshot only at a checkpoint that the log holds. These faults
   therefore make the replay slower, down to a whole replay, and never make it accept a state that
   the log does not produce.
-- The alert outbox keeps pages on the host's disk. It checks their schema and rows, but cannot
-  detect their deletion or rollback. Its age budget across restarts uses the host clock.
+- The alert outbox keeps alert notifications on the host's disk. It checks their schema and rows,
+  but cannot detect their deletion or rollback. Its age budget across restarts uses the host clock.
 - Without recovery snapshots, the account history index is read from the host's disk with only its
   schema and integrity checked, and its rows are not authenticated. It is matched to the log by one
-  instruction, the newest that it has taken. The time that its pages give for where their history
-  begins must be that instruction's, which a start checks.
+  instruction, the newest that it has taken. The time that its notifications give for where their
+  history begins must be that instruction's, which a start checks.
 - SQLite reads the history index in defensive mode. Each event that it serves names its place in the
   log, where anyone can check it.
 - An index behind the daily snapshot that a start went on from catches up through the host's
@@ -1499,8 +1499,8 @@ mirrors first.
 
 A `404` for a key that a reader needs means that the object is missing, never that the log ends
 there. A cache in front of the bucket can answer a stale `404`. Past one, the reader asks the
-trading servers first, and asks the bucket again for a segment that no trading server serves. A
-segment that no source serves pages `archive_segment_missing`, and the read fails.
+trading servers first, and asks the bucket again for a segment that no trading server serves. For a
+segment that no source serves, the reader raises `archive_segment_missing`, and the read fails.
 
 ### Checkpoint tails
 
@@ -1527,10 +1527,10 @@ first that the bucket lacks, and the tail's pieces from there. It keeps the line
 checkpoint's entry, whose root must be the vault's. The log that it builds then replays, its
 commands rebuilding that root, before `engine exit-proof` builds a proof from it.
 
-A checkpoint that the vault never takes, such as a superseded copy's, lands under a key that names
-its own root. No reader derives that key from the vault. A tail that still waits once the vault has
-finalized a later checkpoint is dropped. A copy that has stopped at a range that reads back
-otherwise, or that the vault's history has superseded, uploads no tail.
+A checkpoint that the vault never takes, such as a superseded copy's, is stored under a key that
+names its own root. No reader derives that key from the vault. A tail that still waits once the
+vault has finalized a later checkpoint is dropped. A copy that has stopped at a range that reads
+back otherwise, or that the vault's history has superseded, uploads no tail.
 
 ### The local window
 
@@ -1561,8 +1561,8 @@ These segments stay on the host:
 A log that stops for good therefore keeps its last segments.
 
 A listed segment that the host must keep and lacks is put back from the bucket or a mirror. It is
-taken only as its manifest line names it. A segment that no source gives back pages
-`log_segment_missing`.
+taken only as its manifest line names it. For a segment that no source gives back, the trading
+server raises `log_segment_missing`.
 
 A start that replays the whole log first puts back every segment that the window removed, from the
 bucket. So does a member's replica built from its whole copy. Each replays the restored segments as
@@ -1571,12 +1571,13 @@ it replays any copy.
 Known limits:
 
 - The host can withhold an upload or its read-back. The trading server then never counts the range
-  as archived, and pages `archive_upload_lagging`. This never makes the trading server wait.
+  as archived, and raises `archive_upload_lagging`. This never makes the trading server wait.
 - While an upload is withheld, the host keeps every segment that the bucket does not hold.
 - The host can remove any segment itself, as it can alter any file. The window adds no way to lose
   one, because a segment that the window removes is in the bucket as its manifest line names it.
-- A segment that the host removes before the bucket holds it pages `log_segment_missing`. The page
-  lasts until a member's copy uploads its ranges, or a mirror serves it.
+- For a segment that the host removes before the bucket holds it, the trading server raises
+  `log_segment_missing`. The alert lasts until a member's copy uploads its ranges, or a mirror
+  serves it.
 - The endpoint, the bucket and the public origin are in the attested configuration. The host cannot
   therefore point uploads or their read-backs elsewhere. The trading server signs uploads at the
   host's clock, so a skewed clock only makes the bucket reject them.
@@ -1590,12 +1591,12 @@ Known limits:
   write. The bucket's lock then keeps that object there. Only the deployment's owner and its members
   hold the keys.
 - For a range whose key holds such an object, the trading server never counts the range as
-  archived, pages `archive_object_mismatch`, and uploads nothing past it. It keeps the log on its
+  archived, raises `archive_object_mismatch`, and uploads nothing past it. It keeps the log on its
   host, and readers reject the object when they replay it.
 - A segment file that the host altered or removed before its range's upload fails the listing check.
   The trading server uploads nothing past it until the file is restored.
 - The trading server redirects a listed segment that its host no longer holds, whether or not its
-  ranges are in the bucket yet. A reader then finds the object missing, pages
+  ranges are in the bucket yet. A reader then finds the object missing, raises
   `archive_segment_missing`, and fails. A host that drops a segment before its upload therefore
   denies readers that segment, but cannot alter it.
 - A replay from the archive's URL checks only what the archive lists. Without `--custody-config`, an
@@ -1610,13 +1611,13 @@ Known limits:
   up. A host may withhold the upload, or be gone before it. The bucket is then short of the vault's
   latest checkpoint until another member uploads the tail from its own copy.
 - If every member's host is gone first, the bucket alone never holds the log through that
-  checkpoint. A reader then fails, naming the object that it lacks. A tail that waits pages
-  `archive_upload_lagging` once it has waited `archive.lag_alert`.
+  checkpoint. A reader then fails, naming the object that it lacks. The trading server raises
+  `archive_upload_lagging` once a tail has waited for `archive.lag_alert`.
 - A tail starts at the first range that the bucket lacked when its uploader built it. A reader may
   meet a stale `404` from a cache for a range below that. It then fails, naming both objects, until
   the cache's entry expires.
 - A holder of the bucket's keys can create a tail's object first, at a key that a reader derives
-  from the vault. The lock keeps that object there. The trading server pages
+  from the vault. The lock keeps that object there. The trading server raises
   `archive_object_mismatch` and uploads no more of that tail.
 - A reader's replay rejects the object, so the bucket alone no longer serves that checkpoint. Only
   the deployment's owner and its members hold the keys.
@@ -1720,8 +1721,8 @@ id. The trading server therefore applies all of one reorganisation's moves in a 
 that command, every replaced receipt leaves its id before any replacement takes one. No deposit that
 is still on the chain is debited or closed out for holding an id that another deposit now has.
 
-The engine rejects a credit or move that would land on an id that a live receipt holds. It also
-rejects one above the finalised frontier that would land on an id that the frontier counts, which
+The engine rejects a credit or move that would use an id that a live receipt holds. It also
+rejects one above the finalised frontier that would use an id that the frontier counts, which
 belongs to a deposit at or below it.
 
 Each moved deposit's cash nets out, and a Critical alert is still raised for each replaced receipt.
@@ -3265,7 +3266,7 @@ The enclave signs the seals on a thread of its own. It writes one a second or mo
 while commands arrive. It writes one at the next second once the log goes quiet, before every
 checkpoint entry, and before a handover, drain or stop ends its log.
 
-Under flow, a seal that the thread signs lands after commands that the sequencer timestamped
+Under flow, a seal that the thread signs is written after commands that the sequencer timestamped
 meanwhile. At least every 5 seconds, a batch's end therefore asks for a seal over its last command.
 It holds the commands timestamped while it signs, and appends them after it.
 
@@ -3419,10 +3420,10 @@ quiet. The operator acknowledged those commands, and no member confirmed them.
 The members and standbys holding those commands cut their copies back to the same seal when the
 promoted member's log does not hold them. They then follow on. They never cut below the last such
 seal that they took from the operator into memory, since the host may take seals out of a copy's
-files. A copy whose files show an earlier seal pages the rollback.
+files. A copy whose files show an earlier seal raises an alert for the rollback.
 
 The replaced operator's own trading server does not cut the commands that its keys sealed. It sets
-its log aside as evidence, and pages `superseded_tail_set_aside`.
+its log aside as evidence, and raises `superseded_tail_set_aside`.
 
 Handovers pass a turn's key from member to member. A member that held the key in an earlier turn
 therefore cuts the tail quietly only when the copy shows that the tail was another member's. That is
@@ -3728,9 +3729,9 @@ The holder takes the key as the member's only in two cases:
   ML-DSA-65 key's id, for the member's release. The turn's admin key signs the admission
   (`engine admin sign-admission`).
 
-The candidate signs an admission before its first registration lands. It also signs one after its
-own release move voids the key, as in an upgrade in office, and after a promotion consumes the key.
-A registered key ends every earlier admission's use.
+The candidate signs an admission before its first registration is included on chain. It also signs
+one after its own release move voids the key, as in an upgrade in office, and after a promotion
+consumes the key. A registered key ends every earlier admission's use.
 
 A handover that no turn names binds the successor the same way:
 
@@ -3761,9 +3762,9 @@ Known limits:
   takeover. Only the custody watcher's stall alerts limit that delay.
 - Whoever can withhold every seed relay until a turn's draw deadline chooses between that turn's
   relayed seed and its fallback, as [the seed relay](#the-seed-relay) describes.
-- A member's listing and admin key are read when the draw lands. A deregistration, or a withdrawal
-  of approval, may land within the draw window. The drawer can then choose the outcome by ordering
-  the draw around it.
+- A member's listing and admin key are read when the draw's transaction is included. A
+  deregistration, or a withdrawal of approval, may be included within the draw window. The drawer
+  can then choose the outcome by ordering the draw around it.
 - An election close's eligibility share and quorum count only the votes for listed candidates. Stake
   that votes for no listed candidate therefore affects no election close.
 - Votes for a listed candidate without a promotable standby key count towards the quorum's total.
@@ -3905,7 +3906,7 @@ These are not asked: a member promoted or skipped to after the assignment in off
 no handover endpoint, and the holder's own candidate.
 
 An approval made during a turn therefore waits for the check of a checkpoint that covers it. That
-checkpoint is the latest one written when its check comes due. The check usually lands while the
+checkpoint is the latest one written when its check comes due. The check usually completes while the
 checkpoint is on its way to finality. With members answering, a withdrawal is therefore signed as
 soon as the vault holds its checkpoint, as without the check.
 
@@ -3972,8 +3973,8 @@ Known limits:
   drawn turn keeps asking for checks within it.
 - A trading server may hold an approval while it does not hold that last turn, for example before
   the log mirrors a promotion into it. The approval then waits for the installation that ends the
-  turns, and is then signed with no check of its range. `log_check_awaiting_installation` pages
-  while one waits.
+  turns, and is then signed with no check of its range. The trading server raises
+  `log_check_awaiting_installation` while one waits.
 
 ## Liveness and promotion
 
@@ -3999,8 +4000,8 @@ goes at the first read after the slow one finishes.
 
 One failed or late head leaves at most one slot without a head. A promotion needs `heartbeatMisses`
 such slots in a row, at least three under any rule that the schedule accepts. A turn's first head
-under its assignment must land within the take window, of at least two slots. One failed first head
-therefore still leaves the next in time.
+under its assignment must be included within the take window, of at least two slots. One failed
+first head therefore still leaves the next in time.
 
 At the first turn after none named the operator, the trading server reads the chain every second. It
 starts from the moment its latest trusted time sample allows that true time has reached the turn's
@@ -4012,8 +4013,8 @@ until the turn's first head has been sent or its send has failed.
 
 The pace of a head that it posted before the turn does not hold that head back. The head goes out at
 the first of those reads after the chain names the turn and a member has confirmed the log. It waits
-only for any send that the relayer still has pending from before the turn to land, as the next
-paragraphs limit it.
+only for any send that the relayer still has pending from before the turn to be included, as the
+next paragraphs limit it.
 
 Under the tightest rule, at 49-second slots, that is within half an interval of the boundary. The
 exception is when the agreed block and the confirmation together trail the boundary by about 23
@@ -4031,12 +4032,12 @@ once, rather than at the member's next read. The next read could come after the 
 has left the head tolerance.
 
 The operator's own heads are due every half interval. Members therefore relay a head only when the
-operator's posts fail or are slow to land.
+operator's posts fail or are slow to be included.
 
-A send that the relayer's endpoint accepts, but that never lands, holds the operator's later posts.
-It holds them for one heartbeat interval from the send, and up to one and a half intervals, until
-the next post due after that replaces it at its nonce. Through that time the operator still signs
-its heads, and the members' relays carry them.
+A send that the relayer's endpoint accepts, but that is never included, holds the operator's later
+posts. It holds them for one heartbeat interval from the send, and up to one and a half intervals,
+until the next post due after that replaces it at its nonce. Through that time the operator still
+signs its heads, and the members' relays carry them.
 
 ### The heartbeat rule
 
@@ -4070,7 +4071,7 @@ log, the pause lasts about one stream delivery, one sync and one round trip.
 A checkpoint taken at the regular pace holds back timestamping for at most 250 ms. If no member
 confirms its sequence number by then, it is not signed, timestamping goes on, and the next
 checkpoint covers that sequence number. Members that trail the log, as they do while they move to
-follow a new operator, therefore cost no prices.
+follow a new operator, therefore never hold up price instructions.
 
 Once such checkpoints have been skipped for 30 seconds, the next one waits for a member however long
 it takes, under Warning `checkpoint_deferred`. A handover's final checkpoint always waits.
@@ -4081,8 +4082,8 @@ Once `heartbeatMisses` witnessed slots pass with no head of the signer epoch, an
 next qualified member in the turn's order. The vault then moves its signing key to that member's
 vouched standby key pair, in a new signer epoch, with no timelock.
 
-Detection takes `heartbeatMisses` to `heartbeatMisses + 1` intervals after the last head that
-landed. That is 7 to 9.3 minutes at the launch values, and at most 10 minutes under the deployment
+Detection takes `heartbeatMisses` to `heartbeatMisses + 1` intervals after the last head that was
+included. That is 7 to 9.3 minutes at the launch values, and at most 10 minutes under the deployment
 limits. Each promotion adds the promoted member's start. Each member in the order that fails to
 start adds one more detection window.
 
@@ -4129,9 +4130,9 @@ promotion names. It can still hand the keys to the member that a skip names next
 the seed fixed.
 
 The chain cannot see one case. A member that the draw or a skip named may take the keys off chain
-and land no head. The chain then still names the earlier holder. A promotion can then name that
-member ahead of the members that it kept out, and the earlier holder is recorded as having held the
-turn's keys.
+and get no head included. The chain then still names the earlier holder. A promotion can then name
+that member ahead of the members that it kept out, and the earlier holder is recorded as having held
+the turn's keys.
 
 At the launch values, one skip falls due before an untaken turn's promotion. That promotion then
 waits out the skip's two-slot window, at whose end the next skip falls due with it.
@@ -4158,9 +4159,9 @@ The deployment sets the switch budget to cover the measured switch. It adds the 
 successor's reads of the turn's latest assignment after the stop. Each read takes ten round trips to
 the custody providers in turn, or eleven while a provider's tip is past the agreed block.
 
-The take window and the current heartbeat rule always leave the first skip's member time to take
-the turn before the promotion for an untaken turn could pass. That promotion waits out the take
-window of any skip that names the current assignment, however late the skip lands. The member can
+The take window and the current heartbeat rule always leave the first skip's member time to take the
+turn before the promotion for an untaken turn could pass. That promotion waits out the take window
+of any skip that names the current assignment, however late the skip is included. The member can
 sign its first head before its trading server stops, which happens 15 seconds ahead of any
 promotion.
 
@@ -4266,10 +4267,10 @@ ahead.
 Until that boundary, from which another set may apply, such a read lets checkpoints pass
 unconfirmed. Heads then go out at the tip of its own set's turn only.
 
-A signing key that the guardian retired ends no run, but its heads no longer land. `promotionDueAt`
-goes on counting the retired epoch's deadline. The operator therefore fences itself once that
-deadline nears. A signing key that the timelock then installs starts a new epoch, with a fresh
-count.
+A signing key that the guardian retired ends no run, but its heads are no longer included.
+`promotionDueAt` goes on counting the retired epoch's deadline. The operator therefore fences itself
+once that deadline nears. A signing key that the timelock then installs starts a new epoch, with a
+fresh count.
 
 Known limits:
 
@@ -4301,16 +4302,16 @@ Known limits:
   candidate pays once per key. The operator nonetheless counts that member's confirmations on the
   key once its enclave has verified the key's attestation.
 - The chain learns of a handover only from the taker's first head. A member that the draw or a skip
-  named for a turn may take the keys and land no head. It then leaves the earlier holder named as
-  the key holder.
+  named for a turn may take the keys and get no head included. It then leaves the earlier holder
+  named as the key holder.
 - The promotion that follows can then name the silent member ahead of the members that it kept out.
   It records the earlier holder as having held the turn's keys.
-- One head of the silent member that lands makes it the key holder, and a promotion then passes it.
-  The member took a turn to which it was entitled, and the chain cannot observe an off-chain
-  handover. A take with no head is therefore not counted against it.
+- One head of the silent member that is included makes it the key holder, and a promotion then
+  passes it. The member took a turn to which it was entitled, and the chain cannot observe an
+  off-chain handover. A take with no head is therefore not counted against it.
 - A newest verified head whose release belongs to no candidate leaves the key holder unknown. Skips
-  and promotions are then rejected with `KeyHolderUnknown`, which a member's liveness caller pages
-  as `liveness_key_holder_unknown`.
+  and promotions are then rejected with `KeyHolderUnknown`, for which a member's liveness caller
+  raises `liveness_key_holder_unknown`.
 - That lasts until a member takes the keys, or until the timelock approves that release for the
   candidate whose enclave runs it.
 - Only the timelock can cause this. While rotation is off, it would have to name on the vault a
@@ -4362,8 +4363,8 @@ Known limits:
   withdrawals.
 - An epoch under which no head binding the assignment reached `LogHeads`, while the assignment was
   current, proves nothing for it. That holds even if the member signed two histories under that
-  epoch. While none of the member's heads land, the schedule skips its turn or promotes past it
-  within a few heartbeat intervals.
+  epoch. While none of the member's heads are included, the schedule skips its turn or promotes past
+  it within a few heartbeat intervals.
 - Heads under different signer epochs, such as the history that a promotion discards, prove nothing.
   Neither do heads of different assignments, or a second history whose heads never share a sequence
   number.
@@ -4450,7 +4451,7 @@ with the root that its replay reaches at that sequence number. It compares each 
 copy's cumulative command prefix there.
 
 It also compares every field that the checkpoint store holds for a posted checkpoint with the copy's
-checkpoint entry at that sequence number. It pages Critical `watch_checkpoint_mismatch`, naming the
+checkpoint entry at that sequence number. It raises Critical `watch_checkpoint_mismatch`, naming the
 sequence number and the field, in two cases:
 
 - where a field differs;
@@ -4460,25 +4461,25 @@ sequence number and the field, in two cases:
 A promotion can leave the outgoing key's last checkpoint with no entry. A missing entry for a
 checkpoint of an ended epoch therefore only logs a warning.
 
-The watcher pages Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
-differ. It pages Warning `watch_log_missing` where a posting names commands that the copy cannot
+The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
+differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot
 get.
 
 A posted head that it does not hold, and whose ML-DSA half does not verify under the vault signing
-key's key, pages Critical `watch_head_forged` instead. Such a head was signed by the enclave's ECDSA
-key alone. The watcher keeps every signed head that the stream carried.
+key's key, raises Critical `watch_head_forged` instead. Such a head was signed by the enclave's
+ECDSA key alone. The watcher keeps every signed head that the stream carried.
 
 A watcher that is running therefore notices a checkpoint that the vault accepted and that the
-published log does not produce, whoever signed it. Nobody has to replay the log by hand. It
-pages on a log that does not replay to its own checkpoints (`watch_replay_refused`). It pages on an
-operator whose log stops extending its copy (`operator_log_rollback`).
+published log does not produce, whoever signed it. Nobody has to replay the log by hand. It raises
+an alert on a log that does not replay to its own checkpoints (`watch_replay_refused`). It raises an
+alert on an operator whose log stops extending its copy (`operator_log_rollback`).
 
 Known limits:
 
-- The watcher only pages. It proves nothing on chain and starts no challenge. A page is therefore as
-  fast as the person who reads it.
+- The watcher only raises alerts. It proves nothing on chain and starts no challenge. An alert is
+  therefore acted on only as fast as the person who reads it.
 - The guardian's pause and retirement are the only response today.
-- A page needs a watcher that is running, a copy that has the log, and providers that tell the
+- An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
 - A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
@@ -4490,7 +4491,7 @@ Known limits:
   number. It uses the log's checkpoint entry, or the root that the replica takes as it passes that
   sequence number.
 - A sequence number that the replay has passed with no entry, and that the watcher was not asked for
-  in time, shows no root. It pages `watch_root_mismatch`, naming that.
+  in time, shows no root. It raises `watch_root_mismatch`, naming that.
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.
