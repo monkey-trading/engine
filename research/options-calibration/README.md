@@ -36,10 +36,10 @@ calls and puts.
 Volatilities and spreads are in vol points, one point being one percentage point of annualised
 volatility. A basis point (bps) is one hundredth of one percent.
 
-At the 99th percentile, a spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's
-options book for one hour without hedging, not for a day. That is the study's main finding. Either
-the house hedges its delta and gamma within the hour, or a day's unhedged risk needs a spread that
-no client would pay.
+A spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's 99th-percentile loss on its
+options book over one hour without hedging. The same spread does not cover that loss over a day.
+That is the study's main finding. Either the house hedges its delta and gamma within the hour, or a
+day's unhedged risk needs a spread that no client would pay.
 
 Delta and gamma measure the book's exposure to the spot's moves, as
 [the house's book](#the-houses-book-and-its-caps) describes. The proposed caps hold the loss at the
@@ -467,7 +467,8 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   estimates a bucket. A quote on that level needs its own table.
 - The shortest bucket, under half an hour to expiry, holds 43 BTC and 20 ETH estimates, and the tape
   is thin there. The weekly tails rest on 286 independent weeks and 102 Friday settlements.
-- A push's cost is the sweep of a visible book. The study makes three assumptions:
+- A push's cost is the sweep of a visible book. The payout ceilings and the settlement window rest
+  on three assumptions:
   - the books refill at least once a minute;
   - a push that flips a strike moves the index a quarter of a rung;
   - a bad quote lasts a minute.
@@ -483,8 +484,8 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   bound each series' loss from the premiums that it collected, not a day's loss, which also takes
   the marks at its start. Against clients who trade on information, the caps give no bound on the
   day's loss.
-- **The model simplifies the last hours, and so understates a daily bet's loss in its last hour.**
-  It simplifies in these ways:
+- **The simulation of the house's day understates a daily bet's loss in its last hour, because of
+  the simplifications below.** It simplifies in these ways:
   - The averaging inside an hour is a Brownian bridge on the core volatility. One noise serves
     every kind of series that ends at an hour.
   - The strikes lie on the proposal's grids: round steps, the weekly step a multiple of the daily,
@@ -557,8 +558,8 @@ A refresh takes effect from the next weekly's listing. Until then, the week's da
 with which they were listed. That step's window and ceilings hold only inside the band that it was
 derived for.
 
-**Above the top of the band, a push costs less than the payout ceilings were priced on, so the
-ceilings no longer hold.**
+**Above the top of the band, pushing the index across a strike costs less than the payout ceilings
+assume. A client could then win more from the push than the push costs.**
 
 The pulls need the network and no key, at about three requests a second. Each stage is deterministic
 given the pulls, since the Monte Carlo seeds are fixed. The tests need no pulled data.
