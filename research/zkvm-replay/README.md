@@ -835,10 +835,15 @@ a set and read every member, so the honest side lists them all. These commands a
   every session key and that of V98 for every sub-account link.
 
 Other commands test such a set for emptiness. A carried genesis tests the accounts, entitlements,
-stakes and distributions, and opening the senior notes tests the accounts. A change of a market's
-quote currency tests whether any account holds a position in that market. These commands read no
-member natively. The honest side must therefore list one member of each such set that is not empty,
-which the union then holds, and no count is needed.
+stakes and distributions, and opening the senior notes tests the accounts.
+
+Relisting a market tests whether any account holds a position in it. It does so before it changes
+the market's quote currency or benchmark, tightens its price rules, adds a weekend gap within the
+notice period, or adds a futures contract.
+
+The result of each such test depends only on whether the set is empty. The honest side must
+therefore list one member of each such set that is not empty, which the union then holds, and no
+count is needed.
 
 #### Leaf kinds outside the addresses
 
@@ -877,9 +882,9 @@ The walked sets are these:
 - the pending and held deposits. The exit terms total them at every root. The activation of protocol
   version V91 walks them to write each deposit's record leaf;
 - the receipts. The activation of protocol version V26 reads every receipt to check its terminal
-  holds. The activation of V77 walks the receipts that await finality, and the held deposits, to
-  write each one's exit leaf. Each activation needs the receipts it reads whole, against a committed
-  count;
+  holds. The activation of V77 walks the receipts that await finality, to write each one's
+  unfinalised credit, and the held deposits, to rewrite each one's leaf. Each activation needs the
+  receipts it reads whole, against a committed count;
 - the staking references. The activation of protocol version V27 commits each staking reference as
   a leaf of its own, so it walks them all, and needs them whole against a committed count;
 - keyed by address: the accounts, reward period results, stakes, entitlements, session keys,
@@ -894,8 +899,10 @@ Several sets are retained history and only grow:
 - the receipts and the receipt index;
 - the withdrawal approvals.
 
-The launch book alone holds 100,000 credited fund references, about 2 MB, so a step must never need
-them whole.
+The launch book alone holds 100,000 credited fund references, about 2 MB, so an ordinary command's
+step must never need such a set whole. Only the activations among the walked sets need the receipts
+or the staking references whole, split under N as [Limiting the reads](#limiting-the-reads)
+describes.
 
 The legacy principals and the pending and held deposits also lose members, by adoption, screening
 and reversal.
@@ -908,7 +915,8 @@ Several commands are rejected once a set is no longer empty:
   references, receipts, pending deposits, held deposits, accounts, entitlements, stakes or
   distributions;
 - the migration of legacy credits, once the legacy principals or the receipts are not empty;
-- a change of a market's quote currency, once any account holds a position in that market.
+- relisting a market with another quote currency or benchmark, tighter price rules, a weekend gap
+  inside its notice or another futures contract, once an account holds a position in it.
 
 The senior notes' redemption queue is read at its two ends. Its first ticket is the next to be paid.
 A new request falls due after its own notice, and no earlier than the due date of the queue's last
@@ -976,11 +984,17 @@ commands behave, in three parts:
 
 The read-mode test records each command's reads of each leaf kind through the state's tracked
 accessors. Each accessor records how a read covered its collection: by one key, by iteration, by
-its length or whether it is empty, or by its first or last entry. The test runs every reference log
-and the mass events, and fails on any read whose mode the kind's class does not allow.
+its length or whether it is empty, or by its first or last entry. A derived index, such as the
+receipts awaiting finality, records nothing itself, so a read through one counts as an iteration of
+the leaf kind that it is built from.
 
-The omission test drops from a command's witness each member of each set that the command walks,
-scans or tests for emptiness, one member at a time. The step must refuse each such witness, or give
+The test runs the mass events and every reference log, which is the log committed for each protocol
+version in `crates/core/tests/reference/`. It fails on any read whose mode the kind's class does not
+allow.
+
+The omission test takes the sets that each command walks, scans or tests for emptiness from the
+reads that the read-mode test records, not from the table. It drops each member of each such set
+from the command's witness, one member at a time. The step must refuse each such witness, or give
 the same root as the full witness. The test works as `tests/root_coverage.rs` does, which changes
 each leaf of the engine's encoding in turn and requires a different root.
 
@@ -1389,7 +1403,7 @@ field for the verifier's algebra.
   family left open.
 - **Option 4's list of what the root must commit rests on a hand audit** of how commands read each
   leaf kind. The read-mode and omission tests that
-  [Checking the classification](#checking-the-classification) describes must replace it.
+  [Checking the classification](#checking-the-classification) describes must check it.
 
 ## Re-running
 
