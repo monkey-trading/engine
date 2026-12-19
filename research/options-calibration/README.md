@@ -485,7 +485,7 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   the marks at its start. Against clients who trade on information, the caps give no bound on the
   day's loss.
 - **The simulation of the house's day understates a daily bet's loss in its last hour, because of
-  the simplifications below.** It simplifies in these ways:
+  the simplifications below.**
   - The averaging inside an hour is a Brownian bridge on the core volatility. One noise serves
     every kind of series that ends at an hour.
   - The strikes lie on the proposal's grids: round steps, the weekly step a multiple of the daily,
