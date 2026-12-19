@@ -12,7 +12,7 @@ from altering the rate of the guest's clock.
 [The security model](security-model.md) states what each part of the system is trusted for.
 
 The guest runs under AMD SEV-SNP, which encrypts its memory. The host runs the guest, but cannot
-read or change that memory. This page calls the guest the enclave. QEMU is the program on the host
+read or change that memory. The guest is also called the enclave. QEMU is the program on the host
 that emulates the guest's hardware. A vCPU is one of the guest's virtual processors. The page uses
 the following terms:
 
@@ -116,15 +116,17 @@ first program, removes both before the trading server starts:
   release. The new trading server takes its keys from that server.
 
 A third file, `/data/frozen`, stays until the operator removes it. While the file exists, init
-starts the trading server with `--frozen`, and the trading server accepts no client request. The
-operator can move a trading server's state to a new log and a new vault. The file must be present
-for the last starts of a trading server before its state moves. It must also be present for every
-start on the new log, until the trading server on the new log opens to the public.
+starts the trading server with `--frozen`, and the trading server accepts no client request.
+
+The operator can move a trading server's state to a new log and a new vault. The file must be
+present every time the trading server starts in the final period before its state moves. It must
+also be present every time a trading server on the new log starts, until that trading server opens
+to the public.
 
 ### Input that the launch measurement does not cover
 
-The kernel reads input that the launch measurement does not cover. Nothing yet limits what a crafted
-input can do to the kernel. That input is the following:
+The kernel reads input that the launch measurement does not cover. **Nothing yet limits what a
+crafted input can do to the kernel.** That input is the following:
 
 - the ext4 filesystem that the host builds;
 - the ACPI tables that QEMU supplies, which describe the virtual hardware to the kernel;
@@ -156,20 +158,24 @@ Monotonic time is the kernel's clock of elapsed time, which only moves forward. 
 measures several limits in monotonic time, so every such limit depends on the rate of monotonic
 time. The limits include the following:
 
-- how far a venue connection's stream may fall behind its venue, `max_delay`, which limits a price's
-  age;
+- `feeds.venues.max_delay`, which limits a price's age;
 - the pace of sequenced time;
 - the age of a trusted time sample.
 
-A connection measures its delay behind its venue with pings. The pace of sequenced time is a floor
-under the sequencer's timestamps. It keeps sequenced time advancing at no less than 99% of monotonic
-time's rate, even when the clock that the sequencer reads stalls or steps back.
+`feeds.venues.max_delay` limits how far a venue connection's stream may run behind the connection's
+pings. Past that delay, the connection's quotes count as no quote.
+
+The pace of sequenced time is a floor under the sequencer's timestamps. It keeps sequenced time
+advancing at no less than 99% of monotonic time's rate, even when the clock that the sequencer reads
+stalls or steps back.
 
 A trusted time sample, or sample, is a set of signed readings of true time, taken from several
 Roughtime servers in one round. The servers' readings agree on an interval of true times, the
 sample's interval. That interval moves on with monotonic time after the sample is taken.
-[The rounds of samples](#the-rounds-of-samples) describes how a sample also places true time within
-a narrower second, and the sample's estimate of true time.
+
+A sample also places true time within a single second of its interval, the sample's second.
+[The rounds of samples](#the-rounds-of-samples) describes that second and the sample's estimate of
+true time.
 
 `time.max_drift` is the furthest that the trading server's clock, or a command's timestamp, may lie
 from any time in the latest sample's interval. This limit depends on the rate of monotonic time too.
@@ -308,9 +314,10 @@ The agreed times therefore contain true time whenever the samples are honest. Th
 the fractions of a second at which the samples are taken, their cadence or the fitted rate.
 
 The clock slews towards the nearest time that lies within the agreed times, and within half a second
-of every agreed time. The clock is therefore slewed to within half a second of true time. A single
-sample's estimate is also within half a second of true time. Once the agreed times span half a
-second or less, the clock is slewed into them.
+of every agreed time. While the agreed times span more than half a second, that target is their
+central part. Once they span half a second or less, any time within them is a target. The clock is
+therefore slewed to within half a second of true time. It is at least as close to true time as a
+single sample's estimate.
 
 A clock that slewed to each sample's estimate would chase the servers' rounding by hundreds of
 milliseconds. Instead, rounds that start across the second narrow the agreed times.
@@ -322,14 +329,13 @@ settles within half an hour.
 
 Between the samples that set the clock, the clock never runs backwards. Between those samples, it
 also never runs more than 0.75% faster or slower than monotonic time. That is inside the 1% by which
-sequenced time may fall behind monotonic time. Sequenced time can therefore always
-follow the clock.
+sequenced time may fall behind monotonic time. Sequenced time can therefore always follow the clock.
 
 #### After an outage
 
 After more than 60 seconds without a sample, sequencing has halted. The 60 seconds are the grace
-that the trading server allows without a sample. Until the next sample, the clock has run on its
-projection, the time that the clock's last fitted rate and slew predict.
+that the trading server allows without a sample. Until the next sample arrives, the clock runs on
+its projection, the time that the clock's last fitted rate and slew predict.
 
 That projection can drift from true time by up to 1.25% of the time since the clock last took a
 sample. The 1.25% has three parts:
@@ -383,8 +389,8 @@ The following parts of the trading server still read the wall clock:
 - the custody endpoint's block age;
 - alert timestamps.
 
-Once the first sample has arrived, the wall-clock time that they read stays within about 100
-milliseconds of the trading server's clock, however long the guest runs.
+Once the first sample has arrived, the wall-clock time that these parts read stays within about 100
+milliseconds of the trading server's clock. That holds however long the guest runs.
 
 Each setting of the wall clock steps it, backwards as well as forwards. The alert outbox therefore
 retries an alert notification dated after the wall clock's time, instead of rejecting it. The outbox
@@ -404,8 +410,8 @@ chrony, holds the host's clock within 4 parts per million of true time.
 The cause is the TSC frequency that the guest kernel assumes:
 
 - The host's TSC runs at its nominal 2550 MHz. The host kernel calibrates it at 2550.002 MHz.
-- QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports a GUEST_TSC_FREQ of 2555
-  MHz.
+- QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports the guest's TSC
+  frequency, GUEST_TSC_FREQ, as 2555 MHz.
 - Linux 6.18 takes the guest's TSC frequency to be GUEST_TSC_FREQ, reduced by the percentage
   TSC_FACTOR. TSC_FACTOR is held in the SNP secrets page, a page of values that the firmware gives
   the guest.
@@ -421,7 +427,7 @@ It is not known whether a host BIOS setting, such as spread-spectrum clocking, w
 counter run at the frequency that the kernel assumes.
 
 The trading server's corrections remove the error from its own clock. A price's age, which sequenced
-time measures, is therefore unaffected, and so is each market's limit on that age. Monotonic time
-stays 0.2% fast on this host, so every limit kept in monotonic time runs out 0.2% sooner in true
-time. Such limits include a venue connection's `max_delay`, the pace of sequenced time, and the
-60-second grace. The grace ends after about 59.88 seconds.
+time measures, is therefore unaffected. So is each market's maximum price age, which is also counted
+in sequenced time. Monotonic time stays 0.2% fast on this host, so every limit kept in monotonic
+time runs out 0.2% sooner in true time. Such limits include `feeds.venues.max_delay`, the pace of
+sequenced time, and the 60-second grace. The grace ends after about 59.88 seconds.
