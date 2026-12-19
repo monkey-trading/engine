@@ -6,19 +6,27 @@ one currency pair against a short position in another that moves with it. This s
 launch markets may offset each other, by how much, at what tail quantile and horizon, and with what
 floor under the reduced requirement.
 
+- [Results](#results)
+- [Method](#method)
+- [Data and sources](#data-and-sources)
+- [Limits](#limits)
+- [Re-running](#re-running)
+
 The study proposes three offset groups: EUR-USD, GBP-USD and AUD-USD; gold and silver; and US500,
 US100 and US30. At volume tier 2, a hedged pair's initial requirement falls by 26% on average in FX,
 20% in metals and 21% in indices.
 
 The study leaves crypto and US shares out, because a hedged pair there would save only 10%, below
-the 15% at which a group is worth its parameters. A position that offsets nothing keeps exactly the
-margin it has under per-position margin.
+the 15% saving that the study requires before it keeps a group. A position that offsets nothing
+keeps exactly the margin it has under per-position margin.
 
 The production configuration, `config/production-genesis.toml`, takes the study's loadings, floor
-shares and residual shocks for the FX, metals and US index groups. Its shocks are rounded up to
-whole basis points. The engine applies those shocks to a different exposure than the study does, as
-[Limits](#limits) describes. Its grid uses one shock for each member at every time, including over a
-weekend gap. The study's weekend residual shocks therefore remain proposals.
+shares and residual shocks for the FX, metals and US index groups. It also takes the study's bounds
+on later changes. Its shocks and bounds are rounded up to whole basis points. The engine applies
+the shocks to a different exposure than the study does, as [Limits](#limits) describes.
+
+The production grid uses one shock for each member at every time, including over a weekend gap. The
+study's weekend residual shocks therefore remain proposals.
 
 The engine uses the portfolio requirement only while the protocol parameters list offset groups.
 Under protocol version V81 ([version list](../../crates/core/src/protocol/versions.rs)) and later,
@@ -29,11 +37,6 @@ The initial requirement applies to withdrawals and to fills that increase a posi
 [Limits](#limits) describes. The study itself was measured at an earlier commit, which
 [Method](#method) names.
 
-- [Results](#results)
-- [Method](#method)
-- [Data and sources](#data-and-sources)
-- [Limits](#limits)
-- [Re-running](#re-running)
 
 ## Results
 
@@ -129,15 +132,16 @@ because tier 0's margin floor of 5% sets the requirement. Each tier and size is 
 
 ### Single positions
 
-A position that offsets nothing keeps exactly its current margin. Over every kept group's members,
-sizes and tiers, `lone_leverage.csv` gives a maximum leverage under the rule of exactly 1.00 times
-that under the margin bands, at every size. The same holds with every candidate group listed and no
-floor share (`lone_leverage_all_groups.csv`).
+A position that offsets nothing keeps exactly its per-position margin. Over every kept group's
+members, sizes and tiers, `lone_leverage.csv` gives a maximum leverage under the rule of exactly
+1.00 times that under the margin bands, at every size. The same holds with every candidate group
+listed and no floor share (`lone_leverage_all_groups.csv`).
 
 The account simulator's single positions are closed out at the same times, and lose the same amounts
 past their balance, under both rules (`lone_unchanged` in `groups.json` shows differences of 0).
 BTC-USD and ETH-USD stay at 100 times leverage, SOL-USD at 10 times and EUR-USD at 200 times. A book
-that is long on one side only, or whose loadings net to nothing, is unmatched in full.
+whose positions in a group all sit on one side, long or short, has nothing matched. It keeps its
+per-position requirement in full.
 
 ### How the markets move together
 
@@ -149,8 +153,8 @@ is in its 5% tail on the same side, given that the other is, or its 10% tail acr
 - **Within a group,** the median hourly body correlation is 0.66 in FX, 0.76 in metals, 0.80 in
   crypto and 0.83 in indices. The tail dependence is 0.47 to 0.69, against 0.05 for independent
   markets. Across groups, the body correlation is 0.06 to 0.22.
-- **Over weekend gaps,** members agree more than they do hour by hour: 0.95 for indices and 0.85 for
-  FX.
+- **Over weekend gaps,** members move together more than they do hour by hour. The median weekend
+  body correlation is 0.95 for indices and 0.85 for FX.
 - **No member leads another.** Correlations one to three hours apart are within 0.03 of zero, and
   one day apart within 0.08. Among the indices, the correlation one day apart is 0.11 to 0.17
   negative, whichever market comes first, so it is not a lead. Below one hour the study cannot say,
@@ -206,19 +210,20 @@ with each hour's returns scaled by 0.129. The members' joint tails therefore sta
 them.
 
 - **At the 99.5th percentile over 60 seconds, every book meets the standard,** under per-position
-  margin too. Today's first band at the close-out level is a multiple of the 60-second move
-  (`implied_horizon.csv`). It is 1.2 to 2.6 times that move for ETH-USD, BTC-USD, the US indices and
-  the metals. It is 4.8 times for EUR-USD, 10.8 times for SOL-USD, and 8.5 to 23.6 times for the
-  shares.
+  margin too. At the measured commit, the first band at the close-out level is a multiple of the
+  60-second move (`implied_horizon.csv`). It is 1.2 to 2.6 times that move for ETH-USD, BTC-USD, the
+  US indices and the metals. It is 4.8 times for EUR-USD, 10.8 times for SOL-USD, and 8.5 to 23.6
+  times for the shares.
 - **Over one hour,** single positions fare identically under both rules, and 0.8% to 4.4% of moves
   cost more than their equity. Hedged pairs fail on 0.10% of moves under the rule against 0.05%
   under the bands in FX, 0.76% against 0.49% in metals and 0.67% against 0.53% in indices.
-- **Over a weekend gap,** the share of pair books that lose no more than 0.5% is lower under the
-  rule. It is 54% under the rule against 62% under the bands in FX, 25% against 50% in metals, and
-  38% against 46% in indices.
-- The simulated rule is looser there, because it charges the matched part no more than per-position
-  margin. Over a weekend gap, that margin is zero for a market with no weekend rate. The grid's
-  weekend shocks bind only for the markets that have one.
+- **Over a weekend gap,** fewer pair books meet the 99.5% standard under the rule. A book meets it
+  when at most 0.5% of sampled moves cost more than its equity. The share that meets it is 54% under
+  the rule against 62% under the bands in FX, 25% against 50% in metals, and 38% against 46% in
+  indices.
+- The simulated rule is looser over a weekend gap, because it charges the matched part no more than
+  per-position margin. Over a weekend gap, that margin is zero for a market with no weekend rate.
+  The grid's weekend shocks bind only for the markets that have one.
 
 ### Hedged pairs against single positions
 
@@ -252,7 +257,7 @@ Consider a close-out level of 25%, half the launch level. The first band of per-
 falls short of the market's close-spread ceiling for 10 markets (`ceiling_shortfall.csv`). They are
 BTC-USD, ETH-USD, the four FX majors and four indices. BTC-USD's band then gives 25 bps against a
 30-bp ceiling. At 50% and 75%, no market falls short. The rule never raises a requirement above
-per-position margin, so it leaves these markets exactly as they are now.
+per-position margin, so it leaves these markets at per-position margin.
 
 ### Other requirements compared
 
@@ -305,7 +310,8 @@ a hedged pair at the first band needs per-position margin, a member's residual s
 times its proposed value in FX. It can rise to 3.2 times in metals and 1.7 times in indices before
 the same point.
 
-The study proposes stricter bounds within which these parameters may later be moved:
+The study proposes stricter bounds within which these parameters may later be moved. The production
+configuration uses them, rounded up to whole basis points:
 
 - each residual shock up to its 99.9th-percentile, 5-minute value;
 - each floor share up to 1.0.
@@ -447,7 +453,7 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - **Below one hour, the horizon is an approximation for every market but BTC-USD, ETH-USD and
   SOL-USD.** For the others, the hour's quantile is scaled by the square root of time or by the
   crypto grids' ratio. The 60-second behaviour of index, FX and metal markets is not measured.
-- **The standard is far inside the current bands.** The 60-second standard does not discipline the
+- **The standard is far inside the margin bands.** The 60-second standard does not discipline the
   floor share. The floor shares rest instead on the simulator's hourly check, and on the allowance
   of 2 times, which is the study's choice.
 - The hourly check reads each hour as one jump, which overstates loss past the balance several times
@@ -484,11 +490,12 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
     charges still differ, as the next item describes.
 - **The engine applies the residual shocks to notional.** The study applies each residual shock to a
   member's loading-weighted exposure. The engine applies it to the member's notional, which is the
-  position's size times its price. The production configuration copies the study's shocks unchanged.
+  position's size times its price. Production applies the study's shocks, rounded up, without
+  converting them.
 
   For a member with a loading below 1, the engine therefore charges more than the study. For a
-  member with a loading above 1, it charges less. For $10,000 of matched XAU-USD, the study charges
-  $17.08 and the engine $28, before the cost of closing.
+  member with a loading above 1, the engine charges less. For $10,000 of matched XAU-USD, the study
+  charges $17.08 and the engine $28, before the cost of closing.
 - **Not built or not run:**
   - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
@@ -508,6 +515,10 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 
 ## Re-running
 
+To reproduce the results, first check out the commit that [Method](#method) names. The study reads
+each market's weekend margin from `config/production-genesis.toml`, which at that commit sets
+weekend margins.
+
 From a virtualenv with `requirements.txt` installed, using Python 3.12 or newer, run these commands
 in this directory, under `nice`:
 
@@ -519,10 +530,13 @@ python -I run.py sensitivity  # the groups stage at six standards (about 25 minu
 python -I -m pytest tests
 ```
 
-To reproduce the results, first check out the commit that [Method](#method) names. The study reads
-each market's weekend margin from `config/production-genesis.toml`, and later commits set no weekend
-margin there.
 
-`pm/model.py` holds the requirement, `pm/groups.py` the floor shares and groups, `pm/sim.py` the
-account simulator and `pm/extra.py` the crisis days, alternatives, bounds and outages. Each stage
+
+The code is in four modules:
+
+- `pm/model.py` holds the requirement;
+- `pm/groups.py` holds the floor shares and groups;
+- `pm/sim.py` holds the account simulator;
+- `pm/extra.py` holds the crisis days, alternatives, bounds and outages.
+ Each stage
 records its inputs in `results/manifest_<stage>.json`.
