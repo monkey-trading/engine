@@ -248,10 +248,11 @@ recording, the venues' mids sit 0.44 bps (BTC), 0.48 bps (ETH) and 0.38 bps (SOL
 midpoint on average. Choosing the worse venue for each client therefore adds about 0.46 bps to every
 crypto fill. That is $806k a day at launch flow, of which the operator receives $161k.
 
-While one venue is held back, the divergence check is also off, so the index can follow a single
-venue wherever that venue's own book is pushed. The cost of pushing a venue's book is not measured
-here. On the other hand, a single fresh venue keeps a market priced, so unpricing would then need
-both venues held back. The launch configuration sets `min_sources` to 2 in every market.
+With `min_sources` at 1, holding one venue back also turns off the divergence check, which needs two
+sources. The index could then follow a single venue wherever that venue's own book is pushed. The
+cost of pushing a venue's book is not measured here. On the other hand, a single fresh venue keeps a
+market priced, so unpricing would then need both venues held back. The launch configuration sets
+`min_sources` to 2 in every market.
 
 The study also measures a vendor whose quotes arrive without TLS, which the host could rewrite in
 flight. Databento's gateway is such a source. On a market priced from such a source and one TLS
@@ -346,7 +347,7 @@ route, and asks whether the production values the study read meet it.
 
 | Attack | Stops paying when | Values the study read | Met |
 |---|---|---|---|
-| Latency arbitrage | The operator's take per operating day is below the route's break-even. Against an election past the minimum term ($4.1M), the route needs one of two things. Either the add-on is paid with a lag of at most 1 s and 1 bp of extra spread ($2.8M). Or a laundered score faces 5 bps of extra spread at a 3 s lag ($3.5M). The minimum term is worth $630k, and a rotation member with 1% of the stake $617k. Inside that term, or for such a member, the route needs a lag of at most 0.5 s with the add-on and 3 bps more | laundered score, no spread, 3 s lag | no |
+| Latency arbitrage | The operator's take per operating day is below the route's break-even. Against an election past the minimum term ($4.1M), the route needs one of two things. Either the add-on is paid with a lag of at most 1 s and 1 bp of extra spread ($2.8M). Or a laundered score faces 5 bps of extra spread at a 3 s lag ($3.5M). The break-even is $630k per operating day inside the minimum term, and $617k per operating day for a rotation member with 1% of the stake. Against either, the route needs a lag of at most 0.5 s with the add-on and 3 bps more | laundered score, no spread, 3 s lag | no |
 | Unpricing pairs | Margin of 2% or more on BTC-USD and ETH-USD, so that a pair needs a 2.2% move inside one spell | 1% to $2M | no |
 | Skimming, altered quotes | A monitor detects them. Their take is below every break-even if stakers act at once, and pays indefinitely if nobody acts | no monitor | no |
 | Held sync, censoring | Already below every break-even | 5 s; requests expire after 5 minutes | yes |
@@ -593,10 +594,10 @@ tenth as often, so its last trade lags its book, and the Kraken grid is kept onl
 records each hour's trade count, its longest gap between trades, and the SHA-256 of the raw file it
 came from.
 
-**A live recording.** `fetch/record_books.py` measured how far the proxy is from the engine's real
-index. It recorded both venues' top of book and trades on the three pairs on 2026-11-04, one whole
-UTC hour in all. It used Coinbase's `level2` and `market_trades` channels and Kraken's `book` at
-depth 10 and `trade`, as the trading server's adapters subscribe.
+**A live recording.** The study recorded live books to see how far the proxy is from the engine's
+real index. `fetch/record_books.py` recorded both venues' top of book and trades on the three pairs
+on 2026-11-04, one whole UTC hour in all. It used Coinbase's `level2` and `market_trades` channels
+and Kraken's `book` at depth 10 and `trade`, as the trading server's adapters subscribe.
 
 `derive/calibrate.py` compares the two-venue book-mid index with the Coinbase trade proxy over each
 whole hour (`results/calibration.json`). It compares these measures:
