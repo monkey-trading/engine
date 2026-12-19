@@ -1,47 +1,8 @@
 <!-- prose-check -->
 # Options calibration
 
-This study sets the inputs that the options feature needs. It sets these:
-
-- where the house gets its volatilities;
-- what bounds its smile;
-- how large a book of options clients may build against it;
-- how the settlement average behaves;
-- how accurate the fixed-point maths must be.
-
-The options are on BTC and ETH, with weekly and monthly expiries, and 6 to 10 strikes an expiry.
-They are European, and cash-settled at the underlying's index averaged over the last 30 minutes. The
-house quotes each expiry from one smile of three parameters: the at-the-money (ATM) volatility, a
-skew and a curvature.
-
-The study rebuilds that smile for every expiry from five years of one venue's option trades. From
-that history it measures the smile's bounds and steps, and the risk of the house's book. The values
-in [the proposal](#the-proposal) are for the owner to confirm. The production configuration,
-`config/production-genesis.toml`, holds none of the options values.
-
-Volatilities and spreads are in vol points, one point being one percentage point of annualised
-volatility. A basis point (bps) is one hundredth of one percent.
-
-The house is the account that takes the other side of every trade. Its net asset value (NAV) is
-what it is worth.
-
-A spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's options book for one hour
-without hedging, not for a day. That is the study's main finding. The house must therefore hedge its
-exposure to the spot within the hour. Otherwise, a day's unhedged risk needs a spread that no client
-would pay. The proposed caps hold the loss at the 99.9th percentile of a 24-hour window to 5% of
-NAV.
-
-
-The study also sizes yes/no bets on the same two markets, at daily and weekly expiries, and says why
-not hourly ones ([binary options](#binary-options)). It sizes these:
-
-- the short-dated volatility that the bets need;
-- how jumps are priced;
-- the settlement average;
-- the strike ladder;
-- the spread, cut-off and payout caps that hold the house's worst day to a loss budget.
-
-The page has these sections:
+This study sets the inputs that the options feature needs. The engine already derives each option
+series' mark, but no series takes orders or settles yet.
 
 - [Results](#results): [the volatility source](#the-volatility-source), [the smile](#the-smile),
   [bounds](#bounds-on-the-smile), [the house's book and its caps](#the-houses-book-and-its-caps),
@@ -52,6 +13,47 @@ The page has these sections:
 - [Data and sources](#data-and-sources)
 - [Limits](#limits)
 - [Re-running](#re-running)
+
+The house is the account that takes the other side of every trade. The study sets these:
+
+- where the house gets its volatilities;
+- what bounds its smile;
+- how large a book of options clients may build against it;
+- how the settlement average behaves;
+- how accurate the fixed-point maths must be.
+
+In the study's design, the options are on BTC and ETH, with weekly and monthly expiries, and 6 to 10
+strikes an expiry. They are European, and cash-settled at the underlying's index averaged over the
+last 30 minutes. The house quotes each expiry from one smile of three parameters: the at-the-money
+(ATM) volatility, a skew and a curvature.
+
+The study rebuilds that smile for every expiry from five years of one venue's option trades. From
+that history it measures the smile's bounds and steps, and the risk of the house's book. The values
+in [the proposal](#the-proposal) are for the owner to confirm. The owner decides the launch values.
+The production configuration, `config/production-genesis.toml`, holds none of the options values.
+
+Volatilities and spreads are in vol points, one point being one percentage point of annualised
+volatility. A basis point (bps) is one hundredth of one percent.
+
+The house's net asset value (NAV) is what it is worth.
+
+A spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's options book for one hour
+without hedging, not for a day. That is the study's main finding. The house must therefore hedge its
+delta and gamma within the hour. Otherwise, a day's unhedged risk needs a spread that no client
+would pay.
+
+Delta and gamma measure the book's exposure to the spot's moves, as
+[the house's book](#the-houses-book-and-its-caps) describes. The proposed caps hold the loss at the
+99.9th percentile of a 24-hour window to 5% of NAV.
+
+The study also sizes yes/no bets on the same two markets, at daily and weekly expiries, and says why
+not hourly ones ([binary options](#binary-options)). It sizes these:
+
+- the short-dated volatility that the bets need;
+- how jumps are priced;
+- the settlement average;
+- the strike ladder;
+- the spread, cut-off and payout caps that hold the house's worst day to a loss budget.
 
 ## Results
 
@@ -108,7 +110,7 @@ is mildly negative on most days, and falls to -25 or worse on a crash day. The f
 | Step per hour | 20 points | 22.5 points | 2 of 2,223 hours (BTC) and 1 of 1,575 (ETH) |
 | Staleness | 10 minutes | 15 minutes | the weekly ATM level moves at most 4.4 (BTC) and 4.2 (ETH) points in that time in 999 of 1,000 windows |
 
-The floor is the lowest multiple of 5 not above the lowest ATM seen. The ceiling is the next
+The floor is the lowest ATM seen, rounded down to a multiple of 5. The ceiling is the next
 multiple of 25 above 1.1 times the highest. Neither would therefore ever have fired.
 
 `results/level_hits.csv` gives the share of history under each tighter floor, and over each ceiling.
@@ -294,12 +296,13 @@ otherwise. It is bought at a price between 0 and 1, and sold back at the live pr
 
 [results/binary_options.md](results/binary_options.md) gives the evidence for each value below, for
 BTC-USD and ETH-USD at daily and weekly expiries. Hourly expiries are analysed and deferred. The
-production configuration holds these values as the launch values until the owner confirms them.
+production configuration holds these values as its launch values, which the owner has yet to
+confirm.
 
 - **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's.
-  That ratio runs from 0.58 to 0.80, by the life that a bet has left. A factor for the hours that
-  the bet has left also multiplies the quote. Those factors run from 0.76 to 1.46 for BTC, and 0.75
-  to 1.47 for ETH.
+  That ratio rises with the life that a bet has left, from 0.58 to 0.73 for BTC and from 0.62 to
+  0.80 for ETH. A factor for the hours of the day that the bet has left also multiplies the quote.
+  Those factors run from 0.76 to 1.46 for BTC, and 0.75 to 1.47 for ETH.
 - The quote does not use the daily series' own level, which is 16% to 62% wider.
 - The tails are not a normal's. A yes price is floored at history's share of moves that far, from
   one deviation out. At three deviations, a normal prices a yes at 0.13 cents, a 0.13% chance. In
@@ -309,8 +312,9 @@ production configuration holds these values as the launch values until the owner
   moves the average by at most a quarter of a rung.
 - **The spread** is the larger of two amounts. One is a base of 3.5 cents. The other is twice what a
   client could win by acting on a move of the index that the quote has not yet priced.
-- No bet is taken after a cut-off, 45 minutes before a daily or weekly expiry. At the cut-off, the
-  spread falls to 10 cents at the median level.
+- No bet is taken after a cut-off, 45 minutes before a daily or weekly expiry. The cut-off is the
+  shortest time before expiry at which the spread at the money is at most 10 cents at the median
+  level. Nearer to expiry, the spread is wider.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5
   deviations either side. At the median level, that is 17 rungs for BTC's daily and 13 for its
   weekly.
@@ -464,9 +468,10 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   estimates a bucket. A quote on that level needs its own table.
 - The shortest bucket, under half an hour to expiry, holds 43 BTC and 20 ETH estimates, and the tape
   is thin there. The weekly tails rest on 286 independent weeks and 102 Friday settlements.
-- A push's cost is the sweep of a visible book. Three things are assumptions. The books refill at
-  least once a minute, a push that flips a strike moves a quarter of a rung, and a bad quote lasts a
-  minute.
+- A push's cost is the sweep of a visible book. The study makes three assumptions about pushes:
+  - the books refill at least once a minute;
+  - a push that flips a strike moves the index a quarter of a rung;
+  - a bad quote lasts a minute.
 - The snapshots are 8 books over 15:34 to 17:20 UTC on one day. Asian hours, when books are
   thinnest, are not sampled. The lag term uses the markout spread of a CFD fill, which a binary may
   not share.
@@ -491,8 +496,12 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   draws its own point of the bridge.
 - The settlement average is taken over the log path. It differs from the arithmetic one by about a
   basis point for an hour's move of 10%.
-- Together, the simplifications from the Brownian bridge to the log path understate a daily bet's
-  loss in its last hour.
+- Together, five of these simplifications understate a daily bet's loss in its last hour:
+  - the Brownian bridge;
+  - the hourly ratio for a bet struck with under an hour left;
+  - the unmodelled jumps;
+  - the bridge point drawn for each fill;
+  - the log-path average.
 - The series' own level, which the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
@@ -501,7 +510,9 @@ From a virtualenv outside the repo with Python 3.12 or later, in this directory:
 
 ```shell
 python -m venv ../../../venvs/options-calibration
-../../../venvs/options-calibration/bin/pip install -r requirements.txt
+. ../../../venvs/options-calibration/bin/activate
+pip install -r requirements.txt
+
 python -I fetch.py dvol
 python -I fetch.py trades --currency BTC     # about an hour a currency, run under nice
 python -I fetch.py trades --currency ETH
