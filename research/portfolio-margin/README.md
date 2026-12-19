@@ -454,14 +454,16 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - The weekend rows rest on about 100 events, and the metals' weekend residual on a single
   observation.
 - **The engine and the simulator differ over weekends and outages.**
-  - Over a weekend gap, the simulator applies the weekend shocks, and a market with no weekend rate
-    has no requirement on its unmatched part. The engine keeps each member's ordinary bands and
-    normal residual shocks over the gap, and production sets no weekend margin. The study's weekend
-    results therefore describe a configuration that production does not use.
-  - While a member that the account holds cannot trade, the engine gives the group no credit at
-    initial bands. Initial bands are the requirement for new positions and withdrawals. The engine's
-    close-outs still credit the group at the shut member's last price, as the simulator does. The
-    simulator's outage results therefore describe the engine's close-outs.
+  - Over a weekend gap, the simulator applies the weekend shocks. A market with no weekend rate has
+    no requirement on its unmatched part.
+  - In the engine, each member keeps its normal residual shock over the gap. A market's weekend
+    margin would raise its bands for new risk and at the gap's start. Production sets no weekend
+    margin, so its bands stay ordinary. The study's weekend results therefore describe a
+    configuration that production does not use.
+  - At initial bands, the engine gives a group no credit while a held member cannot trade, which
+    includes every weekend gap. Initial bands are the requirement for new positions and withdrawals.
+  - The engine's close-outs still credit the group at the shut member's last price, as the simulator
+    does. The simulator's outage results therefore describe the engine's close-outs.
 - **Not built or not run:**
   - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
