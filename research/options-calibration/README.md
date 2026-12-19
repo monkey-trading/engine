@@ -22,6 +22,16 @@ in [the proposal](#the-proposal) are for the owner to confirm. The production co
 Volatilities and spreads are in vol points, one point being one percentage point of annualised
 volatility. A basis point (bps) is one hundredth of one percent.
 
+The house is the account that takes the other side of every trade. Its net asset value (NAV) is
+what it is worth.
+
+A spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's options book for one hour
+without hedging, not for a day. That is the study's main finding. The house must therefore hedge its
+exposure to the spot within the hour. Otherwise, a day's unhedged risk needs a spread that no client
+would pay. The proposed caps hold the loss at the 99.9th percentile of a 24-hour window to 5% of
+NAV.
+
+
 The study also sizes yes/no bets on the same two markets, at daily and weekly expiries, and says why
 not hourly ones ([binary options](#binary-options)). It sizes these:
 
@@ -137,9 +147,10 @@ window with no hedging, through a random historical window of the spot's move an
 index's. It also takes residual shocks to each smile parameter.
 
 The caps are shares of house NAV, sized so that the loss at the 99.9th percentile of a 24-hour
-window is 5% of NAV. Delta, gamma and vega each take an equal third of the loss at the
-99.9th-percentile move. That move is 15% in BTC and 22% in ETH, and a weekly ATM move of 48 and 58
-points.
+window is 5% of NAV. Delta is the book's exposure to the spot, gamma is how fast delta changes with
+the spot, and vega is the book's exposure to volatility. Delta, gamma and vega each take an equal
+third of the loss at the 99.9th-percentile move. That move is 15% in BTC and 22% in ETH, and a
+weekly ATM move of 48 and 58 points.
 
 At those moves, the three caps together would lose 10.6% of NAV (BTC) and 12.2% (ETH). The Monte
 Carlo finds 5%, because the three moves seldom coincide, and a book seldom sits at all three caps.
@@ -172,7 +183,8 @@ The proposal takes the one-hour window at 99%, rounded up to half a point: 5.0 p
 6.5 for ETH. At the proposed caps, the loss over that hour at the 99.9th percentile is 1.0% of NAV
 in both currencies (`results/house_cases.csv`).
 
-`results/house_cases.csv` repeats the run for these cases:
+The cap study is the [cap calibration](../cap-calibration/README.md), whose hourly bars this study
+also reads. `results/house_cases.csv` repeats the run for these cases:
 
 - 60% and 95% buyers;
 - calls only;
