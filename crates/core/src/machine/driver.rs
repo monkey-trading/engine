@@ -110,15 +110,16 @@ impl Engine {
     }
 
     /// Whether this engine's state is one `continuation`'s locals can belong to: an emission close under way only of
-    /// the engine's open period, past its end.
+    /// the engine's open period, at its budget, closing to the later period the command's stamp is in.
     fn admits(&self, continuation: &Continuation) -> bool {
-        let open = self.emissions.as_ref().map(|emissions| emissions.period);
-        continuation
-            .program
-            .locals
-            .emission
-            .as_ref()
-            .is_none_or(|close| open == Some(close.open) && close.current > close.open)
+        let Some(close) = continuation.program.locals.emission.as_ref() else { return true };
+        self.emissions.as_ref().is_some_and(|emissions| {
+            let schedule = emissions.schedule;
+            emissions.period == close.open
+                && close.current > close.open
+                && schedule.period_at(continuation.ts) == Some(close.current)
+                && close.budget.0 == schedule.budget(close.open)
+        })
     }
 
     /// Whether `sequenced` may follow the last command applied.

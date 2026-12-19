@@ -30,7 +30,8 @@ pub enum ReadMode {
 pub struct Read {
     pub collection: &'static str,
     pub mode: ReadMode,
-    /// The key a key read named, as JSON.
+    /// The key a key read named, as JSON, or for a queue the place of the entry a read reached, which tells the unit's
+    /// reads of the queue apart and is not the entry's leaf index.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The entries the read covered: one for a key, first or last, none for a length, every one for an iteration.
@@ -44,8 +45,8 @@ pub struct UnitReads {
 }
 
 impl UnitReads {
-    /// The entries the unit read: for each collection, the most any one iteration of it covered, or else its
-    /// distinct keys, and one for a first or last entry.
+    /// The entries the unit read: for each collection, the most any one iteration of it covered, or else the distinct
+    /// keys and places its reads named, and one for a first or last read that named none.
     pub fn entries(&self) -> u64 {
         let mut by_collection: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
         for read in &self.reads {

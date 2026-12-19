@@ -16,11 +16,11 @@ use common::micro::{Stepped, entry_digest, step_through};
 use common::notes::{governed, holder, redeem, set_terms, subscribe, terms};
 use common::portfolio::{genesis_with_grid, pairs, params_with};
 use common::weekend::{client, genesis_listing, globex};
-use common::{BTC, ETH, Harness, f};
+use common::{BTC, ETH, Harness, acct, f};
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::machine::{CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Phase, ReadMode, StepError};
+use engine_core::machine::{CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Phase, ReadMode, StepError, UnitReads};
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Side};
@@ -223,11 +223,15 @@ fn a_unit_records_its_reads_by_mode() {
     assert!(reads.entries() >= 2);
 }
 
+/// Each case is refused before it changes anything; the tick closes the open emission period, so the close's own
+/// cases differ from one that steps in the field they name alone.
 #[test]
 fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
     let h = Harness::emitting(1_000_000);
     let mut engine = replayed(&h.log);
-    let tick = Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick };
+    let emissions = engine.emissions().expect("emissions are initialised");
+    let (open, budget) = (emissions.period, emissions.schedule.budget(emissions.period));
+    let tick = Sequenced { seq: h.log.len() as u64, ts: emissions.schedule.period_end(open), cmd: Command::Tick };
     let input = CommandInput::new(tick.clone(), None);
     let altered = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut value: serde_json::Value =
@@ -235,7 +239,28 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         edit(&mut value);
         Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
     };
-    let cases: [Edit<'_>; 10] = [
+    // The open period's close in `phase` at `budget`, closing to `current`, with `allocated` allocated and one
+    // account's `weight` of `total`, which the allocation takes next.
+    let closing = |phase: &str, (budget, current, allocated): (u128, u64, u128), (weight, total): (&str, &str)| {
+        let frame = match phase {
+            "emission_allocate" => serde_json::json!([{ "phase": phase, "cursor": { "index": 0 } }]),
+            _ => serde_json::json!([{ "phase": phase }]),
+        };
+        let close = serde_json::json!({
+            "open": open, "current": current, "budget": budget.to_string(), "weights": [[acct(1), weight]],
+            "total": total, "allocated": allocated.to_string()
+        });
+        move |value: &mut serde_json::Value| {
+            value["read"] = 1.into();
+            value["program"]["frames"] = frame.clone();
+            value["program"]["locals"]["emission"] = close.clone();
+        }
+    };
+    // As `closing`, allocating a weight of 1 that is the whole total.
+    let allocating = |budget: u128, current: u64, allocated: u128| {
+        closing("emission_allocate", (budget, current, allocated), ("1", "0x3b9aca00"))
+    };
+    let cases: [Edit<'_>; 16] = [
         ("an input chunk past the last", &|value| value["read"] = 1.into()),
         ("a pending input segment past the input", &|value| {
             value["stream"]["pending"] = serde_json::json!([{ "input": { "at": 5, "len": 1_000_000 } }])
@@ -272,18 +297,39 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
                 "open": 999, "current": 1000, "budget": "1", "weights": [], "total": "0x0", "allocated": "0"
             });
         }),
+        ("an emission close at a budget other than its period's", &allocating(budget + 1, open + 1, 0)),
+        ("an emission close to a period its stamp is not in", &allocating(budget, open + 2, 0)),
+        ("an emission allocation past what its budget has left", &allocating(budget, open + 1, 1)),
+        (
+            "an emission close that allocated past its budget",
+            &closing("emission_close", (budget, open + 1, budget + 1), ("1", "0x3b9aca00")),
+        ),
+        (
+            "an emission allocation of a weight past its total",
+            &closing("emission_allocate", (budget, open + 1, 0), ("1", "0x0")),
+        ),
+        (
+            "an emission allocation of a weight that is not positive",
+            &closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00")),
+        ),
     ];
     for (case, edit) in cases {
         assert_eq!(engine.step(altered(edit), &input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
     }
+    let (_, report) =
+        engine.step(altered(&allocating(budget, open + 1, 0)), &input).expect("an allocation within its budget");
+    assert_eq!(engine.entitlement(acct(1)).0, budget, "{report:?}");
 }
 
+/// Each markout the unit takes is an entry of its own, beside the empty front that ends the walk.
 #[test]
 fn the_markouts_unit_records_the_markouts_it_takes() {
     let mut h = Harness::emitting(1_000_000);
-    let [account] = funded(&mut h);
+    let accounts: [_; 3] = funded(&mut h);
     h.price(BTC, "100000");
-    h.market_order(account, BTC, Side::Buy, "1", "100000");
+    for account in accounts {
+        h.market_order(account, BTC, Side::Buy, "1", "100000");
+    }
     h.advance(60_000);
     h.price(BTC, "100000");
     let (last, before) = h.log.split_last().expect("commands");
@@ -299,7 +345,9 @@ fn the_markouts_unit_records_the_markouts_it_takes() {
         }
     }
     let reads = markouts.expect("the markouts unit");
-    assert!(reads.reads.iter().any(|read| read.collection == "markouts" && read.mode == ReadMode::First), "{reads:?}");
+    let queue = UnitReads { reads: reads.reads.into_iter().filter(|read| read.collection == "markouts").collect() };
+    assert!(queue.reads.iter().all(|read| read.mode == ReadMode::First), "{queue:?}");
+    assert_eq!(queue.entries(), 4, "{queue:?}");
 }
 
 /// No engine code takes events back but through the sink's declared buffers: every event sink is `Events`, which

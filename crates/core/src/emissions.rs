@@ -99,11 +99,20 @@ pub(crate) struct EmissionClose {
 }
 
 impl EmissionClose {
-    /// Whether the allocation of the weight at `at`, and the close after the last, stay within the budget: each
-    /// weight positive and at most the total, and no more allocated than the budget.
-    pub(crate) fn allocatable(&self, at: usize) -> bool {
-        let fits = |weight: &Fixed| weight.is_positive() && weight_units(*weight) <= self.total;
-        self.weights.get(at).is_none_or(|(_, weight)| fits(weight)) && self.allocated.0 <= self.budget.0
+    /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of the weight
+    /// at `next`, the one the allocation takes next, a positive weight at most the total whose share fits what the
+    /// budget has left.
+    pub(crate) fn allocatable(&self, next: Option<usize>) -> bool {
+        let Some(left) = self.budget.0.checked_sub(self.allocated.0) else { return false };
+        let fits =
+            |weight: Fixed| weight.is_positive() && weight_units(weight) <= self.total && self.share(weight) <= left;
+        next.and_then(|at| self.weights.get(at)).is_none_or(|(_, weight)| fits(*weight))
+    }
+
+    /// The share of the budget `weight` of the total takes, rounded down: at most the budget, for a positive weight
+    /// at most the total.
+    fn share(&self, weight: Fixed) -> u128 {
+        (U256::from(self.budget.0) * weight_units(weight) / self.total).to()
     }
 }
 
@@ -410,7 +419,7 @@ impl Engine {
         close: &EmissionClose,
         events: &mut Events,
     ) -> u128 {
-        let amount: u128 = (U256::from(close.budget.0) * weight_units(weight) / close.total).to();
+        let amount = close.share(weight);
         self.entitlements.entry(account).or_default().0 += amount;
         events.push(Event::EmissionAllocated { account, period: close.open, weight, amount: TokenUnits(amount) });
         amount

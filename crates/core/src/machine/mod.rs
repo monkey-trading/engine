@@ -308,8 +308,9 @@ impl Continuation {
 
     /// Whether a unit can resume from this continuation over `input`: one frame, the halt only at `Finish`, the
     /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
-    /// kind and within what it walks, an admin command's last event held back exactly from its first phase to the
-    /// stress refresh, no fills noted before the command begins, and every count far from overflow.
+    /// kind and within what it walks, an emission close within its budget, an admin command's last event held back
+    /// exactly from its first phase to the stress refresh, no fills noted before the command begins, and every count
+    /// far from overflow.
     fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
@@ -329,8 +330,10 @@ impl Continuation {
             Segment::Input { at, len } => at.checked_add(*len).is_some_and(|end| end <= input.bytes().len() as u64),
         });
         let read_fits = self.read < input.chunks() || (self.read == input.chunks() && frame.phase != Phase::Input);
-        let at = frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 });
-        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(at));
+        // The allocation takes the weight at its cursor next, a position `cursor_fits` holds within the weights.
+        let next = (frame.phase == Phase::EmissionAllocate)
+            .then(|| frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 }));
+        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(next));
         // An admin command holds its last event back from its first phase until the stress refresh takes it.
         let earlier = &self.stream.earlier;
         let held_back =
