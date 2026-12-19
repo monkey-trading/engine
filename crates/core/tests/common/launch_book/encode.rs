@@ -4,10 +4,23 @@ use engine_core::Fixed;
 use engine_core::types::AccountId;
 use serde_json::{Value, json};
 
+use crate::common::f;
 use crate::common::launch_book::mix::Mix;
 
 /// What each holder of a book with `Mix::note_holders` holds of the senior notes, in whole USD.
 pub const NOTE_CLAIM_USD: i64 = 1_000;
+
+/// The price of `mark` plus `micro` millionths.
+pub(super) fn price(mark: i64, micro: i64) -> Fixed {
+    f(&format!("{}.{:06}", mark + micro.div_euclid(1_000_000), micro.rem_euclid(1_000_000)))
+}
+
+/// The address of the `index`th account under `prefix`.
+pub(super) fn address(prefix: u8, index: u64) -> AccountId {
+    let mut bytes = [prefix; 20];
+    bytes[12..].copy_from_slice(&index.to_be_bytes());
+    AccountId(bytes)
+}
 
 /// An account's key in the encoding's maps.
 pub(super) fn key_of(account: AccountId) -> String {

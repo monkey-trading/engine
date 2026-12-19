@@ -72,7 +72,7 @@ fn mass_split_two_for_one() {
     held("mass_split_two_for_one", mass_split_two_for_one_measured);
 }
 
-fn mass_split_two_for_one_measured() {
+pub(crate) fn mass_split_two_for_one_measured() {
     corporate(
         "split",
         Adjustment::Split { new_units: 2, old_units: 1 },
@@ -87,7 +87,7 @@ fn mass_cash_dividend() {
     held("mass_cash_dividend", mass_cash_dividend_measured);
 }
 
-fn mass_cash_dividend_measured() {
+pub(crate) fn mass_cash_dividend_measured() {
     let dividend = Adjustment::Dividend { gross_per_unit: f("0.25"), withholding_rate: f("0.15") };
     corporate("dividend", dividend, ny(2026, 11, 18, 16, 0), ny(2026, 11, 19, 9, 30));
 }

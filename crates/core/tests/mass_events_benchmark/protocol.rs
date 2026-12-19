@@ -5,11 +5,13 @@ use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::listing_bounds::ListingNotice;
+use engine_core::machine::{CommandInput, Continuation, UnitReads};
 use engine_core::market::MarketSpec;
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::spread_tier::SpreadTier;
 use engine_core::types::MarketId;
+use engine_core::witness::{Builder, WitnessError, honest_lists};
 
 use crate::common::BTC;
 use crate::common::launch_book::{Book, Mix, NamedCounts, build, price_command};
@@ -27,10 +29,10 @@ const ORDERS: usize = 2_500_000;
 /// over the bar (#904): an activation is a one-off, run by the operator when the node has no price waiting.
 #[test]
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
-fn mass_activation() {
+pub(crate) fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
-    let before = ProtocolVersion::V111;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V112, "move `before` to the version one back");
+    let before = ProtocolVersion::V112;
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V113, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);
@@ -51,6 +53,56 @@ fn mass_activation() {
     let (events, first) = timed(|| copy.apply(&Sequenced { seq, ts, cmd: Command::Tick }).expect("a tick applies"));
     println!("MASS recovery decode_us={decode} restore_indexes_us={restore}");
     report_accepted("mass_recovery_first_command", first, &events, "");
+}
+
+/// `V113`'s activation on a launch book at `V112`: whole, then unit by unit, each count leaf written by a unit of its
+/// own, and its walk's first unit refused from a witness, as every walk unit is. The replay of each copy starts from
+/// the book's encoding, as recovery's does.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_v113_activation_whole_and_unit_by_unit() {
+    let mix = Mix { version: ProtocolVersion::V112, ..Mix::proposal(accounts()) };
+    let book = build(&mix, NAMED);
+    let seq = book.h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let cmd = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V113 });
+    let sequenced = Sequenced { seq, ts: book.h.ts, cmd };
+    let text = serde_json::to_string(&book.h.engine).expect("encoding");
+    drop(book);
+    let copy = || {
+        let mut engine = serde_json::from_str::<Engine>(&text).expect("decoding");
+        engine.rebuild_resting();
+        engine.restore_indexes();
+        engine.state_root();
+        engine
+    };
+    let mut whole = copy();
+    let (events, us) = timed(|| whole.apply(&sequenced).expect("in sequence"));
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    report_accepted("mass_v113_activation_whole", us, &events, &format!("accounts={}", accounts()));
+    let root = whole.state_root();
+    drop(whole);
+    let (mut stepped, input) = (copy(), CommandInput::new(sequenced.clone(), None));
+    let init = || Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
+    let (mut continuation, mut units) = (init(), 0);
+    let ((), us) = timed(|| {
+        while continuation.halted().is_none() {
+            continuation = stepped.step(continuation.clone(), &input).expect("a unit").0;
+            units += 1;
+        }
+    });
+    assert_eq!(stepped.state_root(), root, "unit by unit");
+    println!("MASS v113_activation_unit_by_unit units={units} us={us}");
+    drop(stepped);
+    // The walk's units are refused from witnesses: no root before the activation bounds what they count.
+    let mut behind = copy();
+    let mut continuation = init();
+    while behind.protocol_version() < ProtocolVersion::V113 {
+        continuation = behind.step(continuation.clone(), &input).expect("a unit up to the activating one").0;
+    }
+    behind.state_root();
+    let (list, keep) = honest_lists(&behind, sequenced.ts, &UnitReads::default());
+    let refused = Builder::new(&behind).prove(&continuation, &input, [list, Vec::new()], keep);
+    assert!(matches!(refused, Err(WitnessError::Activation)), "the walk's first unit from a witness: {refused:?}");
 }
 
 /// The least share of the mid a fill in `market` pays, in tenths of a bp: its least band, or its
@@ -130,7 +182,7 @@ fn mass_rekey_launch_book() {
     held("mass_rekey_launch_book", mass_rekey_launch_book_measured);
 }
 
-fn mass_rekey_launch_book_measured() {
+pub(crate) fn mass_rekey_launch_book_measured() {
     let mut book = build(&Mix::proposal(accounts()), NAMED);
     let busiest = *book.h.engine.markets().iter().max_by_key(|(_, market)| market.resting.len()).expect("markets").0;
     rekey(&mut book, busiest, "launch_book");

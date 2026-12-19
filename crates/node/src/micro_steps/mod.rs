@@ -1,7 +1,10 @@
 //! `engine replay --micro-steps`: a published log's commands run again unit by unit (`Engine::step`), each from
 //! INIT to HALT. A command's units must release the events the log holds and halt at the entry's identity in the
 //! log's command prefix (`log::command_digest`), and the state at each checkpoint must have the checkpoint's root.
-//! Each command's units and the most entries one of its units read are reported.
+//! Each command's units and the most entries one of its units read are reported. With `--witness` each unit from
+//! `V113` on also runs from a pruned witness (`witness`).
+
+pub mod witness;
 
 use std::fs;
 use std::path::Path;
@@ -95,10 +98,11 @@ pub(crate) fn replay(path: &Path, mut report: impl FnMut(&SteppedCommand)) -> an
     Ok(commands)
 }
 
-/// `engine replay --micro-steps`: prints each command's units and its largest read, then the totals.
+/// `engine replay --micro-steps`: prints each command's units and its largest read, then the totals; with `witness`,
+/// then runs each unit again from its witness (`witness::run`).
 /// Error cases:
-/// - as `replay`
-pub fn run(path: &Path) -> anyhow::Result<()> {
+/// - as `replay`, or with `witness` as `witness::run`
+pub fn run(path: &Path, witness: bool) -> anyhow::Result<()> {
     let (mut units, mut largest): (u64, Option<SteppedCommand>) = (0, None);
     let commands = replay(path, |stepped| {
         println!("seq {}: {} units, largest read {} entries", stepped.seq, stepped.units, stepped.largest_read);
@@ -110,6 +114,9 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     let largest = largest
         .map_or_else(String::new, |held| format!(", largest read {} entries at seq {}", held.largest_read, held.seq));
     println!("micro-steps verified: {commands} commands in {units} units{largest}");
+    if witness {
+        witness::run(path)?;
+    }
     Ok(())
 }
 

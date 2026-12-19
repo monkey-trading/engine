@@ -32,7 +32,10 @@
 //!   deposit's (its UTF-8 reference), each beside the deposit's own leaf (`records.rs`). From `V94`, kind 40 is a
 //!   sub-account's owner and index (`address` sub-account) (`sub_accounts.rs`). From `V95`, kind 41 is an account's
 //!   senior notes (`address`) and kind 42 a queued redemption of them (its `uint64` ticket), and each holding is also a
-//!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`).
+//!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`). From `V113`, kind 44 counts
+//!   an account's resting orders, pending markouts and open bet holdings (`address`) (`counts.rs`), kind 50 holds a
+//!   market's trailing-stop peaks (`uint32`) (`peaks.rs`), and the remaining state names the listed markets and the
+//!   size of each set a command counts or tests for emptiness (`sets.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -71,6 +74,7 @@ pub use credits::{ReceiptKind, ReceiptProof, UnfinalisedCreditProof, unfinalised
 mod binaries;
 mod levels;
 pub use binaries::binary_holding_key;
+pub(crate) use levels::levels_bound;
 pub use levels::{levels_hash, levels_key};
 mod open_time;
 pub use open_time::{open_time_hash, open_time_key};
@@ -79,6 +83,7 @@ pub use toxicity::{markout_spread_key, toxicity_score_key};
 mod volume;
 // From `V83`, each account's reversed deposits awaiting repayment.
 mod reversed;
+pub use reversed::reversed_deposits_key;
 // From `V91`, each pending and held deposit's record.
 mod records;
 // From `V94`, each sub-account's owner.
@@ -87,6 +92,13 @@ pub use sub_accounts::sub_account_key;
 // From `V95`, the senior notes.
 mod notes;
 pub use notes::{note_holding_key, note_redemption_key};
+// From `V113`, each account's counts, each market's trailing-stop peaks, and the sets the remaining-state leaf sizes.
+mod counts;
+pub use counts::{AccountCounts, CountsWalk, counts_hash, counts_key};
+mod peaks;
+pub use peaks::trail_peaks_key;
+mod sets;
+pub use sets::SetCounts;
 pub use volume::volume_key;
 pub(crate) mod state;
 pub use state::{CommitInputs, RootDelta, RootWork, TreeEvent};

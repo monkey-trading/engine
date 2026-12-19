@@ -84,9 +84,24 @@ pub struct MarketState {
     /// it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_open: Option<PreOpen>,
+    /// From `V113`, the accounts holding a position in the market or, in a binary market, its contracts, which its leaf
+    /// commits so a step tests the market for positions, and counts a strike's holders left, without reading the
+    /// accounts (`witness`). Left out of the encoding while zero.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub holders: u32,
+}
+
+/// Whether a count is zero, for the encoding to leave it out.
+fn is_zero_count(count: &u32) -> bool {
+    *count == 0
 }
 
 impl MarketState {
+    /// Counts `moved` more holders, as `holders` keeps them from `V113`.
+    pub(crate) fn count_holders(&mut self, moved: i64) {
+        self.holders = u32::try_from(i64::from(self.holders) + moved).expect("a market's holders are counted");
+    }
+
     /// A newly listed market: closed until its first session check, with no price or positions.
     pub(crate) fn new(spec: MarketSpec) -> Self {
         MarketState {
@@ -111,6 +126,7 @@ impl MarketState {
             binary_no_paid: Fixed::ZERO,
             binary_holders: std::collections::BTreeSet::new(),
             pre_open: None,
+            holders: 0,
         }
     }
 

@@ -45,7 +45,7 @@ fn mass_binary_settlement() {
     held("mass_binary_settlement", mass_binary_settlement_measured);
 }
 
-fn mass_binary_settlement_measured() {
+pub(crate) fn mass_binary_settlement_measured() {
     let accounts = accounts();
     let holdings = holdings(accounts);
     let (mut h, expiry, strikes) = book(accounts, holdings);

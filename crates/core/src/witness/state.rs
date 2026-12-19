@@ -1,0 +1,313 @@
+//! The state a witness gives, as an engine, and its checks before a step runs: that its part of the tree gives the
+//! claim's root and holds every leaf the engine encodes, and that it decides every leaf its lists' addresses, closed
+//! over their families, and every market need.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use alloy_primitives::B256;
+
+use crate::engine::{Engine, Markout};
+use crate::merkle::state::Unwritten;
+use crate::merkle::{
+    account_key, binary_holding_key, counts_key, distribution_key, eligibility_key, emission_ledger_key,
+    entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key, markout_spread_key,
+    note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key, reversed_deposits_key,
+    session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key, volume_key,
+};
+use crate::notes::NOTES_MARKET;
+use crate::protocol::ProtocolVersion;
+use crate::sub_accounts::MAX_SUB_ACCOUNTS;
+use crate::tracked::TrackedQueue;
+use crate::types::{AccountId, MarketId};
+use crate::witness::part::{OffPath, Part};
+use crate::witness::{Given, Listed, Witness, WitnessError};
+
+/// What the checks before a step establish: every leaf the given engine encodes, the addresses its lists' union
+/// closes over, and each side's weight.
+pub(super) struct Checked {
+    pub(super) leaves: BTreeMap<B256, B256>,
+    pub(super) closure: BTreeSet<AccountId>,
+    pub(super) weights: [u64; 2],
+}
+
+/// The engine a witness gives: its encoding, with the pending markouts at their places in a queue as long as the
+/// committed one, the peaks it leaves out marked so a read of them ends the step, each set's committed size, and its
+/// derived indexes rebuilt from what it holds.
+/// Error cases:
+/// - an encoding that is not an engine's, under a version before `V113` or after the latest
+/// - markouts in the encoding, or one outside the committed queue or given twice; a set holding more than its size
+/// - a position at a binary or the senior notes' market, a bet at any other market, an account's levels or open time
+///   in a market it holds no position in, or levels whose leaf leaves a field out
+/// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
+pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
+    let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
+    let mut engine: Engine = serde_json::from_slice(encoding).map_err(|e| WitnessError::Malformed(e.to_string()))?;
+    if engine.protocol_version < ProtocolVersion::V113 || engine.protocol_version > ProtocolVersion::LATEST {
+        return Err(WitnessError::Version(format!("{:?}", engine.protocol_version)));
+    }
+    if !(*engine.markouts).is_empty() {
+        return Err(malformed("markouts in the engine's encoding"));
+    }
+    let len = usize::try_from(given.sets.markouts).map_err(|_| malformed("the queue's length"))?;
+    let mut queue: VecDeque<Markout> = (0..len).map(|_| Markout::placeholder()).collect();
+    for (index, markout) in &given.markouts {
+        let place = index.checked_sub(engine.markout_base).and_then(|at| usize::try_from(at).ok());
+        let slot = place.and_then(|at| queue.get_mut(at)).ok_or_else(|| malformed("a markout outside the queue"))?;
+        if !slot.elided || markout.elided {
+            return Err(malformed("a markout given twice"));
+        }
+        *slot = markout.clone();
+    }
+    engine.markouts = TrackedQueue::from_queue(queue);
+    // A CFD position and a bet share the position leaf, which the account leaf counts across both, so each must name
+    // a market of its own kind; an account's levels and open times are leaves of its positions; and a levels leaf binds
+    // every field only in the forms the engine keeps (`levels_bound`). The witness gives no other entries.
+    let binary = |market: &MarketId| (*engine.markets).get(market).is_some_and(|held| held.spec.binary.is_some());
+    for acct in (*engine.accounts).values() {
+        let cfd = |market: &MarketId| *market != NOTES_MARKET && !binary(market);
+        let misplaced = !acct.positions.keys().all(cfd) || !acct.binaries.keys().all(binary);
+        let unbound =
+            acct.levels.keys().chain(acct.opened_at.keys()).any(|market| !acct.positions.contains_key(market));
+        if misplaced || unbound || !acct.levels.values().all(levels_bound) {
+            return Err(malformed("a position, bet, levels or open time that no leaf binds"));
+        }
+    }
+    for (id, market) in engine.markets.iter_mut() {
+        if !given.peaks.contains(id) {
+            let (highs, lows) = market.trail_peaks.sides();
+            if !highs.is_empty() || !lows.is_empty() {
+                return Err(malformed("peaks both given and left out"));
+            }
+            market.trail_peaks.elide(*id);
+        }
+    }
+    // A trailing stop's index entry reads its market's peaks.
+    let trailed = (*engine.accounts)
+        .values()
+        .flat_map(|acct| acct.levels.iter().filter(|(_, levels)| levels.trail.is_some()).map(|(market, _)| *market))
+        .find(|market| !given.peaks.contains(market));
+    if let Some(market) = trailed {
+        return Err(WitnessError::Undecided(trail_peaks_key(market)));
+    }
+    fill_sets(&mut engine, given)?;
+    engine.rebuild_resting();
+    engine.restore_indexes();
+    engine.clear_touched();
+    Ok(engine)
+}
+
+/// Sets each counted set's members the witness leaves out, so its size is the committed one.
+/// Error cases:
+/// - a set that holds more members than its committed size
+fn fill_sets(engine: &mut Engine, given: &Given) -> Result<(), WitnessError> {
+    let sets = &given.sets;
+    let left = |committed: u64, held: usize, name: &str| {
+        usize::try_from(committed)
+            .ok()
+            .and_then(|committed| committed.checked_sub(held))
+            .ok_or_else(|| WitnessError::Malformed(format!("{name} holds more than its committed size")))
+    };
+    let missing = left(sets.accounts, (*engine.accounts).len(), "accounts")?;
+    engine.accounts.set_missing(missing);
+    let missing = left(sets.awards, (*engine.awards).len(), "awards")?;
+    engine.awards.set_missing(missing);
+    let missing = left(sets.corporate_actions, (*engine.corporate_actions).len(), "corporate actions")?;
+    engine.corporate_actions.set_missing(missing);
+    let missing = left(sets.credited_refs, (*engine.credited_refs).len(), "credited references")?;
+    engine.credited_refs.set_missing(missing);
+    let missing = left(sets.deposits, (*engine.deposits).len(), "receipts")?;
+    engine.deposits.set_missing(missing);
+    let missing = left(sets.distributions, (*engine.distributions).len(), "distributions")?;
+    engine.distributions.set_missing(missing);
+    let missing = left(sets.entitlements, (*engine.entitlements).len(), "entitlements")?;
+    engine.entitlements.set_missing(missing);
+    let missing = left(sets.held_deposits, (*engine.held_deposits).len(), "held deposits")?;
+    engine.held_deposits.set_missing(missing);
+    let missing = left(sets.legacy_deposits, (*engine.legacy_deposits).len(), "legacy principals")?;
+    engine.legacy_deposits.set_missing(missing);
+    let missing = left(sets.pending_deposits, (*engine.pending_deposits).len(), "pending deposits")?;
+    engine.pending_deposits.set_missing(missing);
+    let missing = left(sets.period_results, (*engine.period_results).len(), "period results")?;
+    engine.period_results.set_missing(missing);
+    let missing = left(sets.staked, (*engine.staked).len(), "stakes")?;
+    engine.staked.set_missing(missing);
+    let missing = left(sets.staking_refs, (*engine.staking_refs).len(), "staking references")?;
+    engine.staking_refs.set_missing(missing);
+    if let Some(notes) = engine.notes.as_mut() {
+        let missing = left(sets.note_queue, (*notes.queue).len(), "queued redemptions")?;
+        notes.queue.set_missing(missing);
+    } else if sets.note_queue != 0 {
+        return Err(WitnessError::Malformed("queued redemptions with no notes".into()));
+    }
+    Ok(())
+}
+
+/// Checks a witness's engine against its part of the tree and its lists.
+/// Error cases:
+/// - the part does not give the claim's root, or does not hold a leaf the engine encodes
+/// - a leaf a list's address, a market or the remaining state needs is off the part's paths, or in the root but not
+///   the engine
+/// - the engine holds an address's entry that no list names, closed over families
+pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, WitnessError> {
+    let part = &witness.part;
+    if part.hash() != witness.claim.root {
+        return Err(WitnessError::Root);
+    }
+    let leaves = engine
+        .witness_leaves()
+        .map_err(|key| WitnessError::Malformed(format!("two entries the witness gives write leaf {key}")))?;
+    for (key, value) in &leaves {
+        match part.get(key) {
+            Ok(Some(held)) if held == *value => {}
+            Err(_) => return Err(WitnessError::Undecided(*key)),
+            _ => return Err(WitnessError::LeafMismatch(*key)),
+        }
+    }
+    let need = |key: B256| decided(part, &leaves, key).map(drop);
+    need(globals_key())?;
+    need(market_key(NOTES_MARKET))?;
+    // The exit terms are carried forward as the part holds them (`Engine::witness_changes`).
+    part.get(&exit_terms_key()).map_err(|OffPath(key)| WitnessError::Undecided(key))?;
+    let addresses = |list: &[Listed]| {
+        list.iter()
+            .filter_map(|listed| if let Listed::Account(account) = listed { Some(*account) } else { None })
+            .collect::<Vec<_>>()
+    };
+    let mut weights = [0; 2];
+    for (weight, list) in weights.iter_mut().zip(&witness.lists) {
+        let keys = list.iter().filter(|listed| matches!(listed, Listed::Key { .. })).count();
+        *weight = (closure(engine, part, &leaves, addresses(list))?.len() + keys) as u64;
+    }
+    let every: Vec<AccountId> = witness.lists.iter().flat_map(|list| addresses(list)).collect();
+    let closure = closure(engine, part, &leaves, every)?;
+    for &account in &closure {
+        account_keys(engine, account).into_iter().try_for_each(need)?;
+    }
+    for id in (*engine.markets).keys() {
+        need(market_key(*id))?;
+        need(markout_spread_key(*id))?;
+    }
+    for market in &witness.given.peaks {
+        need(trail_peaks_key(*market))?;
+    }
+    for listed in witness.lists.iter().flatten() {
+        if let Listed::Key { collection, key } = listed {
+            let leaf = crate::witness::reads::leaf_key(collection, key)
+                .ok_or_else(|| WitnessError::Malformed(format!("a listed key of {collection}")))?;
+            need(leaf)?;
+        }
+    }
+    if let Some(stray) = given_addresses(engine).into_iter().find(|account| !closure.contains(account)) {
+        return Err(WitnessError::Unlisted(stray));
+    }
+    Ok(Checked { leaves, closure, weights })
+}
+
+/// Whether the part holds a leaf at `key`, which the engine must then hold.
+/// Error cases:
+/// - `key` is off the part's paths, or in the part but not among the engine's leaves
+pub(super) fn decided(part: &Part, leaves: &BTreeMap<B256, B256>, key: B256) -> Result<bool, WitnessError> {
+    match part.get(&key) {
+        Err(_) => Err(WitnessError::Undecided(key)),
+        Ok(Some(_)) if !leaves.contains_key(&key) => Err(WitnessError::Omitted(key)),
+        Ok(held) => Ok(held.is_some()),
+    }
+}
+
+/// `addresses` closed over their families: each with its owner, named by its sub-account leaf, and the owner's
+/// sub-accounts, derived from the factory in index order to the first the part shows absent.
+/// Error cases:
+/// - a sub-account leaf off the part's paths, or in the root but not given
+fn closure(
+    engine: &Engine,
+    part: &Part,
+    leaves: &BTreeMap<B256, B256>,
+    addresses: impl IntoIterator<Item = AccountId>,
+) -> Result<BTreeSet<AccountId>, WitnessError> {
+    let (mut family, mut owners) = (BTreeSet::new(), BTreeSet::new());
+    for account in addresses {
+        let link = decided(part, leaves, sub_account_key(account))?.then(|| (*engine.sub_accounts).get(&account));
+        let owner = link.flatten().map_or(account, |link| link.owner);
+        family.insert(account);
+        family.insert(owner);
+        if !owners.insert(owner) {
+            continue;
+        }
+        let Some(factory) = engine.sub_account_factory else { continue };
+        for index in 0..MAX_SUB_ACCOUNTS {
+            let sub = factory.address(owner, index);
+            if !decided(part, leaves, sub_account_key(sub))? {
+                break;
+            }
+            family.insert(sub);
+        }
+    }
+    Ok(family)
+}
+
+/// The key of every leaf keyed by `account`, and of each leaf keyed by it and a market it holds a position or a bet
+/// in, as the account given holds them.
+pub(super) fn account_keys(engine: &Engine, account: AccountId) -> Vec<B256> {
+    let mut keys = vec![
+        account_key(account),
+        request_nonce_key(account),
+        entitlement_key(account),
+        period_result_key(account),
+        distribution_key(account),
+        staked_key(account),
+        session_key_key(account),
+        emission_ledger_key(account),
+        toxicity_score_key(account),
+        volume_key(account),
+        eligibility_key(account),
+        reversed_deposits_key(account),
+        sub_account_key(account),
+        note_holding_key(account),
+        counts_key(account),
+        position_key(account, NOTES_MARKET),
+    ];
+    if let Some(acct) = (*engine.accounts).get(&account) {
+        for market in acct.positions.keys() {
+            keys.extend([
+                position_key(account, *market),
+                open_time_key(account, *market),
+                levels_key(account, *market),
+            ]);
+        }
+        for market in acct.binaries.keys() {
+            keys.extend([position_key(account, *market), binary_holding_key(account, *market)]);
+        }
+    }
+    keys
+}
+
+/// Every address the engine given holds an entry keyed by alone: an account's own sets, but not a request nonce,
+/// which a session key's address holds too.
+fn given_addresses(engine: &Engine) -> BTreeSet<AccountId> {
+    let mut held: BTreeSet<AccountId> = BTreeSet::new();
+    held.extend((*engine.accounts).keys());
+    held.extend((*engine.period_results).keys());
+    held.extend((*engine.entitlements).keys());
+    held.extend((*engine.emission_ledgers).keys());
+    held.extend((*engine.staked).keys());
+    held.extend((*engine.distributions).keys());
+    held.extend((*engine.session_keys).keys());
+    held.extend((*engine.toxicity_scores).keys());
+    held.extend((*engine.volumes).keys());
+    held.extend((*engine.eligibility).keys());
+    held.extend((*engine.reversed_deposits).keys());
+    held.extend((*engine.sub_accounts).keys());
+    if let Some(notes) = &engine.notes {
+        held.extend((*notes.holdings).keys());
+    }
+    held
+}
+
+/// The refusal of a change a step cannot write.
+pub(super) fn unwritten(unwritten: Unwritten) -> WitnessError {
+    match unwritten {
+        Unwritten::Markout(index) => WitnessError::MarkoutMoved(index),
+        Unwritten::Custody => WitnessError::Custody,
+        Unwritten::Counts(account) => WitnessError::Unlisted(account),
+    }
+}

@@ -104,7 +104,7 @@ impl Engine {
         }));
         updates.extend(markets.iter().map(|id| {
             let value = self.markets.get(id).map(|market| {
-                let leaf = MarketLeaf::of(market);
+                let leaf = MarketLeaf::of(market, version);
                 (leaf.value_hash(), LeafValue::Market(leaf))
             });
             LeafUpdate::valued(market_key(*id), value)
@@ -237,6 +237,8 @@ impl Engine {
         updates.extend(self.sub_account_leaves(sub_accounts).into_iter().map(hashed));
         updates.extend(self.deposit_record_leaves(pending, holds).into_iter().map(hashed));
         updates.extend(self.note_leaves(note_holdings, note_queue));
+        updates.extend(self.counts_leaves(&changed.counts).into_iter().map(hashed));
+        updates.extend(self.peaks_leaves(&changed.peaks).into_iter().map(hashed));
         updates
     }
 }

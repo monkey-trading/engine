@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use engine_core::account::Position;
 use engine_core::binary::BinaryParams;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, MarketId};
 use engine_core::{Engine, Fixed};
 use serde_json::{Value, json};
@@ -19,8 +20,9 @@ pub fn params() -> BinaryParams {
 
 /// Writes `count` accounts into `h`'s engine through its encoding, the `n`th at `holder(n)`: each a copy of `template`,
 /// an account with no CFD position or resting order, with a balance of 1,000 and the holdings `holdings(n)` names in
-/// place of the template's. Each market's book counts them, and the holder and order indexes are rebuilt from the
-/// accounts. Their cash comes from nowhere and no command of `h`'s log credits them, so a replay does not hold them.
+/// place of the template's. Each market's book counts them, and from `V113` its holders, and the holder and order
+/// indexes are rebuilt from the accounts. Their cash comes from nowhere and no command of `h`'s log credits them, so
+/// a replay does not hold them.
 pub fn write_holders(
     h: &mut Harness,
     template: AccountId,
@@ -44,14 +46,16 @@ pub fn write_holders_with(
     for (address, account) in state["accounts"].as_object().expect("accounts") {
         push(&mut text, &json!(address).to_string(), &account.to_string());
     }
-    // Each market's added yes and no contracts and the premiums behind them.
+    // Each market's added yes and no contracts and the premiums behind them, and its added holders.
     let mut added: BTreeMap<MarketId, [Fixed; 4]> = BTreeMap::new();
+    let mut holders: BTreeMap<MarketId, u32> = BTreeMap::new();
     let one = Fixed::from_int(1);
     for n in 0..count {
         let mut entry = copied.clone();
         let mut binaries = serde_json::Map::new();
         for (market, holding) in holdings(n) {
             binaries.insert(market.to_string(), json!(holding));
+            *holders.entry(market).or_default() += 1;
             let [yes, no, yes_paid, no_paid] = added.entry(market).or_insert([Fixed::ZERO; 4]);
             if holding.qty.is_positive() {
                 *yes += holding.qty;
@@ -75,6 +79,9 @@ pub fn write_holders_with(
         listed["client_cost"] = json!(-no);
         listed["binary_yes_paid"] = json!(held.binary_yes_paid + yes_paid);
         listed["binary_no_paid"] = json!(held.binary_no_paid + no_paid);
+        if h.engine.protocol_version() >= ProtocolVersion::V113 {
+            listed["holders"] = json!(held.holders + holders[&market]);
+        }
     }
     let placeholder = "\"@accounts@\"";
     state["accounts"] = json!("@accounts@");

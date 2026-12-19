@@ -17,6 +17,7 @@ use sha3::{Digest, Keccak256};
 mod globals;
 mod leaves;
 mod touched;
+mod witness;
 use crate::engine::{Engine, Markout};
 use crate::merkle::tree::{LeafUpdate, StateTree, TermsInput};
 use crate::merkle::{globals_key, json_hash};
@@ -24,7 +25,8 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 pub(crate) use touched::Changed;
 pub use touched::RootWork;
-use touched::Touched;
+pub(crate) use touched::Touched;
+pub(crate) use witness::Unwritten;
 
 /// What a detached tree's owner must do before the next leaf writes, after a protocol version change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,11 +289,13 @@ impl Engine {
     /// no binary holding, so it is not told.
     pub(crate) fn record_binary(&mut self, account: AccountId, market: MarketId) {
         self.changed.positions.insert((account, market));
+        self.record_counts(account);
     }
 
     /// Records that `account`'s resting order `order_id` was added or removed, for the state root.
     pub(crate) fn record_order(&mut self, account: AccountId, order_id: OrderId) {
         self.changed.orders.insert((account, order_id));
+        self.record_counts(account);
     }
 
     /// Records a split-normalized pending markout for its committed leaf.
@@ -301,28 +305,47 @@ impl Engine {
 
     /// Queues a markout, recording its index for the state root.
     pub(crate) fn queue_markout(&mut self, markout: Markout) {
+        let account = markout.account;
         self.markouts.push_back(markout);
-        self.changed.markouts.insert(self.markout_base + self.markouts.len() as u64 - 1);
+        let at = self.markout_base + self.markouts.len() as u64 - 1;
+        self.changed.markouts.insert(at);
+        self.index_markout_account(account, at, true);
+        self.record_counts(account);
     }
 
     /// Queues a markout in due order, after every markout due no later, recording for the state root
-    /// the index of each markout it moves.
+    /// the index of each markout it moves. One due no earlier than the queue's last joins its back, reading
+    /// only that last markout.
     pub(crate) fn insert_markout(&mut self, markout: Markout) {
-        let at = self.markouts.partition_point(|queued| queued.due <= markout.due);
+        let account = markout.account;
+        let at = match self.markouts.back() {
+            Some(last) if last.due > markout.due => self.markouts.partition_point(|queued| queued.due <= markout.due),
+            _ => self.markouts.len(),
+        };
         self.markouts.insert(at, markout);
         let base = self.markout_base;
         self.changed.markouts.extend((at..self.markouts.len()).map(|position| base + position as u64));
+        self.index_markout_account(account, base + at as u64, at + 1 == self.markouts.len());
+        self.record_counts(account);
     }
 
     /// Puts back at the front of the queue a markout `pop_markout` took in the same pass, recording
     /// its index for the state root.
     pub(crate) fn requeue_markout(&mut self, markout: Markout) {
+        let account = markout.account;
         self.markouts.push_front(markout);
         if self.protocol_version >= ProtocolVersion::V9 {
             // `pop_markout` moved the index up when it took this markout.
             self.markout_base = self.markout_base.checked_sub(1).expect("a requeued markout was popped first");
+            let at = self.markout_base;
+            if let Some(indexes) = self.hot_indexes.as_mut() {
+                indexes.add_markout(account, at);
+            }
+        } else {
+            self.rebuild_markout_accounts();
         }
         self.changed.markouts.insert(self.markout_base);
+        self.record_counts(account);
     }
 
     /// Takes the markout at the front of the queue, recording its index for the state root. From
@@ -330,10 +353,17 @@ impl Engine {
     /// their encoding leaves out.
     pub(crate) fn pop_markout(&mut self) -> Option<Markout> {
         let markout = self.markouts.pop_front()?;
-        self.changed.markouts.insert(self.markout_base);
+        let at = self.markout_base;
+        self.changed.markouts.insert(at);
         if self.protocol_version >= ProtocolVersion::V9 {
             self.markout_base += 1;
+            if let Some(indexes) = self.hot_indexes.as_mut() {
+                indexes.remove_markout(markout.account, at);
+            }
+        } else {
+            self.rebuild_markout_accounts();
         }
+        self.record_counts(markout.account);
         Some(markout)
     }
 

@@ -9,6 +9,7 @@ use engine_core::command::{AdminCommand, Command, OrderKind, Sequenced};
 use engine_core::emissions::{PeriodResult, TokenUnits};
 use engine_core::event::Event;
 use engine_core::market::QuoteCurrency;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, MarketId, Side};
 use engine_core::volume_tier::{AccountVolume, DayVolume, MIN_HOLD_MS, WINDOW_DAYS, day_of};
 use engine_core::{Engine, Fixed};
@@ -16,7 +17,7 @@ use serde_json::json;
 
 use crate::common::close_spread::{attest, fund, rest, source_key, trade};
 use crate::common::launch_book::counts::{Counts, check, weak_cash};
-use crate::common::launch_book::encode::{entry, key_of, note_holding, notes_state};
+use crate::common::launch_book::encode::{address, entry, key_of, note_holding, notes_state, price};
 use crate::common::launch_book::genesis::{price_market, production_harness_for, publish_benchmarks};
 use crate::common::launch_book::mix::{Mix, NEAR_LEVEL_DRAWS, Rng, WeakKind, market_weights, near_level_cash};
 use crate::common::session_keys::{HOUR_MS, register};
@@ -89,7 +90,7 @@ impl Book {
     /// kept: the book's log stops where the book begins.
     pub fn apply(&mut self, cmd: Command) -> Vec<Event> {
         let seq = self.h.engine.last_seq().map_or(0, |seq| seq + 1);
-        self.h.engine.apply(&Sequenced { seq, ts: self.h.ts, cmd }).expect("in sequence")
+        crate::common::reads::apply(&mut self.h.engine, &Sequenced { seq, ts: self.h.ts, cmd })
     }
 
     /// `command` signed by the operator with its next nonce, applied as `apply` does.
@@ -108,17 +109,6 @@ impl Book {
     pub fn account(&self, index: u64) -> AccountId {
         address(0xb7, self.first_filler + index)
     }
-}
-
-/// The price of `mark` plus `micro` millionths.
-fn price(mark: i64, micro: i64) -> Fixed {
-    f(&format!("{}.{:06}", mark + micro.div_euclid(1_000_000), micro.rem_euclid(1_000_000)))
-}
-
-fn address(prefix: u8, index: u64) -> AccountId {
-    let mut bytes = [prefix; 20];
-    bytes[12..].copy_from_slice(&index.to_be_bytes());
-    AccountId(bytes)
 }
 
 /// Builds the book.
@@ -299,14 +289,15 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
     let weights =
         market_weights(&ids.iter().map(|id| (*id, h.engine.markets()[id].spec.symbol.clone())).collect::<Vec<_>>());
     let mut resting: BTreeMap<MarketId, String> = BTreeMap::new();
-    let mut quantity: BTreeMap<MarketId, (Fixed, Fixed)> = BTreeMap::new();
+    // Each market's added quantity, cost and holders, which from `V113` its leaf counts.
+    let mut quantity: BTreeMap<MarketId, (Fixed, Fixed, u64)> = BTreeMap::new();
     for id in &ids {
         let mut text = String::from("{");
         for (order, account) in state["markets"][id.to_string()]["resting"].as_object().into_iter().flatten() {
             entry(&mut text, &json!(order).to_string(), &account.to_string());
         }
         resting.insert(*id, text);
-        quantity.insert(*id, (Fixed::ZERO, Fixed::ZERO));
+        quantity.insert(*id, (Fixed::ZERO, Fixed::ZERO, 0));
     }
     let bands: BTreeMap<MarketId, i64> =
         ids.iter().map(|id| (*id, h.engine.markets()[id].spec.spread_tiers[0].tenth_bps())).collect();
@@ -351,6 +342,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
             let held = quantity.get_mut(market).expect("listed");
             held.0 += position.qty;
             held.1 += position.cost();
+            held.2 += 1;
         }
         if let Some(weak) = weak {
             account.balance = weak_cash(&h.engine, &account, weak.market, &weak.kind, tiers[tier].margin_discount_bps);
@@ -452,11 +444,14 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
     placeholders.push(("\"@credited_refs@\"".to_owned(), refs + "]"));
     for id in &ids {
         let market = &mut state["markets"][id.to_string()];
-        let (qty, cost) = quantity[id];
+        let (qty, cost, holders) = quantity[id];
         let base_qty: Fixed = market["client_qty"].as_str().expect("qty").parse().unwrap();
         let base_cost: Fixed = market["client_cost"].as_str().expect("cost").parse().unwrap();
         market["client_qty"] = json!(base_qty + qty);
         market["client_cost"] = json!(base_cost + cost);
+        if h.engine.protocol_version() >= ProtocolVersion::V113 {
+            market["holders"] = json!(market["holders"].as_u64().unwrap_or(0) + holders);
+        }
         market["resting"] = json!(format!("@resting{id}@"));
         placeholders.push((format!("\"@resting{id}@\""), resting.remove(id).expect("listed") + "}"));
     }

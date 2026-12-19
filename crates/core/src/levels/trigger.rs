@@ -133,7 +133,10 @@ impl Engine {
             return !self.uncached_holders(market).is_empty();
         }
         let index = &self.hot_indexes.as_ref().expect("built above").levels;
-        index.markets.get(&market).is_some_and(|levels| !levels.keys.is_empty())
+        // The test reads the account of the market's first holder, so a micro-step's witness, which names every
+        // account a step reads, names one (`witness`).
+        let first = index.markets.get(&market).and_then(|levels| levels.keys.keys().next());
+        first.is_some_and(|account| self.accounts.contains_key(account))
     }
 
     /// Test-only: the accounts holding levels in `market`, in account order, read from every account

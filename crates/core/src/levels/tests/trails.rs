@@ -453,7 +453,7 @@ fn measured() {
     println!("LATENCY trail_path_ceiling_change stops={STOPS} us={}", began.elapsed().as_micros());
     // What a market leaf's commitment costs with every entry in it, as a root takes it.
     let began = std::time::Instant::now();
-    let leaf = crate::merkle::MarketLeaf::of(&h.engine.markets()[&BTC]).value_hash();
+    let leaf = crate::merkle::MarketLeaf::of(&h.engine.markets()[&BTC], h.engine.protocol_version()).value_hash();
     let leaf_us = began.elapsed().as_micros();
     println!("LATENCY trail_market_leaf stops={STOPS} us={leaf_us} leaf={leaf}");
     // A root takes the market's leaf once per checkpoint, in the sequencer's pieces of about a millisecond,

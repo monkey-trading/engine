@@ -54,7 +54,7 @@ fn mass_weekend_gap_start() {
     held("mass_weekend_gap_start", mass_weekend_gap_start_measured);
 }
 
-fn mass_weekend_gap_start_measured() {
+pub(crate) fn mass_weekend_gap_start_measured() {
     weekend(0);
     weekend(20);
     finish();
@@ -90,7 +90,7 @@ fn mass_crash() {
     held("mass_crash", mass_crash_measured);
 }
 
-fn mass_crash_measured() {
+pub(crate) fn mass_crash_measured() {
     crash(20);
     crash(50);
     finish();
@@ -104,7 +104,7 @@ fn mass_stress_level_change() {
     held("mass_stress_level_change", mass_stress_level_change_measured);
 }
 
-fn mass_stress_level_change_measured() {
+pub(crate) fn mass_stress_level_change_measured() {
     let mut book = build(&Mix::proposal(accounts()), NAMED);
     let markets = book.h.engine.markets().len();
     // The USD-quoted market with the most net client quantity, moved five per cent the way its clients

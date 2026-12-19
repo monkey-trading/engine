@@ -227,6 +227,7 @@ impl Engine {
         // All fallible arithmetic is above this boundary. Cash moves only by the cash in lieu, and
         // USD limits and historical fill notionals keep their values.
         self.markets.insert(action.market, market);
+        self.record_peaks(action.market);
         self.house_cash = Fixed::from_raw(house);
         events.push(Event::CorporateSplit {
             id: action.id.clone(),

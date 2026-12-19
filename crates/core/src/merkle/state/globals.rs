@@ -19,6 +19,7 @@ use crate::engine::Engine;
 use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
 use crate::merkle::state::is_zero;
+use crate::merkle::{CountsWalk, SetCounts};
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
@@ -112,6 +113,12 @@ pub(super) struct Globals<'a> {
     /// From `V112`; omitted until the version brings the sessions up, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     sessions_at: &'a Option<Millis>,
+    /// From `V113`'s activation until its last unit; omitted otherwise, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts_walk: &'a Option<CountsWalk>,
+    /// From `V113`; omitted before it, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sets: Option<SetCounts>,
 }
 
 impl Engine {
@@ -185,6 +192,7 @@ impl Engine {
             sub_accounts: _,
             rollback,
             sessions_at,
+            counts_walk,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -245,6 +253,8 @@ impl Engine {
             binaries,
             rollback,
             sessions_at,
+            counts_walk,
+            sets: (*protocol_version >= ProtocolVersion::V113).then(|| self.set_counts()),
         }
     }
 }

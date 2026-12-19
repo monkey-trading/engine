@@ -88,9 +88,10 @@ impl Engine {
             reversed: self.reversed_deposits.get(&account).cloned(),
             fill_times: self.fill_times.len(),
             markouts_len: self.markouts.len(),
-            markouts: (self.markouts.iter().enumerate())
-                .filter(|(_, markout)| markout.account == account)
-                .map(|(position, markout)| (position, markout.clone()))
+            markouts: self
+                .markouts_of(account)
+                .map(|at| usize::try_from(at - self.markout_base).expect("a queued markout's place"))
+                .map(|position| (position, self.markouts[position].clone()))
                 .collect(),
             noted: self.filled_accounts.contains(&account),
         }
@@ -119,6 +120,7 @@ impl Engine {
             market.client_cost = kept.client_cost;
             market.trail_peaks = kept.trail_peaks;
             market.guaranteed_notional = kept.guaranteed_notional;
+            self.record_peaks(kept.id);
             self.index_position(account, kept.id);
             self.record_levels(account, kept.id);
             // A leg that closed or turned the position took its trailing stop out of the trail index.
@@ -143,6 +145,8 @@ impl Engine {
             self.record_markout_change(position);
         }
         self.rebuild_markout_legs();
+        self.rebuild_markout_accounts();
+        self.record_counts(account);
     }
 }
 

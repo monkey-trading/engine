@@ -190,6 +190,7 @@ fn held(stop: Option<&str>, take: Option<&str>, tiered: bool, scored: bool) -> H
         btc[field] = serde_json::to_value(one.mul(copies)).expect("an amount");
     }
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     let began = Instant::now();
     h.engine.restore_indexes();
     println!("LATENCY levels_index_rebuild accounts={LEVELS} us={}", began.elapsed().as_micros());

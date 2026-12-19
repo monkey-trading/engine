@@ -331,6 +331,8 @@ impl Node {
             ..sequencer_config(&dir, manifest_tx)
         };
         let mut sequencer = Sequencer::recover(cfg, enclave.clone(), stream.clone(), withdrawals).unwrap();
+        // A node started before the latest holds its log there until a test activates the next.
+        sequencer.activates_up_to = (version != ProtocolVersion::LATEST).then_some(version);
         match version {
             ProtocolVersion::LATEST => sequencer.activate_protocol().unwrap(),
             _ => sequencer.activate_protocol_at(version).unwrap(),

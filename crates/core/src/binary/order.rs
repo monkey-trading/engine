@@ -14,6 +14,7 @@ use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
+use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Side};
 
 fn unavailable(reason: impl Into<String>) -> Reject {
@@ -182,12 +183,16 @@ impl Engine {
             acct.binaries.insert(req.market, booking.after);
         }
         self.house_cash -= cash;
+        let counted = self.protocol_version >= ProtocolVersion::V113;
         let market = self.markets.get_mut(&req.market).expect("checked above");
         market.set_strike_book(booking.book);
-        if booking.after.qty.is_zero() {
-            market.binary_holders.remove(&req.account);
+        let moved = if booking.after.qty.is_zero() {
+            market.binary_holders.remove(&req.account).then_some(-1)
         } else {
-            market.binary_holders.insert(req.account);
+            market.binary_holders.insert(req.account).then_some(1)
+        };
+        if let Some(moved) = moved.filter(|_| counted) {
+            market.count_holders(moved);
         }
         self.record_binary(req.account, req.market);
         Ok(BinaryFilled {

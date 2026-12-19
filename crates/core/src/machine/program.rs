@@ -164,6 +164,9 @@ impl Engine {
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
     fn early(&mut self, run: &mut Run<'_>) -> Flow {
+        if self.counts_walk.is_some() {
+            return self.count_walk(run);
+        }
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
@@ -186,13 +189,26 @@ impl Engine {
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
             self.check_filled_accounts(None, &mut run.events);
             run.events.extend(early_outcome.take());
-            return Flow::Done;
+            // From `V113` its activation writes the accounts' count leaves next, one a unit.
+            return if self.counts_walk.is_some() { Flow::More } else { Flow::Done };
         }
         if run.program.locals.notes_behind {
             self.defer_notes_catch_up(&mut run.events, early_outcome.take());
             return Flow::Done;
         }
         Flow::Next
+    }
+
+    /// From `V113`'s activation, in the units of its phase after the one that activates it, writes the count leaf of
+    /// the next account with orders, markouts or bets, one a unit, and ends the command once none is left
+    /// (`merkle::counts`). The walk's cursor is the engine's, which the root commits, so the frame holds none.
+    fn count_walk(&mut self, run: &mut Run<'_>) -> Flow {
+        while self.write_next_counts() {
+            if run.stepping {
+                return Flow::More;
+            }
+        }
+        Flow::Done
     }
 
     /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of

@@ -1,0 +1,333 @@
+//! A micro-step's complete witness, from `V113`: what a step of a disputed command takes besides the claim it starts
+//! from, and the step that checks it and runs one unit (`Engine::step`) on the state it gives.
+//!
+//! Each side of a dispute lists the addresses, and the keys of other walked sets, the step reads. The witness gives
+//! the state of their union: every address closed over its family, the owner from its sub-account leaf and the owner's
+//! sub-accounts derived from the factory, each with every leaf keyed by it given or proven absent, and its orders,
+//! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
+//! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
+//! (`merkle::SetCounts`); and each other entry the unit reads. Its part of the state tree (`Part`) proves all of it
+//! against the claim's root, and takes each subtree off its paths by its two children's hashes.
+//!
+//! The step checks the witness, runs the unit on it with every read recorded, checks each read against the classes of
+//! the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
+//! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
+//! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
+//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).
+//!
+//! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
+//! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
+//! version before `V113`, whose root commits no count; a unit of `V113`'s activation walk, which writes each account's
+//! first count leaf from orders and markouts that no earlier root bounds; and a unit that changes custody state, since
+//! the exit terms read every receipt.
+
+mod build;
+mod classes;
+mod part;
+mod reads;
+mod state;
+mod view;
+pub use build::{Builder, honest_lists};
+pub use classes::{Class, LeafKind, collection_kind};
+pub use part::{OffPath, Part};
+pub use view::Keep;
+
+pub use crate::tracked::Missing;
+
+use std::collections::BTreeSet;
+
+use alloy_primitives::B256;
+use serde::{Deserialize, Serialize};
+
+use crate::engine::{Markout, SequenceError};
+use crate::machine::{Claim, CommandInput, Continuation, StepError, UnitReport};
+use crate::merkle::SetCounts;
+use crate::types::{AccountId, MarketId};
+
+/// The engine's keyed collections, by their fields in its encoding, whose members `Witness::members` lists.
+const COLLECTIONS: [&str; 27] = [
+    "markets",
+    "accounts",
+    "credited_refs",
+    "staking_refs",
+    "request_nonces",
+    "period_results",
+    "entitlements",
+    "corporate_actions",
+    "corporate_refs",
+    "emission_ledgers",
+    "deposits",
+    "deposit_transactions",
+    "legacy_deposits",
+    "reversed_deposits",
+    "withdrawal_queue",
+    "withdrawal_approvals",
+    "staked",
+    "distributions",
+    "awards",
+    "session_keys",
+    "toxicity_scores",
+    "markout_spreads",
+    "volumes",
+    "sub_accounts",
+    "eligibility",
+    "held_deposits",
+    "pending_deposits",
+];
+
+/// What a side lists: an address, closed over its family, or the key of another set a unit reads by key, as a unit's
+/// reads name it (`machine::Read`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listed {
+    Account(AccountId),
+    Key { collection: String, key: String },
+}
+
+/// A step's witness: the claim it starts from, the two sides' lists, and the state and part of the tree it gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Witness {
+    pub(crate) claim: Claim,
+    pub(crate) continuation: Continuation,
+    pub(crate) lists: [Vec<Listed>; 2],
+    /// The engine as given (`Engine::witness_encoding`).
+    pub(crate) engine: Vec<u8>,
+    pub(crate) given: Given,
+    pub(crate) part: Part,
+}
+
+/// What a witness gives beside the engine's encoding: the committed sizes it fills the sets out to, the pending
+/// markouts at their indices, and the markets whose trailing-stop peaks it gives.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Given {
+    pub(crate) sets: SetCounts,
+    pub(crate) markouts: Vec<(u64, Markout)>,
+    pub(crate) peaks: BTreeSet<MarketId>,
+}
+
+/// What a witness encodes before the engine and the part.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    claim: Claim,
+    continuation: Continuation,
+    lists: [Vec<Listed>; 2],
+    given: Given,
+}
+
+/// What a step gives: the claim after its unit, the continuation it hashes, each side's weight and what the unit did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub claim: Claim,
+    pub continuation: Continuation,
+    pub weights: [u64; 2],
+    pub report: UnitReport,
+}
+
+/// Why a step refused its witness.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum WitnessError {
+    #[error("the witness does not decode: {0}")]
+    Malformed(String),
+    #[error("the continuation does not hash to the claim's")]
+    Continuation,
+    #[error("the state is under protocol {0}, which a step does not prove")]
+    Version(String),
+    #[error("the witness's part of the tree does not give the claim's root")]
+    Root,
+    #[error("the leaf at {0} the witness gives is not the root's")]
+    LeafMismatch(B256),
+    #[error("the witness's part of the tree does not decide key {0}")]
+    Undecided(B256),
+    #[error("the root holds a leaf at {0} that the witness leaves out")]
+    Omitted(B256),
+    #[error("account {0:?} is read or given but no list names it or its family")]
+    Unlisted(AccountId),
+    #[error("a unit read {collection} by {mode}, which its kind's classes do not allow")]
+    Unclassed { collection: String, mode: String },
+    #[error("a unit read the size of {0}, which the root does not commit")]
+    Uncounted(String),
+    #[error("a unit read every entry of {0}, which the witness gives only some of")]
+    Incomplete(String),
+    #[error("a unit changed the leaf at {0}, which the witness's part of the tree does not reach")]
+    Unwritable(B256),
+    #[error("a unit moved pending markout {0}, which the witness leaves out")]
+    MarkoutMoved(u64),
+    #[error("a unit changed custody state, whose exit terms need every receipt the root holds")]
+    Custody,
+    #[error("a unit of an activation's count walk, which counts what no root before it bounds")]
+    Activation,
+    #[error(transparent)]
+    Step(#[from] StepError),
+}
+
+impl From<SequenceError> for WitnessError {
+    fn from(e: SequenceError) -> Self {
+        WitnessError::Step(StepError::Sequence(e))
+    }
+}
+
+impl Witness {
+    /// The witness as bytes: its header's JSON, the engine's encoding and the part, each but the last after its
+    /// length as a little-endian `u64`.
+    pub fn encode(&self) -> Vec<u8> {
+        let header = Header {
+            claim: self.claim,
+            continuation: self.continuation.clone(),
+            lists: self.lists.clone(),
+            given: self.given.clone(),
+        };
+        // Every field is a map, list, string or integer.
+        let header = serde_json::to_vec(&header).expect("a witness's header encodes");
+        let mut out = Vec::with_capacity(header.len() + self.engine.len() + 1024);
+        for part in [&header, &self.engine] {
+            out.extend_from_slice(&(part.len() as u64).to_le_bytes());
+            out.extend_from_slice(part);
+        }
+        self.part.encode(&mut out);
+        out
+    }
+
+    /// A witness from its encoding.
+    /// Error cases:
+    /// - bytes that are not a witness's encoding, or that run past it
+    pub fn decode(bytes: &[u8]) -> Result<Self, WitnessError> {
+        let mut at = 0;
+        let mut chunk = || -> Result<&[u8], WitnessError> {
+            let len = bytes.get(at..at + 8).ok_or_else(|| WitnessError::Malformed("a length".into()))?;
+            let len = usize::try_from(u64::from_le_bytes(len.try_into().expect("eight bytes")))
+                .map_err(|_| WitnessError::Malformed("a length".into()))?;
+            let start = at + 8;
+            let part =
+                bytes.get(start..start.saturating_add(len)).ok_or_else(|| WitnessError::Malformed("a part".into()))?;
+            at = start + len;
+            Ok(part)
+        };
+        let header: Header = serde_json::from_slice(chunk()?).map_err(|e| WitnessError::Malformed(e.to_string()))?;
+        let engine = chunk()?.to_vec();
+        let mut cursor = at;
+        let part = Part::decode(bytes, &mut cursor).ok_or_else(|| WitnessError::Malformed("the part".into()))?;
+        if cursor != bytes.len() {
+            return Err(WitnessError::Malformed("bytes past the part".into()));
+        }
+        let Header { claim, continuation, lists, given } = header;
+        Ok(Witness { claim, continuation, lists, engine, given, part })
+    }
+
+    /// The claim the step starts from.
+    pub fn claim(&self) -> Claim {
+        self.claim
+    }
+
+    /// The two sides' lists.
+    pub fn lists(&self) -> &[Vec<Listed>; 2] {
+        &self.lists
+    }
+
+    /// The witness's part of the state tree.
+    pub fn part(&self) -> &Part {
+        &self.part
+    }
+
+    /// The witness with the entry at `path` in its engine's encoding left out: a map's entry by its key, or a set's
+    /// value, below the engine's fields, as `["accounts", "0x…", "orders", "7"]`; or with the pending markout at
+    /// `index` left out. For the tests that drop each member of a set a unit reads.
+    #[doc(hidden)]
+    pub fn without(&self, path: &[&str]) -> Option<Witness> {
+        let mut witness = self.clone();
+        if let ["markouts", index] = path {
+            let index: u64 = index.parse().ok()?;
+            let at = witness.given.markouts.iter().position(|(held, _)| *held == index)?;
+            witness.given.markouts.remove(at);
+            return Some(witness);
+        }
+        let mut engine: serde_json::Value = serde_json::from_slice(&witness.engine).ok()?;
+        let (last, parents) = path.split_last()?;
+        let parent = parents.iter().try_fold(&mut engine, |node, step| node.get_mut(*step))?;
+        let removed = match parent {
+            serde_json::Value::Object(map) => map.remove(*last).is_some(),
+            serde_json::Value::Array(values) => {
+                let before = values.len();
+                values.retain(|value| value.as_str() != Some(*last));
+                values.len() < before
+            }
+            _ => false,
+        };
+        removed.then(|| {
+            witness.engine = serde_json::to_vec(&engine).expect("a value encodes");
+            witness
+        })
+    }
+
+    /// The paths of the entries of the witness's engine below its keyed collections, and of its pending markouts, as
+    /// `without` takes them.
+    #[doc(hidden)]
+    pub fn members(&self) -> Vec<Vec<String>> {
+        let Ok(engine) = serde_json::from_slice::<serde_json::Value>(&self.engine) else { return Vec::new() };
+        let mut paths: Vec<Vec<String>> = Vec::new();
+        let mut under = |path: Vec<String>, node: &serde_json::Value| match node {
+            serde_json::Value::Object(map) => {
+                paths.extend(map.keys().map(|key| path.iter().cloned().chain([key.clone()]).collect()))
+            }
+            serde_json::Value::Array(values) => paths.extend(
+                values
+                    .iter()
+                    .filter_map(|value| value.as_str())
+                    .map(|value| path.iter().cloned().chain([value.to_owned()]).collect()),
+            ),
+            _ => {}
+        };
+        for collection in COLLECTIONS {
+            if let Some(node) = engine.get(collection) {
+                under(vec![collection.to_owned()], node);
+            }
+        }
+        if let Some(accounts) = engine.get("accounts").and_then(|accounts| accounts.as_object()) {
+            for (account, acct) in accounts {
+                for inner in ["positions", "orders", "levels", "opened_at", "binaries"] {
+                    if let Some(node) = acct.get(inner) {
+                        under(vec!["accounts".to_owned(), account.clone(), inner.to_owned()], node);
+                    }
+                }
+            }
+        }
+        paths.extend(self.given.markouts.iter().map(|(index, _)| vec!["markouts".to_owned(), index.to_string()]));
+        paths
+    }
+
+    /// Runs one unit of the command `input` holds from the witness's claim, on the state it gives, and gives the claim
+    /// after it with each side's weight.
+    /// Error cases:
+    /// - the witness does not decode, does not give the claim's root, or leaves out what its lists or the unit need
+    /// - a unit of an activation's count walk, or under a version before `V113`
+    /// - a unit read that the kind of leaf it reads does not allow, or whose answer the witness does not decide
+    /// - a unit that changes custody state
+    /// - as `Engine::step`
+    pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
+        if self.continuation.hash() != self.claim.continuation {
+            return Err(WitnessError::Continuation);
+        }
+        let mut engine = state::sparse_engine(&self.engine, &self.given)?;
+        // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the
+        // ones it gives are all there are.
+        if engine.counts_walk.is_some() {
+            return Err(WitnessError::Activation);
+        }
+        let checked = state::check(&engine, &self)?;
+        let frontier = engine.custody_checkpoint;
+        let (continuation, report) = engine.step(self.continuation, input)?;
+        reads::check(&engine, &report.reads.reads, &checked, &self.part)?;
+        // The exit terms count the finalised frontier's deposits too.
+        if engine.custody_checkpoint != frontier {
+            return Err(WitnessError::Custody);
+        }
+        let mut part = self.part;
+        let changes = engine.witness_changes(|account| checked.closure.contains(&account)).map_err(state::unwritten)?;
+        for (key, value) in changes {
+            part.write(&key, value).map_err(|OffPath(key)| WitnessError::Unwritable(key))?;
+        }
+        let claim = Claim { root: part.hash(), continuation: continuation.hash() };
+        Ok(Outcome { claim, continuation, weights: checked.weights, report })
+    }
+}
