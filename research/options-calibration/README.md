@@ -30,21 +30,20 @@ last 30 minutes. The house quotes each expiry from one smile of three parameters
 The study rebuilds that smile for every expiry from five years of one venue's option trades. From
 that history it measures the smile's bounds and steps, and the risk of the house's book. The values
 in [the proposal](#the-proposal) are for the owner to confirm. The owner decides the launch values.
-The production configuration, `config/production-genesis.toml`, holds none of the options values.
+The production configuration, `config/production-genesis.toml`, holds none of the values for the
+calls and puts.
 
 Volatilities and spreads are in vol points, one point being one percentage point of annualised
 volatility. A basis point (bps) is one hundredth of one percent.
 
-The house's net asset value (NAV) is what it is worth.
-
-A spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's options book for one hour
-without hedging, not for a day. That is the study's main finding. The house must therefore hedge its
-delta and gamma within the hour. Otherwise, a day's unhedged risk needs a spread that no client
-would pay.
+At the 99th percentile, a spread of 5.0 vol points for BTC and 6.5 for ETH covers the house's
+options book for one hour without hedging, not for a day. That is the study's main finding. Either
+the house hedges its delta and gamma within the hour, or a day's unhedged risk needs a spread that
+no client would pay.
 
 Delta and gamma measure the book's exposure to the spot's moves, as
 [the house's book](#the-houses-book-and-its-caps) describes. The proposed caps hold the loss at the
-99.9th percentile of a 24-hour window to 5% of NAV.
+99.9th percentile of a 24-hour window to 5% of the house's net asset value (NAV).
 
 The study also sizes yes/no bets on the same two markets, at daily and weekly expiries, and says why
 not hourly ones ([binary options](#binary-options)). It sizes these:
@@ -468,7 +467,7 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   estimates a bucket. A quote on that level needs its own table.
 - The shortest bucket, under half an hour to expiry, holds 43 BTC and 20 ETH estimates, and the tape
   is thin there. The weekly tails rest on 286 independent weeks and 102 Friday settlements.
-- A push's cost is the sweep of a visible book. The study makes three assumptions about pushes:
+- A push's cost is the sweep of a visible book. The study makes three assumptions:
   - the books refill at least once a minute;
   - a push that flips a strike moves the index a quarter of a rung;
   - a bad quote lasts a minute.
@@ -484,24 +483,20 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   bound each series' loss from the premiums that it collected, not a day's loss, which also takes
   the marks at its start. Against clients who trade on information, the caps give no bound on the
   day's loss.
-- The averaging inside an hour is a Brownian bridge on the core volatility. One noise serves every
-  kind of series that ends at an hour.
-- The strikes lie on the proposal's grids: round steps, the weekly step a multiple of the daily, and
-  the weekly grid shifted. They lie at one reference price, with the index's place against the
-  lattices drawn at random. The ladder is a fixed number of rungs, not the price's own steps along a
-  path.
-- A bet struck with under an hour left is quoted at the hourly ratio and floors, which were measured
-  at one hour.
-- A jump at a random moment inside an hour, and one after the cut-off, are not modelled. Each fill
-  draws its own point of the bridge.
-- The settlement average is taken over the log path. It differs from the arithmetic one by about a
-  basis point for an hour's move of 10%.
-- Together, five of these simplifications understate a daily bet's loss in its last hour:
-  - the Brownian bridge;
-  - the hourly ratio for a bet struck with under an hour left;
-  - the unmodelled jumps;
-  - the bridge point drawn for each fill;
-  - the log-path average.
+- **The model simplifies the last hours, and so understates a daily bet's loss in its last hour.**
+  It simplifies in these ways:
+  - The averaging inside an hour is a Brownian bridge on the core volatility. One noise serves
+    every kind of series that ends at an hour.
+  - The strikes lie on the proposal's grids: round steps, the weekly step a multiple of the daily,
+    and the weekly grid shifted. They lie at one reference price, with the index's place against
+    the lattices drawn at random. The ladder is a fixed number of rungs, not the price's own steps
+    along a path.
+  - A bet struck with under an hour left is quoted at the hourly ratio and floors, which were
+    measured at one hour.
+  - A jump at a random moment inside an hour, and one after the cut-off, are not modelled. Each
+    fill draws its own point of the bridge.
+  - The settlement average is taken over the log path. It differs from the arithmetic one by about
+    a basis point for an hour's move of 10%.
 - The series' own level, which the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
@@ -560,8 +555,10 @@ given in `results/ladder.json` (`spot_given`).
 
 A refresh takes effect from the next weekly's listing. Until then, the week's dailies keep the step
 with which they were listed. That step's window and ceilings hold only inside the band that it was
-derived for. Past the band's
-top, a push costs less than the ceiling was priced on.
+derived for.
+
+**Above the top of the band, a push costs less than the payout ceilings were priced on, so the
+ceilings no longer hold.**
 
 The pulls need the network and no key, at about three requests a second. Each stage is deterministic
 given the pulls, since the Monte Carlo seeds are fixed. The tests need no pulled data.
