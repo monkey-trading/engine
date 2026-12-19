@@ -1,10 +1,11 @@
 <!-- prose-check -->
 # Senior notes: coupon, tier boosts and cut notice
 
-The house is the account that takes the other side of every trade. Senior notes lend USDC to the
-house for a coupon. The junior equity is the house's net asset value (NAV) above what the notes are
-owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at the $30.5M liquidity
-floor. The notes take losses only after the junior equity is gone.
+This study proposes three of the senior notes' terms: the coupon, the tier boosts and the cut
+notice. The house is the account that takes the other side of every trade. Holders of senior notes
+lend USDC to the house for a coupon. The junior equity is the house's net asset value (NAV) above
+what the notes are owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at
+the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
 
 The production genesis, `config/production-genesis.toml`, is the configuration that the trading
 server starts from. This study proposes three of the notes' terms in it:
@@ -16,6 +17,12 @@ server starts from. This study proposes three of the notes' terms in it:
 A basis point (bps) is one hundredth of one percent. The study proposes a coupon of 6% a year, tier
 boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The production genesis
 sets these values. `results/proposal.toml` holds them in the genesis's format.
+
+k is the notes' claims as a multiple of the junior equity. The tranche is the notes as a whole, at
+most $91.5M at k = 3. The study runs two client flows. The cap study's flow is the flow of the
+[cap calibration](../cap-calibration/README.md). The target client's flow is the client flow that
+the [spread calibration](../spread-calibration/README.md) targets. A chained year is four 90-day
+simulated paths, run one after another.
 
 | Value | Proposed | In the genesis |
 |---|---|---|
@@ -31,15 +38,15 @@ sets these values. `results/proposal.toml` holds them in the genesis's format.
   to the protocol's 20%, the junior equity never goes below zero. The deepest shortfall below the
   floor is 29% of it, in a year with doubled volatility. The notes lose their first dollar only
   after a loss of $30.5M, which is 3.4 times that shortfall.
-- The coupon is a cost to the stakers at current flow, and a gain at higher flow. At k = 3 and tier
-  0, the notes add 0.6% to 2.0% a year to the house's income on their principal, at the target
-  client's flow and the cap study's. At four times that flow they add 17% to 65%, because the
-  exposure caps start to refuse trades.
+- The coupon is a cost to the stakers at the cap study's flow, and a gain at higher flow. At k = 3
+  and tier 0, the notes add 0.6% to 2.0% a year to the house's income on their principal, at the
+  target client's flow and the cap study's. At four times either flow they add 17% to 65%, because
+  the exposure caps start to reject trades.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
   that from the boost.
-- A cut notice of 56 days gives a holder 35 days after a vote is logged to ask to redeem and be paid
-  before the change applies.
+- Take a vote for a change that is worse for holders. A cut notice of 56 days gives a holder 35 days
+  after the vote is logged to ask to redeem, and be paid before the change applies.
 
 - [Results](#results): [the coupon](#the-coupon),
   [the stakers and the notes](#the-stakers-and-the-notes),
@@ -52,15 +59,16 @@ sets these values. `results/proposal.toml` holds them in the genesis's format.
 
 ## Results
 
-k is the notes' claims as a multiple of the junior equity. The launch design is k = 3, so the claims
-are at most $91.5M over a $30.5M floor. A held-back day is a day on which the junior equity ends
-below the floor, so that the epoch close distributes nothing. Each table named below is in
+The launch design is k = 3, so the claims are at most $91.5M over a $30.5M floor. Each staking
+period ends with a daily distribution. A held-back day is a day on which the junior equity ends
+below the floor, so that the day's distribution pays nothing. Each table named below is in
 `results/report.md`.
 
 ### The coupon
 
-The proposed coupon is the largest on the grid, up to the protocol's bound of 2,000 bps, below the
-first that any scenario refuses. A scenario refuses a coupon in three cases:
+The study tests a grid of coupons, up to the protocol's maximum of 2,000 bps. The proposed coupon is
+the largest on that grid below the first coupon that any scenario rejects. A scenario rejects a
+coupon in three cases:
 
 - the stakers keep less than 90% of the distributions that they would receive without it;
 - the share of years with a run of 14 or more held-back days rises by more than 5 points;
