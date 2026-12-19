@@ -325,7 +325,7 @@ tier 1 within 1,000 fills, and at most 0.2% reach tier 2. A separate draw of 4,0
 
 With the floor at half the year's markout spread, the same case gives 16% at the median market and
 19% at worst. The latency trader still reaches tier 1 at the 20-fill minimum on every crypto market.
-It carries 1.4 to 1.8 standard errors a fill at the proposed floor, the year's markout spread,
+It carries 1.4 to 1.8 standard errors a fill at the launch floor, the full year's markout spread,
 against 1.6 to 2.0 at half the year's spread.
 
 The study does not measure how long the host can hold an index still within the limits on a price's
