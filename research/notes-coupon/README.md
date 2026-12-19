@@ -1,18 +1,17 @@
 <!-- prose-check -->
 # Senior notes: coupon, tier boosts and cut notice
 
-This study proposes three of the senior notes' terms: the coupon, the tier boosts and the cut
-notice. The house is the account that takes the other side of every trade. Holders of senior notes
-lend USDC to the house for a coupon. The junior equity is the house's net asset value (NAV) above
-what the notes are owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at
-the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
+This study proposes three of the senior notes' terms. They are the coupon, the boost that each
+volume tier adds to the coupon, and the cut notice, the notice before a change that is worse for
+holders applies.
+
+The house is the account that takes the other side of every trade. Holders of senior notes lend USDC
+to the house for a coupon. The junior equity is the house's net asset value (NAV) above what the
+notes are owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at the $30.5M
+liquidity floor. The notes take losses only after the junior equity is gone.
 
 The production genesis, `config/production-genesis.toml`, is the configuration that the trading
-server starts from. The three terms are these:
-
-- the coupon;
-- the boost that each volume tier adds to the coupon;
-- the cut notice, the notice before a change that is worse for holders applies.
+server starts from.
 
 A basis point (bps) is one hundredth of one percent. The study proposes a coupon of 6% a year, tier
 boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The production genesis
@@ -261,13 +260,13 @@ later.
 launch-caps study's code prices every fill through the genesis's spread bands, at a volume tier's
 best-price size, and charges the launch fee curve.
 
-It runs at both ends of the tier range, as the launch-caps study does:
+`run.py sim` runs at both ends of the tier range, as the launch-caps study does:
 
 - every account at tier 0, a new wallet that pays the most spread and takes at most 20x;
 - every account at tier 3, which pays the least and takes the market's own leverage.
 
-It runs on the cap study's flow and on the target client's. Its sensitivities are these, each at
-both tiers:
+The simulation runs on the cap study's flow and on the target client's. Its sensitivities are these,
+each at both tiers:
 
 - a quarter of the target client's flow;
 - no hedged farming;
@@ -350,9 +349,9 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
   venue's, not the trading server's. The coupon rule is stated as a share of the stakers'
   distributions, so that it can be re-read at another flow. The coupon costs the stakers $4.5M a
   year. They keep 90% when their distributions with the notes and no coupon are at least $45M.
-- **Few paths.** Unswept runs use 500 paths and the sensitivities 200, so a chained year draws from
-  them and a loss rarer than a few in a thousand paths is not measured. The loss table under
-  [What the notes lose](#what-the-notes-lose) covers such a loss.
+- **Few paths.** Unswept runs use 500 paths, and the sensitivity runs use 200. A chained year draws
+  from these paths. A loss rarer than a few in a thousand paths is therefore not measured. The loss
+  table under [What the notes lose](#what-the-notes-lose) covers such a loss.
 - **Daily staking periods.** The tranche model measures the NAV at the end of each day, and the
   hourly dip is an allowance, not a path. The worst day in the study is a $6.3M loss, and the
   deepest shortfall leaves $21.6M of junior equity. The notes would lose only after an intraday fall
