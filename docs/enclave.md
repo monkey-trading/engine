@@ -118,11 +118,11 @@ first program, removes both before the trading server starts:
 A third file, `/data/frozen`, stays until the operator removes it. While the file exists, init
 starts the trading server with `--frozen`, and the trading server accepts no client request.
 
-The operator can move a trading server's state to a new log and a new vault. `/data/frozen` must be
-present every time a trading server on the old log starts in the final period before the move. The
-file keeps any client request from changing the old log before the new log carries its state. It
-must also be present every time a trading server on the new log starts, until that trading server
-opens to the public.
+The operator can move a trading server's state to a new log and a new vault. From the time the
+operator freezes the old log until the move, `/data/frozen` must be present every time a trading
+server on the old log starts. The file keeps any client request from changing the old log before the
+new log carries the old log's state. It must also be present every time a trading server on the new
+log starts, until that trading server opens to the public.
 
 ### Input that the launch measurement does not cover
 
@@ -392,8 +392,8 @@ The following parts of the trading server still read the wall clock:
 - alert timestamps.
 
 Once the first sample has arrived, the wall-clock time that these parts read stays within about 100
-milliseconds of the trading server's clock. The 100-millisecond limit holds however long the guest
-runs.
+milliseconds of the trading server's clock. The limit of about 100 milliseconds holds however long
+the guest runs.
 
 Each setting of the wall clock steps it, backwards as well as forwards. The alert outbox therefore
 retries an alert notification dated after the wall clock's time, instead of rejecting it. The outbox
