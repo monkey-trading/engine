@@ -48,9 +48,11 @@ year is four 90-day simulated paths, run one after another.
   the exposure caps start to reject trades.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
-  that from the boost.
+  that from the boost. The boosts are computed on that principal. As the coupon grows a holding past
+  it, the boost on the holding grows too.
 - Suppose that a vote passes a change that is worse for holders. A cut notice of 56 days gives each
-  holder 35 days after the vote is logged to ask to redeem and be paid before the change applies.
+  holder 35 days after the vote is logged to ask to redeem. A redemption asked for in that time
+  falls due before the change applies.
 
 - [Results](#results): [the coupon](#the-coupon),
   [the stakers and the notes](#the-stakers-and-the-notes),
@@ -226,8 +228,9 @@ distributions at the target client's flow at tier 0.
 
 A passed vote applies seven days after it is logged. While any note is outstanding, a change that is
 worse for holders then waits out the cut notice. It never takes effect before the last redemption
-already queued is due. A redemption is due 28 days after it is asked for. A holder who asks within
-`7 + cut - 28` days of the vote being logged is therefore paid before the change applies.
+already queued is due. A redemption is due 28 days after it is asked for. A redemption asked for
+within `7 + cut - 28` days of the vote being logged therefore falls due before the change applies.
+It is paid once house cash covers it, after the redemptions queued before it.
 
 | Cut notice | Days to ask after the vote is logged | Shortfall if the house earns nothing meanwhile |
 |---|---|---|
