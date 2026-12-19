@@ -19,12 +19,14 @@ boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The p
 sets these values. `results/proposal.toml` holds them in the genesis's format.
 
 k is the most that the notes' claims may be, as a multiple of the junior equity. The production
-genesis sets k to 0, so the notes are closed until a vote raises k. The study runs k = 3.
+genesis sets k to 0, so the notes are closed until a vote raises k. The notes are designed to open
+at k = 3, which a vote must set, and the study runs k = 3.
 
-The tranche is the notes as a whole, at most $91.5M at k = 3. The study runs two client flows. The
-cap study's flow is the flow of the [cap calibration](../cap-calibration/README.md). The target
-client's flow is the client flow that the [spread calibration](../spread-calibration/README.md)
-targets. A chained year is four 90-day simulated paths, run one after another.
+The tranche is the notes as a whole. At k = 3, it starts at $91.5M, three times the $30.5M floor,
+and its claims then grow as the coupon accrues. The study runs two client flows. The cap study's
+flow is the flow of the [cap calibration](../cap-calibration/README.md). The target client's flow is
+the client flow that the [spread calibration](../spread-calibration/README.md) targets. A chained
+year is four 90-day simulated paths, run one after another.
 
 | Value | Proposed | In the genesis |
 |---|---|---|
@@ -192,8 +194,9 @@ guard allows:
 
 The guarantee holds only for the terms the study runs. A vote may raise k to 5, or the coupon to its
 maximum of 20%. Every normal vote applies seven days after it is logged. A vote that raises the
-coupon helps holders, so it waits for no cut notice on top of those seven days. A vote that raises k
-is worse for holders. While any note is outstanding, such a vote also waits out the cut notice.
+coupon, and worsens no other term, helps holders. Such a vote waits for no cut notice on top of
+those seven days. A vote that raises k is worse for holders. While any note is outstanding, such a
+vote also waits out the cut notice.
 
 Raising k enlarges the largest holding, and raising the coupon enlarges the extra coupon on a
 holding. After either change, the proposed boosts are no longer safe against a holder of the whole
@@ -211,10 +214,10 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts start small for a reason. A vote that raises a boost applies seven days after it
-is logged, as every normal vote does. While any note is outstanding, a vote that cuts a boost also
-waits out the cut notice. The table can therefore be raised once the tranche is spread over many
-holders and no single holding is large.
+The proposed boosts start small for a reason. A vote that raises a boost, and worsens no other term,
+applies seven days after it is logged, as every normal vote does. While any note is outstanding, a
+vote that cuts a boost also waits out the cut notice. The table can therefore be raised once the
+tranche is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
@@ -253,9 +256,9 @@ later.
 
 ### The house
 
-`run.py sim` runs the cap calibration's hourly house model through `research/launch-caps`. That
-model prices every fill through the genesis's spread bands, at a volume tier's best-price size, and
-charges the launch fee curve.
+`run.py sim` runs the cap calibration's hourly house model through `research/launch-caps`. The
+launch-caps study's code prices every fill through the genesis's spread bands, at a volume tier's
+best-price size, and charges the launch fee curve.
 
 It runs at both ends of the tier range, as the launch-caps study does:
 
