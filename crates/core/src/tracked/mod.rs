@@ -20,12 +20,11 @@ mod queue;
 pub use queue::{Slot, TrackedQueue};
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
-/// no claim: an entry of a set it holds only part of, an account's bet holdings, a market's trailing-stop peaks or a
-/// pending markout (`witness`). The live engine holds every entry, so it never panics with one.
+/// no claim: an entry of a set it holds only part of, a market's trailing-stop peaks or a pending markout (`witness`).
+/// The live engine holds every entry, so it never panics with one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
     Entries,
-    Bets(crate::types::AccountId),
     Peaks(crate::types::MarketId),
     Markout,
 }

@@ -25,9 +25,22 @@ pub(crate) enum Unwritten {
 
 impl Engine {
     /// Every leaf the engine encodes but the exit terms, by key, as a root over it alone would hold them.
-    pub(crate) fn witness_leaves(&self) -> BTreeMap<B256, B256> {
+    /// Error cases:
+    /// - two entries the engine holds write one key, as a position at the senior notes' market beside a note holding,
+    ///   so that one would hide the other from the root
+    pub(crate) fn witness_leaves(&self) -> Result<BTreeMap<B256, B256>, B256> {
         let every = self.every_key();
-        self.witness_writes(&every).into_iter().filter_map(|(key, value)| value.map(|value| (key, value))).collect()
+        let mut leaves = BTreeMap::new();
+        let mut written = std::collections::BTreeSet::new();
+        for (key, value) in self.witness_writes(&every) {
+            if !written.insert(key) {
+                return Err(key);
+            }
+            if let Some(value) = value {
+                leaves.insert(key, value);
+            }
+        }
+        Ok(leaves)
     }
 
     /// The leaves the unit just run changed, as writes, clearing the record of what changed.

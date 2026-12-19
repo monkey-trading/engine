@@ -297,23 +297,25 @@ an index: load only the rule whose hint matches the current action.
   committed one); a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
   the stops they cover and its holders, a binary strike's its contracts' (read from `V113` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
-  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); bets, peaks and
-  pending markouts a witness leaves out end the step if read (`tracked::Missing`; each strike's holder index names an
-  account whose bets are left out, so a settlement reaching it reads them); the part of the tree (`witness/part.rs`,
-  `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step` checks the part
-  against the claim's root, every leaf the given engine encodes and every leaf the closure, the markets and the lists
-  need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`: whole, address-keyed,
-  market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan), writes the changes into
-  the part, refuses a custody change (#1870), a unit of the activation's count walk (`WitnessError::Activation`: no
-  root before `V113` bounds an account's orders or markouts, the owner's decision on #1868) and levels or open times
-  no leaf binds, and gives the claim after it with each side's weight; `witness::Builder` builds and widens a witness
-  from a whole engine, catching no panic, and `honest_lists` the list an honest side posts from a unit's reads, with
-  the peaks of each market read and the bets of every listed account; the activation writes each account's count leaf
-  one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes queue's tail is read
-  at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists, omissions, forged
-  witnesses refused by kind, the activation refused), `tests/read_classes.rs` and `mass_events_benchmark`'s
-  `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its kind's classes) and
-  `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts, `common::reads::prove_units`), and
+  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree
+  (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
+  checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
+  markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
+  whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
+  writes the changes into the part, refuses a custody change (#1870), a unit of the activation's count walk
+  (`WitnessError::Activation`: no root before `V113` bounds an account's orders or markouts, the owner's decision on
+  #1868) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
+  times with no position, levels whose leaf leaves out or confuses a field, from `V113` each carrying its sequence,
+  the activation giving older ones 0, and two entries at one leaf), and gives the claim after it with each side's
+  weight; `witness::Builder` builds and widens a witness from a whole engine, catching no panic, and `honest_lists`
+  the list an honest side posts from a unit's reads, with the peaks of each market read; the activation writes each
+  account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes
+  queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists,
+  omissions, forged witnesses refused by kind, the activation refused), `tests/read_classes.rs` and
+  `mass_events_benchmark`'s `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its
+  kind's classes) and `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts,
+  `common::reads::prove_units`), and
   `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,

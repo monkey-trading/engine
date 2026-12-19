@@ -9,8 +9,8 @@
 #   4. `engine replay --micro-steps --witness` runs every unit from V113 on again from a pruned witness of the list an
 #      honest side posts, padded with a genuine account and an address that holds none, to the whole replay's claim;
 #   5. witnesses missing an owner, an order, a position, a request nonce, a markout, a markout spread, a bet holding
-#      and a queued withdrawal are refused or reach the same claim, outside the activation's units, which only a whole
-#      witness proves;
+#      and a queued withdrawal are refused or reach the same claim, outside the activation's count walk, whose units a
+#      step refuses;
 #   6. the public log replays, and a restart recovers its root.
 # Passes with `PASS: every unit from V113 on runs from its pruned witness, and witnesses missing a member are refused`.
 set -euo pipefail

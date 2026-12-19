@@ -13,7 +13,7 @@
 //! the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! bet holding, a trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).
+//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
@@ -34,7 +34,7 @@ pub use view::Keep;
 
 pub use crate::tracked::Missing;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
@@ -97,14 +97,12 @@ pub struct Witness {
 }
 
 /// What a witness gives beside the engine's encoding: the committed sizes it fills the sets out to, the pending
-/// markouts at their indices, the accounts whose bets it leaves out with their counts, and the markets whose
-/// trailing-stop peaks it gives.
+/// markouts at their indices, and the markets whose trailing-stop peaks it gives.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Given {
     pub(crate) sets: SetCounts,
     pub(crate) markouts: Vec<(u64, Markout)>,
-    pub(crate) bets: BTreeMap<AccountId, u32>,
     pub(crate) peaks: BTreeSet<MarketId>,
 }
 

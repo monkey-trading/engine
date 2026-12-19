@@ -44,8 +44,6 @@ impl<'a> Builder<'a> {
             Listed::Key { .. } => None,
         });
         keep.accounts.extend(family(engine, addresses));
-        // An honest witness gives every listed account's bets, so no step from it reads bets it left out.
-        keep.bets.extend(keep.accounts.iter().copied());
         for account in keep.accounts.clone() {
             keep.markouts.extend(engine.markouts_of(account));
             // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes.
@@ -64,15 +62,6 @@ impl<'a> Builder<'a> {
                     Some((*index, (*engine.markouts).get(place)?.clone()))
                 })
                 .collect(),
-            bets: keep
-                .accounts
-                .iter()
-                .filter(|account| !keep.bets.contains(*account))
-                .filter_map(|account| {
-                    let count = (*engine.accounts).get(account)?.binaries.count();
-                    (count > 0).then(|| (*account, u32::try_from(count).expect("an account's bets are counted")))
-                })
-                .collect(),
             peaks: keep.peaks.clone(),
         };
         let encoding = engine.witness_encoding(&keep);
@@ -84,7 +73,7 @@ impl<'a> Builder<'a> {
         wanted.extend(keep.peaks.iter().map(|market| trail_peaks_key(*market)));
         // The leaves the witness's engine encodes and those its addresses need, as the step derives them.
         if let Ok(sparse) = crate::witness::state::sparse_engine(&encoding, &given) {
-            wanted.extend(sparse.witness_leaves().into_keys());
+            wanted.extend(sparse.witness_leaves().unwrap_or_default().into_keys());
             for account in &keep.accounts {
                 wanted.extend(crate::witness::state::account_keys(&sparse, *account));
             }

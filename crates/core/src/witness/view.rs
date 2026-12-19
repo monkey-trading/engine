@@ -36,8 +36,6 @@ pub struct Keep {
     pub markouts: BTreeSet<u64>,
     /// The markets whose trailing-stop peaks are given; every other market's are left out.
     pub peaks: BTreeSet<MarketId>,
-    /// The accounts whose bet holdings are given; every other account's are left out with their count.
-    pub bets: BTreeSet<AccountId>,
 }
 
 /// A keyed collection's entries whose keys `keep` holds, encoded as the map.
@@ -89,9 +87,8 @@ struct NotesView<'a> {
 }
 
 impl Engine {
-    /// The witness's encoding of this engine: the entries `keep` names, the accounts' with their bets left out but for
-    /// those `keep.bets` names, and every market with its trailing-stop peaks left out but for those `keep.peaks`
-    /// names. The queue's markouts are given apart, at their indices (`Witness`).
+    /// The witness's encoding of this engine: the entries `keep` names, and every market with its trailing-stop peaks
+    /// left out but for those `keep.peaks` names. The queue's markouts are given apart, at their indices (`Witness`).
     pub(crate) fn witness_encoding(&self, keep: &Keep) -> Vec<u8> {
         // Every field is named, so a field added to `Engine` fails to compile until a witness carries it.
         let Engine {
@@ -178,14 +175,7 @@ impl Engine {
             .accounts
             .iter()
             .filter_map(|id| (**accounts).get(id).map(|acct| (*id, acct)))
-            .map(|(id, acct)| {
-                let mut acct = acct.clone();
-                if !keep.bets.contains(&id) {
-                    let count = u32::try_from(acct.binaries.count()).expect("an account's bets are counted");
-                    acct.binaries.elide(id, count);
-                }
-                (id, acct)
-            })
+            .map(|(id, acct)| (id, acct.clone()))
             .collect();
         let markets: BTreeMap<MarketId, MarketState> = (**markets)
             .iter()

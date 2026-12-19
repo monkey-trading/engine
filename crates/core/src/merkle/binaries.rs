@@ -46,8 +46,7 @@ impl Engine {
             .iter()
             .filter(|&&(_, market)| (BINARY_ID_BASE..NOTES_MARKET).contains(&market))
             .map(|&(account, market)| {
-                let held = self.accounts.get(&account).and_then(|acct| acct.binaries.held().get(&market).copied());
-                let holding = held.map(|holding| json_hash(&holding));
+                let holding = self.binary_holding(account, market).map(|holding| json_hash(&holding));
                 LeafUpdate::hashed(binary_holding_key(account, market), holding)
             })
             .collect()

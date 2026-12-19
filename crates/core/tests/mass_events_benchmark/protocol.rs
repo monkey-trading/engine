@@ -96,7 +96,9 @@ fn mass_v113_activation_whole_and_unit_by_unit() {
     // The walk's units are refused from witnesses: no root before the activation bounds what they count.
     let mut behind = copy();
     let mut continuation = init();
-    continuation = behind.step(continuation.clone(), &input).expect("the activating unit").0;
+    while behind.protocol_version() < ProtocolVersion::V113 {
+        continuation = behind.step(continuation.clone(), &input).expect("a unit up to the activating one").0;
+    }
     behind.state_root();
     let (list, keep) = honest_lists(&behind, sequenced.ts, &UnitReads::default());
     let refused = Builder::new(&behind).prove(&continuation, &input, [list, Vec::new()], keep);

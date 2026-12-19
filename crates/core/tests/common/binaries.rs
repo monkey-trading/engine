@@ -21,7 +21,8 @@ pub fn params() -> BinaryParams {
 /// Writes `count` accounts into `h`'s engine through its encoding, the `n`th at `holder(n)`: each a copy of `template`,
 /// an account with no CFD position or resting order, with a balance of 1,000 and the holdings `holdings(n)` names in
 /// place of the template's. Each market's book counts them, and from `V113` its holders, and the holder and order
-/// indexes are rebuilt from the accounts. Their cash comes from nowhere and no command of `h`'s log credits them, so a replay does not hold them.
+/// indexes are rebuilt from the accounts. Their cash comes from nowhere and no command of `h`'s log credits them, so
+/// a replay does not hold them.
 pub fn write_holders(
     h: &mut Harness,
     template: AccountId,

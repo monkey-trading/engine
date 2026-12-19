@@ -8,6 +8,7 @@
 //! order (`Engine::write_next_counts`); until its walk ends an account past the walk's cursor has no leaf yet.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use alloy_primitives::B256;
 use alloy_sol_types::SolValue;
@@ -65,7 +66,7 @@ impl Engine {
         AccountCounts {
             orders: count(acct.orders.len()),
             markouts: count(self.markouts_of(account).count()),
-            bets: count(acct.binaries.count()),
+            bets: count(acct.binaries.len()),
         }
     }
 
@@ -113,9 +114,9 @@ impl Engine {
         let Some(walk) = self.counts_walk else { return false };
         // Each account the walk passes is read by key for its counts, so its reads name every account it passes, and a
         // step's witness gives those alone.
-        let after = walk.through.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+        let after = walk.through.map_or(Bound::Unbounded, Bound::Excluded);
         let next = (*self.accounts)
-            .range((after, std::ops::Bound::Unbounded))
+            .range((after, Bound::Unbounded))
             .map(|(account, _)| *account)
             .find(|account| !self.account_counts(*account).is_zero());
         match next {
@@ -133,7 +134,8 @@ impl Engine {
 
     /// From `V113`'s activation: sets each market's holders from the indexes of positions and bets, which touches every
     /// market, so each leaf takes its new encoding; records the peaks of each market that has any, for their own leaf;
-    /// and starts the walk over the accounts with orders, markouts or bets, if any has some.
+    /// gives sequence 0 to levels set before `V112`; and starts the walk over the accounts with orders, markouts or
+    /// bets, if any has some.
     pub(crate) fn start_witness_leaves(&mut self) {
         let holders: BTreeMap<MarketId, u32> = self
             .hot_indexes
@@ -149,6 +151,22 @@ impl Engine {
         }
         let peaked = self.peaked_markets();
         self.changed.peaks.extend(peaked);
+        // Every levels carries its sequence from here, so one form of them hashes to its leaf (`levels_bound`): levels
+        // set before `V112` take sequence 0, which a reopening reads as it read none.
+        let unsequenced: Vec<(AccountId, MarketId)> = (*self.accounts)
+            .iter()
+            .flat_map(|(id, acct)| {
+                acct.levels
+                    .iter()
+                    .filter(|(_, levels)| levels.sequence.is_none())
+                    .map(move |(market, _)| (*id, *market))
+            })
+            .collect();
+        for (account, market) in unsequenced {
+            let acct = self.accounts.get_mut(&account).expect("listed above");
+            acct.levels.get_mut(&market).expect("listed above").sequence = Some(0);
+            self.changed.positions.insert((account, market));
+        }
         let any = (*self.accounts).keys().any(|account| !self.account_counts(*account).is_zero());
         self.counts_walk = any.then_some(CountsWalk { through: None });
     }

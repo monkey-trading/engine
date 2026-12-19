@@ -1,7 +1,6 @@
 //! Trader accounts: cash, netted positions, and resting orders.
 
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,8 +10,7 @@ use crate::fixed::Rounding;
 use crate::levels::PositionLevels;
 use crate::params::NotionalWeighting;
 use crate::protocol::ProtocolVersion;
-use crate::tracked::{Missing, missing};
-use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
+use crate::types::{MarketId, Millis, OrderId, Side};
 
 /// One netted position per market, as on a CFD netting account. `qty` is
 /// signed: long > 0, short < 0.
@@ -112,75 +110,6 @@ pub struct RestingOrder {
     pub link: Option<OrderId>,
 }
 
-/// An account's holdings in binary markets, by market (`binary`). It encodes as the map. A micro-step's witness may
-/// leave them out of an account whose unit reads none, giving their count alone (`witness`): such an account's leaves
-/// count them, and any other read of them ends the step with no claim.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Bets {
-    held: BTreeMap<MarketId, Position>,
-    /// The account and how many holdings the witness left out; `None` but in a step.
-    #[serde(skip)]
-    elided: Option<(AccountId, u32)>,
-}
-
-impl Bets {
-    /// Whether the account holds none, for the encoding to leave them out.
-    pub fn is_empty(&self) -> bool {
-        self.held.is_empty() && self.elided.is_none()
-    }
-
-    /// How many holdings the account has, those a witness left out included.
-    pub fn count(&self) -> usize {
-        self.held.len() + self.elided.map_or(0, |(_, count)| count as usize)
-    }
-
-    /// The holdings held, for the state root, which writes only those a unit changed: none while a witness left
-    /// them out.
-    pub(crate) fn held(&self) -> &BTreeMap<MarketId, Position> {
-        &self.held
-    }
-
-    /// Whether a micro-step's witness left the holdings out.
-    pub(crate) fn is_elided(&self) -> bool {
-        self.elided.is_some()
-    }
-
-    /// Leaves `account`'s holdings out, keeping their count, as a micro-step's witness does.
-    pub(crate) fn elide(&mut self, account: AccountId, count: u32) {
-        self.held.clear();
-        self.elided = (count > 0).then_some((account, count));
-    }
-}
-
-impl Deref for Bets {
-    type Target = BTreeMap<MarketId, Position>;
-
-    /// The holdings; a read of holdings a witness left out ends the step.
-    fn deref(&self) -> &BTreeMap<MarketId, Position> {
-        if let Some((account, _)) = self.elided {
-            missing(Missing::Bets(account));
-        }
-        &self.held
-    }
-}
-
-impl DerefMut for Bets {
-    /// The holdings, for change; a change to holdings a witness left out ends the step.
-    fn deref_mut(&mut self) -> &mut BTreeMap<MarketId, Position> {
-        if let Some((account, _)) = self.elided {
-            missing(Missing::Bets(account));
-        }
-        &mut self.held
-    }
-}
-
-impl FromIterator<(MarketId, Position)> for Bets {
-    fn from_iter<I: IntoIterator<Item = (MarketId, Position)>>(iter: I) -> Self {
-        Bets { held: iter.into_iter().collect(), elided: None }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// Cash: deposits - withdrawals + realised PnL - fees - financing.
@@ -201,8 +130,8 @@ pub struct Account {
     /// From `V107`, the contracts held in binary markets, by market: a positive quantity is yes, a negative one no,
     /// at the yes price they were opened at (`binary`). Apart from `positions`, which every CFD rule reads. Left
     /// out of the encoding while empty.
-    #[serde(default, skip_serializing_if = "Bets::is_empty")]
-    pub binaries: Bets,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub binaries: BTreeMap<MarketId, Position>,
     /// EWMA of fill markouts in whole bps; see `ToxicityParams`. From `V11` it is the score rounded
     /// down, and `toxicity_fraction` holds the rest.
     pub toxicity_bps: i64,

@@ -35,7 +35,7 @@
 //!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`). From `V113`, kind 44 counts
 //!   an account's resting orders, pending markouts and open bet holdings (`address`) (`counts.rs`), kind 50 holds a
 //!   market's trailing-stop peaks (`uint32`) (`peaks.rs`), and the remaining state names the listed markets and the
-//!   size of each set a command counts, walks or tests for emptiness (`sets.rs`).
+//!   size of each set a command counts or tests for emptiness (`sets.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's

@@ -5,6 +5,7 @@ use engine_core::command::{Command, Sequenced};
 use engine_core::eip712::B256;
 use engine_core::machine::{CommandInput, Continuation};
 use engine_core::merkle::{account_key, market_key};
+use engine_core::notes::NOTES_MARKET;
 use engine_core::witness::{Builder, Keep, Listed, Part, Witness, WitnessError};
 use serde_json::{Value, json};
 
@@ -17,13 +18,8 @@ fn a_forged_witness_is_refused_by_the_check_it_breaks() {
     // The session's trail has fired; the owner, `funded_at`'s client, adds to its BTC short with a trail.
     open_with(&mut h, &Client::new(1), BTC, Side::Sell, "0.02", "99000", trailing(None, Some(100)));
     assert!(h.engine.accounts()[&owner].levels[&BTC].trail.is_some(), "the owner trails BTC");
-    h.engine.state_root();
-    let seq = h.engine.last_seq().map_or(0, |seq| seq + 1);
-    let sequenced = Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick };
-    let input = CommandInput::new(sequenced.clone(), None);
-    let continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
     let lists = [vec![Listed::Account(owner)], vec![Listed::Account(other)]];
-    let (honest, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, Keep::default()).unwrap();
+    let (honest, outcome, input) = next_tick(&mut h, lists);
     let (header, engine, part) = sections(&honest);
     assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
     let step = |header: &Value, engine: &Value, part: &[u8]| joined(header, engine, part).step(&input).err();
@@ -50,10 +46,13 @@ fn a_forged_witness_is_refused_by_the_check_it_breaks() {
     let accounts = forged["given"]["sets"]["accounts"].as_u64().unwrap();
     forged["given"]["sets"]["accounts"] = json!(accounts + 1);
     assert!(matches!(step(&forged, &engine, &part), Some(WitnessError::LeafMismatch(_))), "a committed size");
-    let mut forged = header.clone();
-    forged["given"]["bets"] = json!({ owner_key.clone(): 1 });
-    let bets = step(&forged, &engine, &part);
-    assert_eq!(bets, Some(WitnessError::LeafMismatch(account_key(owner))), "a count of bets left out");
+    // A CFD position and a bet share the position leaf, so each must name a market of its own kind.
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["binaries"] = json!({ "1": { "entry": "0.5", "qty": "1" } });
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "a bet at a CFD market");
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["positions"][NOTES_MARKET.to_string()] = json!({ "entry": "1", "qty": "1" });
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "a position at the notes");
     let mut forged = header.clone();
     forged["lists"][1] = json!([]);
     assert_eq!(step(&forged, &engine, &part), Some(WitnessError::Unlisted(other)), "an account no list names");
@@ -75,9 +74,48 @@ fn a_forged_witness_is_refused_by_the_check_it_breaks() {
     let mut forged = engine.clone();
     forged["accounts"][&owner_key]["levels"]["1"]["premium_tenth_bps"] = json!(5);
     assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "a trail's premium");
+    // A guaranteed stop's rate and its sequence hash alike when one stands in for the other, so every levels
+    // carries its sequence.
+    let mut forged = engine.clone();
+    let levels = forged["accounts"][&owner_key]["levels"]["1"].as_object_mut().unwrap();
+    assert!(levels.remove("sequence").is_some(), "the trail carries its sequence");
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "levels with no sequence");
+}
+
+#[test]
+fn a_position_written_at_a_note_holdings_leaf_is_refused() {
+    let mut h = governed(ProtocolVersion::LATEST, "90000000");
+    set_terms(&mut h, 1, terms(30_000));
+    let lp = holder(&mut h, 0x80, "10");
+    subscribe(&mut h, &lp, "10");
+    let (honest, outcome, input) = next_tick(&mut h, [vec![Listed::Account(lp.account)], Vec::new()]);
+    let (header, engine, part) = sections(&honest);
+    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let mut forged = engine.clone();
+    let positions = &mut forged["accounts"][&address(lp.account)]["positions"];
+    if positions.is_null() {
+        *positions = json!({});
+    }
+    positions[NOTES_MARKET.to_string()] = json!({ "entry": "1", "qty": "1" });
+    let refused = joined(&header, &forged, &part).step(&input).err();
+    assert!(
+        matches!(refused, Some(WitnessError::Malformed(_))),
+        "a position hidden behind a note holding: {refused:?}"
+    );
 }
 
 // ── Helpers ──
+
+/// The honest witness of a `Tick` after `h`'s log for `lists`, with what its first unit gives and its input.
+fn next_tick(h: &mut Harness, lists: [Vec<Listed>; 2]) -> (Witness, engine_core::witness::Outcome, CommandInput) {
+    h.engine.state_root();
+    let seq = h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let sequenced = Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick };
+    let input = CommandInput::new(sequenced.clone(), None);
+    let continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
+    let (witness, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, Keep::default()).unwrap();
+    (witness, outcome, input)
+}
 
 /// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON and the part's bytes.
 fn sections(witness: &Witness) -> (Value, Value, Vec<u8>) {

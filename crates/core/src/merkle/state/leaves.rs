@@ -88,7 +88,7 @@ impl Engine {
         updates.extend(holders.into_iter().map(|id| {
             let value = self.accounts.get(&id).map(|acct| {
                 let mut leaf = AccountLeaf::of(acct);
-                let mut markets: Vec<_> = acct.positions.keys().chain(acct.binaries.held().keys()).copied().collect();
+                let mut markets: Vec<_> = acct.positions.keys().chain(acct.binaries.keys()).copied().collect();
                 markets.sort_unstable();
                 // From `V95` an account's senior notes are a position at the notes' market, the highest id.
                 if self.note_position(id).is_some() {
@@ -178,7 +178,7 @@ impl Engine {
         updates.extend(self.binary_leaves(&changed.positions));
         updates.extend(changed.positions.iter().map(|&(id, market)| {
             let position = self.accounts.get(&id).and_then(|acct| {
-                acct.positions.get(&market).copied().or_else(|| acct.binaries.held().get(&market).map(exit_position))
+                acct.positions.get(&market).copied().or_else(|| acct.binaries.get(&market).map(exit_position))
             });
             let value = position.map(|position| (position_hash(&position), LeafValue::Position(position)));
             LeafUpdate::valued(position_key(id, market), value)

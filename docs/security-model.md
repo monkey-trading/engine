@@ -1450,27 +1450,20 @@ For each address in the union, the witness gives the following:
   notes and its counts.
 - Every position of the account, with the position's opening time and its take-profit and
   stop-loss levels. The account leaf counts the positions.
-- Every resting order and pending markout of the account. A leaf of its own, keyed by the address,
-  counts the account's resting orders, pending markouts and bet holdings. The witness must give as
-  many orders and markouts as that leaf counts.
-- The account's bet holdings, or only their number, as the next paragraphs describe.
+- Every resting order, pending markout and bet holding of the account. A leaf of its own, keyed by
+  the address, counts the three, and the witness must give as many of each as that leaf counts.
 
 The witness also gives every listed market's leaf and markout spread history, because every step
 reads them. It also gives the leaf of the remaining state. That leaf names every listed market and
-holds the size of each set that a step counts, walks or tests for emptiness. Each market's leaf
+holds the size of each set that a step counts or tests for emptiness. Each market's leaf
 counts the accounts that hold a position in the market. For a binary strike, it counts the accounts
 that hold the strike's contracts. A step that holds only some members of a set reads the set's
 size from one of these leaves.
 
-A witness may leave out three kinds of entry that a step does not read:
-
-- an account's bet holdings, whose number the account leaf still counts;
-- a market's trailing-stop peaks, whose stops the market leaf still counts;
-- the pending markouts of accounts that no list names.
-
-If a step reads an entry that the witness left out, the step ends without a result. A binary
-settlement treats an account whose bets were left out as a possible holder of every strike. The
-settlement therefore reads those bets, and ends, when it reaches that account.
+A witness may leave out two kinds of entry that a step does not read. It may leave out a market's
+trailing-stop peaks, whose stops the market leaf still counts, and the pending markouts of accounts
+that no list names. If a step reads an entry that the witness left out, the step ends without a
+result.
 
 The witness proves each part against the claim's root with the part of the state tree on the
 paths to its keys. A subtree off those paths that holds two or more leaves is given by its two
@@ -1478,9 +1471,12 @@ children's hashes. A subtree that holds a single leaf is given as that leaf. A l
 differently from a branch, so a witness cannot pass off a leaf as a whole subtree. Removing a
 neighbouring leaf moves the remaining leaf up exactly as the whole tree would.
 
-Every entry that a witness gives must be bound by a leaf in the root. A step therefore refuses
-levels or an opening time for a market in which the account holds no position. It also refuses
-levels in a form whose leaf would leave a field out, such as a trailing stop marked as guaranteed.
+Every entry that a witness gives must be bound by a leaf in the root. A position and a bet holding
+share one kind of leaf, and the account leaf counts them together. A step therefore refuses a
+position at a binary market or at the senior notes' market, and a bet at any other market. It also
+refuses levels or an opening time for a market in which the account holds no position. It refuses
+levels in a form whose leaf would leave a field out or would hash the same as another form, such as
+a trailing stop marked as guaranteed. It also refuses two entries that would write the same leaf.
 
 ### How each kind of leaf is read
 
@@ -1566,9 +1562,9 @@ require the step to refuse it with the error that names the forgery.
   and a step refuses each of these. No earlier root bounds which resting orders and pending
   markouts belong to an account, so no witness can show that it gives all of them. A log that
   starts under the current rules activates them at genesis, when there is no account to count.
-- A step that reads a bet holding, a trailing-stop peak or a pending markout that the witness left
-  out ends without a result instead of returning an error. Either way, no proof can be made from
-  that witness.
+- A step that reads a trailing-stop peak or a pending markout that the witness left out ends
+  without a result instead of returning an error. Either way, no proof can be made from that
+  witness.
 
 ## Sub-accounts
 

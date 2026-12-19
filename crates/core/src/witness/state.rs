@@ -18,7 +18,7 @@ use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
 use crate::tracked::TrackedQueue;
-use crate::types::AccountId;
+use crate::types::{AccountId, MarketId};
 use crate::witness::part::{OffPath, Part};
 use crate::witness::{Given, Listed, Witness, WitnessError};
 
@@ -31,14 +31,14 @@ pub(super) struct Checked {
 }
 
 /// The engine a witness gives: its encoding, with the pending markouts at their places in a queue as long as the
-/// committed one, the bets and peaks it leaves out marked so a read of them ends the step, each set's committed size,
-/// and its derived indexes rebuilt from what it holds.
+/// committed one, the peaks it leaves out marked so a read of them ends the step, each set's committed size, and its
+/// derived indexes rebuilt from what it holds.
 /// Error cases:
 /// - an encoding that is not an engine's, under a version before `V113` or after the latest
 /// - markouts in the encoding, or one outside the committed queue or given twice; a set holding more than its size
-/// - an account's levels or open time in a market it holds no position in, or levels whose leaf leaves a field out
-/// - bets or peaks left out of an account or market whose encoding holds some, or kept for a trailing stop whose
-///   market's peaks it leaves out
+/// - a position at a binary or the senior notes' market, a bet at any other market, an account's levels or open time
+///   in a market it holds no position in, or levels whose leaf leaves a field out
+/// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
 pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
     let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
     let mut engine: Engine = serde_json::from_slice(encoding).map_err(|e| WitnessError::Malformed(e.to_string()))?;
@@ -59,21 +59,18 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
         *slot = markout.clone();
     }
     engine.markouts = TrackedQueue::from_queue(queue);
-    // An account's levels and open times are leaves of its positions, and a levels leaf binds every field only in the
-    // forms the engine keeps, so the witness gives no other (`levels_bound`).
+    // A CFD position and a bet share the position leaf, which the account leaf counts across both, so each must name
+    // a market of its own kind; an account's levels and open times are leaves of its positions; and a levels leaf binds
+    // every field only in the forms the engine keeps (`levels_bound`). The witness gives no other entries.
+    let binary = |market: &MarketId| (*engine.markets).get(market).is_some_and(|held| held.spec.binary.is_some());
     for acct in (*engine.accounts).values() {
+        let cfd = |market: &MarketId| *market != NOTES_MARKET && !binary(market);
+        let misplaced = !acct.positions.keys().all(cfd) || !acct.binaries.keys().all(binary);
         let unbound =
             acct.levels.keys().chain(acct.opened_at.keys()).any(|market| !acct.positions.contains_key(market));
-        if unbound || !acct.levels.values().all(levels_bound) {
-            return Err(malformed("levels or an open time that no leaf binds"));
+        if misplaced || unbound || !acct.levels.values().all(levels_bound) {
+            return Err(malformed("a position, bet, levels or open time that no leaf binds"));
         }
-    }
-    for (&account, &count) in &given.bets {
-        let acct = engine.accounts.get_mut(&account).ok_or_else(|| malformed("bets of an account not given"))?;
-        if count == 0 || !acct.binaries.held().is_empty() {
-            return Err(malformed("bets both given and left out"));
-        }
-        acct.binaries.elide(account, count);
     }
     for (id, market) in engine.markets.iter_mut() {
         if !given.peaks.contains(id) {
@@ -156,7 +153,9 @@ pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, Witne
     if part.hash() != witness.claim.root {
         return Err(WitnessError::Root);
     }
-    let leaves = engine.witness_leaves();
+    let leaves = engine
+        .witness_leaves()
+        .map_err(|key| WitnessError::Malformed(format!("two entries the witness gives write leaf {key}")))?;
     for (key, value) in &leaves {
         match part.get(key) {
             Ok(Some(held)) if held == *value => {}
@@ -275,7 +274,7 @@ pub(super) fn account_keys(engine: &Engine, account: AccountId) -> Vec<B256> {
                 levels_key(account, *market),
             ]);
         }
-        for market in acct.binaries.held().keys() {
+        for market in acct.binaries.keys() {
             keys.extend([position_key(account, *market), binary_holding_key(account, *market)]);
         }
     }

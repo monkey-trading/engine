@@ -1,5 +1,5 @@
 //! From `V113`, what the remaining-state leaf commits about the sets the other leaves hold: the listed markets, by id,
-//! and the size of each set a command walks, counts or tests for emptiness. A micro-step's witness carries the members
+//! and the size of each set a command counts or tests for emptiness. A micro-step's witness carries the members
 //! a step reads and takes the rest of each set from here (`witness`): every market, since each step reads each
 //! market's leaves, and for the other sets their sizes, which a step that holds only some members reads as the whole
 //! set's.

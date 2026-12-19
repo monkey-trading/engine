@@ -11,8 +11,8 @@
 //!    replay reaches; it refuses the activation's count walk, which no root before it bounds, and units that change
 //!    custody state.
 //! 5. Witnesses each missing an owner, an order, a position, a request nonce, a markout, a markout spread, a bet holding
-//!    and a queued withdrawal are refused, or reach the same claim, outside the activation's units, which only a whole
-//!    witness proves.
+//!    and a queued withdrawal are refused, or reach the same claim, outside the activation's count walk, whose units a
+//!    step refuses.
 //! 6. The public log replays, and a restart recovers its root.
 
 use engine_core::binary::VolChange;

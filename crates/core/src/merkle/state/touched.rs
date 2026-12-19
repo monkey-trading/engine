@@ -213,7 +213,7 @@ impl crate::engine::Engine {
                     .collect(),
                 positions: accounts()
                     .flat_map(|(id, acct)| {
-                        acct.positions.keys().chain(acct.binaries.held().keys()).map(|market| (*id, *market))
+                        acct.positions.keys().chain(acct.binaries.keys()).map(|market| (*id, *market))
                     })
                     .collect(),
                 orders: accounts().flat_map(|(id, acct)| acct.orders.keys().map(|order_id| (*id, *order_id))).collect(),
