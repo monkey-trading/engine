@@ -12,12 +12,17 @@ const DAY: Millis = 86_400_000;
 /// A sequencer on a test clock over a new log in `dir`, its genesis run under the newest version its operator
 /// activates, the dev operator's pair or, with `hybrid` unset, its ECDSA key alone, trusted at the clock.
 fn start(dir: &Path, clock: &Arc<TestClock>, hybrid: bool) -> Sequencer {
+    start_in_segments(clock, hybrid, sequencer_config(dir, watch::channel(Manifest::default()).0))
+}
+
+/// `start`, over the log and its segments as `base` sets them.
+fn start_in_segments(clock: &Arc<TestClock>, hybrid: bool, base: SequencerConfig) -> Sequencer {
     let dev = dev_config().operator().unwrap();
     let cfg = SequencerConfig {
         clock: clock.clone(),
         genesis: genesis_commands(&dev_config().genesis),
         operator: engine_core::auth::Operator { pq_key_id: dev.pq_key_id.filter(|_| hybrid), ..dev },
-        ..sequencer_config(dir, watch::channel(Manifest::default()).0)
+        ..base
     };
     let mut seq = Sequencer::recover(
         cfg,
@@ -149,6 +154,79 @@ async fn a_promotions_cut_records_a_rollback_that_opens_every_window_and_a_cut_o
     crate::test_support::sealed_ticks(&whole, 6).await;
     crate::standby::keep_seal_rollback(&whole, last_command(&whole).0).unwrap();
     assert_eq!(crate::standby::pending_rollback(&whole).unwrap(), None, "a cut that drops nothing keeps no rollback");
+}
+
+/// A promotion's cut whose start was refused keeps a record that names no root. A later promoted start whose copy cut
+/// nothing, the log having gone on past that seal, removes the record, records no rollback and pages nothing.
+#[tokio::test]
+async fn a_refused_promotions_record_goes_at_a_later_promoted_start_that_cut_nothing() {
+    let dir = scratch_dir("seq-rollback-refused-promotion");
+    crate::test_support::sealed_ticks(&dir, 6).await;
+    let sealed = clean_seals(&dir);
+    let to = sealed[sealed.len() - 2];
+    crate::standby::keep_seal_rollback(&dir, to).unwrap();
+    crate::standby::cut_to_seal(&dir, to).unwrap();
+    let clock = Arc::new(TestClock::at(last_command(&dir).1 + 60_000));
+    let mut seq = recovered(&dir, &clock);
+    seq.sequence(Command::Tick).unwrap().unwrap();
+    seq.flush().unwrap();
+    let kept = crate::standby::pending_rollback(&dir).unwrap().expect("the refused start's record");
+    assert!(crate::standby::unnamed(&kept));
+    let tip = seq.engine.last_seq();
+    assert!(tip > Some(to), "the log went on past the seal");
+    let kept = crate::standby::named_rollback(&dir, kept, tip, || panic!("no root at another seq")).unwrap();
+    let before = commands(&log_entries(&dir)).len();
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    seq.resume_kept_rollback(&dir, kept).unwrap();
+    seq.flush().unwrap();
+    assert!(alerts.try_recv().is_err(), "nothing pages");
+    assert_eq!(commands(&log_entries(&dir)).len(), before, "no rollback is recorded");
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None);
+    assert!(seq.engine.rollback().is_none());
+}
+
+/// A record that a later rollback the log records replaces goes before any read of the log, which here no longer
+/// holds the segments up to the record's anchor, as the local window removes them.
+#[test]
+fn a_record_a_later_rollback_replaces_goes_before_any_read_of_the_log() {
+    let dir = scratch_dir("seq-rollback-superseded");
+    let clock = Arc::new(TestClock::at(START));
+    let segmented =
+        SequencerConfig { segment_commands: 4, ..sequencer_config(&dir, watch::channel(Manifest::default()).0) };
+    let mut seq = start_in_segments(&clock, true, segmented);
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let first = last_checkpoint(&dir);
+    seq.resume_after_rollback(first.clone()).unwrap();
+    for _ in 0..8 {
+        clock.advance(Duration::from_secs(60));
+        seq.trust(sample_around(clock.as_ref())).unwrap();
+        seq.sequence(Command::Tick).unwrap().unwrap();
+    }
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let second = last_checkpoint(&dir);
+    seq.resume_after_rollback(second.clone()).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(seq.engine.rollback().map(|held| held.checkpoint_seq), Some(second.checkpoint_seq));
+    crate::standby::mark_rollback(&dir, first.clone()).unwrap();
+    // The segments up to the one holding the first record's anchor leave the host.
+    let mut starts: Vec<u64> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().to_str()?.strip_suffix(".jsonl")?.parse().ok())
+        .collect();
+    starts.sort_unstable();
+    let holding = *starts.iter().rev().find(|start| **start <= first.checkpoint_seq).expect("a segment holds it");
+    assert!(starts.last() > Some(&holding), "a later segment stays");
+    starts.iter().filter(|start| **start <= holding).for_each(|start| {
+        std::fs::remove_file(dir.join(format!("{start:020}.jsonl"))).unwrap();
+    });
+    assert!(crate::standby::rollback_standing(&dir, &first).is_err(), "the log no longer holds the anchor");
+    let before = seq.engine.last_seq();
+    seq.resume_kept_rollback(&dir, first).unwrap();
+    seq.flush().unwrap();
+    assert_eq!(seq.engine.last_seq(), before, "nothing is sequenced");
+    assert_eq!(crate::standby::pending_rollback(&dir).unwrap(), None);
 }
 
 /// A sequencer on a test clock recovered from the log in `dir`, trusted at the clock.

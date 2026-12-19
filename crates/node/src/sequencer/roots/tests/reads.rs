@@ -1,6 +1,7 @@
 //! Proof reads answer only from a checkpoint the log holds durably: at once from a start whose tree is
-//! at the log's last checkpoint, and otherwise, as after a start whose tree is past it or after an
-//! activation that discards the tree, from the next checkpoint once its batch is durable.
+//! at the log's last checkpoint or keeps its version beside a root past it, and otherwise, as after a
+//! start whose tree is past it or after an activation that discards the tree, from the next checkpoint
+//! once its batch is durable.
 
 use engine_core::eip712::B256;
 use engine_core::protocol::ProtocolVersion;
@@ -56,6 +57,34 @@ async fn a_start_whose_tree_is_past_the_logs_last_checkpoint_answers_proofs_once
     assert_eq!(checkpoint.seq, paced);
     assert_at(running.account_proof(TRADER).await, &checkpoint);
 
+    let Stopped { ended, entries, .. } = running.stop().await;
+    ended.expect("the sequencer drains");
+    replay_trusted(&entries).expect("every checkpoint's root is the replay's");
+}
+
+/// A start whose tree keeps the log's last checkpoint beside a root of the tip past it, as a promoted start leaves it
+/// once it has taken its rollback's root, answers proofs at the checkpoint at once, and goes on from the tip's root.
+#[tokio::test]
+async fn a_start_whose_tree_keeps_the_logs_last_checkpoint_beside_a_root_past_it_answers_proofs_at_once() {
+    let mut node = Node::new("roots-read-kept-checkpoint", None);
+    node.seq.sequence(deposit(100, "roots-read-deposit")).expect("applies").expect("admitted");
+    node.seq.checkpoint().expect("checkpointed");
+    node.seq.sequence(deposit(50, "roots-read-later")).expect("applies").expect("admitted");
+    node.seq.flush().expect("the log flushes");
+    let entries = log_entries(&node.dir);
+    let last = (*checkpoints(&entries).last().expect("a checkpoint")).clone();
+    assert!(node.seq.last_seq() > Some(last.seq), "a command follows the checkpoint");
+    let tip = crate::sequencer::roots::root_beside_kept(&mut node.seq.engine);
+    let replayed = replay_trusted(&entries).expect("the log replays").engine.state_root();
+    assert_eq!(tip, B256::from(replayed), "the tip's root");
+    let paced = node.pace_next();
+    let mut running = node.run(Vec::new());
+    assert_at(running.account_proof(TRADER).await, &last);
+
+    running.submit(Command::Tick).await;
+    let checkpoint = running.checkpoint().await;
+    assert_eq!(checkpoint.seq, paced);
+    assert_at(running.account_proof(TRADER).await, &checkpoint);
     let Stopped { ended, entries, .. } = running.stop().await;
     ended.expect("the sequencer drains");
     replay_trusted(&entries).expect("every checkpoint's root is the replay's");

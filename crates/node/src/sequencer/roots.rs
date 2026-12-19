@@ -131,8 +131,9 @@ impl Sequencer {
     }
 
     /// Hands the engine's tree to the worker when the log is at `V9` or later and the engine holds
-    /// one, as at a start from a replayed log. Its version is released at once when the log holds a
-    /// checkpoint at its seq with its root, and otherwise waits for the next checkpoint's.
+    /// one, as at a start from a replayed log. The version of the log's latest checkpoint is released
+    /// at once when the tree keeps it, as its newest version or beside a newer root
+    /// (`root_beside_kept`); otherwise proofs wait for the next checkpoint's.
     /// Error cases:
     /// - the worker has stopped
     fn detach_tree(&mut self) -> anyhow::Result<()> {
@@ -141,12 +142,14 @@ impl Sequencer {
         }
         let Some(tree) = self.engine.detach_tree() else { return Ok(()) };
         let version = tree.newest().map(|version| (version.seq(), version.root()));
+        let logged = self.house.latest_checkpoint().map(|cp| (cp.seq, cp.root.clone()));
+        let held = logged.and_then(|(seq, root)| {
+            let kept = tree.at_seq(seq).map(|version| version.root());
+            kept.filter(|kept| format!("0x{}", hex::encode(kept)) == root).map(|kept| (seq, kept))
+        });
         self.roots.worker.install(tree)?;
         self.roots.detached = true;
-        let logged = self.house.latest_checkpoint().map(|cp| (cp.seq, cp.root.clone()));
-        if let Some((seq, root)) = version
-            && logged == Some((seq, format!("0x{}", hex::encode(root))))
-        {
+        if let Some((seq, root)) = held {
             self.roots.worker.release(seq, root)?;
         }
         info!(version = ?version.map(|(seq, _)| seq), "state tree handed to the root worker");
@@ -396,6 +399,17 @@ impl Sequencer {
         };
         self.roots.worker.read(read).context("forwarding a proof read")
     }
+}
+
+/// The state root of `engine` as it stands, committed as a version of its tree beside the versions the tree keeps,
+/// none of them released: the version of the log's latest checkpoint stays for the root worker to release as it
+/// takes the tree (`Sequencer::detach_tree`), so proofs answer at that checkpoint at once. An engine with no tree to
+/// hand over, before `V9`'s first root or after a decode, takes its root as `Engine::state_root` does.
+pub(super) fn root_beside_kept(engine: &mut engine_core::Engine) -> B256 {
+    let Some(mut tree) = engine.detach_tree() else { return B256::from(engine.state_root()) };
+    let (root, _) = engine.commit_inputs().apply(&mut tree);
+    engine.attach_tree(tree);
+    root
 }
 
 #[cfg(test)]

@@ -162,9 +162,9 @@ impl Follower {
         &mut self.replica
     }
 
-    /// The state root at the copy's tip.
+    /// The state root at the copy's tip, the last checkpoint's version kept for proofs (`LiveReplay::tip_root`).
     pub(crate) fn state_root(&mut self) -> B256 {
-        self.replica.state_root().into()
+        self.replica.tip_root()
     }
 
     /// Records the replica's anchor work at its tip when the copy holds no checkpoint entry there (see

@@ -26,6 +26,11 @@ const RECORD: &str = "rollback.json";
 /// replica (`named_rollback`): a record that still names none never stands.
 const ROOT_UNKNOWN: B256 = B256::ZERO;
 
+/// Whether `rollback` is a promotion's cut that names no root: one whose start never took it up, which never stands.
+pub(crate) fn unnamed(rollback: &Rollback) -> bool {
+    rollback.checkpoint_root == ROOT_UNKNOWN
+}
+
 /// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
 /// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
 /// drops no command. Read from the checkpoint's command on, as a takeover's cut is decided
