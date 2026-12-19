@@ -41,7 +41,8 @@ The page uses the following terms:
 - A position's **notional** is its value at the index price. A position's **margin** is the
   collateral that it requires. The initial margin is what opening the position requires.
 - The **size spread** rises in **spread bands** as a position's notional grows. Each band covers a
-  range of notional and has its own rate. The first band is the smallest range.
+  range of notional and has its own rate. The first band covers the smallest notionals, from zero up
+  to its upper limit.
 - The engine's **stress levels** widen spreads in fast markets. This page calls them the calm, the
   elevated and the top level. Each level sets a **stress minimum**, a part of the spread that the
   engine computes for every trade at that level, before any ceiling or rounding clamps the charge.
@@ -73,12 +74,13 @@ of the 34 ceilings, by at most 5 bps, and the floor absorbs the change in the ot
 ### Validation
 
 The study fixes its method on the first 78 weeks of data, and tests it on the last 24 weeks. A
-ceiling fitted on the first 78 weeks alone covers every market's need in the last 24 weeks, with the
-need measured at the same tail.
+ceiling fitted on the first 78 weeks alone covers every market's need in the last 24 weeks, with
+both needs taken at the 99th percentile of hourly moves.
 
-Single hours can still need more. BTC-USD's need exceeds that ceiling most often, in at most 0.2% of
-validation hours. The proposed ceiling uses the tails of both samples, whichever is larger. The
-validation sample therefore does not test the proposed ceiling independently.
+In individual validation hours, the need can exceed that calibration-only ceiling. BTC-USD's need
+exceeds it most often, in at most 0.2% of validation hours. The proposed ceiling uses the tails of
+both samples, whichever is larger. The validation sample therefore does not test the proposed
+ceiling independently.
 
 ### Cost to the trader
 
@@ -94,9 +96,10 @@ markets within the limit.
 
 ### Price gaps
 
-A price jump over a gap, a market closure or a futures roll is not a spread. Such a jump changes the
-position's margin and its risk of a close-out. `results/ceiling_effects.csv` shows that a spread on
-closing cannot make up for that jump.
+A price jump over a gap, a market closure or a futures roll is not a spread. Such a jump changes a
+position's profit or loss at once, and can take the position past its close-out level.
+`results/ceiling_effects.csv` shows that a higher spread on closing cannot cover the loss that such
+a jump leaves.
 
 Consider a 5% gap on EUR-USD, with no house capital. Compared with the charge at the ceiling, an
 uncapped charge of 105 bps for closing cuts the house's shortfall by a fifth to a third. The trader
@@ -223,14 +226,14 @@ that the sample has not seen.
 
 The study prices closing and reversing positions with two models in `execution.py`.
 
-`adjustment` models the pricing of the engine at commit
-[41a9ef4a52cb26ac592c5a0e372f610d8d1ba067](https://github.com/monkey-trading/engine/commit/41a9ef4a52cb26ac592c5a0e372f610d8d1ba067),
-which holds through protocol version V51. The rounding evidence uses this model.
+`adjustment` models the engine's pricing as it stood at commit
+[41a9ef4a52cb26ac592c5a0e372f610d8d1ba067](https://github.com/monkey-trading/engine/commit/41a9ef4a52cb26ac592c5a0e372f610d8d1ba067).
+That pricing applies through protocol version V51. The rounding evidence uses this model.
 
 - A trade that only reduces a position pays no size spread. It pays the stress minimum plus the
   account's toxicity add-on, and a close-out does not pay the add-on.
-- A reversal also pays the size spread on the part that opens. That cost is spread over the whole
-  fill, with the stress multiplier on that part only.
+- A reversal also pays the size spread on the part that opens. That cost is divided over the whole
+  quantity traded. Only that part is multiplied by the stress level's size multiplier.
 - Bands are in whole basis points. The model leaves out the ceilings themselves.
 
 `adjustment_v52` models the pricing of protocol version V52, which the reversal grid uses.
@@ -274,10 +277,11 @@ the charge down to zero.
 The Python tests and `crates/core/tests/close_spread_calibration.rs` both read these files. The
 files are research fixtures, kept apart from the protocol's reference logs.
 
-Charges round up at nine decimal places. A sell's price adjustment, the amount by which the spread
-moves its price from the index, stops one raw unit below the index. `Fill.spread_bps` reports the
-spread in whole basis points, truncated, so checking it alone can miss an excess of a fraction of a
-basis point. A ceiling must therefore limit the price adjustment in raw units.
+Charges round up at nine decimal places. A price adjustment is the amount by which the spread moves
+a trade's price away from the index. A sell's adjustment is at most the index less one raw unit, so
+a sell's price is never below one raw unit. `Fill.spread_bps` reports the spread in whole basis
+points, truncated, so checking it alone can miss an excess of a fraction of a basis point. A ceiling
+must therefore limit the price adjustment in raw units.
 
 ### The gap sweep
 
@@ -377,8 +381,8 @@ never fills forward, suppresses a gap or salvages part of a batch.
   trigger and the margin floors are in the pinned inventory. No result of the study changes with
   either setting.
 - No historical calibration guarantees future outcomes. A market with too thin a sample, or no
-  bootstrap interval, would be blocked: the study would propose no ceiling for it, and would take no
-  value from another market. No market is blocked in this sample.
+  bootstrap interval, would be blocked. The study would then propose no ceiling for that market, and
+  would not borrow a value from another market. No market is blocked in this sample.
 - A change to a price rule, a margin band or the hourly grid makes the results stale until the study
   is re-run.
 
