@@ -458,8 +458,8 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 
   The hourly check reads each hour as one jump, which overstates loss past the balance several times
   over for crypto's single positions. A standard at a horizon of minutes or an hour would make the
-  grid reach per-position margin for most hedged books. The groups would then drop out
-  (`sensitivity.csv`).
+  grid reach per-position margin for most hedged books. Some groups would then drop
+  out instead, as the indices do at one hour (`sensitivity.csv`).
 - **The study fits and judges on the same 102 weeks.** Loadings, shocks, floor shares and the
   weekend ratio use the whole window, and the weekend ratio uses the long history as well. The
   simulator runs on the same window. Only the loadings' halves are compared, and no out-of-sample
@@ -468,8 +468,8 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   at exactly its requirement. A move inside an hour that the close does not show goes unseen under
   both rules, because the bars' highs and lows are per market, not per book.
 
-  The simulator's weekend rows rest on about 100 events, and the metals' weekend residual on a
-  single observation.
+  The weekend results rest on about 100 weekend gaps, and the metals' weekend residual on a single
+  observation.
 - **The engine and the simulator differ over weekends and outages.** The two compare as
   follows.
   - Over a weekend gap, the simulator applies the weekend shocks. In the simulator, a market with no
@@ -531,9 +531,11 @@ python -I run.py sensitivity  # the groups stage at six standards (about 25 minu
 python -I -m pytest tests
 ```
 
-To refresh the inputs, run these two stages before `all`. `fetch` pulls the daily history again,
-and `derive` rewrites the committed `data/derived/daily_logclose.csv`. The results then follow the
-new data:
+`fetch` and `derive` rebuild the daily history; run them before `all` to refresh it. `fetch`
+downloads each source file that the gitignored `data/raw/` lacks, and skips a file already there.
+To pull every file again, first move `data/raw/` aside. `derive` then rewrites the committed
+`data/derived/daily_logclose.csv` and `data/derived/daily_sources.csv` from `data/raw/`, and the
+results follow the new data:
 
 ```shell
 python -I run.py fetch        # re-pulls the daily history (public sources; FRED by curl with `cosd`)
