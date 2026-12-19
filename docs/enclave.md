@@ -118,10 +118,10 @@ first program, removes both before the trading server starts:
 A third file, `/data/frozen`, stays until the operator removes it. While the file exists, init
 starts the trading server with `--frozen`, and the trading server accepts no client request.
 
-The operator can move a trading server's state to a new log and a new vault. The file must be
-present every time the trading server starts in the final period before its state moves. It must
-also be present every time a trading server on the new log starts, until that trading server opens
-to the public.
+The operator can move a trading server's state to a new log and a new vault. `/data/frozen` must be
+present every time that trading server starts before the move, so that no client request changes the
+old log before the new log carries its state. It must also be present every time a trading server on
+the new log starts, until that trading server opens to the public.
 
 ### Input that the launch measurement does not cover
 
@@ -162,8 +162,10 @@ time. The limits include the following:
 - the pace of sequenced time;
 - the age of a trusted time sample.
 
-`feeds.venues.max_delay` limits how far a venue connection's stream may run behind the connection's
-pings. Past that delay, the connection's quotes count as no quote.
+A venue connection's stream can fall behind its venue. The trading server measures that delay as the
+time since it sent the newest ping that the venue has answered in the stream.
+`feeds.venues.max_delay` is the longest that delay may be. Past it, the connection's quotes count as
+no quote.
 
 The pace of sequenced time is a floor under the sequencer's timestamps. It keeps sequenced time
 advancing at no less than 99% of monotonic time's rate, even when the clock that the sequencer reads
@@ -273,10 +275,9 @@ round. The next round still starts at its own fraction. The rounds' starts there
 across the fractions of a second, however the host delays the replies.
 
 The servers that the release configurations name sign whole seconds, rounded down. The times on
-which a sample's servers agree form the sample's interval. Each sample therefore places true time
-within the second that follows the middle of that interval. That second is the sample's second. On
-average, true time is half a second past the interval's middle. A sample's estimate of true time is
-therefore the middle of the sample's second.
+which a sample's servers agree form the sample's interval. Each sample's second is therefore the
+second that follows the middle of that interval. On average, true time is half a second past the
+interval's middle. A sample's estimate of true time is therefore the middle of the sample's second.
 
 #### How samples correct the clock
 
@@ -314,10 +315,10 @@ The agreed times therefore contain true time whenever the samples are honest. Th
 the fractions of a second at which the samples are taken, their cadence or the fitted rate.
 
 The clock slews towards the nearest time that lies within the agreed times, and within half a second
-of every agreed time. While the agreed times span more than half a second, that target is their
-central part. Once they span half a second or less, any time within them is a target. The clock is
-therefore slewed to within half a second of true time. It is at least as close to true time as a
-single sample's estimate.
+of every agreed time. While the agreed times span more than half a second, the times that qualify
+are a central part of them. Once they span half a second or less, every time within them qualifies.
+The clock is therefore slewed to within half a second of true time. A single sample's estimate meets
+the same half-second bound.
 
 A clock that slewed to each sample's estimate would chase the servers' rounding by hundreds of
 milliseconds. Instead, rounds that start across the second narrow the agreed times.
@@ -390,7 +391,7 @@ The following parts of the trading server still read the wall clock:
 - alert timestamps.
 
 Once the first sample has arrived, the wall-clock time that these parts read stays within about 100
-milliseconds of the trading server's clock. That holds however long the guest runs.
+milliseconds of the trading server's clock. The bound holds however long the guest runs.
 
 Each setting of the wall clock steps it, backwards as well as forwards. The alert outbox therefore
 retries an alert notification dated after the wall clock's time, instead of rejecting it. The outbox
@@ -410,9 +411,9 @@ chrony, holds the host's clock within 4 parts per million of true time.
 The cause is the TSC frequency that the guest kernel assumes:
 
 - The host's TSC runs at its nominal 2550 MHz. The host kernel calibrates it at 2550.002 MHz.
-- QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports the guest's TSC
-  frequency, GUEST_TSC_FREQ, as 2555 MHz.
-- Linux 6.18 takes the guest's TSC frequency to be GUEST_TSC_FREQ, reduced by the percentage
+- QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports a guest TSC frequency of
+  2555 MHz in the register GUEST_TSC_FREQ.
+- Linux 6.18 assumes that the guest's TSC runs at GUEST_TSC_FREQ, reduced by the percentage
   TSC_FACTOR. TSC_FACTOR is held in the SNP secrets page, a page of values that the firmware gives
   the guest.
 - TSC_FACTOR is 0.2% here. The kernel therefore reports `tsc: Detected 2549.890 MHz processor`.
