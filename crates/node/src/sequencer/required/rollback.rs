@@ -41,13 +41,23 @@ impl Sequencer {
     /// Records `rollback`, kept beside the log in `dir` since its cut, once it stands against the log this sequencer
     /// recovered (`standby::rollback_standing`), and removes the record once the log holds it, or when it does not
     /// stand: overtaken by a log that went on past its cut, as when its resumption came under a version that records
-    /// none, or refused, which only a host's change to it gives, under Warning `rollback_record_refused`.
+    /// none, or refused, which only a host's change to it gives, under Warning `rollback_record_refused`. A record the
+    /// log records, one a later rollback the log records replaces, and a promotion's that its start never named
+    /// (`standby::unnamed`) go before any read of the log, which may no longer hold their anchor.
     /// Error cases:
     /// - the log cannot be read, the record cannot be removed, or the engine refuses the resumption
     pub fn resume_kept_rollback(&mut self, dir: &Path, rollback: Rollback) -> anyhow::Result<()> {
         let checkpoint = rollback.checkpoint_seq;
         if records(&self.engine, &rollback) {
             info!(checkpoint, "the log records the rollback kept beside it");
+            return crate::standby::clear_rollback(dir);
+        }
+        if superseded(&self.engine, &rollback) {
+            info!(checkpoint, "a later rollback the log records replaces the one kept beside it");
+            return crate::standby::clear_rollback(dir);
+        }
+        if crate::standby::unnamed(&rollback) {
+            info!(checkpoint, "the promotion's cut kept beside the log names no root: its start never took it up");
             return crate::standby::clear_rollback(dir);
         }
         match crate::standby::rollback_standing(dir, &rollback)? {
@@ -85,6 +95,13 @@ pub(in crate::sequencer) fn refusal(events: &[Event]) -> Option<&str> {
         Event::AdminRejected { reason } | Event::RollbackRefused { reason } => Some(reason.as_str()),
         _ => None,
     })
+}
+
+/// Whether `engine` records a rollback its log resumed from at a later stamp than `rollback`'s anchor command: the log
+/// went on past that anchor, so `rollback` no longer describes it. A rollback still to be recorded follows every
+/// resumption its log holds, since its cut kept none after its anchor.
+fn superseded(engine: &Engine, rollback: &Rollback) -> bool {
+    engine.rollback().is_some_and(|held| held.resumed_at_ms > rollback.from_ms)
 }
 
 /// Whether `engine` records `rollback` as the last rollback its log resumed from.
