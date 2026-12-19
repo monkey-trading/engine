@@ -325,6 +325,34 @@ example
 ---
 \`\`\`"
 
+# An activation's rule takes the present tense; "brought" and "onwards" narrate.
+expect activation-brought 1 "1: protocol version told as history: V39 brought" "The activation of V39 brought new ids."
+expect activation-onwards 1 "1: protocol version told as history: V39 onwards" "Activating V39 onwards, ids are missing."
+# A defined reference link reads as its text.
+expect history-reference-link 1 "1: protocol version told as history: from V96" "Rules apply from [V96][versions].
+
+[versions]: versions.md"
+# Labels match as Markdown matches them, with their whitespace collapsed, and inside quotations.
+expect reference-label-spacing 0 "" "Read the [guide][don't   use].
+
+[don't use]: guide.md"
+expect reference-quoted-definition 0 "" "> Read the [guide][don't use].
+>
+> [don't use]: guide.md"
+# A link's title may hold parentheses.
+expect link-title-parentheses 0 "" "$twenty_nine [guide](guide.md \"A title (with words)\")."
+expect scope-in-above 0 "" "In V98 and above, accounts share one tier."
+# A fence line inside indented code opens no fence, so a later setext heading stays a heading.
+expect indented-fence-then-heading 0 "" "Text.
+
+    \`\`\`
+
+It can't
+==="
+expect nested-quoted-table 0 "" ">> Head one | Head two
+>> --- | ---
+>> isn't prose | row"
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
@@ -391,8 +419,9 @@ printf '# The prose-check marker\n\nFine.\n' > "$odd/heading.md"
 printf '<!-- This page documents the prose-check script. -->\n\nFine.\n' > "$odd/comment.md"
 printf '<!-- prose-checker -->\n\nFine.\n' > "$odd/longer.md"
 printf '<!-- check-prose -->\n\nFine.\n' > "$odd/reversed.md"
+printf '<!--- prose-check --->\n\nFine.\n' > "$odd/dashes.md"
 ln -s missing-target.md "$odd/dangling.md"
-git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md reversed.md dangling.md
+git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md reversed.md dashes.md dangling.md
 status=0
 (cd "$work" && python3 -I "$odd/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || status=$?
 if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^folder.md: cannot read" "$work/err" \
@@ -400,6 +429,7 @@ if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "
   && grep -q "^tight.md: the first line is not the marker" "$work/err" \
   && grep -q "^longer.md: the first line is not the marker" "$work/err" \
   && grep -q "^reversed.md: the first line is not the marker" "$work/err" \
+  && grep -q "^dashes.md: the first line is not the marker" "$work/err" \
   && ! grep -qE '^(heading|comment)\.md' "$work/err"; then
   echo "ok   unreadable pages and near markers are reported, and a heading or comment that names the check is not"
 else
