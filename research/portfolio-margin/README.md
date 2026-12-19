@@ -16,8 +16,9 @@ margin it has under per-position margin.
 
 The production configuration, `config/production-genesis.toml`, takes the study's loadings, floor
 shares and residual shocks for the FX, metals and US index groups. Its shocks are rounded up to
-whole basis points. Its grid uses one shock for each member at every time, including over a weekend
-gap. The study's weekend residual shocks therefore remain proposals.
+whole basis points. The engine applies those shocks to a different exposure than the study does, as
+[Limits](#limits) describes. Its grid uses one shock for each member at every time, including over a
+weekend gap. The study's weekend residual shocks therefore remain proposals.
 
 The engine uses the portfolio requirement only while the protocol parameters list offset groups.
 Under protocol version V81 ([version list](../../crates/core/src/protocol/versions.rs)) and later,
@@ -77,7 +78,8 @@ scale and the ratio the grids show, which is 0.112 to 0.122 at the 99.5th percen
 ### The proposed groups
 
 `results/proposal.toml` holds these values, with loadings in thousandths and shocks in tenths of a
-basis point, rounded up. In the study's model, a weekend shock replaces the normal one over a weekend gap.
+basis point, rounded up. In the study's model, a weekend shock replaces the normal one over a
+weekend gap.
 
 | Group | Floor share | Members and loadings | Residual shocks | Weekend residual shocks |
 | --- | --- | --- | --- | --- |
@@ -85,8 +87,8 @@ basis point, rounded up. In the study's model, a weekend shock replaces the norm
 | Metals | 0.8 | XAU-USD 0.61, XAG-USD 1.39 | 28.0, 12.2 bps | 309.1, 135.7 bps |
 | US indices | 0.7 | US500 0.96, US100 1.22, US30 0.82 | 5.6, 9.0, 14.3 bps | 40.2, 105.3, 104.9 bps |
 
-A residual shock is in units of return per unit of loading-weighted exposure: the member's residual
-quantile divided by its loading.
+A residual shock is in units of return per unit of loading-weighted exposure. It is the member's
+residual quantile divided by its loading.
 
 The study drops two candidate groups:
 
@@ -298,9 +300,10 @@ all of the flow hedged, leverage rises by 33%, 25% and 21%.
 
 ### Bounds for later changes
 
-`bounds.csv` fits the same groups at the 99.9th percentile, and over 5 minutes and one hour. A
-member's residual shock can rise before a hedged first-band pair needs per-position margin. It can
-rise to 3.6 times its proposed value in FX, 3.2 times in metals and 1.7 times in indices.
+`bounds.csv` fits the same groups at the 99.9th percentile, and over 5 minutes and one hour. Before
+a hedged pair at the first band needs per-position margin, a member's residual shock can rise to 3.6
+times its proposed value in FX. It can rise to 3.2 times in metals and 1.7 times in indices before
+the same point.
 
 The study proposes stricter bounds within which these parameters may later be moved:
 
@@ -382,9 +385,12 @@ open. Gaps across closures are read separately.
 
 The weekend values use the closures of 40 hours or more in the 102 weeks, about 100 weekends, so the
 99.5th percentile is close to the largest. Where the long daily history since 2016 has a wider tail
-than the window, the study raises the weekend values. It raises them by the ratio of that history's
-quantile of Friday-to-Monday close returns to the window's quantile. The ratio is 2.1 for indices
-and 1.25 for FX, and the metals are not raised.
+than the window, the study raises the weekend values. It raises each member's weekend residual by
+the ratio of that history's quantile of the member's Friday-to-Monday residual returns to the
+window's quantile.
+
+That ratio is 1.31 to 2.56 in FX and 1.36 to 2.14 in indices. The metals are not raised. The same
+ratio for a group's common move is 2.1 for indices and 1.25 for FX.
 
 ### The account simulator
 
@@ -396,7 +402,7 @@ market's bands without the tier floors, and a group closes together.
 
 At the start of a weekend gap, an account below its full requirement at the weekend values is
 closed. For a single position, only the unmatched part of a market with a weekend rate counts. Each
-leg pays the bands' spreads, and the 10% profit fee on its realised gain. An account that survives
+leg pays the bands' spreads, and the 10% profit fee on its realised profit. An account that survives
 the week is closed at its end on the same terms. Any loss past the balance is the house's.
 
 A weekend gap starts at the last open hour before a closure of 40 hours or more. Under the bands at
@@ -456,26 +462,33 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   both rules, because the bars' highs and lows are per market, not per book.
 - The weekend rows rest on about 100 events, and the metals' weekend residual on a single
   observation.
-- **The engine and the simulator differ over weekends and outages.**
-  - Over a weekend gap, the simulator applies the weekend shocks. A market with no weekend rate has
-    no requirement on its unmatched part.
-  - In the engine, each member keeps its normal residual shock over the gap. A market's weekend
-    margin would raise its bands for orders that increase a position, and for withdrawals, from two
-    hours before the gap until the market reopens. It would also apply at the gap's start.
-    Production sets no weekend margin, so its bands stay ordinary. The study's weekend results
-    therefore describe a configuration that production does not use.
-  - At initial bands, the engine gives a group no credit while a held member cannot trade, which
-    includes every weekend gap.
-    - The initial requirement uses initial bands. It applies to withdrawals and to every fill that
-      increases a position, a triggered working order included. It also applies to an order placed
-      directly that reduces a position but would raise the requirement.
-  - Whether such an order raises the requirement is judged with credit kept for a group whose held
-    member cannot trade. The order must then meet the initial requirement, which gives that group no
-    credit.
+- **The engine and the simulator differ over weekends and outages.** Each difference is one item
+  below.
+  - Over a weekend gap, the simulator applies the weekend shocks. In the simulator, a market with no
+    weekend rate has no requirement on its unmatched part.
+  - In the engine, each member keeps its normal residual shock over the gap.
+  - In the engine, a market's weekend margin would raise its bands for orders that increase a
+    position, and for withdrawals, from two hours before the gap until the market reopens. It would
+    also apply at the gap's start. Production sets no weekend margin, so its bands stay ordinary.
+    The study's weekend results therefore describe a configuration that production does not use.
+  - The engine's initial requirement applies to withdrawals and to every fill that increases a
+    position, a triggered working order included. It gives a group no credit while the account holds
+    a member that cannot trade, as over every weekend gap.
+  - The initial requirement also applies to an order placed directly that reduces a position but
+    would raise the requirement. Whether the order raises the requirement is judged with credit kept
+    for a group whose held member cannot trade.
   - A close-out is never rejected for margin. Working orders, take-profit and stop-loss levels and
-    close-all requests are exempt only when they reduce a position.
-  - The engine's close-outs still credit the group at the shut member's last price, as the simulator
-    does. The simulator's outage results therefore describe the engine's close-outs.
+    close-all requests are exempt from the initial requirement only when they reduce a position.
+  - The engine's close-outs credit the group at the shut member's last price, as the simulator does.
+    In that respect, the simulator's outage results describe the engine's close-outs. The residual
+    charges still differ, as the next item describes.
+- **The engine applies the residual shocks to notional.** The study applies each residual shock to a
+  member's loading-weighted exposure. The engine applies it to the member's notional, which is the
+  position's size times its price. The production configuration copies the study's shocks unchanged.
+
+  For a member with a loading below 1, the engine therefore charges more than the study. For a
+  member with a loading above 1, it charges less. For $10,000 of matched XAU-USD, the study charges
+  $17.08 and the engine $28, before the cost of closing.
 - **Not built or not run:**
   - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
@@ -505,6 +518,10 @@ python -I run.py all          # horizon, comove, groups, coverage, checks, outag
 python -I run.py sensitivity  # the groups stage at six standards (about 25 minutes)
 python -I -m pytest tests
 ```
+
+To reproduce the results, first check out the commit that [Method](#method) names. The study reads
+each market's weekend margin from `config/production-genesis.toml`, and later commits set no weekend
+margin there.
 
 `pm/model.py` holds the requirement, `pm/groups.py` the floor shares and groups, `pm/sim.py` the
 account simulator and `pm/extra.py` the crisis days, alternatives, bounds and outages. Each stage
