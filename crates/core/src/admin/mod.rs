@@ -15,7 +15,7 @@ use crate::command::{AdminCommand, AdminRequest};
 use crate::deposits::legacy_chain_reference;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
-use crate::params::{DEFAULT_MAX_RESTING_ORDERS, MAX_BENCHMARK_BPS};
+use crate::params::DEFAULT_MAX_RESTING_ORDERS;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
@@ -42,7 +42,8 @@ impl Engine {
     ///   in force can be reached at, from `V14`, once any benchmark has a rate, that lists a
     ///   market, or moves one, onto a benchmark with none, with futures contracts before `V21`, or
     ///   that `MarketState::relisted` refuses for a listed market
-    /// - `SetBenchmarkRate` outside ±10000 bps a year, or from `V46` a rate the cap refuses
+    /// - `SetBenchmarkRate` outside ±10000 bps a year, or from `V46` a rate the cap refuses, or from `V114` a name
+    ///   past `MAX_BENCHMARK_NAMES` kept
     /// - `SetStressFloor` before parameters are set, at a level that does not exist, for an unknown
     ///   market, or from `V46` above level 1
     /// - `SetReduceOnly` for an unknown market, or for every market before `V8`
@@ -109,11 +110,15 @@ impl Engine {
     ///   notice or a vote (`Engine::check_listing_change`)
     /// - from `V113`, `UpsertMarket` listing a new market when `MAX_LISTED_MARKETS` markets that are not binary
     ///   strikes are listed (`Engine::check_listing`)
+    /// - from `V114`, any command carrying a collection or string past its cap (`AdminCommand::check_bounds`)
     ///
     /// A `voted` command is a passed vote's, whose seven days' notice replaces the parameter, markup
     /// and ceiling notices. From `V56` new parameters and listings set the baseline, and the values in
     /// force stay the stricter of it and the restrictions (`governance`).
     pub(crate) fn admin(&mut self, cmd: &AdminCommand, voted: bool, events: &mut Events) -> Result<(), String> {
+        if self.protocol_version >= ProtocolVersion::V114 {
+            cmd.check_bounds()?;
+        }
         match cmd {
             AdminCommand::ScheduleCorporateAction(action) => self.schedule_corporate_action(action, voted, events)?,
             AdminCommand::SetAccessPolicy(policy) => {
@@ -167,18 +172,7 @@ impl Engine {
             AdminCommand::UpsertMarket(spec) => self.upsert_market(spec, voted, events)?,
             AdminCommand::RelistMarkets { specs } => self.relist_markets(specs, voted, events)?,
             AdminCommand::SetBenchmarkRate { benchmark, annual_bps } => {
-                if !(-MAX_BENCHMARK_BPS..=MAX_BENCHMARK_BPS).contains(annual_bps) {
-                    return Err(format!("benchmark rate {annual_bps}bps out of range"));
-                }
-                self.check_undated_benchmark_rate(benchmark, *annual_bps)?;
-                self.benchmarks.insert(benchmark.clone(), *annual_bps);
-                if self.protocol_version >= ProtocolVersion::V18 {
-                    let date = self.benchmark_date(self.now);
-                    self.benchmark_history
-                        .entry(benchmark.clone())
-                        .or_default()
-                        .insert(date, crate::Fixed::from_bps(*annual_bps));
-                }
+                self.set_benchmark_rate(benchmark, *annual_bps)?
             }
             AdminCommand::SetBenchmarkRates(batch) => self.set_benchmark_rates(batch)?,
             AdminCommand::SetStressFloor { market, level } => {
@@ -361,6 +355,8 @@ impl Engine {
                 self.start_rule_sets(*version);
                 let counts_office = self.protocol_version < ProtocolVersion::V50 && *version >= ProtocolVersion::V50;
                 let inherits_office = self.protocol_version < ProtocolVersion::V83 && *version >= ProtocolVersion::V83;
+                let relays = (self.protocol_version < ProtocolVersion::V114 && *version >= ProtocolVersion::V114)
+                    .then_some(self.protocol_version);
                 self.set_protocol_version(*version);
                 // Rules before `V47` record no candidate, so one an election already seated is seated before
                 // any time counts.
@@ -370,6 +366,9 @@ impl Engine {
                 }
                 if inherits_office {
                     self.inherit_time_in_office();
+                }
+                if let Some(from) = relays {
+                    self.activate_relayout(from);
                 }
                 if *version >= ProtocolVersion::V26 {
                     self.hot_indexes = None;

@@ -47,6 +47,7 @@ pub const SESSION_KEY_REFILL_MS: Millis = 60 * 60 * 1000;
 
 /// The session keys one account registered, and how many distinct keys it has introduced.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccountSessionKeys {
     /// The live registrations, pruned of expired and revoked keys by each registration.
@@ -66,6 +67,7 @@ pub struct AccountSessionKeys {
 /// An account's budget of new session-key addresses, refilling one per [`SESSION_KEY_REFILL_MS`]
 /// of sequenced time up to [`MAX_SESSION_KEY_REGISTRATIONS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IntroductionBudget {
     /// Addresses that may be introduced as of `refilled_at`; at most the capacity.
@@ -100,6 +102,7 @@ impl IntroductionBudget {
 /// A session key registered for an account, as the state tree holds it. The key's next request
 /// nonce lives in `Engine::request_nonces` under the key's address, as every signer's does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SessionKey {
     /// The sequenced time at and before which the key's requests run; later ones refuse as

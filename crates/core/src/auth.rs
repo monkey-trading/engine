@@ -36,6 +36,7 @@ pub const MAX_EXPIRY_AHEAD_MS: Millis = 5 * 60 * 1000;
 
 /// How a log authorises client requests from `V3`. Recorded once, so a replay needs only the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientAuth {
     /// Anyone may act for any account. Development logs only.
@@ -60,6 +61,7 @@ pub(crate) enum RequestScope {
 /// vault `vault` on chain `chain_id`. Recorded once, so a replay needs only the log. From `V108` it also
 /// names its ML-DSA-65 key's id, the second half of the pair that signs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Operator {
     pub address: AccountId,
@@ -75,6 +77,7 @@ pub struct Operator {
 /// sequenced time the request itself is accepted at. A limit or stop order it places rests until it
 /// fills or is cancelled.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RequestAuth {
     pub nonce: u64,

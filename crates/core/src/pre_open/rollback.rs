@@ -14,6 +14,7 @@ use crate::types::{MarketId, Millis};
 /// The checkpoint a log was cut back to and the sequenced time the cut dropped: from the checkpoint's stamp, the
 /// state the log resumes from, to the stamp of the last command dropped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Rollback {
     pub checkpoint_seq: u64,
@@ -24,6 +25,7 @@ pub struct Rollback {
 
 /// The last rollback the log resumed from, and the sequenced time it resumed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RollbackRecord {
     pub checkpoint_seq: u64,

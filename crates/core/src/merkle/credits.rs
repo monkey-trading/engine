@@ -24,6 +24,7 @@ const UNFINALISED_CREDIT: u8 = 35;
 /// principal through it: its value binds the deposit id, beneficiary, payer and amount as a pending
 /// deposit's leaf does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UnfinalisedCreditProof {
     pub seq: u64,
@@ -37,6 +38,7 @@ pub struct UnfinalisedCreditProof {
 /// The receipt the last root holds at a vault deposit id, with its proof, as the vault's
 /// `refundReceipt` takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptProof {
     pub seq: u64,
@@ -51,6 +53,7 @@ pub struct ReceiptProof {
 /// Which leaf a receipt the root holds at a vault deposit id has: from `V77` a held deposit's (a
 /// receipt-backed one's), a pending deposit's, or an unfinalised credit's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptKind {
     Held,

@@ -19,6 +19,7 @@ const NODE_TAG: &[u8] = b"engine.binary_payout.node.v1";
 /// What one holder was paid when a strike settled, as the settlement derives it (`Engine::take_derived`). The history
 /// lists it as `Event::BinaryPayout`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct BinaryPayoutRow {
     pub account: AccountId,
     pub market: MarketId,
@@ -30,6 +31,7 @@ pub struct BinaryPayoutRow {
 /// One holder's payout at one strike's settlement, with the path from its leaf to the root the strike's
 /// `BinarySettled` logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinaryPayoutProof {
     pub account: AccountId,

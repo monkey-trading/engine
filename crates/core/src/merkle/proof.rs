@@ -19,6 +19,7 @@ use crate::types::{AccountId, MarketId};
 /// An account's leaf with its proof, the leaf and proof of each of its positions, and those of
 /// each market it holds a position in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccountProof {
     /// The seq of the last command applied when the root was computed.
@@ -46,6 +47,7 @@ pub struct AccountProof {
 /// The proof that one of an account's positions holds no take profit or stop loss: its levels' key
 /// has no leaf, the place it would take being empty or held by `other`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NoLevelsProof {
     pub market: MarketId,
@@ -58,6 +60,7 @@ pub struct NoLevelsProof {
 
 /// The take profit and stop loss of one of an account's positions with their proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LevelsProof {
     pub market: MarketId,
@@ -68,6 +71,7 @@ pub struct LevelsProof {
 
 /// One of an account's positions with its proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PositionProof {
     pub market: MarketId,
@@ -78,6 +82,7 @@ pub struct PositionProof {
 
 /// An account's cumulative MONKEY entitlement with its proof, as the vault's claim takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EntitlementProof {
     /// The seq of the last command applied when the root was computed.
@@ -94,6 +99,7 @@ pub struct EntitlementProof {
 /// An account's cumulative USDC distribution with its proof, as the vault's `claimDistribution`
 /// takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DistributionProof {
     /// The seq of the last command applied when the root was computed.
@@ -109,6 +115,7 @@ pub struct DistributionProof {
 
 /// A market's leaf with its proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MarketProof {
     pub market: MarketId,

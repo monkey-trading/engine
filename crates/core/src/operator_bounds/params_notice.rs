@@ -16,6 +16,7 @@ use crate::volume_tier::VolumeTier;
 /// The operator's notice of new rates: each named value may take effect in a `SetParams` from
 /// `effective_at` on, once.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ParamsNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +60,7 @@ pub struct ParamsNotice {
 /// The stress parameters, which together decide when a market reaches a level and how long it is
 /// held there: the levels with their spreads and triggers, the move window and the cooldown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StressSettings {
     pub levels: Vec<StressLevel>,

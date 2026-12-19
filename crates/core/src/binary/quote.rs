@@ -25,7 +25,8 @@ impl Engine {
         self.binaries.levels.get(&underlying)
     }
 
-    /// The underlyings an operator has ever set a volatility level for, in id order.
+    /// The underlyings an operator has set a volatility level for, in id order: from `V114` only those the parameters
+    /// or a listed series still name.
     pub fn binary_vol_markets(&self) -> impl Iterator<Item = MarketId> + '_ {
         self.binaries.levels.keys().copied()
     }

@@ -17,6 +17,7 @@ pub(crate) const MAX_MARKOUT_BPS: i64 = 1_000;
 
 /// A fill waiting to be marked against the index once its horizon has passed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub(crate) struct Markout {
     pub due: Millis,
     pub account: AccountId,

@@ -163,7 +163,11 @@ impl Engine {
     /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
+    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`).
     fn early(&mut self, run: &mut Run<'_>) -> Flow {
+        if self.relayout.is_some() {
+            return self.relayout(run);
+        }
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
@@ -186,13 +190,29 @@ impl Engine {
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
             self.check_filled_accounts(None, &mut run.events);
             run.events.extend(early_outcome.take());
-            return Flow::Done;
+            // From `V114` its activation moves the collections that take leaves of their own next, one a unit.
+            return if self.relayout.is_some() { Flow::More } else { Flow::Done };
         }
         if run.program.locals.notes_behind {
             self.defer_notes_catch_up(&mut run.events, early_outcome.take());
             return Flow::Done;
         }
         Flow::Next
+    }
+
+    /// From `V114`'s activation, in the units of its phase after the one that activates it, moves each entry of the
+    /// collections that take leaves of their own into its leaf, one a unit, and ends the command once the last has
+    /// moved (`merkle::relayout`). The last moved is the engine's, which the root commits, so the frame holds no cursor.
+    fn relayout(&mut self, run: &mut Run<'_>) -> Flow {
+        while let Some(more) = self.relayout_next() {
+            if !more {
+                return Flow::Done;
+            }
+            if run.stepping {
+                return Flow::More;
+            }
+        }
+        unreachable!("a relayout under way moves an entry")
     }
 
     /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of
@@ -254,6 +274,13 @@ impl Engine {
         let events = &mut run.events;
         let early_outcome = &mut run.program.locals.early_outcome;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
+        // From `V114` a command carrying a string past its cap is refused before it acts (`bounds`).
+        if self.protocol_version >= ProtocolVersion::V114
+            && let Some(reason) = run.cmd.cmd.input_breach()
+        {
+            events.push(Event::InputRefused { reason });
+            return Flow::Next;
+        }
         if self.access_dispatch(&run.cmd.cmd, events) {
             // The access-screened commands and the V24 raw-funding wraps are handled.
             return Flow::Next;

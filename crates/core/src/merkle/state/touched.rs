@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use alloy_primitives::B256;
 
+use crate::merkle::Relaid;
 use crate::types::{AccountId, MarketId, OrderId};
 
 /// Changes since the last root that no tracked map records. Positions change only in `book`,
@@ -14,6 +15,8 @@ pub(crate) struct Changed {
     pub(crate) markouts: BTreeSet<u64>,
     pub(crate) positions: BTreeSet<(AccountId, MarketId)>,
     pub(crate) orders: BTreeSet<(AccountId, OrderId)>,
+    /// From `V114`, the entries of the collections in leaves of their own, which wait for the root.
+    pub(crate) relaid: BTreeSet<Relaid>,
 }
 
 /// What computing a state root hashed.
@@ -149,6 +152,7 @@ impl crate::engine::Engine {
             + self.changed.markouts.len()
             + self.changed.positions.len()
             + self.changed.orders.len()
+            + self.changed.relaid.len()
     }
 
     /// Drops the record of what changed since the last root, for an engine that never computes a
@@ -204,6 +208,7 @@ impl crate::engine::Engine {
                     })
                     .collect(),
                 orders: accounts().flat_map(|(id, acct)| acct.orders.keys().map(|order_id| (*id, *order_id))).collect(),
+                relaid: self.every_relaid(),
             },
         }
     }
@@ -243,7 +248,7 @@ impl Touched {
             corporate_refs,
             note_holdings,
             note_queue,
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, relaid },
         } = other;
         self.eligibility.extend(eligibility);
         self.holds.extend(holds);
@@ -277,6 +282,7 @@ impl Touched {
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
+        self.changed.relaid.extend(relaid);
     }
 }
 
@@ -352,7 +358,7 @@ impl crate::engine::Engine {
             note_holdings,
             note_queue,
             markets: BTreeSet::new(),
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, relaid: BTreeSet::new() },
         }
     }
 
@@ -389,7 +395,7 @@ impl crate::engine::Engine {
             corporate_refs,
             note_holdings,
             note_queue,
-            changed: Changed { markouts, positions, orders },
+            changed: Changed { markouts, positions, orders, relaid },
         } = touched;
         self.eligibility.touched_mut().extend(eligibility);
         self.held_deposits.touched_mut().extend(holds);
@@ -425,6 +431,7 @@ impl crate::engine::Engine {
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
+        self.changed.relaid.extend(relaid);
     }
 }
 

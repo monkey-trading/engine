@@ -62,6 +62,7 @@ const ONE_BPS: i64 = 10_000;
 /// The multiples of a market's minimum distance that apply at its stress levels 1 and 2, in bps of it (10,000 is
 /// 1x); level 0 takes the minimum distance, and a level above 2 the level 2 multiple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StressMultiples {
     pub level_1_bps: i64,
@@ -81,6 +82,7 @@ impl StressMultiples {
 
 /// What a market offers guaranteed stops at. Left out of a listing's encoding while unset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GuaranteedStopSpec {
     /// The premium, in tenths of a bp of the position's notional at the stop's level.

@@ -232,6 +232,29 @@ an index: load only the rule whose hint matches the current action.
   position leaf at its market, yes at entry 0 and no at entry 1, so the vault's exit values it at the yes mid, and a leaf
   of kind 43 of its own binds its price (`merkle/binaries.rs`); `Engine::binary_quote`, `binary_capacity` and
   `binary_standings` are the reads (`reads.rs`); `tests/binaries.rs` and `tests/binaries/`),
+  from `V114` size caps (`bounds/`: every collection and string a listing, the parameters, a notice, a vote or a command
+  carries capped at about four times its largest launch value, with room where launch uses none, and refused past its
+  cap with a reason naming the cap and echoing none of it, as the admin command it is (`AdminCommand::check_bounds`, also
+  when a vote carrying it is mirrored), as `PricesRejected` (a price's quotes, sources and contracts, and the 16 sources a
+  market holds), or before any other command acts as `InputRefused` (`Command::input_breach`: custody and staking mirror
+  references at 256 bytes); the binary parameters naming only listed markets and binary state kept for at most 16
+  underlyings, an underlying's level, weekly step and listing horizon dropped once nothing names it
+  (`binary/bounds.rs`); at most 64 short-notice dividends going ex from seven days ago on (`corporate/bounds.rs`); the
+  benchmark names kept, rates and dated histories together, at 64 (`Engine::check_benchmark_names`), and their dated
+  observations at 16,384 (`Engine::check_benchmark_observations`); a command's canonical encoding at most `MAX_COMMAND_BYTES`, 16 MiB, `encoded_len`
+  and `check_command_bytes`; the bounds test walks the `schemars` shape of the engine's state, the remaining-state and
+  market leaves and every command, behind the test-only `bounds` feature, fails on a collection or string with no bound
+  in `bounds/table.rs`, lists the few no rule caps yet (`Bound::Open`), and prints the worst-case sizes of the
+  remaining-state leaf and of one market's leaves (`bounds/tests.rs`); the waiting elections, rotation sets, turn
+  assignments, refused turns, penalised members' haircuts and withheld shares, time in office, frozen binary models
+  and each underlying's binary launch terms, each market's pending listing notice, launch bands and proposed listing,
+  pending governance changes and each account's reversed deposits in leaves of their own, kinds 45 to 49 and 51 to 57
+  (`merkle/relaid.rs`, the remaining-state leaf's
+  parts in `merkle/state/rest.rs` and `rest/books.rs`, the reversed-deposit leaf's count in `merkle/reversed.rs`),
+  which the activation moves one a unit in the Early phase's later units, in their keys' order, the next found from
+  the last moved in its own collection (`merkle/relayout.rs`, `RelayoutCursor`); a restriction or relisting merging a
+  market's margin bands past 16 refused (`Engine::check_restricted_bands`);
+  `tests/size_caps.rs` and `tests/size_caps/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
@@ -383,7 +406,9 @@ an index: load only the rule whose hint matches the current action.
   client, a reserve for the requests the API's engine copy shows can reduce risk (`api/actions.rs`), one of
   its slots at a time per account, one slot per signed request, and a production floor of 68 slots a second
   of `access.timeout`),
-  sequencer (each command's log entry built around its events encoded once, its seal's link, digest and line
+  sequencer (a command whose canonical encoding could pass `MAX_COMMAND_BYTES` refused before it is stamped, nothing
+  logged, under Warning `command_too_large`, `sequencer/catch_up.rs`, the custody adapter and `engine admin` refusing to
+  send one and a replay refusing a log entry over it as malformed; each command's log entry built around its events encoded once, its seal's link, digest and line
   byte for byte the typed entry's, `log/encoded.rs` and `sequencer/stamped.rs`; a batch's log writes and data sync run on a `log-sync` thread, `sequencer/pipeline.rs`, so the next price is stamped while the last batch reaches storage and its thread makes no call on the log file, and replies, stream messages, signed withdrawals and checkpoint posts leave in batch order once their sync is done, with no request taken while the oldest batch's sync is held past 5 s (Critical `log_sync_held`); the API's views, `ApiState::read`, run on the stats worker's engine copy, which applies only durable batches; from #925 the state root's catch-up runs on the `state-root` thread, `root_worker/`, which owns the tree: the sequencer copies leaf writes out in pieces of about a millisecond and waits only for a checkpoint's commit, a paced checkpoint deferred while that wait would pass about 25 ms and taken in full after 30 s under Warning `root_backlog_held` (`sequencer/roots.rs`), each version released once its checkpoint is durable, and account, exit and claim proofs and payouts' first proofs read there; its wake-up handshake is checked under `loom`, a dev-dependency), the PQ-covered log (`log/journal.rs` and
   `sequencer/journal.rs`, #1597: `pq` entries, each its signer's ML-DSA seal over a command's seal link, the
   cumulative prefix and its previous seal's seq, signed on a `pq-seal` thread and appended to the next batch, a second
@@ -1585,7 +1610,7 @@ an index: load only the rule whose hint matches the current action.
   set at each horizon, the report's markouts against the hand-worked ones from the log's directory and its archive URL,
   and no account in it;
   `dev-micro-steps.sh`, the micro-steps on a dev node on deterministic time: 2,000 accounts losing through a MONKEY period,
-  a refused multi-order and a malformed quote naming a 200 KiB source, `engine replay --micro-steps` running every command
+  a refused multi-order and a quote naming a 200 KiB source refused at its cap, `engine replay --micro-steps` running every command
   of the log unit by unit to its logged events, its entry's digest and each checkpoint's root, and claims inside the period
   close and the multi-order agreeing when computed twice;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
@@ -1714,7 +1739,11 @@ an index: load only the rule whose hint matches the current action.
   the registry's schedule, the schedule's turn length, the vote's schedule and the fault proof's vault,
   mirrors past the deployment (`custody/tests/election_scenario/launch_schedule.rs`);
   `dev-operator-election.sh`, the delegated operator election scenario on Anvil, the elected admin key pair signing
-  from its effective time and the deployer's refused;
+  from its effective time and the deployer's refused, then `V114`'s size caps on a node's sequencer on deterministic
+  time (`sequencer/tests/operator/size_caps.rs`): a listing at every cap lists and one past a cap is refused naming it,
+  a price naming a 33-byte source, a 17 MiB admin command, a 65th benchmark name and a 257-byte reference are each
+  refused naming the cap, six elections queue behind a held staking mirror and apply in order, and a restart and a
+  replay reach the same root;
   `dev-parameter-votes.sh`, the parameter votes scenario on Anvil: the operator's house cap change applies with
   rotation on until the three-member set takes effect and is refused after; the set of 40:30:30 votes on
   `ParameterVote`, a margin raise passing with 70% applies seven warped days after it is logged while one with
@@ -2221,7 +2250,7 @@ Run from the repo root:
   over its log directory and over its archive's URL gives the markouts worked out by hand at 5 s, 1 h and 1 d, the
   baseline from before publication and no account, and refuses to overwrite its output)
 - Micro-steps dev scenario: `./scripts/dev-micro-steps.sh` (needs only Cargo; a dev node on deterministic time with 2,000
-  accounts losing through a MONKEY period, a refused multi-order and a malformed quote naming a 200 KiB source, then
+  accounts losing through a MONKEY period, a refused multi-order and a quote naming a 200 KiB source refused at its cap, then
   `engine replay --micro-steps`'s pass over its log, which every command meets unit by unit, and claims computed twice)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
@@ -2560,8 +2589,8 @@ Run from the repo root:
   amounts back, unstakes past the undelegated stake, elects one by those tallies, and checks
   through the real custody quorum, sequencer and API, on a log running the latest version, that the
   deployer's pair is refused and the elected pair applies from the effective time, each candidate
-  registered with both halves of its admin key pair; needs Anvil, Forge, Python 3, and installed Soldeer
-  dependencies)
+  registered with both halves of its admin key pair; then the size caps scenario on a node's sequencer, which needs only
+  Cargo; needs Anvil, Forge, Python 3, and installed Soldeer dependencies)
 - Parameter votes dev scenario: `./scripts/dev-parameter-votes.sh` (the same requirements as the operator
   election scenario; one Anvil chain with warped time and the vote contract over the schedule; CI runs it in
   the daily rotation job)

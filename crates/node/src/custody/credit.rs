@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use anyhow::anyhow;
 use engine_core::Engine;
+use engine_core::bounds::check_command_bytes;
 use engine_core::command::Command;
 use engine_core::event::Event;
 use tokio::sync::{mpsc, oneshot};
@@ -91,8 +92,13 @@ pub(super) async fn moved_credits(
 /// Error cases:
 /// - stalled: the sequencer dropped the reply but still runs, as it does for a command whose stamp
 ///   trusted time refuses; nothing was sequenced, and the next poll retries
+/// - stalled, inconsistent: `cmd` could take more than `MAX_COMMAND_BYTES` encoded, so the sequencer would refuse it;
+///   a reorganisation's moves apply as one command, so none is split, and nothing is sent
 /// - fatal: the sequencer has stopped
 pub(super) async fn submit(tx: &mpsc::Sender<Request>, cmd: Command) -> Result<Vec<Event>, PollError> {
+    if let Err(reason) = check_command_bytes(&cmd) {
+        return Err(PollError::Stalled(Stall::Inconsistent(anyhow!("{reason}; not sent to the sequencer"))));
+    }
     let stopped = || PollError::Fatal(anyhow!("sequencer stopped"));
     let (reply, rx) = oneshot::channel();
     tx.send(Request::Submit { cmd, reply: Some(reply) }).await.map_err(|_| stopped())?;
@@ -139,4 +145,21 @@ pub(super) async fn query<T: Send + 'static>(
     });
     tx.send(Request::Query(q)).await.map_err(|_| anyhow!("sequencer stopped"))?;
     rx.await.map_err(|_| anyhow!("sequencer stopped"))
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_core::bounds::MAX_COMMAND_BYTES;
+    use engine_core::command::AdminCommand;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_command_too_large_to_sequence_is_not_sent() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let cmd = Command::Admin(AdminCommand::SetNotice { text: "x".repeat(MAX_COMMAND_BYTES) });
+        let err = submit(&tx, cmd).await.unwrap_err();
+        assert!(matches!(err, PollError::Stalled(Stall::Inconsistent(_))), "{err:?}");
+        assert!(rx.try_recv().is_err(), "nothing reaches the sequencer");
+    }
 }

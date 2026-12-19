@@ -17,10 +17,11 @@ use common::events::fills;
 use common::{BTC, Client, Harness, f};
 use engine_core::Fixed;
 use engine_core::access::{AccessEvidence, SourceFailure, receipt_access_deposit};
-use engine_core::command::Command;
+use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositUpdate, ReceiptMove};
 use engine_core::eip712::deposit_screening_hash;
 use engine_core::event::Event;
+use engine_core::machine::{CommandInput, Continuation};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Side};
 use reorg::{V83, credit, credited_deposits, moved, moves, receipt, rejected, reorganise, replace, revision};
@@ -305,6 +306,36 @@ fn a_reversed_deposit_record_is_committed_incrementally_as_a_rebuild_commits_it(
             assert!(repaid(&credit(&mut h, &again, second.account)).is_some());
         }
     }
+}
+
+#[test]
+fn from_v114_each_reversed_deposit_has_a_leaf_kept_as_a_rebuild_keeps_it() {
+    let (mut h, second, second_old, written_off, _) = reversed_at_a_loss(ProtocolVersion::LATEST);
+    h.fresh_roots = true;
+    h.assert_fresh_root("kept and counted");
+    // The same deposit waits on its screening, and the retry, which names its receipt's reference, credits it, repays
+    // the write-off and releases the record.
+    let again = waiting(&mut h, &second, &second_old);
+    assert_eq!(repaid(&retry(&mut h, &again, second.account)), Some(written_off));
+}
+
+#[test]
+fn v114s_activation_moves_each_reversed_deposit_with_every_units_root_a_rebuilds() {
+    let (mut h, ..) = reversed_at_a_loss(ProtocolVersion::V113);
+    // The engine keeps its tree from before the activation, as a node does.
+    h.engine.state_root();
+    let activation = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V114 });
+    let sequenced = Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: activation };
+    let input = CommandInput::new(sequenced.clone(), None);
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
+    let mut units = 0;
+    while continuation.halted().is_none() {
+        continuation = h.engine.step(continuation, &input).expect("the activation steps").0;
+        units += 1;
+        h.assert_fresh_root(&format!("unit {units}"));
+    }
+    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V114);
+    assert!(units > 3, "the activation moves its entries one a unit: {units} units");
 }
 
 #[test]

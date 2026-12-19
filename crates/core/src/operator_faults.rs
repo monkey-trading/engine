@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
@@ -40,6 +41,7 @@ pub(crate) const WHOLE_BPS: i64 = 10_000;
 
 /// The fault proof contract the log follows and the penalty a proven fault carries, recorded once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaultProofConfig {
     /// The fault proof contract's address.
@@ -49,6 +51,7 @@ pub struct FaultProofConfig {
 
 /// The haircut a proven fault puts on its member's operator share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Penalty {
     /// The haircut when the fault is mirrored, in bps of the share: 1 to 10,000.
@@ -60,6 +63,7 @@ pub struct Penalty {
 /// The recorded contract and penalty, each penalised member's haircut, and what the haircuts withheld
 /// in the open distribution epoch. Left out of the encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OperatorFaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,6 +80,7 @@ pub struct OperatorFaults {
 
 /// The fault proof contract's finalised `FaultProven` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProvenFault {
     /// The candidate the schedule assigned at `turn` and `position`.
@@ -173,6 +178,7 @@ impl Engine {
         };
         let decay_ms = config.penalty.decay_ms;
         self.operator_faults.haircuts.insert(fault.member, self.now);
+        self.record_relaid(Relaid::Fault(fault.member));
         events.push(Event::OperatorFaultProven {
             member: fault.member,
             turn: fault.turn,
@@ -205,6 +211,13 @@ impl Engine {
     pub(crate) fn drop_spent_haircuts(&mut self) {
         let Some(config) = self.operator_faults.config else { return };
         let now = self.now;
-        self.operator_faults.haircuts.retain(|_, since| since.saturating_add(config.penalty.decay_ms) > now);
+        let spent: Vec<AccountId> = (self.operator_faults.haircuts.iter())
+            .filter(|(_, since)| since.saturating_add(config.penalty.decay_ms) <= now)
+            .map(|(member, _)| *member)
+            .collect();
+        for member in spent {
+            self.operator_faults.haircuts.remove(&member);
+            self.record_relaid(Relaid::Fault(member));
+        }
     }
 }

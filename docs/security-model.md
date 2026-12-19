@@ -551,6 +551,28 @@ earlier of every 1,000 commands or 1 MiB of entries since the last point, with e
 point. A checkpoint's points start at its parent's and end at its own, so a dispute can name a stretch
 of the log between two signed prefixes without the commands before it.
 
+From protocol `V114` every leaf of the state is bounded, so a dispute's step carries a bounded amount of state. Each
+collection and string that a listing, the parameters, a vote or a command carries has a cap, about four times the
+largest launch value, with room where launch uses none. The engine refuses an instruction past a cap with a reason
+that names the cap and repeats none of what it carried: a listing, notice or vote as the administrative instruction
+it is, a price as a refused price, and any other instruction as `input_refused`. The binary parameters name only
+listed markets, binary state is kept for at most 16 underlyings at once, and an underlying's volatility level,
+weekly step and listing horizon go once neither the parameters nor a listed series names it. At most 64 short-notice
+dividends go ex from seven days ago on, and the benchmark history keeps at most 16,384 dated observations. A
+restriction or relisting that would merge a market's margin bands past 16 is refused, and a quote past its freshness
+window gives its source's place up to a new one. The trading server refuses to sequence an instruction whose
+canonical JSON takes more than 16 MiB, and from `V114` a replay refuses a log entry that does: the tools that build
+instructions refuse one first. The waiting elections, the rotation sets, the turn assignments and refused turns,
+each penalised member's fault record, the time in office, the frozen binary models and launch terms, each market's
+pending listing notice, launch bands and proposed listing, each pending governance change and each of an account's
+reversed deposits have leaves of their own, so the remaining-state leaf and an account's reversed-deposit leaf stay
+bounded however many the mirrors and listings record. The engine's bounds test walks the shape of every leaf's state
+and every instruction, fails on a collection or string with no stated bound, and prints the worst-case size of the
+remaining-state leaf and of one market's leaves. A corporate action's captured holders have no cap yet and are
+listed there as such. State a version before `V114` wrote within its own rules stays as it was. A dispute step reads
+the remaining-state leaf and every market's leaves; at every cap at once that is about 34 MB once a market's trail
+peaks leave its leaf, which the dispute's step budget has yet to be measured against.
+
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
 before it serves anything or opens its history for writing. Checkpoint signatures are verified

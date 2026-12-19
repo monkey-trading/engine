@@ -10,6 +10,7 @@ use crate::eip712::B256;
 use crate::election::{Election, SeatedCandidate};
 use crate::engine::Engine;
 use crate::event::Event;
+use crate::merkle::Relaid;
 use crate::operator_bounds::{PendingRotation, election_refused};
 use crate::types::{AccountId, Millis};
 
@@ -54,7 +55,10 @@ impl Engine {
             self.operator_election.seated =
                 Some(SeatedCandidate { candidate: seated.candidate, admin_key: seated.admin_key });
         }
-        self.operator_election.waiting = self.operator_election.waiting.split_off(taken);
+        let left = self.operator_election.waiting.split_off(taken);
+        for election in std::mem::replace(&mut self.operator_election.waiting, left) {
+            self.record_relaid(Relaid::Election(election.epoch));
+        }
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
         let refused = |next: &Election| {
             self.refuses_handover_to(next.admin_key, next.admin_pq_key_id) && self.taken_effect_by(next, ts)
@@ -110,6 +114,26 @@ impl Engine {
         let behind = self.operator_election.last.filter(|_| !waiting.is_empty());
         let awaited = waiting.iter().copied().chain(behind).filter(|election| !election.cancelled);
         awaited.map(|election| (election.admin_key, election.admin_pq_key_id))
+    }
+
+    /// Queues `election` behind the waiting ones, for the state root too.
+    pub(super) fn queue_waiting(&mut self, election: Election) {
+        self.record_relaid(Relaid::Election(election.epoch));
+        self.operator_election.waiting.push(election);
+    }
+
+    /// Takes the last waiting election, for the state root too.
+    pub(super) fn pop_waiting(&mut self) -> Option<Election> {
+        let waited = self.operator_election.waiting.pop()?;
+        self.record_relaid(Relaid::Election(waited.epoch));
+        Some(waited)
+    }
+
+    /// Drops every waiting election, for the state root too.
+    pub(super) fn drop_waiting(&mut self) {
+        for election in std::mem::take(&mut self.operator_election.waiting) {
+            self.record_relaid(Relaid::Election(election.epoch));
+        }
     }
 
     /// Whether `election`'s time has come by `ts` and the staking mirror's finalised frontier has

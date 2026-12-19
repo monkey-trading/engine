@@ -25,6 +25,7 @@ pub const MAX_EXIT_GAPS: usize = 64;
 
 /// What the vault's exit sets aside before it pays claims, as of a root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExitTerms {
     /// One past the highest vault deposit id the root holds, credited, pending, or held: the exit
@@ -54,6 +55,7 @@ pub struct ExitTerms {
 
 /// The exit terms leaf with its proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExitTermsProof {
     pub seq: u64,
@@ -65,6 +67,7 @@ pub struct ExitTermsProof {
 /// A receipt-backed pending deposit as its `V38` leaf holds it, with its proof, as the vault's
 /// exit refunds it to its payer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PendingDepositProof {
     pub seq: u64,
@@ -78,6 +81,7 @@ pub struct PendingDepositProof {
 /// What a receipt-backed pending deposit's `V38` leaf binds: the vault's deposit id, the
 /// beneficiary (`None` for the house), the funding address, and the principal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PendingReceipt {
     pub deposit_id: u64,
@@ -90,6 +94,7 @@ pub struct PendingReceipt {
 /// positions and their markets, each approval it holds, each of its queued requests, its
 /// distribution, the pending deposits for it, and from `V77` its unfinalised credits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExitProof {
     pub seq: u64,

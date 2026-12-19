@@ -46,6 +46,7 @@ pub const WEEKEND_LEAD_MS: Millis = 2 * 60 * 60 * 1000;
 
 /// A market's next or current weekend gap, or a frontier (`WeekendGap::is_frontier`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WeekendGap {
     /// When the gap starts, and its close-out runs: the weekend margin applies from `WEEKEND_LEAD_MS`
@@ -64,6 +65,7 @@ pub struct WeekendGap {
 /// `close`, to `reopen`. A read-only view, so it takes no `deny_unknown_fields`, as no type on either
 /// side of a `flatten` may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct WeekendWindow {
     pub weekend_margin_bps: i64,
     pub from: Millis,
@@ -76,6 +78,7 @@ pub struct WeekendWindow {
 /// covers the gap's start, or now once it has started. A market that has not yet reopened from its
 /// current gap counts at its normal margin until it does, when its next window is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct WeekendRequirement {
     #[serde(flatten)]
     pub window: WeekendWindow,

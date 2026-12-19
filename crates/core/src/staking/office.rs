@@ -32,13 +32,14 @@
 //! activation, unserved time included, and each epoch up to the one the activation falls in counts from
 //! the activation, so one that ended before it counts nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use alloy_primitives::U256;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::operator_faults::WHOLE_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::staking::UsdcUnits;
@@ -47,6 +48,7 @@ use crate::types::{AccountId, Millis};
 /// From `V50`, when the open distribution epoch began counting time in office, and each account's
 /// time in office since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TimeInOffice {
     /// When the open epoch began counting, in sequenced milliseconds; from `V83`'s activation, past the
@@ -66,6 +68,7 @@ pub struct TimeInOffice {
 
 /// From `V83`, one account's unbroken time in office under one haircut, past the open epoch's end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Stint {
     pub account: AccountId,
@@ -106,9 +109,7 @@ impl Engine {
         let served = counted - from;
         if served > 0 {
             *office.served.entry(holder).or_default() += served;
-        }
-        if withheld > 0 {
-            *self.operator_faults.withheld.entry(holder).or_default() += withheld;
+            self.changed.relaid.insert(Relaid::Served(holder));
         }
         let after = from.max(end);
         if to > after {
@@ -116,6 +117,11 @@ impl Engine {
                 Some(last) if last.account == holder && last.haircut == haircut && last.to == after => last.to = to,
                 _ => office.later.push(Stint { account: holder, from: after, to, haircut }),
             }
+            self.changed.relaid.insert(Relaid::Stint(office.later.len() as u64 - 1));
+        }
+        if withheld > 0 {
+            *self.operator_faults.withheld.entry(holder).or_default() += withheld;
+            self.record_relaid(Relaid::Fault(holder));
         }
     }
 
@@ -179,12 +185,22 @@ impl Engine {
     /// and those that have decayed to nothing.
     pub(crate) fn start_time_in_office(&mut self) {
         let since = self.now;
+        self.record_office();
         if let Some(staking) = self.staking.as_mut() {
             staking.office =
                 Some(TimeInOffice { since, served: BTreeMap::new(), later: Vec::new(), inherited_to: None });
         }
-        self.operator_faults.withheld.clear();
+        self.replace_withheld(BTreeMap::new());
         self.drop_spent_haircuts();
+    }
+
+    /// Sets what the haircuts withheld in the open epoch, by member.
+    fn replace_withheld(&mut self, withheld: BTreeMap<AccountId, i64>) {
+        let before = std::mem::replace(&mut self.operator_faults.withheld, withheld);
+        let members: BTreeSet<AccountId> = before.keys().chain(self.operator_faults.withheld.keys()).copied().collect();
+        for member in members {
+            self.record_relaid(Relaid::Fault(member));
+        }
     }
 
     /// From `V83`, after a close: the new open epoch counts from `since`, the closed epoch's end, or from
@@ -193,6 +209,7 @@ impl Engine {
     /// before its own end, and the haircuts' integral over that time; the rest stays for the closes after
     /// it. Drops the haircuts that have decayed to nothing, as each close does.
     pub(crate) fn carry_time_in_office(&mut self, since: Millis) {
+        self.record_office();
         let staking = self.staking.as_mut().expect("a close carries time in office once staking is initialised");
         let end = staking.config.epoch_end(staking.epoch);
         let office = staking.office.as_mut().expect("V50 counts time in office once staking is initialised");
@@ -214,7 +231,8 @@ impl Engine {
         }
         let staking = self.staking.as_mut().expect("read above");
         staking.office = Some(TimeInOffice { since, served, later, inherited_to: None });
-        self.operator_faults.withheld = withheld;
+        self.record_office();
+        self.replace_withheld(withheld);
         self.drop_spent_haircuts();
     }
 

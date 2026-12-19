@@ -183,6 +183,7 @@ impl Engine {
             let value = position.map(|position| (position_hash(&position), LeafValue::Position(position)));
             LeafUpdate::valued(position_key(id, market), value)
         }));
+        updates.extend(self.relaid_updates(&changed.relaid));
         updates.extend(changed.orders.iter().map(|&(id, order_id)| {
             let order = self.accounts.get(&id).and_then(|acct| acct.orders.get(&order_id));
             LeafUpdate::hashed(order_key(order_id), order.map(|order| order_hash(id, order)))

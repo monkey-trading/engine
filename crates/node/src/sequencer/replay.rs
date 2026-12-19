@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::{Context, bail};
+use engine_core::bounds::{MAX_COMMAND_BYTES, encoded_len};
 use engine_core::deposits::LegacyDeposit;
 use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
@@ -202,6 +203,7 @@ impl Replay {
 
     /// Applies the log's next entry, the work of `apply`.
     /// Error cases:
+    /// - from `V114`, a command whose canonical encoding passes `MAX_COMMAND_BYTES`
     /// - a command out of sequence, with time running backwards, or stamped past the range the
     ///   engine accepts
     /// - logged events that differ from the replayed ones, or a command without logged events after
@@ -218,6 +220,16 @@ impl Replay {
             LogEntry::Command(c) => {
                 ensure_signed(self.logs_events, &self.approved, engine.last_seq())?;
                 let seq = c.sequenced.seq;
+                // From `V114` the node sequences no command whose canonical encoding passes `MAX_COMMAND_BYTES`, so a
+                // log entry that does is malformed; an earlier version's took any size.
+                if engine.protocol_version() >= ProtocolVersion::V114 {
+                    let bytes = encoded_len(&c.sequenced);
+                    if bytes > MAX_COMMAND_BYTES {
+                        bail!(
+                            "seq {seq} is malformed: its command takes {bytes} bytes encoded, over {MAX_COMMAND_BYTES}"
+                        );
+                    }
+                }
                 if self.logs_events && c.events.is_none() {
                     bail!("seq {seq} has no logged events, though earlier commands do");
                 }

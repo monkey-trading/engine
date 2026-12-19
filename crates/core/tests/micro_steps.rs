@@ -28,7 +28,8 @@ use engine_core::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 #[test]
 fn a_malformed_quote_naming_a_200_kib_source_streams_from_the_input_both_ways() {
-    let mut h = genesis_with_grid(ProtocolVersion::LATEST, pairs(100), 750, 0);
+    // Before `V114`, whose cap refuses a source's name past 32 bytes naming none of it, the refusal names the source.
+    let mut h = genesis_with_grid(ProtocolVersion::V113, pairs(100), 750, 0);
     h.price(BTC, "100000");
     let source: String = (0..200 * 1024).map(|i| char::from(b'a' + (i * 7 % 26) as u8)).collect();
     let quote = SourceQuote { source: source.clone(), mid: f("100000"), ts: -1, contract: None };
