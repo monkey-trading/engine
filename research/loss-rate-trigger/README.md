@@ -1,8 +1,14 @@
 <!-- prose-check -->
 # House loss-rate trigger
 
-This study sets the stress trigger that limits how fast the house can lose money to its clients. It
-sets what the trigger measures, its threshold and window, and what it leaves an attacker.
+This study sets the stress trigger that limits how fast the house can lose money to its clients. The
+study sets what the trigger measures, its threshold and window, and what the trigger leaves an
+attacker.
+
+The house is the account that takes the other side of every client trade. A market's stress level
+widens its spreads in fast markets, in steps from 0 to 2. The operator runs the trading server.
+2025-10-10 was the largest crypto liquidation day on record, as the
+[rogue operator study](../rogue-operator/README.md) puts it.
 
 The trigger that the study proposes is in the launch configuration. It raises every market's stress
 level to 2 when the house's marked loss to its clients over the trailing 24 hours is above zero.
@@ -41,9 +47,9 @@ Every figure is at the launch values that the study read:
 - markout-spread floors at each market's markout spread over a year;
 - BTC-USD and ETH-USD at 1% margin.
 
-Honest flow and paired positions pay tier 3's fee, 8% past the curve, which is the least that any
-tier pays. [`results/report.md`](results/report.md) holds every table, and the tables below come
-from it.
+Honest flow and paired positions pay tier 3's fee. Tier 3 pays 8% on positions held 15 minutes or
+more, the lowest rate of any tier. [`results/report.md`](results/report.md) holds every table, and
+the tables below come from it.
 
 Two client flows run through every stage:
 
@@ -188,9 +194,9 @@ reading on target flow. That would raise its fire rate to between 1% and 2% of h
 
 The trigger raises every market to level 2, which adds a 10 bps minimum spread and multiplies the
 size spread by four. A market stays at level 2 for the five-minute cooldown, and until the day's
-marked loss is back below zero, as `stress.rs` steps any level down. Level 1, with 2 bps and twice
-the size spread, would do less. The latency classes do not fire the trigger, and a pair opened ahead
-pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at level 2.
+marked loss is no longer above zero, as `stress.rs` steps any level down. Level 1, with 2 bps and
+twice the size spread, would do less. The latency classes do not fire the trigger, and a pair opened
+ahead pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at level 2.
 
 The spread on closing a position stays clamped at its market's closing spread cap. Closing a
 position within the first band costs 18 bps at level 2 on BTC-USD and SOL-USD and 22 bps on ETH-USD,
@@ -361,10 +367,12 @@ its fee. Three readings follow from it, each summed over a trailing window:
 - **bad debt**, what accounts lost past their balance when they were closed out.
 
 **The trigger** (`trigger/windows.py`) follows `stress.rs`. The level rises at once when the reading
-meets the threshold, and steps down once the five-minute cooldown has passed and the reading is
-under the threshold again. A threshold is set at honest flow's fire rate, the share of hours in
-which the reading meets it at some moment. The time the level is held raised is measured on the same
-series.
+meets the threshold. It steps down once the five-minute cooldown has passed and the reading no
+longer meets the threshold. The engine's loss trigger fires only when the loss is above its
+threshold, while the model fires at or above it.
+
+A threshold is set at honest flow's fire rate, the share of hours in which the reading meets it at
+some moment. The time the level is held raised is measured on the same series.
 
 **Room for an attacker.** While the level is down, the reading is under the threshold. Over any
 window, an attacker therefore adds at most the threshold less honest flow's loss in that window,
@@ -466,9 +474,9 @@ The study adds no data. It reads:
 - **The stress day's operator** chooses with hindsight, for the whole day, whether to wait or run
   spells while the level is raised. The rogue operator study's causal rule is one family of rules,
   and the pairs opened ahead are taken as unlimited, each used once.
-- **The fastest client's levers** are measured on its upper bound, with its whole position at the
-  first tier and no toxicity add-on. Its measured take with the size tiers is lower, so less of an
-  extra spread or fee would reach it.
+- **The fastest client's levers** are measured on its upper bound, with its whole position in the
+  first spread band and no toxicity add-on. Its measured take with the spread bands is lower, so
+  less of an extra spread or fee would reach it.
 
 ## Re-running
 
@@ -495,5 +503,6 @@ python -I -m pytest tests
 
 `honest` writes each flow's per-bin series for BTC-USD, ETH-USD and the house to the gitignored
 `data/`, which `stress` and `recommend` read. `latency` reads both flows' `honest` results. `share`
-takes about half an hour a flow on two workers. The model is in [`trigger/`](trigger), its tests in
-[`tests/`](tests), and each stage's output in [`results/`](results).
+keeps the runs already in `results/share.json`. Deleting that file makes `share` compute both flows
+again, in about half an hour a flow on two workers. The model is in [`trigger/`](trigger), its tests
+in [`tests/`](tests), and each stage's output in [`results/`](results).
