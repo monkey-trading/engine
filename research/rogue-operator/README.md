@@ -336,9 +336,12 @@ Removal comes too late to stop an attack that ends in an exit:
 
 Stakers receive 80% of what skimming and altered quotes take from clients, so their incentive to act
 on those attacks is weaker than on attacks that cost the house. The self-bond is the MONKEY that
-the operator stakes on itself. It is never slashed, which means that no penalty takes it. It
-adds a loss only through MONKEY's price, and at 0.1% of MONKEY's maximum supply it is worth what the
-market says.
+the operator stakes on itself. The study treats it as never slashed, so it adds a loss only through
+MONKEY's price. At 0.1% of MONKEY's maximum supply, it is worth what the market says.
+
+The staking contract can now slash a member's self-bond for a proven fault (`slashBond`). Only a
+dispute contract of the vault that the registry follows can ask it to, and the study does not count
+that loss.
 
 ### Where extraction stops paying
 
@@ -458,7 +461,7 @@ The defences outside the engine were:
 - removal by election, with 14-day epochs, a 90-day minimum term, and 7 days' notice plus a 1-day
   finality margin, or by daily rotation;
 - the operator's 20% of distributions, which removal ends;
-- the self-bond, 0.1% of MONKEY's maximum supply, locked but never slashed;
+- the self-bond, 0.1% of MONKEY's maximum supply, locked, which the study treats as never slashed;
 - the guardian, which can pause withdrawals and retire the signer at once;
 - the timelock, with a 3-day delay.
 
@@ -557,7 +560,8 @@ operating once stakers act:
 - through the timelock, 3 days.
 
 Removal forfeits the seat, the operator's future share, which the study values at one year of it.
-The self-bond is never slashed, so it enters only through what MONKEY's price loses.
+The study treats the self-bond as never slashed, so it enters only through what MONKEY's price
+loses.
 
 ## Data and sources
 
