@@ -195,7 +195,7 @@ are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
 The proposed boosts are small, and the reason to start there is the direction of the vote. A boost
 raised by a vote applies at once, and a boost cut waits out the cut notice. The table can therefore
-be raised once the tranche is spread over holders, and no holding is large.
+be raised once the tranche is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
@@ -268,7 +268,11 @@ run's growing NAV does not loosen the caps materially.
 engine's order. Each day the coupon accrues into the claims, which compound, and then the close
 distributes the junior equity above the floor:
 
-    junior = junior + result - coupon accrued paid = max(junior - floor, 0) junior = junior - paid
+```
+junior = junior + result - coupon accrued
+paid   = max(junior - floor, 0)
+junior = junior - paid
+```
 
 A note is worth `min(1, max(0, NAV) / claims)`, so it loses only when the junior equity is negative,
 by the share of its claims the shortfall is. The tranche starts at the floor with every claim
