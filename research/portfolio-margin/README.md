@@ -24,9 +24,8 @@ Under protocol version V81 ([version list](../../crates/core/src/protocol/versio
 close-outs use the portfolio requirement, and the account endpoint, `GET /v1/accounts/{address}`,
 shows it. Under V84 and later, the initial requirement uses it too.
 
-The initial requirement applies to every order that increases a position, to withdrawals, and to a
-reducing order that would raise the requirement. The study itself was measured at an earlier commit,
-which [Method](#method) names.
+The initial requirement applies to orders placed directly and to withdrawals, as [Limits](#limits)
+describes. The study itself was measured at an earlier commit, which [Method](#method) names.
 
 - [Results](#results)
 - [Method](#method)
@@ -460,13 +459,18 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   - Over a weekend gap, the simulator applies the weekend shocks. A market with no weekend rate has
     no requirement on its unmatched part.
   - In the engine, each member keeps its normal residual shock over the gap. A market's weekend
-    margin would raise its bands for new risk and at the gap's start. Production sets no weekend
-    margin, so its bands stay ordinary. The study's weekend results therefore describe a
-    configuration that production does not use.
+    margin would raise its bands for orders that increase a position, and for withdrawals, from two
+    hours before the gap until the market reopens. It would also apply at the gap's start.
+    Production sets no weekend margin, so its bands stay ordinary. The study's weekend results
+    therefore describe a configuration that production does not use.
   - At initial bands, the engine gives a group no credit while a held member cannot trade, which
-    includes every weekend gap. The initial requirement uses initial bands. It applies to every
-    order that increases a position, to withdrawals, and to a reducing order that would raise the
-    requirement.
+    includes every weekend gap.
+  - The initial requirement uses initial bands. It applies to an order placed directly that
+    increases a position, to a withdrawal, and to an order placed directly that reduces a position
+    but would raise the requirement. Whether such an order raises the requirement is judged with the
+    group's credit kept. The order must then meet the requirement without that credit.
+  - Working orders, take-profit and stop-loss levels, close-all requests and close-outs are never
+    rejected for margin.
   - The engine's close-outs still credit the group at the shut member's last price, as the simulator
     does. The simulator's outage results therefore describe the engine's close-outs.
 - **Not built or not run:**
