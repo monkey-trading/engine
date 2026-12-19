@@ -216,3 +216,14 @@ pub(super) fn segment(text: &str) -> anyhow::Result<&str> {
     );
     Ok(text)
 }
+
+/// The pagination cursor `name` of a vendor's `page`: none when it is absent or null, which is the end of the series.
+/// Error cases:
+/// - the cursor is neither absent, null nor text, so the end of the series cannot be told from a malformed page
+pub(super) fn cursor<'a>(page: &'a Value, name: &str) -> anyhow::Result<Option<&'a str>> {
+    match page.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(other) => bail!("the page's {name} is {other}, not text, so the series cannot be paged"),
+    }
+}

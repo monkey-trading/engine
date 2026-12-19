@@ -4,6 +4,11 @@
 //! connection uses. The config pins each endpoint to the provider's own domain over TLS. Seeded
 //! buckets carry `seeded_from_provider` provenance, and a log mark re-labels its bucket, so a
 //! client can weigh seeded history against what the public log proves.
+//!
+//! A futures market's history before the log is shifted by the roll gaps that the provider's minute closes give,
+//! not by the adjustments the log records. Once the log has recorded a roll, that history can sit above or below the
+//! log's prices by the difference of the two measurements. Nothing the engine trades on reads seeded buckets, and
+//! each says where it came from (`roll.rs`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -317,6 +322,8 @@ mod gaps_tests;
 mod gaps_vendor_tests;
 #[cfg(test)]
 mod market_tests;
+#[cfg(test)]
+mod paging_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -318,6 +318,10 @@ provider = "venues"
 interval = "200ms"
 
 [feeds.venues]
+# The check that a venue quotes each contract skips a contract that a later one replaced at or before this time:
+# the genesis lists those earlier contracts for the price history's backfill alone. Keep it no later than the
+# time the log's genesis is sequenced at.
+quoted_from = "2026-12-01T00:00:00Z"
 timeout = "10s"
 reconnect_min = "500ms"
 reconnect_max = "30s"
@@ -365,8 +369,8 @@ symbols = [
 
 # Index and commodity futures. A symbol names the contract it quotes, one of the market's `contracts`
 # in config/production-genesis.toml, and the feed sends each contract the market takes now. Every
-# contract a listing names is listed here, rolled off or not: the check reads the genesis listing for
-# the life of the log, so keep every venue and contract it needs even after a relisting lowers
+# contract a listing names from `quoted_from` on is listed here, rolled off or not: the check reads the genesis
+# listing for the life of the log, so keep every venue and contract it needs even after a relisting lowers
 # min_sources or the market rolls past a contract. Only a source reached over TLS may set a price.
 # Markets 20 to 22, 25 and 30 to 32 trade on CME Group's exchanges and price from Massive's futures
 # feed alone, with min_sources = 1: Massive's futures data derives

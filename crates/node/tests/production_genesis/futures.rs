@@ -57,6 +57,26 @@ const MONTH_CODES: &[u8; 12] = b"FGHJKMNQUVXZ";
 /// The US holidays on which CME settles nothing, from the first roll to the last:
 /// https://www.cmegroup.com/trading-hours.html
 const CME_HOLIDAYS: &[&str] = &[
+    "2024-09-02",
+    "2024-11-28",
+    "2024-12-25",
+    "2025-01-01",
+    "2025-01-20",
+    "2025-02-17",
+    "2025-04-18",
+    "2025-05-26",
+    "2025-06-19",
+    "2025-07-04",
+    "2025-09-01",
+    "2025-11-27",
+    "2025-12-25",
+    "2026-01-01",
+    "2026-01-19",
+    "2026-02-16",
+    "2026-04-03",
+    "2026-05-25",
+    "2026-06-19",
+    "2026-07-03",
     "2026-09-07",
     "2026-11-26",
     "2026-12-25",
@@ -81,7 +101,7 @@ fn each_futures_market_rolls_through_its_active_months_by_the_owners_rules() {
     for (id, root, months, rule) in FUTURES {
         let market = listing(&genesis, id);
         let symbol = &market.symbol;
-        let cycle: Vec<(i32, u32)> = (2026..=2028).flat_map(|year| months.iter().map(move |m| (year, *m))).collect();
+        let cycle: Vec<(i32, u32)> = (2024..=2028).flat_map(|year| months.iter().map(move |m| (year, *m))).collect();
         let delivery: Vec<(i32, u32)> = market.contracts.iter().map(|c| delivery_month(&c.contract, root)).collect();
         let first = cycle.iter().position(|month| *month == delivery[0]).expect("an active month");
         assert_eq!(delivery, cycle[first..first + delivery.len()], "{symbol}: consecutive active months");
@@ -91,9 +111,12 @@ fn each_futures_market_rolls_through_its_active_months_by_the_owners_rules() {
             let open = market.schedule.is_open(contract.from.timestamp_millis());
             assert!(open, "{symbol} rolls onto {} while shut", contract.contract);
         }
-        // The first contract was the front when the rules were set, and the last is rolled onto in
+        // The contract in force when the rules were set is the last whose roll time had passed, with earlier
+        // ones, back to late 2024, serving the price history's backfill, and the last is rolled onto in
         // December 2027 or later, past the calendars' last month.
-        assert!(market.contracts[0].from < decided && decided < market.contracts[1].from, "{symbol}");
+        let in_force = market.contracts.iter().rposition(|c| c.from < decided).expect("a contract in force");
+        assert!(in_force > 0 && decided < market.contracts[in_force + 1].from, "{symbol}");
+        assert!(market.contracts[0].from < Utc.with_ymd_and_hms(2024, 12, 1, 0, 0, 0).unwrap(), "{symbol}");
         let last = market.contracts.last().expect("contracts").from;
         assert!(last >= Utc.with_ymd_and_hms(2027, 12, 1, 0, 0, 0).unwrap(), "{symbol}");
     }
@@ -118,11 +141,22 @@ fn each_futures_market_rolls_through_its_active_months_by_the_owners_rules() {
 #[test]
 fn the_engine_rolls_each_futures_market_onto_each_contract_at_its_roll_time() {
     let genesis = production_genesis("futures-engine-rolls");
-    let mut engine = sequenced(&genesis, Utc.with_ymd_and_hms(2026, 10, 25, 0, 0, 0).unwrap().timestamp_millis());
+    let start = Utc.with_ymd_and_hms(2026, 10, 25, 0, 0, 0).unwrap().timestamp_millis();
+    let mut engine = sequenced(&genesis, start);
+    // Each market starts on the last contract whose roll time had passed, and no earlier one is ever its next.
+    for (id, ..) in FUTURES {
+        let spec = listing(&genesis, id);
+        let in_force = spec.contracts.iter().rposition(|c| c.from.timestamp_millis() <= start).expect("in force");
+        let market = &engine.markets()[&id];
+        let futures = market.futures.as_ref().expect("priced from futures");
+        assert_eq!(futures.contract, spec.contracts[in_force].contract, "{}", spec.symbol);
+        assert_eq!(market.next_contract().map(|c| &c.contract), spec.contracts.get(in_force + 1).map(|c| &c.contract));
+    }
     // Each roll: the market, the contracts it rolls from and onto, and how many rolls it has made.
     let mut rolls: BTreeMap<Millis, Vec<(MarketId, &str, &str, i64)>> = BTreeMap::new();
     for (id, ..) in FUTURES {
-        for (made, pair) in (1..).zip(listing(&genesis, id).contracts.windows(2)) {
+        let ahead = listing(&genesis, id).contracts.windows(2).filter(|pair| pair[1].from.timestamp_millis() > start);
+        for (made, pair) in (1..).zip(ahead) {
             let roll = (id, pair[0].contract.as_str(), pair[1].contract.as_str(), made);
             rolls.entry(pair[1].from.timestamp_millis()).or_default().push(roll);
         }

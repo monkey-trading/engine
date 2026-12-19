@@ -116,6 +116,7 @@ fn venue_feeds() -> FeedsSection {
         interval: std::time::Duration::from_millis(250),
         mock_mids: Vec::new(),
         venues: Some(crate::config::VenuesSection {
+            quoted_from: None,
             timeout: std::time::Duration::from_secs(10),
             reconnect_min: std::time::Duration::from_millis(500),
             reconnect_max: std::time::Duration::from_secs(30),

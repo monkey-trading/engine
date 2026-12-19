@@ -2,9 +2,10 @@
 //! market held then, shifted as the engine's index is. The index is the front contract's quotes plus
 //! an adjustment that takes each roll's gap, the front's price less the next's, so history before a
 //! roll takes the adjustment in force now less the gaps of the rolls since. The gaps are the provider's minute
-//! closes before each roll; the engine's own were measured on its quotes, so a roll in the log leaves history before
-//! the log's first mark off by what the two measurements differ by. The first contract holds the index from its own
-//! roll time, so nothing before it is read: a listing that wants deeper history names the earlier contracts.
+//! closes before each roll. The engine measured its own on its quotes, so a roll in the log leaves history before
+//! the log's first mark off by the difference of the two measurements, a limit accepted because only seeded buckets
+//! carry it. The first contract holds the index from its own roll time, so nothing before it is read: a listing that
+//! wants deeper history names the earlier contracts, as the production genesis does.
 
 use engine_core::Fixed;
 use engine_core::types::Millis;

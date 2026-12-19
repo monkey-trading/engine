@@ -125,7 +125,11 @@ fn the_futures_markets_price_from_massive_alone_by_the_decision_of_2026_11_20() 
         let market = cfg.genesis.markets.iter().find(|m| m.id == id).expect("a futures market");
         assert_eq!(market.price_rules.min_sources, 1, "market {id}");
         let quoted = futures.symbols.iter().filter(|s| s.market == id).count();
-        assert_eq!(quoted, market.contracts.len(), "market {id} quotes every contract it lists on Massive");
+        // Every contract in force at the cutoff or after is quoted; those a later one replaced before it serve only the
+        // price history.
+        let cutoff = cfg.feeds.venues.as_ref().and_then(|v| v.quoted_from).expect("quoted_from");
+        let in_force = market.contracts.iter().rposition(|c| c.from <= cutoff).unwrap_or(0);
+        assert!(quoted >= market.contracts.len() - in_force, "market {id} quotes every contract in force or after");
     }
     // Dropping Massive's futures connection leaves every one of them with no source, short of the 1 they need.
     cfg.feeds.venues.as_mut().unwrap().connections.retain(|conn| conn.url != "wss://socket.massive.com/futures");
