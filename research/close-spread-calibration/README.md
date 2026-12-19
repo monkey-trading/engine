@@ -36,17 +36,18 @@ The page uses the following terms:
 
 - The **engine** is the part of the trading server that applies the trading rules.
 - The **house** is the account that takes the other side of every trade.
-- The **index price** is the reference price that the engine takes from the venues' quotes. A
-  **raw unit** is the smallest step of a price, one billionth of a unit.
+- The **index price** is the reference price that the engine takes from the venues' quotes. A **raw
+  unit** is one billionth of a whole price unit, the precision of the engine's prices and amounts.
 - A position's **notional** is its value at the index price. A position's **margin** is the
   collateral that it requires. The initial margin is what opening the position requires.
 - The **size spread** rises in **spread bands** as a position's notional grows. Each band covers a
   range of notional and has its own rate. The first band covers the smallest notionals, from zero up
   to its upper limit.
 - The engine's **stress levels** widen spreads in fast markets. This page calls them the calm, the
-  elevated and the top level. Each level sets a **stress minimum**, a part of the spread that the
-  engine computes for every trade at that level, before any ceiling or rounding clamps the charge.
-  Each level also sets a **size multiplier**, which multiplies the size spread.
+  elevated and the top level. Each level sets a **stress minimum**. The stress minimum is a number
+  of basis points that the engine charges on every trade at that level, before any ceiling or
+  rounding clamps the charge. Each level also sets a **size multiplier**, which multiplies the size
+  spread.
 - The **toxicity add-on** is an extra spread for an account whose trades are consistently followed
   by price moves in its favour.
 - The study's **need** is the spread that the pricing risk of closing a position justifies.
@@ -74,8 +75,9 @@ of the 34 ceilings, by at most 5 bps, and the floor absorbs the change in the ot
 ### Validation
 
 The study fixes its method on the first 78 weeks of data, and tests it on the last 24 weeks. A
-ceiling fitted on the first 78 weeks alone covers every market's need in the last 24 weeks, with
-both needs taken at the 99th percentile of hourly moves.
+ceiling fitted on the first 78 weeks alone is fitted to the upper end of that sample's bootstrap
+interval. For every market, it is at or above the need that the last 24 weeks' 99th percentile of
+hourly moves gives.
 
 In individual validation hours, the need can exceed that calibration-only ceiling. BTC-USD's need
 exceeds it most often, in at most 0.2% of validation hours. The proposed ceiling uses the tails of
@@ -143,9 +145,10 @@ trades.
 Suppose instead that every ceiling sat at its market's floor. The engine would then reject 0.0% of
 the reversals at the calm level, 0.7% at the elevated level and 37.0% at the top level.
 
-A single ceiling for every market would not work. That ceiling would have to be at least 35 bps.
-That would put 13 of the 34 markets above the 30% limit, and cost up to 70% of a market's margin. At
-the strictest value, 17 bps, 30 markets would need more than they could charge.
+A single ceiling for every market would not work. That ceiling would have to be at least 35 bps. A
+single ceiling of 35 bps would put 13 of the 34 markets above the 30% limit, and cost up to 70% of a
+market's margin. A single ceiling of 17 bps, the strictest value, would sit below the need of 30
+markets.
 
 The rounding of the clamp is small. At an index price of 0.65 units, one raw unit is 0.000015 bp. A
 seeded search of 20,000 positions closed outright found the engine's rounded-up charge at most 1 raw
@@ -168,8 +171,8 @@ the add-on cover the risk that the reference price is stale, or differs from the
 trader closes a position.
 
 The launch price rules limit that risk for each market. A venue's quote may be up to `max_age_ms`
-old. The quotes from which the engine takes the median may differ by up to `max_divergence_bps`. The
-study therefore sets:
+old, the maximum quote age in milliseconds. The quotes from which the engine takes the median may
+differ by up to `max_divergence_bps`. The study therefore sets:
 
 ```
 need    = (max_divergence_bps + 1) + hourly tail move * sqrt(max_age_ms / 1 hour)
@@ -233,7 +236,8 @@ That pricing applies through protocol version V51. The rounding evidence uses th
 - A trade that only reduces a position pays no size spread. It pays the stress minimum plus the
   account's toxicity add-on, and a close-out does not pay the add-on.
 - A reversal also pays the size spread on the part that opens. That cost is divided over the whole
-  quantity traded. Only that part is multiplied by the stress level's size multiplier.
+  quantity traded. The stress level's size multiplier applies only to the size spread on the
+  quantity that opens the opposite position.
 - Bands are in whole basis points. The model leaves out the ceilings themselves.
 
 `adjustment_v52` models the pricing of protocol version V52, which the reversal grid uses.
@@ -280,8 +284,8 @@ files are research fixtures, kept apart from the protocol's reference logs.
 Charges round up at nine decimal places. A price adjustment is the amount by which the spread moves
 a trade's price away from the index. A sell's adjustment is at most the index less one raw unit, so
 a sell's price is never below one raw unit. `Fill.spread_bps` reports the spread in whole basis
-points, truncated, so checking it alone can miss an excess of a fraction of a basis point. A ceiling
-must therefore limit the price adjustment in raw units.
+points. It discards any fraction of a basis point, so checking it alone can miss an excess of a
+fraction of a basis point. A ceiling must therefore limit the price adjustment in raw units.
 
 ### The gap sweep
 
@@ -340,8 +344,10 @@ The script never uses Coinbase's trade timestamps, or Kraken's book timestamps, 
 the data arrived at the collector. Data from Dukascopy also requires an explicit verified price
 scale, a UTC hour anchor and decompression limits.
 
-When an input is incomplete, the script produces no observations and exits with status 2. The script
-never fills forward, suppresses a gap or salvages part of a batch.
+The command needs a response retained during acquisition, which the repository does not hold. For a
+complete input, it prints JSON with `"status": "decoded"` and the observations, and exits with
+status 0. When an input is incomplete, the script produces no observations and exits with status 2.
+The script never fills forward, suppresses a gap or salvages part of a batch.
 
 ## Limits
 
@@ -358,8 +364,8 @@ never fills forward, suppresses a gap or salvages part of a batch.
 - The sweep charges every winning trade the genesis's base profit fee of 10%. The engine charges
   more on a position held for less than 15 minutes. The sweep's positions are held across the gap
   for longer than that.
-- A position held for less time pays a higher fee, which leaves the house a smaller shortfall than
-  the sweep shows.
+- A position held for less than 15 minutes pays a higher fee, which leaves the house a smaller
+  shortfall than the sweep shows.
 - At volume tiers 2 and 3, the engine takes 10% and 20% off the base fee on a position held for 15
   minutes or more. This discount leaves the house a slightly larger shortfall than the sweep shows.
 - The fee curve and the toxicity score's markout floors are in the pinned inventory, but no ceiling
@@ -367,9 +373,9 @@ never fills forward, suppresses a gap or salvages part of a batch.
 - The study gives every market's first band the range of notional that it has at volume tier 2.
   Tiers 0 and 1 have a narrower first band, so more of their positions reach a higher band when they
   are closed. Tier 3 has a wider first band, so fewer of its positions do.
-- The count in `reversal_summary` of positions whose charge for closing exceeds the ceiling is
-  therefore tier 2's. No ceiling or floor depends on the band's range, because the floor uses only
-  the first band's rate.
+- `reversal_summary`, a section of `results/ceilings.json`, counts the positions whose charge for
+  closing exceeds the ceiling. That count is therefore tier 2's. No ceiling or floor depends on the
+  band's range, because the floor uses only the first band's rate.
 - The sweep margins each position at its market's normal margin across every gap. The engine does
   the same, because no launch market carries a weekend margin. A gap across a weekend therefore
   leaves the house as much bad debt as the sweep shows.
@@ -407,7 +413,7 @@ cargo test -p engine-core --test close_spread_calibration --locked
 ```
 
 The three Python scripts take about ten seconds together and need no network. They rewrite the
-committed files under `results/` with the same contents. The unit tests and the engine's test then
+study's outputs under `results/` with the same contents. The unit tests and the engine's test then
 pass.
 
 The simulation seed is fixed at 147, and the outputs are deterministic. A second run changes no
