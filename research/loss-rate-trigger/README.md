@@ -229,10 +229,12 @@ The criteria are these:
   paired positions at 1% margin.
 
 No loss-rate threshold can meet the first criterion. The client's trades are too few and too small
-to move the reading, and only a level held nearly always would price its entries. On the client's
-upper bound, which places its whole position in the first spread band, the client reaches zero only
-with about 20 bps more on every fill. A fee floor of 95% to 100% at every hold would also bring the
-client to zero. Such a floor would cost the target client 85% to 90% of its gross profit.
+to move the reading, and only a level held nearly always would price its entries.
+
+Take the client's upper bound, which places its whole position in the first spread band. The
+client's take then reaches zero only with one of two changes. One is about 20 bps more on every
+fill. The other is a fee floor of 95% to 100% at every hold, the lowest floor that does so. Such a
+floor would cost the target client 85% to 90% of its gross profit.
 
 The second criterion is met on ordinary days before the trigger fires. On a stress day it is met
 only for an operator that holds at most a few pairs opened ahead. The day's remaining budget is
