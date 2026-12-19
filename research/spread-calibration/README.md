@@ -143,9 +143,9 @@ A first band of 1 bp would leave $161k of house loss. A reference schedule of 0.
 $10M and 3 bps above would leave $553k. These figures are measured at each market's exact spread,
 with the size bands, the toxicity score and wallet recycling, as the crypto takes are.
 
-An upper bound that puts the whole position at the first band, with no toxicity score, gives $676k,
-$456k and $1.17M. On that bound, every class together takes $984k a day on current flow and $872k on
-target flow.
+An upper bound puts the whole position at the first band, with no toxicity score. It gives $676k at
+the proposed first bands, $456k at a first band of 1 bp and $1.17M under the reference schedule. On
+that bound, every class together takes $984k a day on current flow and $872k on target flow.
 
 Measured at the spread, EUR-USD and GBP-USD at 1 bp each take about $1.6k a day. The first stage's
 figure of zero for those two markets comes from an interpolation that reads anything past its
@@ -162,7 +162,7 @@ pays at least its launch fee at every hold.
 - The operator's latency take does not move with the base or the discounts. Its best holds are 3 to
   5 seconds, where the curve sets the fee, and its best strategy recycles wallets at tier 0, which
   has no discount.
-- A cut of the base to 5%, which the limits refuse, would put every tier up to 5 percentage points
+- A cut of the base to 5%, which the limits reject, would put every tier up to 5 percentage points
   under its launch fee from 15 minutes.
 
 ### Spread bands
@@ -325,7 +325,8 @@ tier 1 within 1,000 fills, and at most 0.2% reach tier 2. A separate draw of 4,0
 
 With the floor at half the year's markout spread, the same case gives 16% at the median market and
 19% at worst. The latency trader still reaches tier 1 at the 20-fill minimum on every crypto market.
-It carries 1.4 to 1.8 standard errors a fill, against 1.6 to 2.0 at half the year's spread.
+It carries 1.4 to 1.8 standard errors a fill at the proposed floor, the year's markout spread,
+against 1.6 to 2.0 at half the year's spread.
 
 The study does not measure how long the host can hold an index still within the limits on a price's
 age, so this case is an upper bound. `results/markout_floors.md` gives the same measures at half,
@@ -358,7 +359,8 @@ Each tier therefore takes trading on that many days. A wallet that the toxicity 
 a day stays at tier 0, whatever its size.
 
 Above tier 1, reaching a threshold with round trips that have no edge costs more than a month of the
-tier's best-price benefit. Each fill pays a spread, and the winning side pays the fee.
+tier's best-price benefit. The cost is that high because each fill pays a spread, and the winning
+side pays the fee.
 
 **What recycling wallets gains and forfeits.** For the latency strategy at its best under the
 study's proposals, moving to fresh wallets avoids the score's add-on, and forfeits the kept tier's
@@ -399,8 +401,9 @@ market:
 
 - `crates/node/src/sequencer/resting_bench.rs` loads such orders into one market of a
   100,000-account sequencer. Each adds about 0.58 microseconds to every price.
-- About 1,500 of them take a price's apply time to the 1 ms median budget that `price_wait_budget`
-  sets. That is 61 wallets at tier 0's limit of 25, or 6 at tier 3's limit of 250.
+- About 1,500 of them take the time to stamp a price to the 1 ms median budget that
+  `price_wait_budget` sets. That is 61 wallets at tier 0's limit of 25, or 6 at tier 3's limit of
+  250.
 - With every account at tier 0's limit, a price takes about 1.8 s.
 
 The cost grows with the number of wallets, not with any one account's limit, so no per-account limit
@@ -431,11 +434,11 @@ markets, at the genesis margins with 100x on BTC-USD and ETH-USD:
 | Current, no spread and a flat 10% fee | $107M | $76M | None | $74M | $168k |
 | Target, no spread and a flat 10% fee | $107M | $54M | None | $52M | $119k |
 
-The retained NAV does not move. In every variant the exposure caps' refusals set it: under 1% of
-directional orders are refused at $107M, and about 4% at the grid's next floor down, $67M. House
-cash stays above zero in at least 99% of paths at every floor. Spread income raises what the house
-distributes, not what it must retain. Spread income assumes that the flow trades as it does at a
-zero spread, so the target-flow rows are the more conservative yardstick.
+The retained NAV does not move. In every variant, the share of orders that the exposure caps reject
+sets it. The caps reject under 1% of directional orders at $107M, and about 4% at the grid's next
+floor down, $67M. House cash stays above zero in at least 99% of paths at every floor. Spread income
+raises what the house distributes, not what it must retain. Spread income assumes that the flow
+trades as it does at a zero spread, so the target-flow rows are the more conservative yardstick.
 
 ### BTC-USD and ETH-USD at 100x
 
@@ -443,7 +446,7 @@ At launch, BTC-USD and ETH-USD charge 1% margin on a position's first $2M, which
 100 times (100x) at tiers 2 and 3. The cap calibration's per-market stage runs each market alone at
 its share of the flow, on 2,000 paths:
 
-| Market | Margins and pricing | Refusals end at | NAV below zero at some point |
+| Market | Margins and pricing | Rejections end at | NAV below zero at some point |
 |---|---|---|---|
 | BTC-USD | 10x, the cap calibration's results | $10.0M | 63% |
 | BTC-USD | 100x, no spread and a flat 10% fee | $31.6M | 40% |
@@ -452,7 +455,7 @@ its share of the flow, on 2,000 paths:
 | ETH-USD | 100x, no spread and a flat 10% fee | $17.8M | 44% |
 | ETH-USD | 100x, spreads and the first proposed fee | $17.8M | 0% |
 
-At 100x the caps bind on three times the notional, so refusals end at three times the floor. The
+At 100x the caps bind on three times the notional, so rejections end at three times the floor. The
 larger floor makes NAV below zero less likely, and with spreads and the fee it does not happen in
 any path.
 
@@ -609,8 +612,8 @@ The study adds no data. It reads:
 
 ## Re-running
 
-From a virtualenv outside the repository with `requirements.txt`, in this directory, each stage
-reads committed data and earlier stages' results:
+Install `requirements.txt` in a virtualenv outside the repository, and run the stages from this
+directory. Each stage reads committed data and earlier stages' results:
 
 ```shell
 python -I run.py spreads
