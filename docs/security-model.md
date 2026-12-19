@@ -782,6 +782,13 @@ Known limits:
   books, with backoff.
 - Every part of this limit rests on the rate of the monotonic clock, as
   [the enclave's clock](#the-enclaves-clock) describes.
+- A futures market's chart history from before its log begins is seeded from a provider's bars. At
+  each later roll, the bars are shifted by the price gap between the old and the new contract,
+  measured on the provider's minute closes. For a roll that the log records, the trading server
+  measured that gap on its own quotes instead.
+- Once the log has recorded a roll, seeded history can therefore sit above or below the log's prices
+  by the difference between the two measurements. Seeded history is marked `seeded_from_provider`. A
+  mark from the log replaces it, and nothing the engine trades on reads it.
 
 ## The published log
 
@@ -1321,6 +1328,15 @@ replaying the log.
 The marks history that the member builds starts at the snapshot. For the markets that the provider
 backfill does not cover, it serves log-derived marks from there until a whole replay at its next
 start.
+
+A member that follows fetches that backfill only for the stretches that its marks cache lacks. It
+reads those stretches from the cache file without the cache's key. A host that alters the file can
+therefore make the member fetch more or less than it lacks.
+
+Suppose that the member leaves a stretch unfetched, and that the cache it later imports already
+records that market's backfill as complete. The trading server then serves no provider history for
+that stretch until its next full replay. This costs only the history shown on a chart, and nothing
+that the public log proves is affected.
 
 A failure of the snapshot or of the copy raises the Warning alert `snapshot_start_refused`. The
 replica then replays the whole copy instead, which rejects a faulty copy for itself.
