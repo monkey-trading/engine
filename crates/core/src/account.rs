@@ -15,6 +15,7 @@ use crate::types::{MarketId, Millis, OrderId, Side};
 /// One netted position per market, as on a CFD netting account. `qty` is
 /// signed: long > 0, short < 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Position {
     pub qty: Fixed,
     pub entry: Fixed,
@@ -84,6 +85,7 @@ impl Position {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct RestingOrder {
     pub order_id: OrderId,
     pub client_id: u64,
@@ -111,6 +113,7 @@ pub struct RestingOrder {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Account {
     /// Cash: deposits - withdrawals + realised PnL - fees - financing.
     pub balance: Fixed,

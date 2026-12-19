@@ -345,6 +345,7 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::PricesRejected { .. }
         | Event::AdminApplied
         | Event::AdminRejected { .. }
+        | Event::InputRefused { .. }
         | Event::EmissionPeriodClosed { .. }
         | Event::EmissionPeriodsCancelled { .. }
         | Event::DistributionEpochClosed { .. }

@@ -77,6 +77,7 @@ mod waiting;
 /// timelock installed, and from `V88` the elections the last waits behind. Left out of the encoding
 /// while empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OperatorElection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -107,6 +108,7 @@ pub struct OperatorElection {
 /// From `V48`, an operator the timelock installed, and the key it was installed under, which a
 /// pending rotation carries while the installed handover waits out the log's seven-day notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InstalledOperator {
     pub candidate: AccountId,
@@ -121,6 +123,7 @@ pub struct InstalledOperator {
 /// From `V47`, a candidate an election seated, and the key it was elected under, which it earns the
 /// operator's share by while that key is the key in effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SeatedCandidate {
     pub candidate: AccountId,
@@ -129,6 +132,7 @@ pub struct SeatedCandidate {
 
 /// An election the registry made, as the engine applies it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Election {
     /// The registry's election epoch whose close elected it.
@@ -153,6 +157,7 @@ pub struct Election {
 
 /// The registry's finalised `Elected` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RegistryElection {
     pub epoch: u64,
@@ -172,6 +177,7 @@ pub struct RegistryElection {
 
 /// The registry's finalised `OperatorInstalled` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RegistryInstallation {
     pub candidate: AccountId,
@@ -249,7 +255,7 @@ impl Engine {
                 self.operator_election.last = Some(prior);
                 self.operator_bounds.rotation =
                     (!self.names_operator(prior.admin_key, prior.admin_pq_key_id)).then_some(prior.pending_rotation());
-            } else if let Some(waited) = self.operator_election.waiting.pop() {
+            } else if let Some(waited) = self.pop_waiting() {
                 // From `V88` the election the cancelled one waited behind is the last again; the
                 // pending handover stays the first waiting election's, or this one's if it was alone.
                 self.operator_election.last = Some(waited);
@@ -318,7 +324,7 @@ impl Engine {
             // It took effect on chain before the registry could elect again, so it holds the role
             // first, and this one waits behind it and any before it; the pending handover stays the
             // first waiting election's.
-            self.operator_election.waiting.extend(predecessor);
+            predecessor.into_iter().for_each(|election| self.queue_waiting(election));
             self.operator_election.prior = None;
         } else {
             self.operator_election.prior = predecessor;
@@ -365,7 +371,7 @@ impl Engine {
             last.cancelled = true;
         }
         self.operator_election.prior = None;
-        self.operator_election.waiting.clear();
+        self.drop_waiting();
         self.operator_election.seated = None;
         self.operator_election.installed =
             Some(InstalledOperator { candidate, admin_key, admin_pq_key_id, effective_at });

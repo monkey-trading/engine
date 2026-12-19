@@ -66,6 +66,7 @@ use crate::eip712::B256;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::market::Tier;
+use crate::merkle::Relaid;
 use crate::notes::check_note_terms;
 use crate::operator_bounds::NOTICE_MS;
 use crate::protocol::ProtocolVersion;
@@ -78,6 +79,7 @@ pub const MAX_RESTRICTIONS: usize = 64;
 
 /// The vote contract the log follows and how long a fast-path restriction lasts, recorded once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GovernanceConfig {
     /// The vote contract's address.
@@ -91,6 +93,7 @@ pub struct GovernanceConfig {
 /// restrictions in force, and the baseline of each field a restriction holds. Left out of the
 /// encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Governance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +127,7 @@ pub struct Governance {
 
 /// A passed normal change waiting out its notice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PendingChange {
     pub proposal: u64,
@@ -138,6 +142,7 @@ pub struct PendingChange {
 
 /// A fast-path restriction in force.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Restriction {
     pub limit: Limit,
@@ -149,6 +154,7 @@ pub struct Restriction {
 
 /// What a restriction holds: each named value is a bound the value in force may not pass.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Limit {
     /// The least close-out level, the most the total house cap and its floor may be, and from `V81` the
@@ -181,6 +187,7 @@ pub enum Limit {
 
 /// The parameters' restricted fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ParamsBaseline {
     pub closeout_level_bps: i64,
@@ -193,6 +200,7 @@ pub struct ParamsBaseline {
 
 /// A market's restricted fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MarketBaseline {
     pub margin_tiers: Vec<Tier>,
@@ -202,6 +210,7 @@ pub struct MarketBaseline {
 
 /// The vote contract's finalised `ProposalPassed` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PassedProposal {
     pub proposal: u64,
@@ -221,6 +230,7 @@ pub struct PassedProposal {
 /// A passed normal change, as the node sequences it once its notice has run: the proposal and the
 /// command it waits with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VotedChange {
     pub proposal: u64,
@@ -380,9 +390,13 @@ impl Engine {
 
     /// Records a normal change to apply seven days from now.
     /// Error cases:
+    /// - from `V114`, a command carrying a collection or string past its cap (`AdminCommand::check_bounds`)
     /// - a command no normal vote may carry, or `MAX_PENDING_CHANGES` already waiting
     /// - an award or award cap `check_award_vote` refuses, or notes' terms `check_note_terms` refuses
     fn schedule_change(&mut self, proposal: u64, command: &AdminCommand, events: &mut Events) -> Result<(), String> {
+        if self.protocol_version >= ProtocolVersion::V114 {
+            command.check_bounds()?;
+        }
         if !self.votes_carry(command) {
             return Err("a normal vote changes only the governed parameters, listings, toxicity weighting, close-spread ceilings, the access policy or the protocol version".into());
         }
@@ -396,6 +410,7 @@ impl Engine {
         let applies_at = (self.now + NOTICE_MS).min(crate::types::MAX_STAMP_MS);
         let basis = self.basis_of(command);
         self.governance.pending.push(PendingChange { proposal, command: command.clone(), basis, applies_at });
+        self.record_relaid(Relaid::Pending(proposal));
         events.push(Event::ProposalScheduled { proposal, applies_at });
         Ok(())
     }
@@ -429,6 +444,11 @@ impl Engine {
         }
         let basis = pending.basis;
         self.governance.pending.remove(at);
+        // It and every change after it, which moves up a place in the order they apply from.
+        let moved: Vec<u64> = self.governance.pending[at..].iter().map(|change| change.proposal).collect();
+        for proposal in moved.into_iter().chain([voted.proposal]) {
+            self.record_relaid(Relaid::Pending(proposal));
+        }
         if basis != self.basis_of(&voted.command) {
             return Err(format!("what proposal {} replaces changed after it passed; propose it again", voted.proposal));
         }

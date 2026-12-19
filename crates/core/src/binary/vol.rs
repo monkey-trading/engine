@@ -10,6 +10,7 @@ use crate::types::MarketId;
 /// An operator's setting of the 30-day volatility level of `underlying`'s binaries, in bps of one (4500 is 45 vol
 /// points).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VolChange {
     pub underlying: MarketId,

@@ -51,6 +51,7 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::PricesRejected { .. }
             | Event::AdminApplied
             | Event::AdminRejected { .. }
+            | Event::InputRefused { .. }
             | Event::EmissionAllocated { .. }
             | Event::EmissionPeriodClosed { .. }
             | Event::EmissionPeriodsCancelled { .. }

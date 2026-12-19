@@ -24,6 +24,7 @@ const TENTH_BPS: i128 = 100_000;
 
 /// The internal representation of [`Fixed`]'s `Deserialize` input: a decimal string or an integer.
 #[derive(Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 enum FixedRepr {
     Str(String),

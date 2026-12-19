@@ -53,6 +53,7 @@ use crate::eip712::B256;
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 
@@ -64,6 +65,7 @@ pub const MAX_SET_MEMBERS: usize = 101;
 /// assignment whose key is in effect, and whether its member has taken it. Left out of the
 /// encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DailyTurns {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -84,6 +86,7 @@ pub struct DailyTurns {
 
 /// A rotation set the schedule adopted, as mirrored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RotationSet {
     /// The election epoch whose close adopted it.
@@ -102,6 +105,7 @@ pub struct RotationSet {
 
 /// One member of a rotation set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SetMember {
     pub candidate: AccountId,
@@ -116,6 +120,7 @@ pub struct SetMember {
 
 /// Why the schedule named a turn's member: the day's draw, or a later reassignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnReason {
     Draw,
@@ -127,6 +132,7 @@ pub enum TurnReason {
 
 /// A turn assignment the engine accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TurnAssignment {
     pub turn: u64,
@@ -147,6 +153,7 @@ pub struct TurnAssignment {
 
 /// The assignment in effect once its member's enclave logged `TurnTaken`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TakenTurn {
     pub turn: u64,
@@ -157,6 +164,7 @@ pub struct TakenTurn {
 
 /// The schedule's finalised `RotationSetAdopted` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RegistryRotationSet {
     pub set: u32,
@@ -174,6 +182,7 @@ pub struct RegistryRotationSet {
 
 /// The schedule's finalised `TurnAssigned` event, as the node mirrors it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RegistryTurn {
     pub turn: u64,
@@ -322,6 +331,7 @@ impl Engine {
         let noticed = self.carried_notice(&members);
         let recorded = RotationSet { epoch, effective_at, logged_at: self.now, members, noticed };
         self.daily_turns.sets.insert(set, recorded);
+        self.record_relaid(Relaid::RotationSet(set));
         self.prune_sets();
         events.push(Event::RotationSetAdopted { set, epoch, effective_at });
     }
@@ -348,6 +358,7 @@ impl Engine {
         for pair in kept.windows(2) {
             let carried = self.daily_turns.sets[&pair[0]].carried_to(&self.daily_turns.sets[&pair[1]].members);
             self.daily_turns.sets.get_mut(&pair[1]).expect("a kept set").noticed = carried;
+            self.record_relaid(Relaid::RotationSet(pair[1]));
         }
     }
 
@@ -381,6 +392,7 @@ impl Engine {
             let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= turn);
             if self.protocol_version >= ProtocolVersion::V72 && promotable {
                 self.daily_turns.refused.entry(turn).or_insert(set);
+                self.record_relaid(Relaid::RefusedTurn(turn));
             }
             return;
         }
@@ -389,6 +401,7 @@ impl Engine {
         let accepted =
             TurnAssignment { turn, position, reason, set, candidate, admin_key, admin_pq_key_id, applies_at };
         self.daily_turns.assigned.insert(turn, accepted);
+        self.record_relaid(Relaid::Assignment(turn));
         events.push(Event::TurnAssigned { turn, position, reason, candidate, admin_key, admin_pq_key_id, applies_at });
     }
 
@@ -420,10 +433,10 @@ impl Engine {
             (operator.address, operator.pq_key_id) = pair;
             self.operator_bounds.rotations += 1;
         }
-        self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
+        self.drop_assignments_through(due.turn);
         self.daily_turns.in_effect = Some(due);
         // A turn in effect supersedes the refused ones before it.
-        self.daily_turns.refused.retain(|turn, _| *turn >= due.turn);
+        self.drop_refused_before(due.turn);
     }
 
     /// Records that this node's enclave, running `release`, took the turn in effect, `turn`.
@@ -459,10 +472,10 @@ impl Engine {
     /// Drops the turns an installation supersedes: the registry names the installed operator from
     /// then, so no turn is in effect.
     pub(crate) fn end_turns(&mut self) {
-        self.daily_turns.assigned.clear();
+        self.drop_assignments_through(u64::MAX);
         self.daily_turns.in_effect = None;
         self.daily_turns.taken = None;
-        self.daily_turns.refused.clear();
+        self.drop_refused_before(u64::MAX);
     }
 
     /// Why a schedule mirror under `chain_ref`, from `block`, cannot apply, if it cannot: an election's

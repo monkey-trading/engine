@@ -22,6 +22,7 @@ use crate::volume_tier::TierMargin;
 /// An account's portfolio requirement under a grid at marks now, as the account read gives it, with
 /// the groups behind it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct PortfolioStanding {
     /// The per-position requirement at the market's bands less each group's credit.
     pub margin: Fixed,
@@ -37,6 +38,7 @@ pub struct PortfolioStanding {
 
 /// One offset group's part of an account's portfolio requirement at the market's bands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct GroupStanding {
     /// The group's markets the account holds, in the grid's order.
     pub members: Vec<MarketId>,
@@ -57,6 +59,7 @@ pub struct GroupStanding {
 
 /// Which way an offset group's factor moves against its unmatched exposure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FactorMove {
     /// A net long: the factor falling.

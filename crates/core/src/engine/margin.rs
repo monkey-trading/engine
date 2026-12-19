@@ -16,6 +16,7 @@ use crate::volume_tier::TierMargin;
 /// An account's initial and maintenance requirements, withdrawable cash and maximum leverage in each
 /// market, as the account read gives them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct MarginStanding {
     /// What a fill that adds risk, and a withdrawal, must leave equity at or above, at marks now:
     /// from `V64` each margin band charged at least the account's tier's floor, from `V106` less its tier's

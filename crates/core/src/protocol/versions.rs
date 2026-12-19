@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// A rule set, in activation order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ProtocolVersion {
     /// The rules every log starts under: the original rules (`v1.jsonl`), with venue quotes stamped
@@ -661,4 +662,15 @@ pub enum ProtocolVersion {
     /// `MAX_LISTED_MARKETS` is refused, knock-outs and option series counting and binary strikes keeping their own cap.
     /// Markets listed before it stay.
     V113,
+    /// Bounded leaves and inputs (`bounds`): every collection and string a listing, the parameters, a governance
+    /// payload or a command carries is capped, and one past its cap is refused with a reason naming it, echoing none of
+    /// it: a listing, notice or vote as the admin command it is, any other command as `InputRefused`, a price as
+    /// `PricesRejected`; the benchmark observations kept are capped, and a command's canonical encoding is at most
+    /// 16 MiB. The binary parameters name only listed markets, and binary state is kept for at most 16 underlyings;
+    /// at most 64 short-notice dividends go ex from seven days ago on. The waiting elections, the rotation sets, the
+    /// turn assignments and refused turns, each penalised member's haircut and withheld share, the time in office,
+    /// the frozen binary models and launch terms, each market's pending listing notice, launch bands and proposed
+    /// listing, each pending governance change and each reversed deposit move into leaves of their own, one a unit as
+    /// the activation runs.
+    V114,
 }

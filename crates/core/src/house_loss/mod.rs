@@ -48,6 +48,7 @@ pub const SLOT_MS: Millis = 15 * 60 * 1000;
 
 /// What the window keeps, left out of the encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct HouseLoss {
     /// House capital credited in net since `V62`, which the trading result leaves out of NAV.
@@ -69,6 +70,7 @@ pub struct HouseLoss {
 
 /// The trading result in a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SlotResult {
     /// The slot's start over `SLOT_MS`.
@@ -81,6 +83,7 @@ pub struct SlotResult {
 
 /// The loss as the last command left it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct HouseLossReading {
     /// In USD; positive when the house lost money to its clients over the window.
     pub loss: Fixed,

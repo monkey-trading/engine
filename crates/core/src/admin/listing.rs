@@ -128,6 +128,8 @@ impl Engine {
         self.check_option_listing(spec)?;
         // An option series or binary prices no CFD fill and closes nothing, so the ceiling, markout floor and
         // minimum level distance that a fill's pricing reads are not asked of it.
+        // A relisting of a restricted market takes its new bands as the baseline every restriction merges over.
+        self.check_restricted_bands(spec.id, &spec.margin_tiers, None)?;
         if !spec.derived_mark() {
             self.check_listing_ceilings(spec)?;
             self.check_markout_floor(spec)?;

@@ -40,6 +40,7 @@ pub(crate) struct ClosedOut {
 /// An account's counted volume and the notional waiting to count, committed in its own state-tree
 /// leaf (kind 28).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccountVolume {
     /// Counted volume by UTC day, ascending; a day before the window is dropped when the book next
@@ -60,6 +61,7 @@ pub struct AccountVolume {
 
 /// The volume counted on one UTC day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DayVolume {
     /// Days since the epoch.
@@ -70,6 +72,7 @@ pub struct DayVolume {
 /// Opening quantity a position still holds, and its USD notional at the fill's price, which counts on
 /// the day it matures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OpeningLot {
     pub matures_at: Millis,
@@ -81,6 +84,7 @@ pub struct OpeningLot {
 /// notional at the fill's price, which counts on the fill's day once the horizon has passed, unless a
 /// reopening at `index` takes it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ClosingLot {
     pub market: MarketId,
@@ -102,6 +106,7 @@ pub struct ClosingLot {
 /// had rewound the clock to, kept until the catch-up has passed its time so the tier read at an earlier
 /// boundary leaves it out (`without_early`): the time it was due to count, its day and its notional.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EarlyCount {
     pub due: Millis,

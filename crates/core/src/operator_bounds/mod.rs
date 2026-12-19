@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::binary::spend_series_notices;
+use crate::merkle::Relaid;
 use crate::merkle::state::is_zero;
 
 use crate::corporate::{CappedDividend, CorporateBounds};
@@ -61,6 +62,7 @@ pub const NOTICE_MS: Millis = 7 * 24 * 60 * 60 * 1000;
 /// The profit fee and close-out level the bounds are measured from: those in force when the
 /// parameters are first set under `V35`, or when `V35` activates over parameters already set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LaunchRates {
     pub profit_fee_bps: i64,
@@ -69,6 +71,7 @@ pub struct LaunchRates {
 
 /// What the bounds keep in state, left out of the encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OperatorBounds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,6 +255,7 @@ impl Engine {
         }
         self.check_notice_time("a markup notice", at)?;
         self.operator_bounds.markups.insert(market, ListingNotice::markup(markup_bps, at));
+        self.record_relaid(Relaid::MarketBounds(market));
         self.copy_notice_to_knock_outs(market);
         Ok(())
     }
@@ -378,6 +382,7 @@ impl Engine {
         self.record_launch_corporate_bounds();
         self.record_launch_grid();
         self.record_launch_binaries();
+        self.prune_binary_state();
         let Some(before) = before else { return };
         let tiers = &params.toxicity.score_tiers;
         let spends_tiers = *tiers != before.toxicity.score_tiers;

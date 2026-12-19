@@ -138,6 +138,7 @@ mod typed {
 
 /// An account as its leaf holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccountLeaf {
     pub balance: Fixed,
@@ -160,6 +161,7 @@ pub struct AccountLeaf {
 
 /// What a resting order's leaf covers.
 #[derive(Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 struct OrderRest<'a> {
     account: AccountId,
     order: &'a RestingOrder,

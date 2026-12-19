@@ -17,6 +17,7 @@ use crate::types::Millis;
 pub const MAX_QUOTE_LEAD_MS: Millis = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PriceError {
     #[error("only {fresh} fresh sources, need {needed}")]
@@ -30,6 +31,7 @@ pub enum PriceError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct SourceQuote {
     pub source: String,
     pub mid: Fixed,
@@ -43,6 +45,7 @@ pub struct SourceQuote {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Index {
     pub mid: Fixed,
     pub divergence_bps: i64,

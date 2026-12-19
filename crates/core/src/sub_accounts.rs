@@ -38,6 +38,7 @@ const CLONE_SUFFIX: [u8; 15] = *b"\x5a\xf4\x3d\x82\x80\x3e\x90\x3d\x91\x60\x2b\x
 /// The factory sub-account addresses derive from, as the node records it from its config once the custody
 /// quorum has read it at a final block: its address and the keccak-256 of the init code its clones deploy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubAccountFactory {
     pub factory: AccountId,
@@ -46,6 +47,7 @@ pub struct SubAccountFactory {
 
 /// A sub-account's link to its owner, by the index its address derives from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubAccount {
     pub owner: AccountId,
@@ -54,6 +56,7 @@ pub struct SubAccount {
 
 /// An owner's request to open its sub-account `index`, as it signs and posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OpenSubAccountRequest {
     /// The owner.
@@ -65,6 +68,7 @@ pub struct OpenSubAccountRequest {
 /// An owner's request to move `amount` of cash from `account` to `to`, two of its accounts, as it signs and
 /// posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     /// The account the cash leaves.
@@ -76,6 +80,7 @@ pub struct TransferRequest {
 
 /// The owner `account` opened its sub-account `index` at `sub_account`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct SubAccountOpened {
     pub account: AccountId,
     pub sub_account: AccountId,
@@ -84,6 +89,7 @@ pub struct SubAccountOpened {
 
 /// An open request from `account` the engine refused.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct SubAccountRejected {
     pub account: AccountId,
     pub index: u8,
@@ -92,6 +98,7 @@ pub struct SubAccountRejected {
 
 /// `amount` of cash left `account` for `to`, another account of its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct FundsTransferred {
     pub account: AccountId,
     pub to: AccountId,
@@ -100,6 +107,7 @@ pub struct FundsTransferred {
 
 /// `amount` of cash reached `account` from `from`, another account of its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct FundsReceived {
     pub account: AccountId,
     pub from: AccountId,
@@ -108,6 +116,7 @@ pub struct FundsReceived {
 
 /// A transfer from `account` the engine refused.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct TransferRejected {
     pub account: AccountId,
     pub to: AccountId,

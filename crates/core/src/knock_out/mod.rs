@@ -33,6 +33,7 @@ use crate::types::{MarketId, Side};
 
 /// Which way a knock-out market's positions go in the underlying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KnockOutDirection {
     /// Long the underlying: the level lies below the index.
@@ -54,6 +55,7 @@ impl KnockOutDirection {
 
 /// What a knock-out market is: a bull or bear market of `underlying`. Left out of a listing's encoding while unset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KnockOutSpec {
     pub direction: KnockOutDirection,

@@ -43,6 +43,7 @@ enum Kept {
 
 /// A futures contract a market prices from, and when its index rolls onto it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FuturesContract {
     /// The contract's name, as the quotes for it carry it, e.g. `ESZ6`.
@@ -54,6 +55,7 @@ pub struct FuturesContract {
 
 /// Where a market priced from futures stands in its roll order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct FuturesState {
     /// The contract the index prices from; the market's quotes are this contract's.
     pub contract: String,

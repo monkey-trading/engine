@@ -82,6 +82,7 @@ pub struct UsdcUnits(pub u128);
 /// What the operator's initialisation records once: the liquidity floor, the epoch length, when
 /// epoch 0 starts, and the unstake cooldown the staking contract enforces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StakingConfig {
     /// House NAV at or below this distributes nothing; the floor stays as house liquidity.
@@ -99,6 +100,7 @@ pub struct StakingConfig {
 /// Staking once initialised: the config, the open epoch, what closed epochs allocated, and from `V50`
 /// the open epoch's time in office.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Staking {
     pub config: StakingConfig,
     /// The epoch stake and NAV accrue to: the one the last command fell in, or 0 before the start.
@@ -138,6 +140,7 @@ pub struct Staking {
 /// The stake set a `V93` carried genesis mirrors again from the staking contract: the source's completed frontier
 /// and its total staked there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Remirror {
     pub through: StakingCheckpoint,
@@ -146,6 +149,7 @@ pub struct Remirror {
 
 /// The authenticated anchor of a completed finalized staking scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StakingCheckpoint {
     pub block: u64,

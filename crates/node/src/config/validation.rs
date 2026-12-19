@@ -398,6 +398,13 @@ impl NodeConfig {
         if let Some(id) = repeated(self.genesis.close_spread_ceilings.iter().map(|c| c.market)) {
             bail!("genesis lists a close-spread ceiling for market {id} twice");
         }
+        // From `V114` binary parameters name only listed markets, which the engine checks of a change but not of the
+        // first parameters, set before genesis lists its markets.
+        let binaries = self.genesis.params.binaries.iter().flat_map(|binaries| &binaries.underlyings);
+        if let Some(terms) = binaries.into_iter().find(|terms| !markets.iter().any(|market| market.id == terms.market))
+        {
+            bail!("genesis.params.binaries names market {}, which genesis does not list", terms.market);
+        }
         // Genesis is all or nothing, so a command the engine would refuse fails the load.
         check_genesis(&self.client_auth()?, self.operator()?, &self.genesis)
     }

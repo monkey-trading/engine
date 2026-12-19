@@ -21,6 +21,7 @@ pub const MIN_SET_INTERVAL_MS: Millis = 5_000;
 /// An underlying's 30-day volatility level, in bps of one, as the operator last set it, with the sets of the last
 /// hour, which the next set's steps are measured against.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VolLevel {
     pub level_bps: i64,
@@ -100,6 +101,7 @@ impl VolLevel {
 /// A model binaries are quoted under, frozen at the listing of the series that name it: the underlying's price model
 /// and bounds, and the tick, as the parameters held them then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FrozenModel {
     pub price_tick_bps: i64,
@@ -110,6 +112,7 @@ pub struct FrozenModel {
 /// The average of an underlying's index over the settlement window of one expiry, as it builds: each interval
 /// between commands is weighted by the index in force through it, or counted missing when the market had none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SettlementWindow {
     /// The sum of the index's mid times the milliseconds it held.
@@ -157,6 +160,7 @@ impl SettlementWindow {
 
 /// The binaries' own state, left out of the encoding while unused.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinaryBook {
     /// The id the engine lists its next binary at; zero until the first.

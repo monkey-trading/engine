@@ -44,6 +44,7 @@ pub const MAX_ADVISORY_CHARS: usize = 64;
 
 /// A finding's severity, as `SECURITY.md` grades it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Low,
@@ -54,6 +55,7 @@ pub enum Severity {
 
 /// What a vote's `AdminCommand::ApproveAward` names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AwardApproval {
     /// The address the award is credited to, which claims it from the vault.
@@ -67,6 +69,7 @@ pub struct AwardApproval {
 
 /// An approved award and what the closes have paid of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Award {
     /// The passed proposal that approved it.
@@ -84,6 +87,7 @@ pub struct Award {
 
 /// The most one close pays awards: the lesser of `excess_bps` of its distributable excess and `max`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AwardCap {
     pub excess_bps: i64,
@@ -93,6 +97,7 @@ pub struct AwardCap {
 
 /// `AwardApproved`: an award a passed vote approved for `account`, queued at the back under `award`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct AwardApproved {
     pub award: u64,
     pub proposal: u64,
@@ -105,6 +110,7 @@ pub struct AwardApproved {
 /// `AwardPaid`: what the close of `epoch` paid award `award`, credited to `account`'s cumulative
 /// distribution; `owed` is what is left of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct AwardPaid {
     pub award: u64,
     pub account: AccountId,

@@ -86,6 +86,7 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 
 /// One volume tier: the counted volume that reaches it, how many days that takes, and its benefit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VolumeTier {
     /// The counted volume over the window, in USD, that reaches the tier; zero for tier 0.
@@ -127,6 +128,7 @@ pub struct VolumeTier {
 
 /// An account's volume as the account read gives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct VolumeStanding {
     /// The tier the account trades at now.
     pub tier: usize,
@@ -163,6 +165,7 @@ pub struct VolumeStanding {
 
 /// How far an account is towards one tier.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct TierProgress {
     /// The counted volume the tier's day cap admits, which reaches it at its threshold.
     pub capped: Fixed,

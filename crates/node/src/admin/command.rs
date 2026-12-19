@@ -173,10 +173,11 @@ impl AdminAction {
 /// The market spec in `file`, checked as the node, which runs the latest version, would list it.
 /// Error cases:
 /// - a file that cannot be read or parsed
-/// - a spec that fails `MarketSpec::validate` or `check_spread_tiers`
+/// - a spec that fails `MarketSpec::check_bounds`, `MarketSpec::validate` or `check_spread_tiers`
 fn read_spec(file: &Path) -> anyhow::Result<MarketSpec> {
     let spec: MarketSpec = input::read_toml(file)?;
-    spec.validate()
+    spec.check_bounds()
+        .and_then(|()| spec.validate())
         .and_then(|()| check_spread_tiers(&spec.spread_tiers, spec.asset_class, ProtocolVersion::LATEST))
         .map_err(anyhow::Error::msg)
         .with_context(|| file.display().to_string())?;
@@ -196,11 +197,12 @@ fn read_grid(file: &Path) -> anyhow::Result<PortfolioGrid> {
 /// The parameters in `file`, checked as the node, which runs the latest version, would apply them.
 /// Error cases:
 /// - a file that cannot be read or parsed
-/// - parameters that fail `validate_for`, `check_closing_spread` or `check_notional_weighting`
+/// - parameters that fail `check_bounds`, `validate_for`, `check_closing_spread` or `check_notional_weighting`
 fn read_params(file: &Path) -> anyhow::Result<ProtocolParams> {
     let params: ProtocolParams = input::read_toml(file)?;
     params
-        .validate_for(ProtocolVersion::LATEST)
+        .check_bounds()
+        .and_then(|()| params.validate_for(ProtocolVersion::LATEST))
         .and_then(|()| params.check_closing_spread())
         .and_then(|()| params.check_notional_weighting())
         .map_err(anyhow::Error::msg)

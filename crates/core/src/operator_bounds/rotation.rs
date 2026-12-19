@@ -17,6 +17,7 @@ use crate::types::{AccountId, Millis};
 /// A rotation waiting out its notice, with the pair it hands over to: from `V108` a signed rotation names the new
 /// key's ML-DSA-65 key id too, and from `V111` so do elections, installations and turns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PendingRotation {
     pub address: AccountId,

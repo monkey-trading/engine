@@ -83,6 +83,9 @@ pub struct Harness {
     pub house_capital: Fixed,
     /// Keys `cmd` signs unsigned client requests with, by account.
     pub signers: BTreeMap<AccountId, SigningKey>,
+    /// Whether `cmd` checks, after each command, that the root the engine keeps up is the root of a tree built afresh
+    /// from its state.
+    pub fresh_roots: bool,
 }
 
 impl Harness {
@@ -95,6 +98,7 @@ impl Harness {
             deposits: Fixed::ZERO,
             house_capital: Fixed::from_int(HOUSE_CAPITAL),
             signers: BTreeMap::new(),
+            fresh_roots: false,
         }
     }
 
@@ -158,8 +162,19 @@ impl Harness {
         let cmd = self.sign(cmd);
         let sequenced = Sequenced { seq: self.log.len() as u64, ts: self.ts, cmd };
         let events = self.engine.apply(&sequenced).expect("in sequence");
+        if self.fresh_roots {
+            self.assert_fresh_root(&format!("seq {}", sequenced.seq));
+        }
         self.log.push(sequenced);
         events
+    }
+
+    /// Checks the root the engine keeps up is the root of a tree built afresh from its state, decoded as a snapshot is.
+    pub fn assert_fresh_root(&mut self, at: &str) {
+        let kept = self.engine.state_root();
+        let encoded = serde_json::to_string(&self.engine).expect("the engine encodes");
+        let mut fresh: Engine = serde_json::from_str(&encoded).expect("and decodes");
+        assert_eq!(fresh.state_root(), kept, "{at}: the kept root is not a fresh tree's");
     }
 
     /// Before an activation from `V108` on, whose rules need the operator's ML-DSA-65 key id recorded, records

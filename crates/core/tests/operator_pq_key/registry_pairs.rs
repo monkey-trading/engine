@@ -116,37 +116,46 @@ fn a_turn_takes_the_ml_dsa_key_id_its_set_named_and_its_pair_signs_from_its_boun
 
 #[test]
 fn turns_due_together_hand_over_each_pair_in_turn_order() {
-    let mut h = rotating_at(ProtocolVersion::V111);
-    let members =
-        [(OPERATOR_SEED, None), (FIRST_SEED, Some(pq_id(FIRST_SEED))), (SECOND_SEED, Some(pq_id(SECOND_SEED)))];
-    adopt(&mut h, 1, &members);
-    let first = later_turn(&h);
-    assign(&mut h, first, 1, FIRST_SEED);
-    assign(&mut h, first + 1, 1, SECOND_SEED);
-    h.advance_to(boundary(first + 1).expect("in range"));
-    let rotations = h.engine.operator_bounds().rotations;
-    h.cmd(Command::Tick);
-    let operator = h.engine.operator().copied().expect("an operator");
-    assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
-    assert_eq!(h.engine.operator_bounds().rotations, rotations + 2, "each turn's pair handed over in turn");
-    assert_eq!(h.engine.daily_turns().in_effect.map(|in_effect| in_effect.turn), Some(first + 1));
-    assert_eq!(signed_by_pair(&mut h, SECOND_SEED, SECOND_SEED), Some(Event::AdminApplied));
+    // From `V114` the schedule's sets, assignments and refused turns have leaves of their own, kept as a rebuild keeps them.
+    for version in [ProtocolVersion::V111, ProtocolVersion::LATEST] {
+        let mut h = rotating_at(version);
+        h.fresh_roots = version == ProtocolVersion::LATEST;
+        let members =
+            [(OPERATOR_SEED, None), (FIRST_SEED, Some(pq_id(FIRST_SEED))), (SECOND_SEED, Some(pq_id(SECOND_SEED)))];
+        adopt(&mut h, 1, &members);
+        let first = later_turn(&h);
+        assign(&mut h, first, 1, FIRST_SEED);
+        assign(&mut h, first + 1, 1, SECOND_SEED);
+        h.advance_to(boundary(first + 1).expect("in range"));
+        let rotations = h.engine.operator_bounds().rotations;
+        h.cmd(Command::Tick);
+        let operator = h.engine.operator().copied().expect("an operator");
+        assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
+        assert_eq!(h.engine.operator_bounds().rotations, rotations + 2, "each turn's pair handed over in turn");
+        assert_eq!(h.engine.daily_turns().in_effect.map(|in_effect| in_effect.turn), Some(first + 1));
+        assert_eq!(signed_by_pair(&mut h, SECOND_SEED, SECOND_SEED), Some(Event::AdminApplied));
+    }
 }
 
 #[test]
 fn a_turn_naming_the_operators_own_address_alone_keeps_the_pair_and_one_naming_another_is_refused() {
-    let mut h = rotating_at(ProtocolVersion::V111);
-    // A set naming no ML-DSA-65 key id, as one mirrored before `V111` does.
-    adopt(&mut h, 1, &[(OPERATOR_SEED, None), (FIRST_SEED, None)]);
-    let own = later_turn(&h);
-    assign(&mut h, own, 1, OPERATOR_SEED);
-    assign(&mut h, own + 1, 1, FIRST_SEED);
-    h.advance_to(boundary(own + 1).expect("in range"));
-    let events = h.cmd(Command::Tick);
-    let refused = events.iter().filter(|event| matches!(event, Event::TurnRefused { reason, .. } if reason == REASON));
-    assert_eq!(refused.count(), 1, "{events:?}");
-    assert_eq!(h.engine.daily_turns().in_effect.map(|in_effect| in_effect.turn), Some(own));
-    assert_eq!(signed_by(&mut h, OPERATOR_SEED), Some(Event::AdminApplied));
+    // From `V114` the schedule's sets, assignments and refused turns have leaves of their own, kept as a rebuild keeps them.
+    for version in [ProtocolVersion::V111, ProtocolVersion::LATEST] {
+        let mut h = rotating_at(version);
+        h.fresh_roots = version == ProtocolVersion::LATEST;
+        // A set naming no ML-DSA-65 key id, as one mirrored before `V111` does.
+        adopt(&mut h, 1, &[(OPERATOR_SEED, None), (FIRST_SEED, None)]);
+        let own = later_turn(&h);
+        assign(&mut h, own, 1, OPERATOR_SEED);
+        assign(&mut h, own + 1, 1, FIRST_SEED);
+        h.advance_to(boundary(own + 1).expect("in range"));
+        let events = h.cmd(Command::Tick);
+        let refused =
+            events.iter().filter(|event| matches!(event, Event::TurnRefused { reason, .. } if reason == REASON));
+        assert_eq!(refused.count(), 1, "{events:?}");
+        assert_eq!(h.engine.daily_turns().in_effect.map(|in_effect| in_effect.turn), Some(own));
+        assert_eq!(signed_by(&mut h, OPERATOR_SEED), Some(Event::AdminApplied));
+    }
 }
 
 #[test]

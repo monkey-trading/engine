@@ -61,6 +61,7 @@ use crate::volume_tier::AccountVolume;
 use crate::withdrawal::{QueuedWithdrawal, WithdrawalApproval};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Engine {
     pub(crate) params: Option<ProtocolParams>,
     pub(crate) markets: TrackedMap<MarketId, MarketState>,
@@ -244,6 +245,10 @@ pub struct Engine {
     /// From `V112`, the sequenced time every market's session was last brought up to (`refresh_all_sessions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sessions_at: Option<Millis>,
+    /// From `V114`'s activation until its last unit, the last entry of the collections that move into leaves of their
+    /// own it has moved (`merkle::relayout`); `None` once every one has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) relayout: Option<crate::merkle::RelayoutCursor>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

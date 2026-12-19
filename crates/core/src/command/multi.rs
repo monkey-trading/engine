@@ -13,6 +13,7 @@ pub const MAX_MULTI_LEGS: usize = 10;
 
 /// One leg of a multi-leg order: a market order in its own market, with the price the client saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MultiLeg {
     pub market: MarketId,
@@ -28,6 +29,7 @@ pub struct MultiLeg {
 /// by leg, and the account's margin once, on what all the legs leave it at. A refused leg, or the margin,
 /// refuses the whole order (`MultiOrderRejected`), whose legs are numbered by their list index.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MultiOrderRequest {
     pub account: AccountId,

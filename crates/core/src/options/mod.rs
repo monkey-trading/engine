@@ -36,6 +36,7 @@ pub const MAX_SERIES_LIMIT: u32 = 10_000;
 
 /// Whether a series pays when the underlying ends above or below its strike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum OptionKind {
     Call,
@@ -44,6 +45,7 @@ pub enum OptionKind {
 
 /// What makes a market an option series. Quantities are in units of the underlying, as a CFD's are.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OptionSpec {
     /// The market whose index the option is on: a listed USD market that is neither an option series nor a knock-out market.
@@ -75,6 +77,7 @@ impl OptionSpec {
 
 /// The bounds every option's volatility surface stays inside, named by the parameters (`ProtocolParams`), which move them after launch only by a seven-day notice or a vote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OptionConfig {
     /// The least and most any option is priced at, a year's volatility: a smile is clamped into them.
@@ -129,6 +132,7 @@ impl OptionConfig {
 
 /// An expiry's smile: `vol(k) = level + skew * k + curvature * k^2` for `k = ln(strike / spot)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OptionSurface {
     pub level: Fixed,
@@ -151,6 +155,7 @@ pub(crate) fn check_whole_millisecond(expiry: DateTime<Utc>) -> Result<(), Strin
 /// An operator's setting of the surface of `underlying`'s options expiring at `expiry`: the smile is
 /// `level + skew * k + curvature * k^2` for the log-moneyness `k`, volatility as a year's fraction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceChange {
     pub underlying: MarketId,
@@ -162,6 +167,7 @@ pub struct SurfaceChange {
 
 /// The surfaces in force, by underlying and expiry.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Surfaces(BTreeMap<MarketId, BTreeMap<Millis, OptionSurface>>);
 
 impl Surfaces {

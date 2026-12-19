@@ -18,6 +18,9 @@ short-turns = []
 # across a workspace build of them, inert until a test sets an oracle; a build without this crate's
 # dev-dependencies, as the node's release build is, leaves it off.
 closeout-oracle = []
+# The JSON shape of every state leaf and command, with each collection's and string's bound, for the test that refuses
+# one with none (`src/bounds/tests.rs`). This crate's tests enable it below; nothing else sets it.
+bounds = ["dep:schemars", "alloy-primitives/schemars"]
 
 [dependencies]
 alloy-primitives.workspace = true
@@ -30,6 +33,7 @@ k256.workspace = true
 # From `V108`, the check of the ML-DSA-65 half of the operator's signature (`hybrid`): verification only,
 # deterministic and with no IO.
 ml-dsa.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # The log entry's digest a micro-step carries (`machine::digest`): SHA-256, resumable from its serialized state.
@@ -38,7 +42,7 @@ sha3.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-engine-core = { workspace = true, features = ["closeout-oracle"] }
+engine-core = { workspace = true, features = ["bounds", "closeout-oracle"] }
 alloy-dyn-abi.workspace = true
 anyhow.workspace = true
 hex.workspace = true

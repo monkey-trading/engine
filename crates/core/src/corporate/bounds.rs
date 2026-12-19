@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::bounds::MAX_SHORT_NOTICE_DIVIDENDS;
 use crate::corporate::calendar::trading_days_at_least;
 use crate::corporate::{Adjustment, CorporateAction};
 use crate::engine::{Engine, MarketState};
@@ -37,6 +38,7 @@ const MAX_TRADING_DAYS: u32 = 20;
 /// A dividend scheduled on short notice, under the cap: its market, ex-date open and share of the
 /// market's mark, which every later one on the market within seven days of it counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CappedDividend {
     pub market: MarketId,
@@ -46,6 +48,7 @@ pub struct CappedDividend {
 
 /// What a corporate action may be without more notice or a vote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CorporateBounds {
     /// The most the cash dividends a market pays on short notice, less than seven days before their
@@ -238,6 +241,8 @@ impl Engine {
     /// Error cases:
     /// - no mark, a mark the pending splits take past what `Fixed` holds, or a share that with those
     ///   dividends' is above `max_dividend_bps`
+    /// - from `V114`, `MAX_SHORT_NOTICE_DIVIDENDS` short-notice dividends kept already, their ex-dates opening less
+    ///   than seven days past
     fn check_dividend_cap(
         &self,
         action: &CorporateAction,
@@ -267,6 +272,12 @@ impl Engine {
             })
             .collect();
         splits.sort_by_key(|(ex_open, ..)| *ex_open);
+        let kept = self.operator_bounds.capped_dividends.iter().filter(|capped| capped.ex_open > self.now - NOTICE_MS);
+        if self.protocol_version >= ProtocolVersion::V114 && kept.count() >= MAX_SHORT_NOTICE_DIVIDENDS {
+            return Err(format!(
+                "at most {MAX_SHORT_NOTICE_DIVIDENDS} short-notice dividends go ex from seven days ago on"
+            ));
+        }
         let mark = market.mark.ok_or("the market has no mark to cap a short-notice dividend against")?;
         let mark = splits
             .into_iter()

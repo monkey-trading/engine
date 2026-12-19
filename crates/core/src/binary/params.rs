@@ -14,6 +14,7 @@ pub const MAX_UNDERLYINGS: usize = 16;
 
 /// Which expiry a series has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExpiryKind {
     /// Every day at 08:00 UTC.
@@ -28,6 +29,7 @@ pub type DistanceTable = Vec<(i64, i64)>;
 /// The least a yes price is worth above the index and the most it is worth below it, at each distance in
 /// deviations, for bets of one life.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TailFloor {
     pub life_ms: Millis,
@@ -38,6 +40,7 @@ pub struct TailFloor {
 
 /// The terms of one expiry kind of one underlying.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinaryExpiry {
     pub kind: ExpiryKind,
@@ -69,6 +72,7 @@ pub struct BinaryExpiry {
 
 /// One underlying's price model and bounds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinaryUnderlying {
     /// The market whose index the bets settle on.
@@ -95,6 +99,7 @@ pub struct BinaryUnderlying {
 
 /// The parameters of binary options: a price tick and each underlying's terms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinaryParams {
     /// The tick prices are quoted in (bps of one).
