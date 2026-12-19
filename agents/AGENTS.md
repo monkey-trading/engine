@@ -1543,8 +1543,9 @@ an index: load only the rule whose hint matches the current action.
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
-  `check-prose.py`, readme-writing's mechanical rules on the public pages listed in its `PAGES`, each
-  added once rewritten, with `check-prose-test.sh` running it on fixtures;
+  `check-prose.py`, readme-writing's mechanical rules on the public pages whose first line is the
+  marker `<!-- prose-check -->`, each marked once rewritten, which it finds among the Markdown files
+  git tracks, with `check-prose-test.sh` running it on fixtures;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
   whole replay gives, a member's replica from it taking the node's turn, an altered snapshot passed over, the ranges
@@ -2122,8 +2123,8 @@ Run from the repo root:
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File line cap: `./scripts/check-file-loc.sh`
-- Prose check: `python3 -I scripts/check-prose.py [page ...]` (the listed pages, or those named), and its test
-  `scripts/check-prose-test.sh` (needs only Python 3)
+- Prose check: `python3 -I scripts/check-prose.py [page ...]` (the marked pages, or those named), and its test
+  `scripts/check-prose-test.sh` (needs Python 3 and git)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and
   `cargo test -p engine-node --test reference_logs` replays the node's, events included;
   `./scripts/check-reference-logs.sh [base]` checks none changed since `base` (default

@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Proving engine-core's commands in a zkVM on CPUs
 
 The trading server records every command in a public log, which anyone can replay. A replay dispute

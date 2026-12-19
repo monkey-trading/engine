@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Checks the prose of the public pages written to the readme-writing skill's standard.
 
-    python3 -I scripts/check-prose.py            # every page in PAGES
+    python3 -I scripts/check-prose.py            # every marked page
     python3 -I scripts/check-prose.py <file>...  # the files named
-    python3 -I scripts/check-prose.py --list     # print PAGES
+    python3 -I scripts/check-prose.py --list     # print the marked pages
+
+A page joins the check by its first line, the comment `<!-- prose-check -->`, which a rendered page
+does not show. The line holds the marker alone, with a line feed or a carriage return and line feed
+after it. The check finds the marked pages among the Markdown files that git tracks, so a pull
+request that rewrites a page touches only that page. Finding them needs git and a checkout. A first
+line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported.
 
 A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
@@ -11,19 +17,23 @@ each paragraph or list item of more than five lines, each contraction, each comm
 a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
 digits that follows the word "commit". Outside a code span or a link, it is also any word of 7 to
 40 hexadecimal digits, in one case, that mixes digits and the letters a to f. A code fence left
-open is reported too. The check exits 1 when it reports anything, and 2 when a page cannot be read,
-after it has reported the pages that it could read.
+open is reported too. The check exits 1 when it reports anything. It exits 2 when git cannot list
+the pages, or when a page cannot be read or tries to be marked and is not, after it has reported the
+pages that it could read.
 """
 
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-# The pages rewritten to the standard. A page joins in the pull request that rewrites it, and stays.
-PAGES = [
-    "docs/trading-rules.md",
-    "research/zkvm-replay/README.md",
-]
+# The first line of a page rewritten to the standard. A page takes it in the pull request that
+# rewrites it, and keeps it.
+MARKER = "<!-- prose-check -->"
+# A first line that tries to be the marker and is not, such as `<!--prose-check-->` or the marker
+# with text after it. A comment that only mentions the check further in is no attempt.
+NEAR_MARKER = re.compile(rb"<!--\s*prose[-_ ]?check(?!\w|-\w)", re.IGNORECASE)
 
 MAX_WORDS = 30
 MAX_LINES = 5
@@ -108,17 +118,20 @@ def setext_lines(lines):
     return numbers
 
 
-def blocks(lines, unclosed):
-    """Yields each paragraph or list item of prose as a list of (line number, text).
+def blocks(lines, unclosed, skip=0):
+    """Yields each paragraph or list item of prose as a list of (line number, text), past the first
+    `skip` lines, which front matter may follow.
 
     The line of a code fence still open at the end of the page is left in `unclosed`."""
     block, fence, code, in_list, list_indent, blank = [], None, 0, False, 0, True
     tables = table_lines(lines)
     headings = setext_lines(lines)
-    front = lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:])
+    front = lines[skip : skip + 1] == ["---"] and "---" in (line.strip() for line in lines[skip + 1 :])
     for number, line in enumerate(lines, 1):
+        if number <= skip:
+            continue
         if front:
-            front = number == 1 or line.strip() != "---"
+            front = number == skip + 1 or line.strip() != "---"
             continue
         unquoted = QUOTE.sub("", line)
         marker = LIST_ITEM.match(unquoted)
@@ -212,10 +225,12 @@ def one_word(match):
 def check(path, text):
     """Returns the page's findings as `path:line: message` strings."""
     findings, unclosed = [], []
+    # The marker, on the first line, comes before any front matter.
+    skip = 1 if text.split("\n", 1)[0].rstrip("\r") == MARKER else 0
     text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
     labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
-    for block in blocks(text.splitlines(), unclosed):
+    for block in blocks(text.splitlines(), unclosed, skip):
         starts, offset = [], 0
         for number, line in block:
             starts.append((offset, number))
@@ -270,13 +285,52 @@ def check(path, text):
     return findings
 
 
+def marked_pages(root):
+    """The tracked Markdown files under `root` whose first line is the marker, sorted, and a line for
+    each that cannot be read. Raises `OSError` or `subprocess.CalledProcessError` when git cannot
+    list the files."""
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--deduplicate", "--", "*.md"], capture_output=True, check=True
+    ).stdout.decode("utf-8", "surrogateescape")
+    pages, unreadable = [], []
+    marker = MARKER.encode()
+    for name in sorted(filter(None, tracked.split("\0"))):
+        try:
+            with open(root / name, "rb") as page:
+                first = page.readline()
+        except OSError as error:
+            # A file deleted from the work tree, though the index still lists it, is no page. A
+            # symlink whose target is missing is a page that cannot be read.
+            if isinstance(error, FileNotFoundError) and not os.path.lexists(root / name):
+                continue
+            unreadable.append(f"{name}: cannot read: {error}")
+            continue
+        if first in (marker, marker + b"\n", marker + b"\r\n"):
+            pages.append(name)
+        elif NEAR_MARKER.match(first.lstrip(b"\xef\xbb\xbf \t")):
+            unreadable.append(f"{name}: the first line is not the marker {MARKER} alone")
+    return pages, unreadable
+
+
 def main(arguments):
     root = Path(__file__).resolve().parent.parent
+    try:
+        pages, unreadable = marked_pages(root) if arguments in ([], ["--list"]) else ([], [])
+    except subprocess.CalledProcessError as error:
+        print(f"git cannot list the pages: {error.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"git cannot list the pages: {error}", file=sys.stderr)
+        return 2
     if arguments == ["--list"]:
-        print("\n".join(PAGES))
+        if pages:
+            print("\n".join(pages))
+        if unreadable:
+            print("\n".join(unreadable), file=sys.stderr)
+            return 2
         return 0
-    paths = [Path(a) for a in arguments] or [root / page for page in PAGES]
-    findings, unreadable = [], []
+    paths = [Path(a) for a in arguments] or [root / page for page in pages]
+    findings = []
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")

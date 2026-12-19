@@ -2,8 +2,9 @@
 # Checks scripts/check-prose.py on fixture pages: a page that meets the standard passes, with its front
 # matter, code blocks, tables, headings, comments, code spans, links and plain version facts left alone,
 # and each rule fails a page that breaks it, at the line where it breaks, with no other finding. Prints
-# one line per case and exits 1 if any case fails. Needs only Python 3; touches nothing outside a
-# temporary directory.
+# one line per case and exits 1 if any case fails. It also checks, in a fixture repository, which pages
+# the check finds by their marker. Needs Python 3 and git; touches nothing outside a temporary
+# directory.
 #
 # Usage: scripts/check-prose-test.sh
 
@@ -296,11 +297,121 @@ else
   echo "FAIL findings before an unreadable page: exit $partial"; sed 's/^/     got: /' "$work/out"; failures=1
 fi
 
-pages=$("${check[@]}" --list)
-if [[ -n "$pages" ]] && (while read -r page; do [[ -f "$root/$page" ]] || exit 1; done <<< "$pages"); then
-  echo "ok   every listed page exists"
+# A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
+expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
+$thirty extra."
+
+# Front matter after the marker is left out, as it is on the first line. It ends on an indented line,
+# so no setext heading can hide it.
+expect marker-front-matter 0 "" "<!-- prose-check -->
+---
+description: The prover can't finish on one CPU.
+tags:
+  - research
+---
+
+# Title
+
+Fine."
+
+# In a fixture repository, the check finds the tracked Markdown files whose first line is the marker
+# alone, with a line feed or a carriage return and line feed, and checks those with no file named.
+repo="$work/repo"
+mkdir -p "$repo/scripts" "$repo/docs"
+cp "$root/scripts/check-prose.py" "$repo/scripts/"
+git -C "$repo" init -q
+printf '<!-- prose-check -->\n%s extra.\n' "$thirty" > "$repo/docs/marked.md"
+printf '<!-- prose-check -->\r\n# Title\r\n\r\nFine.\r\n' > "$repo/crlf.md"
+printf '# Title\n<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/second-line.md"
+printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/notes.txt"
+printf '<!-- prose-check -->\n\nThe prover can'"'"'t finish.\n' > "$repo/untracked.md"
+git -C "$repo" add scripts/check-prose.py docs/marked.md crlf.md second-line.md notes.txt
+# A tracked page deleted from the work tree is passed over, and a page in a merge conflict, at three
+# stages of the index, is listed once.
+printf '<!-- prose-check -->\n\nFine.\n' > "$repo/gone.md"
+git -C "$repo" add gone.md
+rm "$repo/gone.md"
+printf '<!-- prose-check -->\n\nFine.\n' > "$repo/conflict.md"
+blob=$(git -C "$repo" hash-object -w conflict.md)
+printf '100644 %s 1\tconflict.md\n100644 %s 2\tconflict.md\n100644 %s 3\tconflict.md\n' "$blob" "$blob" "$blob" \
+  | git -C "$repo" update-index --index-info
+listed=$(cd "$work" && python3 -I "$repo/scripts/check-prose.py" --list 2>&1) || listed+=$'\n(exit nonzero)'
+if [[ "$listed" == $'conflict.md\ncrlf.md\ndocs/marked.md' ]]; then
+  echo "ok   the list is the tracked Markdown files that start with the marker"
 else
-  echo "FAIL a listed page does not exist"; failures=1
+  echo "FAIL the list is not the tracked marked pages"; printf '     got: %s\n' "$listed"; failures=1
+fi
+found=0
+(cd "$work" && python3 -I "$repo/scripts/check-prose.py") > "$work/out" 2>&1 || found=$?
+if [[ "$found" -eq 1 ]] && [[ "$(cat "$work/out")" == "docs/marked.md:2: sentence of 31 words, over 30: One two three four five six ..." ]]; then
+  echo "ok   a run with no file named checks the marked pages"
+else
+  echo "FAIL a run with no file named: exit $found"; sed 's/^/     got: /' "$work/out"; failures=1
+fi
+
+# A tracked page that cannot be read, and a first line that is close to the marker but not it, are
+# reported, and the run exits 2 after it lists or checks the pages that it found.
+odd="$work/odd"
+mkdir -p "$odd/scripts"
+cp "$root/scripts/check-prose.py" "$odd/scripts/"
+git -C "$odd" init -q
+printf "<!-- prose-check -->\n\nIt can't finish.\n" > "$odd/good.md"
+printf '<!-- prose-check --> with text\n\nFine.\n' > "$odd/near.md"
+ln -s . "$odd/folder.md"
+printf '<!--Prose-Check-->\n\nFine.\n' > "$odd/tight.md"
+printf '# The prose-check marker\n\nFine.\n' > "$odd/heading.md"
+printf '<!-- This page documents the prose-check script. -->\n\nFine.\n' > "$odd/comment.md"
+printf '<!-- prose-checker -->\n\nFine.\n' > "$odd/longer.md"
+ln -s missing-target.md "$odd/dangling.md"
+git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md dangling.md
+status=0
+(cd "$work" && python3 -I "$odd/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || status=$?
+if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^folder.md: cannot read" "$work/err" \
+  && grep -q "^dangling.md: cannot read" "$work/err" && grep -q "^near.md: the first line is not the marker" "$work/err" \
+  && grep -q "^tight.md: the first line is not the marker" "$work/err" \
+  && ! grep -q "heading.md\|comment.md\|longer.md" "$work/err"; then
+  echo "ok   unreadable pages and near markers are reported, and a heading or comment that names the check is not"
+else
+  echo "FAIL an unreadable page and a near marker: exit $status"; sed 's/^/     got: /' "$work/out" "$work/err"
+  failures=1
+fi
+status=0
+(cd "$work" && python3 -I "$odd/scripts/check-prose.py") > "$work/out" 2> "$work/err" || status=$?
+if [[ "$status" -eq 2 ]] && grep -q "^folder.md: cannot read" "$work/err" \
+  && [[ "$(cat "$work/out")" == "good.md:3: contraction: can't" ]]; then
+  echo "ok   a run with no file named checks the pages it found and reports an unreadable page"
+else
+  echo "FAIL a run with no file named and an unreadable page: exit $status"; failures=1
+fi
+
+# Without git on the PATH, the check cannot find its pages, and says so.
+mkdir -p "$work/empty"
+status=0
+PATH="$work/empty" "$(command -v python3)" -I "$repo/scripts/check-prose.py" --list > /dev/null 2> "$work/err" || status=$?
+if [[ "$status" -eq 2 ]] && grep -q "git cannot list the pages" "$work/err"; then
+  echo "ok   no git"
+else
+  echo "FAIL no git: exit $status"; sed 's/^/     got: /' "$work/err"; failures=1
+fi
+
+# Outside a git checkout, the check cannot find its pages, and says so.
+mkdir -p "$work/bare/scripts"
+cp "$root/scripts/check-prose.py" "$work/bare/scripts/"
+bare=0
+GIT_CEILING_DIRECTORIES="$work" python3 -I "$work/bare/scripts/check-prose.py" --list > /dev/null 2> "$work/out" || bare=$?
+if [[ "$bare" -eq 2 ]] && grep -q "git cannot list the pages" "$work/out"; then
+  echo "ok   no git checkout"
+else
+  echo "FAIL no git checkout: exit $bare"; sed 's/^/     got: /' "$work/out"; failures=1
+fi
+
+pages=$("${check[@]}" --list)
+if [[ -n "$pages" ]] && (while read -r page; do
+  [[ -f "$root/$page" ]] && [[ "$(head -n 1 "$root/$page" | tr -d '\r')" == "<!-- prose-check -->" ]] || exit 1
+done <<< "$pages"); then
+  echo "ok   every listed page exists and starts with the marker"
+else
+  echo "FAIL a listed page does not exist, or does not start with the marker"; failures=1
 fi
 
 exit "$failures"

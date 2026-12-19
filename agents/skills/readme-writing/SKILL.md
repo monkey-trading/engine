@@ -396,10 +396,10 @@ put them in a disclaimer.
 
 ## The prose check
 
-`scripts/check-prose.py` checks the prose of every page listed in its `PAGES`. It reports each
-sentence of more than 30 words, each paragraph or list item of more than five lines, and each
-contraction. It also reports each commit hash that is not a link, and each protocol version told as
-history.
+`scripts/check-prose.py` checks the prose of every page that starts with the line
+`<!-- prose-check -->`, a comment that a rendered page does not show. It reports each sentence of
+more than 30 words, each paragraph or list item of more than five lines, and each contraction. It
+also reports each commit hash that is not a link, and each protocol version told as history.
 
 A commit hash is 7 to 40 hexadecimal digits after the word "commit". Outside code spans and links,
 the check also reports any word of 7 to 40 such digits that mixes numbers and letters. Such a word is
@@ -414,10 +414,14 @@ reported even in a code span, so link it instead. Run the check on any page:
 python3 -I scripts/check-prose.py <page>
 ```
 
-A page joins `PAGES` in the pull request that rewrites it to this standard, and stays on the list.
-CI runs the check over the pages in `PAGES` on every pull request that changes a public page, so a
-page that is not listed is not checked. Passing it does not make a page clear, so a reviewer still
-reads the page against the list below.
+A page takes the marker as its first line in the pull request that rewrites it to this standard,
+and keeps it. The marker sits in the page, so that pull request touches no other file.
+`python3 -I scripts/check-prose.py --list` prints the marked pages. A first line that tries to be
+the marker and is not, such as `<!--prose-check-->`, is reported, and the check fails.
+
+CI runs the check over the marked pages on every pull request that changes a public page, so a page
+without the marker is not checked. Passing it does not make a page clear, so a reviewer still reads
+the page against the list below.
 
 ## Check before it lands
 
@@ -425,8 +429,9 @@ A reviewer reads every passage that a change adds or edits on a public page agai
 passage that fails an item is a Medium finding, except a dropped or changed fact, figure or limit,
 which is at least High ([severity](../agent-code-review/references/severity.md)). A page that a
 change rewrites whole is read whole. The rest of a page that a change only touches is not a finding
-against it. The prose check holds a listed page whole, and a page not yet rewritten waits for its
-own rewrite.
+against it.
+
+The prose check holds a marked page whole, and a page not yet rewritten waits for its own rewrite.
 
 - [ ] The first line says what this is, in words a stranger understands.
 - [ ] A reader can find their case from the headings alone.
@@ -443,7 +448,8 @@ own rewrite.
 - [ ] Every sentence names its subject, holds one idea and one condition, and uses the words in
   [Words to use](#words-to-use). No sentence compresses a condition into an aside.
 - [ ] A rewritten page keeps every fact, figure and limit of the page it replaces.
-- [ ] A page rewritten to this standard passes `python3 -I scripts/check-prose.py <page>` and is
-  listed in its `PAGES`.
+- [ ] A page rewritten to this standard passes `python3 -I scripts/check-prose.py <page>` and starts
+  with the line `<!-- prose-check -->`.
+- [ ] No change removes the marker from a page that has it.
 - [ ] Read top to bottom as a stranger, every sentence is understood on the first reading. Cut every
   sentence that reader would skip.
