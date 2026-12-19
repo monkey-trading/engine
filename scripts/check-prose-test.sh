@@ -297,6 +297,34 @@ else
   echo "FAIL findings before an unreadable page: exit $partial"; sed 's/^/     got: /' "$work/out"; failures=1
 fi
 
+# A possessive of an indefinite pronoun is formal English, not a contraction.
+expect possessive 0 "" "Anyone's balance and everyone's orders stay their own, as nobody's do."
+# A sentence may scope a rule to versions up to one, or to one version alone.
+expect scope-in-earlier 0 "" "In V97 and earlier, logs keep separate tiers."
+expect scope-in-only 0 "" "In protocol version V98 only, this fixture uses one account."
+expect activating-rule 0 "" "Activating V39 changes which ids are missing."
+# An activation told in the past tense narrates.
+expect activation-past 1 "1: protocol version told as history: V39 changed" \
+  "The activation of V39 changed which ids are missing."
+# An undefined reference renders as written, so what it holds is prose.
+expect reference-undefined-hash 1 "1: commit hash that is not a link: 3d2fdb356" "Measured at [commit][3d2fdb356]."
+expect reference-undefined-label 1 "1: contraction: don't" "Read the [guide][don't use]."
+# A code span closes only on a run of its own length, so an unequal pair leaves its text as prose.
+expect code-span-unequal 1 "1: contraction: can't" "The prover \`\`can't\` finish."
+expect code-span-inner-backtick 0 "" "The span \`\` it's \` here \`\` is code."
+# A link counts as its text alone, whatever its title.
+expect link-title 0 "" "$twenty_nine [guide](guide.md \"A short guide in four\")."
+# A quoted table without outer pipes is a table.
+expect quoted-table-without-pipes 0 "" "> Head one | Head two
+> --- | ---
+> isn't prose | row"
+# An underline inside a fenced block makes no heading of the prose before the fence.
+expect setext-in-fence 1 "1: contraction: can't" "The prover can't finish.
+\`\`\`text
+example
+---
+\`\`\`"
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
@@ -362,14 +390,17 @@ printf '<!--Prose-Check-->\n\nFine.\n' > "$odd/tight.md"
 printf '# The prose-check marker\n\nFine.\n' > "$odd/heading.md"
 printf '<!-- This page documents the prose-check script. -->\n\nFine.\n' > "$odd/comment.md"
 printf '<!-- prose-checker -->\n\nFine.\n' > "$odd/longer.md"
+printf '<!-- check-prose -->\n\nFine.\n' > "$odd/reversed.md"
 ln -s missing-target.md "$odd/dangling.md"
-git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md dangling.md
+git -C "$odd" add scripts/check-prose.py good.md near.md tight.md folder.md heading.md comment.md longer.md reversed.md dangling.md
 status=0
 (cd "$work" && python3 -I "$odd/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || status=$?
 if [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^folder.md: cannot read" "$work/err" \
   && grep -q "^dangling.md: cannot read" "$work/err" && grep -q "^near.md: the first line is not the marker" "$work/err" \
   && grep -q "^tight.md: the first line is not the marker" "$work/err" \
-  && ! grep -q "heading.md\|comment.md\|longer.md" "$work/err"; then
+  && grep -q "^longer.md: the first line is not the marker" "$work/err" \
+  && grep -q "^reversed.md: the first line is not the marker" "$work/err" \
+  && ! grep -qE '^(heading|comment)\.md' "$work/err"; then
   echo "ok   unreadable pages and near markers are reported, and a heading or comment that names the check is not"
 else
   echo "FAIL an unreadable page and a near marker: exit $status"; sed 's/^/     got: /' "$work/out" "$work/err"
@@ -381,7 +412,29 @@ if [[ "$status" -eq 2 ]] && grep -q "^folder.md: cannot read" "$work/err" \
   && [[ "$(cat "$work/out")" == "good.md:3: contraction: can't" ]]; then
   echo "ok   a run with no file named checks the pages it found and reports an unreadable page"
 else
-  echo "FAIL a run with no file named and an unreadable page: exit $status"; failures=1
+  echo "FAIL a run with no file named and an unreadable page: exit $status"
+  sed 's/^/     got: /' "$work/out" "$work/err"; failures=1
+fi
+
+# A near marker on its own fails the run, which still lists and checks the pages that it found.
+near="$work/near"
+mkdir -p "$near/scripts"
+cp "$root/scripts/check-prose.py" "$near/scripts/"
+git -C "$near" init -q
+printf "<!-- prose-check -->\n\nIt can't finish.\n" > "$near/good.md"
+printf '<!--prose-check-->\n\nFine.\n' > "$near/near.md"
+git -C "$near" add scripts/check-prose.py good.md near.md
+listed=0
+(cd "$work" && python3 -I "$near/scripts/check-prose.py" --list) > "$work/out" 2> "$work/err" || listed=$?
+status=0
+(cd "$work" && python3 -I "$near/scripts/check-prose.py") > "$work/out2" 2> "$work/err2" || status=$?
+if [[ "$listed" -eq 2 ]] && [[ "$(cat "$work/out")" == "good.md" ]] && grep -q "^near.md: the first line" "$work/err" \
+  && [[ "$status" -eq 2 ]] && [[ "$(cat "$work/out2")" == "good.md:3: contraction: can't" ]] \
+  && grep -q "^near.md: the first line" "$work/err2"; then
+  echo "ok   a near marker alone fails the run, which still lists and checks the pages it found"
+else
+  echo "FAIL a near marker alone: --list exit $listed, run exit $status"
+  sed 's/^/     got: /' "$work/out" "$work/err" "$work/out2" "$work/err2"; failures=1
 fi
 
 # Without git on the PATH, the check cannot find its pages, and says so.
