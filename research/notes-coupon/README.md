@@ -2,13 +2,25 @@
 # Senior notes: coupon, tier boosts and cut notice
 
 This study proposes three of the senior notes' terms. They are the coupon, the boost that each
-volume tier adds to the coupon, and the cut notice. The cut notice is the wait before a vote that
-changes the terms against holders takes effect.
+volume tier adds to the coupon, and the cut notice. A volume tier is a client's rank by the volume
+that it traded over the last 30 days. A vote on the terms that passes is logged in the trading
+server's public log, and the change applies seven days later. While any note is outstanding, a
+change that is worse for holders also waits out the cut notice after those seven days.
+
+- [Results](#results): [the coupon](#the-coupon),
+  [the stakers and the notes](#the-stakers-and-the-notes),
+  [what the notes lose](#what-the-notes-lose), [tier boosts](#tier-boosts),
+  [the cut notice](#the-cut-notice)
+- [Method](#method)
+- [Data and sources](#data-and-sources)
+- [Limits](#limits)
+- [Re-running](#re-running)
 
 The house is the account that takes the other side of every trade. Holders of senior notes lend USDC
-to the house for a coupon. The junior equity is the house's net asset value (NAV) above what the
-notes are owed. It belongs to MONKEY's stakers. Each day's distribution pays the stakers the junior
-equity above the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
+to the house for a coupon, a yearly rate of interest. What the notes are owed is their claims. The
+junior equity is the house's net asset value (NAV) above the claims. It belongs to MONKEY's stakers.
+Each day's distribution pays out the junior equity above the $30.5M liquidity floor. The notes take
+losses only after the junior equity is gone.
 
 The production genesis, `config/production-genesis.toml`, is the configuration that the trading
 server starts from.
@@ -46,31 +58,23 @@ simulated paths, run one after another.
   to the protocol's 20%, the junior equity never goes below zero. The deepest shortfall below the
   floor is 29% of it, in a year with doubled volatility. The notes lose their first dollar only
   after a loss of $30.5M, which is 3.4 times that shortfall.
-- At tier 0, the coupon is a cost to the stakers at both flows that the study measures, and a gain
-  at four or more times either flow. At k = 3 and tier 0, the notes add 0.6% to 2.0% a year to the
-  house's income on their principal, at the target client's flow and the cap study's. At four times
-  either flow they add 17% to 65%, because the exposure caps start to reject trades.
+- At tier 0, the coupon is a cost to the stakers at the cap study's flow and the target client's
+  flow. It is a gain at four or more times either flow. At those two flows, with k = 3 and tier 0,
+  the notes add 0.6% to 2.0% a year to the house's income on their principal. At four times either
+  flow they add 17% to 65%, because the exposure caps start to reject trades.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
   that from the boost. The boosts are computed on that principal. As the coupon grows a holding past
   it, the boost on the holding grows too.
 - Suppose that a vote passes a change that is worse for holders. A cut notice of 56 days gives each
   holder 35 days after the vote is logged to ask to redeem. A redemption asked for in that time
-  falls due before the change applies.
+    falls due no later than the change applies.
 
-- [Results](#results): [the coupon](#the-coupon),
-  [the stakers and the notes](#the-stakers-and-the-notes),
-  [what the notes lose](#what-the-notes-lose), [tier boosts](#tier-boosts),
-  [the cut notice](#the-cut-notice)
-- [Method](#method)
-- [Data and sources](#data-and-sources)
-- [Limits](#limits)
-- [Re-running](#re-running)
 
 ## Results
 
-At k = 3, the claims start at $91.5M over a $30.5M floor. A staking period lasts one day, and
-ends with a distribution to MONKEY's stakers. A held-back day is a day on which the junior equity
+At k = 3, the claims start at $91.5M over a $30.5M floor. A staking period lasts one day. It
+ends with the day's distribution. A held-back day is a day on which the junior equity
 ends below the floor, so that the day's distribution pays nothing. Each table named below is in
 `results/report.md`.
 
@@ -81,7 +85,7 @@ the largest on that grid below the first coupon that any scenario rejects. A sce
 coupon in three cases:
 
 - the stakers keep less than 90% of the distributions that they would receive without it;
-- the share of years with a run of 14 or more held-back days rises by more than 5 points;
+- the share of years with a run of 14 or more held-back days rises by more than 5 percentage points;
 - any year impairs the notes.
 
 | Coupon, bps | Stakers keep, worst scenario | Years with 14+ held-back days, worst scenario |
@@ -94,14 +98,14 @@ coupon in three cases:
 | 1,200 | 83.2% | 0.22% |
 | 2,000 | 70.8% | 0.34% |
 
-Only the stakers' test binds. A quarter of the target client's flow at tier 0 is the worst scenario
-at every coupon. A flow lower than the study's sensitivities would therefore lower the coupon that
-the same test allows.
+Only the stakers' test rejects any coupon on the grid. A quarter of the target client's flow at tier
+0 is the worst scenario at every coupon. A flow lower than the study's sensitivities would therefore
+lower the coupon that the stakers' test allows.
 
 The coupon paid is $5.6M in the first year, whatever the flow, because the claims are $91.5M at the
-start and grow with the coupon. The stakers bear four fifths of it, $4.5M, and the operator in
-effect the rest. Over the scenarios the stakers keep between 91.8% and 99.7% of their distributions
-at 600 bps.
+start and grow with the coupon. The stakers bear four fifths of it, $4.5M. The operator, who runs
+the trading server at the time, bears the rest. Over the scenarios the stakers keep between 91.8%
+and 99.7% of their distributions at 600 bps.
 
 The coupon seldom holds the junior equity below the floor, because the house's days are almost
 always positive. At the target client's flow at tier 0, the house earns $0.76M a day on average, and
@@ -111,16 +115,16 @@ coupon and 14.9% with one, and the longest run is 20 days.
 
 After a quiet stretch with no trading income the junior equity falls short of the floor by the
 coupon accrued, and the next income closes the gap. Ninety quiet days leave a shortfall of $1.4M,
-4.5% of the floor. It closes in 2 to 4 days at the target client's flow at tier 0, and in 9 to 16
-days at a quarter of it. A year of quiet leaves $5.7M, closed in 8 to 15 days at the target flow and
-36 to 67 days at a quarter of it.
+4.5% of the floor. The shortfall closes in 2 to 4 days at the target client's flow at tier 0, and in
+9 to 16 days at a quarter of it. A year of quiet leaves a shortfall of $5.7M. That shortfall closes
+in 8 to 15 days at the target flow, and in 36 to 67 days at a quarter of it.
 
 ### The stakers and the notes
 
-A staker is paid four fifths of each distribution, and the operator in effect a fifth. At the same
+The stakers share four fifths of each distribution, and the operator is paid a fifth. At the same
 flow, with the notes at k = 3, a year of results with no coupon and with a coupon of 600 bps is:
 
-| Scenario | Stakers a year, no coupon | Coupon paid | Stakers a year, with the coupon | Coupon as a share of the stakers' and the coupon |
+| Scenario | Stakers a year, no coupon | Coupon paid | Stakers a year, with the coupon | Coupon as a share of the coupon plus the stakers' year with it |
 |---|---|---|---|---|
 | Cap study's flow, tier 0 | $575.9M | $5.6M | $571.5M | 1.0% |
 | Target client, tier 0 | $219.1M | $5.6M | $214.6M | 2.5% |
@@ -130,8 +134,9 @@ flow, with the notes at k = 3, a year of results with no coupon and with a coupo
 
 The notes pay for themselves only where the exposure caps bind. At the production caps the house
 rejects 0.2% to 0.8% of directional notional at the floor, so lifting the caps with the notes'
-capital adds little. The notes' marginal return is the extra distribution a year over the floor's,
-per dollar of the notes:
+capital adds little. The notes' marginal return compares the house with the floor alone and
+the house with the floor and the notes. It is the extra distribution a year that the notes bring,
+divided by their principal:
 
 | Flow | Tier 0 | Tier 3 |
 |---|---|---|
@@ -142,18 +147,19 @@ per dollar of the notes:
 | Target client, ten times, k = 3 | 270% | 1,200% |
 
 The figures at tier 3 and at four times the flow rest on 150 to 200 paths. They move by a factor of
-two between coverages, so they give an order of magnitude only.
+two between values of k, so they give an order of magnitude only.
 
 The conclusion does not depend on them. The 6% coupon is above the notes' return at tier 0, at the
-flows that the study measures. It is below that return once flow is a few times the target client's,
-which is when the caps bind. At tier 3 on the cap study's flow, the return is already 14%. The notes
-stay closed in production until a vote raises k, so the stakers choose when to open them.
+cap study's flow and the target client's flow. It is below that return once flow is a few times the
+target client's, which is when the caps bind. At tier 3 on the cap study's flow, the return is
+already 14%. The notes stay closed in production until a vote raises k, so the stakers choose when
+to open them.
 
 ### What the notes lose
 
 In no scenario does a year impair the notes. The study's worst day for the house is a loss of $6.3M,
-and its deepest junior shortfall is 29% of the floor, $8.9M. The junior equity must be gone before
-the notes lose, so a loss to the house shares between the floor and the notes like this, at k = 3:
+and its deepest junior shortfall is 29% of the floor, $8.9M. A loss to the house first uses up the
+$30.5M of junior equity at the floor. Any further loss lowers the notes' value, as below at k = 3:
 
 | Loss to the house | Loss to the notes | A note's value |
 |---|---|---|
@@ -163,20 +169,24 @@ the notes lose, so a loss to the house shares between the floor and the notes li
 | $91.5M | 66.7% | 33.3% |
 | $122.0M | 100.0% | 0.0% |
 
-The [launch-caps study](../launch-caps/README.md#paired-positions-across-unpriced-moves) runs the
-rogue-operator study's attack under the launch rules. The largest house loss that it measures is
-$12.9M to $18.2M, over the four stress hours of 10 October 2025. It comes from pairs of positions
-opened ahead of a market that the operator leaves unpriced. It stays inside the junior equity.
+The [launch-caps study](../launch-caps/README.md#paired-positions-across-unpriced-moves) runs an
+attack from the [rogue-operator study](../rogue-operator/README.md) under the launch rules. In that
+attack, pairs of positions are opened ahead of a market that the operator leaves unpriced. The
+largest house loss that the launch-caps study measures is $12.9M to $18.2M, over the four stress
+hours of 10 October 2025. That loss stays inside the junior equity.
 
-A worse event takes a holder's loss from the table, and the notes then recover as the house does.
+For a worse event, the table above gives a holder's loss. The notes then recover as the house does.
 
 ### Tier boosts
 
-A holder may want a tier's boost without trading for its own sake. It can earn the tier's counted
-volume with opposite positions in two accounts that it controls. Each position is held at least 60
-seconds, so that neither is a round trip. Each leg pays both spreads and the profit fee on its gain.
-On the cheapest market, GBP-USD, that costs 0.52 bps of the volume counted, and a tier counts the
-trailing 30 days. Holding a tier takes its volume every 30 days:
+A holder may want a tier's boost without trading for its own sake. The holder can then earn the
+tier's counted volume with opposite positions in two accounts that the holder controls. Each
+position is held at least 60 seconds, so that neither is a round trip. The holder pays both spreads
+on each leg, and the profit fee on the leg's gain. On the cheapest market, GBP-USD, that costs 0.52
+bps of the volume counted.
+
+A tier is set by the volume counted over the trailing 30 days. To keep a tier, the holder must
+therefore trade the tier's volume every 30 days:
 
 | Tier | Counted volume over 30 days | Cost a year to hold it by trading |
 |---|---|---|
@@ -199,8 +209,8 @@ guard allows:
 | $1M | 106 | 2,652 | 10,000 |
 
 The guarantee holds only for the terms the study runs. A vote may raise k to 5, or the coupon to its
-maximum of 20%. Every normal vote applies seven days after it is logged. A vote that raises the
-coupon, and worsens no other term, helps holders. Such a vote waits for no cut notice on top of
+maximum of 20%. Every vote on the notes' terms applies seven days after it is logged. A vote that
+only raises the coupon helps holders. Such a vote waits for no cut notice on top of
 those seven days. A vote that raises k is worse for holders. While any note is outstanding, such a
 vote also waits out the cut notice.
 
@@ -220,10 +230,9 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts start small because a boost that proves too high can only be cut after the cut
-notice, while a raise applies after seven days. A vote that raises a boost, and worsens no other
-term, applies seven days after it is logged, as every normal vote does. While any note is
-outstanding, a vote that cuts a boost also waits out the cut notice. The table can therefore be
+The proposed boosts start small, because a boost is quicker to raise than to cut. A vote that only
+raises a boost applies seven days after it is logged. While any note is outstanding, a vote that
+cuts a boost also waits out the cut notice. The table can therefore be
 raised once the tranche is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
@@ -234,8 +243,10 @@ distributions at the target client's flow at tier 0.
 A passed vote applies seven days after it is logged. While any note is outstanding, a change that is
 worse for holders then waits out the cut notice. It never takes effect before the last redemption
 already queued is due. A redemption is due 28 days after it is asked for. A redemption asked for
-within `7 + cut - 28` days of the vote being logged therefore falls due before the change applies.
-It is paid once house cash covers it, after the redemptions queued before it.
+within `7 + cut - 28` days of the vote being logged therefore falls due no later than the change
+applies. Here `cut` is the cut notice in days.
+
+The redemption is paid once house cash covers it, after the redemptions queued before it.
 
 | Cut notice | Days to ask after the vote is logged | Shortfall if the house earns nothing meanwhile |
 |---|---|---|
@@ -290,8 +301,9 @@ and a dollar floor, so the notes lift the caps through NAV, as the engine reads 
 Two kinds of run answer two questions. An unswept run keeps everything that the house earns, and
 records each day's NAV. A day's change in NAV is the house's result that day.
 
-A swept run distributes the NAV above each lane's capital at the end of every day, as the end of a
-staking period does. It gives the income that a lane distributes, and the flow that its caps reject.
+A swept run distributes the NAV above each lane's capital at the end of every day, as the engine
+does at the end of each staking period. It gives the income that a lane distributes, and the flow
+that its caps reject.
 
 The 90-day gain of an unswept run matches the swept run's distribution. For example, it is $68M over
 90 days, against $277M a year, at the target client's flow at tier 0. That checks that the unswept
@@ -300,8 +312,8 @@ run's growing NAV does not loosen the caps materially.
 ### The tranche
 
 `coupon/tranche.py` carries the notes through the house's days with the engine's rules, in the
-engine's order. Each day the coupon accrues into the claims, which compound, and then the close
-distributes the junior equity above the floor:
+engine's order. Each day the coupon accrues into the claims, which compound. Then the day's
+distribution pays out the junior equity above the floor:
 
 ```
 junior = junior + result - coupon accrued
@@ -309,13 +321,15 @@ paid   = max(junior - floor, 0)
 junior = junior - paid
 ```
 
-A note is worth `min(1, max(0, NAV) / claims)`, so it loses only when the junior equity is negative,
-by the share of its claims the shortfall is. The tranche starts at the floor with every claim
-outstanding, the worst case for the coupon. A year is four 90-day paths chained, drawn at random
+A note is worth `min(1, max(0, NAV) / claims)`. A note therefore loses value only when the junior
+equity is negative. It then loses the shortfall as a share of the claims. The tranche starts at the
+floor with every claim outstanding. That is the worst case for the coupon, because the coupon is
+then paid on every claim from the first day. A year is four 90-day paths chained, drawn at random
 from a run's paths, 20,000 times.
 
-The run records each path's lowest hourly NAV once. The study therefore takes how far that low fell
-below the path's lowest daily close, against the path's deepest junior equity. That is an allowance
+The run records each path's lowest hourly NAV once. The study therefore measures how far that hourly
+low fell below the path's lowest end-of-day NAV. It subtracts that fall from the path's deepest
+junior equity. That is an allowance
 for an intraday fall, not a bound on one. A fall inside a day that recovers by its close is seen
 only when it is the path's lowest.
 
@@ -325,16 +339,19 @@ only when it is the path's lowest.
 hold in every unswept scenario at k = 3:
 
 - the stakers keep at least 90% of their distributions with no coupon;
-- the share of years with 14 or more held-back days rises by at most 5 points;
+- the share of years with 14 or more held-back days rises by at most 5 percentage points;
 - no year impairs the notes.
 
-The boost table is `coupon/boost.py`'s for a holder of the whole tranche, at that coupon. The cut
-notice is the one that leaves holders 35 days to ask, which is 56 days, eight weeks.
+`coupon/boost.py` computes the boost table for a holder of the whole tranche, at that coupon. The
+proposed cut notice is 56 days, which is eight weeks. It leaves holders 35 days to ask.
 
 Farming costs use `calib.carrot.farming_cost_bps` from the spread calibration. The cost is a spread
 on each fill, and the profit fee on the winning leg's expected gain over a 60-second hold, at the
-launch fee curve. A market's one-second volatility is its annualised volatility over every second of
-the year, which is the smaller of the two readings and so the cheaper to farm.
+launch fee curve.
+
+A market's one-second volatility spreads its annualised volatility over every second of the calendar
+year. A market that is open fewer hours moves more in each open second. Spreading over every
+calendar second therefore gives the smaller of the two readings, and so the lower farming cost.
 
 ## Data and sources
 
@@ -360,17 +377,20 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 - **Few paths.** Unswept runs use 500 paths, and the sensitivity runs use 200. A chained year draws
   from these paths. A loss rarer than a few in a thousand paths is therefore not measured. The loss
   table under [What the notes lose](#what-the-notes-lose) covers such a loss.
-- **NAV is measured once a day.** The tranche model measures the NAV at the end of each day, and the
-  hourly dip is an allowance, not a path. The worst day in the study is a $6.3M loss, and the
-  deepest shortfall leaves $21.6M of junior equity. The notes would lose only after an intraday fall
-  about three times the worst day's, on the deepest day.
+- **NAV is measured once a day.** The tranche model measures the NAV at the end of each day. The
+  hourly dip is added as an allowance, not simulated hour by hour. The worst day in the study is a
+  $6.3M loss, and the deepest shortfall leaves $21.6M of junior equity. The notes would lose only
+  after an intraday fall about three times the worst day's, on the deepest day.
 - **House cash.** The coupon accrues at the end of each staking period, as the engine does. The
   engine's distribution at that time also needs house cash to cover it, which the model does not
   track.
 - **No exits.** The claims stay at k = 3 of the floor and compound. A holder who redeems lowers the
   coupon paid, and redemptions are paid from house cash, which the study does not constrain.
-- **Farming is priced at the cheapest market.** It ignores the margin a farmer ties up and the
-  toxicity score that wash fills add to, both of which raise the cost, so the boosts err low.
+- **Farming is priced at the cheapest market.** The farming cost leaves out the margin that a
+  farmer ties up. It also leaves out the rise in the farmer's toxicity score from the wash fills.
+  The toxicity score raises a client's spread when the index tends to move in the
+  client's favour after its fills. Both would raise
+  the cost, so the proposed boosts are lower than the cost allows.
 - **The coupon is not priced against any outside rate.** The study bounds what the stakers can pay.
   It does not say what rate attracts holders.
 - **Marginal returns are noisy** at tier 3 and at higher flow, as the stakers' section says.
