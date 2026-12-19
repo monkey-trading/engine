@@ -60,8 +60,9 @@ simulated paths, run one after another.
   after a loss of $30.5M, which is 3.4 times that shortfall.
 - At tier 0, the coupon is a cost to the stakers at the cap study's flow and the target client's
   flow. At those flows, with k = 3, the notes add 0.6% to 2.0% a year to the house's income on their
-  principal. At four or more times either flow, the coupon is a gain to the stakers. At four times
-  either flow, the notes add 17% to 65%, because the exposure caps start to reject trades.
+  principal. At four or more times either flow, the coupon is a gain to the stakers. At tier 0 and k
+  = 3, the notes add 17% to 65% at four times either flow, because the exposure caps start to reject
+  trades.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
   that from the boost. The boosts are computed on that principal. As the coupon accrues, a holding
@@ -104,9 +105,9 @@ Only the stakers' test rejects any coupon on the grid. A quarter of the target c
 therefore lower the coupon that the stakers' test allows.
 
 The coupon paid is $5.6M in the first year, whatever the flow, because the claims are $91.5M at the
-start and grow with the coupon. The stakers bear four fifths of it, $4.5M. The operator in office,
-who runs the trading server, bears the rest. Over the scenarios the stakers keep between 91.8% and
-99.7% of their distributions at 600 bps.
+start and grow with the coupon. The stakers bear four fifths of it, $4.5M, and the operator in
+office, who runs the trading server, bears the rest. Over the scenarios the stakers keep between
+91.8% and 99.7% of their distributions at 600 bps.
 
 The coupon seldom holds the junior equity below the floor, because the house's days are almost
 always positive. At the target client's flow at tier 0, the house earns $0.76M a day on average, and
@@ -173,9 +174,11 @@ $30.5M of junior equity at the floor. Any further loss lowers the notes' value, 
 
 The [launch-caps study](../launch-caps/README.md#paired-positions-across-unpriced-moves) runs an
 attack from the [rogue-operator study](../rogue-operator/README.md) under the launch rules. In that
-attack, pairs of positions are opened ahead of a market that the operator leaves unpriced. Under the
-launch rules, the largest house loss that the launch-caps study measures for this attack is $12.9M
-to $18.2M, over the four stress hours of 10 October 2025. That loss stays inside the junior equity.
+attack, pairs of positions are opened ahead of a market that the operator leaves unpriced.
+
+Under the launch rules, the launch-caps study measures a house loss of $12.9M to $18.2M for this
+attack, over the four stress hours of 10 October 2025. The figure depends on the tier and the
+closing level. That loss stays inside the junior equity.
 
 For a worse event, the table above gives a holder's loss. The notes then recover as the house does.
 
@@ -227,7 +230,8 @@ tranche:
 | k = 3 and 2,000 bps | 0 | 8 | 86 |
 
 A vote that raises either term should lower the boosts with it. Otherwise, a holder of most of the
-tranche profits from farming tier 3 by the difference.
+tranche profits from farming tier 3. The profit is the extra coupon a year less the cost of holding
+the tier.
 
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
@@ -297,7 +301,8 @@ each at both tiers:
 - one client direction for all markets;
 - four and ten times the flow.
 
-The house's gross capital is a lane. A lane at coverage k opens with the liquidity floor of junior
+Each level of gross capital that the simulation gives the house is called a lane. A lane at
+coverage k opens with the liquidity floor of junior
 equity and k times the floor in notes, so the lanes are $30.5M, $61M, $122M and $183M. Every lane
 trades the same paths under the genesis's exposure caps. Each cap is the larger of a share of NAV
 and a dollar floor, so the notes lift the caps through NAV, as the engine reads them.
@@ -328,8 +333,8 @@ junior = junior - paid
 A note is worth `min(1, max(0, NAV) / claims)`. A note therefore loses value only when the junior
 equity is negative. It then loses the shortfall as a share of the claims. The tranche starts at the
 floor with every claim outstanding. That is the worst case for the coupon, because the coupon is
-then paid on every claim from the first day. A year is four 90-day paths chained, drawn at random
-from a run's paths, 20,000 times.
+then paid on every claim from the first day. Each simulated year joins four 90-day paths, drawn at
+random from a run's paths. The study builds 20,000 such years.
 
 The run records each path's lowest hourly NAV once. The study therefore measures how far that hourly
 low fell below the path's lowest end-of-day NAV. It subtracts that fall from the path's deepest
@@ -354,10 +359,10 @@ Farming costs use `calib.carrot.farming_cost_bps` from the spread calibration. T
 on each fill, and the profit fee on the winning leg's expected gain over a 60-second hold, at the
 launch fee curve.
 
-A market's one-second volatility spreads its annualised volatility over every second of the calendar
-year. A market that is open fewer hours moves more in each open second. The other reading spreads it
-over the seconds when the market is open. Spreading over every calendar second gives the smaller of
-the two readings, and so the lower farming cost.
+A market's annualised volatility gives two readings of its one-second volatility. One spreads it
+over every second of the calendar year. The other spreads it over the seconds when the market is
+open. A market that is open fewer hours moves more in each open second, so the first reading is the
+smaller. The study uses the first reading, which gives the lower farming cost.
 
 ## Data and sources
 
