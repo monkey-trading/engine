@@ -258,10 +258,10 @@ The study also measures a vendor whose quotes arrive without TLS, which the host
 flight. Databento's gateway is such a source. On a market priced from such a source and one TLS
 source, the index is the midpoint of the two.
 
-The host can keep the two within 6 bps of each other, below the level-1 divergence trigger of 7 bps
-on a 10 bps limit. It can then move the index up to 3 bps either way at will. That is up to 3 bps on
-every index, commodity and share fill, or $1.80M a day at launch flow if every one of those markets
-takes such a quote.
+The level-1 divergence trigger is 7 bps on a 10 bps limit. A host that kept the two within 6 bps of
+each other, below that trigger, could move the index up to 3 bps either way at will. That is up to 3
+bps on every index, commodity and share fill, or $1.80M a day at launch flow if every one of those
+markets takes such a quote.
 
 The operator's own round trips would also gain
 6 bps each with no lag at all, limited only by the caps, as latency arbitrage is. The launch
@@ -399,7 +399,7 @@ The study proposes seven changes. Each is listed with its status in the launch c
    nothing for latency arbitrage at a zero spread. Status: not adopted. The production template
    keeps `max_delay` at 2 s.
 6. **Size rotation membership to one day of capacity.** Under daily rotation, one day of the
-   remaining attacks should take less than what a member loses by removal. That loss is the member's
+   remaining attacks should take less than a member's deterrent. That deterrent is the member's
    share of the stake times a year of the operator's income, or a bond forfeited on proven abuse.
    Status: proposed.
 7. **Authenticate every quote source,** or count only TLS sources towards `min_sources`. Status: in
@@ -495,9 +495,10 @@ that the operator always knows the engine's next `lag` seconds of index. Every 2
 position of `-1`, `0` or `+1` units by a receding-horizon dynamic programme over the index it knows,
 given the spread each fill pays.
 
-That spread is the stress level's minimum from the fast-move trigger, replayed on the hour
-(`model/stress.py`). The study adds any extra spread in the sweep, and 3 bps if the account pays the
-top toxicity tier. Each position then pays the profit fee on a positive result.
+That spread is the sum of three parts. The first is the stress level's minimum from the fast-move
+trigger, replayed on the hour (`model/stress.py`). The second is any extra spread in the sweep. The
+third is 3 bps if the account pays the top toxicity tier. Each position then pays the profit fee on
+a positive result.
 
 The position is 69% of the market's cap, so the utilisation trigger at 70% never fires. That is
 $6.9M a market at launch, under the $10M floor that the cap calibration recommended, and $22.2M,
