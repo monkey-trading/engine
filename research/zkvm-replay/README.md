@@ -137,12 +137,14 @@ history against which clients' markouts are scored.
 
 A leaf kind is the type of entry that a leaf belongs to, such as an account, a position or a market.
 The classification of leaf kinds behind option 4's list is a hand audit, not a proof that it is
-complete. The build must therefore check it mechanically. The build must classify each leaf kind in
-`crates/core/src/merkle/` by how commands read it, and the step must require each derived key's leaf
-to be given or proven absent.
+complete. The build must classify each leaf kind in `crates/core/src/merkle/` by how commands read
+it, and the step must require each derived key's leaf to be given or proven absent.
 
-A test must fail on any leaf kind with no classification, as `tests/root_coverage.rs` fails on a
-leaf that the root does not bind. That test, not this list, decides what the root commits.
+A test that only requires each leaf kind to have a class is not enough. Such a test fails on a new
+kind, but it cannot fail on a command that reads a classified kind in a way that the kind's class
+does not allow. The build therefore needs a read-mode test and an omission test, which
+[Checking the classification](#checking-the-classification) describes. Those two tests, not this
+list, decide what the root commits.
 
 On the SEV-SNP host, the costliest ordinary command measured proves in SP1 in 1.5 hours when no
 extra addresses are listed (N = 0). N is chosen from the 4.5 hours left of the budget, which is room
@@ -583,7 +585,7 @@ four kinds of information:
   markets, although `Engine::house_nav` and the house's exposure sum over every one. Each market's
   markout spreads are a leaf of their own, keyed by the market's id, which every command reads. No
   leaf lists the sets that a command walks, scans or tests for emptiness either.
-  [Option 4's description](#leaf-kinds-outside-the-addresses) classifies those sets by leaf kind.
+  [Option 4's description](#leaf-kinds-outside-the-addresses) classifies the leaf kinds.
 
 A witness that leaves out a market where clients hold unrealised profit or loss changes the house's
 net asset value (NAV). Every exposure cap reads that NAV. So does the house-loss trigger, which
@@ -717,8 +719,9 @@ Option 4 needs one protocol version, which adds the following:
 - for the bug bounty awards, a lookup by advisory that ignores ASCII case, the next award id, and a
   queue of the awards still unpaid. Each award is approved for one security advisory.
 
-The version also needs a test that fails on any leaf kind with no classification. That test is the
-authority on what the root commits.
+The version also needs the read-mode test and the omission test that
+[Checking the classification](#checking-the-classification) describes. Those two tests, not the
+list above, decide what the root commits.
 
 A step's proof does the work of the pruned witness, and of up to 2N addresses at about 0.9 million
 SP1 cycles each. It also checks a path, proved present or absent, for each of these:
@@ -832,9 +835,15 @@ a set and read every member, so the honest side lists them all. These commands a
   every session key and that of V98 for every sub-account link.
 
 Other commands test such a set for emptiness. A carried genesis tests the accounts, entitlements,
-stakes and distributions, and opening the senior notes tests the accounts. These commands read no
-member natively. The honest side must therefore list one member of each such set that is not empty,
-which the union then holds, and no count is needed.
+stakes and distributions, and opening the senior notes tests the accounts.
+
+Relisting a market tests whether any account holds a position in it. It does so before it changes
+the market's quote currency or benchmark, tightens its price rules, adds a weekend gap within the
+notice period, or adds a futures contract.
+
+The result of each such test depends only on whether the set is empty. The honest side must
+therefore list one member of each such set that is not empty, which the union then holds, and no
+count is needed.
 
 #### Leaf kinds outside the addresses
 
@@ -842,7 +851,8 @@ Outside the addresses, what the step needs depends on how a command reads each l
 set. A reading by hand of the commands puts the leaf kinds of `crates/core/src/merkle/` in the
 classes below. A kind read in several ways appears in each of its rows.
 
-A hand reading can miss a read. The build's mechanical test, not this table, decides what the step
+A hand reading can miss a read. The tests in
+[Checking the classification](#checking-the-classification), not this table, decide what the step
 needs.
 
 | How commands read it | Leaf kinds | What the step needs |
@@ -852,9 +862,9 @@ needs.
 | Keyed by a committed market id | Market; markout spreads | Each derived from each market id, given or proven absent |
 | Keyed by the key of an entry given | A receipt's unfinalised credit; a pending or held deposit's record | Given or proven absent beside the entry |
 | Looked up or created at a key that the command names or derives | Credited reference, staking reference, corporate reference, receipt, receipt index (by transaction), legacy principal, pending deposit, held deposit, request nonce under a session key's address; withdrawal approval, at the fresh payout nonce at which a command creates it | A path, present or absent, for that key alone |
-| Tested for emptiness | Credited references, receipts, staking references, awards, legacy principals, pending deposits, held deposits; and, keyed by address, accounts, entitlements, stakes and distributions | A committed count or flag; for a set keyed by an address, one member listed by the honest side |
+| Tested for emptiness | Credited references, receipts, staking references, awards, legacy principals, pending deposits, held deposits; keyed by address, accounts, entitlements, stakes and distributions; and keyed by address and market, the positions in one market | A committed count or flag; for a set keyed by an address, one member listed by the honest side |
 | Scanned | Credited references, for legacy ones; legacy principals, by transaction; receipts, through the indexes rebuilt from them; awards | A committed count of legacy credited references; the legacy principals in an ordered range, or a count per transaction; the receipts' indexes, committed; for awards, a lookup by advisory that ignores ASCII case, the next id and a queue of the unpaid awards |
-| Walked | The walked sets, listed below the table | The set whole, against a committed count, or for the note redemptions against their queue's head and tail. For the root's bookkeeping alone, the deposits' totals can be carried forward from the exit terms, adjusted by the deposits that a command changes. A walk, including a migration, needs the deposits whole against a count or range, since leaving one out keeps the totals. A set keyed by an address needs every member listed by the honest side. |
+| Walked | The walked sets, listed below the table | The set whole, against a committed count, or for the note redemptions against their queue's head and tail. For the root's bookkeeping alone, the deposits' totals can be carried forward from the exit terms, adjusted by the deposits that a command changes. A walk, including a migration, needs the deposits whole against a committed count, since leaving one out keeps the totals. A set keyed by an address needs every member listed by the honest side. |
 
 The leaves keyed by an address are these:
 
@@ -871,6 +881,12 @@ The walked sets are these:
   redemptions;
 - the pending and held deposits. The exit terms total them at every root. The activation of protocol
   version V91 walks them to write each deposit's record leaf;
+- the receipts. The activation of protocol version V26 reads every receipt to check its terminal
+  holds. The activation of V77 walks the receipts that await finality, to write each one's
+  unfinalised credit, and the held deposits, to rewrite each one's leaf. Each activation needs the
+  receipts it reads whole, against a committed count;
+- the staking references. The activation of protocol version V27 commits each staking reference as
+  a leaf of its own, so it walks them all, and needs them whole against a committed count;
 - keyed by address: the accounts, reward period results, stakes, entitlements, session keys,
   sub-account links and note holdings. The reserve for reversals at a staking period's close reads
   every account. The activation of protocol version V22 sums every balance.
@@ -883,8 +899,10 @@ Several sets are retained history and only grow:
 - the receipts and the receipt index;
 - the withdrawal approvals.
 
-The launch book alone holds 100,000 credited fund references, about 2 MB, so a step must never need
-them whole.
+The launch book alone holds 100,000 credited fund references, about 2 MB, so an ordinary command's
+step must never need such a set whole. Only the activations among the walked sets need the receipts
+or the staking references whole, split under N as [Limiting the reads](#limiting-the-reads)
+describes.
 
 The legacy principals and the pending and held deposits also lose members, by adoption, screening
 and reversal.
@@ -896,7 +914,9 @@ Several commands are rejected once a set is no longer empty:
 - a carried genesis, once any of these sets is not empty: the staking references, awards, credited
   references, receipts, pending deposits, held deposits, accounts, entitlements, stakes or
   distributions;
-- the migration of legacy credits, once the legacy principals or the receipts are not empty.
+- the migration of legacy credits, once the legacy principals or the receipts are not empty;
+- relisting a market with another quote currency or benchmark, tighter price rules, a weekend gap
+  inside its notice or another futures contract, once an account holds a position in it.
 
 The senior notes' redemption queue is read at its two ends. Its first ticket is the next to be paid.
 A new request falls due after its own notice, and no earlier than the due date of the queue's last
@@ -946,16 +966,39 @@ it. The advisory lookup, the award queue, the legacy principals by transaction a
 indexes grow with what they hold. The step's cost for each is a path, or the walked set it already
 carries.
 
+#### Checking the classification
+
 The classification in [Leaf kinds outside the addresses](#leaf-kinds-outside-the-addresses) is a
-hand audit of the leaf kinds, and of the reads it found commands making. It is not a proof that the
-classification is complete. Option 4's build must check it mechanically, in three parts:
+hand audit of the leaf kinds, and of the reads that it found commands making. It is not a proof that
+the classification is complete. The reads that such an audit can miss include reads of a kind that
+it has already classified. A walk of a set, a test of a set for emptiness and a scan are examples.
 
-- each leaf kind classified by how commands read it;
-- the step requiring each derived key's leaf to be given or proven absent;
-- a test that fails on a leaf kind with no classification, as `tests/root_coverage.rs` fails on a
-  leaf of the engine's encoding that the root does not bind.
+A test that only requires each leaf kind to have a class therefore catches too little. It fails on a
+new kind with no class, but it passes a command that reads a classified kind in a way that the
+kind's class does not allow. Option 4's build must instead check the classification against how
+commands behave, in three parts:
 
-That test, not the table, is the authority on what the root must commit.
+- each leaf kind is classified by the ways in which commands read it;
+- the step requires each derived key's leaf to be given or proven absent;
+- a read-mode test and an omission test hold the commands to the classes.
+
+The read-mode test records each command's reads of each leaf kind through the state's tracked
+accessors. Each accessor records how a read covered its collection: by one key, by iteration, by
+its length or whether it is empty, or by its first or last entry. A derived index, such as the
+receipts awaiting finality, records nothing itself, so a read through one counts as an iteration of
+the leaf kind that it is built from.
+
+The test runs the mass events and every reference log, which is the log committed for each protocol
+version in `crates/core/tests/reference/`. It fails on any read whose mode the kind's class does not
+allow.
+
+The omission test takes the sets that each command walks, scans or tests for emptiness from the
+reads that the read-mode test records, not from the table. It drops each member of each such set
+from the command's witness, one member at a time. The step must refuse each such witness, or give
+the same root as the full witness. The test works as `tests/root_coverage.rs` does, which changes
+each leaf of the engine's encoding in turn and requires a different root.
+
+Those two tests, not the table, decide what the root must commit.
 
 #### Limiting the reads
 
@@ -975,9 +1018,10 @@ Limiting such a price update defers the close-outs past N to later commands whil
 moving. That changes who absorbs the loss. It is therefore a change to the protocol's risk, separate
 from the cursor splits of the walks.
 
-An activation's migration walks the set it migrates. That set must be complete by a committed count
-or range, not by an aggregate over it. A version that migrates a set larger than N therefore splits
-its migration too.
+An activation's migration walks the set it migrates. A set outside the addresses must be complete
+against a committed count, not an aggregate over it. A set keyed by an address is complete through
+the union of the two lists, since the honest side lists every member. A version that migrates a set
+larger than N therefore splits its migration too.
 
 ### Building engine-core as a guest
 
@@ -1358,7 +1402,8 @@ field for the verifier's algebra.
   post-state root. For price updates and ticks, the holders witness also gave it. No capture tests a
   family left open.
 - **Option 4's list of what the root must commit rests on a hand audit** of how commands read each
-  leaf kind. A mechanical check must replace it.
+  leaf kind. The read-mode and omission tests that
+  [Checking the classification](#checking-the-classification) describes must check it.
 
 ## Re-running
 
