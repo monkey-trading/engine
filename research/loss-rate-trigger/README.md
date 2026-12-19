@@ -405,7 +405,7 @@ leg's close-out.
 
 **Latency arbitrage under the trigger** (`run.py latency`). Two latency strategies sit out the time
 the level is raised. The first is the operator's, with its 3 s view. The second is the fastest
-client of an honest trading server, at the 10 s fee curve. The spread calibration measures both
+client of an honest trading server. The spread calibration measures both at the 10 s fee curve
 (`carrot.best_responses` on `latency_hours.csv.gz`).
 
 Each crypto market's take falls by the share of it earned in raised time, from honest flow's raised
