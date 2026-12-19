@@ -24,8 +24,9 @@ Under protocol version V81 ([version list](../../crates/core/src/protocol/versio
 close-outs use the portfolio requirement, and the account endpoint, `GET /v1/accounts/{address}`,
 shows it. Under V84 and later, the initial requirement uses it too.
 
-The initial requirement applies to orders placed directly and to withdrawals, as [Limits](#limits)
-describes. The study itself was measured at an earlier commit, which [Method](#method) names.
+The initial requirement applies to withdrawals and to fills that increase a position, as
+[Limits](#limits) describes. The study itself was measured at an earlier commit, which
+[Method](#method) names.
 
 - [Results](#results)
 - [Method](#method)
@@ -465,12 +466,14 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
     therefore describe a configuration that production does not use.
   - At initial bands, the engine gives a group no credit while a held member cannot trade, which
     includes every weekend gap.
-  - The initial requirement uses initial bands. It applies to an order placed directly that
-    increases a position, to a withdrawal, and to an order placed directly that reduces a position
-    but would raise the requirement. Whether such an order raises the requirement is judged with the
-    group's credit kept. The order must then meet the requirement without that credit.
-  - Working orders, take-profit and stop-loss levels, close-all requests and close-outs are never
-    rejected for margin.
+    - The initial requirement uses initial bands. It applies to withdrawals and to every fill that
+      increases a position, a triggered working order included. It also applies to an order placed
+      directly that reduces a position but would raise the requirement.
+  - Whether such an order raises the requirement is judged with credit kept for a group whose held
+    member cannot trade. The order must then meet the initial requirement, which gives that group no
+    credit.
+  - A close-out is never rejected for margin. Working orders, take-profit and stop-loss levels and
+    close-all requests are exempt only when they reduce a position.
   - The engine's close-outs still credit the group at the shut member's last price, as the simulator
     does. The simulator's outage results therefore describe the engine's close-outs.
 - **Not built or not run:**
