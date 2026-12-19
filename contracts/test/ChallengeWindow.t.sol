@@ -131,8 +131,9 @@ contract ChallengeWindowTest is WithdrawalTest {
         _withdraw(1, 100e6, 11, approval);
     }
 
-    /// A withdrawal pause, which waiting for a window or the cap does not end, is named before them: a valid claim
-    /// inside its checkpoint's window, and one past the full cap, is refused for the pause, and pays once it is lifted.
+    /// A withdrawal pause, which waiting for a window or the cap does not end, is named before them and after a claim's
+    /// own refusals: a valid claim inside its checkpoint's window, and one past the full cap, is refused for the pause,
+    /// and pays once it is lifted.
     function test_aPauseIsNamedBeforeAClaimsWindowAndTheCap() public {
         uint256 big = _approvalLeaf(0, 100_000e6);
         uint256 claim = _distributionLeaf(50e6);
@@ -164,6 +165,9 @@ contract ChallengeWindowTest is WithdrawalTest {
 
         _executeBatch(targets, pause, salt);
         assertTrue(vault.withdrawalsPaused());
+        // A claim the vault would never pay is still refused for itself first.
+        vm.expectRevert(Vault.InvalidEntitlementProof.selector);
+        vault.claimDistribution(staker, 49e6, 10, proof);
         vm.expectRevert(Vault.WithdrawalsPaused.selector);
         vault.claimDistribution(staker, 50e6, 10, proof);
         vm.expectRevert(Vault.WithdrawalsPaused.selector);

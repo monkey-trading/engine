@@ -17,6 +17,7 @@ contract ExitWindowTest is ExitTest {
     /// @dev The siblings of each leaf a registration or refund proves, in one tree.
     struct Siblings {
         bytes32[] account;
+        bytes32[] approval;
         bytes32[] credit;
         bytes32[] queued;
         bytes32[] distribution;
@@ -65,6 +66,7 @@ contract ExitWindowTest is ExitTest {
         ExitVerifier.ReceiptLeaf memory credit = _addCredit(bytes("alice's"), 0, alice, alice, 100e6 * UNIT);
         ExitVerifier.ReceiptLeaf memory pending = _addPending(bytes("bob's"), 1, bob, bob, 40e6 * UNIT);
         ExitVerifier.QueuedWithdrawal memory queued = _addQueued(trader, 5e6 * UNIT, 3);
+        ExitVerifier.Approval memory approval = _addApproval(trader, 1e6, 1);
         _addDistribution(trader, 7e6);
         _post();
         Siblings memory frozen = _siblingsOf(credit, pending, queued);
@@ -94,10 +96,15 @@ contract ExitWindowTest is ExitTest {
         vault.registerExitCredits(alice, _one(credit));
         assertEq(vault.exitClaims(alice), 100e6);
 
+        vm.expectRevert(Vault.InvalidApprovalProof.selector);
+        vault.registerExitWithdrawal(approval, young.approval);
+        vault.registerExitWithdrawal(approval, frozen.approval);
+        assertEq(vault.exitClaims(trader), 1e6);
+
         vm.expectRevert(Vault.InvalidExitProof.selector);
         vault.registerExitQueued(queued, young.queued);
         vault.registerExitQueued(queued, frozen.queued);
-        assertEq(vault.exitClaims(trader), 5e6);
+        assertEq(vault.exitClaims(trader), 6e6);
 
         vm.expectRevert(Vault.InvalidEntitlementProof.selector);
         vault.registerExitDistribution(trader, 7e6, young.distribution);
@@ -177,8 +184,8 @@ contract ExitWindowTest is ExitTest {
         vault.bookSurplus();
     }
 
-    /// @dev The siblings, in the tree as it stands, of alice's account and `credit`, `queued`, the trader's
-    /// distribution and `pending`.
+    /// @dev The siblings, in the tree as it stands, of alice's account and `credit`, the trader's approval at nonce 1,
+    /// `queued`, the trader's distribution and `pending`.
     function _siblingsOf(
         ExitVerifier.ReceiptLeaf memory credit,
         ExitVerifier.ReceiptLeaf memory pending,
@@ -186,6 +193,7 @@ contract ExitWindowTest is ExitTest {
     ) internal view returns (Siblings memory) {
         return Siblings({
             account: _siblings(_accountKey(alice)),
+            approval: _siblings(keccak256(abi.encodePacked(uint8(32), trader, uint64(1)))),
             credit: _siblings(keccak256(abi.encodePacked(CREDIT, credit.chainRef))),
             queued: _siblings(keccak256(abi.encodePacked(uint8(33), queued.requestedSeq))),
             distribution: _siblings(keccak256(abi.encodePacked(uint8(13), trader))),
