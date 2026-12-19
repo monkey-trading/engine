@@ -11,6 +11,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::sequencer::withdrawal_scenario::client::Client;
 use crate::sequencer::withdrawal_scenario::exit_log::log_tail;
+pub(super) use crate::sequencer::withdrawal_scenario::ports::free_port;
 use crate::sequencer::withdrawal_scenario::rpc::Chain;
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::sequencer::withdrawal_scenario::{
@@ -355,13 +356,6 @@ fn verdict_covers(metrics: &str, after: u64) -> bool {
         .find_map(|line| line.strip_prefix("engine_withdrawals_verdict_seq "))
         .and_then(|seq| seq.parse::<u64>().ok())
         .is_some_and(|seq| seq >= after)
-}
-
-/// Reserves an unused loopback TCP port for a subsequently spawned process.
-/// Error cases:
-/// - the operating system cannot allocate a loopback listener
-pub(super) fn free_port() -> anyhow::Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
 /// Rewrites only a fresh local config, then lets `edit` change it; all custody and API paths still
