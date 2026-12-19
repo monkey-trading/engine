@@ -13,6 +13,7 @@ use anyhow::Context;
 use engine_core::command::{Command, Sequenced};
 use engine_core::eip712::B256;
 use engine_core::pre_open::Rollback;
+use tracing::error;
 
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, Offset, SegmentedLog};
@@ -104,7 +105,7 @@ pub(crate) fn keep_rollback(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 /// Error cases:
 /// - a record already there cannot be read, or the record cannot be written, synced or published
 pub(crate) fn mark_rollback(dir: &Path, rollback: Rollback) -> anyhow::Result<()> {
-    let to_ms = pending_rollback(dir)?.map_or(rollback.to_ms, |held| held.to_ms.max(rollback.to_ms));
+    let to_ms = kept_rollback(dir)?.map_or(rollback.to_ms, |held| held.to_ms.max(rollback.to_ms));
     let record = Rollback { to_ms, ..rollback };
     let staged = dir.join(format!("{RECORD}.staging"));
     std::fs::write(&staged, serde_json::to_vec(&record).context("encoding the rollback record")?)
@@ -125,6 +126,14 @@ pub(crate) fn pending_rollback(dir: &Path) -> anyhow::Result<Option<Rollback>> {
             serde_json::from_slice(&bytes).map(Some).context("parsing the rollback record")
         }
     }
+}
+
+/// `pending_rollback` for a start: a record that cannot be read or does not parse stops the start under Critical
+/// `rollback_record_unreadable`, as the markets would otherwise resume with no pre-open window.
+/// Error cases:
+/// - as `pending_rollback`
+pub(crate) fn kept_rollback(dir: &Path) -> anyhow::Result<Option<Rollback>> {
+    pending_rollback(dir).inspect_err(|e| error!(alert = "rollback_record_unreadable", "refusing to serve: {e:#}"))
 }
 
 /// Removes the rollback record beside the copy in `dir`, once its log records it or it does not stand.

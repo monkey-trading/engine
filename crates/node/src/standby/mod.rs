@@ -39,8 +39,10 @@ pub(crate) mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
+#[cfg(test)]
+pub(crate) use cut::pending_rollback;
 pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
-pub(crate) use cut::{Standing, clear_rollback, keep_rollback, pending_rollback, rollback_standing};
+pub(crate) use cut::{Standing, clear_rollback, keep_rollback, kept_rollback, rollback_standing};
 pub(crate) use cut::{keep_seal_rollback, named_rollback};
 pub(crate) mod deployment;
 mod follow;
