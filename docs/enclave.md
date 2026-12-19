@@ -119,9 +119,10 @@ A third file, `/data/frozen`, stays until the operator removes it. While the fil
 starts the trading server with `--frozen`, and the trading server accepts no client request.
 
 The operator can move a trading server's state to a new log and a new vault. `/data/frozen` must be
-present every time that trading server starts before the move, so that no client request changes the
-old log before the new log carries its state. It must also be present every time a trading server on
-the new log starts, until that trading server opens to the public.
+present every time a trading server on the old log starts in the final period before the move. The
+file keeps any client request from changing the old log before the new log carries its state. It
+must also be present every time a trading server on the new log starts, until that trading server
+opens to the public.
 
 ### Input that the launch measurement does not cover
 
@@ -162,8 +163,8 @@ time. The limits include the following:
 - the pace of sequenced time;
 - the age of a trusted time sample.
 
-A venue connection's stream can fall behind its venue. The trading server measures that delay as the
-time since it sent the newest ping that the venue has answered in the stream.
+A venue connection's stream can fall behind its venue. The trading server measures the stream's
+delay as the time since it sent the newest ping that the venue has answered in the stream.
 `feeds.venues.max_delay` is the longest that delay may be. Past it, the connection's quotes count as
 no quote.
 
@@ -315,10 +316,10 @@ The agreed times therefore contain true time whenever the samples are honest. Th
 the fractions of a second at which the samples are taken, their cadence or the fitted rate.
 
 The clock slews towards the nearest time that lies within the agreed times, and within half a second
-of every agreed time. While the agreed times span more than half a second, the times that qualify
-are a central part of them. Once they span half a second or less, every time within them qualifies.
-The clock is therefore slewed to within half a second of true time. A single sample's estimate meets
-the same half-second bound.
+of every agreed time. While the agreed times span more than half a second, only a central part of
+them meets both conditions. Once they span half a second or less, every time within them meets both
+conditions. The clock is therefore slewed to within half a second of true time. A single sample's
+estimate is also within half a second of true time.
 
 A clock that slewed to each sample's estimate would chase the servers' rounding by hundreds of
 milliseconds. Instead, rounds that start across the second narrow the agreed times.
@@ -391,7 +392,8 @@ The following parts of the trading server still read the wall clock:
 - alert timestamps.
 
 Once the first sample has arrived, the wall-clock time that these parts read stays within about 100
-milliseconds of the trading server's clock. The bound holds however long the guest runs.
+milliseconds of the trading server's clock. The 100-millisecond limit holds however long the guest
+runs.
 
 Each setting of the wall clock steps it, backwards as well as forwards. The alert outbox therefore
 retries an alert notification dated after the wall clock's time, instead of rejecting it. The outbox
@@ -413,9 +415,9 @@ The cause is the TSC frequency that the guest kernel assumes:
 - The host's TSC runs at its nominal 2550 MHz. The host kernel calibrates it at 2550.002 MHz.
 - QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports a guest TSC frequency of
   2555 MHz in the register GUEST_TSC_FREQ.
-- Linux 6.18 assumes that the guest's TSC runs at GUEST_TSC_FREQ, reduced by the percentage
-  TSC_FACTOR. TSC_FACTOR is held in the SNP secrets page, a page of values that the firmware gives
-  the guest.
+- Linux 6.18 assumes that the guest's TSC runs at the frequency in GUEST_TSC_FREQ, reduced by the
+  percentage TSC_FACTOR. TSC_FACTOR is held in the SNP secrets page, a page of values that the
+  firmware gives the guest.
 - TSC_FACTOR is 0.2% here. The kernel therefore reports `tsc: Detected 2549.890 MHz processor`.
 - The guest's counter runs at about 2555.1 MHz, the host's TSC scaled up by 0.2%. The kernel
   therefore counts 0.2% more time than passes.
