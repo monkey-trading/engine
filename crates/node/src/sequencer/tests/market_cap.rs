@@ -1,7 +1,7 @@
 //! The market cap on a node's sequencer under the dev genesis with a labelled fixture of listings: the operator lists
 //! markets up to 256 that are not binary strikes through signed admin commands and is refused a further market, a
-//! knock-out pair and an option series, the engine's binary ladders list on, and a restart recovers the same markets
-//! and root. Run by `scripts/dev-market-cap.sh`.
+//! knock-out pair and an option series, the engine's binary ladders list on at the cap, and a restart recovers the same
+//! markets and root. Run by `scripts/dev-market-cap.sh`.
 
 use super::*;
 
@@ -111,14 +111,6 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM, "the fixture leaves {ROOM} places");
     price_btc(&mut seq, &clock, "100000");
 
-    // BTC-USD's volatility level has the engine list its binary ladders, which take no place of the 256.
-    let level = engine_core::binary::VolChange { underlying: BTC, level_bps: 4_500 };
-    let events = operate(&mut seq, &clock, AdminCommand::SetBinaryVol(level));
-    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
-    let strikes = seq.engine.markets().len() - listed(&seq.engine);
-    assert!(strikes > 10, "{strikes} strikes listed");
-    assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM);
-
     // The operator lists option series, which need no ceiling, into the last places.
     let expiry = Utc.timestamp_millis_opt(clock.now_ms() + 30 * 86_400_000).unwrap();
     let btc = seq.engine.markets()[&BTC].spec.clone();
@@ -160,6 +152,15 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
 
     // A relisting adds no market.
     assert_eq!(operate(&mut seq, &clock, AdminCommand::UpsertMarket(btc)), [Event::AdminApplied]);
+    assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
+
+    // At the cap, BTC-USD's volatility level has the engine list its binary ladders, which take no place of the 256.
+    assert_eq!(seq.engine.markets().len(), MAX_LISTED_MARKETS, "no strike is listed yet");
+    let level = engine_core::binary::VolChange { underlying: BTC, level_bps: 4_500 };
+    let events = operate(&mut seq, &clock, AdminCommand::SetBinaryVol(level));
+    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
+    let strikes = seq.engine.markets().len() - listed(&seq.engine);
+    assert!(strikes > 10, "{strikes} strikes listed");
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
     let (root, markets) = (seq.engine.state_root(), seq.engine.markets().len());
     drop(seq);
