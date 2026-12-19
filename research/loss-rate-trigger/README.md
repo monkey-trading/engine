@@ -58,10 +58,10 @@ The marked loss is the realised loss to clients, net of profit fees and spreads,
 clients' unrealised profit and loss. It is the house's loss of net asset value (NAV) to its clients.
 
 When the marked loss over the trailing 24 hours, summed over every market, is above zero, every
-market's stress level rises to 2. The level steps down as it does for the other triggers, five
-minutes after the trigger clears. A threshold of zero needs no scaling to NAV or to the exposure
-caps. That is because the trigger fires exactly when the house has lost money to its clients over a
-day.
+market's stress level rises to 2. The level steps down as it does for the other triggers, once five
+minutes have passed since it rose and the loss is no longer above zero. A threshold of zero needs no
+scaling to NAV or to the exposure caps. That is because the trigger fires exactly when the house has
+lost money to its clients over a day.
 
 While the level is down, the house cannot have lost money to its clients over the day. An attacker
 therefore takes at most the day's honest income plus the one command that crosses zero. On target
@@ -229,10 +229,10 @@ The criteria are these:
   paired positions at 1% margin.
 
 No loss-rate threshold can meet the first criterion. The client's trades are too few and too small
-to move the reading, and only a level held nearly always would price its entries. Take the client's
-upper bound, with its whole position at the first tier. The client reaches zero only with about 20
-bps more on every fill, or with a fee floor of 95% to 100% at every hold. Such a floor would cost
-the target client 85% to 90% of its gross profit.
+to move the reading, and only a level held nearly always would price its entries. On the client's
+upper bound, which places its whole position in the first spread band, the client reaches zero only
+with about 20 bps more on every fill. A fee floor of 95% to 100% at every hold would also bring the
+client to zero. Such a floor would cost the target client 85% to 90% of its gross profit.
 
 The second criterion is met on ordinary days before the trigger fires. On a stress day it is met
 only for an operator that holds at most a few pairs opened ahead. The day's remaining budget is
@@ -299,16 +299,17 @@ The table gives the proposed trigger, the day's marked loss above zero, at 0% to
 | 30% | $2.79M | 0.21% | 0.15% | $2.8M | $29.1M | $47.3M |
 
 The trigger fires in under 1% of hours at every discount, and in fewer at 20% and 30% than with
-none. It does not do so at every step. At 15% it fires in 0.83% of hours, about the 0% run's 0.89%,
-so the rate is noisy between neighbouring discounts.
+none. The rate does not fall at every step. At 15% the trigger fires in 0.83% of hours, close to the
+0.89% of the 0% run, so the rate is noisy between neighbouring discounts.
 
 The house earns more from the extra leverage, and the pairs take more. Their loss rises by about
 $0.6M a point from 0% to 30%, though not at every step. The
 [launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
 cap floors and the retained NAV.
 
-To re-run a discount's stages, give each stage `--discount 0.3`, as below. `recommend` reads both
-flows' results, and the results go to `results/discount_30/`.
+To re-run a discount's stages, from `research/loss-rate-trigger` in the virtual environment that
+[Re-running](#re-running) sets up, give each stage `--discount 0.3`, as below. `recommend` reads
+both flows' results, and the results go to `results/discount_30/`.
 
 ```shell
 python -I run.py honest --flow current --discount 0.3
@@ -346,8 +347,8 @@ random over the market's open time:
   that closes. A position is closed out once its equity falls below half its margin, at the first
   bin past that level, and loses at most its balance. The rest is bad debt.
 - Closing a winning position pays the fee at its hold. The fee follows the curve, with the full fee
-  to 10 s and 10% at 15 minutes. It is taken at tier 3's discount of 8% past the curve, the least
-  that any tier pays, as the spread calibration's honest share does.
+  to 10 s and 10% at 15 minutes. It is charged at tier 3's rate, 8% for positions held 15 minutes or
+  more, which is the lowest that any tier pays, as the spread calibration's honest share does.
 
 Each close's loss to the house is the client's realised profit at the spread-adjusted prices, less
 its fee. Three readings follow from it, each summed over a trailing window:
