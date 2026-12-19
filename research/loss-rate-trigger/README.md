@@ -223,9 +223,9 @@ averages 7.1 bps through its bands, which is 38 bps at level 2, so closing it co
 
 The criteria are these:
 
-- the trigger brings the fastest honest client's take to zero or less;
-- the trigger holds the operator's take below its honest share, with the stress day's paired
-  including positions at 1% margin.
+- The trigger must bring the fastest honest client's take to zero or less.
+- The trigger must hold the operator's take below its honest share, including the stress day's
+  paired positions at 1% margin.
 
 No loss-rate threshold can meet the first criterion. The client's trades are too few and too small
 to move the reading, and only a level held nearly always would price its entries. Take the client's
@@ -306,8 +306,16 @@ $0.6M a point from 0% to 30%, though not at every step. The
 [launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
 cap floors and the retained NAV.
 
-Re-run a discount's stages with `run.py honest --flow current --discount 0.3`, and the same for
-`--flow target`. Then run `stress` for each flow, and `recommend`, which reads both.
+To re-run a discount's stages, give each stage `--discount 0.3`, as below. `recommend` reads both
+flows' results, and the results go to `results/discount_30/`.
+
+```shell
+python -I run.py honest --flow current --discount 0.3
+python -I run.py honest --flow target --discount 0.3
+python -I run.py stress --flow current --discount 0.3
+python -I run.py stress --flow target --discount 0.3
+python -I run.py recommend --discount 0.3
+```
 
 ## Method
 
@@ -416,7 +424,8 @@ The study adds no data. It reads:
   15 minutes or more and a tenth of the rest;
 - the [rogue operator study](../rogue-operator/README.md)'s 50 ms grids of Coinbase trades, over 52
   hours a market. The hours are sampled by volatility stratum from a year of BTC-USD, ETH-USD and
-  SOL-USD, with 2025-10-10's four most volatile hours;
+  SOL-USD. The grids also cover 2025-10-10's four most volatile hours, selected apart from that
+  sample;
 - the spread calibration's profit-fee function on the engine's table (`calib/fee.py`), and its
   measured takes at the launch values (`results/owner_latency.json`, `owner_fx.json`,
   `owner_criterion.json` and `latency_hours.csv.gz`);
