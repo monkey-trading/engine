@@ -2,13 +2,14 @@
 # House loss-rate trigger
 
 This study sets the stress trigger that limits how fast the house can lose money to its clients. The
-study sets what the trigger measures, its threshold and window, and what the trigger leaves an
-attacker.
+study sets what the trigger measures and its threshold and window, and measures what the trigger
+leaves an attacker.
 
-The house is the account that takes the other side of every client trade. A market's stress level
-widens its spreads in fast markets, in steps from 0 to 2. The operator runs the trading server.
-2025-10-10 was the largest crypto liquidation day on record, as the
-[rogue operator study](../rogue-operator/README.md) puts it.
+The house is the account that takes the other side of every client trade. A market's stress level,
+from 0 to 2, widens its spreads when a trigger fires, such as a fast price move, high house exposure
+or this study's loss trigger. The operator runs the trading server. 2025-10-10 was the largest
+crypto liquidation day on record, as the [rogue operator study](../rogue-operator/README.md) puts
+it.
 
 The trigger that the study proposes is in the launch configuration. It raises every market's stress
 level to 2 when the house's marked loss to its clients over the trailing 24 hours is above zero.
@@ -64,10 +65,10 @@ The marked loss is the realised loss to clients, net of profit fees and spreads,
 clients' unrealised profit and loss. It is the house's loss of net asset value (NAV) to its clients.
 
 When the marked loss over the trailing 24 hours, summed over every market, is above zero, every
-market's stress level rises to 2. The level steps down as it does for the other triggers, once five
-minutes have passed since it rose and the loss is no longer above zero. A threshold of zero needs no
-scaling to NAV or to the exposure caps. That is because the trigger fires exactly when the house has
-lost money to its clients over a day.
+market's stress level rises to 2. The level stays at 2 for at least five minutes after it rises, as
+for the other triggers. After that, it steps down once the loss is no longer above zero. A threshold
+of zero needs no scaling to NAV or to the exposure caps. That is because the trigger fires exactly
+when the house has lost money to its clients over a day.
 
 While the level is down, the house cannot have lost money to its clients over the day. An attacker
 therefore takes at most the day's honest income plus the one command that crosses zero. On target
@@ -193,10 +194,12 @@ reading on target flow. That would raise its fire rate to between 1% and 2% of h
 ### What the trigger does when it fires
 
 The trigger raises every market to level 2, which adds a 10 bps minimum spread and multiplies the
-size spread by four. A market stays at level 2 for the five-minute cooldown, and until the day's
-marked loss is no longer above zero, as `stress.rs` steps any level down. Level 1, with 2 bps and
-twice the size spread, would do less. The latency classes do not fire the trigger, and a pair opened
-ahead pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at level 2.
+size spread by four. A market stays at level 2 for at least the five-minute cooldown, as `stress.rs`
+steps any level down. After that, it steps down once the day's marked loss is no longer above zero.
+
+Level 1, with 2 bps and twice the size spread, would do less. The latency classes do not fire the
+trigger, and a pair opened ahead pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at
+level 2.
 
 The spread on closing a position stays clamped at its market's closing spread cap. Closing a
 position within the first band costs 18 bps at level 2 on BTC-USD and SOL-USD and 22 bps on ETH-USD,
@@ -221,8 +224,8 @@ averages 7.1 bps through its bands, which is 38 bps at level 2, so closing it co
 - **Unpriced pairs over 2025-10-10's four stress hours.** With the engine's level spreads, an
   operator that reopens one $50M pair before each spell loses $0.58M, with or without the trigger.
   Pairs opened ahead take $18.0M without the trigger, over 137 spells and so 137 pairs, and $10.4M
-  under it on target flow, over 100. The first pairs used take little: 10 pairs take $181k, 25 pairs
-  $1.75M, and 50 pairs $6.71M.
+  under it on target flow, over 100. The first pairs used take little. Ten pairs take $181k, 25
+  pairs take $1.75M, and 50 pairs take $6.71M.
 - **The held sync's kill option** takes $2k a day, with or without the trigger.
 - **The fastest honest client** takes $102k a day without the trigger and $101k under it.
 
@@ -260,10 +263,11 @@ target flow and $1.24M on current flow (`results/criterion.json`).
 
 ### Proposals
 
-1. **The trigger.** A day's marked loss above zero. Status: in the launch configuration, as level
-   2's `house_loss = "0"` in `config/production-genesis.toml`. The faster alternative is a 60-minute
-   window at 22.5 bps of the total exposure cap, $483k at the retained NAV. It answers a sudden
-   drain within the hour, but leaves an attacker $13.8M a day. Status: not adopted.
+1. **The trigger.** The proposed trigger fires on a day's marked loss above zero. It is in the
+   launch configuration, as level 2's `house_loss = "0"` in `config/production-genesis.toml`. The
+   faster alternative is a 60-minute window at 22.5 bps of the total exposure cap, $483k at the
+   retained NAV. It answers a sudden drain within the hour, but leaves an attacker $13.8M a day.
+   This alternative is not adopted.
 2. **The fastest honest client.** The trigger cannot bring this client to zero. On the client's
    upper bound, about 20 bps more on every fill, or a fee near 95% at every hold, would do so. That
    fee would cost the target client 85% of its gross profit. Status: the launch rules add neither,
@@ -284,15 +288,16 @@ spell loses $0.58M on the stress day, and only pairs opened ahead pay. The
 
 ### Margin discounts by tier
 
-Every figure above is at each market's own bands, and the study's committed close-out rule. Run with
-`--discount`, every account posts margin that much under the bands, while its close-out still reads
-the market's own bands. Honest positions then take the leverage of the cheaper bands, and sit nearer
-their close-out level. The unpriced pairs post that margin on BTC-USD and ETH-USD.
+Every figure above is at each market's own bands, and the study's committed close-out rule. In a run
+with `--discount`, every account posts margin that is lower than the market's margin bands by the
+discount. Its close-out is still measured against the market's own margin bands. Honest positions
+then take the leverage of the cheaper bands, and sit nearer their close-out level. The unpriced
+pairs post that margin on BTC-USD and ETH-USD.
 
 A run that sets a discount, including 0, takes the balance less half the market's requirement as the
 buffer before a close-out. The committed run takes half the balance. The 0% row therefore differs
-from the figures above by $0.01M of honest income a day, 0.01 points of hours on target flow, and
-$0.1M of pairs.
+from the figures above by $0.01M of honest income a day and $0.1M of the pairs' take. It also
+differs by 0.01 percentage points of the hours in which the trigger fires on target flow.
 
 The table gives the proposed trigger, the day's marked loss above zero, at 0% to 30% off the bands
 (`results/discount_0/` to `results/discount_30/`). Every account is at one discount, on target flow:
@@ -461,8 +466,8 @@ The study adds no data. It reads:
   honest bad debt and the tails of the shortest windows come from the recorded crypto hours, which
   cover three markets.
 - **The flow does not respond to prices or to the trigger.** Honest income uses the genesis bands on
-  flow that the caps do not refuse. It is therefore above the spread calibration's figures: $6.81M a
-  day on current flow, against that study's $5.70M of distributions.
+  flow that the caps do not reject. It is therefore $6.81M a day on current flow, above the spread
+  calibration's $5.70M of distributions.
 - Less income would fire the day's trigger more often. On these results, $200k a day less on target
   flow acts as a threshold of -$200k, which fires in about 1.3% of hours. Financing is left out, and
   it adds to the house's income.
