@@ -396,8 +396,8 @@ closed. For a single position, only the unmatched part of a market with a weeken
 leg pays the bands' spreads, and the 10% profit fee on its realised gain. An account that survives
 the week is closed at its end on the same terms. Any loss past the balance is the house's.
 
-A weekend gap starts at the last open hour before a closure of 40 hours or more. Under the current
-bands, the weekend close-out runs only for a market with a weekend rate.
+A weekend gap starts at the last open hour before a closure of 40 hours or more. Under the bands at
+the measured commit, the weekend close-out runs only for a market with a weekend rate.
 
 The floor shares rest on hedged books:
 
@@ -453,9 +453,17 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   both rules, because the bars' highs and lows are per market, not per book.
 - The weekend rows rest on about 100 events, and the metals' weekend residual on a single
   observation.
-- **The engine is stricter than the simulator in one case.** At initial bands, the engine gives a group no credit while a member that the account holds cannot trade. The simulator does not model that case, so its outage comparisons show the rule looser than the engine applies it.
+- **The engine and the simulator differ over weekends and outages.**
+  - Over a weekend gap, the simulator applies the weekend shocks, and a market with no weekend rate
+    has no requirement on its unmatched part. The engine keeps each member's ordinary bands and
+    normal residual shocks over the gap, and production sets no weekend margin. The study's weekend
+    results therefore describe a configuration that production does not use.
+  - While a member that the account holds cannot trade, the engine gives the group no credit at
+    initial bands. Initial bands are the requirement for new positions and withdrawals. The engine's
+    close-outs still credit the group at the shut member's last price, as the simulator does. The
+    simulator's outage results therefore describe the engine's close-outs.
 - **Not built or not run:**
-    - no test compares the engine's requirement with the simulator's on shared vectors;
+  - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
     exposure-cap floors change. That run was not done because it takes hours on the cap model's
     flow, and the backtest here does not touch the house's caps;
