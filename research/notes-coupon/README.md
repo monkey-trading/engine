@@ -8,7 +8,7 @@ what the notes are owed. It belongs to MONKEY's stakers, and every daily distrib
 the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
 
 The production genesis, `config/production-genesis.toml`, is the configuration that the trading
-server starts from. This study proposes three of the notes' terms in it:
+server starts from. The three terms are these:
 
 - the coupon;
 - the boost that each volume tier adds to the coupon;
@@ -18,11 +18,13 @@ A basis point (bps) is one hundredth of one percent. The study proposes a coupon
 boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The production genesis
 sets these values. `results/proposal.toml` holds them in the genesis's format.
 
-k is the notes' claims as a multiple of the junior equity. The tranche is the notes as a whole, at
-most $91.5M at k = 3. The study runs two client flows. The cap study's flow is the flow of the
-[cap calibration](../cap-calibration/README.md). The target client's flow is the client flow that
-the [spread calibration](../spread-calibration/README.md) targets. A chained year is four 90-day
-simulated paths, run one after another.
+k is the most that the notes' claims may be, as a multiple of the junior equity. The production
+genesis sets k to 0, so the notes are closed until a vote raises k. The study runs k = 3.
+
+The tranche is the notes as a whole, at most $91.5M at k = 3. The study runs two client flows. The
+cap study's flow is the flow of the [cap calibration](../cap-calibration/README.md). The target
+client's flow is the client flow that the [spread calibration](../spread-calibration/README.md)
+targets. A chained year is four 90-day simulated paths, run one after another.
 
 | Value | Proposed | In the genesis |
 |---|---|---|
@@ -45,8 +47,8 @@ simulated paths, run one after another.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
   that from the boost.
-- Take a vote for a change that is worse for holders. A cut notice of 56 days gives a holder 35 days
-  after the vote is logged to ask to redeem, and be paid before the change applies.
+- Suppose that a vote passes a change that is worse for holders. A cut notice of 56 days gives each
+  holder 35 days after the vote is logged to ask to redeem and be paid before the change applies.
 
 - [Results](#results): [the coupon](#the-coupon),
   [the stakers and the notes](#the-stakers-and-the-notes),
@@ -59,9 +61,9 @@ simulated paths, run one after another.
 
 ## Results
 
-The launch design is k = 3, so the claims are at most $91.5M over a $30.5M floor. Each staking
-period ends with a daily distribution. A held-back day is a day on which the junior equity ends
-below the floor, so that the day's distribution pays nothing. Each table named below is in
+At k = 3, the claims are at most $91.5M over a $30.5M floor. A staking period lasts one day, and
+ends with a distribution to MONKEY's stakers. A held-back day is a day on which the junior equity
+ends below the floor, so that the day's distribution pays nothing. Each table named below is in
 `results/report.md`.
 
 ### The coupon
@@ -119,7 +121,7 @@ flow, with the notes at k = 3, a year of results with no coupon and with a coupo
 | Target client, no hedged farming, tier 0 | $93.1M | $5.6M | $88.6M | 5.9% |
 
 The notes pay for themselves only where the exposure caps bind. At the production caps the house
-refuses 0.2% to 0.8% of directional notional at the floor, so lifting the caps with the notes'
+rejects 0.2% to 0.8% of directional notional at the floor, so lifting the caps with the notes'
 capital adds little. The notes' marginal return is the extra distribution a year over the floor's,
 per dollar of the notes:
 
@@ -189,9 +191,9 @@ guard allows:
 | $1M | 106 | 2,652 | 10,000 |
 
 The guarantee holds only for the terms the study runs. A vote may raise k to 5, or the coupon to its
-maximum of 20%. A vote that raises the coupon applies at once, because a change that helps holders
-waits for no notice. A vote that raises k is worse for holders. While any note is outstanding, such
-a vote waits out the cut notice.
+maximum of 20%. Every normal vote applies seven days after it is logged. A vote that raises the
+coupon helps holders, so it waits for no cut notice on top of those seven days. A vote that raises k
+is worse for holders. While any note is outstanding, such a vote also waits out the cut notice.
 
 Raising k enlarges the largest holding, and raising the coupon enlarges the extra coupon on a
 holding. After either change, the proposed boosts are no longer safe against a holder of the whole
@@ -209,20 +211,20 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts start small for a reason. A vote that raises a boost applies at once. While any
-note is outstanding, a vote that cuts a boost waits out the cut notice. The table can therefore be
-raised once the tranche is spread over many holders and no single holding is large.
+The proposed boosts start small for a reason. A vote that raises a boost applies seven days after it
+is logged, as every normal vote does. While any note is outstanding, a vote that cuts a boost also
+waits out the cut notice. The table can therefore be raised once the tranche is spread over many
+holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
 
 ### The cut notice
 
-While any note is outstanding, a change that is worse for holders takes effect when the cut notice
-has run, counted from seven days after its vote is logged. It never takes effect before the last
-redemption already queued is due. A redemption is due 28 days after it is asked for. A holder who
-asks within `7 + cut - 28` days of the vote being logged is therefore paid before the change
-applies.
+A passed vote applies seven days after it is logged. While any note is outstanding, a change that is
+worse for holders then waits out the cut notice. It never takes effect before the last redemption
+already queued is due. A redemption is due 28 days after it is asked for. A holder who asks within
+`7 + cut - 28` days of the vote being logged is therefore paid before the change applies.
 
 | Cut notice | Days to ask after the vote is logged | Shortfall if the house earns nothing meanwhile |
 |---|---|---|
@@ -277,8 +279,8 @@ and a dollar floor, so the notes lift the caps through NAV, as the engine reads 
 Two kinds of run answer two questions. An unswept run keeps everything that the house earns, and
 records each day's NAV. A day's change in NAV is the house's result that day.
 
-A swept run distributes the NAV above each lane's capital at the end of every day, as an epoch close
-does. It gives the income that a lane distributes, and the flow that its caps refuse.
+A swept run distributes the NAV above each lane's capital at the end of every day, as the end of a
+staking period does. It gives the income that a lane distributes, and the flow that its caps reject.
 
 The 90-day gain of an unswept run matches the swept run's distribution. For example, it is $68M over
 90 days, against $277M a year, at the target client's flow at tier 0. That checks that the unswept
@@ -325,10 +327,11 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 
 ## Data and sources
 
-- The genesis (`config/production-genesis.toml`): the markets, spread bands, exposure caps, volume
-  tiers and the notes' terms. The liquidity floor is
-  `ops/runbooks/production-deployment.toml`'s. The notes' bounds and rules are
-  `crates/core/src/notes/`'s, and a test holds the bounds read here to it.
+- The production genesis, `config/production-genesis.toml`, gives the markets, spread bands,
+  exposure caps, volume tiers and the notes' terms.
+- The liquidity floor comes from `ops/runbooks/production-deployment.toml`.
+- The notes' limits and rules come from `crates/core/src/notes/`. A test checks that the limits that
+  the study reads match the engine's.
 - These are all read in place:
   - the cap calibration's hourly bars, flow and house model (`research/cap-calibration/`);
   - the launch pricing and the target client's flow (`research/launch-caps/`,
@@ -344,12 +347,15 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
   distributions, so that it can be re-read at another flow. The coupon costs the stakers $4.5M a
   year. They keep 90% when their distributions with the notes and no coupon are at least $45M.
 - **Few paths.** Unswept runs use 500 paths and the sensitivities 200, so a chained year draws from
-  them and a loss rarer than a few in a thousand paths is not measured. The stress table covers it.
-- **Daily epochs.** The tranche reads the NAV at each day's end, and the hourly dip is an allowance,
-  not a path. The worst day in the study is a $6.3M loss, and the deepest shortfall leaves $21.6M of
-  junior equity. The notes would lose only after an intraday fall about three times the worst day's,
-  on the deepest day. The coupon accrues at epoch ends as the engine does, but the engine's close
-  also needs house cash to cover the distribution, which the model does not track.
+  them and a loss rarer than a few in a thousand paths is not measured. The loss table under
+  [What the notes lose](#what-the-notes-lose) covers such a loss.
+- **Daily staking periods.** The tranche model measures the NAV at the end of each day, and the
+  hourly dip is an allowance, not a path. The worst day in the study is a $6.3M loss, and the
+  deepest shortfall leaves $21.6M of junior equity. The notes would lose only after an intraday fall
+  about three times the worst day's, on the deepest day.
+- **House cash.** The coupon accrues at the end of each staking period, as the engine does. The
+  engine's distribution at that time also needs house cash to cover it, which the model does not
+  track.
 - **No exits.** The claims stay at k = 3 of the floor and compound. A holder who redeems lowers the
   coupon paid, and redemptions are paid from house cash, which the study does not constrain.
 - **Farming is priced at the cheapest market.** It ignores the margin a farmer ties up and the
@@ -361,7 +367,8 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 ## Re-running
 
 The scripts need Python 3.12 or newer. From the repository root, create a virtual environment
-outside the repository and install the requirements. Then run the stages in this directory:
+outside the repository and install the requirements. Then run the stages from
+`research/notes-coupon`:
 
 ```shell
 python3 -m venv ../notes-coupon-venv
