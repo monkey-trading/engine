@@ -43,8 +43,9 @@ The page uses the following terms:
 - The **size spread** rises in **spread bands** as a position's notional grows. Each band covers a
   range of notional and has its own rate. The first band is the smallest range.
 - The engine's **stress levels** widen spreads in fast markets. This page calls them the calm, the
-  elevated and the top level. Each level sets a **stress minimum**, a spread that every trade pays
-  at that level. Each level also sets a **size multiplier**, which multiplies the size spread.
+  elevated and the top level. Each level sets a **stress minimum**, a part of the spread that the
+  engine computes for every trade at that level, before any ceiling or rounding clamps the charge.
+  Each level also sets a **size multiplier**, which multiplies the size spread.
 - The **toxicity add-on** is an extra spread for an account whose trades are consistently followed
   by price moves in its favour.
 - The study's **need** is the spread that the pricing risk of closing a position justifies.
@@ -128,13 +129,15 @@ position, at 10%, 50%, 100% and 200% of the closed position.
 
 The engine would reject none of those reversals at the calm level, 0.7% at the elevated level and
 34.8% at the top level. By asset class at the top level, it would reject 21% on commodities, 7% on
-crypto, 54% on shares, none on FX and 4% on indices. Suppose that every ceiling sat at its market's
-floor. The engine would then reject 0.0% of the reversals at the calm level, 0.7% at the elevated
-level and 37.0% at the top level.
+crypto, 54% on shares, none on FX and 4% on indices.
 
-For closing the same positions outright, the charge exceeds the ceiling in none of the cases at the
-calm and elevated levels. At the top level, it exceeds the ceiling in 31.4% of the cases, and the
-trader pays the ceiling instead. The grid is not a distribution of real trades.
+For closing the same positions outright at the proposed ceilings, the charge exceeds the ceiling in
+none of the cases at the calm and elevated levels. At the top level, it exceeds the ceiling in 31.4%
+of the cases, and the trader pays the ceiling instead. The grid is not a distribution of real
+trades.
+
+Suppose instead that every ceiling sat at its market's floor. The engine would then reject 0.0% of
+the reversals at the calm level, 0.7% at the elevated level and 37.0% at the top level.
 
 A single ceiling for every market would not work. That ceiling would have to be at least 35 bps.
 That would put 13 of the 34 markets above the 30% limit, and cost up to 70% of a market's margin. At
@@ -148,9 +151,10 @@ a whole raw unit makes closing free only below an index of 589 raw units. `round
 
 ## Method
 
-The study reads the launch genesis in the repository, checked against its recorded digest
-`INVENTORY_SHA256`, and prices reversals as protocol version V52 does. A protocol version is a
-numbered set of the engine's rules ([version list](../../crates/core/src/protocol/versions.rs)).
+The study reads a pinned inventory of the launch genesis in the repository, checked against the
+inventory's recorded digest `INVENTORY_SHA256`, and prices reversals as protocol version V52 does. A
+protocol version is a numbered set of the engine's rules
+([version list](../../crates/core/src/protocol/versions.rs)).
 
 ### The need
 
