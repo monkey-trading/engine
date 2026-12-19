@@ -1,7 +1,7 @@
 <!-- prose-check -->
 # Options calibration
 
-This study sets the inputs that the options feature needs before any of it is built. It sets these:
+This study sets the inputs that the options feature needs. It sets these:
 
 - where the house gets its volatilities;
 - what bounds its smile;
@@ -14,9 +14,10 @@ They are European, and cash-settled at the underlying's index averaged over the 
 house quotes each expiry from one smile of three parameters: the at-the-money (ATM) volatility, a
 skew and a curvature.
 
-The study rebuilds that smile for every expiry from five years of one venue's option trades. It
-reads its bounds, steps and the book's risk off the history. The values in
-[the proposal](#the-proposal) are for the owner to confirm, and nothing here is applied.
+The study rebuilds that smile for every expiry from five years of one venue's option trades. From
+that history it measures the smile's bounds and steps, and the risk of the house's book. The values
+in [the proposal](#the-proposal) are for the owner to confirm. The production configuration,
+`config/production-genesis.toml`, holds none of the options values.
 
 Volatilities and spreads are in vol points, one point being one percentage point of annualised
 volatility. A basis point (bps) is one hundredth of one percent.
@@ -29,6 +30,8 @@ not hourly ones ([binary options](#binary-options)). It sizes these:
 - the settlement average;
 - the strike ladder;
 - the spread, cut-off and payout caps that hold the house's worst day to a loss budget.
+
+The page has these sections:
 
 - [Results](#results): [the volatility source](#the-volatility-source), [the smile](#the-smile),
   [bounds](#bounds-on-the-smile), [the house's book and its caps](#the-houses-book-and-its-caps),
@@ -49,15 +52,16 @@ Deribit's public API serves BTC and ETH option chains, with each option's mark i
 every option trade since 2017, with the trade's IV and the index at the time.
 
 Each call is a plain GET with no key. The documented limit for unauthenticated calls is 20 a second
-per IP, and the study's few thousand calls at three a second met none.
+per IP, and the study's few thousand calls at three a second met no limit.
 
 Deribit is the only venue found with enough history to rebuild a surface. OKX, Bybit, Binance, Aevo
 and Thalex serve live chains with no key, and no history.
 
 [results/vol_source.md](results/vol_source.md) has the endpoints and the limits. The study pulled
 the data by hand for research. It commits no raw data and no fits, only aggregate statistics:
-quantiles, and step and gap tables. The house reads Deribit's 30-day volatility index for the level
-(decided 2026-12-06), and the bounds below apply to it.
+quantiles, and step and gap tables. The house reads Deribit's 30-day volatility index for its
+volatility level, and the bounds below apply to that level. The owner decided this on 6 December
+2026.
 
 ### The smile
 
@@ -190,9 +194,9 @@ ETH-USD. For BTC, a 30-minute average differs from the last print by 0.065% of s
 and 0.50% at the 99th percentile. For ETH, it differs by 0.077% and 0.63%. The largest gap is 0.79%
 (BTC) and 1.11% (ETH).
 
-Take a call struck at the spot a day before settlement. Its payoff differs by 0.048% of spot on
+Take a BTC call struck at the spot a day before settlement. Its payoff differs by 0.048% of spot on
 average between the two measures. It is in the money on one measure and not the other on 1.8% of
-settlements (BTC). `results/settlement_payoffs.csv` has the strikes from -10% to +10%.
+settlements. `results/settlement_payoffs.csv` has the strikes from -10% to +10%.
 
 One bad quote moves a single print by its size divided by the number of sources, which is two. It
 moves the average by that amount, times its duration over 30 minutes:
@@ -277,22 +281,24 @@ A binary is a bet that pays one USDC if the index settles at or above a strike, 
 otherwise. It is bought at a price between 0 and 1, and sold back at the live price less the spread.
 
 [results/binary_options.md](results/binary_options.md) gives the evidence for each value below, for
-BTC-USD and ETH-USD at daily and weekly expiries. Hourly expiries are analysed and deferred. Nothing
-here is applied.
+BTC-USD and ETH-USD at daily and weekly expiries. Hourly expiries are analysed and deferred. The
+production configuration holds these values as the launch values until the owner confirms them.
 
 - **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's.
-  That ratio is 0.58 to 0.80 of the index. For the hours that a bet has left, the factors run from
-  0.76 to 1.46 for BTC, and 0.75 to 1.47 for ETH.
+  That ratio runs from 0.58 to 0.80, by the life that a bet has left. A factor for the hours that
+  the bet has left also multiplies the quote. Those factors run from 0.76 to 1.46 for BTC, and 0.75
+  to 1.47 for ETH.
 - The quote does not use the daily series' own level, which is 16% to 62% wider.
 - The tails are not a normal's. A yes price is floored at history's share of moves that far, from
-  one deviation out. At three deviations, a normal gives 0.13 cents, against 2% in history.
+  one deviation out. At three deviations, a normal prices a yes at 0.13 cents, a 0.13% chance. In
+  history, 2% of moves went that far.
 - **The settlement window** is the options' 30 minutes for daily and weekly bets. An hourly bet
   would need 5 minutes. That is the shortest window under which a bad quote that the engine admits
   moves the average by at most a quarter of a rung.
 - **The spread** is the larger of two amounts. One is a base of 3.5 cents. The other is twice what a
   client could win by acting on a move of the index that the quote has not yet priced.
-- No bet is taken after a cut-off, 45 minutes before a daily or weekly expiry. At that point, the
-  width falls to 10 cents at the median level.
+- No bet is taken after a cut-off, 45 minutes before a daily or weekly expiry. At the cut-off, the
+  spread falls to 10 cents at the median level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5
   deviations either side. At the median level, that is 17 rungs for BTC's daily and 13 for its
   weekly.
@@ -306,9 +312,9 @@ here is applied.
   so for any NAV above $8.5M on a daily BTC bet.
 - **Hourly expiries** are not proposed. At a 5-minute window, their per-strike ceilings are $11 for
   BTC and $110 for ETH, too small to list.
-- **The price** for which the window and ceilings hold is a band around the index at which they were
-  derived. `run.py ladder --spot BTC=<price> --spot ETH=<price>` derives them again at another
-  price. A refresh takes effect from the next weekly's listing.
+- **The price.** The window and ceilings hold for a band of index prices around the price at which
+  they were derived. `run.py ladder --spot BTC=<price> --spot ETH=<price>` derives them again at
+  another price. A refresh takes effect from the next weekly's listing.
 
 The values, for the owner to confirm, are in `results/binary_proposal.toml`:
 
@@ -325,8 +331,9 @@ The values, for the owner to confirm, are in `results/binary_proposal.toml`:
 
 **Surfaces.** For each day from 10 April 2021, the study fits the trades between 12:00 and 14:00 UTC
 on each tenor class's expiry. The fit is by iteratively reweighted least squares, with a Huber loss
-and weights of the square root of size, capped at 5 contracts. It uses trades within 2.5 standard
-deviations of the forward, with the moneyness scale iterated on the fitted ATM level.
+and weights of the square root of the trade's size, with the size capped at 5 contracts. It uses
+trades within 2.5 standard deviations of the forward, with the moneyness scale iterated on the
+fitted ATM level.
 
 A fit needs 12 trades, 4 strikes, and 3 trades within half a standard deviation of the forward. Fits
 with a root-mean-square error over 10 points are dropped, as a market moving inside the window. That
@@ -349,21 +356,23 @@ The shocks over the window are a random historical window of the spot's log retu
 change. They come from the cap study's hourly bars, read in place, joined to Coinbase hourly candles
 back to April 2021. That gives 48,240 windows.
 
-Each class's ATM shock is its regression slope on the index, plus a residual. The slope is 1.53 for
+Each class's ATM shock is its regression slope on the index times the index's change, plus a
+residual. The slope is 1.53 for
 BTC's weekly and 0.87 for its monthly, and 1.59 and 0.87 for ETH. Skew and curvature shocks are
 resampled from same-expiry day-to-day changes.
 
-All shocks are scaled by the square root of the window over a day. One triple is drawn a class, so
-the two weeklies move together. The caps come from the equal-loss sizing in `house.size_caps`,
-scaled to meet the budget.
+The residual, skew and curvature shocks are scaled by the square root of the window over a day. The
+spot and index shocks are not scaled, because each is already taken over a window of that length.
+One triple of residual, skew and curvature is drawn a class, so the two weeklies move together. The
+caps come from the equal-loss sizing in `house.size_caps`, scaled to meet the budget.
 
 **The settlement.** The study takes 08:00 UTC each day over the cap study's 102 weeks. It compares
 the close of the minute before 08:00 with the mean of the 30 closes ending there.
 
 **Binary options.** The daily series' ATM level is the median IV of the trades within one standard
-deviation of the forward. It is weighted by the square root of the trade size, capped at 5. It is
-taken for each 08:00 expiry and bucket of hours to expiry, from at least 8 trades with 5 within the
-deviation.
+deviation of the forward. It is weighted by the square root of the trade's size, with the size
+capped at 5. It is taken for each 08:00 expiry and bucket of hours to expiry, from at least 8 trades
+with 5 within the deviation.
 
 The moves are sums of 1, 24 and 168 hourly returns, over the 30-day index at the window's first
 hour. The returns come from the cap study's bars joined to Coinbase's hourly candles, 2021 to 2026.
@@ -379,8 +388,9 @@ The settlement tables use the minute candles of both markets over 102 weeks. The
 - the share of strikes whose answer flips;
 - the range of every minute, for a bad quote.
 
-A push is the slippage of walking each book to a depth. The depth is the thinner side of the
-thinnest snapshot, at each venue, or at one venue by twice the depth.
+A push moves the index by a number of basis points, its depth. Its cost is the slippage of walking
+both venues' books by the depth, or one venue's book by twice the depth. Each walk is priced on the
+thinner side of that venue's thinnest snapshot.
 
 The house's day is `opts/binhouse.py`, which documents the paths, and `opts/stage_binhouse.py` the
 sizing. It runs over 20,000 windows, with both markets on the same ones and the seed fixed.
@@ -423,17 +433,18 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
   would change the caps, and the study does not model one.
 - The smile is sticky-moneyness. A spot shock moves each strike's standardised moneyness, and so its
   volatility. The book's gamma and the loss depend on that convention.
-- The 99.9th-percentile moves behind the caps and steps rest on about 2,000 independent days, 48,240
-  overlapping hourly windows. The per-hour step rests on two exceedances in each currency.
-- The 99.5% case in `house_cases.csv` shows the sensitivity. The per-minute step rests on six
-  months.
+- The 99.9th-percentile moves behind the caps and steps rest on about 2,000 independent days. The
+  study samples them as 48,240 overlapping windows, one starting each hour. The 99.5% case in
+  `house_cases.csv` shows how sensitive the results are to that percentile.
+- The per-hour step rests on two exceedances in each currency. The per-minute step rests on six
+  months of data.
 - The minute index series has a few dozen missing minutes, and windows that span one are skipped.
   About 40% of its minute changes are exactly zero, so its low quantiles are quantised.
 - The settlement figures use Coinbase alone. The engine's index averages two venues.
 - The reference maths is verified against an independent integral and against put-call parity in the
   tests, not against a second library.
-- The binary quote's ratios and floors are fitted to the history against which they are read. The
-  sample drifts up (BTC), so the tails are in-sample.
+- The binary quote's ratios and floors are fitted to the history against which they are read, and
+  the BTC sample drifts up. The tails are therefore in-sample.
 - By year, the shares of the hourly moves beyond one deviation run from 13% to 20%. The base spread
   does not cover a change of regime.
 - The daily series' level was scaled to the core, and tried on the series' own last hours. It
@@ -467,8 +478,9 @@ sizing. It runs over 20,000 windows, with both markets on the same ones and the 
 - A jump at a random moment inside an hour, and one after the cut-off, are not modelled. Each fill
   draws its own point of the bridge.
 - The settlement average is taken over the log path. It differs from the arithmetic one by about a
-  basis point for an hour's move of 10%. A daily bet's loss in its last hour is therefore
-  understated.
+  basis point for an hour's move of 10%.
+- Together, the simplifications from the Brownian bridge to the log path understate a daily bet's
+  loss in its last hour.
 - The series' own level, which the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
@@ -520,10 +532,12 @@ python -I run.py ladder --spot BTC=<price> --spot ETH=<price>
 python -I run.py binrules && python -I run.py binproposal
 ```
 
-The ladder records the price that it was given in `results/ladder.json` (`spot_given`).
+Each `<price>` is that market's current index price in USD. The ladder records the price that it was
+given in `results/ladder.json` (`spot_given`).
 
 A refresh takes effect from the next weekly's listing. Until then, the week's dailies keep the step
-with which they were listed, whose window and ceilings hold only inside its band. Past the band's
+with which they were listed. That step's window and ceilings hold only inside the band that it was
+derived for. Past the band's
 top, a push costs less than the ceiling was priced on.
 
 The pulls need the network and no key, at about three requests a second. Each stage is deterministic
