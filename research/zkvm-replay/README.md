@@ -877,9 +877,21 @@ needs.
 
 The leaves keyed by an address are these:
 
-- the account, request nonce, entitlement, reward period result, distribution, stake, session keys,
-  MONKEY reward ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account
-  link and note holding;
+- keyed by address alone:
+  - the account;
+  - the request nonce;
+  - the entitlement;
+  - the reward period result;
+  - the distribution;
+  - the stake;
+  - the session keys;
+  - the MONKEY reward ledger;
+  - the toxicity score;
+  - the volume book;
+  - the eligibility;
+  - the reversed deposits;
+  - the sub-account link;
+  - the note holding;
 - keyed by address and market: the position, binary holding, open time and levels;
 - the resting order, which is keyed by its order id.
 
@@ -896,9 +908,17 @@ The walked sets are these:
   receipts it reads whole, against a committed count;
 - the staking references. The activation of protocol version V27 commits each staking reference as
   a leaf of its own, so it walks them all, and needs them whole against a committed count;
-- keyed by address: the accounts, reward period results, stakes, entitlements, session keys,
-  sub-account links and note holdings. The reserve for reversals at a staking period's close reads
-  every account. The activation of protocol version V22 sums every balance.
+- keyed by address, these sets:
+  - the accounts;
+  - the reward period results;
+  - the stakes;
+  - the entitlements;
+  - the session keys;
+  - the sub-account links;
+  - the note holdings.
+
+  The reserve for reversals at a staking period's close reads every account. The activation of
+  protocol version V22 sums every balance.
 
 #### Retained history and scans
 
