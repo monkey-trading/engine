@@ -21,6 +21,7 @@ use crate::weekend::WeekendGap;
 
 /// A market as its leaf holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MarketLeaf {
     /// The mark positions are valued at, once the market has been priced.
@@ -39,6 +40,7 @@ pub struct MarketLeaf {
 
 /// What a market's `state_hash` covers.
 #[derive(Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 struct MarketRest<'a> {
     spec: &'a MarketSpec,
     quotes: &'a BTreeMap<String, SourceQuote>,
@@ -72,6 +74,12 @@ struct MarketRest<'a> {
     /// Left out while `None`, as it is for every market before `V112`, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     pre_open: &'a Option<PreOpen>,
+}
+
+/// The shape of the market leaf's JSON part, which its state hash commits, for the bounds test.
+#[cfg(all(test, feature = "bounds"))]
+pub(crate) fn market_rest_schema() -> schemars::Schema {
+    schemars::schema_for!(MarketRest<'static>)
 }
 
 impl MarketLeaf {

@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::Fixed;
+use crate::bounds::{MAX_MARGIN_BANDS, check_count};
 use crate::command::AdminCommand;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
@@ -85,14 +86,20 @@ impl Engine {
     /// command set or any with the same limit, then reprices what it restricts: stress levels, and
     /// every account's margin.
     /// Error cases:
+    /// - from `V114`, a command carrying a collection or string past its cap (`AdminCommand::check_bounds`)
     /// - for a command no restriction in force came from, any error case of `Engine::limit_of`
     /// - `MAX_RESTRICTIONS` already in force, none of them identical
+    /// - from `V114`, a market's margin bands past `MAX_MARGIN_BANDS` once the restriction is merged in
+    ///   (`Engine::check_restricted_bands`)
     pub(super) fn restrict_by_vote(
         &mut self,
         proposal: u64,
         command: &AdminCommand,
         events: &mut Events,
     ) -> Result<(), String> {
+        if self.protocol_version >= ProtocolVersion::V114 {
+            command.check_bounds()?;
+        }
         let command_hash = command_hash(command);
         // The command that set a restriction renews it, whatever the baseline has become since.
         let renewed = self.governance.restrictions.values().find(|held| held.command_hash == command_hash);
@@ -100,6 +107,10 @@ impl Engine {
             Some(held) => held.limit.clone(),
             None => self.limit_of(command)?,
         };
+        if let Limit::Market { market, .. } = &limit {
+            let baseline = self.baseline_spec(*market).map(|spec| spec.margin_tiers).unwrap_or_default();
+            self.check_restricted_bands(*market, &baseline, Some(&limit))?;
+        }
         let ttl = self.governance.config.expect("a mirrored proposal needs the recorded contract").restriction_ttl_ms;
         let restrictions = &mut self.governance.restrictions;
         restrictions.retain(|_, held| held.limit != limit);
@@ -115,6 +126,33 @@ impl Engine {
             self.check_all_closeouts(events);
         }
         Ok(())
+    }
+
+    /// From `V114`, checks the margin bands `market` takes with `baseline` as its baseline and every restriction in
+    /// force on it merged in, `adding` among them in place of one with the same limit, stay within
+    /// `MAX_MARGIN_BANDS`: the stricter of two tables keeps the band edges of both.
+    /// Error cases:
+    /// - from `V114`, more merged margin bands than `MAX_MARGIN_BANDS`
+    pub(crate) fn check_restricted_bands(
+        &self,
+        market: MarketId,
+        baseline: &[Tier],
+        adding: Option<&Limit>,
+    ) -> Result<(), String> {
+        if self.protocol_version < ProtocolVersion::V114 {
+            return Ok(());
+        }
+        let held = self.governance.restrictions.values().map(|restriction| &restriction.limit);
+        let limits = held.filter(|limit| Some(*limit) != adding).chain(adding);
+        let mut merged = baseline.to_vec();
+        for limit in limits {
+            if let Limit::Market { market: id, margin_tiers: Some(tiers), .. } = limit
+                && *id == market
+            {
+                merged = stricter_tiers(&merged, tiers);
+            }
+        }
+        check_count("margin bands", merged.len(), MAX_MARGIN_BANDS)
     }
 
     /// Checks new parameters keep every stress level a restriction in force holds a floor at, so no

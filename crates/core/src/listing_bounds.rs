@@ -35,6 +35,7 @@ use crate::futures::FuturesContract;
 use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::levels::check_level_distance_range;
 use crate::market::{MarketSpec, PriceRules, Tier, validate_tiers};
+use crate::merkle::Relaid;
 use crate::operator_bounds::NOTICE_MS;
 use crate::params::MAX_RATE_BPS;
 use crate::protocol::ProtocolVersion;
@@ -53,6 +54,7 @@ pub(crate) use crate::listing_bounds::bands::check_spread_within_launch;
 /// from `V79` its minimum level distance, and from `V87` its futures contracts. A relisting may apply
 /// each named value from `effective_at` on, once. A notice naming only a markup encodes as `V49`'s did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ListingNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +85,7 @@ pub struct ListingNotice {
 /// A market's launch bands, which bound the bands a listing notice may name, and its launch close
 /// charge, which bounds the ceilings it may adopt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LaunchBands {
     pub spread_tiers: Vec<SpreadTier>,
@@ -267,6 +270,7 @@ impl Engine {
         }
         self.check_notice_time("a listing notice", notice.effective_at)?;
         self.operator_bounds.markups.insert(market, notice.clone());
+        self.record_relaid(Relaid::MarketBounds(market));
         self.copy_notice_to_knock_outs(market);
         Ok(())
     }
@@ -386,6 +390,7 @@ impl Engine {
     /// and its bound ceiling proposal is spent, and each noticed value it applied is spent, the
     /// notice with them once it names nothing more.
     pub(crate) fn settle_listing_change(&mut self, spec: &MarketSpec, change: ListingChange) {
+        self.record_relaid(Relaid::MarketBounds(spec.id));
         if change.first && self.protocol_version >= ProtocolVersion::V52 {
             let launch = self.launch_of(spec);
             self.operator_bounds.launch_bands.insert(spec.id, launch);

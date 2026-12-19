@@ -3,6 +3,7 @@
 use crate::engine::Engine;
 use crate::listing_bounds::ListingNotice;
 use crate::market::{MarketSpec, Tier};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
@@ -118,6 +119,7 @@ impl Engine {
             let copy = ListingNotice { margin_tiers: None, weekend_margin_bps: None, ..notice.clone() };
             if !copy.names_nothing() {
                 self.operator_bounds.markups.insert(id, copy);
+                self.record_relaid(Relaid::MarketBounds(id));
             }
         }
     }

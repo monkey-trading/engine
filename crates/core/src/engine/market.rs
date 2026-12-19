@@ -20,6 +20,7 @@ use crate::types::{AccountId, MarketId, Millis, OrderId};
 use crate::weekend::WeekendGap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct MarketState {
     pub spec: MarketSpec,
     pub quotes: BTreeMap<String, SourceQuote>,

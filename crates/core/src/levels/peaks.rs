@@ -20,6 +20,7 @@ pub const MAX_PEAKS_PER_SIDE: usize = 10_000;
 
 /// One record price, and how many trailing stops of its side it is the best of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Peak {
     pub price: Fixed,
@@ -39,6 +40,7 @@ pub(crate) struct Merged {
 /// A market's record prices, longs' highs and shorts' lows, each side by entry `seq`: a stop attached at
 /// `since` is covered by the first entry whose `seq` is at least `since`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TrailPeaks {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

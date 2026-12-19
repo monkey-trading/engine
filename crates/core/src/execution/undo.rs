@@ -107,7 +107,9 @@ impl Engine {
         restore(&mut self.period_results, undo.standing, undo.period_result);
         self.fill_times.truncate(undo.fill_times);
         restore(&mut self.volumes, account, undo.volume);
+        self.record_reversed(account);
         restore(&mut self.reversed_deposits, account, undo.reversed);
+        self.record_reversed(account);
         if !undo.noted {
             self.filled_accounts.remove(&account);
         }

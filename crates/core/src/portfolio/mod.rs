@@ -47,6 +47,7 @@ pub const MAX_LOADING: Fixed = Fixed::from_int(10);
 /// The offset groups an account's portfolio requirement is computed under. Empty, no group offsets
 /// anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PortfolioGrid {
     pub groups: Vec<OffsetGroup>,
@@ -54,6 +55,7 @@ pub struct PortfolioGrid {
 
 /// Markets whose positions offset each other through a common factor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OffsetGroup {
     /// The name the account read keys the group by.
@@ -67,6 +69,7 @@ pub struct OffsetGroup {
 
 /// One market of an offset group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GroupMember {
     pub market: MarketId,

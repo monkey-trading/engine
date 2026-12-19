@@ -1,8 +1,9 @@
 //! `engine admin`'s calls to a node's API: HTTP/1.1 over TLS pinned to the node's attested key.
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use engine_core::auth::Operator;
-use engine_core::command::AdminRequest;
+use engine_core::bounds::check_command_bytes;
+use engine_core::command::{AdminRequest, Command};
 use engine_core::eip712::B256;
 use engine_core::event::Event;
 use http_body_util::{BodyExt, Full};
@@ -45,10 +46,14 @@ pub(crate) async fn recorded_identity(node: &NodeApi, operator: &Operator) -> an
     }
 }
 
-/// Posts a signed admin request to the node and returns the events it produced.
+/// Posts a signed admin request to the node and returns the events it produced, refusing first a request the node
+/// would not sequence for its size.
 /// Error cases:
+/// - the request's command could take more than `MAX_COMMAND_BYTES` encoded (`check_command_bytes`)
 /// - see `call`
 pub(crate) async fn submit(node: &NodeApi, req: &AdminRequest) -> anyhow::Result<Vec<Event>> {
+    check_command_bytes(&Command::SignedAdmin(Box::new(req.clone())))
+        .map_err(|reason| anyhow!("{reason}; not sent"))?;
     call(node, Method::POST, "/v1/admin", Some(serde_json::to_string(req)?)).await
 }
 
@@ -98,4 +103,26 @@ pub(crate) async fn call<T: DeserializeOwned>(
         bail!("{target}: {status} {}", String::from_utf8_lossy(&reply));
     }
     serde_json::from_slice(&reply).with_context(|| format!("{target}: unexpected reply"))
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_core::bounds::MAX_COMMAND_BYTES;
+    use engine_core::command::AdminCommand;
+    use k256::ecdsa::SigningKey;
+
+    use super::*;
+    use crate::admin::sign;
+    use crate::test_support::dev_config;
+
+    #[tokio::test]
+    async fn a_request_too_large_to_sequence_is_not_sent() {
+        // Nothing listens on the discard port, so a request that was sent would fail to connect instead.
+        let node = NodeApi { url: "https://127.0.0.1:9".parse().unwrap(), pin: [0; 32] };
+        let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
+        let command = AdminCommand::SetNotice { text: "x".repeat(MAX_COMMAND_BYTES) };
+        let request = sign(&key, &dev_config().operator().unwrap(), command, 0, 1);
+        let err = submit(&node, &request).await.unwrap_err().to_string();
+        assert!(err.contains(&format!("over {MAX_COMMAND_BYTES}")) && err.contains("not sent"), "{err}");
+    }
 }

@@ -67,6 +67,7 @@ pub const DEFAULT_PROFIT_FEE_CURVE: [CurvePoint; 11] = [
 
 /// One point of the hold curve: the fee, in bps of the gain, on a slice held `hold_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CurvePoint {
     pub hold_ms: Millis,
@@ -76,6 +77,7 @@ pub struct CurvePoint {
 /// What closing a position would pay now: when it opened, the fee rate on a gain, and when that rate
 /// next falls (`None` once it is the base).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct CloseFee {
     pub opened_at: Millis,
     pub fee_bps: i64,

@@ -36,6 +36,7 @@ pub(crate) enum TrailRefused {
 
 /// A position's trailing stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Trail {
     /// How far below the best a long's stop sits, or above a short's, in bps of the best.

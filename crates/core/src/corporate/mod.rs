@@ -30,6 +30,7 @@ pub const MAX_CATCH_UP_BOUNDARIES: usize = 366;
 /// One immutable operator instruction. Amounts are per share or index unit held at
 /// `previous_close`, so a dividend going ex after a split is entered per post-split share.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CorporateAction {
     pub id: String,
@@ -41,6 +42,7 @@ pub struct CorporateAction {
 
 /// A cash dividend (including index dividend points) or an exact stock split.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Adjustment {
     Dividend {
@@ -56,6 +58,7 @@ pub enum Adjustment {
 
 /// Pending instruction and its quantities captured before any command at the close boundary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CorporateEntitlement {
     pub instruction: CorporateAction,

@@ -23,6 +23,7 @@ const USDC_BASE_UNIT_RAW: i128 = 1_000;
 
 /// A fully reserved request, ordered by its sequence, with any approved parts removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct QueuedWithdrawal {
     pub account: AccountId,
@@ -44,6 +45,7 @@ pub struct WithdrawalQueuePage<'a> {
 
 /// An immutable payout. Its leaf binds the recipient, exact USDC amount, nonce and approval seq.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalApproval {
     pub account: AccountId,

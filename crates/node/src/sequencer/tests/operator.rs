@@ -464,6 +464,7 @@ mod governance;
 mod hold;
 mod pq_key;
 mod queued;
+mod size_caps;
 mod sub_accounts;
 mod turn_log;
 pub(crate) use turn_log::{hybrid_pair_turn_log, hybrid_turn_log, recover_turns, turn_log, turn_log_under};

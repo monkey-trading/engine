@@ -80,6 +80,22 @@ fn a_genesis_market_converting_at_anything_but_its_pair_listed_before_it_fails_t
 }
 
 #[test]
+fn genesis_binaries_naming_a_market_genesis_does_not_list_fail_the_boot() {
+    let dev = std::fs::read_to_string(DEV).unwrap();
+    let unlisted = dev.replacen(
+        "[[genesis.params.binaries.underlyings]]\nmarket = 1\n",
+        "[[genesis.params.binaries.underlyings]]\nmarket = 900\n",
+        1,
+    );
+    assert_ne!(unlisted, dev, "the replacement must change the config");
+    let err = toml::from_str::<NodeConfig>(&unlisted).unwrap().validate().unwrap_err();
+    assert!(
+        format!("{err:#}").contains("genesis.params.binaries names market 900, which genesis does not list"),
+        "{err:#}"
+    );
+}
+
+#[test]
 fn genesis_entries_listed_twice_fail_the_boot() {
     let dev = std::fs::read_to_string(DEV).unwrap();
     let us500 = &dev[dev.find("[[genesis.markets]]\nid = 20").unwrap()..];

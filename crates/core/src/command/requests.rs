@@ -10,6 +10,7 @@ use crate::types::{AccountId, MarketId, OrderId, Side};
 /// From `V79`, a client's request to set, move or remove the levels of its position in `market`, as
 /// it signs and posts it: the position takes exactly the levels named, and one left out is removed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PositionLevelsRequest {
     pub account: AccountId,
@@ -33,6 +34,7 @@ pub struct PositionLevelsRequest {
 /// From `V99`, one leg of a one-cancels-other pair, as a client signs and posts it: a limit or stop order, the
 /// fields of an `OrderRequest` that a resting order that names no level has.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OcoLeg {
     /// Client-chosen id, echoed back so clients can match responses.
@@ -49,6 +51,7 @@ pub struct OcoLeg {
 /// From `V99`, a client's request to rest two orders of which a fill or a cancel of either cancels the other,
 /// as it signs and posts it (`oco`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OcoRequest {
     pub account: AccountId,
@@ -81,6 +84,7 @@ impl OcoRequest {
 
 /// One market a close-all closes, with the price the client saw for the closing order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CloseEntry {
     pub market: MarketId,
@@ -94,6 +98,7 @@ pub struct CloseEntry {
 /// order's, and the entry's list index as its `client_id`, so a rejection names the entry it
 /// refused. A refusal of the whole request is a lone rejection with `client_id` 0.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CloseAllRequest {
     pub account: AccountId,
@@ -108,6 +113,7 @@ pub struct CloseAllRequest {
 
 /// A client's request to cancel every resting order it holds, as it signs and posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CancelAllRequest {
     pub account: AccountId,
@@ -118,6 +124,7 @@ pub struct CancelAllRequest {
 
 /// A client's request to cancel a resting order, as it signs and posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CancelRequest {
     pub account: AccountId,
@@ -129,6 +136,7 @@ pub struct CancelRequest {
 
 /// A client's request to withdraw, as it signs and posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalRequest {
     pub account: AccountId,
@@ -141,6 +149,7 @@ pub struct WithdrawalRequest {
 /// From `V95`, a client's request to subscribe cash to the senior notes, or to redeem part or all of its claim,
 /// as it signs and posts it (`notes`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NotesRequest {
     pub account: AccountId,
@@ -155,6 +164,7 @@ pub struct NotesRequest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OrderKind {
     /// Fill now at the live price. `quoted` is the price the client saw.

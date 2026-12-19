@@ -15,9 +15,9 @@ use engine_core::Engine;
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
 
-/// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107` and `V112`, which the states must hold and
-/// the check reach.
-const RECORDS: [&str; 23] = [
+/// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107`, `V112` and `V114`, which the states must
+/// hold and the check reach.
+const RECORDS: [&str; 26] = [
     "pending_deposits/*/chain_ref",
     "held_deposits/*/deposit/chain_ref",
     "held_deposits/*/deposit/payer",
@@ -46,6 +46,10 @@ const RECORDS: [&str; 23] = [
     "accounts/*/levels/*/sequence",
     "markets/*/pre_open/from",
     "markets/*/pre_open/until",
+    // From `V114`, a pending governance change and a market's launch bands in leaves of their own.
+    "governance/pending/#/proposal",
+    "governance/pending/#/applies_at",
+    "operator_bounds/launch_bands/*/close_charge_tenth_bps",
 ];
 
 /// The shapes of the sub-account state the root binds from `V94`: each link to its owner and the factory.

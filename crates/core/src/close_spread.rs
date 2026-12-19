@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::Reject;
-use crate::market::MarketSpec;
+use crate::market::{MAX_LISTED_MARKETS, MarketSpec};
+use crate::merkle::Relaid;
 use crate::operator_bounds::NOTICE_MS;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
@@ -45,6 +46,7 @@ pub const MAX_CLOSE_SPREAD_BPS: i64 = 9_999;
 
 /// A market's ceiling on the total spread a close can pay, in bps of the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CloseSpreadCeiling {
     pub market: MarketId,
@@ -53,6 +55,7 @@ pub struct CloseSpreadCeiling {
 
 /// A ceiling adoption waiting out its notice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PendingCeiling {
     pub market: MarketId,
@@ -126,6 +129,7 @@ impl Engine {
         // A market listed while the adoption waited was held to its listing already.
         if let Some(listing) = pending.listing.filter(|_| !self.markets.contains_key(&pending.market)) {
             self.operator_bounds.proposed_listings.insert(pending.market, listing);
+            self.record_relaid(Relaid::MarketBounds(pending.market));
         }
     }
 
@@ -185,6 +189,7 @@ impl Engine {
     /// - before the registry is installed
     /// - from `V107`, a binary the engine listed, or an unlisted id in the range the engine lists binaries at
     /// - a value outside 0..=9999 bps, or not strictly below an adopted entry's
+    /// - from `V114`, a market the registry has no entry for once it holds `MAX_LISTED_MARKETS`
     /// - unless `voted`, an effective time less than seven days after the sequenced time
     /// - an effective time past the latest stamp
     /// - a listing before `V52`, or from `V52` one for a listed market, none for a market not yet
@@ -217,6 +222,13 @@ impl Engine {
             && max_close_spread_bps >= current
         {
             return Err(format!("market {market}'s close-spread ceiling can only be lowered from {current}bps"));
+        }
+        // From `V114` the registry holds an entry for at most as many markets as may be listed.
+        if self.protocol_version >= ProtocolVersion::V114
+            && !ceilings.contains_key(&market)
+            && ceilings.len() >= MAX_LISTED_MARKETS
+        {
+            return Err(format!("the close-spread ceiling registry holds at most {MAX_LISTED_MARKETS} markets"));
         }
         if effective_at < self.now + NOTICE_MS && !voted {
             return Err(format!("a ceiling adoption takes effect no sooner than {}", self.now + NOTICE_MS));

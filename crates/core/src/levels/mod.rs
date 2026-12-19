@@ -47,6 +47,7 @@ use crate::Fixed;
 
 /// A position's take profit and stop loss, either absent. Left out of the encoding while absent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PositionLevels {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +73,7 @@ pub struct PositionLevels {
 
 /// Which of a position's levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LevelKind {
     TakeProfit,
@@ -80,6 +82,7 @@ pub enum LevelKind {
 
 /// Why a position's levels were removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LevelsRemoved {
     /// A client's order closed the whole position.

@@ -8,6 +8,7 @@ use crate::price::PriceError;
 use crate::types::{MarketId, Millis};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reject {
     Access {
@@ -223,6 +224,7 @@ pub enum Reject {
 
 /// Which cap a guaranteed stop would have passed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GuaranteedStopCapScope {
     Market,

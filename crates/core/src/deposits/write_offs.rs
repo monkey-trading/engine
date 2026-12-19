@@ -23,12 +23,14 @@ use crate::Fixed;
 use crate::deposits::{DepositBeneficiary, DepositReceipt};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
 /// From `V83`, an account's deposits whose principal a reversal took and that have not been credited
 /// again, in the order they were taken.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReversedDeposits {
     pub deposits: Vec<ReversedDeposit>,
@@ -36,6 +38,7 @@ pub struct ReversedDeposits {
 
 /// One deposit whose principal a reversal took, and what the house has written off against it since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReversedDeposit {
     /// Its transaction-local identity (`DepositReceipt::transaction_reference`): with the principal, the
@@ -66,6 +69,7 @@ impl Engine {
                 written_off: Fixed::ZERO,
             };
             self.reversed_deposits.entry(account).or_default().deposits.push(kept);
+            self.record_reversed(account);
         }
         Some(account)
     }
@@ -79,6 +83,8 @@ impl Engine {
         // Looked up for change only when held: a lookup for change marks the account's leaf for the root.
         let reversed = self.reversed_deposits.get_mut(&account).expect("checked above");
         reversed.deposits.last_mut().expect("a kept record holds a deposit").written_off += amount;
+        let newest = Relaid::Reversed(account, reversed.deposits.len() as u64 - 1);
+        self.record_relaid(newest);
     }
 
     /// From `V83`, after `receipt`'s principal is credited: if it is a kept deposit of its account, with
@@ -95,6 +101,8 @@ impl Engine {
             |deposit: &ReversedDeposit| deposit.transaction == transaction && deposit.principal == receipt.amount;
         let kept = self.reversed_deposits.get(&account).and_then(|reversed| reversed.deposits.iter().position(is_kept));
         let Some(index) = kept else { return };
+        // Each deposit from `index` on moves down a place, the last place emptying.
+        self.record_reversed(account);
         let deposits = &mut self.reversed_deposits.get_mut(&account).expect("found above").deposits;
         let (mut amount, mut left) = (Fixed::ZERO, receipt.amount);
         for later in &mut deposits[index..] {

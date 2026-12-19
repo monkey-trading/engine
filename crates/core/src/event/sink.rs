@@ -21,6 +21,7 @@ pub(crate) struct Events {
 
 /// What a micro-step's unit may still see of the events its command emitted before it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub(crate) struct Earlier {
     /// While `hold_back`, the command's last event, kept from the stream so a later unit can take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]

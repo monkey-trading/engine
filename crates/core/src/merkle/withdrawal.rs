@@ -15,6 +15,7 @@ const WITHDRAWAL_QUEUE: u8 = 33;
 
 /// An exact payable approval and its root-to-leaf siblings against the last computed state root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalApprovalProof {
     pub seq: u64,
@@ -40,6 +41,7 @@ impl WithdrawalApprovalProof {
 /// A queued request's unapproved remainder and its root-to-leaf siblings, as the vault's exit
 /// registers it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct QueuedWithdrawalProof {
     pub seq: u64,

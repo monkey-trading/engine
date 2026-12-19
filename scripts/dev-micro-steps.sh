@@ -2,7 +2,7 @@
 # The micro-steps dev scenario, on a dev node on deterministic time with isolated temporary state:
 #   1. 2,000 accounts are funded, MONKEY emissions start, and each loses on a BTC round trip;
 #   2. the period closes at its end, allocating its budget to each account;
-#   3. a multi-order whose ETH-USD leg slips is refused, and a quote naming a 200 KiB source is malformed;
+#   3. a multi-order whose ETH-USD leg slips is refused, and a quote naming a 200 KiB source is refused at its cap;
 #   4. `engine replay --micro-steps` runs every command of the log again unit by unit, as a replay dispute dissects
 #      it, to the events the log holds and the entry's digest in the command prefix, and the state at each
 #      checkpoint to its root, printing each case's units and largest read;

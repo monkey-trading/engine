@@ -17,6 +17,7 @@ use crate::types::AccountId;
 /// slashed from `account`'s stake and pending unstake, credited once under `chain_ref`, in the finalised `block` the
 /// event was mirrored from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StakeSlash {
     pub account: AccountId,

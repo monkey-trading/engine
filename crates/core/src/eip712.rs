@@ -403,6 +403,7 @@ pub fn deposit_screening_hash(deposit: &AccessDeposit) -> B256 {
 /// decision with no `request_hash` leaves the field out of its canonical JSON.
 pub fn screening_hash(domain: &Eip712Domain, screening: &Screening) -> B256 {
     #[derive(Serialize)]
+    #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
     struct Decision<'a> {
         source: AccountId,
         #[serde(skip_serializing_if = "Option::is_none")]

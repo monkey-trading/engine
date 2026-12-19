@@ -18,7 +18,11 @@ use crate::emissions::Emissions;
 use crate::engine::Engine;
 use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
+use crate::merkle::RelayoutCursor;
 use crate::merkle::state::is_zero;
+use crate::merkle::state::rest::{
+    BinaryBookRest, ElectionRest, FaultsRest, GovernanceRest, OperatorBoundsRest, Part, StakingRest, TurnsRest,
+};
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
@@ -33,6 +37,7 @@ use crate::types::{MarketId, Millis, OrderId};
 
 /// The engine fields no leaf of their own holds.
 #[derive(Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub(super) struct Globals<'a> {
     params: &'a Option<ProtocolParams>,
     house_cash: Fixed,
@@ -59,22 +64,27 @@ pub(super) struct Globals<'a> {
     withdrawal_cash: Option<Fixed>,
     #[serde(skip_serializing_if = "is_zero")]
     withdrawal_next_ticket: u64,
-    /// From `V25`; omitted until staking is initialised, so earlier roots stand.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    staking: &'a Option<Staking>,
+    /// From `V25`; omitted until staking is initialised, so earlier roots stand. From `V114` without the time in
+    /// office.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    staking: Part<'a, Option<Staking>, Option<StakingRest<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     access_policy: &'a Option<AccessPolicy>,
-    #[serde(skip_serializing_if = "OperatorBounds::is_default")]
-    operator_bounds: &'a OperatorBounds,
-    /// From `V37`; omitted until the registry's first mirrored event, so earlier roots stand.
-    #[serde(skip_serializing_if = "OperatorElection::is_default")]
-    operator_election: &'a OperatorElection,
-    /// From `V51`; omitted until the schedule's first mirrored event, so earlier roots stand.
-    #[serde(skip_serializing_if = "DailyTurns::is_default")]
-    daily_turns: &'a DailyTurns,
-    /// From `V56`; omitted until the vote contract is recorded, so earlier roots stand.
-    #[serde(skip_serializing_if = "Governance::is_default")]
-    governance: &'a Governance,
+    /// From `V114` without each market's pending listing notice, launch bands and proposed listing.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    operator_bounds: Part<'a, OperatorBounds, OperatorBoundsRest<'a>>,
+    /// From `V37`; omitted until the registry's first mirrored event, so earlier roots stand. From `V114` without
+    /// the waiting elections.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    operator_election: Part<'a, OperatorElection, ElectionRest<'a>>,
+    /// From `V51`; omitted until the schedule's first mirrored event, so earlier roots stand. From `V114` without the
+    /// rotation sets, turn assignments and refused turns.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    daily_turns: Part<'a, DailyTurns, TurnsRest<'a>>,
+    /// From `V56`; omitted until the vote contract is recorded, so earlier roots stand. From `V114` without the
+    /// pending changes.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    governance: Part<'a, Governance, GovernanceRest<'a>>,
     /// From `V40`; omitted until the registry is installed, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     close_spread_ceilings: &'a Option<BTreeMap<MarketId, i64>>,
@@ -83,9 +93,10 @@ pub(super) struct Globals<'a> {
     pending_ceiling: &'a Option<PendingCeiling>,
     #[serde(skip_serializing_if = "HouseLoss::is_default")]
     house_loss: &'a HouseLoss,
-    /// From `V70`; omitted until the fault proof contract is recorded, so earlier roots stand.
-    #[serde(skip_serializing_if = "OperatorFaults::is_default")]
-    operator_faults: &'a OperatorFaults,
+    /// From `V70`; omitted until the fault proof contract is recorded, so earlier roots stand. From `V114` without
+    /// the penalised members.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    operator_faults: Part<'a, OperatorFaults, FaultsRest<'a>>,
     /// From `V78`; omitted until a notice is set, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     notice: &'a Option<Notice>,
@@ -103,15 +114,24 @@ pub(super) struct Globals<'a> {
     /// From `V104`; omitted until a surface is set, so earlier roots stand.
     #[serde(skip_serializing_if = "Surfaces::is_default")]
     options: &'a Surfaces,
-    /// From `V107`; omitted until binaries hold state, so earlier roots stand.
-    #[serde(skip_serializing_if = "BinaryBook::is_default")]
-    binaries: &'a BinaryBook,
+    /// From `V107`; omitted until binaries hold state, so earlier roots stand. From `V114` without the frozen models.
+    #[serde(skip_serializing_if = "Part::is_empty")]
+    binaries: Part<'a, BinaryBook, BinaryBookRest<'a>>,
     /// From `V112`; omitted until a log resumes from a rollback, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     rollback: &'a Option<RollbackRecord>,
     /// From `V112`; omitted until the version brings the sessions up, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     sessions_at: &'a Option<Millis>,
+    /// From `V114`, while its activation moves entries into leaves of their own, the last it has moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayout: Option<RelayoutCursor>,
+}
+
+/// The shape of the remaining-state leaf, for the bounds test.
+#[cfg(all(test, feature = "bounds"))]
+pub(crate) fn globals_schema() -> schemars::Schema {
+    schemars::schema_for!(Globals<'static>)
 }
 
 impl Engine {
@@ -160,19 +180,20 @@ impl Engine {
             withdrawal_approvals: _,
             corporate_actions: _,
             corporate_refs: _,
-            staking,
+            // The parts below hold these, from `V114` but for the collections in leaves of their own.
+            staking: _,
             staking_refs: _,
             staked: _,
             distributions: _,
             access_policy,
-            operator_bounds,
-            operator_election,
-            daily_turns,
-            governance,
-            operator_faults,
+            operator_bounds: _,
+            operator_election: _,
+            daily_turns: _,
+            governance: _,
+            operator_faults: _,
             notice,
             options,
-            binaries,
+            binaries: _,
             // Each award has a leaf of its own (`merkle::award_key`).
             awards: _,
             award_cap,
@@ -185,6 +206,7 @@ impl Engine {
             sub_accounts: _,
             rollback,
             sessions_at,
+            relayout,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -206,6 +228,14 @@ impl Engine {
             markouts_seq: _,
             filled_accounts: _,
         } = self;
+        // Each part holds the entries of its collections `V114`'s activation has still to move (`merkle::relayout`).
+        let operator_election = self.election_part();
+        let daily_turns = self.turns_part();
+        let operator_faults = self.faults_part();
+        let staking = self.staking_part();
+        let binaries = self.binaries_part();
+        let operator_bounds = self.bounds_part();
+        let governance = self.governance_part();
         Globals {
             params,
             house_cash: *house_cash,
@@ -245,6 +275,7 @@ impl Engine {
             binaries,
             rollback,
             sessions_at,
+            relayout: *relayout,
         }
     }
 }

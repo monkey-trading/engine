@@ -19,6 +19,7 @@ const NODE_TAG: &[u8] = b"engine.financing.node.v1";
 
 /// One position's financing at a rollover, positive when the account pays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Charge {
     pub market: MarketId,
@@ -37,6 +38,7 @@ pub struct FinancingRow {
 /// One account's charges at one rollover, with the path from its leaf to the root the rollover's
 /// `Event::FinancingApplied` logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FinancingProof {
     pub account: AccountId,

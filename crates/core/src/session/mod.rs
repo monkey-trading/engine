@@ -20,10 +20,12 @@ const MS_PER_MINUTE: Millis = 60_000;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Schedule {
     AlwaysOpen,
     Weekly {
+        #[cfg_attr(feature = "bounds", schemars(with = "crate::bounds::TimeZoneName"))]
         tz: Tz,
         windows: Vec<Window>,
         /// Whole local days the venue is shut (exchange holidays).
@@ -43,6 +45,7 @@ pub enum Schedule {
 
 /// `[from, to)` in venue-local date and time, written `"2026-11-27T13:00:00"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Period {
     pub from: NaiveDateTime,
@@ -52,6 +55,7 @@ pub struct Period {
 /// `[open, close)` in venue-local week time. A window whose close is before its open wraps over
 /// the week boundary (e.g. FX: Sun 17:00 to Fri 17:00).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Window {
     pub open: WeekTime,

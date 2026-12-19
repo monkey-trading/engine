@@ -32,6 +32,7 @@ pub const MAX_OPERATOR_STRESS_FLOOR: usize = 1;
 pub const STRESS_FLOOR_LAPSE_MS: Millis = 72 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct StressState {
     /// Effective level: max(auto, floor, global floor).
     pub level: usize,
@@ -53,6 +54,7 @@ pub struct StressState {
 /// The refresh of every market's stress level under way across a command's units: the house NAV each market reads,
 /// and the admin outcome it re-appends once every market is refreshed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StressRefresh {
     pub(crate) nav: Fixed,
@@ -62,6 +64,7 @@ pub(crate) struct StressRefresh {
 
 /// The lowest and highest index mid a market had from `from` to `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct MoveBucket {
     pub from: Millis,
     pub to: Millis,

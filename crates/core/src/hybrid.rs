@@ -40,6 +40,7 @@ pub struct PqSignature(Box<[u8]>);
 /// The ML-DSA-65 half of a hybrid signature: the signer's public key, which must be the one whose id the verifier
 /// holds, and its signature over `engine.hybrid.v1 ‖ d`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PqAuth {
     pub public_key: PqPublicKey,
