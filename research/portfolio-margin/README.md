@@ -12,9 +12,12 @@ US100 and US30. At volume tier 2, a hedged pair's initial requirement falls by 2
 
 The study leaves crypto and US shares out, because a hedged pair there would save only 10%, below
 the 15% at which a group is worth its parameters. A position that offsets nothing keeps exactly the
-margin it has now. Every value here is proposed. The trading server computes the portfolio
-requirement and shows it on the account read, but nothing the engine decides depends on it, and the
-production configuration lists no group.
+margin it has under per-position margin.
+
+The production genesis lists the FX, metals and US index groups at these values, with the shocks
+rounded up to whole basis points. Under protocol version V81 and later, close-outs read the
+portfolio requirement. Under V84 and later, new risk and withdrawals read it too. The study itself
+was measured at an earlier commit, which [Method](#method) names.
 
 - [Results](#results)
 - [Method](#method)
@@ -89,9 +92,10 @@ every candidate.
 ### Floor shares and savings
 
 The allowance sets each floor share. Under an allowance of 2 times, a group's hedged books may lose
-past their balance at most twice as often as the same books under per-position margin. They may lose
-by at most twice as much. A slack of 0.2 percentage points in the rate, and 0.1 bps of gross
-exposure in the size, is added to each bound. The allowance of 2 times is the study's choice.
+past their balance at most twice as often as the same books under per-position margin. Their loss
+past the balance may also be at most twice as large as under per-position margin. A slack of 0.2
+percentage points in the rate, and 0.1 bps of gross exposure in the size, is added to each bound.
+The allowance of 2 times is the study's choice.
 
 The table gives two figures at each allowance (`groups.json`, `saving_by_allowance.csv`):
 
@@ -208,8 +212,8 @@ them.
 ### Hedged pairs against single positions
 
 At the same tier and on the same history, a hedged pair under the rule loses past its balance far
-less often than a single position under its bands. It also loses less (`hedged_vs_single.csv`). At
-tier 2:
+less often than a single position under its bands. Its loss past the balance is also smaller
+(`hedged_vs_single.csv`). At tier 2:
 
 | Group | Hedged pair, rule | Single position, bands |
 | --- | --- | --- |
@@ -325,6 +329,12 @@ is the square root of time.
 
 ## Method
 
+The study was measured at commit
+[b909ef39a](https://github.com/monkey-trading/engine/commit/b909ef39a), at protocol version V74
+([version list](../../crates/core/src/protocol/versions.rs)). At that commit, nothing that the
+engine decided depended on the portfolio requirement, and the production configuration listed no
+group.
+
 ### The requirement
 
 `pm/model.py` computes the requirement. For each group, a member's loading-weighted exposure is
@@ -362,9 +372,10 @@ hour's move runs from open to close, plus the gap from the previous close when t
 open. Gaps across closures are read separately.
 
 The weekend values use the closures of 40 hours or more in the 102 weeks, about 100 weekends, so the
-99.5th percentile is close to the largest. The long daily history since 2016 may be wider. The study
-then raises the weekend values by the ratio of that history's quantile of Friday-to-Monday close
-returns to the window's quantile. The ratio is 2.1 for indices and 1.25 for FX.
+99.5th percentile is close to the largest. Where the long daily history since 2016 has a wider tail
+than the window, the study raises the weekend values. It raises them by the ratio of that history's
+quantile of Friday-to-Monday close returns to the window's quantile. The ratio is 2.1 for indices
+and 1.25 for FX, and the metals are not raised.
 
 ### The account simulator
 
@@ -436,17 +447,17 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   both rules, because the bars' highs and lows are per market, not per book.
 - The weekend rows rest on about 100 events, and the metals' weekend residual on a single
   observation.
-- **The engine is stricter than the simulator in two cases.** At initial bands, the engine gives no
-  credit to the matched part of a market with no weekend rate. That holds from two hours before the
-  group's weekend gap until its members reopen. The engine also gives a group no credit while a
-  member that the account holds cannot trade.
+- **At the measured commit, the engine was stricter than the simulator in two cases.** At initial
+  bands, the engine gave no credit to the matched part of a market with no weekend rate. That held
+  from two hours before the group's weekend gap until its members reopened. The engine also gave a
+  group no credit while a member that the account held could not trade.
 - The simulator models neither case. Its weekend and outage comparisons therefore show the rule
-  looser than the engine applies it.
+  looser than the engine applied it at that commit.
 - **Not built or not run:**
-  - no test compares the engine's requirement with the simulator's on shared vectors;
-    - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
-      exposure-cap floors change. That run takes hours on the cap model's flow, and the backtest
-      here does not touch the house's caps;
+    - no test compares the engine's requirement with the simulator's on shared vectors;
+  - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
+    exposure-cap floors change. That run was not done because it takes hours on the cap model's
+    flow, and the backtest here does not touch the house's caps;
   - every account holds one group's pair, and the close-out closes the group whole, so the
     close-out's choice among candidate steps in an account holding several groups is not tested;
   - every position pays the 10% base profit fee after a hold of hours, so the fee at shorter holds
