@@ -95,8 +95,8 @@ those assumptions, a dispute ends about 19 to 25 hours after its checkpoint is p
 
 While a checkpoint is younger than a day, withdrawals and distribution claims against it share a
 cap. At launch, the cap is a tenth of the vault's USDC in any 24 hours. The cap stops applying once
-the checkpoint is a day old. A dispute's end falls close to that one-day mark, and in the worst case
-after it.
+the checkpoint is a day old. A dispute ends close to that one-day mark, and in the worst case after
+it.
 
 ## Recommendation
 
@@ -149,8 +149,9 @@ list, decide what the root commits.
 
 On the SEV-SNP host, the costliest ordinary command measured proves in SP1 in 1.5 hours when no
 extra addresses are listed (N = 0). N is chosen from the 4.5 hours left of the budget, which is room
-for about 300 more addresses. That figure is an extrapolation of SP1's cost line, the straight line
-through the CPU-hours of its two measured proofs, to 4.3 times its largest proof.
+for about 300 more addresses. SP1's cost line is the straight line through the CPU-hours of SP1's
+two measured proofs. The figure of 300 addresses is an extrapolation of that line to 4.3 times SP1's
+largest proof.
 
 Option 4's soundness rests on one property. Every genuine superset of the addresses that a command
 reads, closed under families, must give the same result. The build must argue the property for every
@@ -176,12 +177,13 @@ Option 2 is the choice if a property of the engine's code is not an acceptable b
 argument.
 
 Options 1 and 3 do not work at 100,000 accounts. Option 1 is estimated at 311,000 CPU-hours a proof
-in RISC Zero and 36,500 in SP1, from lines extended to about 4,060 and 1,060 times the largest proofs.
+in RISC Zero and 36,500 in SP1, from lines extended to about 4,060 and 1,060 times the largest
+proofs.
 
 Option 3 adds up to 19 hours to the hold. It also ties the dispute to RISC Zero's segment format,
 the fixed-size pieces into which RISC Zero splits a run. The dispute would also depend on RISC
 Zero's 3 GiB of guest memory. The 100,000-account state exhausted that memory under RISC Zero's
-default memory allocator, which never frees memory.
+default allocator, which never frees memory.
 
 ### 2. Use SP1 6.10.0 for the step's proof
 
@@ -189,11 +191,13 @@ The rule picks the zkVM that needs fewer CPU-hours per step on the same host, or
 close. Each zkVM was asked for its single proof of a whole run, which SP1 calls compressed and RISC
 Zero calls succinct.
 
-On the SEV-SNP host, SP1's compressed proof took 14.4 CPU-hours and ran for 35 minutes of wall time,
-for an order at 100,000 accounts. It took 38.8 CPU-hours and ran for 1 hour 31 minutes, for the
-close-out of an account with positions in every market. RISC Zero 3.2.0's succinct proof took 76.7
-CPU-hours and ran for 2 hours 7 minutes, for the order. RISC Zero's proof of the close-out is
-estimated at 260 CPU-hours, about 7 hours, from a line extended to 3.4 times its largest proof.
+The figures below come from the SEV-SNP host. For an order at 100,000 accounts, SP1's compressed
+proof took 14.4 CPU-hours and 35 minutes of wall time. For the close-out of an account with
+positions in every market, it took 38.8 CPU-hours and 1 hour 31 minutes. For the order, RISC Zero
+3.2.0's succinct proof took 76.7 CPU-hours and 2 hours 7 minutes.
+
+RISC Zero's proof of the close-out is estimated at 260 CPU-hours and about 7 hours of wall time. The
+estimate extends RISC Zero's line to 3.4 times RISC Zero's largest proof.
 
 SP1 needs 5.3 to 6.7 times fewer CPU-hours, so the two are not close. The rule therefore picks SP1.
 SP1 also has four further advantages:
@@ -380,7 +384,7 @@ A full witness holds the whole state. It costs about 0.91 million SP1 cycles and
 Zero cycles per account, and almost all of that is checking the witness.
 
 At 1,000 accounts, a cancel's full witness takes 901 million SP1 cycles (`exec-a1k.jsonl`,
-`exec-a4k.jsonl`). The cycles go to these parts:
+`exec-a4k.jsonl`). Most of those cycles go to these four parts:
 
 - re-encoding and hashing the leaves, 517 million;
 - decoding the JSON, 216 million;
@@ -428,8 +432,8 @@ number of rounds.
 
 RISC Zero calls its proof a receipt. This page writes "proof" for it, and keeps "receipt" for the
 record of a vault deposit. RISC Zero's proof of the close-out was not made. From the two RISC Zero
-runs, it is estimated at about 260 CPU-hours, about 7 hours of wall time on this host. That is past
-the dispute's 6-hour budget for a proof, and past the few hours this study allowed for one.
+runs, it is estimated at about 260 CPU-hours and about 7 hours of wall time on this host. That is
+past the dispute's 6-hour budget for a proof, and past the few hours this study allowed for one.
 
 SP1's proof is 1,272,705 bytes for both the order and the close-out. For a loop guest of 20,000
 rounds it is 1,272,601 bytes, 104 bytes fewer. The size of SP1's proof therefore depends on the
@@ -575,8 +579,8 @@ account's own entries exist. The root therefore cannot show that a witness holds
 four kinds of information:
 
 - **Derived indexes.** All of these are rebuilt from the accounts, and left out of every leaf:
-    - each market's holders, and its trigger books, which arrange the market's resting orders by the
-      price at which each could fill or trigger (`hot_indexes/`);
+  - each market's holders, and its trigger book, which arranges the market's resting orders by the
+    price at which each could first fill or trigger (`hot_indexes/`);
   - the take-profit, stop-loss and trailing-stop books, and each owner's sub-accounts
     (`hot_indexes/`);
   - the close-out index's keys (`closeout_index/`);
@@ -821,9 +825,9 @@ Each committed market id is complete in the same way. The step derives the keys 
 and of its markout spreads, and requires each to be given or proven absent.
 
 Scoring measures each markout in units of the market's markout spread. Every command reads the
-spreads. `sample_markout_spreads` walks each market's spread history at every 5-second grid point.
-It also walks the open spread entries, the 5-second intervals that began at a grid point and are not
-yet counted.
+spreads. At each grid point, `sample_markout_spreads` walks every market's spread history. Between
+grid points, it walks only the open spread entries. An open spread entry is a market's spread
+history whose latest 5-second interval began at a grid point and is not yet counted.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
@@ -860,7 +864,7 @@ Outside the addresses, what the step needs depends on how a command reads each l
 set. A reading by hand of the commands puts the leaf kinds of `crates/core/src/merkle/` in the
 classes below. A kind read in several ways appears in each of its rows.
 
-A hand reading can miss a read. The tests in
+A hand reading can miss something that a command reads. The tests in
 [Checking the classification](#checking-the-classification), not this table, decide what the step
 needs.
 
@@ -892,14 +896,20 @@ The leaves keyed by an address are these:
   - the reversed deposits;
   - the sub-account link;
   - the note holding;
-- keyed by address and market: the position, binary holding, open time and levels;
+- keyed by address and market:
+  - the position;
+  - the binary holding;
+  - the open time;
+  - the levels;
 - the resting order, which is keyed by its order id.
 
 The walked sets are these:
 
 - the markets and their markout spreads, complete through the market ids;
-- the pending markouts, the withdrawal queue, the pending corporate actions and the note
-  redemptions;
+- the pending markouts;
+- the withdrawal queue;
+- the pending corporate actions;
+- the note redemptions;
 - the pending and held deposits. The exit terms total them at every root. The activation of protocol
   version V91 walks them to write each deposit's record leaf;
 - the receipts. The activation of protocol version V26 reads every receipt to check its terminal
@@ -1253,7 +1263,7 @@ proof and 58 for SP1's, as
 A dispute therefore ends about 19 to 25 hours after its checkpoint is posted. While a checkpoint is
 younger than a day, withdrawals and distribution claims against it share a cap. At launch, the cap
 is a tenth of the vault's USDC in any 24 hours. The cap stops applying once the checkpoint is a day
-old. A dispute's end falls close to that one-day mark, and in the worst case after it.
+old. A dispute ends close to that one-day mark, and in the worst case after it.
 
 ## Method
 
@@ -1400,7 +1410,7 @@ field for the verifier's algebra.
   figures are for the settings under [Re-running](#re-running). Those settings kept about 25
   hardware threads busy and held 26,707 to 28,295 MiB. Other settings may change its wall time and
   memory. They may change its CPU time less.
-- **RISC Zero's proof of the close-out, and a proof of the whole state, were not made.** Their times
+- **RISC Zero's proofs of the close-out and of the whole state were not made.** Their times
   come from the line through RISC Zero's two proofs, a loop guest of 4.2 million padded cycles and
   the order of 119.5 million.
 - **SP1's line passes through two proofs of the step,** at 25 and 86 million cycles. It is
@@ -1445,8 +1455,9 @@ You also need the following:
 - Rust 1.88 or later, which the engine's code needs;
 - a C compiler;
 - Python 3;
-- Foundry, for the gas parts. The guest
-toolchains and `protoc` download at pinned tags, and each is checked against its SHA-256.
+- Foundry, for the gas parts.
+
+The guest toolchains and `protoc` download at pinned tags, and each is checked against its SHA-256.
 
 The commands run from the repository's root. `<repository>` is the root's absolute path. Every other
 `<directory>` must be an absolute path too, since several commands change directory.
