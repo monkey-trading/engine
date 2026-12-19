@@ -2,13 +2,13 @@
 # Senior notes: coupon, tier boosts and cut notice
 
 This study proposes three of the senior notes' terms. They are the coupon, the boost that each
-volume tier adds to the coupon, and the cut notice, the notice before a change that is worse for
-holders applies.
+volume tier adds to the coupon, and the cut notice. The cut notice is the wait before a vote that
+changes the terms against holders takes effect.
 
 The house is the account that takes the other side of every trade. Holders of senior notes lend USDC
 to the house for a coupon. The junior equity is the house's net asset value (NAV) above what the
-notes are owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at the $30.5M
-liquidity floor. The notes take losses only after the junior equity is gone.
+notes are owed. It belongs to MONKEY's stakers. Each day's distribution pays the stakers the junior
+equity above the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
 
 The production genesis, `config/production-genesis.toml`, is the configuration that the trading
 server starts from.
@@ -18,15 +18,19 @@ boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The p
 sets these values. `results/proposal.toml` holds them in the genesis's format.
 
 k is the limit that the engine applies when it accepts a subscription to the notes. A subscription
-may take the claims to at most k times the junior equity. The coupon then makes the claims grow past
-that limit. The production genesis sets k to 0, so the notes are closed until a vote raises k. The
-notes are designed to open at k = 3, which a vote must set, and the study runs k = 3.
+may take the claims to at most k times the junior equity. Because the coupon accrues into the
+claims, the claims can later grow past that limit. The production genesis sets k to 0, so the notes
+are closed until a vote raises k. The notes are designed to open at k = 3, which a vote must set,
+and the study runs k = 3.
 
-The tranche is the notes as a whole. At k = 3, it starts at $91.5M, three times the $30.5M floor,
-and its claims then grow as the coupon accrues. The study runs two client flows. The cap study's
-flow is the flow of the [cap calibration](../cap-calibration/README.md). The target client's flow is
-the client flow that the [spread calibration](../spread-calibration/README.md) targets. A chained
-year is four 90-day simulated paths, run one after another.
+The tranche is the notes as a whole. At k = 3, subscriptions can take the tranche to $91.5M, three
+times the $30.5M floor. The study assumes the tranche full from the start, and its claims then grow
+as the coupon accrues.
+
+The study runs two client flows. The cap study's flow is the flow of the
+[cap calibration](../cap-calibration/README.md). The target client's flow is the client flow that
+the [spread calibration](../spread-calibration/README.md) targets. A chained year is four 90-day
+simulated paths, run one after another.
 
 | Value | Proposed | In the genesis |
 |---|---|---|
@@ -42,10 +46,10 @@ year is four 90-day simulated paths, run one after another.
   to the protocol's 20%, the junior equity never goes below zero. The deepest shortfall below the
   floor is 29% of it, in a year with doubled volatility. The notes lose their first dollar only
   after a loss of $30.5M, which is 3.4 times that shortfall.
-- The coupon is a cost to the stakers at the cap study's flow, and a gain at higher flow. At k = 3
-  and tier 0, the notes add 0.6% to 2.0% a year to the house's income on their principal, at the
-  target client's flow and the cap study's. At four times either flow they add 17% to 65%, because
-  the exposure caps start to reject trades.
+- At tier 0, the coupon is a cost to the stakers at both flows that the study measures, and a gain
+  at four or more times either flow. At k = 3 and tier 0, the notes add 0.6% to 2.0% a year to the
+  house's income on their principal, at the target client's flow and the cap study's. At four times
+  either flow they add 17% to 65%, because the exposure caps start to reject trades.
 - The boosts are the largest that no holder profits from earning by wash trading. Holding tier 3 by
   trading costs at least $159k a year, so a holder of the whole $91.5M tranche earns no more than
   that from the boost. The boosts are computed on that principal. As the coupon grows a holding past
@@ -216,10 +220,11 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts start small for a reason. A vote that raises a boost, and worsens no other term,
-applies seven days after it is logged, as every normal vote does. While any note is outstanding, a
-vote that cuts a boost also waits out the cut notice. The table can therefore be raised once the
-tranche is spread over many holders and no single holding is large.
+The proposed boosts start small because a boost that proves too high can only be cut after the cut
+notice, while a raise applies after seven days. A vote that raises a boost, and worsens no other
+term, applies seven days after it is logged, as every normal vote does. While any note is
+outstanding, a vote that cuts a boost also waits out the cut notice. The table can therefore be
+raised once the tranche is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
@@ -355,7 +360,7 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 - **Few paths.** Unswept runs use 500 paths, and the sensitivity runs use 200. A chained year draws
   from these paths. A loss rarer than a few in a thousand paths is therefore not measured. The loss
   table under [What the notes lose](#what-the-notes-lose) covers such a loss.
-- **Daily staking periods.** The tranche model measures the NAV at the end of each day, and the
+- **NAV is measured once a day.** The tranche model measures the NAV at the end of each day, and the
   hourly dip is an allowance, not a path. The worst day in the study is a $6.3M loss, and the
   deepest shortfall leaves $21.6M of junior equity. The notes would lose only after an intraday fall
   about three times the worst day's, on the deepest day.
