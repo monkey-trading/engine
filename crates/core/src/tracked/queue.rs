@@ -1,6 +1,6 @@
 //! A queue whose entries are each a leaf of the state root, such as the pending markouts, whose reads a micro-step
-//! records as it does a map's (`ReadLog`), keyed by position in the queue. Changes go through `DerefMut`; the queue's
-//! owner records them for the root.
+//! records as it does a map's (`ReadLog`), keyed by the entry's place in the queue. Changes go through `DerefMut`; the
+//! queue's owner records them for the root.
 
 use std::collections::VecDeque;
 use std::collections::vec_deque::Iter;
@@ -18,12 +18,16 @@ pub struct TrackedQueue<T> {
     queue: VecDeque<T>,
     #[serde(skip)]
     reads: ReadLog,
+    /// The place of the entry at the front: the entries taken from the front since the queue was built, less those put
+    /// back, so a read names each entry by one place however many entries a unit takes before it.
+    #[serde(skip)]
+    front: u64,
 }
 
 impl<T> Default for TrackedQueue<T> {
     /// An empty queue.
     fn default() -> Self {
-        Self { queue: VecDeque::new(), reads: ReadLog::default() }
+        Self { queue: VecDeque::new(), reads: ReadLog::default(), front: 0 }
     }
 }
 
@@ -46,25 +50,25 @@ impl<T> DerefMut for TrackedQueue<T> {
 impl<T> TrackedQueue<T> {
     /// The entry at the front.
     pub fn front(&self) -> Option<&T> {
-        self.reads.record(ReadMode::First, || None, 1);
+        self.record(ReadMode::First, (!self.queue.is_empty()).then_some(0));
         self.queue.front()
     }
 
     /// The entry at the back.
     pub fn back(&self) -> Option<&T> {
-        self.reads.record(ReadMode::Last, || None, 1);
+        self.record(ReadMode::Last, self.queue.len().checked_sub(1));
         self.queue.back()
     }
 
     /// The entry at `position`.
     pub fn get(&self, position: usize) -> Option<&T> {
-        self.reads.record(ReadMode::Key, || Some(position.to_string()), 1);
+        self.record(ReadMode::Key, Some(position));
         self.queue.get(position)
     }
 
     /// The entry at `position`, for change.
     pub fn get_mut(&mut self, position: usize) -> Option<&mut T> {
-        self.reads.record(ReadMode::Key, || Some(position.to_string()), 1);
+        self.record(ReadMode::Key, Some(position));
         self.queue.get_mut(position)
     }
 
@@ -82,14 +86,22 @@ impl<T> TrackedQueue<T> {
 
     /// Takes the entry at the front.
     pub fn pop_front(&mut self) -> Option<T> {
-        self.reads.record(ReadMode::First, || None, 1);
-        self.queue.pop_front()
+        self.record(ReadMode::First, (!self.queue.is_empty()).then_some(0));
+        let taken = self.queue.pop_front()?;
+        self.front = self.front.wrapping_add(1);
+        Some(taken)
     }
 
     /// Takes the entry at the back.
     pub fn pop_back(&mut self) -> Option<T> {
-        self.reads.record(ReadMode::Last, || None, 1);
+        self.record(ReadMode::Last, self.queue.len().checked_sub(1));
         self.queue.pop_back()
+    }
+
+    /// Puts `entry` back at the front, the place before the front's.
+    pub fn push_front(&mut self, entry: T) {
+        self.queue.push_front(entry);
+        self.front = self.front.wrapping_sub(1);
     }
 
     /// Where the first entry for which `pred` is false sits, the entries before it all true: a search that reads the
@@ -102,6 +114,13 @@ impl<T> TrackedQueue<T> {
     /// The queue's read log.
     pub(crate) fn read_log(&self) -> &ReadLog {
         &self.reads
+    }
+
+    /// Records a read in `mode` of the entry at `position` from the front, by its place; a first or last read of an
+    /// empty queue names none.
+    fn record(&self, mode: ReadMode, position: Option<usize>) {
+        let place = |position: usize| self.front.wrapping_add(position as u64).to_string();
+        self.reads.record(mode, || position.map(place), 1);
     }
 }
 
@@ -137,6 +156,38 @@ mod tests {
         assert_eq!(queue.pop_front(), Some(1));
         let modes: Vec<ReadMode> = queue.read_log().take().into_iter().map(|(mode, _, _)| mode).collect();
         assert_eq!(modes, [ReadMode::First, ReadMode::Key, ReadMode::Len, ReadMode::First]);
+    }
+
+    /// Each entry is read at one place however many entries were taken from the front before it, an entry put back
+    /// at the place before the front's, and a first or last read of an empty queue at none.
+    #[test]
+    fn each_entry_is_read_at_its_own_place() {
+        let mut queue: TrackedQueue<u32> = TrackedQueue::default();
+        queue.extend([1, 2, 3]);
+        queue.read_log().start();
+        let taken = [queue.pop_front(), queue.pop_front()];
+        assert_eq!(taken, [Some(1), Some(2)]);
+        assert_eq!((queue.front(), queue.get(0), queue.back()), (Some(&3), Some(&3), Some(&3)));
+        queue.push_front(2);
+        assert_eq!(queue.front(), Some(&2));
+        assert_eq!((queue.pop_back(), queue.pop_back()), (Some(3), Some(2)));
+        assert_eq!((queue.front(), queue.back()), (None, None));
+        let places: Vec<(ReadMode, Option<String>)> =
+            queue.read_log().take().into_iter().map(|(mode, place, _)| (mode, place)).collect();
+        let at = |mode, place: &str| (mode, Some(place.to_owned()));
+        let expected = [
+            at(ReadMode::First, "0"),
+            at(ReadMode::First, "1"),
+            at(ReadMode::First, "2"),
+            at(ReadMode::Key, "2"),
+            at(ReadMode::Last, "2"),
+            at(ReadMode::First, "1"),
+            at(ReadMode::Last, "2"),
+            at(ReadMode::Last, "1"),
+            (ReadMode::First, None),
+            (ReadMode::Last, None),
+        ];
+        assert_eq!(places, expected);
     }
 
     #[test]
