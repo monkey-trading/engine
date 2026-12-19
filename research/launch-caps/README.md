@@ -714,14 +714,13 @@ The study adds no market data. It reads:
   Rollovers are counted at 22:00 UTC throughout, as the cap model counts them.
 - **The margin discounts bracket the tiers' mix.** Every run puts all accounts at one tier, so the
   mix of tiers is not measured. Tier 0 at its own bands uses the profiles the markets already have.
-- **The discounted flow profile** is built from each market's own (`pricing.with_discount`), in
-  three steps. A bin of papertrade's leverage above the new maximum buys that maximum, held to 1 /
-  (1 - discount) times what it bought before. The cut that larger positions take from higher bands
-  is therefore kept at most.
-- **The other two steps.** The bin that straddles the new maximum buys the midpoint of a lower bound
-  from the chord and an upper bound. It is also held to 1 / (1 - discount) times what it bought
-  before. The sizes scale by the notional per margin
-  that the kind gains.
+- **The discounted flow profile** is built from each market's own (`pricing.with_discount`):
+  - A bin of papertrade's leverage above the new maximum buys that maximum, held to 1 / (1 -
+    discount) times what it bought before. The cut that larger positions take from higher bands is
+    therefore kept at most.
+  - The bin that straddles the new maximum buys the midpoint of a lower bound from the chord and an
+    upper bound. It is also held to 1 / (1 - discount) times what it bought before.
+  - The sizes scale by the notional per margin that the kind gains.
 - **The stress day is one day.** The four recorded hours of 2025-10-10 fix the pairs' loss. That
   loss moves by several millions between neighbouring discounts, as the honest background flow's
   loss moves, and every fill pays the first band.
@@ -771,7 +770,7 @@ named for it, `results/discount_t1d15/`. Run the stages in this order:
 1. every sweep;
 2. each tier's `joint`, on current flow and with `--flow target`;
 3. each tier's `total --floors genesis`, which takes the launch genesis's floors in place of the
-   proposal's, on either flow;
+   proposal's, on both flows;
 4. each tier's `income`, on both flows;
 5. `propose` and `gaps`;
 6. the trigger study, in `../loss-rate-trigger/`, at `--discount` 0, 0.05, 0.1, 0.15, 0.2 and 0.3:
