@@ -14,10 +14,16 @@ The study leaves crypto and US shares out, because a hedged pair there would sav
 the 15% at which a group is worth its parameters. A position that offsets nothing keeps exactly the
 margin it has under per-position margin.
 
-The production genesis lists the FX, metals and US index groups at these values, with the shocks
-rounded up to whole basis points. Under protocol version V81 and later, close-outs read the
-portfolio requirement. Under V84 and later, new risk and withdrawals read it too. The study itself
-was measured at an earlier commit, which [Method](#method) names.
+The production genesis takes the study's loadings, floor shares and residual shocks for the FX,
+metals and US index groups, with the shocks rounded up to whole basis points. The production grid
+uses one shock for each member at every time, a weekend gap included. The study's weekend residual
+shocks therefore remain proposals.
+
+While the protocol parameters name offset groups, the trading server shows each account's portfolio
+requirement on the account endpoint, `GET /v1/accounts/{address}`. Under protocol version V81 and
+later, close-outs use the portfolio requirement while the parameters name a grid. Under V84 and
+later, new risk and withdrawals use it too. The study itself was measured at an earlier commit,
+which [Method](#method) names.
 
 - [Results](#results)
 - [Method](#method)
@@ -68,7 +74,7 @@ scale and the ratio the grids show, which is 0.112 to 0.122 at the 99.5th percen
 ### The proposed groups
 
 `results/proposal.toml` holds these values, with loadings in thousandths and shocks in tenths of a
-basis point, rounded up. A weekend shock replaces the normal one over a weekend gap.
+basis point, rounded up. In the study's model, a weekend shock replaces the normal one over a weekend gap.
 
 | Group | Floor share | Members and loadings | Residual shocks | Weekend residual shocks |
 | --- | --- | --- | --- | --- |
@@ -447,12 +453,7 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
   both rules, because the bars' highs and lows are per market, not per book.
 - The weekend rows rest on about 100 events, and the metals' weekend residual on a single
   observation.
-- **At the measured commit, the engine was stricter than the simulator in two cases.** At initial
-  bands, the engine gave no credit to the matched part of a market with no weekend rate. That held
-  from two hours before the group's weekend gap until its members reopened. The engine also gave a
-  group no credit while a member that the account held could not trade.
-- The simulator models neither case. Its weekend and outage comparisons therefore show the rule
-  looser than the engine applied it at that commit.
+- **The engine is stricter than the simulator in one case.** At initial bands, the engine gives a group no credit while a member that the account holds cannot trade. The simulator does not model that case, so its outage comparisons show the rule looser than the engine applies it.
 - **Not built or not run:**
     - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
