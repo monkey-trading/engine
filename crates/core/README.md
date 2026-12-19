@@ -40,10 +40,10 @@ The other entry points are on `Engine` too:
   committed machine state: the state the root commits and a `Continuation` holding everything else a later unit
   reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
   `apply` runs the same units, all in one call.
-- `witness::Witness::step` runs one unit from a witness instead of the whole state: the part of the state the
-  unit reads, for the addresses the two sides of a dispute list, with the part of the state tree that proves it
-  against the claim's root. It checks the witness, runs the unit and gives the claim after it. `witness::Builder`
-  builds a witness from a whole engine.
+- `witness::Witness::step` runs one unit from a witness instead of the whole state. A witness is the part of the
+  state that the unit reads for the addresses the two sides of a dispute list. It comes with the part of the state
+  tree that proves it against the claim's root. The step checks the witness, runs the unit and gives the claim
+  after it. `witness::Builder` builds a witness from a whole engine.
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under
