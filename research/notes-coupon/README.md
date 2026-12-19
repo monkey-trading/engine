@@ -18,9 +18,10 @@ A basis point (bps) is one hundredth of one percent. The study proposes a coupon
 boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The production genesis
 sets these values. `results/proposal.toml` holds them in the genesis's format.
 
-k is the most that the notes' claims may be, as a multiple of the junior equity. The production
-genesis sets k to 0, so the notes are closed until a vote raises k. The notes are designed to open
-at k = 3, which a vote must set, and the study runs k = 3.
+k is the limit that the engine applies when it accepts a subscription to the notes. A subscription
+may take the claims to at most k times the junior equity. The coupon then makes the claims grow past
+that limit. The production genesis sets k to 0, so the notes are closed until a vote raises k. The
+notes are designed to open at k = 3, which a vote must set, and the study runs k = 3.
 
 The tranche is the notes as a whole. At k = 3, it starts at $91.5M, three times the $30.5M floor,
 and its claims then grow as the coupon accrues. The study runs two client flows. The cap study's
@@ -63,7 +64,7 @@ year is four 90-day simulated paths, run one after another.
 
 ## Results
 
-At k = 3, the claims are at most $91.5M over a $30.5M floor. A staking period lasts one day, and
+At k = 3, the claims start at $91.5M over a $30.5M floor. A staking period lasts one day, and
 ends with a distribution to MONKEY's stakers. A held-back day is a day on which the junior equity
 ends below the floor, so that the day's distribution pays nothing. Each table named below is in
 `results/report.md`.
