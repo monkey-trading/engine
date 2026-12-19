@@ -176,8 +176,9 @@ The [launch-caps study](../launch-caps/README.md#paired-positions-across-unprice
 attack from the [rogue-operator study](../rogue-operator/README.md) under the launch rules. In that
 attack, pairs of positions are opened ahead of a market that the operator leaves unpriced.
 
-A market's stress level rises when its price moves fast. Each higher level widens the spread that a
-trade pays.
+A market's stress level runs from 0 to 2. The engine raises it when the market is under strain, for
+example when its price moves 75 bps or more within 60 seconds. Each higher level widens the spread
+that a trade pays.
 
 Under the launch rules, the largest house loss that the launch-caps study measures for this attack
 is $12.9M to $18.2M, over the four stress hours of 10 October 2025. The largest loss depends on the
