@@ -116,7 +116,8 @@ percentile, the lowest NAV of a path is positive: $25k to $119k at tier 0, and $
 Without spreads or the holding-time fee, the same model puts NAV below zero in 0.85% of paths at $1M
 a market, and in 5.85% at $10M a market. Every trade that opens a position pays its spread to the
 house as it is executed. Over 90 days, spreads bring $143M to $155M at tier 0 and $457M to $490M at
-tier 3. Profit fees bring $22M to $58M, so the house is ahead from its first hour.
+tier 3, against $22M to $58M of profit fees. Because each spread is paid as its trade is executed,
+the house is ahead from its first hour.
 
 The floors therefore trade refusals against the exposure that the house may carry with no capital
 behind it. Targets of 1%, 0.1% and 0.01% all choose the same set.
@@ -279,9 +280,10 @@ on a position closed within 10 seconds. The pairs are this study's.
   whole gain only to 1 second, the spread calibration finds a share of $385k on target flow. The
   spread bands and the 10-second curve raise it to $407k.
 - **If every account were a new wallet,** the share would fall to $397k on current flow and $151k on
-  target flow. At 20x, a new wallet buys a fifth of the notional on most of the flow. The classes
-  then take more than either share. The share rises as accounts earn tiers. The study brackets how
-  fast that happens but does not measure it.
+  target flow. The share falls because, at 20x, the same margin buys a fifth of the notional that
+  most of the flow trades at its market's own leverage. The classes then take more than either
+  share. The share rises as accounts earn tiers. The study brackets how fast that happens but does
+  not measure it.
 - **The retained NAV** is $107M at tier 3, as the spread calibration finds, and $67.1M at tier 0,
   whose lower leverage needs less NAV behind the same caps.
 - **The fastest honest client** still takes $102k a day under the 10-second curve. The loss-rate
@@ -318,10 +320,10 @@ attacker's best on the year in every variant, and `results/unpriced_pairs.json` 
   span zero. A pair that stands ready across each day's 22:00 rollover pays about $13.7k a day of
   financing at $50M a side, which is the 5% financing markup on both positions. These figures leave
   that financing out.
-- **The figures agree with the spread calibration's under its conventions.** On the same hours,
-  this code gives that study's $30.6M under its rules (`check_697`). Those rules do not multiply the
-  size band by the stress level, count every move from 3 seconds before its spell, and close each
-  position at the move's level.
+- **The figures agree with the spread calibration's under its conventions.** On the same hours, this
+  code gives that study's $30.6M under its rules (`check_697`). Under those rules, the size band is
+  not multiplied by the stress level. Every move counts from 3 seconds before its spell, and each
+  position closes at the move's level.
 - **The figures agree with the loss-rate trigger study's under its conventions.** Under that study's
   rules, this code gives its -$0.58M for pairs reopened before each spell, and its $18.0M for pairs
   opened ahead (`check_734`).
@@ -390,10 +392,10 @@ A selective attacker holds pairs only across the closures that pay. Across weeke
 - **The margin that ends it.** Tier 3's fee is the least that any tier pays. At that fee, weekend
   pairs stop paying once each position holds 1% on US Tech 100, 1.5% on Japan 225 and silver, and
   7.5% on WTI. At 1.5%, silver is about even. At 5%, WTI's weekends still pay 0.2% of a position's
-  notional a year.
+  notional a year. These weekend margins of 1%, 1.5% and 7.5% are the study's proposal, and tier
+  0's limit of 20x already stops the pairs.
 - **The other markets already lose.** At their own first bands, every other market's weekend pairs
-  already lose (`results/session_gaps.json`, `weekend_breakeven`). These weekend margins are the
-  study's proposal, and tier 0's limit of 20x already stops the pairs.
+  already lose (`results/session_gaps.json`, `weekend_breakeven`).
 - **WTI's weekend gaps come from a series that rolls on its own calendar.** The public front-month
   series switches contracts on its own calendar, which the engine's roll-adjusted index does not. A
   gap in the series may therefore include a change of contract. The largest of WTI's 102 weekend
@@ -412,8 +414,9 @@ market's own bands. It runs them again at 10%, 20% and 30% off those bands for t
 account at one tier, as the two ends above do, so the figures bracket a mix of tiers.
 
 A tier also keeps its own best-price size and fee past the curve, which the floor, income and
-weekend tables include. The trigger study keeps the genesis's spread limits, and holds the fee at
-tier 3's. The discounts give these leverages:
+weekend tables include. The trigger study keeps the genesis's spread bands at their own size bounds,
+not at each tier's best-price size, and holds the fee at tier 3's. The discounts give these
+leverages:
 
 | Discount | EUR-USD | BTC-USD |
 | --- | --- | --- |
@@ -560,9 +563,10 @@ a leg a year, over every weekend, at each tier's margin and fee
 | WTI | +3,154 | +3,331 | +3,585 | +3,858 |
 
 **What each tier can carry.** On the floors, the retained NAV and the level 2 threshold, 10% and 20%
-off hold on both flows. 30% off holds on current flow. On target flow it exceeds the floors' limit
-before the floors would need to grow. The line puts that limit at about 26% off at the sum of the
-floors, and about 24% at the $61M total floor. Tier 3's own pricing may put it lower.
+off hold on both flows. 30% off holds on current flow. On target flow, 30% off exceeds the largest
+discount that the launch floors can carry before they would need to grow. The line puts that limit
+at about 26% off at the sum of the floors, and about 24% at the $61M total floor. Tier 3's own
+pricing may put it lower.
 
 The retained NAV and the level 2 threshold of zero hold at every discount. Against the stress day's
 pairs, no discount holds the figure that tier 0 alone leaves, $10.6M to $13.1M under the trigger.
@@ -715,7 +719,8 @@ The study adds no market data. It reads:
   (1 - discount) times what it bought before. The cut that larger positions take from higher bands
   is therefore kept at most.
 - **The other two steps.** The bin that straddles the new maximum buys the midpoint of a lower bound
-  from the chord and an upper bound, within that limit. The sizes scale by the notional per margin
+  from the chord and an upper bound. It is also held to 1 / (1 - discount) times what it bought
+  before. The sizes scale by the notional per margin
   that the kind gains.
 - **The stress day is one day.** The four recorded hours of 2025-10-10 fix the pairs' loss. That
   loss moves by several millions between neighbouring discounts, as the honest background flow's
@@ -723,7 +728,8 @@ The study adds no market data. It reads:
 - **Two stages at the discounts.** The launch caps `unprice` stage was not run again at the
   discounted margins. The weekend table is the `gaps` stage at each tier's margin and fee, in bps.
 - **The loss trigger's honest flow pays tier 3's fee at every discount,** the least any tier pays,
-  and the genesis's spread limits. Only the margin therefore changes between runs.
+  and the genesis's spread bands at their own size bounds. Only the margin therefore changes between
+  runs.
 - **The buffer before a close-out.** Close-outs use the market's own bands, so an account that posts
   30% less margin sits nearer its close-out level, and the trigger study counts that buffer. A run
   that sets a discount, including 0, takes the balance less half the market's requirement as the
