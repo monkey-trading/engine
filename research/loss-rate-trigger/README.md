@@ -155,8 +155,9 @@ of bad debt across the house within 60 minutes occurs in 0.16% of hours.
 - **Against zero.** Honest flow's income and the spread of its losses both grow with its volume.
   Whether the house lost money over a day therefore does not change when the same flow grows or
   shrinks. The threshold needs neither NAV nor the caps to scale it.
-- The threshold does depend on the flow's mix. Target flow has less short-hold income against the
-  same long-hold exposure. It fires the trigger in 0.87% of hours, against 0.01% for current flow.
+- How often the trigger fires does depend on the flow's mix. Target flow has less short-hold income
+  against the same long-hold exposure. Target flow therefore fires the trigger in 0.87% of hours,
+  against 0.01% for current flow.
 - A threshold against NAV or the total cap would have to be negative, at -$4.74M, to fire in 1% of
   hours over a day on current flow. It would then fire most of the time if the flow halved.
 - The 60-minute alternative needs a positive threshold. 22.5 bps of the total exposure cap,
