@@ -531,15 +531,15 @@ python -I run.py sensitivity  # the groups stage at six standards (about 25 minu
 python -I -m pytest tests
 ```
 
-`fetch` and `derive` rebuild the daily history; run them before `all` to refresh it. `fetch`
-downloads each source file that the gitignored `data/raw/` lacks, and skips a file already there.
-To pull every file again, first move `data/raw/` aside. `derive` then rewrites the committed
-`data/derived/daily_logclose.csv` and `data/derived/daily_sources.csv` from `data/raw/`, and the
-results follow the new data:
+To refresh the daily history, run `fetch` and then `derive` before `all`. `fetch` downloads each
+source file that the gitignored `data/raw/` lacks, and skips a file already there. To pull every
+file again, first move `data/raw/` aside. `derive` then rewrites the committed
+`data/derived/daily_logclose.csv` and `data/derived/daily_sources.csv` from `data/raw/`. The
+results then follow the new data. The two commands are these:
 
 ```shell
-python -I run.py fetch        # re-pulls the daily history (public sources; FRED by curl with `cosd`)
-python -I run.py derive       # data/derived/daily_logclose.csv
+python -I run.py fetch        # downloads the source files that data/raw/ lacks (public sources; FRED by curl with `cosd`)
+python -I run.py derive       # rewrites data/derived/daily_logclose.csv and daily_sources.csv
 ```
 
 Four of the modules in `pm/` hold the study's main parts:
