@@ -18,16 +18,17 @@ pub struct TrackedQueue<T> {
     queue: VecDeque<T>,
     #[serde(skip)]
     reads: ReadLog,
-    /// The place of the entry at the front: the entries taken from the front since the queue was built, less those put
-    /// back, so a read names each entry by one place however many entries a unit takes before it.
+    /// The place of the entry at the front: the entries taken from the front since this queue was built or decoded,
+    /// less those put back, so a read names each entry by one place however many entries a unit takes before it. A
+    /// place tells a unit's reads apart; it is not the entry's leaf index, which the queue's owner keeps.
     #[serde(skip)]
-    front: u64,
+    front_place: u64,
 }
 
 impl<T> Default for TrackedQueue<T> {
     /// An empty queue.
     fn default() -> Self {
-        Self { queue: VecDeque::new(), reads: ReadLog::default(), front: 0 }
+        Self { queue: VecDeque::new(), reads: ReadLog::default(), front_place: 0 }
     }
 }
 
@@ -88,7 +89,7 @@ impl<T> TrackedQueue<T> {
     pub fn pop_front(&mut self) -> Option<T> {
         self.record(ReadMode::First, (!self.queue.is_empty()).then_some(0));
         let taken = self.queue.pop_front()?;
-        self.front = self.front.wrapping_add(1);
+        self.front_place = self.front_place.wrapping_add(1);
         Some(taken)
     }
 
@@ -101,7 +102,7 @@ impl<T> TrackedQueue<T> {
     /// Puts `entry` back at the front, the place before the front's.
     pub fn push_front(&mut self, entry: T) {
         self.queue.push_front(entry);
-        self.front = self.front.wrapping_sub(1);
+        self.front_place = self.front_place.wrapping_sub(1);
     }
 
     /// Where the first entry for which `pred` is false sits, the entries before it all true: a search that reads the
@@ -119,7 +120,7 @@ impl<T> TrackedQueue<T> {
     /// Records a read in `mode` of the entry at `position` from the front, by its place; a first or last read of an
     /// empty queue names none.
     fn record(&self, mode: ReadMode, position: Option<usize>) {
-        let place = |position: usize| self.front.wrapping_add(position as u64).to_string();
+        let place = |position: usize| self.front_place.wrapping_add(position as u64).to_string();
         self.reads.record(mode, || position.map(place), 1);
     }
 }

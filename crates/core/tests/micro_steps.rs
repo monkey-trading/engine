@@ -239,21 +239,28 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         edit(&mut value);
         Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
     };
-    // The open period's close at `budget`, closing to `current`, with `allocated` allocated and one account's weight of
-    // 1, the whole total, its next allocation.
-    let allocating = |budget: u128, current: u64, allocated: u128| {
+    // The open period's close in `phase` at `budget`, closing to `current`, with `allocated` allocated and one
+    // account's `weight` of `total`, which the allocation takes next.
+    let closing = |phase: &str, (budget, current, allocated): (u128, u64, u128), (weight, total): (&str, &str)| {
+        let frame = match phase {
+            "emission_allocate" => serde_json::json!([{ "phase": phase, "cursor": { "index": 0 } }]),
+            _ => serde_json::json!([{ "phase": phase }]),
+        };
         let close = serde_json::json!({
-            "open": open, "current": current, "budget": budget.to_string(), "weights": [[acct(1), "1"]],
-            "total": "0x3b9aca00", "allocated": allocated.to_string()
+            "open": open, "current": current, "budget": budget.to_string(), "weights": [[acct(1), weight]],
+            "total": total, "allocated": allocated.to_string()
         });
         move |value: &mut serde_json::Value| {
             value["read"] = 1.into();
-            value["program"]["frames"] =
-                serde_json::json!([{ "phase": "emission_allocate", "cursor": { "index": 0 } }]);
+            value["program"]["frames"] = frame.clone();
             value["program"]["locals"]["emission"] = close.clone();
         }
     };
-    let cases: [Edit<'_>; 13] = [
+    // As `closing`, allocating a weight of 1 that is the whole total.
+    let allocating = |budget: u128, current: u64, allocated: u128| {
+        closing("emission_allocate", (budget, current, allocated), ("1", "0x3b9aca00"))
+    };
+    let cases: [Edit<'_>; 16] = [
         ("an input chunk past the last", &|value| value["read"] = 1.into()),
         ("a pending input segment past the input", &|value| {
             value["stream"]["pending"] = serde_json::json!([{ "input": { "at": 5, "len": 1_000_000 } }])
@@ -293,6 +300,18 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         ("an emission close at a budget other than its period's", &allocating(budget + 1, open + 1, 0)),
         ("an emission close to a period its stamp is not in", &allocating(budget, open + 2, 0)),
         ("an emission allocation past what its budget has left", &allocating(budget, open + 1, 1)),
+        (
+            "an emission close that allocated past its budget",
+            &closing("emission_close", (budget, open + 1, budget + 1), ("1", "0x3b9aca00")),
+        ),
+        (
+            "an emission allocation of a weight past its total",
+            &closing("emission_allocate", (budget, open + 1, 0), ("1", "0x0")),
+        ),
+        (
+            "an emission allocation of a weight that is not positive",
+            &closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00")),
+        ),
     ];
     for (case, edit) in cases {
         assert_eq!(engine.step(altered(edit), &input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
