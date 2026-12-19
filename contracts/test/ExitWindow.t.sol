@@ -11,6 +11,18 @@ import {CHALLENGE_WINDOW, postNextCheckpoint} from "./helpers/CheckpointSigning.
 /// passed, its period counts from that checkpoint's posting, and every registration and refund proves against it.
 contract ExitWindowTest is ExitTest {
     address internal trader = makeAddr("trader");
+    address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+
+    /// @dev The siblings of each leaf a registration or refund proves, in one tree.
+    struct Siblings {
+        bytes32[] account;
+        bytes32[] approval;
+        bytes32[] credit;
+        bytes32[] queued;
+        bytes32[] distribution;
+        bytes32[] pending;
+    }
 
     /// A checkpoint posted just before the exit falls due is still inside its window then, so it neither holds the
     /// exit off nor becomes its root: the exit freezes the one before, and proves only against it.
@@ -39,6 +51,72 @@ contract ExitWindowTest is ExitTest {
         vault.registerExitWithdrawal(later, laterProof);
         vault.registerExitWithdrawal(frozen, frozenProof);
         assertEq(vault.exitClaims(trader), 1e6);
+    }
+
+    /// Every registration and refund proves against the frozen root alone: with a checkpoint inside its window the
+    /// latest when the exit starts, each refuses a leaf's proof against that young root and takes its proof against
+    /// the frozen one.
+    function test_everyRegistrationAndRefundProvesAgainstTheFrozenRootAlone() public {
+        _deposit(alice, alice, 100e6);
+        _deposit(bob, bob, 40e6);
+        ExitVerifier.ExitTerms memory terms = _addTerms(2, 0, 40e6 * UNIT, 0, 0, 140e6 * UNIT, new uint64[](0));
+        ExitVerifier.AccountState memory state;
+        (state.balance, state.unfinalisedDeposits) = (100e6 * UNIT, 100e6 * UNIT);
+        _leaf(_accountKey(alice), _accountHash(state));
+        ExitVerifier.ReceiptLeaf memory credit = _addCredit(bytes("alice's"), 0, alice, alice, 100e6 * UNIT);
+        ExitVerifier.ReceiptLeaf memory pending = _addPending(bytes("bob's"), 1, bob, bob, 40e6 * UNIT);
+        ExitVerifier.QueuedWithdrawal memory queued = _addQueued(trader, 5e6 * UNIT, 3);
+        ExitVerifier.Approval memory approval = _addApproval(trader, 1e6, 1);
+        _addDistribution(trader, 7e6);
+        _post();
+        Siblings memory frozen = _siblingsOf(credit, pending, queued);
+        uint256 due = uint256(vault.lastCheckpointAt()) + PERIOD;
+        bytes32[] memory termsProof = _siblings(keccak256(abi.encodePacked(uint8(24))));
+
+        vm.warp(due - 1);
+        _addApproval(trader, 2e6, 2);
+        postNextCheckpoint(vault, ++seq, TreeBuilder.root(keys, values), KEY);
+        Siblings memory young = _siblingsOf(credit, pending, queued);
+        vm.warp(due);
+        vault.startExit(terms, termsProof);
+        assertEq(vault.exitSeq(), 1);
+        assertEq(vault.latestSeq(), 2, "the young checkpoint stays the latest posted");
+
+        (ExitVerifier.PositionState[] memory positions, ExitVerifier.MarketState[] memory markets) = _none();
+        state.siblings = young.account;
+        vm.expectRevert(ExitVerifier.InvalidAccountProof.selector);
+        vault.registerExit(alice, state, positions, markets);
+        state.siblings = frozen.account;
+        vault.registerExit(alice, state, positions, markets);
+
+        credit.siblings = young.credit;
+        vm.expectRevert(ExitVerifier.InvalidAccountProof.selector);
+        vault.registerExitCredits(alice, _one(credit));
+        credit.siblings = frozen.credit;
+        vault.registerExitCredits(alice, _one(credit));
+        assertEq(vault.exitClaims(alice), 100e6);
+
+        vm.expectRevert(Vault.InvalidApprovalProof.selector);
+        vault.registerExitWithdrawal(approval, young.approval);
+        vault.registerExitWithdrawal(approval, frozen.approval);
+        assertEq(vault.exitClaims(trader), 1e6);
+
+        vm.expectRevert(Vault.InvalidExitProof.selector);
+        vault.registerExitQueued(queued, young.queued);
+        vault.registerExitQueued(queued, frozen.queued);
+        assertEq(vault.exitClaims(trader), 6e6);
+
+        vm.expectRevert(Vault.InvalidEntitlementProof.selector);
+        vault.registerExitDistribution(trader, 7e6, young.distribution);
+        vault.registerExitDistribution(trader, 7e6, frozen.distribution);
+        assertEq(vault.exitDistributionClaims(trader), 7e6);
+
+        pending.siblings = young.pending;
+        vm.expectRevert(Vault.InvalidExitProof.selector);
+        vault.refundReceipt(pending, PENDING);
+        pending.siblings = frozen.pending;
+        vault.refundReceipt(pending, PENDING);
+        assertEq(usdc.balanceOf(bob), 40e6);
     }
 
     /// Once a checkpoint's window has passed it is the exit's base: the period counts from its posting.
@@ -104,5 +182,22 @@ contract ExitWindowTest is ExitTest {
         vm.stopPrank();
         vm.expectRevert(Vault.ExitActive.selector);
         vault.bookSurplus();
+    }
+
+    /// @dev The siblings, in the tree as it stands, of alice's account and `credit`, the trader's approval at nonce 1,
+    /// `queued`, the trader's distribution and `pending`.
+    function _siblingsOf(
+        ExitVerifier.ReceiptLeaf memory credit,
+        ExitVerifier.ReceiptLeaf memory pending,
+        ExitVerifier.QueuedWithdrawal memory queued
+    ) internal view returns (Siblings memory) {
+        return Siblings({
+            account: _siblings(_accountKey(alice)),
+            approval: _siblings(keccak256(abi.encodePacked(uint8(32), trader, uint64(1)))),
+            credit: _siblings(keccak256(abi.encodePacked(CREDIT, credit.chainRef))),
+            queued: _siblings(keccak256(abi.encodePacked(uint8(33), queued.requestedSeq))),
+            distribution: _siblings(keccak256(abi.encodePacked(uint8(13), trader))),
+            pending: _siblings(keccak256(abi.encodePacked(PENDING, pending.chainRef)))
+        });
     }
 }
