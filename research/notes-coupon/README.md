@@ -145,10 +145,12 @@ the notes lose, so a loss to the house shares between the floor and the notes li
 | $91.5M | 66.7% | 33.3% |
 | $122.0M | 100.0% | 0.0% |
 
-The largest house loss that the [rogue-operator study](../rogue-operator/README.md) measures is
+The [launch-caps study](../launch-caps/README.md#paired-positions-across-unpriced-moves) runs the
+rogue-operator study's attack under the launch rules. The largest house loss that it measures is
 $12.9M to $18.2M, over the four stress hours of 10 October 2025. It comes from pairs of positions
-opened ahead of a market that the operator leaves unpriced. It stays inside the junior equity. A
-worse event takes a holder's loss from the table, and the notes then recover as the house does.
+opened ahead of a market that the operator leaves unpriced. It stays inside the junior equity.
+
+A worse event takes a holder's loss from the table, and the notes then recover as the house does.
 
 ### Tier boosts
 
@@ -180,7 +182,8 @@ guard allows:
 
 The guarantee holds only for the terms the study runs. A vote may raise k to 5, or the coupon to its
 maximum of 20%. A vote that raises the coupon applies at once, because a change that helps holders
-waits for no notice. A vote that raises k is worse for holders, so it waits out the cut notice.
+waits for no notice. A vote that raises k is worse for holders. While any note is outstanding, such
+a vote waits out the cut notice.
 
 Raising k enlarges the largest holding, and raising the coupon enlarges the extra coupon on a
 holding. After either change, the proposed boosts are no longer safe against a holder of the whole
@@ -198,19 +201,20 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts start small for a reason. A vote that raises a boost applies at once, while a
-vote that cuts a boost waits out the cut notice. The table can therefore be raised once the tranche
-is spread over many holders and no single holding is large.
+The proposed boosts start small for a reason. A vote that raises a boost applies at once. While any
+note is outstanding, a vote that cuts a boost waits out the cut notice. The table can therefore be
+raised once the tranche is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
 
 ### The cut notice
 
-A change that is worse for holders takes effect when the cut notice has run, counted from seven days
-after its vote is logged. It never takes effect before the last redemption already queued is due. A
-redemption is due 28 days after it is asked for. A holder who asks within `7 + cut - 28` days of the
-vote being logged is therefore paid before the change applies.
+While any note is outstanding, a change that is worse for holders takes effect when the cut notice
+has run, counted from seven days after its vote is logged. It never takes effect before the last
+redemption already queued is due. A redemption is due 28 days after it is asked for. A holder who
+asks within `7 + cut - 28` days of the vote being logged is therefore paid before the change
+applies.
 
 | Cut notice | Days to ask after the vote is logged | Shortfall if the house earns nothing meanwhile |
 |---|---|---|
