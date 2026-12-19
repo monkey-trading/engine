@@ -139,7 +139,9 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     })
     .unwrap();
     assert_eq!(recovered.state_root(), replayed.state_root());
-    println!("PASS: every unit from V113 on runs from its pruned witness, and witnesses missing a member are refused");
+    println!(
+        "PASS: every unit after V113's activation walk runs from its witness, and witnesses missing a member are refused"
+    );
 }
 
 /// A limit order at `price`.

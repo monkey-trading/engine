@@ -12,7 +12,8 @@
 #      and a queued withdrawal are refused or reach the same claim, outside the activation's count walk, whose units a
 #      step refuses;
 #   6. the public log replays, and a restart recovers its root.
-# Passes with `PASS: every unit from V113 on runs from its pruned witness, and witnesses missing a member are refused`.
+# Passes with `PASS: every unit after V113's activation walk runs from its witness, and witnesses missing a member are
+# refused`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::levels_scenario::witness::dev_scenario_every_unit_runs_from_a_pruned_padded_witness
