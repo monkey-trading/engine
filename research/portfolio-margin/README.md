@@ -14,15 +14,18 @@ The study leaves crypto and US shares out, because a hedged pair there would sav
 the 15% at which a group is worth its parameters. A position that offsets nothing keeps exactly the
 margin it has under per-position margin.
 
-The production genesis takes the study's loadings, floor shares and residual shocks for the FX,
-metals and US index groups, with the shocks rounded up to whole basis points. The production grid
-uses one shock for each member at every time, a weekend gap included. The study's weekend residual
-shocks therefore remain proposals.
+The production configuration, `config/production-genesis.toml`, takes the study's loadings, floor
+shares and residual shocks for the FX, metals and US index groups. Its shocks are rounded up to
+whole basis points. Its grid uses one shock for each member at every time, including over a weekend
+gap. The study's weekend residual shocks therefore remain proposals.
 
-While the protocol parameters name offset groups, the trading server shows each account's portfolio
-requirement on the account endpoint, `GET /v1/accounts/{address}`. Under protocol version V81 and
-later, close-outs use the portfolio requirement while the parameters name a grid. Under V84 and
-later, new risk and withdrawals use it too. The study itself was measured at an earlier commit,
+The engine uses the portfolio requirement only while the protocol parameters list offset groups.
+Under protocol version V81 ([version list](../../crates/core/src/protocol/versions.rs)) and later,
+close-outs use the portfolio requirement, and the account endpoint, `GET /v1/accounts/{address}`,
+shows it. Under V84 and later, the initial requirement uses it too.
+
+The initial requirement applies to every order that increases a position, to withdrawals, and to a
+reducing order that would raise the requirement. The study itself was measured at an earlier commit,
 which [Method](#method) names.
 
 - [Results](#results)
@@ -461,7 +464,9 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
     margin, so its bands stay ordinary. The study's weekend results therefore describe a
     configuration that production does not use.
   - At initial bands, the engine gives a group no credit while a held member cannot trade, which
-    includes every weekend gap. Initial bands are the requirement for new positions and withdrawals.
+    includes every weekend gap. The initial requirement uses initial bands. It applies to every
+    order that increases a position, to withdrawals, and to a reducing order that would raise the
+    requirement.
   - The engine's close-outs still credit the group at the shut member's last price, as the simulator
     does. The simulator's outage results therefore describe the engine's close-outs.
 - **Not built or not run:**
