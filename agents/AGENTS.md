@@ -233,6 +233,10 @@ an index: load only the rule whose hint matches the current action.
   of kind 43 of its own binds its price (`merkle/binaries.rs`); `Engine::binary_quote`, `binary_capacity` and
   `binary_standings` are the reads (`reads.rs`); `tests/binaries.rs` and `tests/binaries/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
+  from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
+  would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
+  knock-out's or an option series' listing, and a relisting adds none; the engine's binary ladders keep `binary::MAX_LISTED`
+  and are not counted; markets listed before it stay, `tests/market_cap.rs`),
   from `V112` the pre-open window (`pre_open/`: a market reopens through it for the parameters' `pre_open.rollback_ms`
   after the node's `ResumeAfterRollback`, which names the checkpoint its log was cut back to and the span dropped, is
   recorded for clients (`Engine::rollback`, `pre_open/rollback.rs`) and applies alone (`engine/alone.rs`), and for
@@ -1304,6 +1308,8 @@ an index: load only the rule whose hint matches the current action.
   for BTC-USD and ETH-USD (#1487), which `production-genesis.toml` holds as the launch values pending the owner's
   confirmation; and from `V112` both name `[genesis.params.pre_open]`, the owner's windows of 30 minutes after a
   rollback and 5 minutes ending at each open (#1681), so a dev log started before it needs a fresh start.
+  A `[genesis]` that lists more than 256 markets that are not binary strikes fails the load, as the engine refuses
+  its listing from `V113`.
   The optional `[custody.evm.staking.registry.vote]` names the `ParameterVote` contract over the schedule
   and its `restriction_ttl` (at most seven days), which the node records in the log once V56 applies; a
   log recording another is refused.
@@ -1627,6 +1633,10 @@ an index: load only the rule whose hint matches the current action.
   limit's levels attaching to its fill, a stop loss above the close-out filled with no close-out, levels removed by a
   reversal and a close-out, a tier-0 wallet refused levels past its 25th slot, a WTI stop loss filled at the first
   price after the weekend, the history by kind, restart and replay;
+  `dev-market-cap.sh`, the V113 market cap on a node's sequencer under the dev genesis and a labelled fixture of listings
+  that leaves six places of 256: six option series take them through signed admin commands, a seventh, a further market
+  and a knock-out pair are each refused naming the cap, a relisting adds none, the volatility level lists BTC-USD's
+  binary ladders on at the cap, restart and replay to the same root;
   `dev-pre-open.sh`, the V112 pre-open window on a dev node: WTI after the weekend and US500 after its daily break each
   enter a window five minutes before the open, a market order waits in it, and the open's first price fills the
   triggered stop loss, the resting limit and stop and the waiting orders at one price, then a close-out at it; the node
@@ -2002,7 +2012,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -2483,6 +2493,8 @@ Run from the repo root:
 - Multi-leg orders dev scenario: `./scripts/dev-multi-leg-orders.sh` (runs the isolated access-screened BTC-USD and ETH-USD
   pair order through the signed order route, the refusals that leave the account as it was, the preview route and a
   reduce-only close of the pair, on deterministic time, restart and public replay)
+- Market cap dev scenario: `./scripts/dev-market-cap.sh` (needs only Cargo; runs the sequencer test under the dev genesis
+  and a fixture of listings leaving six places, on deterministic time, with a restart)
 - Pre-open window dev scenario: `./scripts/dev-pre-open.sh` (runs the isolated access-screened WTI, US500 and BTC
   pre-open scenario through the signed order, cancel and levels routes, the market, account and notice reads, a cut of
   the log back to a checkpoint and the resumption after it, the public log's replay and a restart, on deterministic

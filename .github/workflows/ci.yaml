@@ -381,7 +381,7 @@ jobs:
                   | scripts/dev-multi-leg-orders.sh \
                   | scripts/dev-trailing-stops.sh \
                   | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh | scripts/dev-knock-outs.sh \
-                  | scripts/dev-pre-open.sh \
+                  | scripts/dev-pre-open.sh | scripts/dev-market-cap.sh \
                   | scripts/dev-option-marks.sh | scripts/dev-binary-options.sh | scripts/dev-marks-backfill.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
@@ -1058,6 +1058,8 @@ jobs:
         run: ./scripts/dev-knock-outs.sh
       - name: Run the pre-open window dev scenario
         run: ./scripts/dev-pre-open.sh
+      - name: Run the market cap dev scenario
+        run: ./scripts/dev-market-cap.sh
       - name: Run the option marks dev scenario
         run: ./scripts/dev-option-marks.sh
       - name: Run the binary options dev scenario

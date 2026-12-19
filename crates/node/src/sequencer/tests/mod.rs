@@ -421,6 +421,7 @@ mod benchmarks;
 mod catch_up;
 mod genesis;
 mod house_state;
+mod market_cap;
 mod old_logs;
 pub(crate) mod operator;
 mod options;

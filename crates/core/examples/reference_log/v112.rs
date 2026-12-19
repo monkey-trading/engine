@@ -108,7 +108,7 @@ fn rollback(h: &mut Harness) {
 
 /// Sequences the node's resumption from a log cut back to the last command, its checkpoint, a minute after it, and
 /// returns when the window it starts ends.
-fn resume(h: &mut Harness) -> Millis {
+pub(crate) fn resume(h: &mut Harness) -> Millis {
     let (checkpoint_seq, from_ms) = (h.log.len() as u64 - 1, h.ts);
     let checkpoint_root = B256::from(h.engine.state_root());
     h.advance(60_000);
@@ -133,7 +133,7 @@ fn next_open(h: &Harness, market: MarketId) -> Millis {
 }
 
 /// The `V109` part's client, its requests expiring a minute on.
-fn client(h: &Harness) -> Client {
+pub(crate) fn client(h: &Harness) -> Client {
     Client { expires_at: h.ts + 60_000, ..Client::new(crate::v109::CLIENT_SEED) }
 }
 

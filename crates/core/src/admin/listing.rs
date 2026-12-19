@@ -10,7 +10,7 @@ use crate::engine::{Engine, MarketState};
 use crate::event::Events;
 use crate::futures::FuturesState;
 use crate::listing_bounds::ListingChange;
-use crate::market::MarketSpec;
+use crate::market::{MAX_LISTED_MARKETS, MarketSpec};
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -98,6 +98,7 @@ impl Engine {
     /// - from `V95`, the senior notes' market id (`notes::NOTES_MARKET`)
     /// - from `V107`, a spec that names a binary, an id that holds a binary the engine listed, or a new market in the
     ///   range the engine lists binaries at
+    /// - from `V113`, a new market when `MAX_LISTED_MARKETS` markets that are not binary strikes are listed
     pub(super) fn check_listing(&self, spec: &MarketSpec, voted: bool) -> Result<CheckedListing, String> {
         spec.validate()?;
         if spec.id == NOTES_MARKET && self.protocol_version >= ProtocolVersion::V95 {
@@ -116,6 +117,12 @@ impl Engine {
         }
         if spec.binary.is_some() {
             return Err("the engine lists binaries itself".into());
+        }
+        if self.protocol_version >= ProtocolVersion::V113
+            && !self.markets.contains_key(&spec.id)
+            && self.markets.values().filter(|market| market.spec.binary.is_none()).count() >= MAX_LISTED_MARKETS
+        {
+            return Err(format!("at most {MAX_LISTED_MARKETS} markets other than binary strikes may be listed"));
         }
         self.check_corporate_listing(spec)?;
         self.check_option_listing(spec)?;
