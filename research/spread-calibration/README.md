@@ -483,22 +483,23 @@ minutes, the toxicity score and the volume tiers. Each figure is the operator's 
 current flow, on the first income model, from `results/report.md`:
 
 - **Latency arbitrage on crypto, from the operator's 3-second view.** With no first-band spread,
-  $8.41M a day with the toxicity add-on paid, or $64.95M if round trips launder the score. At the
-  first proposals, $115k. A flat 10% leaves $3.17M.
+  the take is $8.41M a day with the toxicity add-on paid, or $64.95M if round trips launder the
+  score. At the first proposals, it is $115k. A flat 10% fee leaves $3.17M.
 - **Latency arbitrage on crypto, against the share.** Against target flow's share of $483k on this
   model, any schedule in the frontier with the whole gain kept to 1 second passes. The cap
   calibration found a share of $169k with no spread. Against that share, a schedule passes only if
   it keeps the whole gain to 10 seconds or more, and reaches 10% no sooner than 15 minutes.
-- **Latency arbitrage on FX and indices at a 1 bp first band.** $87k a day over the ten markets, an
-  upper bound, and zero on EUR-USD and GBP-USD.
-- **Skimming client fills.** $159k a day at current flow. Spreads and the fee do not change it. It
-  scales with client fills, so it is about a quarter of that at target flow.
-- **Censoring orders that close positions, and the held sync's kill option.** No gain from
-  censoring, and about $2k a day from the kill option.
-- **Unpriced pairs.** $3k a day at 1% margin, within an interval from -$133k to $197k, which is
-  about zero, but $19.13M over the four stress hours of 10 October 2025. At 2% margin or more, the
-  pairs lose, including on the stress day.
-- **Altering Databento quotes.** $360k a day at current flow, scaling with client fills. Only
+- **Latency arbitrage on FX and indices at a 1 bp first band.** The take is at most $87k a day
+  over the ten markets, and zero on EUR-USD and GBP-USD.
+- **Skimming client fills.** The take is $159k a day at current flow. Spreads and the fee do not
+  change it. It scales with client fills, so it is about a quarter of that at target flow.
+- **Censoring orders that close positions, and the held sync's kill option.** Censoring gains
+  nothing, and the kill option takes about $2k a day.
+- **Unpriced pairs.** The take is $3k a day at 1% margin, within an interval from -$133k to $197k,
+  which is about zero. Over the four stress hours of 10 October 2025, it is $19.13M. At 2% margin or
+  more, the pairs lose, including on the stress day.
+- **Altering Databento quotes.** The take is $360k a day at current flow, and scales with client
+  fills. Only
   authenticated quotes or a second independent source stop it. The launch configuration takes no
   Databento quotes, as [Limits](#limits) explains.
 
