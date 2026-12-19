@@ -768,8 +768,8 @@ an index: load only the rule whose hint matches the current action.
   keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`; a record that cannot be read stops a start under Critical `rollback_record_unreadable`), which that start
   checks against the log and records before any other command, or on a log before `V112` right after the activation
   (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
-  stand) and a later start removes, one the log records, a later rollback in it replaces or that names no root going
-  before any read of the log; a promoted member's cut back to its predecessor's last seal keeps one too
+  stand) and a later start removes; a record the log records, one a later rollback in the log replaces, and one that
+  names no root go before any read of the log; a promoted member's cut back to its predecessor's last seal keeps one too
   (`keep_seal_rollback` in `standby/cut/record.rs`, called by `cut_with_rollback`, `node/member/promoted/outgoing.rs`),
   naming the seal's command and no root until the promoted start takes its replica's state root there, the version of
   the copy's last checkpoint kept for proofs (`sequencer::roots::root_beside_kept`), and keeps it beside the copy

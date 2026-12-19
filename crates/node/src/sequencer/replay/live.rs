@@ -250,14 +250,15 @@ impl LiveReplay {
         &self.replay.engine
     }
 
+    /// The state root of the entries applied so far, for a test that compares replicas.
+    #[cfg(test)]
+    pub(crate) fn state_root(&mut self) -> [u8; 32] {
+        self.replay.engine.state_root()
+    }
+
     /// The `TurnTaken` commands and mirrored reassignments the entries applied so far record.
     pub(crate) fn takings(&self) -> &crate::log_check::Takings {
         &self.replay.takings
-    }
-
-    /// The state root of the entries applied so far.
-    pub(crate) fn state_root(&mut self) -> [u8; 32] {
-        self.replay.engine.state_root()
     }
 
     /// The seq of the last command applied.

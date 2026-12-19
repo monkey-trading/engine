@@ -90,6 +90,42 @@ async fn a_start_whose_tree_keeps_the_logs_last_checkpoint_beside_a_root_past_it
     replay_trusted(&entries).expect("every checkpoint's root is the replay's");
 }
 
+/// A promoted start from a member's replica whose tip is past the copy's last checkpoint takes the tip's root for its
+/// rollback (`Follower::state_root`) and answers proofs at that checkpoint at once.
+#[tokio::test]
+async fn a_promoted_start_that_took_its_tip_root_answers_proofs_at_the_last_checkpoint_at_once() {
+    let mut node = Node::new("roots-read-promoted", None);
+    node.seq.sequence(deposit(100, "roots-read-deposit")).expect("applies").expect("admitted");
+    node.seq.checkpoint().expect("checkpointed");
+    node.seq.sequence(deposit(50, "roots-read-later")).expect("applies").expect("admitted");
+    node.seq.flush().expect("the log flushes");
+    let Node { seq, dir, clock, .. } = node;
+    let outgoing = AccountId(seq.key.address());
+    let domain = crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault };
+    drop(seq);
+    let entries = log_entries(&dir);
+    let last = (*checkpoints(&entries).last().expect("a checkpoint")).clone();
+    let segments = Node::config(&dir, &clock, None).segment_commands;
+    let mut follower =
+        crate::standby::Follower::open(&dir, segments, domain, outgoing, [outgoing].into(), None, |_| {}).unwrap();
+    let tip_seq = follower.replica().last_seq().expect("a copy");
+    assert!(tip_seq > last.seq, "the copy's tip is past its last checkpoint");
+    // A root the promotion keeps at a seq past the checkpoint, taken as the replica stands there.
+    assert!(follower.want_root(tip_seq));
+    let tip = follower.state_root();
+    assert_eq!(tip, B256::from(replay_trusted(&entries).expect("the log replays").engine.state_root()));
+    let standby = Arc::new(EnclaveKey::generate());
+    let parent = crate::log::CheckpointParent { has_checkpoint: true, seq: last.seq, root: last.root.parse().unwrap() };
+    let log = follower.into_promoted_log(Some(parent), AccountId(standby.address()), None).unwrap();
+    let (withdrawals, signed) = mpsc::unbounded_channel();
+    let cfg = SequencerConfig { checkpoint_parent: parent, ..Node::config(&dir, &clock, None) };
+    let mut seq = Sequencer::recover_from(log, cfg, standby, broadcast::channel(4096).0, withdrawals).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let running = Node { seq, dir, clock, gate: None, signed }.run(Vec::new());
+    assert_at(running.account_proof(TRADER).await, &last);
+    running.stop().await.ended.expect("the sequencer drains");
+}
+
 #[tokio::test]
 async fn after_a_discarding_activation_proofs_wait_for_its_checkpoint_to_be_durable() {
     let mut node = Node::new("roots-read-discard", None);

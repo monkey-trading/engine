@@ -104,9 +104,10 @@ impl LiveReplay {
         crate::sequencer::roots::root_beside_kept(&mut self.replay.engine)
     }
 
-    /// Takes the state root as the entries applied so far leave it, as the command at `seq`'s.
+    /// Takes the state root as the entries applied so far leave it, as the command at `seq`'s, beside the last
+    /// checkpoint's version (`tip_root`).
     pub(super) fn take_root(&mut self, seq: u64) {
-        let root = B256::from(self.replay.engine.state_root());
+        let root = self.tip_root();
         self.rooted.taken.insert(seq, root);
     }
 }
