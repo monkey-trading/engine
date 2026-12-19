@@ -56,7 +56,8 @@ fn an_exit_read_proves_at_the_vaults_exit_checkpoint_while_a_newer_one_is_releas
     let account = trader(1);
     run.take(Op::Release, &mut Coverage::default()).unwrap();
     let exit_seq = run.released.expect("the first checkpoint is released");
-    let latest = |exit_seq| LatestCheckpoint { seq: 0, claimable: true, payable_from: None, exit_seq };
+    let latest =
+        |exit_seq| LatestCheckpoint { seq: 0, claimable: true, payable_from: None, exit_seq, past_window: None };
     // The vault names the first checkpoint as the exit's, then later ones are committed and released.
     run.state.take(Message::Work(Work::Accept(latest(Some(exit_seq)))));
     for _ in 0..2 {
@@ -123,6 +124,7 @@ fn at_the_most_kept_the_exits_own_checkpoint_stays() {
         claimable: true,
         payable_from: None,
         exit_seq: Some(exit_seq),
+        past_window: None,
     })));
     for _ in 0..MAX_KEPT + 2 {
         run.command(1, trader(2));

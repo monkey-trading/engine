@@ -10,7 +10,7 @@
 //! in the order the sequencer sent them, so the roots are those an inline engine computes.
 
 mod claims;
-pub use claims::ClaimAnswer;
+pub use claims::{ClaimAnswer, Later};
 pub(crate) mod protocol;
 mod state;
 

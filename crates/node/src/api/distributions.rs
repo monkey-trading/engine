@@ -43,6 +43,7 @@ mod tests {
 
     use super::*;
     use crate::api::tests::api_state;
+    use crate::sequencer::Later;
 
     const STAKER: AccountId = AccountId([7; 20]);
 
@@ -80,6 +81,10 @@ mod tests {
             newest_entitled: UsdcUnits(9_000),
             claimable: true,
             payable_from: Some(1_800_003_600),
+            later: Some(Later {
+                proof: DistributionProof { seq: 12, entitled: UsdcUnits(9_000), ..proof.clone() },
+                payable_from: Some(1_800_007_200),
+            }),
         };
         let (status, body) = get(Some(answer)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -89,6 +94,10 @@ mod tests {
         assert_eq!(
             (&body["accepted_seq"], &body["newest_seq"], &body["claimable"], &body["payable_from"]),
             (&json!(10), &json!(12), &json!(true), &json!(1_800_003_600))
+        );
+        assert_eq!(
+            (&body["later"]["proof"]["seq"], &body["later"]["payable_from"]),
+            (&json!(12), &json!(1_800_007_200))
         );
         assert_eq!(serde_json::from_value::<ClaimAnswer<DistributionProof>>(body).unwrap().proof, proof);
     }

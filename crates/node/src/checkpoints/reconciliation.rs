@@ -98,11 +98,25 @@ impl<R: CheckpointChain> Poster<R> {
                 debug!("the exit's checkpoint could not be read: {error:#}");
                 None
             });
-            anyhow::Ok(Some(LatestCheckpoint { seq, claimable, payable_from, exit_seq }))
+            let past_window = match exit_seq {
+                Some(past) if self.claims_open_at(&at, past).await => {
+                    self.claim_window(&at, past).await.map(|ended| (past, ended))
+                }
+                _ => None,
+            };
+            anyhow::Ok(Some(LatestCheckpoint { seq, claimable, payable_from, exit_seq, past_window }))
         };
         read.await.unwrap_or_else(|error| {
             debug!("the vault's latest checkpoint could not be read: {error:#}");
             None
+        })
+    }
+
+    /// Whether a claim can prove against the checkpoint `seq` at `at`; a failed read counts as no, and says so at debug.
+    async fn claims_open_at(&self, at: &crate::checkpoints::Observation, seq: u64) -> bool {
+        self.chain.claims_open(at, seq).await.unwrap_or_else(|error| {
+            debug!("whether a claim can prove against checkpoint {seq} could not be read: {error:#}");
+            false
         })
     }
 

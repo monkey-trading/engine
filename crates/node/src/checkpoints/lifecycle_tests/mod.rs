@@ -43,6 +43,8 @@ struct Chain {
     /// The checkpoint the exit proves against, and whether the next read of it fails.
     exit_checkpoint: Arc<Mutex<Option<u64>>>,
     exit_fail: Arc<Mutex<bool>>,
+    /// The checkpoints no claim can prove against: another signer epoch's.
+    claims_closed: Arc<Mutex<Vec<u64>>>,
 }
 
 /// Each read of the store's times: its block and the seqs it named.
@@ -106,6 +108,10 @@ impl CheckpointChain for Chain {
     async fn checkpoint_times(&self, at: &LifecycleEvidence, seqs: &[u64]) -> anyhow::Result<Vec<CheckpointTimes>> {
         self.time_reads.lock().unwrap().push((at.block_hash, seqs.to_vec()));
         self.read_times(&self.times_fail, seqs)
+    }
+
+    async fn claims_open(&self, at: &Observation, seq: u64) -> anyhow::Result<bool> {
+        Ok(!at.state.signer_retired() && !self.claims_closed.lock().unwrap().contains(&seq))
     }
 
     async fn exit_checkpoint(&self, _: &Observation) -> anyhow::Result<Option<u64>> {

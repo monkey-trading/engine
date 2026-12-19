@@ -179,6 +179,10 @@ pub struct LatestCheckpoint {
     /// The checkpoint the vault's exit proves against: its `exitSeq` once the exit has started, before it the latest
     /// checkpoint past its challenge window; none when there is none, the read failed, or the adapter has no store.
     pub exit_seq: Option<u64>,
+    /// The newest checkpoint past its challenge window that a claim can prove against, with when that window ended
+    /// in Unix seconds: from it the vault pays a claim proven against it, whatever checkpoints followed. None when
+    /// there is none, no claim can prove against it under the signer in force, or its time could not be read.
+    pub past_window: Option<(u64, u64)>,
 }
 
 /// Latest inclusion is progress; only final custody-policy state authorizes signature release.

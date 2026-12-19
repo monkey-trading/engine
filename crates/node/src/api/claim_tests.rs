@@ -61,8 +61,17 @@ async fn next_checkpoint(node: &Node) {
 /// Tells the sequencer the vault's latest checkpoint is the one at `seq`, whose challenge window ends at
 /// `window_end(seq)`, as the poster does.
 async fn vault_accepts(node: &Node, seq: u64) {
-    report_latest(node, LatestCheckpoint { seq, claimable: true, payable_from: Some(window_end(seq)), exit_seq: None })
-        .await;
+    report_latest(
+        node,
+        LatestCheckpoint {
+            seq,
+            claimable: true,
+            payable_from: Some(window_end(seq)),
+            exit_seq: None,
+            past_window: None,
+        },
+    )
+    .await;
 }
 
 /// The end of the challenge window `vault_accepts` reports for the checkpoint at `seq`.
@@ -214,8 +223,11 @@ async fn a_change_of_signer_ends_what_is_claimable_until_the_next_one_records_a_
     let newest = *checkpoints(&node).last().unwrap();
 
     // The signer that recorded the vault's latest is replaced or retired.
-    report_latest(&node, LatestCheckpoint { seq: accepted, claimable: false, payable_from: None, exit_seq: None })
-        .await;
+    report_latest(
+        &node,
+        LatestCheckpoint { seq: accepted, claimable: false, payable_from: None, exit_seq: None, past_window: None },
+    )
+    .await;
     let (_, body) = node.get(&route(trader)).await;
     assert_eq!(proof_of(&body).seq, newest, "the old epoch's root is no longer served");
     assert_eq!((body["accepted_seq"].clone(), body["claimable"].clone()), (Value::Null, json!(false)));

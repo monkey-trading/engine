@@ -101,11 +101,16 @@ impl Scenario {
     async fn distribution_proof_at_latest(&self, account: AccountId) -> DistributionProof {
         let body = self.answer_at_latest(&format!("/v1/accounts/{account}/distributions")).await;
         let answer = serde_json::from_value::<crate::sequencer::ClaimAnswer<DistributionProof>>(body).unwrap();
-        let proof = answer.proof;
+        // The answer's own proof is the newest one past its window, which the vault pays now; the latest checkpoint's, when
+        // it is newer, comes beside it, and is the one these scenarios claim once its window has passed.
+        let (proof, ends) = match answer.later {
+            Some(later) => (later.proof, later.payable_from),
+            None => (answer.proof, answer.payable_from),
+        };
         assert_eq!(proof.root, self.view(self.vault, latestRootCall {}).await, "the proof is for the posted root");
         let payable_from = self
             .view(crate::checkpoints::store::address(AccountId(self.vault.into())), payableFromCall { seq: proof.seq });
-        assert_eq!(answer.payable_from, Some(payable_from.await.to()), "the answer names when its window ends");
+        assert_eq!(ends, Some(payable_from.await.to()), "the answer names when its window ends");
         proof
     }
 
