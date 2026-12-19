@@ -176,9 +176,10 @@ The [launch-caps study](../launch-caps/README.md#paired-positions-across-unprice
 attack from the [rogue-operator study](../rogue-operator/README.md) under the launch rules. In that
 attack, pairs of positions are opened ahead of a market that the operator leaves unpriced.
 
-Under the launch rules, the launch-caps study measures a house loss of $12.9M to $18.2M for this
-attack, over the four stress hours of 10 October 2025. The figure depends on the tier and the
-closing level. That loss stays inside the junior equity.
+Under the launch rules, the largest house loss that the launch-caps study measures for this attack
+is $12.9M to $18.2M, over the four stress hours of 10 October 2025. The largest loss depends on the
+volume tier of the attacking accounts, 2 or 3. It also depends on the stress level at which the
+losing positions close. That loss stays inside the junior equity.
 
 For a worse event, the table above gives a holder's loss. The notes then recover as the house does.
 
@@ -333,8 +334,8 @@ junior = junior - paid
 A note is worth `min(1, max(0, NAV) / claims)`. A note therefore loses value only when the junior
 equity is negative. It then loses the shortfall as a share of the claims. The tranche starts at the
 floor with every claim outstanding. That is the worst case for the coupon, because the coupon is
-then paid on every claim from the first day. Each simulated year joins four 90-day paths, drawn at
-random from a run's paths. The study builds 20,000 such years.
+then paid on every claim from the first day. Each chained year joins four 90-day paths, drawn at
+random from a run's paths. The study builds 20,000 chained years from each run.
 
 The run records each path's lowest hourly NAV once. The study therefore measures how far that hourly
 low fell below the path's lowest end-of-day NAV. It subtracts that fall from the path's deepest
@@ -359,10 +360,11 @@ Farming costs use `calib.carrot.farming_cost_bps` from the spread calibration. T
 on each fill, and the profit fee on the winning leg's expected gain over a 60-second hold, at the
 launch fee curve.
 
-A market's annualised volatility gives two readings of its one-second volatility. One spreads it
-over every second of the calendar year. The other spreads it over the seconds when the market is
-open. A market that is open fewer hours moves more in each open second, so the first reading is the
-smaller. The study uses the first reading, which gives the lower farming cost.
+A market's annualised volatility gives two readings of its one-second volatility. The first reading
+spreads the annualised volatility over every second of the calendar year. The second reading spreads
+it over the seconds when the market is open. A market that is open fewer hours moves more in each
+open second, so the first reading is the smaller. The study uses the first reading, which gives the
+lower farming cost.
 
 ## Data and sources
 
