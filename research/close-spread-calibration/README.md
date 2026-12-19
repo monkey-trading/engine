@@ -25,8 +25,10 @@ one hundredth of one percent, the proposed ceilings are as follows:
 - 23 to 27 bps on shares.
 
 The measured pricing risk sets the ceilings of three markets, BTC-USD, ETH-USD and SOL-USD. The
-other 31 markets have their ceiling at their floor. [The floor](#the-floor) defines a market's
-floor. [results/report.md](results/report.md) gives every market's figures.
+other 31 markets have their ceiling at their floor. A market's floor is the most that the launch
+settings can charge for closing a position in the market's first spread band, rounded up to a whole
+basis point. [The floor](#the-floor) gives the detail. [results/report.md](results/report.md) gives
+every market's figures.
 
 ## Terms
 
@@ -111,14 +113,14 @@ recommends:
 - The engine keeps the ceilings in a registry of their own, apart from each market's listing.
   Relisting a market can therefore neither replace nor raise its ceiling.
 - When the charge for closing a position would exceed the ceiling, the engine charges the ceiling
-  instead, rounded down to the ceiling exactly. The engine applies this clamp before it checks that
+  instead, rounded down to a whole raw unit. The engine applies this clamp before it checks that
   the spread stays below the price. Closing a position therefore always has a price.
 - The engine rejects a trade that reverses a position when the trade's blended spread exceeds the
   ceiling. The blended spread covers the part that closes and the part that opens. Closing the
   position on its own stays possible.
 - The engine rejects a ceiling below the market's launch charge for closing. After launch, a ceiling
-  can only be lowered. The operator signs the change, and the log records it at least seven days
-  before it takes effect.
+  can only be lowered. A lower ceiling takes effect only through a signed adoption, or a passed
+  vote, that the log records at least seven days before it applies.
 
 The study priced a grid of reversals for each market and stress level. A reversal closes a long
 position and opens a short position. The grid has 6 position sizes and 4 sizes of the new short
@@ -139,16 +141,16 @@ That would put 13 of the 34 markets above the 30% limit, and cost up to 70% of a
 the strictest value, 17 bps, 30 markets would need more than they could charge.
 
 The rounding of the clamp is small. At an index price of 0.65 units, one raw unit is 0.000015 bp. A
-seeded search of 20,000 positions closed outright found at most 1 raw unit above the ceiling. At the
-strictest ceiling, 17 bps, rounding down to the ceiling makes closing free only below an index of
-589 raw units. `rounding` in `results/ceilings.json` gives the detail.
+seeded search of 20,000 positions closed outright found the engine's rounded-up charge at most 1 raw
+unit above the exact charge. At the strictest ceiling, 17 bps, rounding the ceiling's charge down to
+a whole raw unit makes closing free only below an index of 589 raw units. `rounding` in
+`results/ceilings.json` gives the detail.
 
 ## Method
 
-The study reads the launch settings at commit
-[41a9ef4a52cb26ac592c5a0e372f610d8d1ba067](https://github.com/monkey-trading/engine/commit/41a9ef4a52cb26ac592c5a0e372f610d8d1ba067),
-and prices reversals as protocol version V52 does. A protocol version is a numbered set of the
-engine's rules ([version list](../../crates/core/src/protocol/versions.rs)).
+The study reads the launch genesis in the repository, checked against its recorded digest
+`INVENTORY_SHA256`, and prices reversals as protocol version V52 does. A protocol version is a
+numbered set of the engine's rules ([version list](../../crates/core/src/protocol/versions.rs)).
 
 ### The need
 
@@ -362,12 +364,13 @@ never fills forward, suppresses a gap or salvages part of a batch.
 - The sweep margins each position at its market's normal margin across every gap. The engine does
   the same, because no launch market carries a weekend margin. A gap across a weekend therefore
   leaves the house as much bad debt as the sweep shows.
-- The house-loss trigger raises a market's stress level when the house's loss over the last day
-  passes a threshold. It changes no stress level's spread, so the floor's widest stress minimum is
+- The house-loss trigger moves a market to the top stress level, level 2, sooner than the other
+  triggers would. It changes no stress level's spread, so the floor's widest stress minimum is
   unaffected.
 - Each volume tier's margin floor raises the initial requirement for opening a position. It changes
   no spread on closing and no close-out level, so the sweep's results hold under it. Both the
-  trigger and the margin floors are in the pinned inventory.
+  trigger and the margin floors are in the pinned inventory. No result of the study changes with
+  either setting.
 - No historical calibration guarantees future outcomes. A market with too thin a sample, or no
   bootstrap interval, would be blocked: the study would propose no ceiling for it, and would take no
   value from another market. No market is blocked in this sample.
