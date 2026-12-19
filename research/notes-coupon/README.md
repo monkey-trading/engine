@@ -1,19 +1,21 @@
 <!-- prose-check -->
 # Senior notes: coupon, tier boosts and cut notice
 
-Senior notes lend USDC to the house for a coupon. The junior equity is the house's net asset value
-(NAV) above what the notes are owed. It belongs to MONKEY's stakers, and every daily distribution
-leaves it at the $30.5M liquidity floor. The notes take losses only after the junior equity is gone.
+The house is the account that takes the other side of every trade. Senior notes lend USDC to the
+house for a coupon. The junior equity is the house's net asset value (NAV) above what the notes are
+owed. It belongs to MONKEY's stakers, and every daily distribution leaves it at the $30.5M liquidity
+floor. The notes take losses only after the junior equity is gone.
 
-This study proposes the three values that the trading server's genesis leaves open:
+The production genesis, `config/production-genesis.toml`, is the configuration that the trading
+server starts from. This study proposes three of the notes' terms in it:
 
 - the coupon;
 - the boost that each volume tier adds to the coupon;
 - the cut notice, the notice before a change that is worse for holders applies.
 
-The study proposes a coupon of 6% a year, tier boosts of 0, 1, 28 and 289 bps of the coupon, and a
-cut notice of 56 days. Every value here is proposed, and `results/proposal.toml` holds them in the
-genesis's format. The trading server's genesis is unchanged.
+A basis point (bps) is one hundredth of one percent. The study proposes a coupon of 6% a year, tier
+boosts of 0, 1, 28 and 289 bps of the coupon, and a cut notice of 56 days. The production genesis
+sets these values. `results/proposal.toml` holds them in the genesis's format.
 
 | Value | Proposed | In the genesis |
 |---|---|---|
@@ -50,10 +52,10 @@ genesis's format. The trading server's genesis is unchanged.
 
 ## Results
 
-A basis point (bps) is one hundredth of one percent. k is the notes' claims as a multiple of the
-junior equity. The launch design is k = 3, so the claims are at most $91.5M over a $30.5M floor. A
-held-back day is a day on which the junior equity ends below the floor, so that the epoch close
-distributes nothing. Each table named below is in `results/report.md`.
+k is the notes' claims as a multiple of the junior equity. The launch design is k = 3, so the claims
+are at most $91.5M over a $30.5M floor. A held-back day is a day on which the junior equity ends
+below the floor, so that the epoch close distributes nothing. Each table named below is in
+`results/report.md`.
 
 ### The coupon
 
@@ -143,10 +145,10 @@ the notes lose, so a loss to the house shares between the floor and the notes li
 | $91.5M | 66.7% | 33.3% |
 | $122.0M | 100.0% | 0.0% |
 
-The largest house loss that another study here measures is $12.9M to $18.2M, over the four stress
-hours of 10 October 2025. It comes from pairs of positions opened ahead of a market that the
-operator leaves unpriced. It stays inside the junior equity. A worse event takes a holder's loss
-from the table, and the notes then recover as the house does.
+The largest house loss that the [rogue-operator study](../rogue-operator/README.md) measures is
+$12.9M to $18.2M, over the four stress hours of 10 October 2025. It comes from pairs of positions
+opened ahead of a market that the operator leaves unpriced. It stays inside the junior equity. A
+worse event takes a holder's loss from the table, and the notes then recover as the house does.
 
 ### Tier boosts
 
@@ -177,9 +179,12 @@ guard allows:
 | $1M | 106 | 2,652 | 10,000 |
 
 The guarantee holds only for the terms the study runs. A vote may raise k to 5, or the coupon to its
-20% bound. Such a vote applies at once, because a change that helps holders waits for no notice. It
-enlarges the largest holding, or the extra coupon on it. The proposed boosts are then no longer safe
-against a holder of the whole tranche:
+maximum of 20%. A vote that raises the coupon applies at once, because a change that helps holders
+waits for no notice. A vote that raises k is worse for holders, so it waits out the cut notice.
+
+Raising k enlarges the largest holding, and raising the coupon enlarges the extra coupon on a
+holding. After either change, the proposed boosts are no longer safe against a holder of the whole
+tranche:
 
 | Terms | Tier 1 | Tier 2 | Tier 3 |
 |---|---|---|---|
@@ -193,19 +198,19 @@ tranche profits from farming tier 3 by the difference.
 Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3 have the shape of the emissions boosts. They
 are worth farming above holdings of $0.1M, $1.1M and $5.3M.
 
-The proposed boosts are small, and the reason to start there is the direction of the vote. A boost
-raised by a vote applies at once, and a boost cut waits out the cut notice. The table can therefore
-be raised once the tranche is spread over many holders and no single holding is large.
+The proposed boosts start small for a reason. A vote that raises a boost applies at once, while a
+vote that cuts a boost waits out the cut notice. The table can therefore be raised once the tranche
+is spread over many holders and no single holding is large.
 
 If every claim sat at tier 3, the boosts would cost the stakers $159k a year. That is 0.07% of their
 distributions at the target client's flow at tier 0.
 
 ### The cut notice
 
-A change that is worse for holders applies seven days after its vote is logged, then waits the cut
-notice, and no less than the last queued redemption is due. A redemption is due 28 days after it is
-asked for. A holder who asks within `7 + cut - 28` days of the vote being logged is therefore paid
-before the change applies.
+A change that is worse for holders takes effect when the cut notice has run, counted from seven days
+after its vote is logged. It never takes effect before the last redemption already queued is due. A
+redemption is due 28 days after it is asked for. A holder who asks within `7 + cut - 28` days of the
+vote being logged is therefore paid before the change applies.
 
 | Cut notice | Days to ask after the vote is logged | Shortfall if the house earns nothing meanwhile |
 |---|---|---|
@@ -226,6 +231,11 @@ The longest run of held-back days in the study, 20 days, is shorter than the not
 by a dip would therefore apply after the dip had healed.
 
 ## Method
+
+The results were computed at commit
+[66a44ebc7](https://github.com/monkey-trading/engine/commit/66a44ebc7), at protocol version V96
+([version list](../../crates/core/src/protocol/versions.rs)). The notes need protocol version V95 or
+later.
 
 ### The house
 
@@ -304,7 +314,7 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 ## Data and sources
 
 - The genesis (`config/production-genesis.toml`): the markets, spread bands, exposure caps, volume
-  tiers and the notes' placeholders. The liquidity floor is
+  tiers and the notes' terms. The liquidity floor is
   `ops/runbooks/production-deployment.toml`'s. The notes' bounds and rules are
   `crates/core/src/notes/`'s, and a test holds the bounds read here to it.
 - These are all read in place:
@@ -338,10 +348,15 @@ the year, which is the smaller of the two readings and so the cheaper to farm.
 
 ## Re-running
 
-From a virtualenv outside the repository with `requirements.txt`, in this directory:
+The scripts need Python 3.12 or newer. From the repository root, create a virtual environment
+outside the repository and install the requirements. Then run the stages in this directory:
 
 ```shell
-python -I run.py sim          # about two hours on three workers, under nice
+python3 -m venv ../notes-coupon-venv
+. ../notes-coupon-venv/bin/activate
+pip install -r research/notes-coupon/requirements.txt
+cd research/notes-coupon
+nice python -I run.py sim     # about two hours on three workers
 python -I run.py tranche
 python -I run.py income
 python -I run.py boost
@@ -349,6 +364,10 @@ python -I run.py notice
 python -I run.py report
 python -I -m pytest tests
 ```
+
+`sim` saves the house simulation's runs in `data/`. `tranche`, `income`, `boost` and `notice` write
+`results/tranche.json`, `results/income.json`, `results/boost.json` and `results/notice.json`.
+`report` writes `results/report.md` and `results/proposal.toml`, and the tests then pass.
 
 `sim` skips a run that `data/` already holds and `--only` limits it to runs whose names start with a
 given prefix. Every stage is deterministic, and each run's manifest in `data/` names its inputs.
