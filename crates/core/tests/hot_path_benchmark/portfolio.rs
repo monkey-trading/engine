@@ -333,6 +333,7 @@ fn list_shares(h: &mut Harness, spec: &Spec) {
             state["close_spread_ceilings"][common::AAPL.to_string()].clone();
     }
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
 }
 
 /// `count` accounts, each a copy of one client holding `spec`'s positions with its equity set by
@@ -409,6 +410,7 @@ pub(super) fn build(spec: &Spec, count: usize, standing: Standing) -> (Engine, T
 
 fn load_state(state: serde_json::Value) -> Engine {
     let mut engine: Engine = serde_json::from_value(state).expect("benchmark fixture");
+    engine.recount_holders();
     engine.restore_indexes();
     engine
 }
@@ -416,6 +418,7 @@ fn load_state(state: serde_json::Value) -> Engine {
 /// A fresh copy of a fixture `build` serialised, with its indexes built.
 fn load(bytes: &[u8]) -> Engine {
     let mut engine: Engine = serde_json::from_slice(bytes).expect("benchmark fixture");
+    engine.recount_holders();
     engine.restore_indexes();
     engine
 }

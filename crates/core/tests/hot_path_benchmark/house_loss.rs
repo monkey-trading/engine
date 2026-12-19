@@ -103,6 +103,7 @@ fn fixture(version: ProtocolVersion) -> Harness {
     top["trigger"] = if version >= ProtocolVersion::V62 { json!({"house_loss": "0"}) } else { json!(null) };
     levels.as_array_mut().expect("levels").push(top);
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     h.engine.restore_indexes();
     if version >= ProtocolVersion::V62 {
         let result = h.engine.house_nav() - Fixed::from_int(1_000_000);
@@ -113,6 +114,7 @@ fn fixture(version: ProtocolVersion) -> Harness {
         let mut state = serde_json::to_value(&h.engine).expect("fixture encoding");
         state["house_loss"] = json!({"slots": slots});
         h.engine = serde_json::from_value(state).expect("benchmark fixture");
+        h.engine.recount_holders();
         h.engine.restore_indexes();
     }
     h.engine.state_root();

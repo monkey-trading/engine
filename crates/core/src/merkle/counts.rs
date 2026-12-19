@@ -132,23 +132,11 @@ impl Engine {
         }
     }
 
-    /// From `V113`'s activation: sets each market's holders from the indexes of positions and bets, which touches every
-    /// market, so each leaf takes its new encoding; records the peaks of each market that has any, for their own leaf;
-    /// gives sequence 0 to levels set before `V112`; and starts the walk over the accounts with orders, markouts or
-    /// bets, if any has some.
+    /// From `V113`'s activation: sets each market's holders from the accounts, which touches every market, so each leaf
+    /// takes its new encoding; records the peaks of each market that has any, for their own leaf; gives sequence 0 to
+    /// levels set before `V112`; and starts the walk over the accounts with orders, markouts or bets, if any has some.
     pub(crate) fn start_witness_leaves(&mut self) {
-        let holders: BTreeMap<MarketId, u32> = self
-            .hot_indexes
-            .as_ref()
-            .expect("an activation rebuilds the derived indexes")
-            .holders
-            .iter()
-            .map(|(market, held)| (*market, u32::try_from(held.len()).expect("a market's holders are counted")))
-            .collect();
-        for (id, market) in self.markets.iter_mut() {
-            let bets = u32::try_from(market.binary_holders.len()).expect("a market's holders are counted");
-            market.holders = holders.get(id).copied().unwrap_or(0) + bets;
-        }
+        self.set_holders();
         let peaked = self.peaked_markets();
         self.changed.peaks.extend(peaked);
         // Every levels carries its sequence from here, so one form of them hashes to its leaf (`levels_bound`): levels
@@ -169,6 +157,28 @@ impl Engine {
         }
         let any = (*self.accounts).keys().any(|account| !self.account_counts(*account).is_zero());
         self.counts_walk = any.then_some(CountsWalk { through: None });
+    }
+
+    /// Test support, from `V113`: sets each market's holder count from the accounts, for a state a test built by
+    /// editing an engine's encoding, whose counts nothing kept.
+    #[doc(hidden)]
+    pub fn recount_holders(&mut self) {
+        if self.protocol_version >= ProtocolVersion::V113 {
+            self.set_holders();
+        }
+    }
+
+    /// Sets each market's holders to the accounts holding a position in it or, in a binary market, its contracts.
+    fn set_holders(&mut self) {
+        let mut holders: BTreeMap<MarketId, u32> = BTreeMap::new();
+        for acct in (*self.accounts).values() {
+            for market in acct.positions.keys().chain(acct.binaries.keys()) {
+                *holders.entry(*market).or_default() += 1;
+            }
+        }
+        for (id, market) in self.markets.iter_mut() {
+            market.holders = holders.get(id).copied().unwrap_or(0);
+        }
     }
 }
 

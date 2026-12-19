@@ -109,6 +109,7 @@ fn with_client(version: ProtocolVersion, floor_bps: i64, equity: Fixed) -> (Harn
     state["eligibility"][&key] = state["eligibility"][address(0)].clone();
     let mut h = genesis_with_grid(version, pairs(floor_bps), 0, 0);
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     h.engine.restore_indexes();
     h.ts = h.engine.now();
     // The harness numbers a command by its log's length: stand in for the commands the book was built by.
