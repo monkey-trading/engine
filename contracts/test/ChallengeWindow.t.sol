@@ -131,6 +131,49 @@ contract ChallengeWindowTest is WithdrawalTest {
         _withdraw(1, 100e6, 11, approval);
     }
 
+    /// A withdrawal pause, which waiting for a window or the cap does not end, is named before them: a valid claim
+    /// inside its checkpoint's window, and one past the full cap, is refused for the pause, and pays once it is lifted.
+    function test_aPauseIsNamedBeforeAClaimsWindowAndTheCap() public {
+        uint256 big = _approvalLeaf(0, 100_000e6);
+        uint256 claim = _distributionLeaf(50e6);
+        bytes32[] memory proof = TreeBuilder.proof(keys, values, claim);
+        address[] memory targets = new address[](1);
+        targets[0] = address(vault);
+        bytes[] memory pause = new bytes[](1);
+        pause[0] = abi.encodeCall(Vault.setPauses, (false, true));
+        bytes32 salt = _scheduleBatch(targets, pause);
+        uint256 paused = block.timestamp + GOVERNANCE_DELAY;
+
+        // Checkpoint 10 is past its window and young, a withdrawal against it fills the cap, and checkpoint 11 is
+        // inside its window when the pause takes effect.
+        vm.warp(paused - 2 * CHALLENGE_WINDOW);
+        _postTree(10);
+        uint256 uncappedFrom = block.timestamp + YOUNG_FOR;
+        vm.warp(paused - CHALLENGE_WINDOW);
+        _withdraw(0, 100_000e6, 10, big);
+        assertEq(store.youngCapRoom(), 0);
+        vm.warp(paused - CHALLENGE_WINDOW / 2);
+        _postTree(11);
+        vm.warp(paused);
+        vm.expectRevert(abi.encodeWithSelector(Vault.YoungCheckpointCapReached.selector, uint64(10), uncappedFrom));
+        vault.claimDistribution(staker, 50e6, 10, proof);
+        bytes memory open =
+            abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(11), paused + CHALLENGE_WINDOW / 2);
+        vm.expectRevert(open);
+        vault.claimDistribution(staker, 50e6, 11, proof);
+
+        _executeBatch(targets, pause, salt);
+        assertTrue(vault.withdrawalsPaused());
+        vm.expectRevert(Vault.WithdrawalsPaused.selector);
+        vault.claimDistribution(staker, 50e6, 10, proof);
+        vm.expectRevert(Vault.WithdrawalsPaused.selector);
+        vault.claimDistribution(staker, 50e6, 11, proof);
+
+        _govern(address(vault), abi.encodeCall(Vault.setPauses, (false, false)));
+        assertEq(vault.claimDistribution(staker, 50e6, 11, proof), 50e6);
+        assertEq(usdc.balanceOf(staker), 50e6);
+    }
+
     function test_anOlderCheckpointPastItsWindowPaysWhileANewerIsInsideItsOwn() public {
         uint256 first = _approvalLeaf(0, 1e6);
         uint256 second = _approvalLeaf(1, 1e6);

@@ -735,8 +735,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// `checkpointSeq` (see `claimRoot`), counting against the cap while that checkpoint is young
     /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`. It names, in this
     /// order, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`, `NothingToClaim`,
-    /// `ChallengeWindowOpen` and `YoungCheckpointCapReached`: every refusal no wait ends before the two that waiting
-    /// does.
+    /// `WithdrawalsPaused`, `ChallengeWindowOpen` and `YoungCheckpointCapReached`: every refusal no wait ends before
+    /// the two that waiting does.
     /// @return amount The USDC base units paid.
     function claimDistribution(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -749,6 +749,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         if (!_proves(root, key, keccak256(abi.encode(entitled)), siblings)) revert InvalidEntitlementProof();
         uint256 claimed = distributionsClaimed[account];
         if (entitled <= claimed) revert NothingToClaim(entitled, claimed);
+        if (withdrawalsPaused()) revert WithdrawalsPaused();
         amount = entitled - claimed;
         _spend(checkpointSeq, amount);
         distributionsClaimed[account] = entitled;
