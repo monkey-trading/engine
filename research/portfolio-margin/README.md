@@ -517,23 +517,27 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 
 ## Re-running
 
-To reproduce the results, first check out the commit that [Method](#method) names. The study reads
-each market's weekend margin from `config/production-genesis.toml`, which at that commit sets
-weekend margins.
+Use a virtualenv with `requirements.txt` installed and Python 3.12 or newer. Run every command in
+this directory, under `nice`.
+
+To reproduce the results from the committed inputs, first check out the commit that
+[Method](#method) names. The study reads each market's weekend margin from
+`config/production-genesis.toml`, which at that commit sets weekend margins. Then run the stages:
 
 ```shell
 git checkout b909ef39a
+python -I run.py all          # horizon, comove, groups, coverage, checks, outage, proposal, cadence (about 5 minutes)
+python -I run.py sensitivity  # the groups stage at six standards (about 25 minutes)
+python -I -m pytest tests
 ```
 
-From a virtualenv with `requirements.txt` installed, using Python 3.12 or newer, run these commands
-in this directory, under `nice`:
+To refresh the inputs, run these two stages before `all`. `fetch` pulls the daily history again,
+and `derive` rewrites the committed `data/derived/daily_logclose.csv`. The results then follow the
+new data:
 
 ```shell
 python -I run.py fetch        # re-pulls the daily history (public sources; FRED by curl with `cosd`)
 python -I run.py derive       # data/derived/daily_logclose.csv
-python -I run.py all          # horizon, comove, groups, coverage, checks, outage, proposal, cadence (about 5 minutes)
-python -I run.py sensitivity  # the groups stage at six standards (about 25 minutes)
-python -I -m pytest tests
 ```
 
 Four of the modules in `pm/` hold the study's main parts:
