@@ -238,7 +238,7 @@ impl Sequencer {
             activations,
             command_prefix,
             prefix_ring,
-            points,
+            mut points,
             tip_seal,
             legacy_deposits,
             legacy_approvals,
@@ -253,6 +253,10 @@ impl Sequencer {
             ..
         } = replayed;
         let replayed_last_marks = last_marks;
+        // The tip is the end of the last seal signer's run, where a promotion's anchor may stand: its prefix is kept.
+        if let Some(seq) = engine.last_seq() {
+            points.keep(seq, engine_core::eip712::B256::from(command_prefix));
+        }
         let mut legacy_authorizations = legacy_authorizations;
         if ProtocolVersion::LATEST.supports_deposit_finality() {
             for (key, seq) in

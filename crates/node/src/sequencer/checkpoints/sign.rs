@@ -6,6 +6,19 @@ use engine_core::eip712::B256;
 use crate::log::{Assignment, CheckpointDomain, CheckpointParent, CheckpointV3};
 use crate::sequencer::Sequencer;
 
+/// The points of a checkpoint cannot be computed: the walk holds no prefix at its parent, or retains no point that old.
+#[derive(Debug)]
+pub(in crate::sequencer) struct PointsUnavailable(pub String);
+
+impl std::fmt::Display for PointsUnavailable {
+    /// The reason.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PointsUnavailable {}
+
 /// A signed checkpoint's signatures and, for one the vault takes, its v3 fields.
 pub(super) struct Signed {
     pub signature: String,
@@ -18,7 +31,7 @@ impl Sequencer {
     /// halves of a v3 checkpoint over the digest extending the gate's parent, with its v3 fields; with no vault to
     /// post to, the v1 digest's ECDSA signature alone.
     /// Error cases:
-    /// - the points since the gate's parent are not held (`log::Points::of`)
+    /// - the points since the gate's parent cannot be computed (`PointsUnavailable`, from `log::Points::of`)
     /// - the enclave fails to sign the ML-DSA half
     pub(super) fn checkpoint_signatures(&self, seq: u64, root: &[u8; 32]) -> anyhow::Result<Signed> {
         let Some(gate) = &self.gate else {
@@ -54,7 +67,7 @@ impl Sequencer {
             points: self
                 .points
                 .root(parent, seq, prefix, |at| self.prefixes.prefix_at(at))
-                .with_context(|| format!("the points of checkpoint {seq}"))?,
+                .map_err(|e| anyhow::Error::new(PointsUnavailable(format!("the points of checkpoint {seq}: {e:#}"))))?,
         })
     }
 }

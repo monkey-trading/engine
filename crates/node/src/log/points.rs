@@ -9,7 +9,9 @@
 //! command. Because every checkpoint entry is a point, the points between two checkpoints depend only on the log
 //! between them, whichever checkpoint a later one names as its parent. A parent the log holds no entry for, the
 //! vault's checkpoint a promotion fixed (`replay::unheld`), is no point and starts no counter: its point is the
-//! prefix the log holds at its seq.
+//! prefix the log holds at its seq, which the walk keeps (`Points::keep`) as it passes an anchor and at the last
+//! command of each seal signer's run, where a promotion can fix one, however far the log goes on before the first
+//! checkpoint over it.
 //!
 //! The root: each point's leaf is `keccak256("engine.checkpoint.point.v1" ‖ seq ‖ prefix)`, the leaves are padded
 //! with zero words to a power of two, each node is `keccak256(left ‖ right)`, and the root is
@@ -29,6 +31,22 @@ pub(crate) const POINT_COMMANDS: u64 = 1_000;
 /// The bytes of command entries after the last point that place the next one: 1 MiB.
 pub(crate) const POINT_BYTES: u64 = 1 << 20;
 
+/// How many kept prefixes a walk retains: a seal signer's runs end rarely, so as many as cover years of them.
+const KEPT_CAPACITY: usize = 1_024;
+
+/// A checkpoint's parent has no point and no kept or recent prefix at its seq.
+#[derive(Debug)]
+pub(crate) struct PrefixNotHeld(pub u64);
+
+impl std::fmt::Display for PrefixNotHeld {
+    /// The seq.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no prefix at the parent's seq {}", self.0)
+    }
+}
+
+impl std::error::Error for PrefixNotHeld {}
+
 /// One point: a seq and the cumulative command prefix after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Point {
@@ -44,6 +62,9 @@ pub(crate) struct Points {
     /// The seq from which `points` holds every point; `None` while it holds all of them from the log's start.
     floor: Option<u64>,
     capacity: usize,
+    /// The prefixes kept at seqs that are no point, the latest `KEPT_CAPACITY` of them: what a checkpoint over a
+    /// parent the log holds no entry for needs, beyond the ring of recent prefixes.
+    kept: BTreeMap<u64, B256>,
     /// The commands, and their bytes, since the last point.
     commands: u64,
     bytes: u64,
@@ -57,6 +78,9 @@ pub(crate) struct Points {
 pub(crate) struct CarriedPoints {
     pub from: Option<u64>,
     pub points: Vec<(u64, B256)>,
+    /// The kept prefixes from `from` on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<(u64, B256)>,
 }
 
 impl CarriedPoints {
@@ -80,7 +104,14 @@ impl Points {
 
     /// A walk from the log's start, which has recorded every point.
     pub(crate) fn from_start() -> Self {
-        Self { points: BTreeMap::new(), floor: None, capacity: Self::CAPACITY, commands: 0, bytes: 0 }
+        Self {
+            points: BTreeMap::new(),
+            floor: None,
+            capacity: Self::CAPACITY,
+            kept: BTreeMap::new(),
+            commands: 0,
+            bytes: 0,
+        }
     }
 
     /// A walk from the checkpoint at `seq`, after which the prefix is `prefix`: a start from a snapshot or a
@@ -93,7 +124,12 @@ impl Points {
 
     /// A walk resumed from `carried`, whose last point is a checkpoint's, so the counter starts there.
     pub(crate) fn resumed(carried: &CarriedPoints) -> Self {
-        Self { points: carried.points.iter().copied().collect(), floor: carried.from, ..Self::from_start() }
+        Self {
+            points: carried.points.iter().copied().collect(),
+            floor: carried.from,
+            kept: carried.kept.iter().copied().collect(),
+            ..Self::from_start()
+        }
     }
 
     /// The points from `from` on, or from the log's start when `None`, while the walk holds them all.
@@ -104,7 +140,8 @@ impl Points {
             (Some(_), None) => false,
         };
         let points = self.points.range(from.unwrap_or(0)..).map(|(seq, prefix)| (*seq, *prefix)).collect();
-        held.then_some(CarriedPoints { from, points })
+        let kept = self.kept.range(from.unwrap_or(0)..).map(|(seq, prefix)| (*seq, *prefix)).collect();
+        held.then_some(CarriedPoints { from, points, kept })
     }
 
     /// Takes the command at `seq`, after which the prefix is `prefix`, whose prefix digest hashed `len` bytes.
@@ -113,6 +150,15 @@ impl Points {
         self.bytes = self.bytes.saturating_add(len);
         if self.commands >= POINT_COMMANDS || self.bytes >= POINT_BYTES {
             self.record(seq, prefix);
+        }
+    }
+
+    /// Keeps the prefix after the command at `seq` as one a later checkpoint may need for a parent that is no point:
+    /// not a point, so no counter starts again and no root changes.
+    pub(crate) fn keep(&mut self, seq: u64, prefix: B256) {
+        self.kept.insert(seq, prefix);
+        if self.kept.len() > KEPT_CAPACITY {
+            self.kept.pop_first();
         }
     }
 
@@ -126,7 +172,7 @@ impl Points {
     /// seq gives.
     /// Error cases:
     /// - the points after the parent are not all held: the walk started after it, or retains no point that old
-    /// - the parent is at no point and `prefix_at` gives no prefix at its seq
+    /// - the parent is at no point, kept prefix or recent prefix (`PrefixNotHeld`)
     pub(crate) fn of(
         &self,
         parent: CheckpointParent,
@@ -141,8 +187,8 @@ impl Points {
             }
             true => {
                 ensure!(self.floor.is_none_or(|floor| floor <= parent.seq), "the parent's point is not held");
-                let held = self.points.get(&parent.seq).copied().or_else(|| prefix_at(parent.seq));
-                let prefix = held.ok_or_else(|| anyhow::anyhow!("no prefix at the parent's seq {}", parent.seq))?;
+                let held = self.points.get(&parent.seq).or_else(|| self.kept.get(&parent.seq)).copied();
+                let prefix = held.or_else(|| prefix_at(parent.seq)).ok_or(PrefixNotHeld(parent.seq))?;
                 Point { seq: parent.seq, prefix }
             }
         };

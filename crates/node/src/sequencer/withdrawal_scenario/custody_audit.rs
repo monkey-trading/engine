@@ -41,6 +41,8 @@ pub(super) async fn check(node: &Node) -> anyhow::Result<()> {
             audit(path, None, SealChecks::default(), Some(config.clone()), signer, &[])
         };
         let (_, checks) = replay(&log, key.clone())?;
+        let stored = checks.stored.as_ref().context("a custody audit reads what the vault stored")?;
+        ensure!(stored.matched > 0, "the vault's stored fields matched no v3 checkpoint of the log: {stored}");
         let report = checks.log.context("a signer naming its ML-DSA key gets the ML-DSA check's report")?.to_string();
         ensure!(report.contains(&named) && report.contains(&verdict), "the newest checkpoint's verdict: {report}");
         let refused = replay(&stripped, key).err().context("a stripped half replayed")?;

@@ -154,6 +154,54 @@ fn a_promoted_start_proves_approvals_only_at_a_checkpoint_its_log_holds() {
     }
 }
 
+/// A promoted start whose copy lacks the vault's fixed checkpoint signs its first checkpoint over it even when more
+/// commands than the ring of recent prefixes holds come first, with a points root a replay of the log verifies.
+#[test]
+fn a_promoted_start_signs_over_an_unheld_anchor_past_the_prefix_ring() {
+    let mut node = Node::new("promotion-unheld-ring");
+    let cp = node.approve();
+    let copy = scratch_dir("promotion-unheld-ring-copy");
+    let (manifest, _) = watch::channel(Manifest::default());
+    let mut writer =
+        crate::log::SegmentedLog::open(&copy, |_| Ok(())).unwrap().into_writer(SEGMENT_COMMANDS, manifest).unwrap();
+    // The copy ends at the vault's checkpoint, as a promotion's does, with no entry for it.
+    for entry in log_entries(&node.dir) {
+        if matches!(&entry, LogEntry::Command(command) if command.sequenced.seq > cp.seq) {
+            break;
+        }
+        if !matches!(&entry, LogEntry::Checkpoint(checkpoint) if checkpoint.seq == cp.seq) {
+            writer.append(&entry).unwrap();
+        }
+    }
+    writer.sync().unwrap();
+    drop(writer);
+    let standby = Arc::new(EnclaveKey::generate());
+    let mut promoted = node.promote_from(&copy, &cp, standby.clone());
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    // No checkpoint is signed while the ticks go by, so the first over the anchor comes past the ring.
+    promoted.seq.gate.as_mut().unwrap().health = Some(crate::checkpoints::Health::Diverged);
+    for _ in 0..crate::log::PrefixRing::CAPACITY + 100 {
+        promoted.seq.sequence(Command::Tick).unwrap().expect("admitted");
+    }
+    promoted.seq.gate.as_mut().unwrap().health = Some(crate::checkpoints::Health::Healthy);
+    promoted.seq.checkpoint().unwrap();
+    promoted.seq.flush().unwrap();
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).map(|alert| alert["alert"].clone()).collect();
+    assert!(!paged.iter().any(|alert| alert == "checkpoint_points_unavailable"), "{paged:?}");
+    let held = promoted.last_checkpoint();
+    assert!(held.seq > cp.seq + crate::log::PrefixRing::CAPACITY as u64, "signed past the ring: {}", held.seq);
+    assert_eq!(held.parent.map(|parent| parent.seq), Some(cp.seq), "over the unheld anchor");
+    let attested: std::collections::BTreeSet<_> =
+        [AccountId(node.seq.key.address()), AccountId(standby.address())].into();
+    crate::sequencer::replay_path_with_attested(
+        &copy,
+        Some(node.domain()),
+        attested,
+        crate::log::SealChecks::default(),
+    )
+    .expect("a replay of the promoted log checks the points root over the unheld anchor");
+}
+
 impl Node {
     /// The node `standby` starts as by a promotion that fixed the vault's checkpoint `cp`: from a
     /// copy of this node's log, as a member's replica finishes it under the promoted key.

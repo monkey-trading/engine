@@ -208,6 +208,7 @@ and each episode resolves when its hold clears.
 | --- | --- | --- |
 | `collateral` | No checkpoint was signed at the sequence number in the message, because collateral is not yet validated or has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `custody_prefix` | The custody prefix is waiting for a canonical scan, or a deposit was reversed and the next finalised custody frontier has not yet applied. | Follow [`collateral_pending_deposits`](#collateral_pending_deposits). After `deposit_reversed`, the hold clears at the next finalised frontier. If it does not, follow the `custody_deposits_stalled` and `custody_finality_stalled` rows in [Find the cause](#find-the-cause). |
+| `points` | The checkpoint's prefix points cannot be computed, because the trading server holds no prefix at the checkpoint's parent. Critical `checkpoint_points_unavailable` fires with it, and the trading server keeps sequencing. | Tell the owner, and do not restart the trading server until told: see `checkpoint_points_unavailable` in [Alerts](alerts.md). |
 | `post_diverged` | A checkpoint is not posted while the reconciliation has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `signer_retired` | The vault's signer has been retired. | Follow [The cause is `signer_retired`](#the-cause-is-signer_retired). |
 
@@ -292,8 +293,13 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
      time follows a post held back that long, as by an unfunded relayer or a stalled endpoint, and once the
      finalized block is past the stamp by more than the tolerance, the trading server supersedes the checkpoint
      with Warning `checkpoint_superseded` and signs the next over its parent, so fix what held the post and wait
-     for that. A stamp ahead of block time means the chain's clock or the trading server's trusted time is wrong:
-     compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
+     for that. A handover's or a shutdown's final checkpoint is signed at once, so with finality slower than the
+     tolerance it can be superseded this way after its parent finalizes; its successor's first checkpoint then waits for
+     the next to be signed and posted. A reservation that already holds sixteen superseded calls that may consume its
+     nonce hands it to no further checkpoint: the post fails with "already holds 16 superseded calls" under
+     `checkpoint_post_failed` until the nonce is consumed, so look at the relayer's transactions for it. Only a send
+     the endpoint may have broadcast counts toward the sixteen. A stamp ahead of block time means the chain's clock
+     or the trading server's trusted time is wrong: compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
      follows a signer change: the trading server supersedes the checkpoint the same way once the change is final.
      `StampBeforeParent` should not occur, as each checkpoint's stamp is its last command's: tell the owner.
    - **A revert with `InvalidPqSignature`.** The checkpoint store refused the checkpoint's ML-DSA half. A post whose

@@ -40,6 +40,91 @@ async fn a_stale_checkpoint_is_superseded_before_a_send_and_its_nonce_goes_to_th
     assert!(record.get("superseded").is_none(), "the next reservation is live");
 }
 
+/// A retried post that finds its reservation already marked superseded makes the mark durable before it releases the
+/// work: a reservation that cannot be synced is an error, not `Superseded`, and nothing is released until it can.
+#[tokio::test]
+async fn a_retried_post_syncs_a_superseded_mark_before_it_releases_the_checkpoint() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch_dir("submission-superseded-sync");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir);
+    let stale = signed(10, CheckpointParent::default(), (CHAIN_TIME - STAMP_TOLERANCE - 1) * 1000, 1);
+    assert!(chain.post(&stale).await.unwrap_err().is::<Superseded>());
+    let record = dir.join("checkpoint-submission.json");
+    // A record whose file cannot be opened for its sync stands for one whose sync fails.
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o444)).unwrap();
+    let error = chain.post(&stale).await.unwrap_err();
+    assert!(!error.is::<Superseded>(), "{error:#}");
+    assert!(format!("{error:#}").contains("for sync"), "{error:#}");
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(chain.post(&stale).await.unwrap_err().is::<Superseded>(), "released once it is durable");
+    assert!(server.state.lock().unwrap().sent.is_empty());
+}
+
+/// A reservation keeps every call that may still consume its nonce: past the bound the nonce goes to no further
+/// checkpoint, nothing more is sent, and the newest refused one stays reserved with all the calls before it.
+#[tokio::test]
+async fn a_nonce_holding_the_most_superseded_calls_is_handed_to_no_further_checkpoint() {
+    let dir = scratch_dir("submission-superseded-bound");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir);
+    for seq in 10..=26 {
+        // Sent, dropped from the pool, and refused once block time passes its stamp.
+        chain.post(&checkpoint(seq)).await.unwrap();
+        {
+            let mut state = server.state.lock().unwrap();
+            (state.known, state.time) = (false, CHAIN_TIME + STAMP_TOLERANCE + 1);
+            // The send was dropped from the pool, so the relayer has nothing pending.
+            state.pending_nonce = state.latest_nonce;
+        }
+        assert!(chain.post(&checkpoint(seq)).await.unwrap_err().is::<Superseded>(), "checkpoint {seq}");
+        let mut state = server.state.lock().unwrap();
+        (state.known, state.time) = (true, CHAIN_TIME);
+    }
+    let sent = server.state.lock().unwrap().sent.len();
+    let record = read_record(&dir);
+    assert_eq!(record["checkpoint"]["seq"], json!(26));
+    assert_eq!(record["superseded_calls"].as_array().map(Vec::len), Some(16));
+    let error = chain.post(&checkpoint(27)).await.unwrap_err();
+    assert!(
+        !error.is::<Superseded>() && format!("{error:#}").contains("already holds 16 superseded calls"),
+        "{error:#}"
+    );
+    assert_eq!(read_record(&dir), record, "the reservation is unchanged");
+    assert_eq!(server.state.lock().unwrap().sent.len(), sent, "nothing more is sent");
+}
+
+/// A checkpoint superseded before any send was attempted cannot consume its nonce, so it adds no call and an
+/// outage that supersedes many of them never fills the bound; one whose send the endpoint refused outright adds none
+/// either.
+#[tokio::test]
+async fn checkpoints_never_sent_add_no_superseded_call() {
+    let dir = scratch_dir("submission-superseded-unsent");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir);
+    let stale = |seq| signed(seq, CheckpointParent::default(), (CHAIN_TIME - STAMP_TOLERANCE - 1) * 1000, 1);
+    for seq in 10..40 {
+        assert!(chain.post(&stale(seq)).await.unwrap_err().is::<Superseded>(), "checkpoint {seq}");
+    }
+    assert!(read_record(&dir).get("superseded_calls").is_none(), "no call was ever sent");
+    // An endpoint that answers the send with an error took nothing: the attempt is cleared, the retry sends.
+    server.state.lock().unwrap().reject_send = true;
+    assert!(chain.post(&checkpoint(40)).await.is_err());
+    assert!(read_record(&dir).get("send_attempted").is_none(), "the refused send is not an attempt");
+    // A later refused send does not erase an earlier one that may have been broadcast.
+    let path = dir.join("checkpoint-submission.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["send_attempted"] = json!(true);
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(chain.post(&checkpoint(40)).await.is_err());
+    assert_eq!(read_record(&dir)["send_attempted"], json!(true), "the earlier send may have been broadcast");
+    server.state.lock().unwrap().reject_send = false;
+    chain.post(&checkpoint(40)).await.unwrap();
+}
+
 /// A checkpoint whose own send reverted once block time passed its stamp is superseded at the next nonce, which the
 /// next checkpoint over its parent takes; one stamped within the tolerance is posted, not superseded.
 #[tokio::test]

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use engine_core::{Fixed, types::AccountId};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::checkpoints::Work;
 use crate::log::{Checkpoint, LogEntry};
@@ -58,6 +58,9 @@ pub(super) struct Gate {
     pub earlier_run_open: bool,
     /// The causes (see `Withheld`) whose `checkpoint_withheld` episode is open.
     pub withheld: std::collections::BTreeSet<Withheld>,
+    /// The points of the last attempt were computed. Starts false, so the first signed checkpoint of a process ends a
+    /// `checkpoint_points_unavailable` episode an earlier one left open.
+    pub points_ok: bool,
     /// Told whether no cause is open after each checkpoint attempt, for a handover to check
     /// before it stops sequencing.
     pub signing: Option<tokio::sync::watch::Sender<bool>>,
@@ -77,6 +80,8 @@ pub enum Withheld {
     CustodyPrefix,
     /// The vault's signer is retired.
     SignerRetired,
+    /// The checkpoint's points cannot be computed.
+    Points,
 }
 
 impl Withheld {
@@ -85,6 +90,7 @@ impl Withheld {
             Withheld::Collateral => "collateral",
             Withheld::CustodyPrefix => "custody_prefix",
             Withheld::SignerRetired => "signer_retired",
+            Withheld::Points => "points",
         }
     }
 }
@@ -141,6 +147,7 @@ impl Gate {
             queue_full: false,
             earlier_run_open: true,
             withheld: Default::default(),
+            points_ok: false,
             signing: None,
             deferred_posts: 0,
             times: Default::default(),
@@ -319,7 +326,36 @@ impl Sequencer {
             return Ok(());
         }
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
-        let sign::Signed { signature, pq_signature, v3 } = self.checkpoint_signatures(seq, &root)?;
+        // Points that cannot be computed withhold the checkpoint, which the next paced one retries, rather than stop the
+        // sequencer.
+        let signed = match self.checkpoint_signatures(seq, &root) {
+            Err(e) if e.downcast_ref::<sign::PointsUnavailable>().is_some() => {
+                if let Some(gate) = &mut self.gate {
+                    gate.withhold(Withheld::Points);
+                    gate.points_ok = false;
+                }
+                error!(alert = "checkpoint_points_unavailable", "no checkpoint signed at seq {seq}: {e:#}");
+                warn!(
+                    alert = "checkpoint_withheld",
+                    cause = Withheld::Points.cause(),
+                    "no checkpoint signed at seq {seq}: its points cannot be computed"
+                );
+                return Ok(());
+            }
+            signed => signed?,
+        };
+        // The first signed checkpoint of a process ends an episode an earlier process may have left open.
+        if let Some(gate) = &mut self.gate
+            && !gate.points_ok
+        {
+            gate.points_ok = true;
+            gate.clear_withheld(Withheld::Points, seq);
+            info!(
+                alert_resolved = "checkpoint_points_unavailable",
+                "the points of the checkpoint at seq {seq} are computed"
+            );
+        }
+        let sign::Signed { signature, pq_signature, v3 } = signed;
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,

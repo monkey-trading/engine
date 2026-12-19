@@ -860,8 +860,9 @@ an index: load only the rule whose hint matches the current action.
   the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
   checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
   entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
-  sealed in, zero while no turn runs; `log/points.rs`: the prefix points, which a recovery cache carries from its
-  finalized base, and
+  sealed in, zero while no turn runs; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
+  the end of each seal signer's run, none of them a point, which a recovery cache carries from its finalized base, a
+  checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
   assignment, and with `--custody-config` against the store's stored fields (`sequencer/replay/checkpoint.rs`), a
   checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the

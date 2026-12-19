@@ -83,8 +83,8 @@ fn fields(
     if let Some(held) = replica.link_at(seq) {
         let compared = [
             ("prefix", held.link.to_string(), B256::from(stored.prefix.0).to_string()),
-            ("stamp", held.ts.to_string(), stored.stamp.to_string()),
             ("inputs", B256::ZERO.to_string(), B256::from(stored.inputs.0).to_string()),
+            ("stamp", held.ts.to_string(), stored.stamp.to_string()),
         ];
         if let Some((field, held, vault)) = compared.into_iter().find(|(_, held, vault)| held != vault) {
             return Fields::Differ(
@@ -172,7 +172,17 @@ impl<C: WatchChain> Watcher<'_, C> {
                             "the vault stored a checkpoint whose fields differ from the copy's: {why}"
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        // A posting compared on the copy's link keeps it while the episode is open, so the replica
+                        // passing its window changes neither the field nor the verdict.
+                        follower.keep_link_present(seq);
                         open.insert(Open::Fields(what, field));
+                    }
+                    // A posting in a block not yet final may be replaced by one with the same seq and root and other
+                    // fields, so its match stays provisional: what the store keeps is read again at the next poll.
+                    (Verdict::Matches, _)
+                        if !blocks.get(posting).is_some_and(|block| final_through(observed, *block)) =>
+                    {
+                        self.stored.remove(posting);
                     }
                     (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
@@ -364,6 +374,11 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         Ok(())
     }
+}
+
+/// Whether `block` is final at the poll that read `observed`.
+fn final_through(observed: &Observed, block: u64) -> bool {
+    observed.finalized.is_some_and(|finalized| block <= finalized.number)
 }
 
 /// Where `posting`, judged at the poll that read `observed`, was seen: in the block the walk read it in, or else as

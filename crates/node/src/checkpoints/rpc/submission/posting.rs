@@ -4,12 +4,22 @@ use alloy::eips::{BlockId, BlockNumberOrTag};
 use alloy::primitives::{B256, U64};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::SolCall;
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, ensure};
+use tokio::time::timeout;
 
 use crate::checkpoints::rpc::submission::Reservation;
 use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall};
 use crate::checkpoints::{CheckpointChain, VaultState, View};
+use crate::config::redact;
 use crate::log::{Checkpoint, CheckpointParent};
+
+/// Whether an endpoint's error answer to a send may mean the call is already in its pool, which then may be mined.
+fn may_be_known(message: &str) -> bool {
+    let message = message.to_lowercase();
+    ["already known", "alreadyknown", "known transaction", "replacement", "already imported", "timed out", "timeout"]
+        .iter()
+        .any(|s| message.contains(s))
+}
 
 /// What a post's gas limit adds to its estimate. An estimate is exact for the state it ran on, and
 /// the vault's write of the block's time costs less when it writes the time already there, so a
@@ -28,6 +38,9 @@ impl CheckpointRpc {
         if let Some(previous) = self.submissions()?.read()?.filter(|previous| previous.superseded)
             && previous.checkpoint == *cp
         {
+            // The mark may be visible without being durable, as after a failed directory sync: the work is released
+            // only once it is.
+            self.submissions()?.sync()?;
             return Err(super::Superseded(previous.checkpoint).into());
         }
         let latest = self.checked_latest(cp).await?;
@@ -114,7 +127,26 @@ impl CheckpointRpc {
         let estimate: U64 = self.deadline(self.client.request("eth_estimateGas", (tx.clone(),))).await?;
         let estimate: u64 = estimate.to();
         let tx = TransactionRequest { gas: Some(estimate.saturating_add(estimate / POST_GAS_MARGIN_DIVISOR)), ..tx };
-        let hash = self.deadline(self.client.request("eth_sendTransaction", (tx,))).await?;
+        // Durable before the send, so a call that may have been broadcast is never forgotten once superseded.
+        let attempted_before = reservation.send_attempted;
+        reservation.send_attempted = true;
+        self.submissions()?.store(&reservation)?;
+        let sent = timeout(self.timeout, self.client.request::<_, B256>("eth_sendTransaction", (tx,))).await;
+        let hash = match sent {
+            Ok(Ok(hash)) => hash,
+            Ok(Err(error)) => {
+                // An earlier send of this reservation may have been broadcast, whatever this one's answer says.
+                if !attempted_before
+                    && let Some(response) = error.as_error_resp()
+                    && !may_be_known(&response.message)
+                {
+                    reservation.send_attempted = false;
+                    self.submissions()?.store(&reservation)?;
+                }
+                return Err(anyhow!("checkpoint RPC failed: {}", redact(&error.to_string(), &self.redactions)));
+            }
+            Err(_) => return Err(anyhow!("checkpoint RPC timed out")),
+        };
         reservation.transaction_hash = Some(hash);
         self.submissions()?.store(&reservation)?;
         Ok(())
@@ -272,4 +304,21 @@ fn same_transaction(left: &TransactionRequest, right: &TransactionRequest) -> an
         && left.chain_id == right.chain_id
         && left.value.unwrap_or_default() == right.value.unwrap_or_default()
         && left.input.unique_input()? == right.input.unique_input()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_be_known;
+
+    /// An answer that may mean the call is in the endpoint's pool, or that the endpoint gave up waiting, keeps the
+    /// attempt; one that says it refused the call does not.
+    #[test]
+    fn an_answer_that_may_mean_the_call_is_pooled_keeps_the_attempt() {
+        for message in ["Already Known", "AlreadyKnown", "replacement transaction underpriced", "request timed out"] {
+            assert!(may_be_known(message), "{message}");
+        }
+        for message in ["insufficient funds for gas", "rejected before acceptance", "nonce too low"] {
+            assert!(!may_be_known(message), "{message}");
+        }
+    }
 }
