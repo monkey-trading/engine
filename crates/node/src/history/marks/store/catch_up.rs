@@ -7,8 +7,9 @@ use std::sync::atomic::Ordering;
 
 use anyhow::Context;
 use rusqlite::TransactionBehavior;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
+use crate::history::marks::backfill::lacks;
 use crate::history::marks::fold::MarkFold;
 use crate::history::marks::follow::Staged;
 use crate::history::marks::store::{ChainAnchors, Store, discard_file, store};
@@ -52,17 +53,27 @@ impl Store {
         Ok(())
     }
 
-    /// Seeds the provider history a member fetched while it followed, and records each market's
-    /// backfill as complete, so the marks task fetches none of it again.
+    /// Seeds the provider history a member fetched while it followed, and records a market's backfill as complete,
+    /// so the marks task fetches none of it again, once the cache holds its whole depth: a market the import left
+    /// short is left for the start's backfill.
     /// Error cases:
     /// - the seed or a marker cannot be written
     fn take_staged(&mut self, staged: Staged) -> anyhow::Result<()> {
         let Some(newest) = staged.done.iter().map(|done| done.at).max() else { return Ok(()) };
         let seeded = self.seed(&staged.rows, newest)?;
+        let mut marked = 0;
         for done in &staged.done {
+            if lacks(&self.held(done.market)?, &done.coverage, done.at)? {
+                debug!(
+                    market = done.market,
+                    "the cache lacks provider history the follower did not fetch: left to the start"
+                );
+                continue;
+            }
             self.mark_backfilled(done.market, done.source.venue.name(), &done.source.symbol, done.at, done.coverage)?;
+            marked += 1;
         }
-        info!(seeded, markets = staged.done.len(), "seeded the provider history fetched while following");
+        info!(seeded, markets = marked, "seeded the provider history fetched while following");
         Ok(())
     }
 

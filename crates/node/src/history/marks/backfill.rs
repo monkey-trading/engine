@@ -30,17 +30,20 @@ impl std::fmt::Display for StoreFault {
 
 mod alpaca;
 mod candles;
+mod gaps;
 mod massive;
 mod plan;
 mod roll;
 mod vendor;
 
 pub use candles::Candles;
+pub use gaps::{Held, Lacking, Span};
+pub(crate) use gaps::{lacks, plan as lacking_plan};
 pub use plan::Listing;
 pub(crate) use plan::listings;
 pub use vendor::{Keys, Providers};
 
-use candles::{MAX_PAGES, PAGE_PACE, windows};
+use candles::{MAX_PAGES, PAGE_PACE, windows_between};
 
 /// The source and listing `market` backfills from: its own, or its underlying's for a knock-out market, which
 /// no feed quotes and whose index is its underlying's.
@@ -133,9 +136,9 @@ pub fn sources(feeds: &FeedsSection, cfg: &BackfillSection, keys: &Keys) -> BTre
     chosen
 }
 
-/// Seeds every backfillable resolution of `market` from its provider, paging back from `now` —
-/// the engine's admitted time, never the host clock — and pacing requests. While fetching, and
-/// between pages, it drains live samples into `buffered`, flushing at `BATCH` or the one-second
+/// Seeds the stretches of every backfillable resolution of `market` that the cache lacks of its depth from its
+/// provider, paging back from `now` — the engine's admitted time, never the host clock — and pacing requests. While
+/// fetching, and between pages, it drains live samples into `buffered`, flushing at `BATCH` or the one-second
 /// deadline — a slow page cannot overflow the queue and drop marks, and cannot delay a quiet
 /// market's newest mark past the same second it would flush without a backfill. Returns how many
 /// buckets were added. A fetch failure stops the seeding with nothing recorded as complete: a
@@ -151,25 +154,26 @@ pub async fn seed_market(
     store: &mut Store,
     live: &mut Live,
 ) -> anyhow::Result<usize> {
-    let mut seeded = 0;
+    let held = store.held(market).context(StoreFault)?;
+    let lacking = gaps::plan(&held, &depths(cfg, source.venue), Some(store.retentions()), now)?;
     if source.venue != Venue::Coinbase {
-        let depths = depths(cfg, source.venue);
         let rows =
-            plan::rows(providers, (source, listing), (market, &depths), now, || service_live(live, store)).await?;
+            plan::rows(providers, (source, listing), (market, &lacking), now, || service_live(live, store)).await?;
         return store.seed(&rows, now).context(StoreFault);
     }
-    for (resolution, depth) in depths(cfg, source.venue) {
-        let rows =
-            fetch_rows(providers, source, (market, resolution, depth), now, || service_live(live, store)).await?;
+    let mut seeded = 0;
+    for lacking in &lacking {
+        let rows = fetch_rows(providers, source, (market, lacking), now, || service_live(live, store)).await?;
         seeded += store.seed(&rows, now).context(StoreFault)?;
     }
     Ok(seeded)
 }
 
-/// Fetches every backfillable resolution of `market` as `seed_market` does, but writes nothing: a
-/// member that follows holds no key to write the cache with, so it keeps the rows for its start.
+/// Fetches every backfillable resolution of `market`, whole, as `seed_market` does into an empty cache, but writes
+/// nothing.
 /// Error cases:
 /// - a page fetch fails
+#[cfg(test)]
 pub async fn fetch_market(
     providers: &Providers,
     source: &Source,
@@ -177,13 +181,27 @@ pub async fn fetch_market(
     (cfg, listing): (&BackfillSection, &Listing),
     now: Millis,
 ) -> anyhow::Result<Vec<Seed>> {
-    let depths = depths(cfg, source.venue);
+    let lacking = gaps::plan(&Held::new(), &depths(cfg, source.venue), None, now)?;
+    fetch_lacking(providers, source, market, listing, &lacking, now).await
+}
+
+/// Fetches the stretches `lacking` names of `market`, writing nothing.
+/// Error cases:
+/// - a page fetch fails
+pub async fn fetch_lacking(
+    providers: &Providers,
+    source: &Source,
+    market: MarketId,
+    listing: &Listing,
+    lacking: &[Lacking],
+    now: Millis,
+) -> anyhow::Result<Vec<Seed>> {
     if source.venue != Venue::Coinbase {
-        return plan::rows(providers, (source, listing), (market, &depths), now, || Ok(())).await;
+        return plan::rows(providers, (source, listing), (market, lacking), now, || Ok(())).await;
     }
     let mut rows = Vec::new();
-    for (resolution, depth) in depths {
-        rows.extend(fetch_rows(providers, source, (market, resolution, depth), now, || Ok(())).await?);
+    for lacking in lacking {
+        rows.extend(fetch_rows(providers, source, (market, lacking), now, || Ok(())).await?);
     }
     Ok(rows)
 }
@@ -195,21 +213,21 @@ pub(crate) fn depths(cfg: &BackfillSection, venue: Venue) -> Vec<(Resolution, Du
     vec![(Resolution::M1, m1), (Resolution::H1, h1), (Resolution::D1, d1)]
 }
 
-/// One resolution's Coinbase seed rows for `market` back `depth` from `now`, paged and paced, calling
-/// `between` as the fetch makes progress.
+/// One resolution's Coinbase seed rows for `market` over the ranges it lacks, paged and paced, calling `between` as
+/// the fetch makes progress.
 /// Error cases:
-/// - a page fetch fails, the depth is over the page bound, or `between` fails
+/// - a page fetch fails, the ranges are over the page bound, or `between` fails
 async fn fetch_rows(
     providers: &Providers,
     source: &Source,
-    (market, resolution, depth): (MarketId, Resolution, Duration),
+    (market, lacking): (MarketId, &Lacking),
     now: Millis,
     mut between: impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Seed>> {
     ensure!(source.venue == Venue::Coinbase, "{} is read by the vendors' backfill", source.venue.name());
-    let candles = &providers.coinbase;
-    let depth_ms = Millis::try_from(depth.as_millis()).context("backfill depth")?;
-    let pages = windows(now, depth_ms, resolution.ms());
+    let (candles, resolution) = (&providers.coinbase, lacking.resolution);
+    let pages: Vec<_> =
+        lacking.ranges.iter().flat_map(|&(from, to)| windows_between(from, to, resolution.ms())).collect();
     ensure!(
         pages.len() <= MAX_PAGES,
         "the {resolution:?} depth asks for {} pages, over the {MAX_PAGES}-page bound",
@@ -293,6 +311,10 @@ fn service_live(live: &mut Live, store: &mut Store) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod gaps_tests;
+#[cfg(test)]
+mod gaps_vendor_tests;
 #[cfg(test)]
 mod market_tests;
 #[cfg(test)]

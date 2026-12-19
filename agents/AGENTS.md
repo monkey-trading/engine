@@ -546,7 +546,7 @@ an index: load only the rule whose hint matches the current action.
   in the replay, the sequencer's live mark reports keep it current, and an optional provider
   backfill (`[history.marks.backfill]`, `history/marks/backfill/`: Coinbase's public candles for crypto, Massive's
   aggregates for forex, futures and stocks, and Alpaca's SIP bars for shares, each with the key its feed connection
-  reads, a futures market's bars following its roll rules in `roll.rs`) seeds depth a fresh log cannot have, a following member's fetched
+  reads, a futures market's bars following its roll rules in `roll.rs`) seeds depth a fresh log cannot have, fetching only the stretches the cache lacks of each market's depth, before its oldest bucket and after its newest (`backfill/gaps.rs`, `store/held.rs`), a following member's fetched
   while it follows (`history/marks/follow.rs`) and seeded with its folded marks once it starts; each bucket names the one
   below it, and the tag it carried, under a row tag keyed per cache file, and committed in-memory
   per-pair chain heads and pinned rewritten rows anchor the index at recovery re-derivation, so a
