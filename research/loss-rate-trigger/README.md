@@ -320,6 +320,10 @@ python -I run.py recommend --discount 0.3
 
 ## Method
 
+The results were computed at commit
+[02872131a](https://github.com/monkey-trading/engine/commit/02872131a), at protocol version V109
+([version list](../../crates/core/src/protocol/versions.rs)).
+
 The study's model is its own (`trigger/`). The trigger needs honest flow settled position by
 position on a 10 s clock, which the spread calibration's hourly cohorts and per-hour sums of each
 attack cannot give. The model reads the sibling studies' code and results without changing them.
@@ -399,9 +403,11 @@ derived again from its costs. Each candidate keeps the better of the two over th
 realised reading, the operator keeps each winning leg open, so the reading sees only the losing
 leg's close-out.
 
-**Latency arbitrage under the trigger** (`run.py latency`). Two attackers sit out the time the level
-is raised: the operator's 3 s view, and an honest trading server's fastest client at the 10 s fee
-curve. The spread calibration measures both (`carrot.best_responses` on `latency_hours.csv.gz`).
+**Latency arbitrage under the trigger** (`run.py latency`). Two latency strategies sit out the time
+the level is raised. The first is the operator's, with its 3 s view. The second is the fastest
+client of an honest trading server, at the 10 s fee curve. The spread calibration measures both
+(`carrot.best_responses` on `latency_hours.csv.gz`).
+
 Each crypto market's take falls by the share of it earned in raised time, from honest flow's raised
 time in each volatility stratum. Each FX and index market's take falls by its raised time overall.
 
@@ -463,10 +469,15 @@ The study adds no data. It reads:
 
 ## Re-running
 
-From a virtualenv outside the repo with `requirements.txt`, in this directory. Each stage reads
-committed data and the results of earlier stages:
+The scripts need Python 3.12 or newer. From the repository root, create a virtual environment
+outside the repository, install the requirements, and run the stages from
+`research/loss-rate-trigger`. Each stage reads committed data and the results of earlier stages:
 
-```
+```shell
+python3 -m venv ../loss-rate-venv
+. ../loss-rate-venv/bin/activate
+pip install -r research/loss-rate-trigger/requirements.txt
+cd research/loss-rate-trigger
 python -I run.py honest --flow current
 python -I run.py honest --flow target
 python -I run.py grid --flow current
