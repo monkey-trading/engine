@@ -22,13 +22,15 @@ pub struct Unit<'a> {
     pub outcome: &'a Outcome,
 }
 
-/// How many units a log ran, how many of them from a witness, and how many changed custody state, which a step
-/// refuses until the custody indexes are committed (#1870).
+/// How many units a log ran, how many of them from a witness, how many changed custody state, which a step refuses
+/// until the custody indexes are committed (#1870), and how many were of an activation's count walk, which a step
+/// refuses.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Proved {
     pub units: u64,
     pub sparse: u64,
     pub custody: u64,
+    pub activation: u64,
 }
 
 /// Replays `log` from a fresh engine unit by unit, each unit from `V113` on also from its witness, which must reach the
@@ -70,6 +72,10 @@ pub fn prove_command(
             match Builder::new(whole).prove(&behind, &input, lists, keep.clone()) {
                 Err(WitnessError::Custody) => {
                     proved.custody += 1;
+                    None
+                }
+                Err(WitnessError::Activation) => {
+                    proved.activation += 1;
                     None
                 }
                 Err(e) => panic!("{} ({:?}): {e}", at(unit), report.phase),

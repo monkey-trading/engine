@@ -10,9 +10,9 @@ use crate::engine::{Engine, Markout};
 use crate::merkle::state::Unwritten;
 use crate::merkle::{
     account_key, binary_holding_key, counts_key, distribution_key, eligibility_key, emission_ledger_key,
-    entitlement_key, exit_terms_key, globals_key, levels_key, market_key, markout_spread_key, note_holding_key,
-    open_time_key, period_result_key, position_key, request_nonce_key, reversed_deposits_key, session_key_key,
-    staked_key, sub_account_key, toxicity_score_key, trail_peaks_key, volume_key,
+    entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key, markout_spread_key,
+    note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key, reversed_deposits_key,
+    session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key, volume_key,
 };
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
@@ -36,6 +36,7 @@ pub(super) struct Checked {
 /// Error cases:
 /// - an encoding that is not an engine's, under a version before `V113` or after the latest
 /// - markouts in the encoding, or one outside the committed queue or given twice; a set holding more than its size
+/// - an account's levels or open time in a market it holds no position in, or levels whose leaf leaves a field out
 /// - bets or peaks left out of an account or market whose encoding holds some, or kept for a trailing stop whose
 ///   market's peaks it leaves out
 pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
@@ -58,6 +59,15 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
         *slot = markout.clone();
     }
     engine.markouts = TrackedQueue::from_queue(queue);
+    // An account's levels and open times are leaves of its positions, and a levels leaf binds every field only in the
+    // forms the engine keeps, so the witness gives no other (`levels_bound`).
+    for acct in (*engine.accounts).values() {
+        let unbound =
+            acct.levels.keys().chain(acct.opened_at.keys()).any(|market| !acct.positions.contains_key(market));
+        if unbound || !acct.levels.values().all(levels_bound) {
+            return Err(malformed("levels or an open time that no leaf binds"));
+        }
+    }
     for (&account, &count) in &given.bets {
         let acct = engine.accounts.get_mut(&account).ok_or_else(|| malformed("bets of an account not given"))?;
         if count == 0 || !acct.binaries.held().is_empty() {
@@ -174,7 +184,7 @@ pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, Witne
     for &account in &closure {
         account_keys(engine, account).into_iter().try_for_each(need)?;
     }
-    for (id, _) in (*engine.markets).iter() {
+    for id in (*engine.markets).keys() {
         need(market_key(*id))?;
         need(markout_spread_key(*id))?;
     }

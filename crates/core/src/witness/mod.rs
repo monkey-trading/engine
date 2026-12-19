@@ -16,10 +16,10 @@
 //! bet holding, a trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
-//! result, which `docs/security-model.md` argues for each kind of unit. Two limits stand until their slices land: a
-//! unit that changes custody state is refused, since the exit terms read every receipt (#1870's committed indexes), and
-//! `V113`'s activation writes each account's count leaf from orders nothing committed before it counts, so its units
-//! are sound only against a whole witness.
+//! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
+//! version before `V113`, whose root commits no count; a unit of `V113`'s activation walk, which writes each account's
+//! first count leaf from orders and markouts that no earlier root bounds; and a unit that changes custody state, since
+//! the exit terms read every receipt.
 
 mod build;
 mod classes;
@@ -158,6 +158,8 @@ pub enum WitnessError {
     MarkoutMoved(u64),
     #[error("a unit changed custody state, whose exit terms need every receipt the root holds")]
     Custody,
+    #[error("a unit of an activation's count walk, which counts what no root before it bounds")]
+    Activation,
     #[error(transparent)]
     Step(#[from] StepError),
 }
@@ -300,13 +302,20 @@ impl Witness {
     /// after it with each side's weight.
     /// Error cases:
     /// - the witness does not decode, does not give the claim's root, or leaves out what its lists or the unit need
+    /// - a unit of an activation's count walk, or under a version before `V113`
     /// - a unit read that the kind of leaf it reads does not allow, or whose answer the witness does not decide
+    /// - a unit that changes custody state
     /// - as `Engine::step`
     pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
         if self.continuation.hash() != self.claim.continuation {
             return Err(WitnessError::Continuation);
         }
         let mut engine = state::sparse_engine(&self.engine, &self.given)?;
+        // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the
+        // ones it gives are all there are.
+        if engine.counts_walk.is_some() {
+            return Err(WitnessError::Activation);
+        }
         let checked = state::check(&engine, &self)?;
         let frontier = engine.custody_checkpoint;
         let (continuation, report) = engine.step(self.continuation, input)?;

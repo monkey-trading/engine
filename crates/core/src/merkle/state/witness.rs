@@ -30,9 +30,11 @@ impl Engine {
         self.witness_writes(&every).into_iter().filter_map(|(key, value)| value.map(|value| (key, value))).collect()
     }
 
-    /// The leaves the unit just run changed, as writes, clearing the record of what changed. Refused for a change
-    /// the witness cannot show the whole of: an account count leaf of an account `given` does not hold, which counts
-    /// what the witness does not give.
+    /// The leaves the unit just run changed, as writes, clearing the record of what changed.
+    /// Error cases:
+    /// - a changed count leaf of an account `given` does not hold, which counts what the witness does not give
+    /// - a changed pending markout the witness left out
+    /// - a change to custody state, whose exit terms read every receipt
     pub(crate) fn witness_changes(
         &mut self,
         given: impl Fn(AccountId) -> bool,

@@ -131,9 +131,9 @@ impl Engine {
         }
     }
 
-    /// From `V113`'s activation: sets each market's holders from the indexes of positions and bets, which touches every market, so
-    /// each leaf takes its new encoding; records the peaks of each market that has any, for their own leaf; and starts
-    /// the walk over the accounts with orders, markouts or bets, if any has some.
+    /// From `V113`'s activation: sets each market's holders from the indexes of positions and bets, which touches every
+    /// market, so each leaf takes its new encoding; records the peaks of each market that has any, for their own leaf;
+    /// and starts the walk over the accounts with orders, markouts or bets, if any has some.
     pub(crate) fn start_witness_leaves(&mut self) {
         let holders: BTreeMap<MarketId, u32> = self
             .hot_indexes

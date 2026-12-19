@@ -74,6 +74,7 @@ pub use credits::{ReceiptKind, ReceiptProof, UnfinalisedCreditProof, unfinalised
 mod binaries;
 mod levels;
 pub use binaries::binary_holding_key;
+pub(crate) use levels::levels_bound;
 pub use levels::{levels_hash, levels_key};
 mod open_time;
 pub use open_time::{open_time_hash, open_time_key};

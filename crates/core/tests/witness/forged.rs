@@ -1,0 +1,127 @@
+//! Forged witnesses: each changes one thing an honest witness gives, through the bytes a side posts, and the step
+//! refuses it by the check that thing breaks.
+
+use engine_core::command::{Command, Sequenced};
+use engine_core::eip712::B256;
+use engine_core::machine::{CommandInput, Continuation};
+use engine_core::merkle::{account_key, market_key};
+use engine_core::witness::{Builder, Keep, Listed, Part, Witness, WitnessError};
+use serde_json::{Value, json};
+
+use super::*;
+
+#[test]
+fn a_forged_witness_is_refused_by_the_check_it_breaks() {
+    let (mut h, owner) = family_session(ProtocolVersion::LATEST);
+    let other = Client::new(9).account;
+    // The session's trail has fired; the owner, `funded_at`'s client, adds to its BTC short with a trail.
+    open_with(&mut h, &Client::new(1), BTC, Side::Sell, "0.02", "99000", trailing(None, Some(100)));
+    assert!(h.engine.accounts()[&owner].levels[&BTC].trail.is_some(), "the owner trails BTC");
+    h.engine.state_root();
+    let seq = h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let sequenced = Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick };
+    let input = CommandInput::new(sequenced.clone(), None);
+    let continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
+    let lists = [vec![Listed::Account(owner)], vec![Listed::Account(other)]];
+    let (honest, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, Keep::default()).unwrap();
+    let (header, engine, part) = sections(&honest);
+    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let step = |header: &Value, engine: &Value, part: &[u8]| joined(header, engine, part).step(&input).err();
+    let (owner_key, other_key) = (address(owner), address(other));
+
+    let mut flipped = Vec::new();
+    altered(&Part::decode(&part, &mut 0).unwrap()).encode(&mut flipped);
+    assert_eq!(step(&header, &engine, &flipped), Some(WitnessError::Root), "a leaf in the part");
+    let mut forged = header.clone();
+    forged["claim"]["root"] = json!(format!("0x{}", "11".repeat(32)));
+    assert_eq!(step(&forged, &engine, &part), Some(WitnessError::Root), "the claim's root");
+    let mut forged = header.clone();
+    forged["claim"]["continuation"] = json!(format!("0x{}", "22".repeat(32)));
+    assert_eq!(step(&forged, &engine, &part), Some(WitnessError::Continuation), "the claim's continuation");
+
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["balance"] = json!("1");
+    assert_eq!(step(&header, &forged, &part), Some(WitnessError::LeafMismatch(account_key(owner))), "a balance");
+    let mut forged = engine.clone();
+    let holders = forged["markets"]["1"]["holders"].as_u64().unwrap_or(0);
+    forged["markets"]["1"]["holders"] = json!(holders + 1);
+    assert_eq!(step(&header, &forged, &part), Some(WitnessError::LeafMismatch(market_key(BTC))), "a holder count");
+    let mut forged = header.clone();
+    let accounts = forged["given"]["sets"]["accounts"].as_u64().unwrap();
+    forged["given"]["sets"]["accounts"] = json!(accounts + 1);
+    assert!(matches!(step(&forged, &engine, &part), Some(WitnessError::LeafMismatch(_))), "a committed size");
+    let mut forged = header.clone();
+    forged["given"]["bets"] = json!({ owner_key.clone(): 1 });
+    let bets = step(&forged, &engine, &part);
+    assert_eq!(bets, Some(WitnessError::LeafMismatch(account_key(owner))), "a count of bets left out");
+    let mut forged = header.clone();
+    forged["lists"][1] = json!([]);
+    assert_eq!(step(&forged, &engine, &part), Some(WitnessError::Unlisted(other)), "an account no list names");
+    assert!(engine["accounts"][&other_key].is_object(), "the unlisted account is still given");
+
+    // Entries no leaf binds: levels and an open time where the account holds no position, and a trailing stop
+    // carrying the guarantee that the levels leaf leaves out of its hash.
+    let trailed = engine["accounts"][&owner_key]["levels"]["1"].clone();
+    assert!(trailed["trail"].is_object(), "the owner trails BTC: {trailed}");
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["levels"]["999"] = trailed.clone();
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "levels with no position");
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["opened_at"]["999"] = json!(1);
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "an open time, no position");
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["levels"]["1"]["guaranteed_stop"] = json!(true);
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "a guaranteed trail");
+    let mut forged = engine.clone();
+    forged["accounts"][&owner_key]["levels"]["1"]["premium_tenth_bps"] = json!(5);
+    assert!(matches!(step(&header, &forged, &part), Some(WitnessError::Malformed(_))), "a trail's premium");
+}
+
+// ── Helpers ──
+
+/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON and the part's bytes.
+fn sections(witness: &Witness) -> (Value, Value, Vec<u8>) {
+    let bytes = witness.encode();
+    let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
+    let header_end = 8 + len(0);
+    let engine_end = header_end + 8 + len(header_end);
+    let header = serde_json::from_slice(&bytes[8..header_end]).unwrap();
+    let engine = serde_json::from_slice(&bytes[header_end + 8..engine_end]).unwrap();
+    (header, engine, bytes[engine_end..].to_vec())
+}
+
+/// The witness whose sections are `header`, `engine` and `part`.
+fn joined(header: &Value, engine: &Value, part: &[u8]) -> Witness {
+    let mut bytes = Vec::new();
+    for json in [header, engine] {
+        let text = serde_json::to_vec(json).unwrap();
+        bytes.extend(u64::try_from(text.len()).unwrap().to_le_bytes());
+        bytes.extend(text);
+    }
+    bytes.extend(part);
+    Witness::decode(&bytes).expect("a forged witness still decodes")
+}
+
+/// `part` with its first leaf's value changed.
+fn altered(part: &Part) -> Part {
+    match part {
+        Part::Leaf { key, value } => Part::Leaf { key: *key, value: B256::from(value.0.map(|byte| !byte)) },
+        Part::Branch(left, right) if contains_leaf(left) => Part::Branch(Box::new(altered(left)), right.clone()),
+        Part::Branch(left, right) => Part::Branch(left.clone(), Box::new(altered(right))),
+        other => other.clone(),
+    }
+}
+
+/// Whether `part` holds a leaf.
+fn contains_leaf(part: &Part) -> bool {
+    match part {
+        Part::Leaf { .. } => true,
+        Part::Branch(left, right) => contains_leaf(left) || contains_leaf(right),
+        Part::Empty | Part::Opaque { .. } => false,
+    }
+}
+
+/// An account's key in the engine's encoding.
+fn address(account: AccountId) -> String {
+    serde_json::to_value(account).unwrap().as_str().unwrap().to_owned()
+}

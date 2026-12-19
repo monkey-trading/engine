@@ -71,6 +71,7 @@ impl Part {
         self.write_at(key, value, 0)
     }
 
+    /// `write` within the subtree at `depth` bits down the key's path.
     fn write_at(&mut self, key: &B256, value: Option<B256>, depth: usize) -> Result<(), OffPath> {
         match self {
             Part::Opaque { .. } => return Err(OffPath(*key)),
@@ -138,6 +139,7 @@ impl Part {
         Part::decode_at(bytes, at, 0)
     }
 
+    /// `decode` of a subtree `depth` bits down, refusing one deeper than a key's 256 bits.
     fn decode_at(bytes: &[u8], at: &mut usize, depth: usize) -> Option<Part> {
         let tag = *bytes.get(*at)?;
         *at += 1;

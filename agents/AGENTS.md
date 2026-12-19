@@ -304,15 +304,19 @@ an index: load only the rule whose hint matches the current action.
   against the claim's root, every leaf the given engine encodes and every leaf the closure, the markets and the lists
   need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`: whole, address-keyed,
   market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan), writes the changes into
-  the part, refuses a custody change (#1870) and gives the claim after it with each side's weight; `witness::Builder`
-  builds and widens a witness from a whole engine and `honest_lists` the list an honest side posts from a unit's reads;
-  the activation writes each account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the
-  remaining state; the notes queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from
-  its witness, padded lists, omissions, the activation), `tests/read_classes.rs` and `mass_events_benchmark`'s
+  the part, refuses a custody change (#1870), a unit of the activation's count walk (`WitnessError::Activation`: no
+  root before `V113` bounds an account's orders or markouts, the owner's decision on #1868) and levels or open times
+  no leaf binds, and gives the claim after it with each side's weight; `witness::Builder` builds and widens a witness
+  from a whole engine, catching no panic, and `honest_lists` the list an honest side posts from a unit's reads, with
+  the peaks of each market read and the bets of every listed account; the activation writes each account's count leaf
+  one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes queue's tail is read
+  at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists, omissions, forged
+  witnesses refused by kind, the activation refused), `tests/read_classes.rs` and `mass_events_benchmark`'s
   `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its kind's classes) and
   `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts, `common::reads::prove_units`), and
-  `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
-  with house NAV and exposure caps in `engine/house.rs`, per-market state in `engine/market.rs`, `marks.rs`, `execution/`,
+  `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs`
+  for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
+  `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
   corners show them at or above their level; built at recovery and inside an activation, moving no root; its
@@ -1607,9 +1611,9 @@ an index: load only the rule whose hint matches the current action.
   close and the multi-order agreeing when computed twice;
   `dev-witness.sh`, the V113 witness on a dev node on deterministic time: a family, a second wallet, a resting limit and
   bets under V112, the activation writing each account's count leaf one a unit, trading on, every unit from V113 on run
-  again from a pruned, padded witness (`engine replay --micro-steps --witness`), witnesses missing an owner, an order, a
-  position, a request nonce, a markout, a spread, a bet and a queued withdrawal refused outside the activation's units, which only a whole witness
-  proves, and a replay and a restart;
+  again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
+  refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
+  withdrawal refused or reaching the same claim, and a replay and a restart;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -2244,9 +2248,9 @@ Run from the repo root:
 - Witness dev scenario: `./scripts/dev-witness.sh` (needs only Cargo; a dev node on deterministic time whose log starts
   under `V112` trades with a sub-account family, a resting limit, markouts and bets, activates `V113`, trades on, then
   `engine replay --micro-steps --witness` runs every unit from `V113` on from a pruned, padded witness to the whole
-  replay's claim, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a
-  queued withdrawal are refused outside the activation's units, which only a whole witness proves, and the log replays and a restart recovers its
-  root)
+  replay's claim but the activation's walk, which it refuses, witnesses missing an owner, an order, a position, a
+  request nonce, a markout, a spread, a bet and a queued withdrawal are refused or reach the same claim, and the log
+  replays and a restart recovers its root)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

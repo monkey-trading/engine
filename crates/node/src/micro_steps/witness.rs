@@ -27,6 +27,8 @@ pub(crate) struct Witnessed {
     pub proved: u64,
     /// The units that changed custody state, which a step refuses until the custody indexes are committed.
     pub custody: u64,
+    /// The units of an activation's count walk, which a step refuses: no root before it bounds what it counts.
+    pub activation: u64,
     /// The most addresses one unit's witness gave, after family expansion.
     pub widest: u64,
 }
@@ -38,7 +40,7 @@ const ABSENT: AccountId = AccountId([0xfe; 20]);
 /// list padded with the genuine accounts beside it and an absent address, built from `whole` before the unit.
 /// Error cases:
 /// - a unit is refused, or its step from the witness reaches another claim than the whole replay, or is refused for
-///   anything but a custody change
+///   anything but a custody change or an activation's count walk
 pub(crate) fn witness_command(
     lead: &mut Engine,
     whole: &mut Engine,
@@ -64,6 +66,10 @@ pub(crate) fn witness_command(
                 }
                 Err(WitnessError::Custody) => {
                     witnessed.custody += 1;
+                    None
+                }
+                Err(WitnessError::Activation) => {
+                    witnessed.activation += 1;
                     None
                 }
                 Err(error) => bail!("seq {seq} unit {} from its witness: {error}", behind.units()),
@@ -97,7 +103,6 @@ fn padding(engine: &Engine, list: &[Listed]) -> Vec<Listed> {
 /// - the log cannot be read, or a command fails `witness_command`
 /// - the state at a checkpoint does not have its root
 pub(crate) fn replay(path: &Path, mut report: impl FnMut(&Witnessed)) -> anyhow::Result<u64> {
-    quiet_missing();
     let dir = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?.is_dir();
     let (mut lead, mut whole) = (Engine::new(), Engine::new());
     let mut commands = 0;
@@ -129,9 +134,10 @@ pub(crate) fn replay(path: &Path, mut report: impl FnMut(&Witnessed)) -> anyhow:
     Ok(commands)
 }
 
-/// Keeps off the output the panics a step ends with when its witness left out what it reads (`witness::Missing`),
-/// which a builder widening a witness meets as it goes, passing every other panic to the hook in place before. The
-/// hook is the process's, set once.
+/// Test-only: keeps off the output the panics a step from a pruned witness ends with when it reads what the witness
+/// left out (`witness::Missing`), passing every other panic to the hook in place before. The hook is the process's,
+/// set once.
+#[cfg(test)]
 fn quiet_missing() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -148,21 +154,22 @@ fn quiet_missing() {
 /// Error cases:
 /// - as `replay`
 pub fn run(path: &Path) -> anyhow::Result<()> {
-    let (mut proved, mut custody, mut widest) = (0, 0, 0);
+    let (mut proved, mut custody, mut activation, mut widest) = (0, 0, 0, 0);
     let commands = replay(path, |witnessed| {
-        if witnessed.proved + witnessed.custody > 0 {
+        if witnessed.proved + witnessed.custody + witnessed.activation > 0 {
             println!(
-                "seq {}: {} units from witnesses, {} custody units refused, widest {} addresses",
-                witnessed.seq, witnessed.proved, witnessed.custody, witnessed.widest
+                "seq {}: {} units from witnesses, {} custody and {} activation units refused, widest {} addresses",
+                witnessed.seq, witnessed.proved, witnessed.custody, witnessed.activation, witnessed.widest
             );
         }
         proved += witnessed.proved;
         custody += witnessed.custody;
+        activation += witnessed.activation;
         widest = widest.max(witnessed.widest);
     })?;
     println!(
         "witnesses verified: {commands} commands, {proved} units from witnesses to the whole replay's claims, {custody} \
-         custody units refused, widest {widest} addresses"
+         custody and {activation} activation units refused, widest {widest} addresses"
     );
     Ok(())
 }
@@ -200,13 +207,10 @@ pub(crate) fn omit_each(
         let (input, chunked) = input_of(&command)?;
         let init = || Continuation::init(seq, command.sequenced.ts, input.commitment(), chunked);
         let (mut ahead, mut behind) = (init(), init());
-        // The activation's units count each account's orders and markouts, which nothing committed before bounds, so
-        // they are sound only against a whole witness and no omission is tried there.
-        let activating = whole.protocol_version() < ProtocolVersion::V113;
         while behind.halted().is_none() {
             let report;
             (ahead, report) = lead.step(ahead, &input)?;
-            if !activating && whole.protocol_version() >= ProtocolVersion::V113 {
+            if whole.protocol_version() >= ProtocolVersion::V113 {
                 whole.state_root();
                 let (list, keep) = honest_lists(&whole, command.sequenced.ts, &report.reads);
                 if let Ok((witness, outcome)) = Builder::new(&whole).prove(&behind, &input, [list, Vec::new()], keep) {

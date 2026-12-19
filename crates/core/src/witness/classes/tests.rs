@@ -40,10 +40,13 @@ fn a_kind_read_only_by_key_allows_no_walk() {
 fn the_source_scan_finds_a_kind_constant() {
     let dir = std::env::temp_dir().join(format!("witness-kinds-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("new.rs"), "const NEW_KIND: u8 = 99;\nconst LEAF_PREFIX: u8 = 0x00;\n").unwrap();
+    let source = "const NEW_KIND: u8 = 99;\npub const PUBLIC_KIND: u8 = 98;\npub(super) const NEAR_KIND: u8 = 0x61;\n\
+                  // const COMMENTED: u8 = 1;\nconst LEAF_PREFIX: u8 = 0x00;\n";
+    fs::write(dir.join("new.rs"), source).unwrap();
     let found = kind_constants(&dir);
     fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(found, vec![("NEW_KIND".to_owned(), 99)]);
+    let names = |kinds: &[(&str, u8)]| kinds.iter().map(|(name, byte)| ((*name).to_owned(), *byte)).collect::<Vec<_>>();
+    assert_eq!(found, names(&[("NEW_KIND", 99), ("PUBLIC_KIND", 98), ("NEAR_KIND", 0x61)]));
 }
 
 // ── Helpers ──
@@ -54,8 +57,12 @@ fn kind_constants(dir: &Path) -> Vec<(String, u8)> {
     for file in rust_files(dir) {
         let text = fs::read_to_string(&file).unwrap();
         for line in text.lines() {
-            let line = line.trim().trim_start_matches("pub(super) ").trim_start_matches("pub(crate) ");
-            let Some(rest) = line.strip_prefix("const ") else { continue };
+            // Whatever its visibility: `const`, `pub const`, `pub(crate) const` and the rest.
+            let line = line.trim();
+            let Some((visibility, rest)) = line.split_once("const ") else { continue };
+            if !(visibility.is_empty() || visibility.starts_with("pub")) {
+                continue;
+            }
             let Some((name, value)) = rest.split_once(": u8 = ") else { continue };
             if name.ends_with("_PREFIX") {
                 continue;

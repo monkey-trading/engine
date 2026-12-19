@@ -202,8 +202,8 @@ impl LeafKind {
             }
             EmissionLedger | ToxicityScore | OpenTime | VolumeBook | Levels | Eligibility | ReversedDeposits
             | Counts => &[AccountKeyed],
-            // Pending and held deposits by reference, walked by the exit terms' totals and `V91`'s records, counted by a
-            // carried genesis.
+            // Pending and held deposits by reference, walked by the exit terms' totals and `V91`'s records, counted by
+            // a carried genesis.
             HeldDeposit | PendingDeposit => &[PointLookup, CountedWalk, EmptinessByCount],
             // By request seq, the next to approve at the queue's head.
             QueuedWithdrawal => &[PointLookup, CountedWalk],

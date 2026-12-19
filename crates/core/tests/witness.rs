@@ -4,6 +4,8 @@
 //! leaves out any member it gives of a set its unit reads is refused or reaches the same claim.
 
 mod common;
+#[path = "witness/forged.rs"]
+mod forged;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -165,19 +167,17 @@ fn a_witness_missing_any_member_it_gives_is_refused_or_reaches_the_same_claim() 
 }
 
 #[test]
-fn v113s_activation_writes_each_accounts_counts_one_account_a_unit_from_witnesses() {
+fn v113s_activation_counts_one_account_a_unit_and_refuses_each_from_a_witness() {
     let (mut h, _) = family_session(ProtocolVersion::V112);
     let counted = h.engine.accounts().len();
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V113 });
-    let mut walked = 0;
-    let proved = prove_log(&h.log, |unit| {
-        if unit.continuation.frames()[0].phase == Phase::Early && unit.outcome.report.phase == Phase::Early {
-            walked += 1;
-        }
-    });
+    h.price(BTC, "100000");
+    let proved = prove_log(&h.log, |_| {});
+    // One unit an account with orders, markouts or bets, and the one that finds none is left; the price after it
+    // runs from its witness.
+    let walked = proved.activation;
+    assert!(walked >= 2 && walked <= counted as u64 + 1, "{walked} walk units for {counted} accounts: {proved:?}");
     assert!(proved.sparse > 0, "{proved:?}");
-    // One unit an account with orders, markouts or bets, and the one that finds none is left.
-    assert!(walked >= 2 && walked <= counted + 1, "{walked} walk units for {counted} accounts");
 }
 
 // ── Helpers ──

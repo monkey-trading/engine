@@ -1420,55 +1420,74 @@ Known limits:
 
 ## Replay disputes
 
-A replay dispute settles a checkpoint whose root the published commands do not produce. The two sides narrow
-their disagreement to one command, and then to one step inside that command, which a zero-knowledge proof decides.
-This section describes what a step needs from the state, and why a step proven from part of the state reaches the
-same result as the whole state would.
+A replay dispute settles a checkpoint whose root the published commands do not produce. The two
+sides narrow their disagreement to one command, and then to one step inside that command. A
+zero-knowledge proof then decides that step. This section describes what a step needs from the
+state, and why a step proven from part of the state reaches the same result as the whole state.
 
-Each command runs as a fixed sequence of steps. A step starts from a claim, which is a state root and a hash of
-everything else the command has kept so far, and ends at the next claim. A proof of one step cannot carry the whole
-state, so it carries a witness: the part of the state the step reads, with a proof of each part against the claim's
-root.
+Each command runs as a fixed sequence of steps. A step starts from a claim and ends at the next
+claim. A claim is a state root together with a hash of everything else that the command has kept
+so far. A proof of one step cannot carry the whole state, so it carries a witness instead. The
+witness is the part of the state that the step reads, together with a proof of each part against
+the claim's root.
 
 ### What a witness gives
 
-Once the dispute has narrowed to one step, each side posts a list of the account addresses the step reads, and of
-any other keys it reads at the head of a walk. The witness gives the state of the union of the two lists. A side
-that lists the truth needs nothing from the other side, because adding genuine addresses to a list does not change
-the step's result. The side whose claim matches the step's result wins.
+Once the dispute has narrowed to one step, each side posts a list of the account addresses that
+the step reads. A list also names any other key that the step reads at the head of a queue, such
+as the next withdrawal request. The witness gives the state of the union of the two lists. A side
+whose list is true needs nothing from the other side, because adding genuine addresses to a list
+does not change the step's result. The side whose claim matches the step's result wins.
 
-The witness gives the following for each address in the union:
+For each address in the union, the witness gives the following:
 
-- the address itself, its owner if it is a sub-account, and every sub-account of that owner. An account's volume
-  tier and toxicity add-on are its owner's, so leaving out one member of a family would change what the others
-  pay.
-- every leaf keyed by the address, each given or proven absent: the account, its request nonce, its emission and
-  distribution entries, its stake, session keys, toxicity score, volume book, eligibility, reversed deposits,
-  sub-account link, senior notes and counts.
-- every position, open time, level and bet holding of the account, which the account leaf counts.
-- every resting order and pending markout of the account. A leaf of its own, keyed by the address, counts the
-  account's resting orders, pending markouts and open bet holdings, and the witness must give as many as it counts.
+- The address itself, its owner if it is a sub-account, and every sub-account of that owner. An
+  account's volume tier and toxicity add-on are its owner's, so leaving out one member of a family
+  would change what the others pay.
+- Every leaf keyed by the address, each given or proven absent. These are the account, its
+  request nonce, its emission and distribution entries, its stake, its session keys, its toxicity
+  score, its volume book, its eligibility, its reversed deposits, its sub-account link, its senior
+  notes and its counts.
+- Every position of the account, with the position's opening time and its take-profit and
+  stop-loss levels. The account leaf counts the positions.
+- Every resting order and pending markout of the account. A leaf of its own, keyed by the address,
+  counts the account's resting orders, pending markouts and bet holdings. The witness must give as
+  many orders and markouts as that leaf counts.
+- The account's bet holdings, or only their number, as the next paragraphs describe.
 
-The witness also gives every listed market's leaf and its markout spread history, since every step reads them, and
-the leaf of the remaining state. That leaf names every listed market and the size of each set that a step counts,
-walks or tests for emptiness. A market's leaf counts the accounts that hold a position in it or, for a binary
-strike, its contracts. A step that holds only some members of a set reads its size from one of these leaves.
+The witness also gives every listed market's leaf and markout spread history, because every step
+reads them. It also gives the leaf of the remaining state. That leaf names every listed market and
+holds the size of each set that a step counts, walks or tests for emptiness. Each market's leaf
+counts the accounts that hold a position in the market. For a binary strike, it counts the accounts
+that hold the strike's contracts. A step that holds only some members of a set reads the set's
+size from one of these leaves.
 
-A step may leave out an account's bet holdings, a market's trailing-stop peaks and the pending markouts of accounts
-it does not list. The account leaf still counts the bets, and the market leaf still counts the stops the peaks cover.
-If the step then reads what was left out, it ends without a result. A binary settlement treats an account whose bets
-were left out as a possible holder of every strike, so it reads those bets, and ends, when it reaches the account.
+A witness may leave out three kinds of entry that a step does not read:
 
-The witness proves each part against the claim's root with the part of the state tree on the paths to its keys.
-Every subtree off those paths is given by its two children's hashes. A single leaf hashes differently from a
-branch, so a witness cannot pass a leaf off as a whole subtree, and removing a neighbouring leaf moves the remaining
-one up exactly as the whole tree would.
+- an account's bet holdings, whose number the account leaf still counts;
+- a market's trailing-stop peaks, whose stops the market leaf still counts;
+- the pending markouts of accounts that no list names.
+
+If a step reads an entry that the witness left out, the step ends without a result. A binary
+settlement treats an account whose bets were left out as a possible holder of every strike. The
+settlement therefore reads those bets, and ends, when it reaches that account.
+
+The witness proves each part against the claim's root with the part of the state tree on the
+paths to its keys. A subtree off those paths that holds two or more leaves is given by its two
+children's hashes. A subtree that holds a single leaf is given as that leaf. A leaf hashes
+differently from a branch, so a witness cannot pass off a leaf as a whole subtree. Removing a
+neighbouring leaf moves the remaining leaf up exactly as the whole tree would.
+
+Every entry that a witness gives must be bound by a leaf in the root. A step therefore refuses
+levels or an opening time for a market in which the account holds no position. It also refuses
+levels in a form whose leaf would leave a field out, such as a trailing stop marked as guaranteed.
 
 ### How each kind of leaf is read
 
-Every kind of leaf is classed by how commands read it. The step checks each read it makes against the classes of
-the kind of leaf it reads, and a test over every reference log and every mass event fails on a read that no class
-allows. A second test fails on any kind of leaf that has no class.
+Every kind of leaf is classed by how commands read it. The step checks each read it makes against
+the classes of the kind of leaf it reads. A test over every reference log and every mass event
+fails on a read that no class allows, and a second test fails on any kind of leaf that has no
+class.
 
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
@@ -1483,58 +1502,73 @@ allows. A second test fails on any kind of leaf that has no class.
 
 ### Why a superset gives the same result
 
-A step proven from the union of the lists is correct when every genuine superset of what the step reads, closed
-under families, gives the same result. The argument differs by the kind of step.
+A step proven from the union of the lists is correct when every genuine superset of what the step
+reads, closed under families, gives the same result. The argument differs by the kind of step.
 
-- **Reading the command, streaming its events and halting.** These steps read no state, so the witness only has to
-  match the claim's root.
-- **A command's own work, run as one step.** This covers an order, a cancel, a deposit, an operator instruction and
-  the other commands, and the parts of every command that run whole: the session refresh, prices, rollovers, the
-  close-out check after fills, the markout pass and binary settlement. The step selects the accounts it acts on
-  from indexes rebuilt from the accounts the witness gives: the resting orders a price triggers, the levels it fires,
-  the accounts below their close-out level and the holders a rollover charges. Each of these tests depends only on
-  the account's own entries, its family's and the market's state. An account that the honest list leaves out is
-  therefore one the test does not select, and adding it to the witness leaves it unselected. The honest list names
-  every account the step reads by address and every member of each set it reads whole.
+- **Reading the command, streaming its events and halting.** These steps read no state, so the
+  witness only has to match the claim's root.
+- **A command's own work, run as one step.** This covers an order, a cancel, an operator
+  instruction and every other command that changes no custody state. It also covers the parts of
+  every command that run as one step, which are the session refresh, prices, rollovers, the
+  close-out check after fills, the markout pass and binary settlement. The step selects the
+  accounts it acts on from indexes that it rebuilds from the accounts the witness gives. For
+  example, it selects the resting orders that a price triggers, the levels that the price fires,
+  the accounts below their close-out level and the holders that a rollover charges. Each of these
+  tests depends only on the account's own entries, its family's entries and the market's state. An
+  account that the honest list leaves out is therefore one that the test does not select, and
+  adding it to the witness leaves it unselected. The honest list names every account that the step
+  reads by address, and every member of each set that the step reads whole.
 
-  A few of these steps also test an index for emptiness or size without acting on its members. Whether a market
-  holds positions decides how an operator may change its price rules, benchmark, calendar, futures contracts or
-  quote currency. A binary settlement reports how many holders of a strike it leaves unpaid, and keeps the strike
-  listed until none is left. Both read the count in the market's leaf. Whether a market holds any take-profit or
-  stop-loss levels decides whether a price first brings the market's stress level to its inputs. That test reads the
-  account of the market's first holder of levels, so the honest list names a holder and the index the union rebuilds
-  holds at least one. Tests run every unit of each mass event's own commands on a small book, of the latest
-  reference log and of an operator's change to a held market from its witness, and require the claim the whole state
-  reaches.
-- **The emission close's weighing pass, one account a step.** The step takes the account with the least address
-  that still has a period result. The honest list names that account, and any listed address below it has no period
-  result, which the witness proves absent. The union therefore yields the same account, and the number left comes
-  from the committed size.
-- **The emission close's allocation pass, one account a step.** The step takes the account at its place in the list
-  of weights the claim commits, and reads it by address. No other account is read.
-- **The stress refresh, one market a step.** Every market is in every witness, so the next market is the same.
-- **Withdrawal approvals, one a step.** The step takes the request at the head of the withdrawal queue. The honest
-  list names that request's key, and any listed key below it is proven absent, so the union yields the same request.
-  The step reads the request's account by address.
-- **Note payments, one a step.** The step takes the redemption at the head of the senior notes' queue. The queue
-  runs without a gap up to the ticket before the next one, and the remaining-state leaf commits its size, so the
-  step reads the head by its ticket and needs no list. It reads the holder's account by address.
-- **Writing each account's counts, one account a step.** The step takes the account with the least address after
-  the walk's cursor that has resting orders, pending markouts or bets. The argument is the weighing pass's.
+  A few of these steps also test an index for emptiness or size without acting on its members.
+  Whether a market holds positions decides how an operator may change the market's price rules,
+  benchmark, calendar, futures contracts or quote currency. A binary settlement reports how many
+  holders of a strike it leaves unpaid, and keeps the strike listed until none is left. Both tests
+  read the count in the market's leaf. Whether a market holds any take-profit or stop-loss levels
+  decides whether a price first brings the market's stress level up to date. That test reads the
+  account of the market's first holder of levels. The honest list therefore names a holder, and
+  the index that the union rebuilds holds at least one.
+- **The emission close's weighing pass, one account a step.** The step takes the account with the
+  least address that still has a period result. The honest list names that account, and the
+  witness proves that no listed address below it has a period result. The union therefore yields
+  the same account, and the number of accounts left comes from the committed size.
+- **The emission close's allocation pass, one account a step.** The step takes the account at its
+  place in the list of weights that the claim commits, and reads it by address. No other account
+  is read.
+- **The stress refresh, one market a step.** Every market is in every witness, so the next market
+  is the same.
+- **Withdrawal approvals, one a step.** The step takes the request at the head of the withdrawal
+  queue. The honest list names that request's key, and the witness proves that no listed key below
+  it exists, so the union yields the same request. The step reads the request's account by
+  address.
+- **Note payments, one a step.** The step takes the redemption at the head of the senior notes'
+  queue. The queue runs without a gap up to the ticket before the next one, and the remaining-state
+  leaf commits its size. The step therefore reads the head by its ticket and needs no list. It
+  reads the holder's account by address.
+
+Tests check the property by running steps from witnesses beside the whole engine and requiring the
+claim that the whole state reaches. They run every unit of the latest reference log, every unit of
+each mass event's own commands on a small book, and an operator's change to a market whose holders
+no list names. They also run lists padded with genuine accounts below and above the true members,
+with addresses that hold no account, and with whole families. Further tests forge one part of an
+honest witness at a time, such as a leaf, a balance, a committed size or an unbound entry, and
+require the step to refuse it with the error that names the forgery.
 
 ### Known limits
 
-- The superset property is a property of the engine's code, not of the root. Differential tests check it for every
-  kind of step: lists padded with genuine accounts below and above the true members, with addresses that hold no
-  account and with whole families give the same claim. Those tests cannot cover every state.
-- A step that changes custody state is refused. The exit terms at every root are computed from every receipt above
-  the finalised frontier, which a witness cannot carry, until those indexes are committed to the root.
-- The step that writes an account's counts for the first time reads the account's orders and pending markouts, which
-  nothing committed before the counts bounds. A witness that leaves out one of them gives a wrong count, so that step
-  is sound only against a witness of the whole state. A log that starts under the current rules has no such step with
-  any account to count.
-- A step that reads a bet holding, a trailing-stop peak or a pending markout that the witness left out ends without
-  a result instead of returning an error. Either way, no proof can be made from that witness.
+- The superset property is a property of the engine's code, not of the root. The tests above check
+  it for every kind of step, but they cannot cover every state.
+- A step that changes custody state is refused. The exit terms at every root are computed from every
+  receipt above the finalised frontier, and a witness cannot carry all of those receipts.
+- A step that runs under the rules in force before the per-account counts were added is refused,
+  because the root it starts from commits no count. A dispute over a command from that part of a
+  log cannot be settled from a witness.
+- The activation that adds the counts writes each account's first count leaf, one account a step,
+  and a step refuses each of these. No earlier root bounds which resting orders and pending
+  markouts belong to an account, so no witness can show that it gives all of them. A log that
+  starts under the current rules activates them at genesis, when there is no account to count.
+- A step that reads a bet holding, a trailing-stop peak or a pending markout that the witness left
+  out ends without a result instead of returning an error. Either way, no proof can be made from
+  that witness.
 
 ## Sub-accounts
 

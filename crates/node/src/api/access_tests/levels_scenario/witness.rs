@@ -6,9 +6,10 @@
 //! 2. `V113` activates and writes the count leaf of each account with orders, markouts or bets, one account a unit.
 //! 3. The book trades on: BTC is priced each second, which gives it a markout spread, the sub-account adds, prices
 //!    take the markouts due and fill the limit, the second wallet bets again and the owner withdraws.
-//! 4. `engine replay --micro-steps --witness` runs every unit from `V113` on again from a pruned witness of the list
-//!    an honest side posts, padded with a genuine account and an address that holds none, to the claim the whole
-//!    replay reaches; it refuses only units that change custody state.
+//! 4. `engine replay --micro-steps --witness` runs every unit after the activation's again from a pruned witness of the
+//!    list an honest side posts, padded with a genuine account and an address that holds none, to the claim the whole
+//!    replay reaches; it refuses the activation's count walk, which no root before it bounds, and units that change
+//!    custody state.
 //! 5. Witnesses each missing an owner, an order, a position, a request nonce, a markout, a markout spread, a bet holding
 //!    and a queued withdrawal are refused, or reach the same claim, outside the activation's units, which only a whole
 //!    witness proves.
@@ -79,14 +80,19 @@ async fn dev_scenario_every_unit_runs_from_a_pruned_padded_witness() {
     wait(&node, HORIZON_MS as u64 + 1_000).await;
     price(&node, BTC, "100100").await;
 
-    println!("==> 4. every unit from V113 on runs from a pruned, padded witness to the whole replay's claim");
-    let (mut proved, mut custody) = (0, 0);
+    println!("==> 4. every unit after the activation runs from a pruned, padded witness to the whole replay's claim");
+    let (mut proved, mut custody, mut activation) = (0, 0, 0);
     let commands = replay(&node.dir, |witnessed| {
         (proved, custody) = (proved + witnessed.proved, custody + witnessed.custody);
+        activation += witnessed.activation;
     })
     .unwrap();
-    println!("{commands} commands, {proved} units from witnesses, {custody} custody units refused");
+    println!(
+        "{commands} commands, {proved} units from witnesses, {custody} custody and {activation} activation refused"
+    );
     assert!(proved > 100, "{proved} units from witnesses");
+    // The walk counts the owner, its funded sub-account and the second wallet, each in a unit of its own.
+    assert!(activation >= 3, "{activation} activation units refused");
 
     println!(
         "==> 5. witnesses missing an owner, an order, a position, a nonce, a markout, a spread, a bet or a withdrawal"

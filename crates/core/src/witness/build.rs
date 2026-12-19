@@ -3,7 +3,6 @@
 //! and the part of the tree that proves it.
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use alloy_primitives::B256;
 
@@ -12,7 +11,6 @@ use crate::machine::{Claim, CommandInput, Continuation, ReadMode, UnitReads};
 use crate::merkle::{exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key};
 use crate::notes::NOTES_MARKET;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
-use crate::tracked::Missing;
 use crate::types::{AccountId, Millis};
 use crate::witness::classes::{Class, collection_kind};
 use crate::witness::view::Keep;
@@ -46,6 +44,8 @@ impl<'a> Builder<'a> {
             Listed::Key { .. } => None,
         });
         keep.accounts.extend(family(engine, addresses));
+        // An honest witness gives every listed account's bets, so no step from it reads bets it left out.
+        keep.bets.extend(keep.accounts.iter().copied());
         for account in keep.accounts.clone() {
             keep.markouts.extend(engine.markouts_of(account));
             // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes.
@@ -104,38 +104,30 @@ impl<'a> Builder<'a> {
     }
 
     /// Proves the unit `continuation` runs next from the witness of `lists` and `keep`, widening the witness until the
-    /// step takes it: the part to each key the step finds off its paths, and a bet holding, a market's peaks or the
-    /// pending markouts it finds left out. Returns the witness the step took with what it gave.
+    /// step takes it: the part to each key the step finds off its paths, and the list to each account whose count leaf
+    /// the unit changes. Returns the witness the step took with what it gave. It catches no panic: an honest witness
+    /// gives every bet, peak and markout its unit reads (`honest_lists`), so the step never ends on one it left out.
     /// Error cases:
-    /// - the step refuses the witness for anything but a key off its part's paths or an entry it left out of a bet,
-    ///   peak or markout, as for an address, a point read or a set its lists leave out
+    /// - the step refuses the witness for anything but a key off its part's paths or an account it reads unlisted, as
+    ///   for a point read or a set its lists leave out, an activation's unit or a custody change
     pub fn prove(
         &self,
         continuation: &Continuation,
         input: &CommandInput,
         lists: [Vec<Listed>; 2],
-        mut keep: Keep,
+        keep: Keep,
     ) -> Result<(Witness, Outcome), WitnessError> {
         let (mut lists, mut keys) = (lists, BTreeSet::new());
         loop {
             let witness = self.witness(continuation, lists.clone(), &keep, &keys);
-            match catch_unwind(AssertUnwindSafe(|| witness.clone().step(input))) {
-                Ok(Ok(outcome)) => return Ok((witness, outcome)),
-                Ok(Err(WitnessError::Undecided(key) | WitnessError::Unwritable(key))) if keys.insert(key) => {}
+            match witness.clone().step(input) {
+                Ok(outcome) => return Ok((witness, outcome)),
+                Err(WitnessError::Undecided(key) | WitnessError::Unwritable(key)) if keys.insert(key) => {}
                 // An account whose count leaf the unit changes, as a markout of it leaves the queue.
-                Ok(Err(WitnessError::Unlisted(account))) if !lists[0].contains(&Listed::Account(account)) => {
+                Err(WitnessError::Unlisted(account)) if !lists[0].contains(&Listed::Account(account)) => {
                     lists[0].push(Listed::Account(account));
                 }
-                Ok(Err(e)) => return Err(e),
-                Err(payload) => match payload.downcast_ref::<Missing>() {
-                    Some(Missing::Bets(account)) if keep.bets.insert(*account) => {}
-                    Some(Missing::Peaks(market)) if keep.peaks.insert(*market) => {}
-                    Some(Missing::Markout) if keep.markouts.len() < (*self.engine.markouts).len() => {
-                        let base = self.engine.markout_base;
-                        keep.markouts.extend((0..(*self.engine.markouts).len() as u64).map(|at| base + at));
-                    }
-                    _ => std::panic::resume_unwind(payload),
-                },
+                Err(e) => return Err(e),
             }
         }
     }
@@ -159,8 +151,9 @@ fn family(engine: &Engine, addresses: impl IntoIterator<Item = AccountId>) -> BT
 }
 
 /// The list an honest side posts for a unit, and what else its witness gives, from the unit's reads on the whole
-/// engine as it stood before the unit (`engine`), at the command's stamp `now`: each address read, or first or last of a walk; each key of another
-/// set read first or last at a walk's head; every member of a set the unit read whole; and the entries read by key.
+/// engine as it stood before the unit (`engine`), at the command's stamp `now`: each address read, or first or last
+/// of a walk; each key of another set read first or last at a walk's head; every member of a set the unit read whole;
+/// and the entries read by key, with the trailing-stop peaks of each market read.
 pub fn honest_lists(engine: &Engine, now: Millis, reads: &UnitReads) -> (Vec<Listed>, Keep) {
     let mut accounts: BTreeSet<AccountId> = BTreeSet::new();
     let mut keys: BTreeSet<(String, String)> = BTreeSet::new();
@@ -270,6 +263,8 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "withdrawal_approvals" => keep.withdrawal_approvals.extend(serde_json::from_str::<B256>(key).ok()),
         "awards" => keep.awards.extend(number()),
         "note_queue" => keep.note_queue.extend(number()),
+        // A market's state, its trailing-stop peaks among it, is read through the market's entry.
+        "markets" => keep.peaks.extend(number().and_then(|id| u32::try_from(id).ok())),
         _ => {}
     }
 }

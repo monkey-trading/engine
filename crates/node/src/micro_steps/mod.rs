@@ -98,10 +98,11 @@ pub(crate) fn replay(path: &Path, mut report: impl FnMut(&SteppedCommand)) -> an
     Ok(commands)
 }
 
-/// `engine replay --micro-steps`: prints each command's units and its largest read, then the totals.
+/// `engine replay --micro-steps`: prints each command's units and its largest read, then the totals; with `witness`,
+/// then runs each unit again from its witness (`witness::run`).
 /// Error cases:
-/// - as `replay`
-pub fn run(path: &Path) -> anyhow::Result<()> {
+/// - as `replay`, or with `witness` as `witness::run`
+pub fn run(path: &Path, witness: bool) -> anyhow::Result<()> {
     let (mut units, mut largest): (u64, Option<SteppedCommand>) = (0, None);
     let commands = replay(path, |stepped| {
         println!("seq {}: {} units, largest read {} entries", stepped.seq, stepped.units, stepped.largest_read);
@@ -113,6 +114,9 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     let largest = largest
         .map_or_else(String::new, |held| format!(", largest read {} entries at seq {}", held.largest_read, held.seq));
     println!("micro-steps verified: {commands} commands in {units} units{largest}");
+    if witness {
+        witness::run(path)?;
+    }
     Ok(())
 }
 
