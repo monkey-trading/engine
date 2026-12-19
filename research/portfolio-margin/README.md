@@ -33,10 +33,9 @@ Under protocol version V81 ([version list](../../crates/core/src/protocol/versio
 close-outs use the portfolio requirement, and the account endpoint, `GET /v1/accounts/{address}`,
 shows it. Under V84 and later, the initial requirement uses it too.
 
-The initial requirement applies to withdrawals and to fills that increase a position, as
-[Limits](#limits) describes. The study itself was measured at an earlier commit, which
-[Method](#method) names.
-
+The initial requirement applies to withdrawals, to fills that increase a position, and to some
+orders that reduce one, as [Limits](#limits) describes. The study itself was measured at an earlier
+commit, which [Method](#method) names.
 
 ## Results
 
@@ -456,9 +455,11 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - **The standard is far inside the margin bands.** The 60-second standard does not discipline the
   floor share. The floor shares rest instead on the simulator's hourly check, and on the allowance
   of 2 times, which is the study's choice.
-- The hourly check reads each hour as one jump, which overstates loss past the balance several times
-  over for crypto's single positions. A horizon of minutes or an hour makes the grid reach
-  per-position margin for most hedged books, so groups drop out instead (`sensitivity.csv`).
+
+  The hourly check reads each hour as one jump, which overstates loss past the balance several times
+  over for crypto's single positions. A standard at a horizon of minutes or an hour would make the
+  grid reach per-position margin for most hedged books. The groups would then drop out
+  (`sensitivity.csv`).
 - **The study fits and judges on the same 102 weeks.** Loadings, shocks, floor shares and the
   weekend ratio use the whole window, and the weekend ratio uses the long history as well. The
   simulator runs on the same window. Only the loadings' halves are compared, and no out-of-sample
@@ -466,10 +467,11 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
 - **The simulator reads the hour's close,** and charges no spread on opening, since an account opens
   at exactly its requirement. A move inside an hour that the close does not show goes unseen under
   both rules, because the bars' highs and lows are per market, not per book.
-- The weekend rows rest on about 100 events, and the metals' weekend residual on a single
-  observation.
-- **The engine and the simulator differ over weekends and outages.** Each difference is one item
-  below.
+
+  The simulator's weekend rows rest on about 100 events, and the metals' weekend residual on a
+  single observation.
+- **The engine and the simulator differ over weekends and outages.** The two compare as
+  follows.
   - Over a weekend gap, the simulator applies the weekend shocks. In the simulator, a market with no
     weekend rate has no requirement on its unmatched part.
   - In the engine, each member keeps its normal residual shock over the gap.
@@ -519,6 +521,10 @@ To reproduce the results, first check out the commit that [Method](#method) name
 each market's weekend margin from `config/production-genesis.toml`, which at that commit sets
 weekend margins.
 
+```shell
+git checkout b909ef39a
+```
+
 From a virtualenv with `requirements.txt` installed, using Python 3.12 or newer, run these commands
 in this directory, under `nice`:
 
@@ -530,13 +536,11 @@ python -I run.py sensitivity  # the groups stage at six standards (about 25 minu
 python -I -m pytest tests
 ```
 
-
-
-The code is in four modules:
+Four of the modules in `pm/` hold the study's main parts:
 
 - `pm/model.py` holds the requirement;
 - `pm/groups.py` holds the floor shares and groups;
 - `pm/sim.py` holds the account simulator;
 - `pm/extra.py` holds the crisis days, alternatives, bounds and outages.
- Each stage
-records its inputs in `results/manifest_<stage>.json`.
+
+Each stage records its inputs in `results/manifest_<stage>.json`.
