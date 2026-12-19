@@ -76,7 +76,7 @@ The study fixes its method on the first 78 weeks of data, and tests it on the la
 ceiling fitted on the first 78 weeks alone covers every market's need in the last 24 weeks, with the
 need measured at the same tail.
 
-Single hours can still need more. BTC-USD's need exceeds that ceiling most often, in 0.2% of
+Single hours can still need more. BTC-USD's need exceeds that ceiling most often, in at most 0.2% of
 validation hours. The proposed ceiling uses the tails of both samples, whichever is larger. The
 validation sample therefore does not test the proposed ceiling independently.
 
@@ -123,9 +123,10 @@ recommends:
   can only be lowered. A lower ceiling takes effect only through a signed adoption, or a passed
   vote, that the log records at least seven days before it applies.
 
-The study priced a grid of reversals for each market and stress level. A reversal closes a long
-position and opens a short position. The grid has 6 position sizes and 4 sizes of the new short
-position, at 10%, 50%, 100% and 200% of the closed position.
+The study priced a grid of reversals for each market and stress level. A reversal closes a position
+and opens one in the opposite direction. The grid's reversals close a long position and open a short
+one. The grid has 6 position sizes and 4 sizes of the new short position, at 10%, 50%, 100% and 200%
+of the closed position.
 
 The engine would reject none of those reversals at the calm level, 0.7% at the elevated level and
 34.8% at the top level. By asset class at the top level, it would reject 21% on commodities, 7% on
