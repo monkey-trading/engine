@@ -417,7 +417,8 @@ python3 -I scripts/check-prose.py <page>
 A page takes the marker as its first line in the pull request that rewrites it to this standard,
 and keeps it. The marker sits in the page, so that pull request touches no other file.
 `python3 -I scripts/check-prose.py --list` prints the marked pages. A first line that tries to be
-the marker and is not, such as `<!--prose-check-->`, is reported, and the check fails.
+the marker and is not, such as `<!--prose-check-->`, is reported, and the check fails. That report
+comes from `--list` and from the run with no page named, which find the pages.
 
 CI runs the check over the marked pages on every pull request that changes a public page, so a page
 without the marker is not checked. Passing it does not make a page clear, so a reviewer still reads

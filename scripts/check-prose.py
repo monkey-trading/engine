@@ -9,7 +9,8 @@ A page joins the check by its first line, the comment `<!-- prose-check -->`, wh
 does not show. The line holds the marker alone, with a line feed or a carriage return and line feed
 after it. The check finds the marked pages among the Markdown files that git tracks, so a pull
 request that rewrites a page touches only that page. Finding them needs git and a checkout. A first
-line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported.
+line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported when the check
+finds its pages, with `--list` or with no page named.
 
 A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
 link definitions. The check reports, with the file and line, each sentence of more than 30 words,
@@ -31,9 +32,10 @@ from pathlib import Path
 # The first line of a page rewritten to the standard. A page takes it in the pull request that
 # rewrites it, and keeps it.
 MARKER = "<!-- prose-check -->"
-# A first line that tries to be the marker and is not, such as `<!--prose-check-->` or the marker
-# with text after it. A comment that only mentions the check further in is no attempt.
-NEAR_MARKER = re.compile(rb"<!--\s*prose[-_ ]?check(?!\w|-\w)", re.IGNORECASE)
+# A first line that tries to be the marker and is not: a comment whose text starts with the check's
+# name, in either order, such as `<!--prose-check-->`, `<!-- prose-checked -->` or `<!-- check-prose -->`.
+# A comment that only mentions the check further in is no attempt.
+NEAR_MARKER = re.compile(rb"<!--[-\s]*(?:prose[-_ ]?check|check[-_ ]?prose)", re.IGNORECASE)
 
 MAX_WORDS = 30
 MAX_LINES = 5
@@ -52,15 +54,19 @@ SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 QUOTE = re.compile(r"^\s*>\s?")
 
-CODE_SPAN = re.compile(r"(`+)(.+?)\1")
-LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
-# The label of a reference link, `[text][label]`, which a reader never sees.
-REFERENCE_LABEL = re.compile(r"(?<=\])\[[^\]]*\]")
+# A code span opens and closes on backtick runs of one length, neither run touching another backtick.
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# An inline link's destination may hold one level of parentheses, and its title any text in quotes.
+INLINE_LINK = re.compile(r"!?\[[^\]]*\]\((?:[^()\"]|\"[^\"]*\"|\([^()]*\))*\)")
+# A reference link, `[text][label]` or `[text][]`, which renders as a link only when its label is defined.
+REFERENCE_LINK = re.compile(r"!?\[([^\]]*)\]\[([^\]]*)\]")
 URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 
+# "Anyone's" and the like are read as possessives, which are formal English, so their rarer use as a
+# contraction of "is" or "has" passes too. "Let's Encrypt" is the certificate authority's name.
 CONTRACTION = re.compile(
     r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she"
-    r"|(?:every|some|no|any)(?:thing|one|body))['’]s)\b"
+    r"|(?:every|some|no|any)thing)['’]s)\b(?<!\blet['’]s(?=\s+(?-i:Encrypt)\b))"
 )
 HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 COMMIT = re.compile(r"(?i:\bcommits?)\s+[`*_]*([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
@@ -73,11 +79,16 @@ VERSION_HISTORY = re.compile(
     r"|(?i:\b(?:(?:chang|add|introduc|remov|replac|mov)(?:ed|es|s)|dropped|drops)\s+(?:in|at|with|by)"
     r"\s+(?:protocol\s+)?(?:versions?\s+)?)V\d+\b"
     r"|(?:^|(?<=[.!?]\s))In\s+(?:protocol\s+)?(?:versions?\s+)?V\d+\b"
-    r"(?!\s+(?:and|or)\s+later\b)(?!\s*(?:to|through|-|–)\s*V?\d)"
+    r"(?!\s+(?:and|or)\s+(?:later|earlier|above|below|newer|older|after|before)\b)(?!\s+only\b)"
+    r"(?!\s*(?:to|through|-|–)\s*V?\d)"
     r"|\bV\d+(?i:\s+(?:was|were|has\s+been|have\s+been|had\s+been)\s+"
     r"(?:(?:chang|add|introduc|remov|replac|mov|drop|releas|ship|launch)(?:ed|ped)))\b"
 )
-ACTIVATION = re.compile(r"(?i)\bactivation of(?: protocol)?(?: version)?\s*$")
+ACTIVATION = re.compile(r"(?i)\b(?:activation of|activating)(?: protocol)?(?: version)?\s*$")
+# The present-tense verbs that an activation's rule may take: "the activation of V39 changes".
+PRESENT_VERB = re.compile(r"(?i)\s(?:(?:chang|add|introduc|remov|replac|mov)(?:es|s)|drops|brings)\s*$")
+# Quotation marks at the start of a line, at any depth.
+QUOTES = re.compile(r"^(?:\s*>)+\s?")
 # A sentence may also start with a lower-case name that holds a capital, such as `macOS` or `iOS`.
 LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[a-z]+[A-Z])")
 SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
@@ -89,30 +100,65 @@ INITIALISM = re.compile(r"(?:[A-Za-z]\.){2,}")
 
 
 def table_lines(lines):
-    """The line numbers of tables, with or without outer pipes: a header, its delimiter row and its body."""
+    """The line numbers of tables, with or without outer pipes: a header, its delimiter row and its body.
+    A table inside a quotation is read without its quotation marks."""
+    depths = [line[: len(QUOTES.match(line).group(0)) if QUOTES.match(line) else 0].count(">") for line in lines]
+    lines = [QUOTES.sub("", line) for line in lines]
     numbers = set()
     for index, line in enumerate(lines[1:], 1):
-        if "|" in line and "|" in lines[index - 1] and TABLE_DELIMITER.match(line):
+        depth = depths[index]
+        if "|" in line and "|" in lines[index - 1] and depths[index - 1] == depth and TABLE_DELIMITER.match(line):
             end = index + 1
-            while end < len(lines) and lines[end].strip() and "|" in lines[end]:
+            while end < len(lines) and lines[end].strip() and "|" in lines[end] and depths[end] == depth:
                 end += 1
             numbers.update(range(index, end + 1))
     return numbers
 
 
+def fenced_lines(lines):
+    """The indexes of the lines of fenced code blocks, their fences included."""
+    numbers, fence = set(), None
+    for index, line in enumerate(lines):
+        unquoted = QUOTE.sub("", line)
+        marker = LIST_ITEM.match(unquoted)
+        if fence:
+            numbers.add(index)
+            closed = CLOSING_FENCE.match(unquoted)
+            if closed and closed.group(1)[0] == fence[0] and len(closed.group(1)) >= len(fence):
+                fence = None
+            continue
+        expanded = unquoted.expandtabs(4)
+        if not marker and len(expanded) - len(expanded.lstrip(" ")) >= 4:
+            continue  # Indented code holds no fence.
+        opened = FENCE.match(unquoted) or (marker and FENCE.match(unquoted[marker.end() :]))
+        if opened:
+            fence = opened.group(1)
+            numbers.add(index)
+    return numbers
+
+
 def setext_lines(lines):
-    """The line numbers of setext headings: a paragraph at the margin and the underline below it."""
+    """The line numbers of setext headings: a paragraph at the margin and the underline below it. Neither
+    the underline nor the paragraph lies in a fenced code block."""
     numbers = set()
+    fenced = fenced_lines(lines)
     for index, line in enumerate(lines[1:], 1):
         above = lines[index - 1]
         if (
-            SETEXT_UNDERLINE.match(line)
+            index not in fenced
+            and index - 1 not in fenced
+            and SETEXT_UNDERLINE.match(line)
             and above.strip()
             and above[:1] not in (" ", "\t")
             and not any(p.match(above) for p in (LIST_ITEM, HEADING, TABLE, RULE, FENCE, QUOTE))
         ):
             start = index - 1
-            while start > 0 and lines[start - 1].strip() and lines[start - 1][:1] not in (" ", "\t"):
+            while (
+                start > 0
+                and start - 1 not in fenced
+                and lines[start - 1].strip()
+                and lines[start - 1][:1] not in (" ", "\t")
+            ):
                 start -= 1
             numbers.update(range(start + 1, index + 2))
     return numbers
@@ -192,6 +238,11 @@ def blocks(lines, unclosed, skip=0):
         yield block
 
 
+def label_key(label):
+    """A reference label as Markdown matches it: case folded, its whitespace collapsed."""
+    return " ".join(label.split()).lower()
+
+
 def mask(text, pattern, keep=None):
     """Blanks each match of pattern, keeping its length so offsets still map to lines."""
 
@@ -228,8 +279,42 @@ def check(path, text):
     # The marker, on the first line, comes before any front matter.
     skip = 1 if text.split("\n", 1)[0].rstrip("\r") == MARKER else 0
     text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
-    labels = {m.group(1).lower() for m in re.finditer(r"(?m)^\s*\[([^\]]+)\]:\s", text)}
+    lines = text.splitlines()
+    fenced = fenced_lines(lines)
+    labels = set()
+    for index, line in enumerate(lines):
+        if index in fenced:
+            continue
+        body = QUOTES.sub("", line)
+        body = body[LIST_ITEM.match(body).end() :] if LIST_ITEM.match(body) else body
+        defined = re.match(r"\s*\[([^\]]+)\]:\s", body)
+        if defined:
+            labels.add(label_key(defined.group(1)))
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
+
+    def resolved(match):
+        """Whether a reference link's label, or its text when the label is empty, is defined."""
+        return label_key(match.group(2) or match.group(1)) in labels
+
+    def hide_label(match):
+        """A defined reference link read as `[text]`, its label blanked; an undefined one as written."""
+        whole = match.group(0)
+        if not resolved(match):
+            return whole
+        cut = whole.index("][") + 1
+        return whole[:cut] + " " * (len(whole) - cut)
+
+    def hide_link(match):
+        """A defined reference link blanked whole; an undefined one as written."""
+        return " " * len(match.group(0)) if resolved(match) else match.group(0)
+
+    def reference_text(match):
+        """A defined reference link read as its text alone; an undefined one as written."""
+        if not resolved(match):
+            return match.group(0)
+        text = match.group(1)
+        start = match.group(0).index("[") + 1
+        return " " * start + text + " " * (len(match.group(0)) - start - len(text))
     for block in blocks(text.splitlines(), unclosed, skip):
         starts, offset = [], 0
         for number, line in block:
@@ -245,27 +330,34 @@ def check(path, text):
 
         if len(block) > MAX_LINES:
             report(0, f"paragraph of {len(block)} lines, over {MAX_LINES}")
-        without_urls = mask(mask(joined, URL), REFERENCE_LABEL)
+        without_urls = REFERENCE_LINK.sub(hide_label, mask(joined, URL))
         # Emphasis markers are not part of a word, so `_can't_` is still a contraction.
         prose = re.sub(r"[*_]", " ", mask(without_urls, CODE_SPAN))
         for found in CONTRACTION.finditer(prose):
             report(found.start(), f"contraction: {found.group(0)}")
-        linked = mask(mask(joined, LINK), URL)
-        linked = shortcut.sub(lambda m: " " * len(m.group(0)) if m.group(1).lower() in labels else m.group(0), linked)
+        linked = mask(REFERENCE_LINK.sub(hide_link, mask(joined, INLINE_LINK)), URL)
+        linked = shortcut.sub(lambda m: " " * len(m.group(0)) if label_key(m.group(1)) in labels else m.group(0), linked)
         bare = re.sub(r"[*_]", " ", mask(linked, CODE_SPAN))
         hashes = {m.start(): m.group(0) for m in HASH.finditer(bare) if re.search(r"\d", m.group(0))}
         hashes = {at: word for at, word in hashes.items() if re.search(r"[a-fA-F]", word)}
         hashes.update({m.start(1): m.group(1) for m in COMMIT.finditer(linked)})
         for at, word in sorted(hashes.items()):
             report(at, f"commit hash that is not a link: {word}")
-        unlinked = shortcut.sub(lambda m: " " + m.group(1) + " " if m.group(1).lower() in labels else m.group(0), without_urls)
-        emphasis = re.sub(r"[*_]", " ", mask(mask(unlinked, LINK, link_text), CODE_SPAN, version_label))
+        referenced = REFERENCE_LINK.sub(reference_text, mask(joined, URL))
+        unlinked = shortcut.sub(
+            lambda m: " " + m.group(1) + " " if label_key(m.group(1)) in labels else m.group(0), referenced
+        )
+        texts = mask(unlinked, INLINE_LINK, link_text)
+        emphasis = re.sub(r"[*_]", " ", mask(texts, CODE_SPAN, version_label))
         for found in VERSION_HISTORY.finditer(emphasis):
-            # What an activation command does is a rule, not history: "the activation of V39 changes".
-            if ACTIVATION.search(" ".join(emphasis[max(0, found.start() - 48) : found.start()].split())):
+            # What an activation command does is a rule, not history: "the activation of V39 changes". A
+            # verb in the past tense, "the activation of V39 changed", still narrates.
+            before = " ".join(emphasis[max(0, found.start() - 48) : found.start()].split())
+            if ACTIVATION.search(before) and PRESENT_VERB.search(found.group(0)):
                 continue
             report(found.start(), f"protocol version told as history: {' '.join(found.group(0).split())}")
-        counted = mask(without_urls, CODE_SPAN, one_word)
+        # A link counts as the words of its text, not of its destination or title.
+        counted = mask(mask(without_urls, INLINE_LINK, link_text), CODE_SPAN, one_word)
         start = 0
         ends = list(SENTENCE_END.finditer(counted)) + list(LOWER_END.finditer(counted))
         for end in sorted(ends, key=lambda m: m.start()) + [None]:
