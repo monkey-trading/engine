@@ -143,8 +143,17 @@ server starts with no level set, the alert fires until the worker first sets one
 
    | Alert | Cause | What to do |
    | --- | --- | --- |
-   | `binary_vol_sync_failed` | The source failed or gave a reading that the worker cannot use, the trading server returned an error, or the engine rejected the level. The message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
+   | `binary_vol_sync_failed` | The worker could not set a level. The message names one of the causes listed below the table. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
    | `binary_vol_source_implausible` | The source gives a reading that the worker will not sign. The worker signs nothing for that underlying until the source gives a plausible reading. | Compare the reading with the venue's own page. If the source is wrong, set the level by hand below. |
+
+   `binary_vol_sync_failed` names one of these causes:
+
+   - the source failed, or gave a reading that the worker cannot use or will not sign;
+   - the trading server did not answer, or returned an error;
+   - another signer took the operator's nonce each time that the worker tried it;
+   - the parameters leave no level that can be set now;
+   - the operator's key could not sign;
+   - the engine rejected the level.
 
 3. While the source fails, set the level by hand, within the range that `GET /v1/binaries` shows. If
    the worker is running, stop it first, because it signs a level of its own on every pass. Setting
