@@ -157,7 +157,7 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @notice A candidate's standby key pair, the address `key` and the ML-DSA-65 key whose PQ key id is
     /// `pqKeyId`, vouched for `release`, registered at `at`; `vouchedUnder` is the signer epoch that vouched for
-    /// it, directly or through the standby keys that vouched for it (`StandbyCheck.vouchedUnder`), kept beside the
+    /// it, directly or through the standby keys that vouched for it (`StandbyCheck.check`), kept beside the
     /// key so `promotable` reads both at once.
     struct Standby {
         address key;
