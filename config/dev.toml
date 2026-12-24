@@ -484,10 +484,11 @@ max_strike_payout_usdc = "410000"
 # From protocol V81 close-outs read the account's portfolio requirement under this grid, and the
 # account read serves its breakdown. These are TEST FIXTURES, not calibrated values: #914 proposes
 # production's. BTC-USD and ETH-USD move with a common factor, ETH-USD 1.25 times as far as BTC-USD,
-# each also 0.2% on its own. Exposure the group matches gets credit: its share of the bands less that
-# 0.2% and the cost of closing it at its 30bp ceiling at the 50% close-out level, at most half that
-# share. Exposure that offsets nothing keeps its bands. A notice or a vote may raise the shocks to
-# four times these and the floor share to 100%, never the groups, members or loadings.
+# each also moving 0.2% of its own notional, the unit the engine charges a residual shock in. Exposure
+# the group matches gets credit: its share of the bands less that 0.2% and the cost of closing it at its
+# 30bp ceiling at the 50% close-out level, at most half that share. Exposure that offsets nothing keeps
+# its bands. A notice or a vote may raise the shocks to four times these and the floor share to 100%,
+# never the groups, members or loadings.
 [genesis.params.portfolio_grid]
 
 [[genesis.params.portfolio_grid.groups]]

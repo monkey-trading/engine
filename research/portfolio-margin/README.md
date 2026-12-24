@@ -22,8 +22,9 @@ keeps exactly the margin it has under per-position margin.
 
 The production configuration, `config/production-genesis.toml`, takes the study's loadings, floor
 shares and residual shocks for the FX, metals and US index groups. It also takes the study's bounds
-on later changes. Its shocks and bounds are rounded up to whole basis points. The engine applies
-the shocks to a different exposure than the study does, as [Limits](#limits) describes.
+on later changes. The engine applies a shock to a different exposure than the study does, as
+[Limits](#limits) describes. The configuration therefore carries each shock and each bound times its
+market's loading, rounded up to whole basis points.
 
 The production grid uses one shock for each member at every time, including over a weekend gap. The
 study's weekend residual shocks therefore remain proposals.
@@ -91,6 +92,9 @@ weekend gap.
 
 A residual shock is in units of return per unit of loading-weighted exposure. It is the member's
 residual quantile divided by its loading.
+
+The production shocks are 5, 5 and 6 bps in FX, 18 and 17 bps in metals, and 6, 11 and 12 bps in
+indices. Each is the study's value times the loading, rounded up.
 
 The study drops two candidate groups:
 
@@ -310,13 +314,14 @@ times its proposed value in FX. It can rise to 3.2 times in metals and 1.7 times
 the same point.
 
 The study proposes stricter bounds within which these parameters may later be moved. The production
-configuration uses them, rounded up to whole basis points:
+configuration uses them, each times its market's loading and rounded up to whole basis points:
 
 - each residual shock up to its 99.9th-percentile, 5-minute value;
 - each floor share up to 1.0.
 
 Those shocks are 26.9, 20.9 and 27.3 bps in FX, 167.0 and 72.5 bps in metals, and 49.7, 42.6 and
-66.6 bps in indices.
+66.6 bps in indices. The production bounds are 25, 20 and 33 bps in FX, 102 and 101 bps in metals,
+and 48, 52 and 55 bps in indices.
 
 The 99.9% rows divide by an hourly reference of 52 windows, the rogue-operator grids' sampled hours.
 Their scales of 0.205 at 60 seconds and 0.431 at 5 minutes are therefore noisy. At 99.5% the scale
@@ -492,12 +497,11 @@ which the cap calibration's hourly bars remove, and a roll shows among the metal
     charges still differ, as the next item describes.
 - **The engine applies the residual shocks to notional.** The study applies each residual shock to a
   member's loading-weighted exposure. The engine applies it to the member's notional, which is the
-  position's size times its price. Production applies the study's shocks, rounded up, without
-  converting them.
+  position's size times its price. Production therefore carries each shock times its market's
+  loading, rounded up to whole basis points.
 
-  For a member with a loading below 1, the engine therefore charges more than the study. For a
-  member with a loading above 1, the engine charges less. For $10,000 of matched XAU-USD, the study
-  charges $17.08 and the engine $28, before the cost of closing.
+  The rounding makes the engine charge slightly more than the study. For $10,000 of matched
+  XAU-USD, the study charges $17.08 and the engine $18, before the cost of closing.
 - **Not built or not run:**
   - no test compares the engine's requirement with the simulator's on shared vectors;
   - the cap calibration's joint stage has not been re-run with hedged flow, to see whether the
