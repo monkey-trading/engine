@@ -157,7 +157,7 @@ async fn epoch_anchor(
 /// Signer epoch `epoch`'s pair as the vault records it: its address and its PQ key id.
 /// Error cases:
 /// - a read fails or does not decode
-async fn pair_at(block: &impl AgreedBlock, vault: Address, epoch: u64) -> anyhow::Result<(Address, B256)> {
+pub(crate) async fn pair_at(block: &impl AgreedBlock, vault: Address, epoch: u64) -> anyhow::Result<(Address, B256)> {
     let signer = block.call("signer_at_epoch", vault, signerAtEpochCall { epoch }.abi_encode().into()).await?;
     let signer = signerAtEpochCall::abi_decode_returns(&signer).context("decoding the vault's signer at an epoch")?;
     let id = block.call("signer_pq_at_epoch", vault, signerPqAtEpochCall { epoch }.abi_encode().into()).await?;

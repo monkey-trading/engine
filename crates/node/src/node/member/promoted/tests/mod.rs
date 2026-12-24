@@ -286,19 +286,19 @@ async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seal
     let follower = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
     assert!(follower.replica().seals(&signer), "the copy holds the signer's seals");
     let none = crate::standby::HeldKeys::default();
-    let refused = confirm_outgoing(follower.replica(), &none).unwrap_err();
+    let refused = confirm_outgoing(follower.replica(), &none, None).unwrap_err();
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
     let held = crate::standby::operator_key::held_for_test(signer, key.clone());
-    assert_eq!(confirm_outgoing(follower.replica(), &held).unwrap(), Some((signer, key.clone())));
+    assert_eq!(confirm_outgoing(follower.replica(), &held, None).unwrap(), Some((signer, key.clone())));
     // A replica built expecting the checked key from the start needs no rebuild.
-    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap(), None);
+    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none, None).unwrap(), None);
     // A copy stripped of its seals and signer entries stands under no identity: under the key a follower checked, the
     // stripped seals refuse it, and with no identity confirmed nothing tells it from a forgery.
     crate::test_support::strip_journal(&dir);
-    let refused = confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap_err();
+    let refused = confirm_outgoing(expecting(&dir, key.clone()).replica(), &none, None).unwrap_err();
     assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
     let stripped = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
-    let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
+    let refused = confirm_outgoing(stripped.replica(), &none, None).unwrap_err();
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
 }
 
@@ -392,12 +392,12 @@ async fn a_promotion_takes_no_signer_entry_for_a_seal() {
     let dir = scratch_dir("promoted-signer-entries");
     let (signer, key) = sealed_copy(&dir).await;
     let none = crate::standby::HeldKeys::default();
-    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none).unwrap(), None);
+    assert_eq!(confirm_outgoing(expecting(&dir, key.clone()).replica(), &none, None).unwrap(), None);
     crate::test_support::strip_seals(&dir);
     let stripped = expecting(&dir, key);
     assert!(!stripped.replica().seals(&signer), "the copy's signer entries are no sealing");
     assert!(!stripped.replica().sealed(&signer), "and it holds none of its seals");
-    let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
+    let refused = confirm_outgoing(stripped.replica(), &none, None).unwrap_err();
     assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
 }
 
@@ -450,5 +450,6 @@ async fn sealed_copy(dir: &std::path::Path) -> (AccountId, engine_wire::PqPublic
     (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone())
 }
 
+mod recorded;
 mod refusals;
 mod restart;

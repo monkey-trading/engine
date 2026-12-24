@@ -112,9 +112,13 @@ async fn a_member_restarted_in_the_operators_outage_holds_the_key_it_sealed() {
     let held = crate::standby::HeldKeys::default();
     assert!(restore(&held, &sealed, 1, false).unwrap(), "held again under the epoch it was checked under");
     let unexpecting = Follower::open(&log, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
-    assert_eq!(confirm_outgoing(unexpecting.replica(), &held).unwrap(), Some((signer, key.clone())));
+    assert_eq!(confirm_outgoing(unexpecting.replica(), &held, None).unwrap(), Some((signer, key.clone())));
     let expect = crate::standby::held_expect(&held).into_iter().collect();
-    assert_eq!(confirm_outgoing(opened(&log, expect).unwrap().replica(), &held).unwrap(), None, "expected at once");
+    assert_eq!(
+        confirm_outgoing(opened(&log, expect).unwrap().replica(), &held, None).unwrap(),
+        None,
+        "expected at once"
+    );
     // A sealed key whose signer epoch the vault has moved past is dropped.
     let stale = crate::standby::HeldKeys::default();
     assert!(!restore(&stale, &sealed, 2, false).unwrap(), "an epoch moved past");
@@ -145,7 +149,7 @@ async fn the_key_a_handover_seals_confirms_the_copys_last_signer_at_a_restarts_p
     let restarted = || StandbyKeys::reopened_for_test(&sealing, LAUNCH, CONFIG).held_operator_key();
     // With no record, the restart holds nothing, and its promotion is refused.
     assert_eq!(restarted(), None, "nothing sealed yet");
-    let refused = confirm_outgoing(copy().replica(), &HeldKeys::default()).unwrap_err();
+    let refused = confirm_outgoing(copy().replica(), &HeldKeys::default(), None).unwrap_err();
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
     // As its run ends, the vault's signer is the handed keys' enclave in epoch 2: the node seals their ML-DSA key.
     let chain = FakeChain::new(ChainState { signer: signer.0.into(), epoch: 2, ..ChainState::default() });
@@ -156,13 +160,17 @@ async fn the_key_a_handover_seals_confirms_the_copys_last_signer_at_a_restarts_p
     // last signer with it, or expects it from the start.
     let held = HeldKeys::default();
     assert!(restore(&held, &sealed, 2, false).unwrap(), "held in the handover's epoch");
-    assert_eq!(confirm_outgoing(copy().replica(), &held).unwrap(), Some((signer, key.clone())));
+    assert_eq!(confirm_outgoing(copy().replica(), &held, None).unwrap(), Some((signer, key.clone())));
     let expect = crate::standby::held_expect(&held).into_iter().collect();
-    assert_eq!(confirm_outgoing(opened(&log, expect).unwrap().replica(), &held).unwrap(), None, "expected at once");
+    assert_eq!(
+        confirm_outgoing(opened(&log, expect).unwrap().replica(), &held, None).unwrap(),
+        None,
+        "expected at once"
+    );
     // Restarted once its own promotion opened epoch 3, it holds the key too.
     let promoting = HeldKeys::default();
     assert!(restore(&promoting, &sealed, 3, true).unwrap(), "held in its own promotion's epoch");
-    assert_eq!(confirm_outgoing(copy().replica(), &promoting).unwrap(), Some((signer, key.clone())));
+    assert_eq!(confirm_outgoing(copy().replica(), &promoting, None).unwrap(), Some((signer, key.clone())));
     // A node whose vault already names another signer seals nothing, and one that cannot read the chain fails.
     let elsewhere = StandbyKeys::sealed_for_test(&dir.join("elsewhere"), LAUNCH, CONFIG);
     chain.set(|chain| chain.signer = alloy::primitives::Address::repeat_byte(0xee));

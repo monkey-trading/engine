@@ -3,12 +3,16 @@
 //! under a confirmed ML-DSA key, the copy cut back to its last clean seal, its runs covered by its seals, and the copy
 //! ending on one. The promotion seals that identity with its keys, and every restart holds the copy to it again.
 
+use alloy::primitives::B256;
 use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
 
 use crate::sequencer::replay::LiveReplay;
 use crate::standby::{Expect, Follower};
 use crate::tee::keys::KeySet;
+
+/// How many signer epochs before a promotion's the vault's record of the copy's last signer is looked for in.
+const RECORDED_EPOCHS: u64 = 64;
 
 /// The command a promotion cuts the copy back to: the last one its signer's seal names with no command between them,
 /// while commands follow it and the signer seals; `None` to go on from the copy's tip.
@@ -21,14 +25,17 @@ pub(super) fn provisional(replica: &LiveReplay) -> Option<crate::sequencer::jour
 /// What a promotion holds the outgoing signer to before it trusts the copy, from what the replica was told of that
 /// signer's identity from outside the copy, never from the copy alone: an identity whose ML-DSA key is confirmed needs
 /// a seal of that signer the replica verified under it, a `signer` entry being none; and with none confirmed, the key
-/// a follower of this member checked (`held`) is returned, for the replica to be built again expecting it from the
-/// start. `None` when the copy stands as it is.
+/// a follower of this member checked (`held`) is returned, else the key the copy's seals of the signer verified under
+/// once `recorded`, the vault's record of that signer's latest signer epoch before the promotion's (`recorded`), names
+/// that key's id, for the replica to be built again expecting it from the start. `None` when the copy stands as it is.
 /// Error cases:
 /// - an ML-DSA key is confirmed and the copy holds no seal of the signer: they were stripped, or it wrote none
-/// - no identity is confirmed and no follower of this member checked a key of the signer
+/// - no identity is confirmed, no follower of this member checked a key of the signer, and the vault's record is not
+///   read, names another signer, or names no key or another key than the one the copy's seals verified under
 pub(super) fn confirm_outgoing(
     replica: &LiveReplay,
     held: &crate::standby::HeldKeys,
+    recorded: Option<&(AccountId, B256)>,
 ) -> anyhow::Result<Option<crate::standby::Expect>> {
     let Some(sealer) = replica.tip_sealer() else { return Ok(None) };
     match replica.expected(&sealer) {
@@ -36,13 +43,83 @@ pub(super) fn confirm_outgoing(
             ensure!(replica.sealed(&sealer), "the copy holds no seal of {sealer}, whose ML-DSA key a follower checked");
             Ok(None)
         }
-        None => {
-            let key = crate::standby::operator_key::held_key(held, sealer).with_context(|| {
-                format!("no follower of this member checked the identity of {sealer}, the copy's last signer")
-            })?;
-            Ok(Some((sealer, key)))
-        }
+        None => match crate::standby::operator_key::held_key(held, sealer) {
+            Some(key) => Ok(Some((sealer, key))),
+            None => {
+                let key = recorded_key(replica, sealer, recorded).with_context(|| {
+                    format!("no follower of this member checked the identity of {sealer}, the copy's last signer")
+                })?;
+                Ok(Some((sealer, key)))
+            }
+        },
     }
+}
+
+/// The pair the vault records for the latest signer epoch before `signer_epoch`, the promotion's, whose signer is the
+/// copy's last (`recorded_with`), read through `standby`'s custody quorum (`Standby::signer_pair_at`).
+/// Error cases:
+/// - as `recorded_with`
+pub(super) async fn recorded(
+    replica: &LiveReplay,
+    held: &crate::standby::HeldKeys,
+    standby: &crate::node::member::standby::Standby,
+    signer_epoch: u64,
+) -> anyhow::Result<Option<(AccountId, B256)>> {
+    recorded_with(replica, held, signer_epoch, async |epoch| standby.signer_pair_at(epoch).await).await
+}
+
+/// The pair `read` gives for the latest signer epoch before `signer_epoch` whose signer is the copy's last, among the
+/// `RECORDED_EPOCHS` before it, else for the one right before it: read only while the replica expects no ML-DSA key of
+/// that signer and no follower of this member checked one, for `confirm_outgoing` to confirm the signer's key from. An
+/// epoch whose promoted key never wrote, as when its start was refused, holds the copy's last signer no longer.
+/// Error cases:
+/// - the promotion is in signer epoch 0, or `read` fails
+pub(super) async fn recorded_with(
+    replica: &LiveReplay,
+    held: &crate::standby::HeldKeys,
+    signer_epoch: u64,
+    mut read: impl AsyncFnMut(u64) -> anyhow::Result<(AccountId, B256)>,
+) -> anyhow::Result<Option<(AccountId, B256)>> {
+    let Some(sealer) = replica.tip_sealer() else { return Ok(None) };
+    if replica.expected(&sealer).is_some() || crate::standby::operator_key::held_key(held, sealer).is_some() {
+        return Ok(None);
+    }
+    let newest = signer_epoch.checked_sub(1).context("a promotion in signer epoch 0 has no outgoing signer epoch")?;
+    let mut latest = None;
+    for epoch in (newest.saturating_sub(RECORDED_EPOCHS - 1).max(1)..=newest).rev() {
+        let pair = read(epoch).await?;
+        if pair.0 == sealer {
+            return Ok(Some(pair));
+        }
+        latest.get_or_insert(pair);
+    }
+    Ok(latest)
+}
+
+/// The ML-DSA key the copy's seals by `sealer` verified under, once `recorded`, the vault's record of a signer epoch's
+/// pair, names `sealer` and that key's PQ key id: the vault binds the key, so no host's `signer` entry stands for it.
+/// Error cases:
+/// - there is no record, it names another signer or no key, the copy's seals of `sealer` verified under no key, or
+///   under another key than the record names
+fn recorded_key(
+    replica: &LiveReplay,
+    sealer: AccountId,
+    recorded: Option<&(AccountId, B256)>,
+) -> anyhow::Result<engine_wire::PqPublicKey> {
+    let (signer, id) = recorded.context("the vault's record of the outgoing signer epoch was not read")?;
+    ensure!(
+        *signer == sealer,
+        "the vault records {signer}, not {sealer}, for the signer epochs before the promotion's"
+    );
+    ensure!(*id != B256::ZERO, "the vault records no ML-DSA key for the outgoing signer epoch");
+    let key =
+        replica.signer_pq_key(&sealer).with_context(|| format!("the copy holds no seal of {sealer} that verified"))?;
+    ensure!(
+        key.key_id() == id.0,
+        "the vault records ML-DSA key id {id} for {sealer}, not the id 0x{} the copy's seals verified under",
+        hex::encode(key.key_id())
+    );
+    Ok(key.clone())
 }
 
 /// The copy's last signer and the ML-DSA key the replica holds its seals to, if it was given one.

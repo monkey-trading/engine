@@ -74,8 +74,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     ///   one (`outgoing::covered`), a rebuild of it does not replay (`refused_for_good`), cut back to that signer's
     ///   last seal it does not read back to it (`read_back`), or it lacks a prefix the promotion fixed once every
     ///   member was asked for the gap (Critical `promotion_start_refused`)
-    /// - a rebuild cannot read the copy or the chain, or the cut, the reseal, the record or the start's reads fail: the
-    ///   start is tried again; a stop ends the member
+    /// - the vault's record (`outgoing::recorded`) or, for a rebuild, the copy or the chain cannot be read, or the cut,
+    ///   the reseal, the record or the start's reads fail: the start is tried again; a stop ends the member
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -104,22 +104,22 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     rebuilt => rebuilt.context("rebuilding the copy for the gap")?,
                 };
         }
-        // The copy stands only under the outgoing signer's identity as a follower of this member checked it: a replica
-        // that took its key from the copy's own entries is built again expecting it, and must then stand under it.
-        let confirmed = match confirm_outgoing(follower.replica(), &self.operator_keys) {
+        // The copy stands only under its last signer's identity as a follower checked it or the vault records it.
+        let recorded = recorded(follower.replica(), &self.operator_keys, &standby, promotion.signer_epoch).await?;
+        let confirmed = match confirm_outgoing(follower.replica(), &self.operator_keys, recorded.as_ref()) {
             Ok(Some(confirmed)) => {
                 match Box::pin(self.open_admitting(None, (None, vec![confirmed], None), &keep)).await {
                     Ok(rebuilt) => {
                         (follower, stats, history, marks) = rebuilt;
-                        confirm_outgoing(follower.replica(), &self.operator_keys).and_then(|again| {
+                        confirm_outgoing(follower.replica(), &self.operator_keys, recorded.as_ref()).and_then(|again| {
                             again.map_or(Ok(()), |_| Err(anyhow::anyhow!("the rebuilt replica expects no key")))
                         })
                     }
                     Err(e) if refused_for_good(&e) => {
-                        Err(e.context("the copy does not stand under the key a follower of this member checked"))
+                        Err(e.context("the copy does not stand under the outgoing signer's confirmed key"))
                     }
                     Err(e) => {
-                        return Err(e.context("rebuilding the copy under the key a follower of this member checked"));
+                        return Err(e.context("rebuilding the copy under the outgoing signer's confirmed key"));
                     }
                 }
             }
@@ -481,7 +481,7 @@ mod gap;
 pub(crate) use fixed::missing;
 use fixed::{cut_back, struck_resume};
 mod outgoing;
-use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, restart_expects};
+use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, recorded, restart_expects};
 mod record;
 pub(crate) use record::{RECORD, Record, Standing};
 mod refusals;

@@ -286,39 +286,6 @@ impl Standby {
         Ok(())
     }
 
-    /// Seals the operator key a follower of this member checked, `held`, with the standby keys once it changes, for a
-    /// restart to hold again (`restore_held`); a write that fails warns, and the next turn of the loop tries again.
-    pub(in crate::node::member) fn seal_held(&self, held: &crate::standby::HeldKeys) {
-        let Some(checked) = crate::standby::operator_key::sealable(held) else { return };
-        if let Err(e) = self.keys.seal_held_operator_key(checked) {
-            warn!("sealing the operator key a follower of this member checked failed: {e:#}");
-        }
-    }
-
-    /// Holds again in `held`, while it holds nothing, the operator key a follower of this member checked and the standby
-    /// keys sealed before a restart, unless the vault's signer epoch at the latest block the custody quorum agrees on
-    /// has moved past it but to the epoch this member's own promotion opened, whose signer is its standby key
-    /// (`operator_key::restore`). Whether it did.
-    /// Error cases:
-    /// - the signer or the epoch cannot be read, or the sealed key does not decode
-    pub(in crate::node::member) async fn restore_held(&self, held: &crate::standby::HeldKeys) -> anyhow::Result<bool> {
-        let Some(sealed) = self.keys.held_operator_key() else { return Ok(false) };
-        let (signer, epoch) = crate::standby::operator_key::signer_and_epoch(&self.chain, self.domain.vault).await?;
-        crate::standby::operator_key::restore(held, &sealed, epoch, signer == self.address())
-    }
-
-    /// Holds in `held` the ML-DSA-65 key this member handed over with the signer's keys, `handed`, under the vault's
-    /// signer and signer epoch at the latest block the custody quorum agrees on (`operator_key::seed`). Whether it did.
-    /// Error cases:
-    /// - the signer or the epoch cannot be read
-    pub(in crate::node::member) async fn seed_handed(
-        &self,
-        held: &crate::standby::HeldKeys,
-        handed: (AccountId, engine_wire::PqPublicKey),
-    ) -> anyhow::Result<bool> {
-        crate::standby::operator_key::seed_handed(&self.chain, self.domain.vault, held, handed).await
-    }
-
     /// Restarts the member link and the liveness caller once either has ended or panicked, with
     /// `liveness_task_restarted`: the member never follows on without them.
     /// Error cases:
@@ -491,6 +458,7 @@ pub(crate) mod attestation;
 pub(crate) mod certificate;
 mod excluded;
 pub(in crate::node) mod handed;
+mod held;
 mod keep;
 pub(super) use keep::Kept;
 pub(in crate::node::member) use keep::unauthenticated_tail;

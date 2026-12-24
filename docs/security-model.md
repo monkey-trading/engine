@@ -2703,9 +2703,14 @@ pair holds while either half holds.
   past it to another epoch. A trading server that hands over its keys also seals their ML-DSA key with its standby
   keys before it stops. It seals that key only while the vault still names the key's address as its signing key. It
   tries for at most 20 seconds. A restart right after the handover then holds that key as if a follower had checked
-  it. A trading server whose seal failed holds no such key until it follows the successor. When the promoted trading
-  server holds neither a key a follower checked nor the key it handed over, the promotion is rejected under Critical
-  `promotion_start_refused`. The copy
+  it. A trading server whose seal failed holds no such key until it follows the successor. A restart that finds a
+  sealed key reads the vault's signing key and signer epoch before it holds that key again, and tries that read for at
+  most 20 seconds. The promoted trading server may hold neither a key a follower checked nor the key it handed over.
+  It then reads the vault's record of the latest signer epoch before the promotion whose signing key is the copy's
+  last, looking back at most 64 signer epochs. That record names the epoch's address and the PQ key id of its ML-DSA
+  key. The server takes the ML-DSA key that the copy's seals of that signing key verified under. It takes that key
+  only when its keccak-256 hash equals the recorded id, so no other key can stand in for it. With no such key, the
+  promotion is rejected under Critical `promotion_start_refused`. The copy
   must also stand as a whole replay of it would, each of the outgoing signer's runs covered by its seals and the copy
   ending on its clean seal, or the promotion is refused the same way.
 - **Log heads and fault proofs.** A log head's ML-DSA-65 signature signs its digest under the text
