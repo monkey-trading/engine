@@ -45,7 +45,7 @@ contract ExitWindowTest is ExitTest {
         emit Vault.ExitStarted(1, frozenRoot, 0, 0, 0);
         vault.startExit(terms, termsProof);
         assertEq(vault.exitSeq(), 1);
-        assertEq(vault.checkpointStore().latestSeq(), 2, "the young checkpoint stays the latest posted");
+        assertEq(vault.latestSeq(), 2, "the young checkpoint stays the latest posted");
 
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
         vault.registerExitWithdrawal(later, laterProof);
@@ -80,7 +80,7 @@ contract ExitWindowTest is ExitTest {
         vm.warp(due);
         vault.startExit(terms, termsProof);
         assertEq(vault.exitSeq(), 1);
-        assertEq(vault.checkpointStore().latestSeq(), 2, "the young checkpoint stays the latest posted");
+        assertEq(vault.latestSeq(), 2, "the young checkpoint stays the latest posted");
 
         (ExitVerifier.PositionState[] memory positions, ExitVerifier.MarketState[] memory markets) = _none();
         state.siblings = young.account;

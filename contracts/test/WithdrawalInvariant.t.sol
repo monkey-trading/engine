@@ -67,7 +67,7 @@ contract WithdrawalHandler is WithdrawalTest {
         if (retired) return;
         address actor = actors[actorSeed % actors.length];
         amount = bound(amount, 1, 1_000_000e6);
-        uint64 seq = vault.checkpointStore().hasCheckpoint() ? vault.checkpointStore().latestSeq() + 1 : 10;
+        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : 10;
         Vault.Withdrawal memory withdrawal = Vault.Withdrawal(
             actor,
             amount,

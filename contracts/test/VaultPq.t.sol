@@ -79,7 +79,7 @@ contract VaultPqTest is WithdrawalTest {
         assertEq(address(vault.pqVerifier()), address(repaired));
         checkpoint = checkpointAt(11);
         store.postCheckpoint(checkpoint, signedBy(checkpoint, KEY), "");
-        assertEq(vault.checkpointStore().latestSeq(), 11);
+        assertEq(vault.latestSeq(), 11);
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
@@ -111,7 +111,7 @@ contract VaultPqTest is WithdrawalTest {
             // The store forwards all its gas, so a verifier that burns it is given a bounded call.
             store.postCheckpoint{gas: 5_000_000}(checkpoint, signature, "");
         }
-        assertFalse(vault.checkpointStore().hasCheckpoint());
+        assertFalse(vault.hasCheckpoint());
     }
 
     /// @notice The vault checks ECDSA before it runs the ML-DSA check: under a verifier that refuses everything, a
@@ -233,7 +233,7 @@ contract VaultPqTest is WithdrawalTest {
             store.postCheckpoint(checkpoint, classical, refused[i]);
         }
         store.postCheckpoint(checkpoint, classical, pqSign(NEXT_PQ_KEY, digest));
-        assertEq(vault.checkpointStore().latestSeq(), 1, "a checkpoint under the promoted pair");
+        assertEq(vault.latestSeq(), 1, "a checkpoint under the promoted pair");
     }
 
     // ── Helpers ──

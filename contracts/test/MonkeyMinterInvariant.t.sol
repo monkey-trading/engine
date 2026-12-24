@@ -61,9 +61,7 @@ contract MonkeyMinterHandler is GovernanceTest {
             if (amounts[i] > highestProven[i]) highestProven[i] = amounts[i];
         }
         newest[index] = amounts;
-        uint64 seq = vault.checkpointStore().hasCheckpoint()
-            ? vault.checkpointStore().latestSeq() + 1
-            : uint64(bound(seed, 0, 1));
+        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : uint64(bound(seed, 0, 1));
         amountsAt[index][seq] = amounts;
         seqsOf[index].push(seq);
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(amounts);

@@ -135,7 +135,7 @@ contract ExitHandler is ExitTest {
     /// the vault holds beyond every payer-funded deposit and the root's held principal, as an
     /// engine's distributions come out of house NAV.
     function claimDistribution(uint256 actorSeed) external {
-        if (vault.exitStartedAt() != 0 || !vault.checkpointStore().hasCheckpoint()) return;
+        if (vault.exitStartedAt() != 0 || !vault.hasCheckpoint()) return;
         uint256 i = actorSeed % actors.length;
         uint256 claimed = vault.distributionsClaimed(actors[i]);
         uint256 house = vault.totalRefundable() + uint256(int256(terms.held / UNIT));
@@ -169,14 +169,13 @@ contract ExitHandler is ExitTest {
     function start() external {
         if (vault.exitStartedAt() != 0) return;
         vm.warp(Math.max(block.timestamp, uint256(vault.lastCheckpointAt()) + PERIOD));
-        bytes32[] memory siblings = vault.checkpointStore().hasCheckpoint()
-            ? _siblings(keccak256(abi.encodePacked(uint8(24))))
-            : new bytes32[](0);
+        bytes32[] memory siblings =
+            vault.hasCheckpoint() ? _siblings(keccak256(abi.encodePacked(uint8(24)))) : new bytes32[](0);
         vault.startExit(terms, siblings);
     }
 
     function register(uint256 kind, uint256 actorSeed) external {
-        if (!_inWindow() || !vault.checkpointStore().hasCheckpoint()) return;
+        if (!_inWindow() || !vault.hasCheckpoint()) return;
         uint256 i = actorSeed % actors.length;
         address actor = actors[i];
         kind %= 5;
@@ -208,7 +207,7 @@ contract ExitHandler is ExitTest {
         uint256 id = idSeed % vault.depositCount();
         bytes memory call;
         if (pendingRefund) {
-            if (!hasPending || !vault.checkpointStore().hasCheckpoint()) return;
+            if (!hasPending || !vault.hasCheckpoint()) return;
             id = pending.depositId;
             call = abi.encodeCall(Vault.refundReceipt, (_proven(pending, PENDING), PENDING));
         } else {

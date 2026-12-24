@@ -142,7 +142,7 @@ contract GovernanceTestCases is WithdrawalTest {
         _post(vault, 11, bytes32(uint256(11)), KEY + 1);
         assertEq(vault.checkpointStore().checkpointRoots(10), bytes32(uint256(10)));
         assertEq(vault.checkpointStore().checkpointRoots(11), bytes32(uint256(11)));
-        assertEq(vault.checkpointStore().latestSeq(), 11);
+        assertEq(vault.latestSeq(), 11);
         assertEq(vault.checkpointStore().checkpointSignerAt(10), firstSigner);
         assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
         assertEq(vault.checkpointStore().checkpointSignerAt(11), vm.addr(KEY + 1));

@@ -57,9 +57,7 @@ contract ClaimRootsHandler is GovernanceTest {
             usdc.mint(address(vault), distribution);
             funded += distribution;
         }
-        uint64 seq = vault.checkpointStore().hasCheckpoint()
-            ? vault.checkpointStore().latestSeq() + 1
-            : uint64(bound(seed, 0, 1));
+        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : uint64(bound(seed, 0, 1));
         emissionsAt[seq] = emissions;
         distributionsAt[seq] = distributions;
         seqs.push(seq);

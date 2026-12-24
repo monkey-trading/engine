@@ -94,8 +94,7 @@ abstract contract WithdrawalTest is GovernanceTest {
     }
 
     function _postApproval(Vault.Withdrawal memory withdrawal) internal {
-        uint64 seq =
-            vault.checkpointStore().hasCheckpoint() ? vault.checkpointStore().latestSeq() + 1 : withdrawal.approvedSeq;
+        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : withdrawal.approvedSeq;
         _post(vault, seq, _root(withdrawal, new bytes32[](0)), KEY);
     }
 }
