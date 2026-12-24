@@ -17,6 +17,11 @@
 //! 4. after a promotion moves the vault's signer to a standby key in a new signer epoch, a head the new
 //!    key signs paired with B's proves nothing under either epoch, and two heads the new key signs for B's
 //!    assignment, which left office before that epoch began, name no one.
+//!
+//! The strike scenario (`strike`), which the script runs next on the same stage, has a thief holding a promoted
+//! epoch's key post a checkpoint the node's log does not support: proofs of it strike the epoch, refusing its
+//! checkpoints, pausing payments and promoting the next member, a hybrid proof pays its committed prover the epoch's
+//! member's self-bond, and the node resumes under the next signer through a recorded rollback.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -44,6 +49,7 @@ use crate::tee::sealing::Release;
 
 mod heads;
 use heads::{abi, enclave_head, evidence, forged, heads_rpc, signed};
+mod strike;
 
 sol! {
     struct Turn { address candidate; uint16 position; uint8 reason; uint32 setId; uint64 generation; uint64 prior; bytes32 seed; address source; }

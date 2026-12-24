@@ -241,6 +241,7 @@ impl Node {
             times_registry: post_checkpoints.then(|| times.clone()),
             governance: setup::governance(chain),
             fault_proof: setup::fault_proof(chain),
+            signer_epoch: setup::signer_epoch(chain, &key).await,
             governance_record: None,
             metrics: metrics.clone(),
             ..sequencer_config(&dir, manifest_tx)
@@ -267,10 +268,17 @@ impl Node {
             None => {
                 let stats = crate::test_support::stats();
                 let parent = seq_cfg.checkpoints.as_ref().map(|_| seq_cfg.checkpoint_parent);
-                let (replayed, plan) =
+                let (replayed, plan) = if seq_cfg.signer_epoch > 1 {
+                    // Under a later epoch's key the log holds earlier keys' checkpoints, which the start takes as
+                    // the vault records them; the history index is checked against the log as it opens.
+                    let history = setup::earlier_signers(chain, &dir).await;
+                    let replayed = crate::node::tests::read_log_under(&history_cfg, &key, parent, history).await;
+                    (replayed.unwrap(), crate::history::HistoryPlan::open(&history_cfg.history).unwrap())
+                } else {
                     crate::node::tests::read_log_and_history_recording(&history_cfg, &key, parent, &stats)
                         .await
-                        .unwrap();
+                        .unwrap()
+                };
                 // Counted as a boot counts its full replay (`node::recovery`).
                 metrics.full_replays.inc();
                 (replayed, plan, stats)
@@ -292,6 +300,10 @@ impl Node {
             seq.carried_genesis(&genesis, &setup::carried(chain, &dir, clock.as_ref()).await).unwrap();
         }
         seq.trust(sample_around(clock.as_ref())).unwrap();
+        // A takeover's cut keeps its rollback beside the log, which the log records first, as a node's start does.
+        if let Some(rollback) = crate::standby::kept_rollback(&dir).unwrap() {
+            seq.resume_kept_rollback(&dir, rollback).unwrap();
+        }
         history.catch_up_to(seq.last_seq());
         let feed = Feed::new(
             stream.subscribe(),
@@ -460,41 +472,11 @@ impl Node {
         })
         .await;
     }
-
-    /// Stops the checkpoint worker, the operator list's reader and the custody watcher, and drains the
-    /// sequencer. Returns the screening source, for a node that resumes.
-    pub(super) async fn stop(self) -> Option<Source> {
-        if let Some(api) = self.api {
-            api.abort();
-            let _ = api.await;
-        }
-        if let Some((asking, _)) = self.asking {
-            asking.abort();
-            let _ = asking.await;
-        }
-        if let Some(operators) = self.operators {
-            operators.abort();
-            let _ = operators.await;
-        }
-        if let Some((poster, status)) = self.checkpoints {
-            poster.abort();
-            let _ = poster.await;
-            status.abort();
-            let _ = status.await;
-        }
-        self.custody.abort();
-        let _ = self.custody.await;
-        drop(self.state);
-        self.sequencer.await.unwrap().unwrap();
-        self.history.abort();
-        let _ = self.history.await;
-        self.tracking.abort();
-        self.access
-    }
 }
 
 mod http;
+mod lifecycle;
 mod setup;
-pub(super) use setup::{carry_config, custody_section, minter_schedule, scenario_config};
+pub(super) use setup::{carry_config, custody_section, earlier_signers, minter_schedule, scenario_config};
 mod stamps;
 pub(super) use stamps::Stamps;

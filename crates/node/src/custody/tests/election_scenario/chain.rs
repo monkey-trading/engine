@@ -22,6 +22,8 @@ use crate::checkpoints::scenario::{Anvil, deploy, transact};
 use crate::config::FinalityTag;
 use crate::tee::EnclaveKey;
 
+mod proxies;
+pub(super) use proxies::proxies;
 mod registration;
 
 /// The handover endpoint a candidate registers when its scenario runs no listener.
@@ -124,7 +126,17 @@ impl Chain {
     /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key`'s pair, its address and its
     /// ML-DSA-65 twin (`PqKey::twin`), the operator in effect.
     pub(super) async fn start(enclave: &EnclaveKey, deployer_key: &k256::ecdsa::SigningKey) -> Self {
-        Self::launch(enclave, deployer_key, DEPLOYER_DIGEST, FinalityTag::Latest).await
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), 1).await
+    }
+
+    /// `start`, with a vault whose checkpoint store's challenge window is `window` seconds, for a scenario that
+    /// strikes checkpoints inside it.
+    pub(super) async fn start_with_window(
+        enclave: &EnclaveKey,
+        deployer_key: &k256::ecdsa::SigningKey,
+        window: u64,
+    ) -> Self {
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), window).await
     }
 
     /// `start`, with `operator_key` the operator in effect running the release `digest`, and Anvil
@@ -135,14 +147,14 @@ impl Chain {
         operator_key: &k256::ecdsa::SigningKey,
         digest: [u8; 48],
     ) -> Self {
-        Self::launch(enclave, operator_key, digest, FinalityTag::Finalized).await
+        Self::launch(enclave, operator_key, (digest, FinalityTag::Finalized), 1).await
     }
 
     async fn launch(
         enclave: &EnclaveKey,
         deployer_key: &k256::ecdsa::SigningKey,
-        digest: [u8; 48],
-        release_tag: FinalityTag,
+        (digest, release_tag): ([u8; 48], FinalityTag),
+        window: u64,
     ) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // One slot per epoch: Anvil's finalized block is two below its head.
@@ -175,7 +187,9 @@ impl Chain {
         let (signer_pq, pq_verifier, key_store) =
             crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
         let signer = Address::from(enclave.address());
-        let terms = crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
+        let (tolerance, _, cap, young) =
+            crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
+        let terms = (tolerance, window, cap, young);
         // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
         let nonce: U64 = provider.request("eth_getTransactionCount", (from, "pending")).await.unwrap();
         let vault_at = from.create(nonce.to::<u64>() + 1);
@@ -480,31 +494,4 @@ impl Chain {
         assert!(response.get("error").is_none(), "{method}: {response}");
         response["result"].clone()
     }
-}
-
-/// Three local proxies to the same Anvil, for the custody quorum; production uses independent
-/// operators.
-pub(super) async fn proxies(target: &str) -> (Vec<Anvil>, Vec<String>) {
-    let mut children = Vec::new();
-    let mut urls = Vec::new();
-    for _ in 0..3 {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        children.push(Anvil(
-            Process::new("python3")
-                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/dev-rpc-proxy.py"))
-                .args(["--port", &port.to_string(), "--target", target])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("Python3 installed"),
-        ));
-        crate::test_support::wait_for("the RPC proxy to accept connections", async {
-            while tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
-                sleep(Duration::from_millis(30)).await;
-            }
-        })
-        .await;
-        urls.push(format!("http://127.0.0.1:{port}"));
-    }
-    (children, urls)
 }
