@@ -496,10 +496,11 @@ what a skew just inside each rule takes a day (`model/skew.py`):
 - **Diluting fills.** A fill at a skew up to the market's first spread earns nothing, needs no hold,
   and can be made as often as the signer likes. It therefore dilutes the hour at the spread less its
   skew.
-- **The most an hour gives.** An hour that passes the test gives at most a skew of 1.5 bps on
-  BTC-USD's clients and 1.75 on ETH-USD's, at launch flow. `skew.py` computes it (`under_size_test`,
-  by market in `results/skew_size_test.csv`). The diluting fills are at 0.61 and 0.51 bps, and cost
-  $29k a day. After the cost of the diluting fills, the signer takes $2.71M a day.
+- **The most an hour gives.** In an hour that passes the test, the signer takes the most with a skew
+  of 1.5 bps on BTC-USD's clients and 1.75 on ETH-USD's, at launch flow. `skew.py` computes it
+  (`under_size_test`, by market in `results/skew_size_test.csv`). The diluting fills are at 0.61 and
+  0.51 bps, and cost $29k a day. After the cost of the diluting fills, the signer takes $2.71M a
+  day.
 - **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size
   by 0.80 bps. That is less than the 1.18 bps of headroom that its 20 effective fills an hour leave.
 - **SOL-USD's take.** The signer's break-even fills there dilute the hour for nothing. It therefore
@@ -620,8 +621,9 @@ challenges take what is left. A price challenge ending inconclusive forfeits onl
 
 That search leaves out the halving of a kind's bond after 30 days without a loss of it. A second
 search (`halving_hold`) therefore runs challenges back to back, each the one costing least an hour
-at the current bonds, including halvings. It finds a hold, not the longest, and the longer of the
-two is reported. The bond inflation attack raises a kind's bond by losing challenges, then attacks.
+at the bonds then in force, including halvings. It finds a hold, not the longest, and the longer of
+the two is reported. The bond inflation attack raises a kind's bond by losing challenges, then
+attacks.
 
 ### Rewards and the vote
 
