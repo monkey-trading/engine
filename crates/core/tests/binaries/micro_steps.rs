@@ -1,7 +1,8 @@
-//! A settlement as micro-steps: each holder paid in a unit, then each holder paid that is flat and owes settled, its
-//! bets sold back one a unit before what it still owes is written off, whole and unit by unit to the same events,
-//! root and entry digest; and a settlement no unit can go on from refused before it changes anything. A close-out that
-//! leaves its account flat and owing sells its bets the same way.
+//! A settlement as micro-steps: each expiry past marked in a unit before anyone is paid, each holder paid in a unit,
+//! then each holder paid that is flat and owes settled, its bets sold back one a unit before what it still owes is
+//! written off, whole and unit by unit to the same events, root and entry digest; and a settlement no unit can go on
+//! from refused before it changes anything. A close-out that leaves its account flat and owing sells its bets the same
+//! way.
 
 use super::settlement::{expiry_of, straddling};
 use super::trading::{buy, f, market_ready, sell};
@@ -17,8 +18,10 @@ use engine_core::command::{Command, Sequenced};
 use engine_core::machine::{CommandInput, Continuation, Phase, StepError};
 use engine_core::types::{AccountId, Millis, Side};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const MINUTE_MS: i64 = 60_000;
+const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
 /// A quote prices for a second in these tests' markets, so a window is priced a second at a time.
 const SECOND_MS: i64 = 1_000;
 /// The accounts written in beside the client.
@@ -105,6 +108,85 @@ fn a_settlement_pays_a_holder_a_unit_and_sells_a_debtors_bets_one_a_unit() {
 }
 
 #[test]
+fn a_settlement_marks_one_expiry_a_unit_before_it_pays_anyone() {
+    let (mut h, client) = launched_at(ProtocolVersion::LATEST, params());
+    h.advance_to(Utc.with_ymd_and_hms(2026, 10, 28, 8, 30, 0).unwrap().timestamp_millis());
+    h.price(BTC, "100000");
+    set_level(&mut h, LEVEL);
+    let (below, _) = straddling(&h);
+    let thursday = expiry_of(&h, below);
+    buy(&mut h, &client, below, "10");
+    // Thursday's window priced to its expiry, then three days with no `Tick`, each listing the next daily ladder.
+    h.advance_to(thursday - 31 * MINUTE_MS);
+    while h.ts < thursday {
+        h.price(BTC, "100000");
+        h.advance_to((h.ts + SECOND_MS).min(thursday));
+    }
+    h.price(BTC, "100000");
+    for day in 1..=3 {
+        h.advance_to(thursday + day * DAY_MS + 30 * MINUTE_MS);
+        h.price(BTC, "100000");
+        set_level(&mut h, LEVEL);
+    }
+    let ts = h.ts + 250;
+    let due: BTreeSet<(Millis, ExpiryKind)> = h
+        .engine
+        .markets()
+        .values()
+        .filter_map(|market| market.spec.binary.as_ref().filter(|binary| binary.expiry_ms <= ts))
+        .map(|binary| (binary.expiry_ms, binary.kind))
+        .collect();
+    // The level is stale through Thursday's window, so Friday's daily never lists.
+    assert_eq!(due.len(), 4, "Thursday's, Saturday's and Sunday's dailies and Friday's weekly: {due:?}");
+    let thursdays: Vec<MarketId> =
+        ladder(&h, ExpiryKind::Daily).into_iter().filter(|id| expiry_of(&h, *id) == thursday).collect();
+    // Unit by unit: the expiry each unit leaves marked last, while the marking runs, and what each unit pays.
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts, cmd: Command::Tick }, None);
+    let mut continuation = Continuation::init(input.sequenced().seq, ts, input.commitment(), true);
+    let mut marked: Vec<Value> = Vec::new();
+    while continuation.halted().is_none() {
+        let resumed = Continuation::decode(&continuation.encode()).expect("it decodes");
+        let report;
+        (continuation, report) = engine.step(resumed, &input).expect("an honest unit");
+        let locals: Value = serde_json::from_slice(&continuation.encode()).expect("it encodes as JSON");
+        let after = &locals["program"]["locals"]["binaries"]["marking"]["after"];
+        let paid = engine.take_derived().binary_payouts.len();
+        if after.is_null() {
+            continue;
+        }
+        assert_eq!(paid, 0, "no holder is paid while the marking runs");
+        assert!(!report.events.iter().any(|event| matches!(event, Event::BinarySettled(_))), "{:?}", report.events);
+        assert_ne!(marked.last(), Some(after), "each unit of the marking marks an expiry");
+        marked.push(after.clone());
+        if marked.len() == 1 {
+            let marks: Vec<_> = thursdays.iter().map(|id| engine.markets()[id].mark).collect();
+            let paid_out = [Some(Fixed::ZERO), Some(Fixed::from_int(1))];
+            assert!(marks.iter().all(|mark| paid_out.contains(mark)), "Thursday's strikes marked first: {marks:?}");
+        }
+    }
+    let in_order: Vec<Value> = due.iter().map(|(expiry, kind)| json!([BTC, expiry, kind])).collect();
+    assert_eq!(marked, in_order, "an expiry a unit, by underlying, time and kind");
+    let (events, _) = apply_both_ways(&mut h.engine, ts, Command::Tick, true);
+    assert!(events.iter().any(|event| matches!(event, Event::BinarySettled(settled) if settled.market == below)));
+    assert!(h.engine.markets().values().all(|market| market.spec.binary.as_ref().is_none_or(|b| b.expiry_ms > ts)));
+}
+
+#[test]
+fn before_v109_a_settlement_that_marks_is_refused() {
+    let (mut h, _) = launched_at(ProtocolVersion::V108, params());
+    set_level(&mut h, LEVEL);
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick }, None);
+    let honest = at_phase(&mut engine, &input, Phase::Binaries);
+    let root = engine.state_root();
+    let refused = engine.step(with_walk(&honest, "binaries", &json!({ "budget": 1, "marking": {} })), &input);
+    assert_eq!(refused.map(|(_, report)| report), Err(StepError::Malformed), "a marking before V109");
+    assert_eq!(engine.state_root(), root, "the refusal changes nothing");
+    engine.step(with_walk(&honest, "binaries", &json!({ "budget": 1 })), &input).expect("a settlement with no marking");
+}
+
+#[test]
 fn a_settlement_no_unit_can_go_on_from_is_refused() {
     let (h, thursday, [low, _]) = settling();
     let mut engine = copy(&h.engine);
@@ -121,11 +203,18 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
     let debts = |debtors: Value, at: u64, debt: Value| json!({ "debts": { "settled": false, "debtors": debtors, "at": at, "debt": debt } });
     let debtor = AccountId(holder(DEBTOR));
     let near_overflow = Fixed::from_raw(i128::MAX / 2).to_string();
-    let cases: [(&str, Value); 7] = [
+    // A tree at `u64::MAX` leaves, a subtree for each bit of the count, which one more leaf would overflow.
+    let full = json!({ "count": u64::MAX, "peaks": vec![format!("0x{}", "0".repeat(64)); 64] });
+    let marked = |after: Value| json!({ "budget": 1, "marking": { "after": after } });
+    let cases: [(&str, Value); 11] = [
         ("an expiry whose window is not held", json!({ "budget": 1, "expiry": expiry(thursday + 1) })),
+        ("an expiry settled while the marking runs", json!({ "budget": 1, "marking": {}, "expiry": expiry(thursday) })),
+        ("a marking past an expiry whose window is not held", marked(json!([BTC, thursday + 1, "daily"]))),
+        ("a marking past an expiry still to come", marked(json!([BTC, thursday + DAY_MS, "weekly"]))),
         ("a strike with no expiry", json!({ "budget": 1, "strike": strike(low, fresh.clone()) })),
         ("a strike that is not one of its expiry's", settlement(strike(BTC, fresh.clone()))),
         ("payouts whose tree is not a frontier", settlement(strike(low, payouts("0", json!({ "count": 3 }))))),
+        ("payouts whose tree has no room for another leaf", settlement(strike(low, payouts("0", full)))),
         ("payouts whose sum is near overflow", settlement(strike(low, payouts(&near_overflow, json!({}))))),
         ("a debt past those the strike leaves", settlement(strike(low, debts(json!([]), 1, Value::Null)))),
         (

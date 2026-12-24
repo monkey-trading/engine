@@ -88,9 +88,12 @@ impl Engine {
         }
     }
 
-    /// Whether a passed change's walk can go on here, for `voted`, a command stamped `now`: its own command's, and a
-    /// change of terms' accrual over the notes to now.
+    /// Whether a passed change's walk can go on here, for `voted`, a command stamped `now`: its own command's, begun
+    /// once its first unit took the proposal from those waiting, and a change of terms' accrual over the notes to now.
     pub(crate) fn admits_voted_walk(&self, voted: &VotedChange, walk: &VotedWalk, now: Millis) -> bool {
+        if self.governance.pending.iter().any(|pending| pending.proposal == voted.proposal) {
+            return false;
+        }
         match (walk, &voted.command) {
             (VotedWalk::Award(_), AdminCommand::ApproveAward(_)) => self.protocol_version >= ProtocolVersion::V89,
             (VotedWalk::Terms(accrual), AdminCommand::SetNoteTerms(_)) => {

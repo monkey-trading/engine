@@ -1,5 +1,5 @@
-//! Settling binaries: counting the index through each settlement window, and at expiry paying or voiding every
-//! strike of the expiry and taking its markets out of the state.
+//! Settling binaries: at expiry paying or voiding every strike of the expiry and taking its markets out of the state,
+//! from the index counted through its settlement window (`windows`).
 //!
 //! The bet settles at the time-weighted mean of the underlying's index mid over its window, each interval between
 //! two commands weighted by the index the underlying held through it. A strike pays its yes side when the mean is at
@@ -15,18 +15,19 @@
 //! at most. Each command that settles a strike or pays some of its holders logs a `BinarySettled` for them, `holders`
 //! 0 for a strike nobody held, which names how many it leaves; the strike stays listed until its last holder is paid, its market's book counting only the holders left,
 //! and the expiry's window stays until its last strike leaves. Each `Tick` first marks every strike due that is not
-//! void at what a yes contract pays, 1 or 0, so the house's NAV and the vault's exit value a holding at its payout
-//! whichever command pays it; a void strike keeps its mark, as its refunds differ by holder.
+//! void at what a yes contract pays, 1 or 0, an expiry a unit before it pays anyone, so the house's NAV and the
+//! vault's exit value a holding at its payout whichever command pays it; a void strike keeps its mark, as its refunds
+//! differ by holder.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
-use super::ExpiryKind;
 use super::order::collateral;
 use super::payouts::PayoutsFrontier;
-use super::{BinaryPayoutRow, BinarySettled, BinaryUnderlying};
+use super::windows::{Due, Marking, yes_wins};
+use super::{BINARY_ID_BASE, BinaryPayoutRow, BinarySettled, BinaryUnderlying};
 use crate::Fixed;
 use crate::closeout::BadDebt;
 use crate::command::Command;
@@ -40,9 +41,6 @@ use crate::types::{AccountId, MarketId, Millis};
 /// From `V109`, the most holders one command pays at the settlement of binaries.
 pub const MAX_BINARY_PAYOUTS_PER_COMMAND: usize = 50_000;
 
-/// An underlying's expiry of one kind: what settles together.
-type Due = (MarketId, Millis, ExpiryKind);
-
 /// The settlement of the expiries passed, under way in a command (`Engine::settle_binaries`): the holders it may still
 /// pay, the expiry it settles and the strike of it it pays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +48,10 @@ type Due = (MarketId, Millis, ExpiryKind);
 pub(crate) struct BinarySettlement {
     /// From `V109` `MAX_BINARY_PAYOUTS_PER_COMMAND` less the holders taken; before it, unbounded.
     pub(crate) budget: u64,
+    /// From `V109`, the marking of every expiry's strikes at what they pay, one expiry a unit, before any holder is
+    /// paid; none once it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) marking: Option<Marking>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expiry: Option<ExpirySettlement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,80 +92,9 @@ pub(crate) enum StrikeStep {
 }
 
 impl Engine {
-    /// The index mid `underlying` held when the last command, at `last_now`, left it and the time its quotes stop
-    /// pricing it: when fewer than `min_sources` of them are still fresh. `None` while it has no index. From `V112` an
-    /// underlying in a pre-open window, processed at no index while it cannot trade, holds the index its quotes gave
-    /// then: the window holds trading, not the index a settlement averages.
-    fn binary_index(&self, underlying: MarketId, last_now: Millis) -> Option<(Fixed, Millis)> {
-        let market = self.markets.get(&underlying)?;
-        let mid = match market.processed_index {
-            Some(index) => index.mid,
-            None if self.protocol_version >= ProtocolVersion::V112 && market.pre_open.is_some() => {
-                market.index(last_now).ok()?.mid
-            }
-            None => return None,
-        };
-        let rules = &market.spec.price_rules;
-        let mut expiries: Vec<Millis> = market.quotes.values().map(|quote| quote.ts + rules.max_age_ms).collect();
-        expiries.sort_unstable_by(|a, b| b.cmp(a));
-        let valid_until = expiries.get(rules.min_sources.saturating_sub(1)).copied().unwrap_or(self.now);
-        Some((mid, valid_until))
-    }
-
-    /// From `V107`, counts each settlement window forward to the sequenced time, or to its expiry, with the index its
-    /// underlying held through the interval, which is the state the last command left: nothing changes between two
-    /// commands, but its quotes age, and the interval after they stop pricing it counts as missing. Called before the
-    /// command acts, `last_now` the last command's time.
-    pub(crate) fn count_binary_windows(&mut self, last_now: Millis) {
-        if self.protocol_version < ProtocolVersion::V107 || self.binaries.windows.is_empty() {
-            return;
-        }
-        let now = self.now;
-        let indices: BTreeMap<MarketId, Option<(Fixed, Millis)>> = self
-            .binaries
-            .windows
-            .keys()
-            .map(|underlying| (*underlying, self.binary_index(*underlying, last_now)))
-            .collect();
-        for (underlying, windows) in &mut self.binaries.windows {
-            for (expiry, kinds) in windows.iter_mut() {
-                for window in kinds.values_mut() {
-                    window.count(now.min(*expiry), indices[underlying]);
-                }
-            }
-        }
-    }
-
-    /// The expiries at or before the sequenced time that still hold markets, by underlying, time and kind, with their markets.
-    fn due_binaries(&self) -> BTreeMap<Due, Vec<MarketId>> {
-        let mut due: BTreeMap<Due, Vec<MarketId>> = BTreeMap::new();
-        for market in self.markets.values() {
-            if let Some(binary) = market.spec.binary.as_ref().filter(|binary| binary.expiry_ms <= self.now) {
-                due.entry((binary.underlying, binary.expiry_ms, binary.kind)).or_default().push(market.spec.id);
-            }
-        }
-        due
-    }
-
-    /// The expiries past whose windows are held, by underlying, time and kind, each with whether it is void and its
-    /// average: the windows are counted to their expiries, so each outcome is fixed whichever command settles it.
-    fn expired_binaries(&self) -> Vec<(Due, bool, Option<Fixed>)> {
-        self.binaries
-            .windows
-            .iter()
-            .flat_map(|(underlying, windows)| {
-                windows.iter().filter(|(expiry, _)| **expiry <= self.now).flat_map(move |(expiry, kinds)| {
-                    kinds.iter().map(move |(kind, window)| {
-                        ((*underlying, *expiry, *kind), window.void(window.window_ms), window.average())
-                    })
-                })
-            })
-            .collect()
-    }
-
     /// From `V107`, opens the settlement of the expiries that have passed, from `V109` in a `Tick` alone, which first
     /// marks every strike due at what it pays: none when no expiry has passed.
-    pub(crate) fn open_binary_settlement(&mut self, cmd: &Command) -> Option<BinarySettlement> {
+    pub(crate) fn open_binary_settlement(&self, cmd: &Command) -> Option<BinarySettlement> {
         if self.protocol_version < ProtocolVersion::V107 || self.binaries.windows.is_empty() {
             return None;
         }
@@ -171,24 +102,17 @@ impl Engine {
         if split && !matches!(cmd, Command::Tick) {
             return None;
         }
-        let expired = self.expired_binaries();
-        if expired.is_empty() {
-            return None;
-        }
-        if split {
-            let due = self.due_binaries();
-            for (key, void, average) in &expired {
-                self.mark_settling(due.get(key).map_or(&[][..], Vec::as_slice), *void, *average);
-            }
-        }
+        self.next_expired(None)?;
         let budget = if split { MAX_BINARY_PAYOUTS_PER_COMMAND as u64 } else { u64::MAX };
-        Some(BinarySettlement { budget, expiry: None, strike: None })
+        let marking = split.then_some(Marking { after: None });
+        Some(BinarySettlement { budget, marking, expiry: None, strike: None })
     }
 
     /// Settles the expiries that have passed, in turn by underlying, time and kind, a daily before a weekly, each one's
     /// strikes by market id: pays or voids each strike, emits its outcome over its holders' payouts, derives each
-    /// payout's row, and removes the markets and the windows. From `V109` the command pays at most `budget` holders,
-    /// the next going on from the first holder left. A micro-step pays one holder a unit, then settles in turn each
+    /// payout's row, and removes the markets and the windows. From `V109` it first marks every expiry's strikes, and
+    /// the command pays at most `budget` holders, the next going on from the first holder left. A micro-step marks an
+    /// expiry a unit, pays one holder a unit, then settles in turn each
     /// debt those holders leave, selling a debtor's bets back one a unit, and ends a unit at each strike and expiry.
     /// Done once every expiry passed is settled or the budget is spent, its frozen models pruned.
     pub(crate) fn settle_binaries(
@@ -198,6 +122,19 @@ impl Engine {
         stepping: bool,
     ) -> Progress<()> {
         loop {
+            if let Some(marking) = settlement.marking.as_mut() {
+                match self.next_expired(marking.after) {
+                    Some((due, void, average)) => {
+                        self.mark_due(due, void, average);
+                        marking.after = Some(due);
+                        if stepping {
+                            return Progress::More;
+                        }
+                        continue;
+                    }
+                    None => settlement.marking = None,
+                }
+            }
             if let Some(strike) = settlement.strike.as_mut() {
                 let expiry = settlement.expiry.as_mut().expect("a strike settles under its expiry");
                 let Progress::Done(settled) =
@@ -238,26 +175,10 @@ impl Engine {
         }
     }
 
-    /// The expiry past after `after`, by underlying, time and kind, whose window is held, with whether it is void and
-    /// its average.
-    fn next_expired(&self, after: Option<Due>) -> Option<(Due, bool, Option<Fixed>)> {
-        let from = after.map_or(MarketId::MIN, |(underlying, ..)| underlying);
-        self.binaries
-            .windows
-            .range(from..)
-            .flat_map(|(underlying, windows)| {
-                windows.range(..=self.now).flat_map(move |(expiry, kinds)| {
-                    kinds.iter().map(move |(kind, window)| ((*underlying, *expiry, *kind), window))
-                })
-            })
-            .find(|(due, _)| after.is_none_or(|after| *due > after))
-            .map(|(due, window)| (due, window.void(window.window_ms), window.average()))
-    }
-
     /// The strike of `due` past its expiry with the least market id after `after`: an expiry's strikes settle in id
     /// order.
     fn next_due_strike(&self, (underlying, expiry, kind): Due, after: Option<MarketId>) -> Option<MarketId> {
-        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let from = after.map_or(Bound::Included(BINARY_ID_BASE), Bound::Excluded);
         self.markets.range((from, Bound::Unbounded)).find_map(|(id, market)| {
             let binary = market.spec.binary.as_ref()?;
             let of_due = (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind);
@@ -413,15 +334,12 @@ impl Engine {
         }
     }
 
-    /// Whether a settlement can go on here at `now`: from `V107`, the expiry under way past with its window held, and
-    /// the strike being paid one of its strikes, its payouts a tree's frontier and their sum far from overflow, or the
-    /// debt being settled the next of those it leaves.
+    /// Whether a settlement can go on here at `now`: from `V107`, nothing paid while its marking runs, which only
+    /// `V109` has, from an expiry past whose window is held, the expiry under way past with its window held, and the
+    /// strike being paid one of its strikes, its payouts a tree's frontier and their sum far from overflow, or the debt
+    /// being settled the next of those it leaves.
     pub(crate) fn admits_binary_settlement(&self, settlement: &BinarySettlement, now: Millis) -> bool {
-        let expiry_fits = settlement.expiry.as_ref().is_none_or(|expiry| {
-            let (underlying, at, kind) = expiry.due;
-            let windows = self.binaries.windows.get(&underlying).and_then(|windows| windows.get(&at));
-            at <= now && windows.is_some_and(|kinds| kinds.contains_key(&kind))
-        });
+        let expiry_fits = settlement.expiry.as_ref().is_none_or(|expiry| self.holds_expired(expiry.due, now));
         let strike_fits = |strike: &StrikeSettlement| {
             let Some(expiry) = settlement.expiry.as_ref() else { return false };
             match &strike.step {
@@ -438,24 +356,17 @@ impl Engine {
                 }
             }
         };
+        // A strike settles only under its expiry, so no expiry under way means no strike either; an honest marking
+        // has marked last an expiry past whose window it leaves held.
+        let marking_fits = settlement.marking.is_none_or(|marking| {
+            self.protocol_version >= ProtocolVersion::V109
+                && settlement.expiry.is_none()
+                && marking.after.is_none_or(|after| self.holds_expired(after, now))
+        });
         self.protocol_version >= ProtocolVersion::V107
+            && marking_fits
             && expiry_fits
             && settlement.strike.as_ref().is_none_or(strike_fits)
-    }
-
-    /// From `V109`, marks `markets`, the strikes of an expiry past, at what a yes contract of each pays: 1 when the
-    /// average is at or above its strike, else 0. A void expiry's strikes keep their marks.
-    fn mark_settling(&mut self, markets: &[MarketId], void: bool, average: Option<Fixed>) {
-        if void {
-            return;
-        }
-        for market in markets {
-            let strike = self.markets[market].spec.binary.as_ref().expect("a due market is a binary").strike;
-            let pays = if yes_wins(void, average, strike) { Fixed::from_int(1) } else { Fixed::ZERO };
-            if self.markets[market].mark != Some(pays) {
-                self.markets.get_mut(market).expect("a due market is listed").mark = Some(pays);
-            }
-        }
     }
 
     /// Drops the frozen models no listed series names and the parameters do not hold.
@@ -482,11 +393,6 @@ impl Engine {
             self.record_relaid(Relaid::Model(id));
         }
     }
-}
-
-/// Whether a strike at `strike` pays its yes side: the expiry is not void and its average is at or above the strike.
-fn yes_wins(void: bool, average: Option<Fixed>, strike: Fixed) -> bool {
-    !void && average.is_some_and(|average| average >= strike)
 }
 
 /// `budget` holders as a count to take.
