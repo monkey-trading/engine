@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Binary options
 
 Binary options on BTC-USD and ETH-USD are priced from a volatility level. Use this runbook to run

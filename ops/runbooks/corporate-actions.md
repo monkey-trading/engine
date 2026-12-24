@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Corporate actions
 
 Use this runbook to schedule a dividend or a split on a share, or a dividend in index points on an
