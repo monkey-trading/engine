@@ -328,7 +328,6 @@ pub(super) async fn serve_node(
         let (samples, samples_rx) = watch::channel(sample);
         let trusted = || trusted_time::TrustedClock::new(clock.clone(), samples_rx.clone(), cfg.time.max_drift);
         let final_signer = promoted.map(|_| AccountId(key.address()));
-        // A strike that retires this node's signer stops the API admitting client requests at once.
         let struck = checkpoint_setup.as_ref().map(|setup| setup.poster.struck.clone()).unwrap_or_default();
         liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());

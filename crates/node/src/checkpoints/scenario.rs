@@ -37,7 +37,7 @@ use crate::log::{Checkpoint, CheckpointDomain, LogEntry, Manifest};
 use crate::sequencer::{Request, Sequencer, replay_path};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
-    access, capture_alerts, dev_config, log_entries, scratch_dir, sequencer_config, trusted_now,
+    NO_DISPUTES, access, capture_alerts, dev_config, log_entries, scratch_dir, sequencer_config, trusted_now,
 };
 
 sol! {
@@ -86,21 +86,10 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let (signer_pq, pq_verifier) = deploy_pq(&provider, relayer, key.pq_public_key()).await;
     let signer = Address::from(key.address());
     let terms = crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
-    let disputes: Vec<Address> = Vec::new();
-    let args = (
-        token,
-        signer,
-        signer_pq,
-        pq_verifier,
-        governance,
-        relayer,
-        exit_period,
-        claim_window,
-        stale_after,
-        terms,
-        disputes,
-    )
-        .abi_encode_params();
+    // The exit timings, a static tuple, encode inline as the flat arguments do; the vault names no dispute contract.
+    let exit = (exit_period, claim_window, stale_after);
+    let args =
+        (token, signer, signer_pq, pq_verifier, governance, relayer, exit, terms, NO_DISPUTES).abi_encode_params();
     let vault = deploy(&provider, relayer, "Vault.sol/Vault.json", &args).await;
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) };
     let section: CheckpointSection = toml::from_str(&format!(

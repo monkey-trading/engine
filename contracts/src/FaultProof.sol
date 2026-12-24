@@ -49,6 +49,11 @@ import {Vault} from "./Vault.sol";
 /// staking contract are those the vault's registry names when the proof is submitted. The vault must name this
 /// contract among its dispute contracts for `strike` to strike and slash.
 contract FaultProof {
+    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for: the schedule's scan of a
+    /// turn's positions at the member limit, with room to spare, so a caller's gas estimate cannot let the strike land
+    /// with its promotion starved.
+    uint256 public constant PROMOTION_GAS = 3_000_000;
+
     /// @notice The vault whose signer history and registry the proofs are checked against.
     Vault public immutable vault;
 
@@ -148,6 +153,8 @@ contract FaultProof {
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
     /// @notice The vault holds no checkpoint at `seq`.
     error NotPosted(uint64 seq);
+    /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
+    error PromotionGasShort(uint256 left);
 
     constructor(Vault vault_) {
         vault = vault_;
@@ -213,7 +220,8 @@ contract FaultProof {
     /// verifies under the epoch's PQ key (`InvalidPqSignature`), and the vault names this contract among its dispute
     /// contracts (`CheckpointStore.NotDisputeContract`). The ECDSA halves and the reads come before the ML-DSA
     /// verifications, about 1.6M gas each. A failed slash or promotion does not revert the strike: a slash that fails,
-    /// as once the registry follows another vault, pays nothing and leaves the epoch unpaid.
+    /// as once the registry follows another vault, pays nothing and leaves the epoch unpaid. A strike that paused the
+    /// vault reverts `PromotionGasShort` unless `PROMOTION_GAS` is left for its promotion.
     function strike(Artefact calldata a, Artefact calldata b, address recipient)
         external
         returns (uint64 epoch, address member, uint256 taken)
@@ -236,7 +244,10 @@ contract FaultProof {
             if (slashed) (paid[epoch], payee) = (true, recipient);
         }
         emit EquivocationProven(epoch, x.seq, msg.sender, a.kind, b.kind, hybrid, member, payee, taken);
-        if (paused) _promote();
+        if (paused) {
+            if (gasleft() < PROMOTION_GAS) revert PromotionGasShort(gasleft());
+            _promote();
+        }
     }
 
     /// @dev Reverts `InvalidPqSignature` unless the vault's `pqVerifier` accepts `pqSignature` as key

@@ -404,6 +404,19 @@ contract FaultProofStrikeTest is LivenessTest {
         checkpointSeq;
     }
 
+    /// @notice A strike that pauses the vault keeps gas for its promotion: with less left, it reverts, so no gas
+    /// estimate lands it with the promotion starved; with enough, it lands.
+    function test_aStrikeThatPausesKeepsGasForItsPromotion() public {
+        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
+        (bool ok, bytes memory reason) =
+            address(faultProof).call{gas: 1_000_000}(abi.encodeCall(FaultProof.strike, (a, b, address(0))));
+        assertFalse(ok);
+        assertEq(bytes4(reason), FaultProof.PromotionGasShort.selector);
+        assertFalse(store.epochStruck(1), "the refused strike changed nothing");
+        faultProof.strike{gas: 1_000_000 + faultProof.PROMOTION_GAS()}(a, b, address(0));
+        assertTrue(store.epochStruck(1));
+    }
+
     /// @notice The guardian's retirement leaves the promotion to its own due time, and the vault refuses it.
     function test_theGuardiansRetirementPromotesNoOne() public {
         vm.prank(multisig);

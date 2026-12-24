@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use alloy::primitives::Address;
 use alloy::rpc::client::RpcClient;
 use alloy::sol_types::SolCall;
 use engine_core::types::{AccountId, Millis};
@@ -38,8 +39,10 @@ pub const LOADED_WAIT: Duration = Duration::from_secs(180);
 /// The vault's exit period, claim window and deposit staleness, in seconds, for local scenarios
 /// that do not exercise the exit: thirty days each, longer than any of them waits.
 pub const DEV_EXIT_SCHEDULE: (u64, u64, u64) = (2_592_000, 2_592_000, 2_592_000);
-/// The vault's last constructor argument, which its checkpoint store takes: the seconds a checkpoint's stamp may
-/// lie from the block's time, fifteen minutes, as at launch.
+/// The dispute contracts a scenario vault that strikes nothing names: none.
+pub const NO_DISPUTES: Vec<Address> = Vec::new();
+/// The stamp tolerance of the checkpoint terms the vault's store takes: the seconds a checkpoint's stamp may lie
+/// from the block's time, fifteen minutes, as at launch.
 pub const DEV_STAMP_TOLERANCE: u64 = 900;
 /// The checkpoint store's longest stamp tolerance, thirty days, for scenarios that move their chain and their nodes'
 /// clocks apart by days to reach elections, turns, votes and timelocks, as no live chain and trusted time do: their
