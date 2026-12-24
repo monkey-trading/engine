@@ -23,6 +23,7 @@ use crate::holding_fee::MAX_CURVE_POINTS;
 use crate::house_loss::{SLOT_MS, WINDOW_MS as LOSS_WINDOW_MS};
 use crate::levels::MAX_PEAKS_PER_SIDE;
 use crate::market::MAX_LISTED_MARKETS;
+use crate::merkle::MAX_EXIT_GAPS;
 use crate::notes::MAX_BOOSTS;
 use crate::notice::MAX_NOTICE_CHARS;
 use crate::options::MAX_SERIES_LIMIT;
@@ -177,6 +178,19 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("OperatorBounds", "launch_bands"), &[Leaves { key: KEY_U32 }]),
     (("OperatorBounds", "proposed_listings"), &[Leaves { key: KEY_U32 }]),
     (("ReversedDeposits", "deposits"), &[Leaves { key: KEY_U64 }]),
+    // From `V115`, the committed custody indexes (`custody_indexes`).
+    (("ReceiptCoverage", "pending"), &[Leaves { key: key(MAX_REFERENCE_BYTES) }, Bound::Bytes(MAX_REFERENCE_BYTES)]),
+    (("ReceiptCoverage", "holds"), &[Leaves { key: key(MAX_REFERENCE_BYTES) }]),
+    (("ReceiptCoverage", "above"), &[Leaves { key: key(MAX_REFERENCE_BYTES) }]),
+    // One live receipt at an id from `V38`, whose activation reverses the duplicates an earlier log kept.
+    (("ReceiptCoverage", "by_id"), &[Leaves { key: KEY_U64 }, Items(1), Bound::Bytes(MAX_REFERENCE_BYTES)]),
+    (("ReceiptCoverage", "missing"), &[Leaves { key: KEY_U64 }]),
+    (("ReceiptCoverage", "unheld"), &[Leaves { key: KEY_U64 }]),
+    (("CustodyIndexes", "legacy"), &[Leaves { key: KEY_HASH }]),
+    (("CustodyIndexes", "tickets"), &[Leaves { key: KEY_U64 }]),
+    (("TermsFrontier", "gaps"), &[Items(MAX_EXIT_GAPS)]),
+    // The build's last item: a receipt's or a legacy credit's reference, or a ticket.
+    (("BuildItem", "key"), &[Bound::Bytes(MAX_REFERENCE_BYTES)]),
     // The benchmarks: at most `MAX_BENCHMARK_NAMES` names in all.
     (("Engine", "benchmarks"), &[Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) }]),
     (("Globals", "benchmarks"), &[Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) }]),

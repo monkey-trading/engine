@@ -143,6 +143,10 @@ pub struct Sequencer {
     /// Holds commands for a signed, complete publisher attempt before an unpaid rollover's catch-up.
     benchmark_sync: bool,
     benchmark_sync_enabled: bool,
+    /// Test-only: the newest version the node activates on its own, below its operator's (`required::latest_for`), so
+    /// a test holds a log before the latest and activates it on a populated book.
+    #[cfg(test)]
+    pub(crate) activates_up_to: Option<ProtocolVersion>,
     /// A `benchmark_sync_skipped` episode may be open, until a snapshot applies: from each start, since
     /// the alert outbox keeps an episode an earlier start opened, and from each lifted hold.
     benchmark_sync_skipped: bool,

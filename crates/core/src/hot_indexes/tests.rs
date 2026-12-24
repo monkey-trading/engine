@@ -2,8 +2,9 @@
 //! skipped spans, and the runs a span merges.
 
 use super::*;
+use crate::Fixed;
 use crate::account::Position;
-use crate::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt, RecordedDeposit};
+use crate::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt, DepositStatus, RecordedDeposit};
 
 use alloy_primitives::B256;
 
@@ -41,10 +42,10 @@ fn rebuild_initialises_coverage_from_the_finalised_base() {
     let deposit = recorded(1_000_000, 1_000_000, DepositStatus::Finalised);
     engine.deposits.insert(deposit.receipt.reference(), deposit);
     engine.ensure_hot_indexes();
-    let indexes = engine.hot_indexes.as_ref().unwrap();
-    assert!(indexes.missing.is_empty(), "the settled span below the base stays covered");
-    assert_eq!(indexes.hwm, 1_000_001);
-    assert_eq!(indexes.run_insertions, 0, "no id below the base was walked");
+    let coverage = &engine.hot_indexes.as_ref().unwrap().coverage;
+    assert!(coverage.missing.is_empty(), "the settled span below the base stays covered");
+    assert_eq!(coverage.totals.hwm, 1_000_001);
+    assert_eq!(coverage.run_insertions, 0, "no id below the base was walked");
 }
 
 #[test]
@@ -56,9 +57,9 @@ fn rebuild_inserts_a_large_skipped_interval_as_one_run() {
         engine.deposits.insert(deposit.receipt.reference(), deposit);
     }
     engine.ensure_hot_indexes();
-    let indexes = engine.hot_indexes.as_ref().unwrap();
-    assert_eq!(indexes.missing, BTreeMap::from([(1, 99_999)]), "one run for the whole interval");
-    assert_eq!(indexes.run_insertions, 1);
+    let coverage = &engine.hot_indexes.as_ref().unwrap().coverage;
+    assert_eq!(*coverage.missing, BTreeMap::from([(1, 99_999)]), "one run for the whole interval");
+    assert_eq!(coverage.run_insertions, 1);
 }
 
 #[test]
@@ -70,10 +71,10 @@ fn a_skipped_span_merges_a_reversal_run_it_passes_over() {
         engine.deposits.insert(deposit.receipt.reference(), deposit);
     }
     engine.ensure_hot_indexes();
-    let mut indexes = engine.hot_indexes.take().unwrap();
-    assert_eq!(indexes.missing, BTreeMap::from([(0, 2), (7, 7)]));
-    indexes.add_above_frontier("0xfeed:9".into(), 20, Fixed::from_int(1));
-    assert_eq!(indexes.missing, BTreeMap::from([(0, 2), (4, 19)]));
+    let mut coverage = engine.hot_indexes.take().unwrap().coverage;
+    assert_eq!(*coverage.missing, BTreeMap::from([(0, 2), (7, 7)]));
+    coverage.add_above_frontier("0xfeed:9".into(), 20, Fixed::from_int(1), 2);
+    assert_eq!(*coverage.missing, BTreeMap::from([(0, 2), (4, 19)]));
 }
 
 /// A recorded house receipt at vault deposit id `id`, observed at `block`.

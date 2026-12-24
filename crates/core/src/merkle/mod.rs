@@ -32,7 +32,8 @@
 //!   deposit's (its UTF-8 reference), each beside the deposit's own leaf (`records.rs`). From `V94`, kind 40 is a
 //!   sub-account's owner and index (`address` sub-account) (`sub_accounts.rs`). From `V95`, kind 41 is an account's
 //!   senior notes (`address`) and kind 42 a queued redemption of them (its `uint64` ticket), and each holding is also a
-//!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`).
+//!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`). From `V115`, kinds 58 to
+//!   66 hold the committed custody indexes a command reads, kind 58 with no id (`custody.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -68,6 +69,9 @@ mod awards;
 pub use awards::award_key;
 mod credits;
 pub use credits::{ReceiptKind, ReceiptProof, UnfinalisedCreditProof, unfinalised_credit_key};
+// From `V115`, the committed custody indexes.
+mod custody;
+pub use custody::custody_state_key;
 mod binaries;
 mod levels;
 pub use binaries::binary_holding_key;

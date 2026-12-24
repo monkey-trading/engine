@@ -219,8 +219,9 @@ impl Engine {
             AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
                 let starts_finality = version.supports_deposit_finality() && !self.deposit_finality_enabled();
                 let migration = matches!(cmd, AdminCommand::ActivateCustodyFinality { .. });
-                let has_legacy = self.credited_refs.iter().any(|r| legacy_chain_reference(r).is_some());
-                if (migration && !starts_finality) || (starts_finality && has_legacy && !migration) {
+                // The credited references are scanned only by the activation that starts custody finality.
+                let has_legacy = || self.credited_refs.iter().any(|r| legacy_chain_reference(r).is_some());
+                if (migration && !starts_finality) || (starts_finality && !migration && has_legacy()) {
                     return Err("custody finality activation requires the verified legacy credit ledger".into());
                 }
                 if *version <= self.protocol_version {
@@ -357,6 +358,9 @@ impl Engine {
                 let inherits_office = self.protocol_version < ProtocolVersion::V83 && *version >= ProtocolVersion::V83;
                 let relays = (self.protocol_version < ProtocolVersion::V114 && *version >= ProtocolVersion::V114)
                     .then_some(self.protocol_version);
+                let indexes_custody = (self.protocol_version < ProtocolVersion::V115
+                    && *version >= ProtocolVersion::V115)
+                    .then_some(self.protocol_version);
                 self.set_protocol_version(*version);
                 // Rules before `V47` record no candidate, so one an election already seated is seated before
                 // any time counts.
@@ -369,6 +373,11 @@ impl Engine {
                 }
                 if let Some(from) = relays {
                     self.activate_relayout(from);
+                }
+                // From `V115` the custody indexes are committed, built from the state one item a unit, and the
+                // derived indexes rebuilt below leave the receipts to them.
+                if let Some(from) = indexes_custody {
+                    self.start_custody_indexes(from);
                 }
                 if *version >= ProtocolVersion::V26 {
                     self.hot_indexes = None;

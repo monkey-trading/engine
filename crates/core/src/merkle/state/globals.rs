@@ -217,6 +217,8 @@ impl Engine {
             eligibility: _,
             held_deposits: _,
             pending_deposits: _,
+            // The custody indexes' leaves hold them (`merkle::custody`).
+            custody_indexes: _,
             changed: _,
             tree: _,
             command_ms: _,

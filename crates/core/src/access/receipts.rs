@@ -105,8 +105,8 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V26 {
             return None;
         }
-        if let Some(indexes) = &self.hot_indexes {
-            return indexes.terminal_deposit_holds.get(&receipt.transaction_reference()).copied();
+        if let Some(coverage) = self.coverage() {
+            return coverage.holds.get(&receipt.transaction_reference()).copied();
         }
         self.deposits.values().find_map(|recorded| {
             (recorded.receipt.transaction_reference() == receipt.transaction_reference())

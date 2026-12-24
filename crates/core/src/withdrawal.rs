@@ -96,8 +96,12 @@ impl Engine {
         Some(request.ticket - self.withdrawal_head_ticket() + 1)
     }
 
-    /// Derives the head ticket in constant time: only heads leave a contiguous FIFO ticket range.
+    /// The head ticket in constant time: from `V115` the committed head, before it derived, as only heads leave a
+    /// contiguous FIFO ticket range.
     fn withdrawal_head_ticket(&self) -> u64 {
+        if let Some(custody) = &self.custody_indexes {
+            return custody.withdrawal_head;
+        }
         let queued = u64::try_from(self.withdrawal_queue.len()).expect("queue length fits its u64 ticket space");
         self.withdrawal_next_ticket - queued
     }
@@ -127,15 +131,18 @@ impl Engine {
         self.withdrawal_next_ticket = ticket.checked_add(1).expect("enqueue tickets cannot exhaust before seqs");
         let queued = QueuedWithdrawal { account, amount, remaining: amount, requested_seq, ticket };
         assert!(self.withdrawal_queue.insert(requested_seq, queued).is_none(), "one withdrawal request per seq");
+        if let Some(custody) = &mut self.custody_indexes {
+            custody.tickets.insert(ticket, requested_seq);
+        }
         events.push(Event::WithdrawalQueued { account, amount, requested_seq });
     }
 
     /// Approves the FIFO head, partially when physical cash is short; from V34 a part below `MIN_WITHDRAWAL` waits
     /// unless it settles the request. A command approves at most `MAX_WITHDRAWAL_APPROVALS_PER_COMMAND` heads
-    /// (`machine`). Trading changes ledger ownership but never manufactures physical payout capacity. Returns
-    /// whether it approved one.
+    /// (`machine`). Trading changes ledger ownership but never manufactures physical payout capacity. From `V115`
+    /// the head is read by its ticket from the committed head. Returns whether it approved one.
     pub(crate) fn approve_withdrawal_head(&mut self, events: &mut Events) -> bool {
-        let Some((&requested_seq, &head)) = self.withdrawal_queue.first_key_value() else { return false };
+        let Some((requested_seq, head)) = self.withdrawal_head() else { return false };
         let cash = self.withdrawal_cash.expect("V22 initializes physical cash on activation");
         let amount = head.remaining.min(whole_usdc(cash.max(Fixed::ZERO)));
         if !amount.is_positive() {
@@ -159,12 +166,30 @@ impl Engine {
         let remaining = head.remaining - amount;
         if remaining.is_zero() {
             self.withdrawal_queue.remove(&requested_seq);
+            if let Some(custody) = &mut self.custody_indexes {
+                custody.tickets.remove(&head.ticket);
+                custody.withdrawal_head += 1;
+            }
         } else {
             self.withdrawal_queue.get_mut(&requested_seq).expect("the FIFO head exists").remaining = remaining;
         }
         events.push(Event::WithdrawalApproved { account: approval.account, amount, nonce: approval.nonce });
         events.push(Event::WithdrawalQueueUpdated { account: approval.account, requested_seq, remaining });
         true
+    }
+
+    /// The queue's head request and its seq: from `V115` the request at the committed head ticket, before it the
+    /// least seq, which is the same request, as seqs and tickets both rise.
+    fn withdrawal_head(&self) -> Option<(u64, QueuedWithdrawal)> {
+        let Some(custody) = &self.custody_indexes else {
+            return self.withdrawal_queue.first_key_value().map(|(seq, head)| (*seq, *head));
+        };
+        if custody.withdrawal_head == self.withdrawal_next_ticket {
+            return None;
+        }
+        // Each reservation indexes its ticket and only the head leaves, so the queue runs from the head without a gap.
+        let seq = *custody.tickets.get(&custody.withdrawal_head).expect("a non-empty queue indexes its head ticket");
+        Some((seq, *self.withdrawal_queue.get(&seq).expect("a ticket names a queued request")))
     }
 }
 

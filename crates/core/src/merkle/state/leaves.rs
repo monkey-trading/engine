@@ -63,6 +63,7 @@ impl Engine {
             pending,
             note_holdings,
             note_queue,
+            custody,
             changed,
         } = touched;
         let hashed = |(key, value_hash)| LeafUpdate::hashed(key, value_hash);
@@ -238,6 +239,7 @@ impl Engine {
         updates.extend(self.sub_account_leaves(sub_accounts).into_iter().map(hashed));
         updates.extend(self.deposit_record_leaves(pending, holds).into_iter().map(hashed));
         updates.extend(self.note_leaves(note_holdings, note_queue));
+        updates.extend(self.custody_leaves(custody).into_iter().map(hashed));
         updates
     }
 }

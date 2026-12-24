@@ -15,9 +15,9 @@ use engine_core::Engine;
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
 
-/// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107`, `V112` and `V114`, which the states must
-/// hold and the check reach.
-const RECORDS: [&str; 26] = [
+/// The shapes of the record fields the root binds from `V91`, `V96`, `V99`, `V107`, `V112`, `V114` and `V115`, which the
+/// states must hold and the check reach.
+const RECORDS: [&str; 37] = [
     "pending_deposits/*/chain_ref",
     "held_deposits/*/deposit/chain_ref",
     "held_deposits/*/deposit/payer",
@@ -50,6 +50,21 @@ const RECORDS: [&str; 26] = [
     "governance/pending/#/proposal",
     "governance/pending/#/applies_at",
     "operator_bounds/launch_bands/*/close_charge_tenth_bps",
+    // From `V115`, the committed custody indexes: the live and pending receipts above the frontier, their ids, the
+    // coverage's running values, the exit terms' cursor and gaps, the withdrawal queue's head, a missing id's run and
+    // principal and a terminal hold. Tickets and legacy counts, which the sampled states hold none of, are held to
+    // the root by `custody_indexes`' own test.
+    "custody_indexes/coverage/above/*/#",
+    "custody_indexes/coverage/by_id/*/#",
+    "custody_indexes/coverage/pending/#",
+    "custody_indexes/coverage/totals/hwm",
+    "custody_indexes/coverage/totals/held_receipts",
+    "custody_indexes/terms/cursor",
+    "custody_indexes/withdrawal_head",
+    "custody_indexes/coverage/missing/*",
+    "custody_indexes/coverage/unheld/*/amount",
+    "custody_indexes/coverage/holds/*/reason",
+    "custody_indexes/terms/gaps/#",
 ];
 
 /// The shapes of the sub-account state the root binds from `V94`: each link to its owner and the factory.

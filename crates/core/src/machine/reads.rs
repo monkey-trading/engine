@@ -46,12 +46,16 @@ pub struct UnitReads {
 
 impl UnitReads {
     /// The entries the unit read: for each collection, the most any one iteration of it covered, or else the distinct
-    /// keys and places its reads named, and one for a first or last read that named none.
+    /// keys and places its reads and seeks named, and one for a first or last read that named none.
     pub fn entries(&self) -> u64 {
         let mut by_collection: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
         for read in &self.reads {
             let (widest, keys) = by_collection.entry(read.collection).or_default();
             match read.mode {
+                // A seek names the one entry it reached, counted with the keys.
+                ReadMode::Iteration if read.key.is_some() => {
+                    keys.insert(read.key.as_deref().expect("checked above"));
+                }
                 ReadMode::Iteration => *widest = (*widest).max(read.entries),
                 ReadMode::Key | ReadMode::First | ReadMode::Last => {
                     keys.insert(read.key.as_deref().unwrap_or(match read.mode {
@@ -101,6 +105,19 @@ impl Engine {
         ];
         if let Some(notes) = &self.notes {
             logs.extend([("note_holdings", notes.holdings.read_log()), ("note_queue", notes.queue.read_log())]);
+        }
+        if let Some(custody) = &self.custody_indexes {
+            let coverage = &custody.coverage;
+            logs.extend([
+                ("custody_pending", coverage.pending.read_log()),
+                ("custody_holds", coverage.holds.read_log()),
+                ("custody_above", coverage.above.read_log()),
+                ("custody_by_id", coverage.by_id.read_log()),
+                ("custody_missing", coverage.missing.read_log()),
+                ("custody_unheld", coverage.unheld.read_log()),
+                ("custody_legacy", custody.legacy.read_log()),
+                ("custody_tickets", custody.tickets.read_log()),
+            ]);
         }
         logs
     }

@@ -4,6 +4,7 @@ mod admission;
 mod batch;
 mod bodies;
 mod cancel;
+mod custody_indexes;
 mod decisions;
 mod declarations;
 mod earned_leverage;
@@ -331,6 +332,7 @@ impl Node {
             ..sequencer_config(&dir, manifest_tx)
         };
         let mut sequencer = Sequencer::recover(cfg, enclave.clone(), stream.clone(), withdrawals).unwrap();
+        sequencer.activates_up_to = (version != ProtocolVersion::LATEST).then_some(version);
         match version {
             ProtocolVersion::LATEST => sequencer.activate_protocol().unwrap(),
             _ => sequencer.activate_protocol_at(version).unwrap(),

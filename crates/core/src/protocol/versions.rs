@@ -673,4 +673,11 @@ pub enum ProtocolVersion {
     /// listing, each pending governance change and each reversed deposit move into leaves of their own, one a unit as
     /// the activation runs.
     V114,
+    /// The committed custody indexes (`custody_indexes`): the receipt holding each vault deposit id above the
+    /// finalised frontier, the live and the pending receipts, each transaction's terminal hold, the missing-id runs
+    /// with their last principal, each transaction's legacy credits and each queued withdrawal by ticket are leaves
+    /// of the state tree, so a custody command reads only the receipts it names. The exit terms are refreshed by the
+    /// commands that change a receipt or the frontier and carried forward by every other root. The activation builds
+    /// the indexes from the state one item a unit. Nothing a command does or emits changes.
+    V115,
 }
