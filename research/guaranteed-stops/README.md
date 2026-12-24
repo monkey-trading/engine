@@ -35,7 +35,8 @@ distance of 250 to 1,000 bps. One milli is 0.0001 bps of premium per bp of dista
 The caps are 0.20 to 0.26 of each market's exposure cap (0.52 for MSFT), and 0.204 of the total.
 When a quarter of positions carry a stop, those caps hold the worst week since 2016 to 1.9% to 3.5%
 of NAV. The production configuration takes this study's premiums, distances, slopes, stress
-multiples and caps, in the engine's own fields and measures. Nothing in the engine reads these files.
+multiples and caps, in the engine's own fields and measures. Nothing in the engine reads these
+files.
 
 - [Results](#results)
 - [Method](#method)
@@ -432,11 +433,10 @@ for it. `gstops/slope.py` holds the fit, and `tests/test_slope.py` checks it on 
 
 ### Stress widening
 
-For each market, `stage_stress` takes the 98th percentile (level 1) and the 99.5th percentile
-(level 2) of the ranges of its open steps. An entry qualifies at a level when the range of its step,
-or of one of the three steps before it, reaches that percentile. That picks the hours after a fast
-move. Level 1 of the launch parameters fires in under 2% of open
-hours.
+For each market, `stage_stress` takes the 98th percentile (level 1) and the 99.5th percentile (level
+2) of the ranges of the market's open steps. An entry qualifies at a level when the range of its
+step, or of one of the three steps before it, reaches the level's percentile. These entries fall in
+the hours after a fast move. Level 1 of the launch parameters fires in under 2% of open hours.
 
 `stage_stress` then divides the mean shortfall given a trigger in those hours by the normal one at
 each distance. An unpriced ratio takes the median of the priced ones. It multiplies the loaded
