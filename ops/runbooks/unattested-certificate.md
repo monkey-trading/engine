@@ -38,8 +38,8 @@ foreign one.
    [Upgrade to a new release](deploy-and-rollback.md#upgrade-to-a-new-release) describes.
 
    The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not name.
-   Its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. After a
-   promotion or a timelock `setSigner`, read the address of the vault's signing key:
+   Its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. The vault's
+   signing key changes after a promotion or a timelock `setSigner`. Read its address:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
