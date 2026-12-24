@@ -321,8 +321,7 @@ attacker's best on the year in every variant, and `results/unpriced_pairs.json` 
   financing at $50M a side, which is the 5% financing markup on both positions. These figures leave
   that financing out.
 - **The figures agree with the spread calibration's under its conventions.** On the same hours, this
-  code gives that study's $30.6M under its rules (`check_697`). Those rules differ from this study's
-  in three ways:
+  code gives that study's $30.6M under its rules (`check_697`). Those rules include these:
   - the size band is not multiplied by the stress level;
   - every move counts from 3 seconds before its spell;
   - each position closes at the move's level.
