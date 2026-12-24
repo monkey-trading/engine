@@ -12,7 +12,7 @@ accounts take $81.2M a day from the house. They do so by trading against an engi
 up to 3 seconds behind the venues.
 
 All the crypto attacks together give the operator $65.2M a day. The operator's honest income is its
-20% share of what the house distributes, which is worth $169k a day at launch flow. None of the
+20% share of what the house distributes. That share is worth $169k a day at launch flow. None of the
 attacks writes anything false to the public log. Only someone who compares the log with the venues'
 own prices can see them.
 
@@ -194,10 +194,10 @@ executed like any other order, and skimming covers it.
 ### The held sync
 
 The trading server writes each batch of instructions to disk, the sync, before it answers any of
-them.
-The operator can open a position at the stale index, hold the sync, and kill the trading server if
-the trade lost, so that the trade never happened. A hold no longer than the lag never needs a kill.
-The window for closing the position still reaches back to when the trade opened in the money.
+them. The operator can open a position at the stale index, hold the sync, and kill the trading
+server if the trade lost, so that the trade never happened. A hold no longer than the lag never
+needs a kill, because the window for closing the position still reaches back to when the trade
+opened in the money.
 
 At a 5 s hold, a kill is needed in 11% of uses and avoids a loss of 0.13 bps in each use, against
 keeping the same trade. At a 30 s hold, which only a host without Secure TSC could sustain, the
@@ -446,10 +446,11 @@ The engine, as built, limits each lever as follows, at production values, with S
 
 The engine's own defences, as the study read them from `config/production-genesis.toml`, were:
 
-- a spread made of three parts. The first is the stress level's minimum (0, 2 or 10 bps). The
-  second is the account's toxicity add-on (2 bps from a score of 1 bp, 3 bps from 2 bps);
-- the third part of that spread, a size spread on the part of an account's position past the first
-  tier. The first tier on BTC-USD was 0 bps up to $2M;
+- a spread made of three parts:
+  - the stress level's minimum, 0, 2 or 10 bps;
+  - the account's toxicity add-on, 2 bps from a score of 1 bp and 3 bps from 2 bps;
+  - a size spread on the part of an account's position past the first tier. The first tier on
+    BTC-USD was 0 bps up to $2M;
 - the closing spread caps, and a profit fee of 10% on realised gains;
 - the house's exposure caps, which refuse an order that would grow the house's net exposure past
   them, and the utilisation trigger at 70% of a cap;
@@ -467,8 +468,8 @@ The defences outside the engine were:
 - the timelock, with a 3-day delay.
 
 Every time limit above rests on the guest's monotonic clock. Without Secure TSC, a host that scales
-that clock stretches all of them, so the price lag and the held sync have no limit. The sweeps below
-run the lag to 15 s and the hold to 30 s to show what that is worth.
+that clock stretches all of them, so the price lag and the held sync have no limit. The sweeps in
+[Results](#results) run the lag to 15 s and the hold to 30 s to show what that is worth.
 
 ### The attacks
 
@@ -694,12 +695,12 @@ network. It takes about five minutes on three workers, and a second run writes t
 To rebuild the data, which public endpoints serve to anyone:
 
 ```sh
-python -I fetch/history.py candles data/raw
-python -I derive/sample.py data/raw data/derived/sample.json
-python -I fetch/history.py trades data/raw data/derived/sample.json   # resumes; about two hours
-python -I derive/grids.py data/raw data/derived/sample.json data/derived/grids.npz
-python -I fetch/record_books.py data/raw/live 25200                    # seven hours of books
-python -I derive/calibrate.py data/raw/live results/calibration.json
+/tmp/rogue-venv/bin/python -I fetch/history.py candles data/raw
+/tmp/rogue-venv/bin/python -I derive/sample.py data/raw data/derived/sample.json
+/tmp/rogue-venv/bin/python -I fetch/history.py trades data/raw data/derived/sample.json   # resumes; about two hours
+/tmp/rogue-venv/bin/python -I derive/grids.py data/raw data/derived/sample.json data/derived/grids.npz
+/tmp/rogue-venv/bin/python -I fetch/record_books.py data/raw/live 25200                    # seven hours of books
+/tmp/rogue-venv/bin/python -I derive/calibrate.py data/raw/live results/calibration.json
 ```
 
 A rebuilt sample draws the same hours, at seed 549, from the same candles. `grids.json` records the
