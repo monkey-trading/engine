@@ -116,9 +116,9 @@ What the floors trade against each other:
   $38.5M and 24.75% at $143M, and reaches 24.6% at $274M, where every market sits at the floor where
   its refusals end.
 - **Pooling carries the small markets.** Each market alone, at the floor where its refusals end,
-  dips below zero in 39.5% (XAU-USD) to 73.0% (DE40) of paths. Its own fees are small next to its
-  losses across gaps. All markets together at $10M each earn the house a mean of $70.7M of
-  fees over the 90 days, and the crypto markets fund the other markets' risk.
+  dips below zero in 39.5% (XAU-USD) to 73.0% (DE40) of paths. This is because its own fees are
+  small next to its losses across gaps. All markets together at $10M each earn the house a mean of
+  $70.7M of fees over the 90 days, and the crypto markets fund the other markets' risk.
 - **The total floor does not bind.** At $1M on every market, $37M in total, a total floor of 25% to
   100% of that sum leaves the measured risk unchanged. It moves the refused share by 0.2 points in
   the first week and by none over 90 days.
@@ -255,9 +255,9 @@ of launch-week notional, and at $10M they refuse 13%, against 1.9% at $10M at 10
 larger throughout, because the flow carries more notional for each dollar of margin. That result
 rests on the approximated 100:1 flow profile that [Limits](#limits) describes.
 
-**Bad debt.** The mean is unchanged. The hourly model fills a crypto close-out at its trigger price,
-so BTC-USD and ETH-USD show no bad debt at either margin. The $632k comes from the markets that
-close. The gap risk at 100:1 is therefore not in this study's results.
+**Bad debt.** The mean is unchanged. This is because the hourly model fills a crypto close-out at
+its trigger price, so BTC-USD and ETH-USD show no bad debt at either margin. The $632k comes from
+the markets that close. The gap risk at 100:1 is therefore not in this study's results.
 
 Paired positions held in two accounts at the maximum leverage are the case that net exposure caps
 cannot limit. A leg
@@ -280,7 +280,8 @@ The [spread-calibration study](../spread-calibration/README.md) measures this ri
 
 **Utilisation levels.** The utilisation trigger fires more often at every level, because BTC-USD
 fills its cap far more often. At a level of 7000 bps and the floors where refusals end, the trigger
-fires in 19.0% of BTC-USD's open hours, against 2.9% at 10:1. At a uniform $10M it fires in 51.7%.
+fires in 19.0% of BTC-USD's open hours, against 2.9% at 10:1. At 7000 bps and a uniform $10M, it
+fires in 51.7% of BTC-USD's open hours.
 
 No candidate below 9500 bps keeps the flow-weighted rate under 2% on both of the relevant floor
 families. [Stress triggers](#stress-triggers) gives the full table. The move and divergence triggers
@@ -436,8 +437,9 @@ which averages an account's markouts weighted by the notional of each fill. It s
 
 - the score's `prior`, the neutral history that a new account starts with;
 - its `memory`, the amount of recent fill notional that the score averages over;
-- its tier thresholds and spreads. The aim is a score that
-identifies toxic flow quickly without drifting on large fills.
+- its tier thresholds and spreads.
+
+The aim is a score that identifies toxic flow quickly without drifting on large fills.
 
 | Parameter | Calibrated value |
 |---|---|
@@ -457,9 +459,9 @@ notional-weighted score, which applies when a log written under an earlier proto
 replayed. The tiers above are in no launch configuration.
 
 The committed values are from the 37-market list at a 10% margin on BTC-USD and ETH-USD. Running the
-same stage, `python -I run.py toxicity`, on the launch genesis gives a larger memory. A 1% margin
-raises the two markets' median fill from $100k to $1M, and their 99th-percentile fill from $3.2M to
-$14.8M. The results change as follows:
+same stage, `python -I run.py toxicity`, on the launch genesis gives a larger memory. This is
+because a 1% margin raises the two markets' median fill from $100k to $1M, and their 99th-percentile
+fill from $3.2M to $14.8M. The results change as follows:
 
 - ETH-USD instead of Brent sets the memory, which rises from $11,259,036 to $17,626,099, and the
   prior from $5,629,518 to $8,813,050;
@@ -526,12 +528,16 @@ The stage writes `results/retained_nav.csv`, `results/retained_stability.csv` an
 - **Seeding the house.** The early dip happens before fees accrue. Seed capital removes it, and
   floors do not.
 - **Leverage on markets that gap.** Floors leave untouched the bad debt from gaps past the margins.
-  Those margins are the 100:1 and 200:1 of oil, silver and indices, the 10:1 of shares across
-  earnings, and the 1% of BTC-USD and ETH-USD. 
+  Those gaps are these:
+  - the gaps of oil, silver and indices past their 100:1 and 200:1 margins;
+  - the gaps of shares across earnings past their 10:1;
+  - the gaps of BTC-USD and ETH-USD past their 1%.
+
+  Launch keeps every margin constant across closures, with no weekend margin, so the house carries
+  this gap risk.
 - **Crypto's bad debt.** The hourly model shows no crypto bad debt, because it fills a crypto
   close-out at its trigger. The measure on trade data is in
-  [BTC-USD and ETH-USD at 100:1](#btc-usd-and-eth-usd-at-1001). Launch keeps every margin constant
-  across closures, with no weekend margin, so the house carries this gap risk.
+  [BTC-USD and ETH-USD at 100:1](#btc-usd-and-eth-usd-at-1001).
 - **The utilisation level.** At 100:1 no level below 9500 bps keeps the fire rate within its bounds
   on the floors that matter at launch, as [Stress triggers](#stress-triggers) shows.
 
@@ -564,9 +570,9 @@ not decide who wins.
 ### Client flow
 
 The model carries papertrade.xyz's flow over by margin, the collateral that traders commit, rather
-than by notional. These markets allow 10:1 to 200:1 rather than 1000:1. Each simulated day brings
-papertrade.xyz's margin of the same day after its launch. The first ten days are its ten full days
-in order, and every later day takes the mean of its last seven, $182M a day.
+than by notional. This is because this study's markets allow 10:1 to 200:1 rather than 1000:1. Each
+simulated day brings papertrade.xyz's margin of the same day after its launch. The first ten days
+are its ten full days in order, and every later day takes the mean of its last seven, $182M a day.
 
 Each market takes its share of that margin by its volume on Hyperliquid, spread over the market's
 open hours. The shares by asset class are 76.5% for crypto, 8.8% for indices, 6.0% for oil, 3.1% for
@@ -665,8 +671,8 @@ share scales. A half-life on hedged flow is one of the sensitivities.
 ### Calibration of the floors
 
 Each market run alone, at its share of the flow, gives each measure as a function of its floor over
-18 floors from $0 to $100M. A risk level q sets every market's floor to a largest floor. At that
-floor and every smaller one, that market alone stays at or below q.
+18 floors from $0 to $100M. A risk level q sets each market's floor to the largest tested floor at
+which that market, run alone, stays at or below q. Every smaller floor must also stay at or below q.
 
 That floor is
 capped at the floor where the market's refusals end, which is where it refuses under 1% of its
@@ -699,12 +705,11 @@ Thirteen variants start from the floors the house-cash measure chooses at 1%:
 
 In the closure variant, farmers open pairs at the last open hour before each closure of 3 hours or
 more. The pairs are at the maximum leverage, in orders that fit. They are worth 10% of the margin
-that the market accepted over about the past week in hedged pairs held for an hour or more.
+that the market accepted over about the past week in hedged pairs held for an hour or more. Hedged
+churn is left out of these pairs, because its margin turns over within the hour.
 
-Hedged churn is
-left out, because its margin turns over within the hour. The pairs close at the reopening, where a
-gap past a leg's balance is bad debt. Each variant runs with every floor scaled together by 0.1,
-0.3 and 1.
+The pairs close at the reopening, where a gap past a leg's balance is bad debt. Each variant runs
+with every floor scaled together by 0.1, 0.3 and 1.
 
 ### Spreads and the holding-time fee
 
@@ -715,21 +720,21 @@ of this study sets them.
 - `Scenario.spread_bps` charges each fill a spread for each market, which the house keeps as
   `spread_income`, and charges both fills when the position opens.
 - `Scenario.spread_bands` instead prices each fill through its market's size bands on its own
-  notional, as the engine does (`accounting.staircase_rate`).
-- **The spread of an hour's orders.** In each hour, the orders that fit under a side's room pay
-  their own margin-weighted mean spread (`flow.spread_table`, `order_fits`). A small cap therefore
-  fills only the small orders, at the first band.
-- **The closing spread.** A position held for an hour or more pays its closing spread when it exits,
-  out of what it leaves its client and never more. The engine takes the spread from the price of the
-  closing fill. The fee is charged on profit less the mean over every order, which can only lower
-  it.
+  notional, as the engine does (`accounting.staircase_rate`). Under it, two rules apply:
+  - In each hour, the orders that fit under a side's room pay their own margin-weighted mean spread
+    (`flow.spread_table`, `order_fits`). A small cap therefore fills only the small orders, at the
+    first band.
+  - A position held for an hour or more pays its closing spread when it exits, out of what it leaves
+    its client and never more. The engine takes the spread from the price of the closing fill. The
+    fee is charged on profit less the mean over every order, which can only lower it.
 - `Scenario.fee_schedule` replaces the flat 10% with a fee that depends on the hold
   (`accounting.HoldFee`). It takes either the engine's table, `max(base x (1 - discount), C(hold))`,
   or the spread-calibration study's log-linear family.
 
-The engine charges the fee on realised profit at the spread-adjusted fill prices. With either of the
-last two options set, the fee is therefore on the gain after both fills' spreads. A position held
-for an hour or more pays the fee on its realised profit less the spread.
+The engine charges the fee on realised profit at the spread-adjusted fill prices. With
+`Scenario.spread_bands` or `Scenario.fee_schedule` set, the fee is therefore on the gain after both
+fills' spreads. A position held for an hour or more pays the fee on its realised profit less the
+spread.
 
 Churn pays the fee on its expected gain over its class's holds,
 `fee(h) * sigma * sqrt(h) * psi(2 s / (sigma * sqrt(h)))` (`holdfee.py`). The derived flow records
@@ -949,7 +954,8 @@ Brent, which are not listed at launch. `data/derived/` keeps the bars and statis
   exception. A hole that touches a US market holiday or early close, or the day on either side of
   one, keeps its gap. At the other holes the futures series switches contract, and ES jumped 2.6%
   across one on 2024-12-20.
-- Gaps over the daily break, weekends, holiday halts and holidays are kept.
+- For crypto, FX and futures, gaps over the daily break, weekends, holiday halts and holidays are
+  kept.
 - DE40 and UK100 fold each weekday's overnight gap into continuous movement, since their venues'
   futures trade 20 or more hours a day. They keep weekend gaps, taken to the first bar's close,
   because the FTSE series opens at the previous close.
@@ -1026,19 +1032,21 @@ calm for crypto, with BTC at 44% against 67%.
   - The joint, sensitivity and retained stages have not been run on 34 markets. Their totals scale
     with the market count: at $1M a market, the total is $34M rather than $37M. On a re-run, the
     retained stage makes up its 37-market count from the 34 launch markets and three clones.
-    - Run on the launch genesis, `python -I run.py stress` keeps every chosen value. Those are the
+  - Run on the launch genesis, `python -I run.py stress` keeps every chosen value. Those are the
     60-second window, moves of 75 and 200 bps, a divergence share of 6001, and utilisation level 2
     at 9500.
-  - The flow-weighted utilisation fire rates rise by up to 1.5 points. On a uniform $10M they go
-    from 29.4% to 30.5% at 7000 bps, and from 12.7% to 13.2% at 9000 bps. Still no level below 9500
-    passes.
+
+    The stress stage's flow-weighted utilisation fire rates rise by up to 1.5 percentage points. On
+    a uniform $10M they go from 29.4% to 30.5% at 7000 bps, and from 12.7% to 13.2% at 9000 bps.
+    Still no level below 9500 passes.
   - Run on the launch genesis, `python -I run.py toxicity` gives the values listed under
     [toxicity parameters](#toxicity-parameters).
 - **The toxicity trials.** The trials price markouts at the volatility of the median hour, while
-  live fills cluster in livelier hours, which raises crossings.
+  live fills cluster in livelier hours, which raises crossings. This assumption needs checking
+  against live fill data.
 - **One market at a time.** The bound for each market combines across markets only through a union
   bound. An account trading many markets at once is therefore bounded market by market, not jointly.
-  Both assumptions need checking against live fill data.
+  This assumption needs checking against live fill data too.
 - **Zero capital at launch.** The genesis starts the house with no capital. A liquidity floor below
   the opening NAV is swept by the first staker, so the floor must be at or above the opening NAV.
   From zero capital nothing is swept until fees have built NAV up to the floor. Until then the house
@@ -1049,10 +1057,10 @@ calm for crypto, with BTC at 44% against 67%.
 From a virtualenv outside the repository (Python 3.12 or newer):
 
 ```sh
-python3 -m venv /tmp/cap-venv && /tmp/cap-venv/bin/pip install -r research/cap-calibration/requirements.txt
-cd research/cap-calibration
-/tmp/cap-venv/bin/python -I -m pytest tests     # the accounting tests
-/tmp/cap-venv/bin/python -I run.py all          # per-market, joint, sensitivity, then results/report.md
+python3 -m venv /tmp/cap-venv && /tmp/cap-venv/bin/pip install -r
+research/cap-calibration/requirements.txt cd research/cap-calibration /tmp/cap-venv/bin/python -I -m
+pytest tests     # the accounting tests /tmp/cap-venv/bin/python -I run.py all          #
+per-market, joint, sensitivity, then results/report.md
 ```
 
 `all` runs the floor study again from the committed `data/derived/`, with the committed results'
