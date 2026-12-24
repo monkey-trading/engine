@@ -18,21 +18,23 @@ things:
   level 1 starts;
 - it fills the stop exactly at its level.
 
-The slope and the maximum distance are proposed engine parameters.
+Under protocol version V102 and later, the engine's guaranteed stop has this slope and maximum
+distance.
 
 The study proposes premiums from 4.5 bps (EUR-USD) to 97 bps (WTI) and 179 bps (MSFT), charged only
 on a trigger. The minimum distances run from 20 bps in FX to 300 bps in WTI, 400 to 500 bps for the
 most volatile shares, and 750 bps for MSFT.
 
 A premium held at its minimum-distance value is a median 10% below cost at the next priced distance.
-It is 77% below cost at the distance where it is furthest below, so the premium rises with the
-distance. The slope is 474 to 3,276 milli in 32 markets, and 1 in MSFT and META, up to a maximum
+Its median is 77% below cost at the distance where it is furthest below, so the premium rises with
+the distance. The slope is 474 to 3,276 milli in 32 markets, and 1 in MSFT and META, up to a maximum
 distance of 250 to 1,000 bps. One milli is 0.0001 bps of premium per bp of distance.
 
 The caps are 0.20 to 0.26 of each market's exposure cap (0.52 for MSFT), and 0.204 of the total.
 When a quarter of positions carry a stop, those caps hold the worst week since 2016 to 1.9% to 3.5%
-of NAV. Every value here is proposed. The engine's guaranteed stop charges one flat premium per
-market, with no slope or maximum distance, and nothing in the engine reads these files.
+of NAV. The production configuration takes this study's premiums, distances, slopes, stress
+multiples and caps, in the engine's own fields and measures. The engine does not read these files
+when it runs.
 
 - [Results](#results)
 - [Method](#method)
@@ -54,11 +56,12 @@ minimum and maximum distance.
 
 The base premium is the cost per trigger at the minimum distance, of a book in which a quarter of
 the stops are timed to the next closure. The rest of that book's stops are opened at random. The
-premium adds the closing spread that the fill at the level forgoes. It is then loaded for tail
-error, and rounded up to a tenth of a basis point.
+loading for tail error applies to that shortfall cost only. The premium then adds, unloaded, the
+closing spread that the fill at the level forgoes, and is rounded up to a tenth of a basis point.
 
-The minimum distance is the smallest distance that the data prices at which the premium is within a
-third of the distance. It is also at least the market's `min_level_distance_bps`.
+The minimum distance is chosen among the distances that the data prices at or above the market's
+`min_level_distance_bps`. It is the smallest of them at which the premium is within a third of the
+distance.
 
 Beyond the minimum distance, the premium rises with the distance `d` in bps, in tenths of a basis
 point, in the form proposed for the engine:
@@ -159,14 +162,15 @@ observations. `jumps.csv` counts hours whose range is at least six times the mar
   largest down is 124 bps in FX, 246 bps in the indices, 361 bps in silver and 566 bps in WTI.
 - **Their weekend gaps up.** Up, WTI's largest weekend gap is 1,904 bps, and silver's 585 bps.
 - **The long history** (`tail_ratio.csv`) has 359 to 552 Friday-to-later closes in each of these
-  markets, and 1,473 to 2,162 daily moves. Over the hourly window's own dates, its 99th percentile
-  of the move across a closure is 0.85 to 1.68 times the window's on weekends. On other days it is
-  0.75 to 1.32 times.
+  markets, and 1,473 to 2,162 daily moves. On weekends, the long history's 99th percentile of the
+  move across a closure, over all its dates, is 0.85 to 1.68 times its 99th percentile on the hourly
+  window's dates. On other days it is 0.75 to 1.32 times.
 - **The highest weekend ratios** are US30's (1.68), AUD-USD's (1.45) and GBP-USD's (1.37).
 - **The shares' ratio** is of the gap across any closure, whether a night, a weekend or an earnings
   release, from 2,712 gaps. It is 0.66 to 1.41, highest for BRK.B (1.41), MA (1.37) and TSLA (1.24).
-- **What the ratio loads.** The ratio loads the random-entry cost, which the two-year window
-  supplies. It does not load the gap-timed cost, which the daily history supplies. A market's
+- **What the shares' ratio loads.** The shares' ratio loads their random-entry cost, which the
+  two-year window supplies. It does not load their gap-timed cost, which the daily history from 2016
+  supplies. Every other market's ratio loads its gap-timed cost too. A market's
   loading uses its larger ratio, never below 1, and 20 markets' loading is above 1.
 - **Crypto** has no closures. Its 715 daily moves in the window and 2,257 to 3,347 since listing set
   the ratio, 1.27 to 1.69, and its jump hours are 33 to 49 a year.
@@ -575,23 +579,23 @@ The gap and trigger statistics rest on these numbers of observations, also in th
 - **MSFT rests on two gaps.** Its minimum distance, 750 bps, is the first at which its loaded
   premium falls within a third of the distance. At 150, 200, 300 and 500 bps the premium is 36%,
   35%, 40% and 39% of it. The study checked the inputs and found them right.
-- **MSFT's largest gaps.** The window's three largest closure gaps are earnings releases
-  (`data/derived/earnings_gaps.csv`). They are +1,111 bps on 2026-07-30, +941 on 2025-05-01 and -909
-  on 2026-01-29, each a log return. The daily bars show the same three within 73 bps
-  (`largest_gaps.csv`). EDGAR gives MSFT 43 releases on the right sessions.
-- **The window is noisier than the history.** Its 8 releases average 649 bps against 393 bps over
-  all 43, 1.65 times. LLY, AVGO and ORCL are higher, at 1.95, 1.88 and 1.78 (`earnings_window.csv`).
-  The loading takes the tail ratio at no less than 1, and MSFT's is 0.88, so those gaps count in
-  full.
-- **Leaving gaps out.** Leaving either upward gap out of the hourly window gives 175 bps and a
-  premium of 53 to 56 bps. Leaving out all three gives 125 bps and 38 bps. The pooled gap-timed
-  curves, built from the daily history, keep them (`gap_sensitivity.csv`, `run.py events`).
-- **MSFT's row is kept.** The row is therefore a threshold effect of two events, not an input error,
-  and the proposal keeps it. Its cap ratio of 0.52 follows from the distance, since `h` is the worst
-  gap less 750 bps.
-- **MSFT's cap.** A book at the cap loses a fifth of what ordinary positions at the exposure cap
-  lose in the worst gap, as in every other market. That is 0.52 x 463 bps over 1,213 bps, where
-  1,213 bps is the worst gap as a simple return.
+  - MSFT's three largest closure gaps in the window are earnings releases
+    (`data/derived/earnings_gaps.csv`). They are +1,111 bps on 2026-07-30, +941 on 2025-05-01 and
+    -909 on 2026-01-29, each a log return. The daily bars show the same three within 73 bps
+    (`largest_gaps.csv`). EDGAR gives MSFT 43 releases on the right sessions.
+  - MSFT's earnings window is noisier than its history. Its 8 releases average 649 bps against 393
+    bps over all 43, 1.65 times. LLY, AVGO and ORCL are higher, at 1.95, 1.88 and 1.78
+    (`earnings_window.csv`). The loading takes the tail ratio at no less than 1, and MSFT's is 0.88,
+    so those gaps count in full.
+  - Leaving either upward gap out of MSFT's hourly window gives a minimum distance of 175 bps and a
+    premium of 53 to 56 bps. Leaving out all three gives 125 bps and 38 bps. The pooled gap-timed
+    curves, built from the daily history, keep the gaps (`gap_sensitivity.csv`, `run.py events`).
+  - MSFT's row is therefore a threshold effect of two events, not an input error, and the proposal
+    keeps it.
+  - MSFT's cap ratio of 0.52 follows from the distance, since `h` is the worst gap less 750 bps. A
+    book at the cap loses a fifth of what ordinary positions at the exposure cap lose in the worst
+    gap, as in every other market. That is 0.52 x 463 bps over 1,213 bps, where 1,213 bps is the
+    worst gap as a simple return.
 - **The slope is set by the worst priced distance.** One distance's loaded cost fixes the slope for
   the whole range, so a single noisy cell raises every wider stop's premium. AVGO's 3,276 milli, the
   largest, rests on 4 priced distances. MSFT and META's slope of 1 rests on 1 and 3 priced
