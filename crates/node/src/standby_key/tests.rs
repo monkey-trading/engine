@@ -305,6 +305,7 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
             pqKeyId: chain.standby_pq.get(&candidate).copied().unwrap_or_default(),
             release: chain.releases.get(&candidate).copied().unwrap_or_default(),
             at: 0,
+            vouchedUnder: 1,
         })
     } else if to == SCHEDULE && is::<promotableCall>(data) {
         let candidate = promotableCall::abi_decode(data)?.candidate;

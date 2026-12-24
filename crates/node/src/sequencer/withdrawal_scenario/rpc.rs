@@ -229,7 +229,20 @@ impl Chain {
         let signer_pq = chain.store_key(key.pq_public_key()).await?;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
-        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2, terms);
+        let disputes: Vec<Address> = Vec::new();
+        let vault = (
+            chain.token,
+            signer,
+            signer_pq,
+            verifier,
+            chain.timelock,
+            deployer,
+            exit.0,
+            exit.1,
+            exit.2,
+            terms,
+            disputes,
+        );
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,

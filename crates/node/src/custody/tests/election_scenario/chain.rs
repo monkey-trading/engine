@@ -106,6 +106,8 @@ pub(super) struct Chain {
     /// The `FaultProof` over the vault and the penalty the node records with it, once a scenario deploys
     /// one.
     pub(super) fault_proof: Option<(Address, engine_core::operator_faults::Penalty)>,
+    /// The `FaultProof` the vault names as its dispute contract at its deployment, which strikes and slashes.
+    pub(super) dispute_fault_proof: Address,
     /// The tag the custody watcher's staking mirror and the vault's readers take as final: the head,
     /// or on a chain started with `start_with_trailing_finality`, Anvil's finalized block.
     pub(super) release_tag: FinalityTag,
@@ -174,8 +176,15 @@ impl Chain {
             crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
         let signer = Address::from(enclave.address());
         let terms = crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
-        let args = (usdc, signer, signer_pq, pq_verifier, governance, from, exit.0, exit.1, exit.2, terms);
+        // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
+        let nonce: U64 = provider.request("eth_getTransactionCount", (from, "pending")).await.unwrap();
+        let vault_at = from.create(nonce.to::<u64>() + 1);
+        let fault_proof =
+            deploy(&provider, from, "FaultProof.sol/FaultProof.json", &(vault_at,).abi_encode_params()).await;
+        let args =
+            (usdc, signer, signer_pq, pq_verifier, governance, from, exit.0, exit.1, exit.2, terms, vec![fault_proof]);
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
+        assert_eq!(vault, vault_at, "the vault the fault proof names");
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
         // parameter; it caps MONKEY at 525,600, above the scenario's stakes.
         let schedule = (governance, U256::from(10).pow(U256::from(19)), U256::from(EMISSIONS_START_SECS)).abi_encode();
@@ -200,6 +209,7 @@ impl Chain {
             schedule: None,
             vote: None,
             fault_proof: None,
+            dispute_fault_proof: fault_proof,
             release_tag,
             carry: None,
             hybrid_operator: false,

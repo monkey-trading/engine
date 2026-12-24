@@ -113,13 +113,8 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     .await;
     let (schedule, log_heads) = chain.deploy_schedule_with(receiver, RULE, SWITCH_BUDGET_SECS).await;
     chain.schedule = Some(schedule);
-    let fault_proof = deploy(
-        &chain.provider,
-        chain.accounts[0],
-        "FaultProof.sol/FaultProof.json",
-        &(chain.vault,).abi_encode_params(),
-    )
-    .await;
+    // The fault proof the vault names as its dispute contract: it proves faults for the haircut and strikes.
+    let fault_proof = chain.dispute_fault_proof;
     chain.fault_proof = Some((fault_proof, PENALTY));
     let mut node = Node::start_posting_checkpoints(&chain, signing.clone()).await;
     let recorded = node.query(|e| e.operator_faults().config).await.expect("the node records the contract");

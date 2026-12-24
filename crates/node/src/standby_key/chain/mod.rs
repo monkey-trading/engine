@@ -52,7 +52,7 @@ sol! {
     function standbyHolder(address key) external view returns (address);
     function promotable(address candidate) external view returns (address);
     function standbyOf(address candidate)
-        external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at);
+        external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder);
     function heldTurn(uint64 turn, address candidate) external view returns (bool);
     struct TurnReturn {
         address candidate;

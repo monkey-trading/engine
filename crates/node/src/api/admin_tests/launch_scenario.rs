@@ -114,6 +114,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
             int("vault", "young_cap_bps"),
             int("vault", "young_for"),
         ),
+        Vec::<Address>::new(),
     )
         .abi_encode_params();
     let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &vault_args).await;
