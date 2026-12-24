@@ -70,8 +70,9 @@ Its proposal is in [`results/proposal.toml`](results/proposal.toml).
   once $292M is staked. If each sells its vote for its own slash risk, it costs more only once $5.0B
   is staked.
 - **The vote without the owner.** Without the owner's share, a vote whose honest turnout misses the
-  20% quorum keeps a false checkpoint for nothing. A two-thirds majority lowers the weight that
-  keeps one, so the simple majority stands.
+  20% quorum keeps a false checkpoint for nothing.
+- **The majority rule.** A two-thirds majority lowers the weight that keeps a false checkpoint, so
+  the simple majority stands.
 
 Rates are in basis points (bps). One basis point is one hundredth of one percent.
 
@@ -575,9 +576,12 @@ host and of the market data that a price fault is checked against, and Arbitrum'
   watcher's own, drawn apart.
 
 A watcher is blind while its host is down, or every provider it uses is down. For a price fault, it
-is also blind while its market data is down. Each attack posts at a time that the sequencer is up,
-at random, or as a provider's outage starts. With a shared market data path, an attack can also post
-as that path's outage starts.
+is also blind while its market data is down. Every attack posts while the sequencer is up, at one
+of three times:
+
+- at random;
+- as a provider's outage starts;
+- with a shared market data path, as that path's outage starts.
 
 Every source of outages, including each watcher's host and delays, draws from a random stream of its
 own. Settings that share a source therefore see the same outages of it, and the rare misses compare.
