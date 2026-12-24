@@ -830,14 +830,16 @@ market's spread history is open when the market had an index price at the last g
 next grid point, the change in the index price since the last one counts toward the spread only if
 the history is still open.
 
-The history closes before the next grid point when the market is left without a tradeable index
-price. That happens when one of the market's quotes ages out, or when a price update or a relisting
-leaves the market without one.
+A market has a tradeable index price when it is in session, no corporate action halts it, and its
+quotes give an index price. The history closes before the next grid point when the market is left
+without a tradeable index price. A quote that ages out, a price update or a relisting can each
+leave the market without one. A relisting changes the terms of a market already listed.
 
-The engine's `sample_markout_spreads` function runs at the start of every command and does two
-walks. The first command after a grid point walks every market's spread history. Any later command
-before the next grid point walks only the open histories, to look for quotes that have aged out. A
-price update or a relisting closes its own market's history itself.
+The engine's `sample_markout_spreads` function runs at the start of every command and does one of
+two walks. The first command after a grid point walks every market's spread history. Any later
+command before the next grid point walks only the open histories, to look for quotes that have aged
+out. A price update or a relisting that leaves its market without a tradeable index price closes
+that market's history at once.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
