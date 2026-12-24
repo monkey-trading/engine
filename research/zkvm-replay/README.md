@@ -24,14 +24,14 @@ that the program ran correctly. Anyone can check that proof without running the 
 study tried two zkVMs, SP1 6.10.0 and RISC Zero 3.2.0, which both run RISC-V programs. The program
 that a zkVM runs is called its guest.
 
+The state is made of entries, such as an account, an order or a market, and each entry is stored as
+one or more leaves of a Merkle tree. The state root is the root of that tree, a 32-byte fingerprint
+of the entire state. A witness holds the entries that a command reads, with the part of the tree
+that holds the paths from their leaves to the root.
+
 Here the guest is the step, which applies one command to the state. The step takes three inputs: the
 state root before the command, called the parent root; the command; and a witness. Its main output
 is the state root after the command, called the post-state root.
-
-The state is made of entries, such as an account, an order or a market, and each entry is stored as
-one or more leaves of a Merkle tree. The state root is the root of that tree, a 32-byte fingerprint
-of the entire state. The witness holds the entries that the command reads, with the part of the tree
-that holds the paths from their leaves to the root.
 
 The step is built from `engine-core`, the crate that holds the engine's trading rules, in this
 repository's source. Both zkVMs run the step. One patch adds functions that
@@ -57,9 +57,9 @@ below that level.
 | Gas to verify the proof on chain, estimated | 1.84 billion, in 58 transactions | 272 to 548 million, in 9 to 18 transactions |
 
 The study's rule picks the zkVM that needs fewer CPU-hours per step on the same host, or SP1 if the
-two are close. SP1 needs 5.3 to 6.7 times fewer CPU-hours, so the rule picks SP1. RISC Zero's
-close-out would take about 7 hours, past the 6-hour budget that a dispute allows for a proof. SP1
-pays for its speed on chain instead. Its proof is 5.7 times the size, and checking it costs more
+two are close. SP1 needs 5.3 to 6.7 times fewer CPU-hours, so the rule picks SP1. RISC Zero's proof
+of the close-out would take about 7 hours, past the 6-hour budget that a dispute allows for a proof.
+SP1 pays for its speed on chain instead. Its proof is 5.7 times the size, and checking it costs more
 gas.
 
 **The step does not yet prove a command's full effect on the state.** The step checks each entry
@@ -94,9 +94,9 @@ The figures that follow assume SP1, and that the entries every command reads are
 those assumptions, a dispute ends about 19 to 25 hours after its checkpoint is posted.
 
 While a checkpoint is younger than a day, withdrawals and distribution claims against it share a
-cap. At launch, the cap is a tenth of the vault's USDC in any 24 hours. The cap no longer applies
-once the checkpoint is a day old. A dispute therefore ends close to that one-day mark, and in the
-worst case after it.
+cap. At launch, the cap is a tenth of the vault's USDC in any 24 hours. The cap stops applying once
+the checkpoint is a day old. A dispute ends close to that one-day mark, and in the worst case after
+it.
 
 ## Recommendation
 
@@ -149,8 +149,9 @@ list, decide what the root commits.
 
 On the SEV-SNP host, the costliest ordinary command measured proves in SP1 in 1.5 hours when no
 extra addresses are listed (N = 0). N is chosen from the 4.5 hours left of the budget, which is room
-for about 300 more addresses. That figure extends SP1's cost line, the straight line through the
-CPU-hours of its two measured proofs, to 4.3 times its largest proof.
+for about 300 more addresses. SP1's cost line is the straight line through the CPU-hours of SP1's
+two measured proofs. The figure of 300 addresses is an extrapolation of that line to 4.3 times SP1's
+largest proof.
 
 Option 4's soundness rests on one property. Every genuine superset of the addresses that a command
 reads, closed under families, must give the same result. The build must argue the property for every
@@ -162,7 +163,7 @@ A further test checks that a witness missing one of an account's or a market's e
 
 Option 4 also needs the addresses that every command reads limited to N. That includes price updates
 and activations. An activation is the command that moves the log to a new protocol version.
-[Recommendation 3](#3-limit-every-commands-reads-first) covers that limit.
+[Recommendation 3](#3-limit-what-each-command-reads-first) covers that limit.
 
 A derived set is a set that the engine rebuilds from the state, such as the holders of a market, and
 that the state root does not commit. Option 2 commits every derived set to the state root, so a step
@@ -176,10 +177,13 @@ Option 2 is the choice if a property of the engine's code is not an acceptable b
 argument.
 
 Options 1 and 3 do not work at 100,000 accounts. Option 1 is estimated at 311,000 CPU-hours a proof
-in RISC Zero and 36,500 in SP1, from lines extended to about 4,060 and 1,060 times the largest proofs. Option 3 adds up to 19 hours to the hold. It also ties the dispute
-to RISC Zero's segment format, the fixed-size pieces into which RISC Zero splits a run. The dispute
-would also depend on RISC Zero's 3 GiB of guest memory, which the 100,000-account state ran out of
-under RISC Zero's default memory allocator, which never frees memory.
+in RISC Zero and 36,500 in SP1, from lines extended to about 4,060 and 1,060 times the largest
+proofs.
+
+Option 3 adds up to 19 hours to the hold. It also ties the dispute to RISC Zero's segment format,
+the fixed-size pieces into which RISC Zero splits a run. The dispute would also depend on RISC
+Zero's 3 GiB of guest memory. The 100,000-account state exhausted that memory under RISC Zero's
+default allocator, which never frees memory.
 
 ### 2. Use SP1 6.10.0 for the step's proof
 
@@ -187,10 +191,13 @@ The rule picks the zkVM that needs fewer CPU-hours per step on the same host, or
 close. Each zkVM was asked for its single proof of a whole run, which SP1 calls compressed and RISC
 Zero calls succinct.
 
-On the SEV-SNP host, SP1's compressed proof took 14.4 CPU-hours, or 35 minutes, for an order at
-100,000 accounts. It took 38.8 CPU-hours, or 1 hour 31 minutes, for the close-out of an account with
-positions in every market. RISC Zero 3.2.0's succinct proof took 76.7 CPU-hours, or 2 hours 7
-minutes, for the order. Its close-out is estimated at 260 CPU-hours, about 7 hours, from a line extended to 3.4 times its largest proof.
+The figures below come from the SEV-SNP host. For an order at 100,000 accounts, SP1's compressed
+proof took 14.4 CPU-hours and 35 minutes of wall time. For the close-out of an account with
+positions in every market, it took 38.8 CPU-hours and 1 hour 31 minutes. For the order, RISC Zero
+3.2.0's succinct proof took 76.7 CPU-hours and 2 hours 7 minutes.
+
+RISC Zero's proof of the close-out is estimated at 260 CPU-hours and about 7 hours of wall time. The
+estimate extends RISC Zero's line to 3.4 times RISC Zero's largest proof.
 
 SP1 needs 5.3 to 6.7 times fewer CPU-hours, so the two are not close. The rule therefore picks SP1.
 SP1 also has four further advantages:
@@ -212,7 +219,7 @@ SP1's prover also held 26,707 to 28,295 MiB of memory at the settings used, agai
 9,457 MiB. The host's 93 GiB holds either. RISC Zero 3.2.0 remains the alternative if the gas of
 verification outweighs the CPU-hours of proving.
 
-### 3. Limit every command's reads first
+### 3. Limit what each command reads first
 
 Each limit needs a protocol version of its own. The commands listed under
 [Commands whose work grows with state](#commands-whose-work-grows-with-state) each walk a whole set.
@@ -306,8 +313,8 @@ per subtree to the witness.
 The 1,000- and 4,000-account books were measured on an earlier commit, and so were the mass events,
 the cases of `crates/core/tests/mass_events_benchmark.rs`. Both were measured with an earlier step,
 as [Method](#method) states. That earlier step costs 1.6 to 5.7 million fewer SP1 cycles per command
-than the committed step. It costs 19 to 61 million fewer RISC Zero cycles. Both differences are over the
-ten commands that both runs executed at 100,000 accounts.
+than the committed step. It costs 19 to 61 million fewer RISC Zero cycles. Both differences are over
+the ten commands that both runs executed at 100,000 accounts.
 
 The earlier step's 100,000-account executions, witnesses and cycles are kept as
 `exec-a100k-v109.jsonl`, `witnesses-a100k-v109.jsonl` and `cycles-v109.csv`.
@@ -344,10 +351,10 @@ and closes out nothing. It is 1.7 to 3.8 million for a signed request, which inc
 secp256k1 signature. It is 22.2 million for the signed admin command, with its ECDSA and ML-DSA-65
 signature checks, and 53 million to close out an account with positions in every market.
 
-On the earlier step, the same commands at 1,000 accounts cost about 1 million cycles less in SP1, and
-9 million less in RISC Zero, than at 100,000 accounts. These are `exec-a1k.jsonl` against
-`exec-a100k-v109.jsonl`. The Merkle paths at 100,000 accounts are
-seven levels longer, and those extra levels cost more in RISC Zero, where keccak runs in software.
+On the earlier step, the same commands at 1,000 accounts cost about 1 million cycles less in SP1,
+and 9 million less in RISC Zero, than at 100,000 accounts. These are `exec-a1k.jsonl` against
+`exec-a100k-v109.jsonl`. The Merkle paths at 100,000 accounts are seven levels longer, and those
+extra levels cost more in RISC Zero, where keccak runs in software.
 
 SP1's keccak syscall, a built-in circuit for keccak, halves a typical step. A cancel at 1,000
 accounts takes 38.4 million cycles with keccak in software, and 20.3 million on the syscall
@@ -376,9 +383,13 @@ RISC Zero's reclaiming allocator, which costs extra cycles, was not tried.
 A full witness holds the whole state. It costs about 0.91 million SP1 cycles and 4.5 million RISC
 Zero cycles per account, and almost all of that is checking the witness.
 
-At 1,000 accounts, a cancel's full witness takes 901 million SP1 cycles. Re-encoding and hashing the
-leaves takes 517 million of them, and decoding the JSON takes 216 million. Rebuilding the indexes
-takes 110 million, and applying the command takes 1.7 million (`exec-a1k.jsonl`, `exec-a4k.jsonl`).
+At 1,000 accounts, a cancel's full witness takes 901 million SP1 cycles (`exec-a1k.jsonl`,
+`exec-a4k.jsonl`). Most of those cycles go to these four parts:
+
+- re-encoding and hashing the leaves, 517 million;
+- decoding the JSON, 216 million;
+- rebuilding the indexes, 110 million;
+- applying the command, 1.7 million.
 
 | Book | SP1 cycles, keccak on its syscall | RISC Zero cycles, keccak in software |
 | --- | --- | --- |
@@ -420,10 +431,9 @@ number of rounds.
 | RISC Zero 3.2.0, succinct, segments of 2^20 cycles | `guests/risc0-loop`, 100,000 rounds | 3.70M (4.19M padded, 4 segments) | 4 min 22 s | 2.6 h | 9,388 MiB | 222,668 bytes |
 
 RISC Zero calls its proof a receipt. This page writes "proof" for it, and keeps "receipt" for the
-record of a vault deposit. RISC Zero's close-out was not
-proven. From the two RISC Zero runs, it is estimated at about 260 CPU-hours, about 7 hours of wall
-time on this host. That is past the dispute's 6-hour budget for a proof, and past the few hours this
-study allowed for one.
+record of a vault deposit. RISC Zero's proof of the close-out was not made. From the two RISC Zero
+runs, it is estimated at about 260 CPU-hours and about 7 hours of wall time on this host. That is
+past the dispute's 6-hour budget for a proof, and past the few hours this study allowed for one.
 
 SP1's proof is 1,272,705 bytes for both the order and the close-out. For a loop guest of 20,000
 rounds it is 1,272,601 bytes, 104 bytes fewer. The size of SP1's proof therefore depends on the
@@ -464,8 +474,8 @@ the prover keeps every core busy. Neither assumption was measured.
 
 Each line passes through only two points, so its estimates carry the uncertainty of a two-point fit.
 The rows outside those points are extrapolations. SP1's tick lies below its 25.4M-cycle point. RISC
-Zero's rows above its 119.5M-cycle point reach 3.4 times it. The whole-state rows lie about 1,060 times beyond SP1's
-86.1M-cycle point and about 4,060 times beyond RISC Zero's.
+Zero's rows above its 119.5M-cycle point reach 3.4 times it. The whole-state rows lie about 1,060
+times beyond SP1's 86.1M-cycle point and about 4,060 times beyond RISC Zero's.
 
 | Step | SP1 cycles | SP1 CPU-hours | SP1, this host | SP1, 64 cores | RISC Zero padded cycles | RISC Zero CPU-hours | RISC Zero, this host | RISC Zero, 64 cores |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -569,7 +579,8 @@ account's own entries exist. The root therefore cannot show that a witness holds
 four kinds of information:
 
 - **Derived indexes.** All of these are rebuilt from the accounts, and left out of every leaf:
-  - each market's holders and trigger books (`hot_indexes/`);
+  - each market's holders, and its trigger book, which arranges the market's resting orders by the
+    price at which each could first fill or trigger (`hot_indexes/`);
   - the take-profit, stop-loss and trailing-stop books, and each owner's sub-accounts
     (`hot_indexes/`);
   - the close-out index's keys (`closeout_index/`);
@@ -646,8 +657,8 @@ give each option's costs. N is the most addresses that each side may list under 
 
 Option 1 needs no protocol change. Executing the whole state at 100,000 accounts passed the 8,000
 MiB cap in SP1's executor. It also ran RISC Zero's guest out of memory under its default allocator.
-Proving it is estimated at 311,000 CPU-hours in RISC Zero and 36,500 in SP1, from lines extended to about 4,060
-and 1,060 times the largest proofs.
+Proving it is estimated at 311,000 CPU-hours in RISC Zero and 36,500 in SP1, from lines extended to
+about 4,060 and 1,060 times the largest proofs.
 
 #### Option 2: commit the derived sets in key order
 
@@ -733,8 +744,8 @@ SP1 cycles each. It also checks a path, proved present or absent, for each of th
 - each leaf keyed by the key of an entry given;
 - each key that the command looks up, and each committed count, flag or structure that it reads.
 
-Option 4 adds one more move to the dispute. It also requires every command's reads to be limited to
-N addresses, whether the command is a walk, a price update or an activation.
+Option 4 adds one more move to the dispute. It also requires the addresses that every command reads
+to be limited to N, whether the command is a walk, a price update or an activation.
 
 On the SEV-SNP host, the costliest ordinary command measured proves in SP1 in 1.5 hours at N = 0.
 That leaves about 4.5 hours, which is room for about 300 more addresses at 0.9 million cycles each,
@@ -757,9 +768,9 @@ and whether its stops fire depend only on entries that the command reads. Those 
 own, its family's, and the committed market state.
 
 The close-out index keys an account by a range of prices for each of its positions. Within those
-ranges, the account stays at or above its close-out level. An account outside the command's reads is
-a keyed account whose ranges hold the command's price. The command therefore finds that account safe
-and leaves it alone.
+ranges, the account stays at or above its close-out level. An account that the command does not read
+is a keyed account whose ranges hold the command's price. The command therefore finds that account
+safe and leaves it alone.
 
 An account that the index has not keyed is valued again in full, so the command reads it. After a
 crash, the accounts waiting to be keyed are therefore read, and must be listed.
@@ -814,8 +825,26 @@ Each committed market id is complete in the same way. The step derives the keys 
 and of its markout spreads, and requires each to be given or proven absent.
 
 Scoring measures each markout in units of the market's markout spread. Every command reads the
-spreads. `sample_markout_spreads` walks each market's spread history at every 5-second grid point,
-and the open spread entries between them.
+spreads. The engine samples each market's index price on a grid of points 5 seconds apart. A market
+has a tradeable index price when all three of these hold:
+
+- the market is in session;
+- no corporate action halts it;
+- its quotes give an index price.
+
+A market's spread history is open when the market had a tradeable index price at the last grid
+point. At the next grid point, the change in the index price since the last one counts toward the
+spread only if the history is still open.
+
+The history closes before the next grid point when the market is left without a tradeable index
+price. A quote that ages out, a price update or a relisting can each leave the market without one. A
+relisting changes the terms of a market already listed.
+
+The engine's `sample_markout_spreads` function runs at the start of every command and does one of
+two walks. The first command after a grid point walks every market's spread history. Any later
+command before the next grid point walks only the open histories, to look for quotes that have aged
+out. A price update or a relisting that leaves its market without a tradeable index price closes
+that market's history at once.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
@@ -852,7 +881,7 @@ Outside the addresses, what the step needs depends on how a command reads each l
 set. A reading by hand of the commands puts the leaf kinds of `crates/core/src/merkle/` in the
 classes below. A kind read in several ways appears in each of its rows.
 
-A hand reading can miss a read. The tests in
+A hand reading can miss something that a command reads. The tests in
 [Checking the classification](#checking-the-classification), not this table, decide what the step
 needs.
 
@@ -869,17 +898,35 @@ needs.
 
 The leaves keyed by an address are these:
 
-- the account, request nonce, entitlement, reward period result, distribution, stake, session keys,
-  MONKEY reward ledger, toxicity score, volume book, eligibility, reversed deposits, sub-account
-  link and note holding;
-- keyed by address and market: the position, binary holding, open time and levels;
+- keyed by address alone:
+  - the account;
+  - the request nonce;
+  - the entitlement;
+  - the reward period result;
+  - the distribution;
+  - the stake;
+  - the session keys;
+  - the MONKEY reward ledger;
+  - the toxicity score;
+  - the volume book;
+  - the eligibility;
+  - the reversed deposits;
+  - the sub-account link;
+  - the note holding;
+- keyed by address and market:
+  - the position;
+  - the binary holding;
+  - the open time;
+  - the levels;
 - the resting order, which is keyed by its order id.
 
 The walked sets are these:
 
 - the markets and their markout spreads, complete through the market ids;
-- the pending markouts, the withdrawal queue, the pending corporate actions and the note
-  redemptions;
+- the pending markouts;
+- the withdrawal queue;
+- the pending corporate actions;
+- the note redemptions;
 - the pending and held deposits. The exit terms total them at every root. The activation of protocol
   version V91 walks them to write each deposit's record leaf;
 - the receipts. The activation of protocol version V26 reads every receipt to check its terminal
@@ -888,9 +935,17 @@ The walked sets are these:
   receipts it reads whole, against a committed count;
 - the staking references. The activation of protocol version V27 commits each staking reference as
   a leaf of its own, so it walks them all, and needs them whole against a committed count;
-- keyed by address: the accounts, reward period results, stakes, entitlements, session keys,
-  sub-account links and note holdings. The reserve for reversals at a staking period's close reads
-  every account. The activation of protocol version V22 sums every balance.
+- keyed by address, these sets:
+  - the accounts;
+  - the reward period results;
+  - the stakes;
+  - the entitlements;
+  - the session keys;
+  - the sub-account links;
+  - the note holdings.
+
+  The reserve for reversals at a staking period's close reads every account. The activation of
+  protocol version V22 sums every balance.
 
 #### Retained history and scans
 
@@ -902,8 +957,8 @@ Several sets are retained history and only grow:
 
 The launch book alone holds 100,000 credited fund references, about 2 MB, so an ordinary command's
 step must never need such a set whole. Only the activations among the walked sets need the receipts
-or the staking references whole, split under N as [Limiting the reads](#limiting-the-reads)
-describes.
+or the staking references whole, split under N as
+[Limiting what commands read](#limiting-what-commands-read) describes.
 
 The legacy principals and the pending and held deposits also lose members, by adoption, screening
 and reversal.
@@ -970,9 +1025,10 @@ carries.
 #### Checking the classification
 
 The classification in [Leaf kinds outside the addresses](#leaf-kinds-outside-the-addresses) is a
-hand audit of the leaf kinds, and of the reads that it found commands making. It is not a proof that
-the classification is complete. The reads that such an audit can miss include reads of a kind that
-it has already classified. A walk of a set, a test of a set for emptiness and a scan are examples.
+hand audit of the leaf kinds, and of what it found commands reading. It is not a proof that the
+classification is complete. Such an audit can miss a way in which a command reads a kind that the
+audit has already classified. A walk of a set, a test of a set for emptiness and a scan are
+examples.
 
 A test that only requires each leaf kind to have a class therefore catches too little. It fails on a
 new kind with no class, but it passes a command that reads a classified kind in a way that the
@@ -983,25 +1039,25 @@ commands behave, in three parts:
 - the step requires each derived key's leaf to be given or proven absent;
 - a read-mode test and an omission test hold the commands to the classes.
 
-The read-mode test records each command's reads of each leaf kind through the state's tracked
-accessors. Each accessor records how a read covered its collection: by one key, by iteration, by
-its length or whether it is empty, or by its first or last entry. A derived index, such as the
-receipts awaiting finality, records nothing itself, so a read through one counts as an iteration of
-the leaf kind that it is built from.
+The read-mode test records, through the state's tracked accessors, how each command reads each leaf
+kind. Each accessor records how the command read the accessor's collection: by one key, by
+iteration, by its length or whether it is empty, or by its first or last entry. A derived index,
+such as the receipts awaiting finality, records nothing itself. Reading through one therefore counts
+as an iteration of the leaf kind that it is built from.
 
 The test runs the mass events and every reference log, which is the log committed for each protocol
-version in `crates/core/tests/reference/`. It fails on any read whose mode the kind's class does not
-allow.
+version in `crates/core/tests/reference/`. It fails on any way of reading a kind that the kind's
+class does not allow.
 
-The omission test takes the sets that each command walks, scans or tests for emptiness from the
-reads that the read-mode test records, not from the table. It drops each member of each such set
-from the command's witness, one member at a time. The step must refuse each such witness, or give
-the same root as the full witness. The test works as `tests/root_coverage.rs` does, which changes
-each leaf of the engine's encoding in turn and requires a different root.
+The omission test takes the sets that each command walks, scans or tests for emptiness from what the
+read-mode test records, not from the table. It drops each member of each such set from the command's
+witness, one member at a time. The step must refuse each such witness, or give the same root as the
+full witness. The test works as `tests/root_coverage.rs` does, which changes each leaf of the
+engine's encoding in turn and requires a different root.
 
 Those two tests, not the table, decide what the root must commit.
 
-#### Limiting the reads
+#### Limiting what commands read
 
 The state outside the accounts was 95 KB in every pruned witness here, at 1,000 to 100,000 accounts.
 That is because the pruning drops each credited and staking reference that names no kept account.
@@ -1210,7 +1266,7 @@ The step's proof then has its 6-hour budget.
 | --- | --- | --- | --- | --- |
 | A typical command | Up to 17 h | 35 min, measured | 2.1 h, measured | About 18 h |
 | The costliest ordinary command measured | Up to 17 h | 1.5 h, measured | About 7.2 h, estimated at 3.4 times its largest proof, past the 6-hour budget | About 19 h |
-| A mass event at 100,000 accounts | Up to 17 h | Far past 6 h until its reads are limited | Far past 6 h until its reads are limited | No limit until its reads are limited |
+| A mass event at 100,000 accounts | Up to 17 h | Far past 6 h until what it reads is limited | Far past 6 h until what it reads is limited | No limit until what it reads is limited |
 | Option 3's segment game | Up to 36 h | Not available (RISC Zero's segments) | One segment, about 40 CPU-minutes | Not available in SP1; about 36 h in RISC Zero |
 | Option 4's extra move | Up to 17.5 h | Within the 6-hour budget, up to about 300 more addresses (extrapolated to 4.3 times SP1's largest proof) | About 45 more addresses after a typical order, none after the close-out (estimated at 2.8 and 3.4 times its largest proof) | Up to about 23.5 h |
 
@@ -1224,8 +1280,8 @@ proof and 58 for SP1's, as
 
 A dispute therefore ends about 19 to 25 hours after its checkpoint is posted. While a checkpoint is
 younger than a day, withdrawals and distribution claims against it share a cap. At launch, the cap
-is a tenth of the vault's USDC in any 24 hours. The cap no longer applies once the checkpoint is a
-day old. A dispute therefore ends close to that one-day mark, and in the worst case after it.
+is a tenth of the vault's USDC in any 24 hours. The cap stops applying once the checkpoint is a day
+old. A dispute ends close to that one-day mark, and in the worst case after it.
 
 ## Method
 
@@ -1257,8 +1313,8 @@ The measurements were taken at two commits of this repository:
 
 - The 1,000- and 4,000-account books and the mass events were measured at commit
   [`d5cd3f64a`](https://github.com/monkey-trading/engine/commit/d5cd3f64a), whose latest protocol
-  version is V109. Its 100,000-account executions, witnesses and cycles are kept as the `-v109` files in
-  `results/`.
+  version is V109. Its 100,000-account executions, witnesses and cycles are kept as the `-v109`
+  files in `results/`.
 - The 100,000-account books, the proofs and the cycles they prove were measured at commit
   [`3d2fdb356`](https://github.com/monkey-trading/engine/commit/3d2fdb356), whose latest protocol
   version is V111.
@@ -1372,9 +1428,9 @@ field for the verifier's algebra.
   figures are for the settings under [Re-running](#re-running). Those settings kept about 25
   hardware threads busy and held 26,707 to 28,295 MiB. Other settings may change its wall time and
   memory. They may change its CPU time less.
-- **The RISC Zero close-out and the whole state were not proved.** Their times come from the line
-  through RISC Zero's two proofs, a loop guest of 4.2 million padded cycles and the order of 119.5
-  million.
+- **RISC Zero's proofs of the close-out and of the whole state were not made.** Their times
+  come from the line through RISC Zero's two proofs, a loop guest of 4.2 million padded cycles and
+  the order of 119.5 million.
 - **SP1's line passes through two proofs of the step,** at 25 and 86 million cycles. It is
   unmeasured below and above them.
 - **RISC Zero 3.2.0's parameters were not re-read.** The post-quantum table's query counts and
@@ -1412,9 +1468,14 @@ You need macOS on Apple silicon or Linux on x86_64. `fetch-toolchains.sh` pins t
 and `protoc` for those two platforms only. It stops on any other platform, which needs its own
 archives and checksums.
 
-You also need Rust 1.88 or later, which the engine's code needs, a C compiler, Python 3, and Foundry
-for the gas parts. The guest
-toolchains and `protoc` download at pinned tags, and each is checked against its SHA-256.
+You also need the following:
+
+- Rust 1.88 or later, which the engine's code needs;
+- a C compiler;
+- Python 3;
+- Foundry, for the gas parts.
+
+The guest toolchains and `protoc` download at pinned tags, and each is checked against its SHA-256.
 
 The commands run from the repository's root. `<repository>` is the root's absolute path. Every other
 `<directory>` must be an absolute path too, since several commands change directory.
