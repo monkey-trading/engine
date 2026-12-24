@@ -882,11 +882,11 @@ Trading opened at 2026-10-10 14:00 UTC, so the data covers 10.6 days, 18,504 acc
 notional. The study counts both legs of a hedge as hedged, for the notional they offset, in two
 cases:
 
-- Within an account, a position is hedged for the part that offsets the account's open opposite
-  notional in the same asset that is not already offset. It is matched against the earliest opposite
-  positions first. When a position closes, what it offset can be offset again.
+- Within an account, a position is hedged for the part that offsets the part of the account's open
+  opposite notional in the same asset that no other position already offsets. It is matched against
+  the earliest opposite positions first. When a position closes, what it offset can be offset again.
 - Across accounts, two opposite positions of the same notional are hedged when they open and close
-  within two blocks of each other and neither is hedged within its own account.
+  within two blocks of each other. Neither may be hedged within its own account.
 
 A position that is partly hedged counts in both kinds of flow by its shares.
 
@@ -1005,7 +1005,7 @@ calm for crypto, with BTC at 44% against 67%.
 - **Engine detail left out.** Size spreads, stress spreads and toxicity spreads would add income for
   the house, so leaving them out is conservative. The model also leaves out:
   - margin shared across an account's markets, because each position is its own account;
-    - the higher close-out level of positions that extend past the first margin band. The bands set
+  - the higher close-out level of positions that extend past the first margin band. The bands set
     how much notional margin buys, but the close-out level stays at half the first band's rate. That
     is below the engine's for orders past the first band, so those positions close out later and
     leave less balance against a gap;
