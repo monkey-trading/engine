@@ -18,6 +18,7 @@ use crate::bounds::{
 };
 use crate::carry::MAX_CARRY_ENTRIES;
 use crate::command::MAX_MULTI_LEGS;
+use crate::corporate::MAX_CATCH_UP_BOUNDARIES;
 use crate::governance::MAX_RESTRICTIONS;
 use crate::holding_fee::MAX_CURVE_POINTS;
 use crate::house_loss::{SLOT_MS, WINDOW_MS as LOSS_WINDOW_MS};
@@ -44,8 +45,12 @@ const KEY_HASH: usize = 68;
 const KEY_DATE: usize = 15;
 /// The proof siblings of a key: one a level of the tree.
 const SIBLINGS: usize = 256;
-/// The house loss's 15-minute slots over its trailing day, and the one it opens.
-const LOSS_SLOTS: usize = (LOSS_WINDOW_MS / SLOT_MS) as usize + 1;
+/// The house loss's 15-minute slots over its trailing day: those from the window's start through the current one, and
+/// the slot before the start, which the pruning keeps (`Engine::record_house_loss`).
+const LOSS_SLOTS: usize = (LOSS_WINDOW_MS / SLOT_MS) as usize + 2;
+/// An account's volume days: the window ending on a catch-up's boundary, the days its rollovers walk to the command's
+/// own, and that day.
+const VOLUME_DAYS: usize = WINDOW_DAYS + MAX_CATCH_UP_BOUNDARIES + 2;
 /// A market's markout spread history: a square each grid point over its window, and the window's start.
 const MARKOUT_SQUARES: usize = (MARKOUT_WINDOW_MS / GRID_MS) as usize + 1;
 /// A volatility level's history: the levels set in the last hour, five seconds apart at the least, and the one in
@@ -273,7 +278,9 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("RotationSet", "noticed"), &[Entries { most: MAX_SET_MEMBERS, key: KEY_ACCOUNT }]),
     // An account's leaves.
     (("AccountSessionKeys", "keys"), &[Entries { most: MAX_SESSION_KEYS_PER_ACCOUNT, key: KEY_ACCOUNT }]),
-    (("AccountVolume", "days"), &[Items(WINDOW_DAYS)]),
+    // A catch-up settles the window ending on its boundary's day, then counts a close-out on its command's later day,
+    // up to `MAX_CATCH_UP_BOUNDARIES` daily rollovers on: the days those rollovers read stay.
+    (("AccountVolume", "days"), &[Items(VOLUME_DAYS)]),
     (("AccountVolume", "opening"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }, Items(MAX_OPENING_LOTS)]),
     (("AccountVolume", "closing"), &[Items(MAX_CLOSING_LOTS)]),
     (("Award", "advisory"), &[Bound::Bytes(MAX_ADVISORY_CHARS)]),

@@ -239,7 +239,9 @@ impl Engine {
     fn relaid_hash(&self, entry: Relaid) -> Option<B256> {
         match entry {
             Relaid::Election(epoch) => {
-                self.operator_election.waiting.iter().find(|election| election.epoch == epoch).map(json_hash)
+                // The waiting elections' epochs rise strictly (`relayout`).
+                let waiting = &self.operator_election.waiting;
+                waiting.binary_search_by_key(&epoch, |election| election.epoch).ok().map(|at| json_hash(&waiting[at]))
             }
             Relaid::RotationSet(set) => self.daily_turns.sets.get(&set).map(json_hash),
             Relaid::Assignment(turn) => self.daily_turns.assigned.get(&turn).map(json_hash),

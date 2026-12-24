@@ -37,6 +37,13 @@ fn a_refusal_puts_back_a_write_off_counted_against_a_reversed_deposit() {
     refused_after_a_reversal(V101);
 }
 
+/// From `V114` to `V116`, the leg's write-off and the refusal's undo leave the kept tree's leaf of the reversed deposit
+/// as a tree built afresh holds it; from `V117` no leg writes anything off.
+#[test]
+fn from_v114_a_refusal_puts_back_the_kept_leaf_of_a_reversed_deposit() {
+    refused_after_a_reversal(ProtocolVersion::V116);
+}
+
 #[test]
 fn from_v117_a_refused_order_leaves_the_write_offs_against_a_reversed_deposit_as_they_were() {
     refused_after_a_reversal(super::binaries::V117);
@@ -44,9 +51,11 @@ fn from_v117_a_refused_order_leaves_the_write_offs_against_a_reversed_deposit_as
 
 /// At `version`, a reversal leaves the client's long a few cents of equity, and an order whose first leg closes it,
 /// which before `V117` writes the shortfall off, and whose second has no price, is refused as a command that spent
-/// only its nonce.
+/// only its nonce. From `V114` every command from the deposit's credit on checks the kept root against a tree built
+/// afresh.
 fn refused_after_a_reversal(version: ProtocolVersion) {
     let mut h = harness(version);
+    h.fresh_roots = version >= ProtocolVersion::V114;
     h.price(BTC, "100000");
     h.cmd(Command::Tick);
     let client = Client::new(82);

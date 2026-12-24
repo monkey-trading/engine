@@ -134,6 +134,13 @@ impl<Whole, Rest> Part<'_, Whole, Rest> {
 }
 
 impl Engine {
+    /// The entries of a moved collection that `V114`'s activation has still to move, `relaid` naming each one's leaf:
+    /// none once the activation has run, read with no walk of the collection.
+    fn unmoved<I: Iterator>(&self, entries: I, relaid: impl Fn(&I::Item) -> Relaid) -> impl Iterator<Item = I::Item> {
+        let moving = self.relayout.is_some();
+        entries.take_while(move |_| moving).filter(move |entry| !self.is_relaid(relaid(entry)))
+    }
+
     /// The election mirror's part of the remaining-state leaf.
     pub(super) fn election_part(&self) -> Part<'_, OperatorElection, ElectionRest<'_>> {
         let whole = &self.operator_election;
@@ -146,11 +153,7 @@ impl Engine {
             prior: &whole.prior,
             seated: &whole.seated,
             installed: &whole.installed,
-            waiting: whole
-                .waiting
-                .iter()
-                .filter(|election| !self.is_relaid(Relaid::Election(election.epoch)))
-                .collect(),
+            waiting: self.unmoved(whole.waiting.iter(), |election| Relaid::Election(election.epoch)).collect(),
         };
         let empty = !rest.rotation_enabled
             && [rest.last.is_none(), rest.prior.is_none(), rest.seated.is_none(), rest.installed.is_none()]
@@ -167,20 +170,16 @@ impl Engine {
             return Part { form: Form::Whole(whole), empty: whole.is_default() };
         }
         let rest = TurnsRest {
-            sets: whole
-                .sets
-                .iter()
-                .filter(|(id, _)| !self.is_relaid(Relaid::RotationSet(**id)))
+            sets: self
+                .unmoved(whole.sets.iter(), |(id, _)| Relaid::RotationSet(**id))
                 .map(|(id, set)| (*id, set))
                 .collect(),
-            assigned: (whole.assigned.iter())
-                .filter(|(turn, _)| !self.is_relaid(Relaid::Assignment(**turn)))
+            assigned: (self.unmoved(whole.assigned.iter(), |(turn, _)| Relaid::Assignment(**turn)))
                 .map(|(turn, assigned)| (*turn, assigned))
                 .collect(),
             in_effect: &whole.in_effect,
             taken: &whole.taken,
-            refused: (whole.refused.iter())
-                .filter(|(turn, _)| !self.is_relaid(Relaid::RefusedTurn(**turn)))
+            refused: (self.unmoved(whole.refused.iter(), |(turn, _)| Relaid::RefusedTurn(**turn)))
                 .map(|(turn, set)| (*turn, *set))
                 .collect(),
         };
@@ -198,11 +197,15 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V114 {
             return Part { form: Form::Whole(whole), empty: whole.is_default() };
         }
-        let kept = |id: &AccountId| !self.is_relaid(Relaid::Fault(*id));
         let rest = FaultsRest {
             config: &whole.config,
-            haircuts: whole.haircuts.iter().filter(|(id, _)| kept(id)).map(|(id, at)| (*id, *at)).collect(),
-            withheld: whole.withheld.iter().filter(|(id, _)| kept(id)).map(|(id, bps)| (*id, *bps)).collect(),
+            haircuts: self
+                .unmoved(whole.haircuts.iter(), |(id, _)| Relaid::Fault(**id))
+                .map(|(id, at)| (*id, *at))
+                .collect(),
+            withheld: (self.unmoved(whole.withheld.iter(), |(id, _)| Relaid::Fault(**id)))
+                .map(|(id, bps)| (*id, *bps))
+                .collect(),
         };
         let empty = rest.config.is_none() && rest.haircuts.is_empty() && rest.withheld.is_empty();
         Part { form: Form::Rest(rest), empty }
@@ -216,7 +219,7 @@ impl Engine {
         }
         let rest = GovernanceRest {
             config: &whole.config,
-            pending: whole.pending.iter().filter(|change| !self.is_relaid(Relaid::Pending(change.proposal))).collect(),
+            pending: self.unmoved(whole.pending.iter(), |change| Relaid::Pending(change.proposal)).collect(),
             restrictions: &whole.restrictions,
             turns_drawn: whole.turns_drawn,
             turns_from: whole.turns_from,
