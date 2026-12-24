@@ -2156,14 +2156,15 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 
 | Field | Meaning |
 | --- | --- |
-| `seq`, `root` | The checkpoint the proof is against. |
+| `seq`, `root` | The checkpoint the proof is against. It is the newest checkpoint past its challenge window when the server holds the account's proof there, and otherwise `accepted_seq`'s. |
 | `account` | The account. |
 | `entitled` | The cumulative amount at that checkpoint, in MONKEY base units or USDC base units. |
 | `siblings` | The sibling hashes from the root down to the account's leaf. |
 | `accepted_seq` | The latest checkpoint the server has seen the vault record under the current signing key, or `null`. |
 | `newest_seq`, `newest_entitled` | The newest checkpoint, and the amount it holds. |
-| `claimable` | Whether the proof is at `accepted_seq`, so the vault accepts it from `payable_from`. |
-| `payable_from` | When `accepted_seq`'s challenge window ends, in Unix seconds, while `claimable` is true; otherwise `null`. |
+| `claimable` | Whether the proof is against a checkpoint that the vault has recorded under the current signing key, so the vault accepts it from `payable_from`. |
+| `payable_from` | When the challenge window of the proof's checkpoint ends, in Unix seconds, while `claimable` is true. Otherwise it is `null`. For a proof at a checkpoint past its window, that time has already passed. |
+| `later` | Present when `accepted_seq` is newer than the proof's checkpoint and the server holds the account's proof there. It holds that `proof` and its own `payable_from`. The vault pays it from then, for the amount that it names. |
 
 The vault pays a distribution against the vault's checkpoint, and `MonkeyMinter` mints an emission
 against it. Each pays the amount that a proof holds, less what it has already paid or minted the
@@ -2175,11 +2176,15 @@ Both reject a claim with `ChallengeWindowOpen` until its checkpoint's challenge 
 The vault also rejects a distribution claim past the cap on payments against young checkpoints, with
 `YoungCheckpointCapReached`, as it does a withdrawal.
 
-When `claimable` is true, the proof is at `accepted_seq`, and the vault accepts it from
-`payable_from`. Its `entitled` can be below `newest_entitled`, and a later claim pays the rest. A
-distribution claim rejected past the cap pays with the same proof from the `uncappedFrom` that its
-rejection names. The client should keep that proof, because once the vault accepts a later
-checkpoint, the server answers with a proof at that one, which is younger.
+When `claimable` is true, the proof is at the newest checkpoint past its window, which the vault
+pays now. The proof is at `accepted_seq` instead when no checkpoint is past its window, or when the
+server holds no proof of the account at that checkpoint. Its `entitled` can be below
+`newest_entitled`, and a later claim pays the rest. The `later` proof, when it is there, lets a
+client claim again once its own window has passed.
+
+A distribution claim rejected past the cap pays with the same proof from the `uncappedFrom` that its
+rejection names, so the client should keep that proof. Once a later checkpoint passes its window,
+the server answers with a proof at that one.
 
 When `claimable` is false, the proof is at the newest checkpoint, which the vault has not recorded
 yet. The client then asks again later rather than keeping the proof. The server keeps proofs for the
