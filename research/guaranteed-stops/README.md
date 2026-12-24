@@ -18,8 +18,10 @@ things:
   level 1 starts;
 - it fills the stop exactly at its level.
 
-Under protocol version V102 and later, the engine's guaranteed stop has this slope and maximum
-distance.
+Under protocol version V102 and later, the engine's guaranteed stop takes this slope and maximum
+distance when a market's listing names them. A listing that names no slope keeps one flat premium,
+and one that names no maximum distance leaves the distance unlimited. The engine widens both the
+minimum and the maximum distance under stress.
 
 The study proposes premiums from 4.5 bps (EUR-USD) to 97 bps (WTI) and 179 bps (MSFT), charged only
 on a trigger. The minimum distances run from 20 bps in FX to 300 bps in WTI, 400 to 500 bps for the
@@ -140,14 +142,17 @@ A market with no priced distance that meets it takes the grid's widest, 10%. Tho
 WTI, AMZN and NFLX at both levels, and SOL-USD, AVGO and ORCL at level 2. That lifts crypto's level
 2 median from 12.5 to 15, and the shares' from 2.25 to 2.5.
 
-A stop is refused at a level when the widened minimum is wider than the market's proposed maximum
-distance (`slope.csv`). It is also refused when no distance that the data price meets the share,
-since the grid's widest is then only a lower bound.
+In the study's design, a stop is refused at a level when the widened minimum is wider than the
+market's proposed maximum distance (`slope.csv`). It is also refused when no distance that the data
+price meets the share, since the grid's widest is then only a lower bound.
 
 Take each market's own widening. At level 1 it refuses 0 of 3 crypto markets, 0 of 4 FX, 1 of 4
 indices, 1 of 3 commodities and 2 of 20 shares. At level 2 they are 1, 0, 1, 1 and 4. By the
 class multiples above, which the proposal uses, they are 0, 0, 1, 1 and 3 at both levels. Those
 markets are US30, WTI, MSFT, NFLX and ORCL (`stress_widening.csv`).
+
+The engine differs here. It widens the maximum distance by the same stress multiple as the minimum
+(`guaranteed_stop/request.rs`), so it still offers these stops under stress.
 
 ### Gaps and jumps
 
@@ -170,8 +175,9 @@ observations. `jumps.csv` counts hours whose range is at least six times the mar
   release, from 2,712 gaps. It is 0.66 to 1.41, highest for BRK.B (1.41), MA (1.37) and TSLA (1.24).
 - **What the shares' ratio loads.** The shares' ratio loads their random-entry cost, which the
   two-year window supplies. It does not load their gap-timed cost, which the daily history from 2016
-  supplies. Every other market's ratio loads its gap-timed cost too. A market's
-  loading uses its larger ratio, never below 1, and 20 markets' loading is above 1.
+  supplies. Every other market with closures has its gap-timed cost loaded too. Crypto, which has no
+  closures, has a random-entry cost alone. A market's loading uses its larger ratio, never below 1,
+  and 20 markets' loading is above 1.
 - **Crypto** has no closures. Its 715 daily moves in the window and 2,257 to 3,347 since listing set
   the ratio, 1.27 to 1.69, and its jump hours are 33 to 49 a year.
 - **US shares** have 2,623 to 2,711 overnight gaps each from 2016, outside earnings releases. Of
@@ -438,10 +444,10 @@ shortfall by that ratio where it exceeds 1, adds the closing spread, and finds t
 again.
 
 The multiple is that distance over the normal one. A market with none priced takes the grid's
-widest, 10%, and the class takes the median, rounded up to a half. A stop is refused at a level when
-its widened minimum is above the market's maximum distance from `slope.csv`. It is also refused when
-no distance that the data prices meets the share, since the grid's widest is then only a lower
-bound.
+widest, 10%, and the class takes the median, rounded up to a half. The study refuses a stop at a
+level when its widened minimum is above the market's maximum distance from `slope.csv`. It also
+refuses one when no distance that the data prices meets the share, since the grid's widest is then
+only a lower bound.
 
 ### Largest gaps
 
