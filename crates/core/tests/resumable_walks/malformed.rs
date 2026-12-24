@@ -2,7 +2,11 @@
 //! honest continuation at the walk's phase in the one field it names, and the unedited walk, or one edited to a place
 //! a unit can go on from, steps.
 
+use engine_core::Fixed;
+use engine_core::awards::{AwardApproval, Severity};
 use engine_core::command::{AdminCommand, Command, Sequenced};
+use engine_core::eip712::B256;
+use engine_core::governance::VotedChange;
 use engine_core::machine::{CommandInput, Phase, StepError};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
@@ -38,7 +42,7 @@ fn a_notes_walk_no_unit_can_go_on_from_is_refused() {
     let notes = h.engine.notes().expect("the notes are open");
     let config = h.engine.staking().expect("staking is initialised").config;
     let until = config.epoch_end(notes.accrued_epochs);
-    let past_claims = (notes.claims + engine_core::Fixed::ONE).to_string();
+    let past_claims = (notes.claims + Fixed::ONE).to_string();
     let epochs = |walk: Value| json!({ "epochs": walk });
     let holders = |accrual: Value| {
         epochs(json!({ "by": until, "limit": 4, "walked": 1, "epoch": { "stage": { "holders": accrual } } }))
@@ -77,7 +81,7 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
     h.advance_to(end);
     let progress = Command::StakingProgress {
         block: h.log.len() as u64,
-        block_hash: engine_core::eip712::B256::repeat_byte(9),
+        block_hash: B256::repeat_byte(9),
         block_time: Some(end),
         named_turn: None,
     };
@@ -88,7 +92,7 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
         json!({ "reserves": {}, "step": { "epoch": epoch } })
     };
     let stakes = json!({ "stakes": { "total": "0x0" } });
-    let near_overflow = engine_core::Fixed::from_raw(i128::MAX / 2).to_string();
+    let near_overflow = Fixed::from_raw(i128::MAX / 2).to_string();
     // A USDC base unit more than the house's cash, in base units.
     let beyond_cash = (h.engine.house_cash().raw() / 1_000 + 1).to_string();
     let credits = |total: &str| json!({ "credits": { "total": total, "to_stakers": "10" } });
@@ -139,11 +143,11 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
 #[test]
 fn a_voted_walk_no_unit_can_go_on_from_is_refused() {
     let mut h = governed(ProtocolVersion::LATEST, "90000000");
-    let approval = engine_core::awards::AwardApproval {
+    let approval = AwardApproval {
         recipient: AccountId([0x7e; 20]),
-        severity: engine_core::awards::Severity::Low,
+        severity: Severity::Low,
         advisory: "GHSA-cccc-0001".into(),
-        amount: engine_core::awards::Severity::Low.amount(),
+        amount: Severity::Low.amount(),
     };
     let command = AdminCommand::ApproveAward(approval);
     pass(&mut h, 7, false, &command);
@@ -151,9 +155,15 @@ fn a_voted_walk_no_unit_can_go_on_from_is_refused() {
     while h.engine.catch_up_pending(h.ts) {
         h.cmd(Command::Tick);
     }
-    let voted = Command::ApplyProposal(Box::new(engine_core::governance::VotedChange { proposal: 7, command }));
+    let voted = Command::ApplyProposal(Box::new(VotedChange { proposal: 7, command }));
     let cases: [Case<'_>; 1] = [("a change of terms' accrual for an award", json!({ "terms": { "until": h.ts } }))];
-    refused(&h, voted, h.ts, Phase::Dispatch, "voted", &cases, &json!({ "award": { "next": 5 } }));
+    refused(&h, voted.clone(), h.ts, Phase::Dispatch, "voted", &cases, &json!({ "award": { "next": 5 } }));
+    // The award's own walk before its dispatch, which would resume it without taking the proposal.
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: voted }, None);
+    let early = at_phase(&mut engine, &input, Phase::NotesSettle);
+    let refused = engine.step(with_walk(&early, "voted", &json!({ "award": { "next": 0 } })), &input);
+    assert_eq!(refused.map(|(_, report)| report), Err(StepError::Malformed), "an award's walk before its dispatch");
 }
 
 #[test]

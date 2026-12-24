@@ -188,9 +188,9 @@ impl Engine {
     /// Settles the expiries that have passed, in turn by underlying, time and kind, a daily before a weekly, each one's
     /// strikes by market id: pays or voids each strike, emits its outcome over its holders' payouts, derives each
     /// payout's row, and removes the markets and the windows. From `V109` the command pays at most `budget` holders,
-    /// the next going on from the first holder left. A micro-step pays one holder a unit, and settles one debt a
-    /// unit of those it leaves. Done once every expiry passed is settled or the budget is spent, its frozen models
-    /// pruned.
+    /// the next going on from the first holder left. A micro-step pays one holder a unit, then settles in turn each
+    /// debt those holders leave, selling a debtor's bets back one a unit, and ends a unit at each strike and expiry.
+    /// Done once every expiry passed is settled or the budget is spent, its frozen models pruned.
     pub(crate) fn settle_binaries(
         &mut self,
         settlement: &mut BinarySettlement,
@@ -225,15 +225,33 @@ impl Engine {
                 }
             }
             let after = settlement.expiry.as_ref().map(|expiry| expiry.due);
-            let Some((due, void, average)) =
-                self.expired_binaries().into_iter().find(|(due, ..)| after.is_none_or(|after| *due > after))
-            else {
+            let Some((due, void, average)) = self.next_expired(after) else {
                 self.prune_binary_models();
                 self.prune_binary_state();
                 return Progress::Done(());
             };
             settlement.expiry = Some(ExpirySettlement { due, void, average, after: None, settled: true });
+            // An expiry is a member of the walk too, so a unit finishes at most one, strikes or none.
+            if stepping && after.is_some() {
+                return Progress::More;
+            }
         }
+    }
+
+    /// The expiry past after `after`, by underlying, time and kind, whose window is held, with whether it is void and
+    /// its average.
+    fn next_expired(&self, after: Option<Due>) -> Option<(Due, bool, Option<Fixed>)> {
+        let from = after.map_or(MarketId::MIN, |(underlying, ..)| underlying);
+        self.binaries
+            .windows
+            .range(from..)
+            .flat_map(|(underlying, windows)| {
+                windows.range(..=self.now).flat_map(move |(expiry, kinds)| {
+                    kinds.iter().map(move |(kind, window)| ((*underlying, *expiry, *kind), window))
+                })
+            })
+            .find(|(due, _)| after.is_none_or(|after| *due > after))
+            .map(|(due, window)| (due, window.void(window.window_ms), window.average()))
     }
 
     /// The strike of `due` past its expiry with the least market id after `after`: an expiry's strikes settle in id

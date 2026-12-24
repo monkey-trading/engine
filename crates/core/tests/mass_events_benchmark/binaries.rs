@@ -47,9 +47,20 @@ fn mass_binary_settlement() {
     held("mass_binary_settlement", mass_binary_settlement_measured);
 }
 
-fn mass_binary_settlement_measured() {
+/// The first `Tick` from the expiry unit by unit, each unit reading no more than every market listed and `UNIT_READS`
+/// entries.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_binary_settlement_units() {
     let accounts = accounts();
-    let holdings = holdings(accounts);
+    let (mut h, expiry, _) = priced_to_expiry(accounts, holdings(accounts));
+    h.advance_to(expiry + TICK_MS);
+    let stepped = unit_reads("mass_binary_settlement", copy(&h.engine), (h.ts, Command::Tick), Phase::Binaries);
+    assert_eq!(stepped, h.cmd(Command::Tick), "its units release the events the whole command emits");
+}
+
+/// `book`, BTC priced every second through the daily's window to its expiry.
+fn priced_to_expiry(accounts: usize, holdings: usize) -> (Harness, Millis, usize) {
     let (mut h, expiry, strikes) = book(accounts, holdings);
     h.advance_to(expiry - 31 * MINUTE_MS);
     h.price(BTC, INDEX);
@@ -58,6 +69,13 @@ fn mass_binary_settlement_measured() {
         let events = h.price(BTC, INDEX);
         assert_eq!(count(&events, |e| matches!(e, Event::BinarySettled(_))), 0, "a price settles nothing");
     }
+    (h, expiry, strikes)
+}
+
+fn mass_binary_settlement_measured() {
+    let accounts = accounts();
+    let holdings = holdings(accounts);
+    let (mut h, expiry, strikes) = priced_to_expiry(accounts, holdings);
     // The tree as of the expiry, so the root after the first `Tick` times only what it changed.
     h.engine.state_root();
     let due = |h: &Harness| {
@@ -67,14 +85,7 @@ fn mass_binary_settlement_measured() {
     let (mut slowest, mut slowest_events, mut root_us) = (0, Vec::new(), None);
     while due(&h) {
         h.advance_to(h.ts + TICK_MS);
-        let stepped = paid
-            .is_empty()
-            .then(|| unit_reads("mass_binary_settlement", copy(&h.engine), (h.ts, Command::Tick), Phase::Binaries));
         let (events, us) = timed(|| h.cmd(Command::Tick));
-        assert!(
-            stepped.is_none_or(|stepped| stepped == events),
-            "its units release the events the whole command emits"
-        );
         paid.push(h.engine.take_derived().binary_payouts.len());
         root_us = root_us.or_else(|| Some(timed(|| h.engine.state_root()).1));
         settled += count(&events, |e| matches!(e, Event::BinarySettled(s) if s.remaining == 0));

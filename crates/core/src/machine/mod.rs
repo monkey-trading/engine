@@ -1,7 +1,9 @@
 //! `engine-core`'s commands as resumable micro-steps. `Engine::apply` runs a command as a fixed sequence of phases
 //! (`program`), each one unit but a walk, which takes one member a unit: an account of the emission close's passes,
-//! a market of the stress refresh, a withdrawal approval or a note payment. The live path runs every unit of a
-//! command in one call and keeps nothing between them but the phase and `apply`'s locals.
+//! a market of the stress refresh, a withdrawal approval, a note payment, a holding of the notes' accrual, an account,
+//! award or staker of a staking epoch close, an award an approval compares, and a holder, debtor's bet or strike of
+//! the binary settlement. The live path runs every unit of a command in one call and keeps nothing between them but
+//! the phase and `apply`'s locals, which hold the walks under way.
 //!
 //! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`,
 //! which holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq, ts, I) and reads its input in
@@ -347,9 +349,9 @@ impl Continuation {
 
     /// Whether a unit can resume from this continuation over `input`: one frame, the halt only at `Finish`, the
     /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
-    /// kind and within what it walks, an emission close within its budget, an admin command's last event held back
-    /// exactly from its first phase to the stress refresh, no fills noted before the command begins, and every count
-    /// far from overflow.
+    /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
+    /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
+    /// noted before the command begins, and every count far from overflow.
     fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);

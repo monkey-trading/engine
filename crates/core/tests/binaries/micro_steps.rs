@@ -73,14 +73,17 @@ fn a_settlement_pays_a_holder_a_unit_and_sells_a_debtors_bets_one_a_unit() {
     let mut engine = copy(&h.engine);
     let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts, cmd: Command::Tick }, None);
     let mut continuation = Continuation::init(input.sequenced().seq, ts, input.commitment(), true);
-    let mut sales = Vec::new();
+    let (mut sales, mut payouts) = (Vec::new(), Vec::new());
     while continuation.halted().is_none() {
         let resumed = Continuation::decode(&continuation.encode()).expect("it decodes");
         let report;
         (continuation, report) = engine.step(resumed, &input).expect("an honest unit");
         let sold = report.events.iter().filter(|e| matches!(e, Event::BinaryFilled(fill) if fill.account == debtor));
         sales.extend(Some(sold.count()).filter(|count| *count > 0));
+        payouts.extend(Some(engine.take_derived().binary_payouts.len()).filter(|count| *count > 0));
     }
+    // A unit a holder: each of the two strikes pays the client and the written holders.
+    assert_eq!(payouts, vec![1; 2 * (HOLDERS as usize + 1)], "each holder is paid in a unit of its own");
     // A unit a bet: the debtor's first payout leaves it owing, flat, while it holds both weeklies.
     assert_eq!(sales, [1, 1], "each of the debtor's bets is sold in a unit of its own");
     let (events, units) = apply_both_ways(&mut h.engine, ts, Command::Tick, true);
@@ -93,9 +96,6 @@ fn a_settlement_pays_a_holder_a_unit_and_sells_a_debtors_bets_one_a_unit() {
     assert!(settled.iter().all(|settled| settled.holders == HOLDERS + 1 && settled.remaining == 0), "{settled:?}");
     let left = &h.engine.accounts()[&debtor];
     assert!(left.binaries.is_empty() && !left.balance.is_negative(), "sold, paid and written off: {left:?}");
-    // A unit a holder of each strike, and more for the strikes' outcomes and the debt.
-    let holders = 2 * (HOLDERS as usize + 1);
-    assert!(units.units_in(Phase::Binaries) > holders, "{} units", units.units_in(Phase::Binaries));
     // No unit reads more than every market and a few entries of its own holder.
     assert!(units.largest_read_in[&Phase::Binaries] <= markets + 8, "{:?}", units.largest_read_in);
 }
