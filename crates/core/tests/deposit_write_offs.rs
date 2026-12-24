@@ -378,11 +378,24 @@ fn a_deposit_reversed_after_a_write_off_repays_none_of_it() {
 
 #[test]
 fn a_write_off_while_two_deposits_are_missing_is_repaid_once_by_whichever_returns_first() {
-    // A client's two deposits of 1,000 USDC are dropped one after the other, and the second drop leaves
-    // it below zero. Either deposit's presence would have prevented the write-off, so whichever the chain
-    // includes again first repays all of it, and the other then repays nothing.
+    two_deposits_missing(V83);
+}
+
+/// From `V114`, releasing the earlier of two kept deposits moves the later one down a leaf in the tree the engine
+/// keeps, as a tree built afresh holds it.
+#[test]
+fn from_v114_releasing_an_earlier_kept_deposit_moves_the_later_one_down_a_leaf() {
+    two_deposits_missing(ProtocolVersion::LATEST);
+}
+
+/// A client's two deposits of 1,000 USDC are dropped one after the other, and the second drop leaves it below zero.
+/// Either deposit's presence would have prevented the write-off, so whichever the chain includes again first repays
+/// all of it, and the other then repays nothing. From `V114` every command from the first credit on checks the kept
+/// root against a tree built afresh.
+fn two_deposits_missing(version: ProtocolVersion) {
     for later_first in [true, false] {
-        let (mut h, _, _) = credited_deposits(V83, false);
+        let (mut h, _, _) = credited_deposits(version, false);
+        h.fresh_roots = version >= ProtocolVersion::V114;
         let client = Client::new(0x5d);
         attest(&mut h, &client);
         let deposits = [

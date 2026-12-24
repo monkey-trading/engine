@@ -45,6 +45,9 @@ pub const WINDOW_MS: Millis = 24 * 60 * 60 * 1000;
 /// Each slot the window keeps one result for: 15 minutes, so the window reaches back at most about
 /// 1% more than a day.
 pub const SLOT_MS: Millis = 15 * 60 * 1000;
+/// The most slots the window keeps: those from its start through the current one, and the slot before the start,
+/// which the pruning keeps (`Engine::record_house_loss`).
+pub const MAX_SLOTS: usize = (WINDOW_MS / SLOT_MS) as usize + 2;
 
 /// What the window keeps, left out of the encoding while empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

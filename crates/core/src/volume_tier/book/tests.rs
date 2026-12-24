@@ -1,5 +1,5 @@
 use super::*;
-use crate::volume_tier::DAY_MS;
+use crate::volume_tier::{DAY_MS, MAX_VOLUME_DAYS};
 
 /// Noon on day 100.
 const NOON: Millis = 100 * DAY_MS + DAY_MS / 2;
@@ -283,6 +283,7 @@ fn a_catch_up_holds_more_days_than_the_window() {
     count(&mut volume.days, day_of(stamp), usd("1"));
     assert_eq!(volume.days.len(), WINDOW_DAYS + 1);
     assert_eq!((volume.days[0].day, volume.days[WINDOW_DAYS].day), (100, 132));
+    assert!(volume.days.len() <= MAX_VOLUME_DAYS, "within the bound the leaf's size takes");
 }
 
 // ── Helpers ──

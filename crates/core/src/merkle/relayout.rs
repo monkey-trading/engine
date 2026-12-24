@@ -2,8 +2,9 @@
 //! the order of their `Relaid` keys: each collection in turn, each by its key. The engine keeps the last entry moved,
 //! which the remaining-state leaf commits, and finds the next from it with a lookup in that entry's collection, so a
 //! unit reads the entry it moves and its neighbour. Two collections are not kept in their keys' order, and a unit scans
-//! them whole: the binary underlyings' launch terms, at most `binary::MAX_UNDERLYINGS`, and the changes waiting out
-//! their notice, at most `governance::MAX_PENDING_CHANGES`.
+//! them whole: the binary underlyings' launch terms, one for each underlying the parameters have named, which only a
+//! listed market can be from `V114`, and the changes waiting out their notice, at most
+//! `governance::MAX_PENDING_CHANGES`.
 
 use std::ops::Bound::{self, Excluded, Unbounded};
 

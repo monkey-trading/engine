@@ -69,12 +69,13 @@ fn income_in_the_slot_holding_the_windows_start_hides_no_loss() {
 #[test]
 fn the_window_keeps_at_most_a_day_of_slots() {
     let mut engine = opened(T0, 100);
+    let mut most = 0;
     for k in 0..3 * (WINDOW_MS / SLOT_MS) {
         engine.now = T0 + k * SLOT_MS + 1;
         record(&mut engine, 100 + k);
-        let kept = engine.house_loss.slots.len() as i64;
-        assert!(kept <= WINDOW_MS / SLOT_MS + 2, "{kept} slots kept at slot {k}");
+        most = most.max(engine.house_loss.slots.len());
     }
+    assert_eq!(most, MAX_SLOTS, "the window keeps the slot before its start too");
     let newest = 100 + 3 * (WINDOW_MS / SLOT_MS) - 1;
     // The window runs from the slot holding its start, so it holds the 96 results after it, each a
     // dollar up.
