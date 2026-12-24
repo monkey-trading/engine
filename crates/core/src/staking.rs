@@ -68,6 +68,7 @@ mod excess;
 mod office;
 mod remirror;
 mod slash;
+pub(crate) use close::StakingClose;
 pub use office::{Stint, TimeInOffice};
 pub use slash::StakeSlash;
 

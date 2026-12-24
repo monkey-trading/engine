@@ -10,9 +10,10 @@ use crate::command::Command;
 use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
-use crate::machine::{Cursor, Flow, Phase, Run};
-use crate::notes::MAX_PAYMENTS_PER_COMMAND;
+use crate::machine::{Cursor, Flow, Phase, Progress, Run};
+use crate::notes::{MAX_PAYMENTS_PER_COMMAND, NotesSettle, TermsChange};
 use crate::protocol::ProtocolVersion;
+use crate::staking::StakingClose;
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 impl Engine {
@@ -136,20 +137,31 @@ impl Engine {
         Flow::Next
     }
 
-    /// From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`); from
-    /// `V100` a command past more epochs than the bound accrues its share and closes nothing, and is deferred later.
+    /// From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`), one
+    /// holding a unit; from `V100` a command past more epochs than the bound accrues its share and closes nothing, and
+    /// is deferred later.
     fn notes_settle(&mut self, run: &mut Run<'_>) -> Flow {
-        run.program.locals.notes_behind = self.settle_notes(&mut run.events);
-        run.program.locals.staking_activation = run.cmd.cmd.changes_staking_reserves(self.protocol_version);
+        let settle = run.program.locals.notes.get_or_insert_with(|| NotesSettle::before(self));
+        let Progress::Done(behind) = self.settle_notes(settle, &mut run.events, run.stepping) else {
+            return Flow::More;
+        };
+        let locals = &mut run.program.locals;
+        locals.notes = None;
+        locals.notes_behind = behind;
+        locals.staking_activation = run.cmd.cmd.changes_staking_reserves(self.protocol_version);
         Flow::Next
     }
 
-    /// Closes the staking epochs ended, unless the command changes the reserves or the notes are behind.
+    /// Closes the staking epochs ended, unless the command changes the reserves or the notes are behind, one account,
+    /// award or staker a unit.
     fn staking_close(&mut self, run: &mut Run<'_>) -> Flow {
-        let locals = &run.program.locals;
-        if !locals.staking_activation && !locals.notes_behind {
-            self.finalise_staking(&mut run.events);
+        let locals = &mut run.program.locals;
+        if locals.staking_activation || locals.notes_behind {
+            return Flow::Next;
         }
+        let close = locals.staking.get_or_insert_with(StakingClose::default);
+        let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
+        run.program.locals.staking = None;
         Flow::Next
     }
 
@@ -174,17 +186,27 @@ impl Engine {
         let cmd = &run.cmd.cmd;
         let staking_activation = run.program.locals.staking_activation;
         let activation = cmd.is_activation() || staking_activation;
-        if cmd.is_benchmark_batch() || activation {
+        // An activation that changes the reserves applies, then closes the epochs ended under its rules, one account,
+        // award or staker a unit.
+        if let Some(close) = run.program.locals.staking.as_mut() {
+            let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
+            run.program.locals.staking = None;
+        } else if cmd.is_benchmark_batch() || activation {
             let result = match cmd {
                 Command::Admin(cmd) => self.unsigned_admin(cmd, &mut run.events),
                 Command::SignedAdmin(req) => self.signed_admin(req, &mut run.events),
                 Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut run.events),
                 _ => unreachable!("benchmark batches and activations are admin commands"),
             };
-            if staking_activation && result.is_ok() {
-                self.finalise_staking(&mut run.events);
-            }
+            let applied = result.is_ok();
             run.program.locals.early_outcome = Some(admin_event(result));
+            if staking_activation && applied {
+                let close = run.program.locals.staking.insert(StakingClose::default());
+                let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else {
+                    return Flow::More;
+                };
+                run.program.locals.staking = None;
+            }
         }
         let early_outcome = &mut run.program.locals.early_outcome;
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
@@ -269,7 +291,7 @@ impl Engine {
         Flow::Next
     }
 
-    /// The command's own action.
+    /// The command's own action: a passed change's walk one member a unit (`Engine::apply_voted`).
     fn dispatch(&mut self, run: &mut Run<'_>) -> Flow {
         let events = &mut run.events;
         let early_outcome = &mut run.program.locals.early_outcome;
@@ -287,6 +309,14 @@ impl Engine {
         }
         match &run.cmd.cmd {
             _ if early_outcome.is_some() => events.extend(early_outcome.take()),
+            Command::ApplyProposal(voted) => {
+                let walk = &mut run.program.locals.voted;
+                let Progress::Done(result) = self.apply_voted(voted, walk, events, run.stepping) else {
+                    return Flow::More;
+                };
+                *walk = None;
+                push_admin_event(result, events);
+            }
             // From `V12` the quotes are stored and processed above.
             Command::Prices { .. } if v12 => {}
             Command::Prices { market, quotes } => self.on_prices(*market, quotes, events),
@@ -306,7 +336,6 @@ impl Engine {
             Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), events),
             Command::Admin(cmd) => push_admin_event(self.unsigned_admin(cmd, events), events),
             Command::SignedAdmin(req) => push_admin_event(self.signed_admin(req, events), events),
-            Command::ApplyProposal(voted) => push_admin_event(self.apply_proposal(voted, events), events),
             Command::PassProposal(passed) => self.pass_proposal(passed, events),
             Command::ProveFault(fault) => self.prove_fault(fault, events),
             Command::Stake { account, amount, block, chain_ref } => {
@@ -418,11 +447,16 @@ impl Engine {
         self.bounded_walk(run, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND, Engine::approve_withdrawal_head)
     }
 
-    /// From `V95`, the senior notes' terms whose wait has run.
+    /// From `V95`, the senior notes' terms whose wait has run, once every holding has accrued to their time, one a unit.
     fn note_terms(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.protocol_version >= ProtocolVersion::V95 && self.notes.is_some() {
-            self.apply_waiting_terms(self.now, &mut run.events);
+        if self.protocol_version < ProtocolVersion::V95 || self.notes.is_none() {
+            return Flow::Next;
         }
+        let change = run.program.locals.note_terms.get_or_insert_with(|| TermsChange::by(self.now));
+        let Progress::Done(_) = self.change_waiting_terms(change, &mut run.events, run.stepping) else {
+            return Flow::More;
+        };
+        run.program.locals.note_terms = None;
         Flow::Next
     }
 
@@ -435,9 +469,19 @@ impl Engine {
         self.bounded_walk(run, MAX_PAYMENTS_PER_COMMAND, Engine::pay_note_head)
     }
 
-    /// From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, then the next ladders list.
+    /// From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, one holder a unit, then the next
+    /// ladders list.
     fn binaries(&mut self, run: &mut Run<'_>) -> Flow {
-        self.settle_binaries(&run.cmd.cmd, &mut run.events);
+        let locals = &mut run.program.locals;
+        if locals.binaries.is_none() {
+            locals.binaries = self.open_binary_settlement(&run.cmd.cmd);
+        }
+        if let Some(settlement) = locals.binaries.as_mut() {
+            let Progress::Done(()) = self.settle_binaries(settlement, &mut run.events, run.stepping) else {
+                return Flow::More;
+            };
+            run.program.locals.binaries = None;
+        }
         self.list_binaries(&mut run.events);
         Flow::Next
     }

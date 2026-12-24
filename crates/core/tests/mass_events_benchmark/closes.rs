@@ -4,11 +4,13 @@
 use alloy_primitives::B256;
 use engine_core::command::Command;
 use engine_core::event::Event;
+use engine_core::machine::Phase;
 use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
 use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
+use crate::common::micro::copy;
 use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report};
+use crate::support::{accounts, check_unit_reads, count, finish, held, report};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const STAKERS: usize = 10_000;
@@ -85,7 +87,9 @@ fn mass_staking_epoch_close_measured() {
     let events = book.apply(frontier);
     assert!(events.is_empty(), "{events:?}");
     book.h.advance_to(end);
+    let before = copy(&book.h.engine);
     let (events, us) = timed(|| book.apply(Command::Tick));
+    check_unit_reads("mass_staking_epoch_close", before, (end, Command::Tick), Phase::StakingClose, &events);
     let paid = count(&events, |e| matches!(e, Event::DistributionAllocated { .. }));
     assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { .. })), "{}", events.len());
     assert_eq!(paid, stakers, "the close distributes to every staker");
@@ -128,7 +132,11 @@ fn accrual_after(name: &str, epochs: u64) {
     book.h.advance_to(config.epoch_end(epochs - 1));
     let (mut commands, mut slowest, mut emitted) = (0, 0, Vec::new());
     loop {
+        let before = (commands == 0 && epochs == 1).then(|| copy(&book.h.engine));
         let (events, us) = timed(|| book.apply(Command::Tick));
+        if let Some(before) = before {
+            check_unit_reads(name, before, (book.h.ts, Command::Tick), Phase::NotesSettle, &events);
+        }
         let deferred = events.iter().any(|e| matches!(e, Event::CatchUpDeferred { .. }));
         (commands, slowest) = (commands + 1, slowest.max(us));
         emitted.extend(events);

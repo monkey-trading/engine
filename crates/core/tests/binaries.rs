@@ -83,6 +83,8 @@ mod hardening;
 mod listing;
 #[path = "binaries/marks.rs"]
 mod marks;
+#[path = "binaries/micro_steps.rs"]
+mod micro_steps;
 #[path = "binaries/ranges.rs"]
 mod ranges;
 #[path = "binaries/settlement.rs"]

@@ -1,13 +1,18 @@
 //! Running a command as micro-steps: from INIT to HALT, each unit resumed from the continuation's encoding, and the
-//! entry digest the log's command prefix takes, computed whole.
+//! entry digest the log's command prefix takes, computed whole; a log or one command run both ways, whole and unit by
+//! unit, to the same events, roots and digests.
+
+use std::collections::BTreeMap;
 
 use engine_core::Engine;
-use engine_core::command::Sequenced;
+use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::machine::{CommandInput, Continuation, EntryDigest, Phase};
+use engine_core::types::Millis;
 use serde::Serialize;
 
 /// What a command did, run unit by unit.
+#[derive(Debug)]
 pub struct Stepped {
     /// The events the units released, in order.
     pub events: Vec<Event>,
@@ -23,6 +28,15 @@ pub struct Stepped {
     pub phases: Vec<Phase>,
     /// The units that only put pending event bytes into the digest.
     pub drains: u64,
+    /// The most entries any one unit of each phase read, drain units left out.
+    pub largest_read_in: BTreeMap<Phase, u64>,
+}
+
+impl Stepped {
+    /// The units of `phase`, drain units left out.
+    pub fn units_in(&self, phase: Phase) -> usize {
+        self.phases.iter().filter(|at| **at == phase).count()
+    }
 }
 
 /// Applies `sequenced`, sealed by `seal`'s encoding, to `engine` unit by unit from INIT to HALT. Each unit resumes
@@ -45,6 +59,7 @@ pub fn step_through(
         largest_continuation: 0,
         phases: vec![],
         drains: 0,
+        largest_read_in: BTreeMap::new(),
     };
     while continuation.halted().is_none() {
         let encoded = continuation.encode();
@@ -60,6 +75,8 @@ pub fn step_through(
         if report.drain {
             stepped.drains += 1;
         } else {
+            let largest = stepped.largest_read_in.entry(report.phase).or_default();
+            *largest = (*largest).max(report.reads.entries());
             stepped.phases.push(report.phase);
         }
         stepped.events.extend(report.events);
@@ -88,4 +105,68 @@ pub fn entry_digest(sequenced: &Sequenced, events: &[Event], seal: Option<&[u8]>
     let mut digest = EntryDigest::new(chunked);
     digest.absorb(&bytes);
     digest.finalize().0
+}
+
+/// Replays `log` whole and unit by unit on fresh engines, each unit from the continuation's encoding on an engine
+/// whose transient fields were dropped and rebuilt, checking each command's events, root and entry digest agree.
+/// Returns each command's units.
+pub fn replay_both_ways(log: &[Sequenced]) -> Vec<Stepped> {
+    let (mut whole, mut stepped) = (Engine::new(), Engine::new());
+    log.iter()
+        .map(|sequenced| {
+            let events = whole.apply(sequenced).expect("in sequence");
+            let units = step_through(&mut stepped, sequenced, None, true, true);
+            assert_eq!(units.events, events, "seq {}", sequenced.seq);
+            assert_eq!(stepped.state_root(), whole.state_root(), "seq {}", sequenced.seq);
+            assert_eq!(units.digest, entry_digest(sequenced, &events, None, true), "seq {}", sequenced.seq);
+            units
+        })
+        .collect()
+}
+
+/// A fresh engine with `log` applied.
+pub fn replayed(log: &[Sequenced]) -> Engine {
+    let mut engine = Engine::new();
+    log.iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("in sequence")));
+    engine
+}
+
+/// A copy of `engine` through its encoding, its derived indexes rebuilt.
+pub fn copy(engine: &Engine) -> Engine {
+    let mut copied: Engine = serde_json::from_slice(&serde_json::to_vec(engine).expect("an engine encodes"))
+        .expect("an engine decodes from its encoding");
+    copied.rebuild_resting();
+    copied.restore_indexes();
+    copied
+}
+
+/// Applies `cmd` at `ts` to `engine` whole, and to a copy of it unit by unit, each unit from the continuation's
+/// encoding, with `rebuild` on an engine whose transient fields were dropped and rebuilt, checking the events, root
+/// and entry digest agree. Returns the events and the units, `engine` left with the command applied.
+pub fn apply_both_ways(engine: &mut Engine, ts: Millis, cmd: Command, rebuild: bool) -> (Vec<Event>, Stepped) {
+    let sequenced = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts, cmd };
+    let mut stepped = copy(engine);
+    let events = engine.apply(&sequenced).expect("in sequence");
+    let units = step_through(&mut stepped, &sequenced, None, true, rebuild);
+    assert_eq!(units.events, events, "seq {}", sequenced.seq);
+    assert_eq!(stepped.state_root(), engine.state_root(), "seq {}", sequenced.seq);
+    assert_eq!(units.digest, entry_digest(&sequenced, &events, None, true), "seq {}", sequenced.seq);
+    (events, units)
+}
+
+/// The continuation of `input`'s command on `engine` once its next unit is the first of `phase`, `engine` there.
+pub fn at_phase(engine: &mut Engine, input: &CommandInput, phase: Phase) -> Continuation {
+    let sequenced = input.sequenced();
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    while continuation.frames()[0].phase != phase {
+        continuation = engine.step(continuation, input).expect("an honest unit").0;
+    }
+    continuation
+}
+
+/// `continuation` with its locals' `local` set to `walk`.
+pub fn with_walk(continuation: &Continuation, local: &str, walk: &serde_json::Value) -> Continuation {
+    let mut value: serde_json::Value = serde_json::from_slice(&continuation.encode()).expect("it encodes as JSON");
+    value["program"]["locals"][local] = walk.clone();
+    Continuation::decode(&serde_json::to_vec(&value).expect("JSON encodes")).expect("it decodes")
 }

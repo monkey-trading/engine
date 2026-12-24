@@ -1,11 +1,14 @@
 //! What the mass cases share: the book's size, the bar and its guard, the clock's walk to an event, and
 //! the tally of what it emitted.
 
-use engine_core::command::Command;
+use engine_core::Engine;
+use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
+use engine_core::machine::Phase;
 use engine_core::types::Millis;
 
 use crate::common::launch_book::{Book, benchmark_batch};
+use crate::common::micro::step_through;
 use crate::common::rerun::{rerun_once, runner_permille, scaled_with};
 use crate::report::noted;
 
@@ -24,6 +27,24 @@ thread_local! {
     /// The cases over the guard, or a held case over the bar, so far in this test, which `finish` fails it for once
     /// every case has printed. Each test runs on its own thread, so one's excess is never another's.
     static OVER_GUARD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The entries a unit of a mass event's walk may read past every listed market, which a step's witness holds whole:
+/// the unit's own member and what it reads of it, bounded whatever the book's size.
+pub const UNIT_READS: u64 = 64;
+
+/// Runs the command `cmd` at `ts` on `engine`, the book before the mass event, unit by unit to `events`, the events it
+/// emitted whole, and checks that no unit of `phase` read more than every listed market and `UNIT_READS` entries.
+/// Prints the units and the largest read as `UNITS <name> ...`.
+pub fn check_unit_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), phase: Phase, events: &[Event]) {
+    let bound = engine.markets().len() as u64 + UNIT_READS;
+    let sequenced = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts, cmd };
+    let stepped = step_through(&mut engine, &sequenced, None, true, false);
+    assert_eq!(stepped.events, events, "{name}: its units release the events the whole command emits");
+    let largest = stepped.largest_read_in.get(&phase).copied().unwrap_or_default();
+    let walked = stepped.units_in(phase);
+    println!("UNITS {name} units={} {phase:?}={walked} largest_read={largest} bound={bound}", stepped.units);
+    assert!(largest <= bound, "{name}: a unit of {phase:?} read {largest} entries, past {bound}");
 }
 
 /// Prints `name`'s time and what it emitted, its standing against the bar, and notes it if over the guard.

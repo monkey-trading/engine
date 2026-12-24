@@ -37,8 +37,10 @@ use crate::protocol::ProtocolVersion;
 use crate::tracked::TrackedMap;
 use crate::types::{AccountId, MarketId, Millis};
 
+mod accrual;
 mod flows;
 mod terms;
+pub(crate) use accrual::{HolderAccrual, NoteEpochs, NotesSettle, TermsChange};
 pub use terms::check_note_terms;
 
 /// The market id a holding's position leaf and the notes' market leaf take; no market is listed there.

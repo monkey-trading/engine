@@ -45,6 +45,19 @@ pub struct BinaryPayoutProof {
     pub siblings: Vec<B256>,
 }
 
+/// One strike's tree over its rows as the settlement derives them, a row at a time: the roots of its perfect subtrees,
+/// largest first, one for each bit set in the count of its leaves. A level's odd last node carries up, so the tree is
+/// those subtrees, each joined to the right of the one before by the node over it and the rest: the same root as
+/// `root_of` over every leaf.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PayoutsFrontier {
+    #[serde(default)]
+    count: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    peaks: Vec<B256>,
+}
+
 /// One strike's tree over its rows, which the settlement derives in ascending account order: the holders in order,
 /// and every level from the leaves up, so many holders' proofs come from one pass over the rows.
 #[derive(Clone, Debug)]
@@ -130,13 +143,44 @@ impl PayoutsTree {
     }
 }
 
+impl PayoutsFrontier {
+    /// Adds the next leaf, joining each subtree it completes.
+    pub(crate) fn push(&mut self, leaf: B256) {
+        let (mut node, mut below) = (leaf, self.count);
+        while below & 1 == 1 {
+            let left = self.peaks.pop().expect("a subtree for each bit set in the count");
+            (node, below) = (node_hash(left, node), below >> 1);
+        }
+        self.peaks.push(node);
+        self.count += 1;
+    }
+
+    /// The leaves pushed.
+    pub(crate) fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// The root over the leaves pushed; zero for none.
+    pub(crate) fn root(&self) -> B256 {
+        let mut peaks = self.peaks.iter().rev();
+        let Some(last) = peaks.next() else { return B256::ZERO };
+        peaks.fold(*last, |right, peak| node_hash(*peak, right))
+    }
+
+    /// Whether it holds a subtree for each bit set in its count, as pushing leaves leaves it, with room for another.
+    pub(crate) fn well_formed(&self) -> bool {
+        self.peaks.len() == self.count.count_ones() as usize && self.count < u64::MAX
+    }
+}
+
 /// The node over two children.
 pub fn node_hash(left: B256, right: B256) -> B256 {
     keccak(&[NODE_TAG, left.as_slice(), right.as_slice()])
 }
 
 /// The root over `leaves`, in order; zero for none.
-pub fn root_of(mut leaves: Vec<B256>) -> B256 {
+#[cfg(test)]
+fn root_of(mut leaves: Vec<B256>) -> B256 {
     while leaves.len() > 1 {
         leaves = level_above(&leaves);
     }
@@ -179,6 +223,21 @@ mod tests {
                 assert!(count == 1 || !moved.verify(tree.root()), "nor does another place");
             }
             assert!(tree.proof(&rows, AccountId([0xee; 20])).is_none(), "an account that held nothing has no proof");
+        }
+    }
+
+    #[test]
+    fn the_frontier_reaches_the_root_over_every_leaf_at_every_count() {
+        let mut frontier = PayoutsFrontier::default();
+        let mut leaves = Vec::new();
+        assert_eq!(frontier.root(), B256::ZERO);
+        for seed in 0..300u32 {
+            let leaf = keccak(&[&seed.to_be_bytes()[..]]);
+            frontier.push(leaf);
+            leaves.push(leaf);
+            assert!(frontier.well_formed(), "{} leaves", leaves.len());
+            assert_eq!(frontier.count(), leaves.len() as u64);
+            assert_eq!(frontier.root(), root_of(leaves.clone()), "{} leaves", leaves.len());
         }
     }
 

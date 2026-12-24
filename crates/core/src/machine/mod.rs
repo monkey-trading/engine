@@ -28,12 +28,16 @@ use std::collections::BTreeSet;
 use alloy_primitives::{B256, keccak256};
 use serde::{Deserialize, Serialize};
 
-use crate::command::Sequenced;
+use crate::Fixed;
+use crate::binary::BinarySettlement;
+use crate::command::{Command, Sequenced};
 use crate::emissions::EmissionClose;
 use crate::engine::SequenceError;
 use crate::event::{Event, Events};
+use crate::governance::VotedWalk;
 use crate::machine::stream::{Segment, Stream};
-use crate::notes::MAX_PAYMENTS_PER_COMMAND;
+use crate::notes::{MAX_PAYMENTS_PER_COMMAND, NotesSettle, TermsChange};
+use crate::staking::StakingClose;
 use crate::stress::StressRefresh;
 use crate::types::{AccountId, MarketId, Millis};
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
@@ -162,6 +166,41 @@ pub(crate) struct Locals {
     /// The stress refresh under way: its NAV and the admin outcome it re-appends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) stress: Option<StressRefresh>,
+    /// The notes' accrual to the epochs' ends passed and the change of terms due, under way before the command acts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) notes: Option<NotesSettle>,
+    /// The staking epochs' closes under way: before the command acts, or after the activation that changes their
+    /// reserves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) staking: Option<StakingClose>,
+    /// A passed change's walk under way in its dispatch: its award's search for the advisory, or the accrual before
+    /// its terms are set at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) voted: Option<VotedWalk>,
+    /// The change of the notes' terms due after the command, under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) note_terms: Option<TermsChange>,
+    /// The settlement of the binaries past their expiry, under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) binaries: Option<BinarySettlement>,
+}
+
+impl Locals {
+    /// Whether each walk under way is one of `phase`, `cmd`'s: the staking closes' in an activation's early phase too.
+    fn walks_fit(&self, phase: Phase, cmd: &Command) -> bool {
+        let activation_close = phase == Phase::Early && self.staking_activation;
+        (self.notes.is_none() || phase == Phase::NotesSettle)
+            && (self.staking.is_none() || phase == Phase::StakingClose || activation_close)
+            && (self.voted.is_none() || (phase == Phase::Dispatch && matches!(cmd, Command::ApplyProposal(_))))
+            && (self.note_terms.is_none() || phase == Phase::NoteTerms)
+            && (self.binaries.is_none() || phase == Phase::Binaries)
+    }
+}
+
+/// How a resumable walk's unit left it: with members left, or done with what it yields.
+pub(crate) enum Progress<T> {
+    More,
+    Done(T),
 }
 
 /// Where a command is in its phases, and `apply`'s locals.
@@ -340,6 +379,7 @@ impl Continuation {
             is_admin(&input.sequenced().cmd) && Phase::Begin < frame.phase && frame.phase <= Phase::StressBegin;
         let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
         let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
+        let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
         // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
         let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
             && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
@@ -350,6 +390,7 @@ impl Continuation {
             && counts_fit
             && hold_fits
             && fills_fit
+            && walks_fit
             && (self.halted.is_none() || frame.phase == Phase::Finish)
     }
 }
@@ -389,6 +430,12 @@ pub enum StepError {
 /// Whether `n` is zero, for serde.
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// Whether an amount a walk sums is far from overflow, as one summed from honest state is: adding any amount the state
+/// holds cannot overflow it.
+pub(crate) fn far_from_overflow(amount: Fixed) -> bool {
+    amount.raw().unsigned_abs() <= (i128::MAX / 4).unsigned_abs()
 }
 
 #[cfg(test)]

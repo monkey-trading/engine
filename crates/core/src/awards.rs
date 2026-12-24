@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::AdminCommand;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::Progress;
 use crate::protocol::ProtocolVersion;
 use crate::staking::UsdcUnits;
 use crate::types::{AccountId, Millis};
@@ -119,6 +120,37 @@ pub struct AwardPaid {
     pub owed: UsdcUnits,
 }
 
+/// The search of the awards for an advisory a passed vote's award names: the next id to compare.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AwardScan {
+    #[serde(default)]
+    pub(crate) next: u64,
+}
+
+/// A close's payment of the awards owed, by id from 0: the next id, what the cap leaves and what has been paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AwardPayment {
+    #[serde(default)]
+    pub(crate) next: u64,
+    pub(crate) left: UsdcUnits,
+    #[serde(default)]
+    pub(crate) paid: UsdcUnits,
+}
+
+impl AwardPayment {
+    /// The payment of up to `cap` USDC base units, before the first award.
+    pub(crate) fn of(cap: u128) -> Self {
+        Self { next: 0, left: UsdcUnits(cap), paid: UsdcUnits(0) }
+    }
+
+    /// Whether what it has paid and what it leaves make up `cap`, as they do throughout an honest payment.
+    pub(crate) fn within(&self, cap: u128) -> bool {
+        self.paid.0.checked_add(self.left.0) == Some(cap)
+    }
+}
+
 impl Severity {
     /// The award the scale fixes for a finding of this severity, in USDC base units: Critical 250,000 USDC,
     /// High 50,000, Medium 10,000 and Low 1,000.
@@ -203,23 +235,37 @@ impl Engine {
         self.award_cap.unwrap_or(LAUNCH_CAP)
     }
 
-    /// Queues the award proposal `proposal` approved, at the back.
+    /// Checks an award a passed vote approves may join the queue, before the awards are searched for its advisory
+    /// (`find_advisory`).
     /// Error cases:
     /// - before `V89`
     /// - an award `check_award_vote` refuses
-    /// - an advisory id an approved award already names, compared without regard to ASCII case
-    pub(crate) fn approve_award(
-        &mut self,
-        proposal: u64,
-        approval: &AwardApproval,
-        events: &mut Events,
-    ) -> Result<(), String> {
+    pub(crate) fn check_award(&self, approval: &AwardApproval) -> Result<(), String> {
         self.check_awards_version()?;
-        check_award_vote(&AdminCommand::ApproveAward(approval.clone()))?;
-        let AwardApproval { recipient, severity, ref advisory, amount } = *approval;
-        if let Some((id, _)) = self.awards.iter().find(|(_, award)| award.advisory.eq_ignore_ascii_case(advisory)) {
-            return Err(format!("advisory {advisory} already has award {id}"));
+        check_award_vote(&AdminCommand::ApproveAward(approval.clone()))
+    }
+
+    /// Searches the awards by id from `scan`'s next, in the order approved, for one naming `advisory` without regard to
+    /// ASCII case, the next alone when `stepping`: an advisory is awarded once. Awards are never removed, so their ids
+    /// run from 0 without a gap. Done with the award found, if any.
+    pub(crate) fn find_advisory(&self, advisory: &str, scan: &mut AwardScan, stepping: bool) -> Progress<Option<u64>> {
+        loop {
+            let id = scan.next;
+            let Some(award) = self.awards.get(&id) else { return Progress::Done(None) };
+            if award.advisory.eq_ignore_ascii_case(advisory) {
+                return Progress::Done(Some(id));
+            }
+            scan.next = id + 1;
+            if stepping {
+                return Progress::More;
+            }
         }
+    }
+
+    /// Queues the award proposal `proposal` approved, at the back under the next id, once no award names its
+    /// advisory.
+    pub(crate) fn queue_award(&mut self, proposal: u64, approval: &AwardApproval, events: &mut Events) {
+        let AwardApproval { recipient, severity, ref advisory, amount } = *approval;
         // Awards are never removed, so the count is the next id.
         let award = self.awards.len() as u64;
         let queued = Award {
@@ -235,7 +281,6 @@ impl Engine {
         let approved =
             AwardApproved { award, proposal, account: recipient, severity, advisory: advisory.clone(), amount };
         events.push(Event::AwardApproved(approved));
-        Ok(())
     }
 
     /// Sets the cap a passed vote names.
@@ -249,29 +294,41 @@ impl Engine {
         Ok(())
     }
 
-    /// Pays the queue from a close of `epoch` whose distributable excess is `excess` USDC base units, oldest
-    /// award first, up to the cap in force, crediting each payment to its recipient's cumulative
-    /// distribution; returns the total paid.
-    pub(crate) fn pay_awards(&mut self, excess: u128, epoch: u64, events: &mut Events) -> u128 {
-        let mut left = self.award_cap().of(excess);
-        let queue: Vec<u64> = self.awards.iter().filter(|(_, award)| award.owed() > 0).map(|(id, _)| *id).collect();
-        let mut total = 0;
-        for id in queue {
-            if left == 0 {
-                break;
+    /// Pays the queue from a close of `epoch`, oldest award first, up to what `payment` leaves of the cap in force,
+    /// crediting each payment to its recipient's cumulative distribution; one award a unit when `stepping`, by id from
+    /// 0, as the awards a close finishes stay at the front. Done with the total paid.
+    pub(crate) fn pay_awards(
+        &mut self,
+        payment: &mut AwardPayment,
+        epoch: u64,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Progress<u128> {
+        loop {
+            let id = payment.next;
+            let owed = self.awards.get(&id).map(Award::owed);
+            let (Some(owed), true) = (owed, payment.left.0 > 0) else { return Progress::Done(payment.paid.0) };
+            payment.next = id + 1;
+            if owed > 0 {
+                let amount = owed.min(payment.left.0);
+                let award = self.awards.get_mut(&id).expect("read above");
+                award.paid.0 += amount;
+                let (recipient, owed) = (award.recipient, award.owed());
+                self.credit_distribution(recipient, amount);
+                (payment.left.0, payment.paid.0) = (payment.left.0 - amount, payment.paid.0 + amount);
+                let paid = AwardPaid {
+                    award: id,
+                    account: recipient,
+                    epoch,
+                    amount: UsdcUnits(amount),
+                    owed: UsdcUnits(owed),
+                };
+                events.push(Event::AwardPaid(paid));
             }
-            let award = self.awards.get_mut(&id).expect("queued above");
-            let amount = award.owed().min(left);
-            award.paid.0 += amount;
-            let (recipient, owed) = (award.recipient, award.owed());
-            self.credit_distribution(recipient, amount);
-            left -= amount;
-            total += amount;
-            let paid =
-                AwardPaid { award: id, account: recipient, epoch, amount: UsdcUnits(amount), owed: UsdcUnits(owed) };
-            events.push(Event::AwardPaid(paid));
+            if stepping {
+                return Progress::More;
+            }
         }
-        total
     }
 
     fn check_awards_version(&self) -> Result<(), String> {

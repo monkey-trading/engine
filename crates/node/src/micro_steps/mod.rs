@@ -113,5 +113,21 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A dev scenario's log at `path` run unit by unit (`replay`), as `engine replay --micro-steps` runs it, each command
+/// to its logged events and entry digest and each checkpoint to its root; prints and returns the commands, their units
+/// and the largest read.
+/// Error cases:
+/// - as `replay`
+#[cfg(test)]
+pub(crate) fn replay_scenario(path: &Path) -> anyhow::Result<(u64, u64, u64)> {
+    let (mut units, mut largest) = (0, 0);
+    let commands = replay(path, |stepped| {
+        units += stepped.units;
+        largest = largest.max(stepped.largest_read);
+    })?;
+    println!("    engine replay --micro-steps: {commands} commands in {units} units, largest read {largest} entries");
+    Ok((commands, units, largest))
+}
+
 #[cfg(test)]
 mod tests;

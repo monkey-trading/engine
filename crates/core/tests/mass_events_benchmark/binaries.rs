@@ -11,6 +11,7 @@ use engine_core::account::Position;
 use engine_core::binary::{ExpiryKind, MAX_BINARY_PAYOUTS_PER_COMMAND, VolChange};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
+use engine_core::machine::Phase;
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::ProtocolParams;
 use engine_core::protocol::ProtocolVersion;
@@ -19,10 +20,11 @@ use engine_core::types::{MarketId, Millis, Side};
 use crate::common::binaries::{params, write_holders};
 use crate::common::close_spread::trade;
 use crate::common::launch_book::{BOOK_TIME, Mix, NamedCounts, Origin, benchmark_batch, build, price_command};
+use crate::common::micro::copy;
 use crate::common::session_keys::funded_at;
 use crate::common::{BTC, Client, Harness};
 use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report, report_held};
+use crate::support::{accounts, check_unit_reads, count, finish, held, report, report_held};
 
 const INDEX: &str = "100000";
 const MINUTE_MS: i64 = 60_000;
@@ -65,7 +67,11 @@ fn mass_binary_settlement_measured() {
     let (mut slowest, mut slowest_events, mut root_us) = (0, Vec::new(), None);
     while due(&h) {
         h.advance_to(h.ts + TICK_MS);
+        let before = paid.is_empty().then(|| copy(&h.engine));
         let (events, us) = timed(|| h.cmd(Command::Tick));
+        if let Some(before) = before {
+            check_unit_reads("mass_binary_settlement", before, (h.ts, Command::Tick), Phase::Binaries, &events);
+        }
         paid.push(h.engine.take_derived().binary_payouts.len());
         root_us = root_us.or_else(|| Some(timed(|| h.engine.state_root()).1));
         settled += count(&events, |e| matches!(e, Event::BinarySettled(s) if s.remaining == 0));

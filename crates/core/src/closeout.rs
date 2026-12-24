@@ -15,17 +15,39 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::account::Position;
+use crate::binary::BetSale;
 use crate::closeout_index::Valuation;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::execution::{Exec, PriceGuard};
 use crate::fixed::Rounding;
 use crate::levels::FillCause;
+use crate::machine::Progress;
 use crate::portfolio::CloseoutContext;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Side};
+
+/// The settlement of a flat account's debt under way: its bets sold back, one a unit, then what it still owes written
+/// off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BadDebt {
+    pub(crate) account: AccountId,
+    /// The sale of its bets, once it is found to owe while it holds some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sale: Option<BetSale>,
+}
+
+impl BadDebt {
+    /// The settlement of `account`'s debt, before anything is looked at.
+    pub(crate) fn of(account: AccountId) -> Self {
+        Self { account, sale: None }
+    }
+}
 
 impl Engine {
     /// Closes out every account holding a position in `market_id` that has fallen below the
@@ -56,13 +78,28 @@ impl Engine {
     /// write-off in the account's emission period result, and from `V83` counts it towards the account's
     /// reversed deposits (`deposits::write_offs`).
     pub(crate) fn settle_bad_debt(&mut self, account: AccountId, events: &mut Events) {
-        let Some(acct) = self.accounts.get(&account) else { return };
-        // From `V107` an account's bets pay its debt first: they are sold back at the quote, and any the quote cannot
-        // sell, past their cut-off, wait for their settlement, which pays the debt before anything else.
-        if acct.positions.is_empty() && acct.balance.is_negative() && !acct.binaries.is_empty() {
-            self.sell_back_binaries(account, events);
+        let Progress::Done(()) = self.settle_debt(&mut BadDebt::of(account), events, false) else {
+            unreachable!("the live path sells every bet back in one call")
+        };
+    }
+
+    /// `settle_bad_debt` for `debt`'s account, selling its bets back one a unit when `stepping`. From `V107` an
+    /// account's bets pay its debt first: they are sold back at the quote, and any the quote cannot sell, past their
+    /// cut-off, wait for their settlement, which pays the debt before anything else.
+    pub(crate) fn settle_debt(&mut self, debt: &mut BadDebt, events: &mut Events, stepping: bool) -> Progress<()> {
+        if debt.sale.is_none() {
+            let Some(acct) = self.accounts.get(&debt.account) else { return Progress::Done(()) };
+            if acct.positions.is_empty() && acct.balance.is_negative() && !acct.binaries.is_empty() {
+                debt.sale = Some(BetSale::default());
+            }
         }
-        let Some(acct) = self.accounts.get(&account) else { return };
+        if let Some(sale) = &mut debt.sale
+            && let Progress::More = self.sell_back_bets(debt.account, sale, events, stepping)
+        {
+            return Progress::More;
+        }
+        let account = debt.account;
+        let Some(acct) = self.accounts.get(&account) else { return Progress::Done(()) };
         if acct.positions.is_empty() && acct.binaries.is_empty() && acct.balance.is_negative() {
             let amount = -acct.balance;
             self.accounts.get_mut(&account).expect("found above").balance = Fixed::ZERO;
@@ -71,6 +108,7 @@ impl Engine {
             self.count_write_off(account, amount);
             events.push(Event::BadDebt { account, amount });
         }
+        Progress::Done(())
     }
 
     /// Closes out each of `accounts`, in turn.
