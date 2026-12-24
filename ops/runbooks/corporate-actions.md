@@ -226,8 +226,9 @@ Use this table to follow an action from the time it is scheduled until the ex-da
 
 Replay verifies these events and the state roots that they produce, the fingerprints of the whole
 state. After the open, `$ENGINE replay --log archive` prints a line that begins `verified:`. A
-previous close or an ex-date open may fall while the trading server is down. The engine then applies
-that close or open before the first instruction that the trading server processes after it restarts.
+previous close or an ex-date open may fall while the trading server is down. The engine then
+records the holdings or applies the adjustment before the first instruction that the trading server
+processes after it restarts.
 
 [What the engine does](#what-the-engine-does) describes the split's effect on positions, working
 orders and quotes.

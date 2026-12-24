@@ -86,9 +86,14 @@ An underlying with a range and no source currency in `[binary_vol]` is logged an
 its level lapses.
 
 The worker reaches a reading beyond the steps by setting the level several times, once every 30
-seconds, as the steps allow. A pass runs every `interval`. When a third of the underlying's
-`shortest_staleness_ms` is shorter, a pass runs at that third instead. A failed pass retries after
-one second, then two, doubling up to `interval`.
+seconds, as the steps allow. A failed pass retries after one second, then two, doubling up to
+`interval`.
+
+A pass runs every `interval`. `GET /v1/binaries` also gives each underlying's
+`shortest_staleness_ms`. That is the shortest staleness limit among the pricing terms that quote the
+underlying's strikes. Those are the current terms and the terms that each listed strike was listed
+with. When a third of any underlying's `shortest_staleness_ms` is shorter than `interval`, the next
+pass runs after that third instead.
 
 The worker keeps no state of its own. The trading server holds the level and the time at which it
 was set. The worker reads both at each pass, so a restarted worker continues from the current level.
@@ -117,8 +122,8 @@ Deploy the worker as the benchmark worker is deployed, with these parts:
 
 Start it with this command, with `[binary_vol]` in the configuration.
 
-**Changes the live system.** The worker signs volatility levels into the live engine with the
-operator's key, so the owner must approve starting it.
+**Changes the live system.** The worker signs volatility levels with the operator's key and sends
+them to the live trading server, so the owner must approve the worker before its first start.
 
 ```shell
 $ENGINE admin --config $CONFIG --node $API --pin $PIN sync-binary-vol --watch
@@ -130,10 +135,10 @@ appear only in its own log, so watch that log.
 
 ## When `binary_vol_stale` fires
 
-The alert fires once for each underlying whose level is missing or has lapsed. It fires whether or
-not strikes are listed. It covers only these underlyings:
+The alert fires once for each underlying whose level is missing or has lapsed. It covers only these
+underlyings:
 
-- an underlying that the protocol parameters name;
+- an underlying that the protocol parameters name, whether or not strikes on it are listed;
 - an underlying that a notice has dropped, while a strike on it is still listed.
 
 The alert resolves only when a level that can price strikes is set, or when neither the parameters
@@ -154,8 +159,8 @@ server starts with no level set, the alert fires until the worker first sets one
 
    - the source failed, or gave a reading that the worker cannot use or will not sign;
    - the trading server did not answer, or returned an error;
-   - another process using the operator key, such as the other worker or a hand-signed change, took
-     the nonce on each attempt;
+   - another use of the operator key, such as the benchmark worker or a hand-signed change, took the
+     nonce on each attempt;
    - the parameters leave no level that can be set now;
    - the operator's key could not sign;
    - the engine rejected the level.
@@ -178,9 +183,8 @@ server starts with no level set, the alert fires until the worker first sets one
    command ends with `Error: the engine rejected the command: <reason>`, and the level is unchanged.
 
    `shortest_staleness_ms` is a field of each underlying's `volatility` in the first command's
-   output. It is the shortest staleness limit among the pricing terms that the underlying's strikes
-   are quoted under, the current terms and those of each listed series. Until the worker works
-   again, set the level again on this schedule:
+   output. It is the shortest staleness limit among the pricing terms that quote the underlying's
+   strikes. Until the worker works again, set the level again on this schedule:
    - at least every third of `shortest_staleness_ms`;
    - no sooner than `min_set_interval_ms` after the level was last set.
 
