@@ -825,15 +825,20 @@ Each committed market id is complete in the same way. The step derives the keys 
 and of its markout spreads, and requires each to be given or proven absent.
 
 Scoring measures each markout in units of the market's markout spread. Every command reads the
-spreads. The engine samples each market's index price on a grid of points 5 seconds apart. A
-market's spread history is open when the market had an index price at the last grid point. At the
-next grid point, the change in the index price since the last one counts toward the spread only if
-the history is still open.
+spreads. The engine samples each market's index price on a grid of points 5 seconds apart. A market
+has a tradeable index price when all three of these hold:
 
-A market has a tradeable index price when it is in session, no corporate action halts it, and its
-quotes give an index price. The history closes before the next grid point when the market is left
-without a tradeable index price. A quote that ages out, a price update or a relisting can each
-leave the market without one. A relisting changes the terms of a market already listed.
+- the market is in session;
+- no corporate action halts it;
+- its quotes give an index price.
+
+A market's spread history is open when the market had a tradeable index price at the last grid
+point. At the next grid point, the change in the index price since the last one counts toward the
+spread only if the history is still open.
+
+The history closes before the next grid point when the market is left without a tradeable index
+price. A quote that ages out, a price update or a relisting can each leave the market without one. A
+relisting changes the terms of a market already listed.
 
 The engine's `sample_markout_spreads` function runs at the start of every command and does one of
 two walks. The first command after a grid point walks every market's spread history. Any later
