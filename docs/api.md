@@ -2177,10 +2177,10 @@ The vault also rejects a distribution claim past the cap on payments against you
 `YoungCheckpointCapReached`, as it does a withdrawal.
 
 When `claimable` is true, the proof is at the newest checkpoint past its window, which the vault
-pays now. The proof is at `accepted_seq` instead when no checkpoint is past its window, or when the
-server holds no proof of the account at that checkpoint. Its `entitled` can be below
-`newest_entitled`, and a later claim pays the rest. The `later` proof, when it is there, lets a
-client claim again once its own window has passed.
+pays now. The proof is at `accepted_seq` instead when no checkpoint is past its window. The proof is
+also at `accepted_seq` when the server holds no proof of the account at the newest checkpoint past
+its window. Its `entitled` can be below `newest_entitled`, and a later claim pays the rest. The
+`later` proof lets a client claim again once the challenge window of its checkpoint has passed.
 
 A distribution claim rejected past the cap pays with the same proof from the `uncappedFrom` that its
 rejection names, so the client should keep that proof. Once a later checkpoint passes its window,
