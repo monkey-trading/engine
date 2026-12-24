@@ -70,8 +70,10 @@ async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() 
     let signer = AccountId(EnclaveKey::test_key().address());
     let follower = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
     let replica = follower.replica();
-    let checkpoint = replica.last_checkpoint().cloned().expect("the log holds a checkpoint");
-    assert!(replica.last_seq() > Some(checkpoint.seq), "commands follow the checkpoint");
+    let last = replica.last_seq().unwrap();
+    // A drained stop checkpoints the tip: the promotion fixed one before it, which commands follow.
+    let checkpoint =
+        (0..last).rev().find_map(|seq| replica.checkpoint_at(seq).cloned()).expect("an earlier checkpoint");
     let promotion = Promotion {
         turn: 20_400,
         position: 1,

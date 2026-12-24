@@ -2,11 +2,13 @@
 //! epoch's key signed what the log does not support, and the vault refused that epoch's checkpoints inside their
 //! challenge window with every one after them. The checkpoint worker reads each strike as its transaction lands, at
 //! the latest block, and pages Critical `checkpoint_struck` naming the epoch, the first checkpoint refused and the
-//! transaction. A strike that paused the vault retired its signer, this node's key: from then the API admits no
-//! client request (`limits::StrikeFreeze`), as the next signer resumes from the vault's checkpoint before it and
-//! drops what this node sequences since.
+//! transaction. A strike that paused the vault retired its signer: when that is this node's key, from then the API
+//! admits no client request (`limits::StrikeFreeze`), as the next signer resumes from the vault's checkpoint before
+//! it and drops what this node sequences since. A node the next signer runs, which reads the same strike as it
+//! starts, keeps admitting them.
 
 use engine_core::eip712::B256;
+use engine_core::types::AccountId;
 use tracing::{debug, error, info};
 
 use crate::checkpoints::{CheckpointChain, Poster};
@@ -22,6 +24,8 @@ pub(crate) const SPAN_BLOCKS: u64 = 5_000;
 pub(crate) struct Strike {
     /// The signer epoch struck.
     pub epoch: u64,
+    /// The epoch's signer.
+    pub signer: AccountId,
     /// The first checkpoint the vault refused, with every one after it; meaningless when `refused` is zero.
     pub first_seq: u64,
     /// How many checkpoints the vault refused.
@@ -43,8 +47,8 @@ pub(crate) struct Strikes {
 
 impl<R: CheckpointChain> Poster<R> {
     /// Reads the strikes recorded from `cursor`, or from `LOOKBACK_BLOCKS` before the latest block on the first
-    /// read, pages each, and freezes the API on one that retired this node's signer; moves `cursor` past what it
-    /// read. A read that fails is tried at the next tick, from the same block.
+    /// read, pages each, and freezes the API on one that retired this node's key; moves `cursor` past what it read.
+    /// A read that fails is tried at the next tick, from the same block.
     pub(super) async fn watch_strikes(&self, cursor: &mut Option<u64>) {
         let strikes = match self.chain.strikes(*cursor).await {
             Ok(strikes) => strikes,
@@ -60,22 +64,27 @@ impl<R: CheckpointChain> Poster<R> {
     }
 
     /// Pages `strike`, which each read finds once as the cursor moves past it, and freezes the API when it retired
-    /// this node's signer.
+    /// this node's key: a strike that paused the vault retired the signer of the epoch it struck, whose address is the
+    /// key's.
     fn report_strike(&self, strike: &Strike) {
         let latest = strike.latest.map_or_else(|| "none".to_owned(), |seq| seq.to_string());
-        if strike.paused {
+        let ours = strike.paused && strike.signer == self.signer;
+        if ours {
             self.struck.freeze();
         }
         let refusal = match strike.refused {
             0 => "refused no checkpoint".to_owned(),
             refused => format!("refused {refused} checkpoint(s) from seq {}", strike.first_seq),
         };
-        let consequence = match strike.paused {
-            true => {
-                "retired this node's signer and paused withdrawals and claims: the node takes no client request, \
-                     and trading resumes under the next signer from the vault's latest checkpoint"
+        let consequence = match (strike.paused, ours) {
+            (true, true) => {
+                "retired this node's signer and paused withdrawals and claims: the node takes no client request, and \
+                 trading resumes under the next signer from the vault's latest checkpoint"
             }
-            false => "left the signer in force",
+            (true, false) => {
+                "retired that epoch's signer, another key than this node's, and paused withdrawals and claims"
+            }
+            (false, _) => "left the signer in force",
         };
         error!(
             alert = "checkpoint_struck",
@@ -85,7 +94,7 @@ impl<R: CheckpointChain> Poster<R> {
             "a dispute contract struck signer epoch {}: the vault {refusal}, its latest checkpoint is {latest}, and it {consequence}",
             strike.epoch
         );
-        if strike.paused {
+        if ours {
             info!(epoch = strike.epoch, "client requests stopped: the vault retired this node's signer");
         }
     }

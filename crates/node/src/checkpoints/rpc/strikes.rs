@@ -14,6 +14,7 @@ sol! {
     event CheckpointsStruck(
         uint64 indexed epoch,
         address indexed by,
+        address signer,
         uint64 firstSeq,
         uint64 refused,
         bool hasCheckpoint,
@@ -59,6 +60,7 @@ fn decode(log: &Log) -> anyhow::Result<((u64, u64), Strike)> {
     let event = CheckpointsStruck::decode_log(&log.inner).context("decoding CheckpointsStruck")?.data;
     let strike = Strike {
         epoch: event.epoch,
+        signer: engine_core::types::AccountId(event.signer.0.0),
         first_seq: event.firstSeq,
         refused: event.refused,
         latest: event.hasCheckpoint.then_some(event.latestSeq),

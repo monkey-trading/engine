@@ -406,8 +406,8 @@ Use this procedure when `checkpoint_struck` fires, or when a client reports that
 request with status 503 and the message "the vault struck this node's checkpoints and retired its signer".
 
 The alert means that someone proved to the vault that two artefacts signed under one signer epoch cannot both be
-true. The artefacts are two checkpoints, two log heads or two command seals that name different roots, prefixes
-or links at one sequence number. The vault then refused that epoch's checkpoints whose challenge window had not
+true: checkpoints, log heads or command seals that name different roots, prefixes or seal links at one sequence
+number. The vault then refused that epoch's checkpoints whose challenge window had not
 passed, together with every checkpoint after them. It moved its latest checkpoint back to the last one left.
 When the epoch's key is the vault's current signer, the vault also retired the signer and paused withdrawals,
 distribution claims and MONKEY mints. A strike of an earlier epoch under another key neither retires the signer

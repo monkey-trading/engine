@@ -172,13 +172,15 @@ contract CheckpointStore {
     /// @notice `disputeContract` became one of the vault's dispute contracts: at deployment, or added by the vault's
     /// timelock.
     event DisputeContractAdded(address indexed disputeContract);
-    /// @notice Dispute contract `by` struck signer epoch `epoch`: the vault refuses checkpoint `firstSeq` and every
-    /// checkpoint after it, `refused` in all, none when zero, and its latest checkpoint is `latestSeq` again, or none
-    /// when `hasCheckpoint` is false. With `paused`, the epoch's key was the vault's current signer: the vault retired
-    /// it, and withdrawals and claims pause until a checkpoint of a later epoch passes its window.
+    /// @notice Dispute contract `by` struck signer epoch `epoch`, whose signer was `signer`: the vault refuses
+    /// checkpoint `firstSeq` and every checkpoint after it, `refused` in all, none when zero, and its latest checkpoint
+    /// is `latestSeq` again, or none when `hasCheckpoint` is false. With `paused`, the epoch's key was the vault's
+    /// current signer: the vault retired it, and withdrawals and claims pause until a checkpoint of a later epoch passes
+    /// its window.
     event CheckpointsStruck(
         uint64 indexed epoch,
         address indexed by,
+        address signer,
         uint64 firstSeq,
         uint64 refused,
         bool hasCheckpoint,
@@ -458,13 +460,14 @@ contract CheckpointStore {
                 (latestSeq, lastCheckpointAt) = (last.seq, last.postedAt);
             }
         }
-        paused = vault_.signerAtEpoch(current) == vault_.signerAtEpoch(epoch);
+        address signer = vault_.signerAtEpoch(epoch);
+        paused = vault_.signerAtEpoch(current) == signer;
         if (paused) {
             epochStruck[current] = true;
             if (current > strikePausedThrough) strikePausedThrough = current;
             vault_.retireSigner();
         }
-        emit CheckpointsStruck(epoch, msg.sender, firstSeq, refused, hasCheckpoint, latestSeq, paused);
+        emit CheckpointsStruck(epoch, msg.sender, signer, firstSeq, refused, hasCheckpoint, latestSeq, paused);
     }
 
     /// @notice Adds `account`, a deployed contract, to the vault's dispute contracts: only the vault's timelock calls

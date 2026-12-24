@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
-use std::fmt::Display;
 use std::hash::Hash;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +32,7 @@ use http_body_util::LengthLimitError;
 use prometheus_client::metrics::histogram::Histogram;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{interval, timeout};
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::api::ApiError;
 use crate::config::{ApiSection, Budget, RateLimit};

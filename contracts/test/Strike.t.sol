@@ -118,7 +118,7 @@ contract StrikeTest is WithdrawalTest {
         vm.warp(block.timestamp + 10 minutes);
         postNextCheckpoint(vault, 40, keccak256("young 40"), KEY);
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, 30, 2, true, 20, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 30, 2, true, 20, true);
         (uint64 refused, bool paused) = _strike(1);
         assertEq(refused, 2);
         assertTrue(paused);
@@ -175,7 +175,7 @@ contract StrikeTest is WithdrawalTest {
         postNextCheckpoint(vault, 5, keccak256("struck 5"), KEY);
         uint64 deployedAt = store.deployedAt();
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, 0, 2, false, 0, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 2, false, 0, true);
         _strike(1);
         assertFalse(store.hasCheckpoint());
         assertEq(store.latestSeq(), 0);
@@ -195,7 +195,7 @@ contract StrikeTest is WithdrawalTest {
     function test_anEpochWithNothingInsideTheWindowLosesNoCheckpointButStillPauses() public {
         _postPast(10, "past 10");
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, 0, 0, true, 10, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 0, true, 10, true);
         (uint64 refused, bool paused) = _strike(1);
         assertEq(refused, 0);
         assertTrue(paused);
@@ -212,7 +212,7 @@ contract StrikeTest is WithdrawalTest {
         _installNext();
         _postWith(NEXT_KEY, 30, "epoch 2, after it");
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, 20, 2, true, 10, false);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 20, 2, true, 10, false);
         (uint64 refused, bool paused) = _strike(1);
         assertEq(refused, 2, "the earlier epoch's young checkpoint and the one after it");
         assertFalse(paused);

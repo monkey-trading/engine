@@ -49,14 +49,15 @@ contract FaultProofStrikeTest is LivenessTest {
     }
 
     function test_aCheckpointTheVaultHoldsConflictsWithASignedOneAtItsSeq() public {
-        CheckpointStore.Checkpoint memory posted = _post(40, "posted");
+        _post(40, "posted");
         CheckpointStore.Checkpoint memory other = _checkpoint(40, "another history");
+        (FaultProof.Artefact memory held, FaultProof.Artefact memory signed) = (_posted(40), _signed(other));
+        address signer = vault.signerAtEpoch(1);
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, address(faultProof), 40, 1, false, 0, true);
-        (, address member,) = faultProof.strike(_posted(40), _signed(other), address(0));
+        emit CheckpointStore.CheckpointsStruck(1, address(faultProof), signer, 40, 1, false, 0, true);
+        (, address member,) = faultProof.strike(held, signed, address(0));
         assertEq(member, alice);
         assertFalse(store.hasCheckpointAt(40), "the posted checkpoint is struck");
-        posted;
     }
 
     function test_aCheckpointAndAHeadAtOneSeqWithAnotherPrefixStrike() public {

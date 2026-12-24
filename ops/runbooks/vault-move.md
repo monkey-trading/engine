@@ -190,7 +190,7 @@ in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
 
-The launch vault takes the checkpoint store's terms as its last constructor argument, the tuple
+The launch vault takes the checkpoint store's terms as its second-to-last constructor argument, the tuple
 `(900,3600,1000,86400)` from `[vault]` in [production-deployment.toml](production-deployment.toml): the stamp
 tolerance of 900 seconds, the challenge window of 3,600 seconds, the cap of 1,000 basis points of the vault's
 USDC on payments against young checkpoints, and the 86,400 seconds a checkpoint stays young. The last argument

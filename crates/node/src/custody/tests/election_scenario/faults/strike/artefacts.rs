@@ -46,8 +46,8 @@ sol! {
     function withdrawalDigest(Withdrawal withdrawal) external view returns (bytes32);
     function withdraw(Withdrawal withdrawal, uint64 checkpointSeq, bytes32[] siblings, bytes signature, bytes pqSignature) external;
     event CheckpointsStruck(
-        uint64 indexed epoch, address indexed by, uint64 firstSeq, uint64 refused, bool hasCheckpoint, uint64 latestSeq,
-        bool paused
+        uint64 indexed epoch, address indexed by, address signer, uint64 firstSeq, uint64 refused, bool hasCheckpoint,
+        uint64 latestSeq, bool paused
     );
     event EquivocationProven(
         uint64 indexed epoch, uint64 seq, address indexed prover, uint8 kindA, uint8 kindB, bool hybrid, address member,

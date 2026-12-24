@@ -517,11 +517,10 @@ again before the registry records it.**
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
    an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
    registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; the
-   `[vault]` values `exit_period`, `claim_window` and `stale_after`; and, as the last argument, the
-   checkpoint store's terms, the tuple of the `[vault]` values `stamp_tolerance`,
-   `challenge_window`, `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for
-   `forge create`; and, as the last argument, the vault's dispute contracts, the list holding the
-   planned fault proof, written `"[$FAULT_PROOF]"`. **The placeholders must be an address whose private key nobody holds and a key id that
+   `[vault]` values `exit_period`, `claim_window` and `stale_after`; the checkpoint store's terms, the
+   tuple of the `[vault]` values `stamp_tolerance`, `challenge_window`, `young_cap_bps` and `young_for`,
+   written `(900,3600,1000,86400)` for `forge create`; and, last, the vault's dispute contracts, the list
+   holding the planned fault proof, written `"[$FAULT_PROOF]"`. **The placeholders must be an address whose private key nobody holds and a key id that
    no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
    one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
    themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the

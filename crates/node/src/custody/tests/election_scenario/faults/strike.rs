@@ -165,6 +165,7 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     let receipt = prove(&chain, watcher, (&posted(seq), &seal(&sealed)), watcher_to).await;
     let struck = event::<CheckpointsStruck>(&receipt);
     assert!(struck.epoch == 2 && struck.paused && struck.hasCheckpoint, "the strike pauses the vault");
+    assert_eq!(struck.signer, Address::from(key2.address()), "the strike names the struck epoch's signer");
     let (first, refused, latest) = (struck.firstSeq, struck.refused, struck.latestSeq);
     assert!(refused >= 2 && first <= parent.0 && latest < first, "refused {refused} from {first}, latest {latest}");
     let retired = event::<SignerRetired>(&receipt);
