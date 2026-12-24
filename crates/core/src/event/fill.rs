@@ -6,6 +6,7 @@ use crate::Fixed;
 use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CancelReason {
     Client,
@@ -20,6 +21,7 @@ pub enum CancelReason {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Fill {
     pub account: AccountId,
     pub order_id: OrderId,
@@ -53,6 +55,7 @@ pub struct Fill {
 /// had reached it, `shortfall` USD, at the market's FX mark, better than that price for the account and worse for the house, and the account
 /// paid `premium` USD.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct GuaranteedStopFill {
     pub account: AccountId,
     pub market: MarketId,

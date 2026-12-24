@@ -23,6 +23,7 @@ use crate::types::AccountId;
 
 /// The parts of a source's remaining-state leaf a carried genesis reads; it ignores the rest.
 #[derive(Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub(super) struct SourceView {
     protocol_version: ProtocolVersion,
     last_seq: Option<u64>,
@@ -38,6 +39,7 @@ pub(super) struct SourceView {
 
 /// The part of the source's registry mirror a carried genesis reads.
 #[derive(Default, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 struct ElectionView {
     #[serde(default)]
     rotation_enabled: bool,

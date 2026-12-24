@@ -22,6 +22,7 @@ pub use write_offs::{ReversedDeposit, ReversedDeposits};
 
 /// The recipient of a vault deposit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DepositBeneficiary {
     Trader { account: AccountId },
@@ -30,6 +31,7 @@ pub enum DepositBeneficiary {
 
 /// An exact canonical vault event. The node verifies its chain and vault before sequencing it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DepositReceipt {
     pub block: u64,
@@ -45,6 +47,7 @@ pub struct DepositReceipt {
 
 /// The recorded disposition of one exact receipt, retained across retries and restarts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DepositStatus {
     Unfinalised,
@@ -54,6 +57,7 @@ pub enum DepositStatus {
 
 /// The replayed finalised scan frontier; the host cursor cannot advance it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CustodyCheckpoint {
     pub block: u64,
@@ -63,6 +67,7 @@ pub struct CustodyCheckpoint {
 
 /// A receipt and its current lifecycle state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RecordedDeposit {
     pub receipt: DepositReceipt,
@@ -79,6 +84,7 @@ pub struct RecordedDeposit {
 
 /// Custody observations admitted by the RPC quorum and persisted in the public log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DepositUpdate {
     Credit {
@@ -111,6 +117,7 @@ pub enum DepositUpdate {
 
 /// A custody transition refused without changing its receipt, principal lock, or cash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DepositReject {
     ProtocolNotActive,

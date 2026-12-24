@@ -68,6 +68,7 @@ const DAY_MS: Millis = 24 * 60 * 60 * 1000;
 
 /// What governs the notes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NoteTerms {
     /// The coupon, in bps a year.
@@ -85,6 +86,7 @@ pub struct NoteTerms {
 
 /// A change of terms waiting out the cut notice.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WaitingTerms {
     pub terms: NoteTerms,
@@ -93,6 +95,7 @@ pub struct WaitingTerms {
 
 /// The notes once initialised: their terms, totals and holdings.
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SeniorNotes {
     pub terms: NoteTerms,
@@ -117,6 +120,7 @@ pub struct SeniorNotes {
 
 /// One account's notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NoteHolding {
     /// What the account is owed at a note's full value, its coupon to `accrued_to` included.
@@ -129,6 +133,7 @@ pub struct NoteHolding {
 
 /// A queued redemption.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NoteRedemption {
     pub account: AccountId,
@@ -142,6 +147,7 @@ pub struct NoteRedemption {
 
 /// `NotesSubscribed`: `amount` moved from `account`'s balance into its notes, whose claim is then `claim`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct NotesSubscribed {
     pub account: AccountId,
     pub amount: Fixed,
@@ -150,6 +156,7 @@ pub struct NotesSubscribed {
 
 /// `NotesRedemptionQueued`: `account` queued `amount` of its claim under `ticket`, due at `due`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct NotesRedemptionQueued {
     pub account: AccountId,
     pub ticket: u64,
@@ -171,6 +178,7 @@ pub struct HeldRedemption {
 /// `NotesRedeemed`: the redemption under `ticket` took `amount` of `account`'s claim and credited `paid` to its
 /// balance, at a note's value `value`; its claim is then `claim`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct NotesRedeemed {
     pub account: AccountId,
     pub ticket: u64,
@@ -183,6 +191,7 @@ pub struct NotesRedeemed {
 /// `NotesAccrued`: every holding accrued to `until`, the end of staking epoch `epoch`, adding `accrued` to the
 /// claims, which are then `claims`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct NotesAccrued {
     pub epoch: u64,
     pub until: Millis,
@@ -192,6 +201,7 @@ pub struct NotesAccrued {
 
 /// `NoteTermsSet`: the terms in force from `from`, or, with `applies_at`, a change that waits until then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct NoteTermsSet {
     pub terms: NoteTerms,
     #[serde(default, skip_serializing_if = "Option::is_none")]

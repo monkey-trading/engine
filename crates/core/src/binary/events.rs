@@ -9,6 +9,7 @@ use crate::types::{AccountId, MarketId, Millis, Side};
 
 /// A binary the engine listed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct BinaryListed {
     pub market: MarketId,
     pub underlying: MarketId,
@@ -19,6 +20,7 @@ pub struct BinaryListed {
 
 /// A contract bought, sold back or opened short, at a yes price, for `cash`: negative paid in, positive paid out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct BinaryFilled {
     pub account: AccountId,
     pub market: MarketId,
@@ -38,6 +40,7 @@ pub struct BinaryFilled {
 /// `V109` a command pays every holder of the strike; from it, each command that settles the strike or pays some of its
 /// holders logs one, `holders` 0 for a strike nobody held, naming the holders it leaves to the next.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct BinarySettled {
     pub market: MarketId,
     pub strike: Fixed,

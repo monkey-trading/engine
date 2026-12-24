@@ -13,6 +13,7 @@ pub const BINARY_ID_BASE: MarketId = 0x4000_0000;
 /// A binary's identity and its terms, frozen at listing with the model it is quoted under: later changes of the
 /// parameters list later series.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BinarySpec {
     /// The market whose index the bet settles on.

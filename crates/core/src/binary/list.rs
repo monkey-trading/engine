@@ -11,7 +11,9 @@ use crate::Fixed;
 use crate::engine::{Engine, MarketState};
 use crate::event::{Event, Events};
 use crate::market::MarketSpec;
+use crate::merkle::Relaid;
 use crate::notes::NOTES_MARKET;
+use crate::protocol::ProtocolVersion;
 use crate::types::{AssetClass, MarketId, Millis};
 
 /// The most strikes one ladder may hold, and the most binary markets that may be listed at once.
@@ -50,6 +52,7 @@ impl Engine {
         let id = self.binaries.next_model;
         self.binaries.next_model += 1;
         self.binaries.models.insert(id, model);
+        self.record_relaid(Relaid::Model(id));
         id
     }
 
@@ -186,15 +189,18 @@ impl Engine {
             added += 1;
         }
         self.binaries.listed_until.entry(underlying).or_default().insert(kind, expiry_ms);
-        let window = SettlementWindow::starting(expiry_ms - terms.settlement_window_ms, terms.settlement_window_ms);
-        self.binaries
-            .windows
-            .entry(underlying)
-            .or_default()
-            .entry(expiry_ms)
-            .or_default()
-            .entry(kind)
-            .or_insert(window);
+        // From `V114` a ladder that lists no strike counts no window, which nothing would settle.
+        if added > 0 || self.protocol_version < ProtocolVersion::V114 {
+            let window = SettlementWindow::starting(expiry_ms - terms.settlement_window_ms, terms.settlement_window_ms);
+            self.binaries
+                .windows
+                .entry(underlying)
+                .or_default()
+                .entry(expiry_ms)
+                .or_default()
+                .entry(kind)
+                .or_insert(window);
+        }
         self.mark_binaries(underlying);
     }
 }

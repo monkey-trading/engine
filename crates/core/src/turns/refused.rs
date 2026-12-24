@@ -5,11 +5,18 @@
 
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::turns::{TurnAssignment, TurnReason, turn_end};
 use crate::types::{AccountId, Millis};
 
 impl Engine {
+    /// Drops the refused turns before `turn`, which a turn in effect from it supersedes.
+    pub(crate) fn drop_refused_before(&mut self, turn: u64) {
+        self.record_refused_turns();
+        self.daily_turns.refused.retain(|refused, _| *refused >= turn);
+    }
+
     /// From `V108`, once the operator's ML-DSA-65 key id is recorded, takes each due turn up to `due`, the latest, in
     /// turn order, as each would have been taken at its own time: one naming the operator's address alone takes
     /// effect, the pair kept, one naming another address alone is refused (`refuse_due_turn`), each with its own
@@ -32,9 +39,9 @@ impl Engine {
             }
             self.daily_turns.in_effect = Some(turn);
             // A turn in effect supersedes the refused ones before it.
-            self.daily_turns.refused.retain(|refused, _| *refused >= turn.turn);
+            self.drop_refused_before(turn.turn);
         }
-        self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
+        self.drop_assignments_through(due.turn);
     }
 
     /// Refuses `due`, a turn whose time has come, as `TurnRefused`: the turn in effect stays, and from `V72` its set is
@@ -44,6 +51,7 @@ impl Engine {
         let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= due.turn);
         if self.protocol_version >= ProtocolVersion::V72 && promotable {
             self.daily_turns.refused.entry(due.turn).or_insert(due.set);
+            self.record_relaid(Relaid::RefusedTurn(due.turn));
         }
         let reason = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded".to_owned();
         let TurnAssignment { turn, position, reason: cause, candidate, admin_key, .. } = due;

@@ -25,6 +25,7 @@ use crate::types::AccountId;
 /// another vault id, with the same beneficiary and amount: a `DepositUpdate::Replace` with the
 /// replacement's vault caller and screening, as `Command::AccessCustodyReplacement` carries them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptMove {
     pub receipt: DepositReceipt,

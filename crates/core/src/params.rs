@@ -35,6 +35,7 @@ pub const DEFAULT_MAX_RESTING_ORDERS: usize = 100;
 pub(crate) const MAX_RESTING_ORDERS: usize = 1_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProtocolParams {
     /// Fee on realised profit, in bps of the gain. Losing closes pay nothing.
@@ -112,6 +113,7 @@ pub struct ProtocolParams {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StressLevel {
     /// Multiplier on size-tier spreads, in bps (10_000 = 1x).
@@ -126,6 +128,7 @@ pub struct StressLevel {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StressTrigger {
     /// Venue divergence in bps of the index, before `V13`. Above a market's `max_divergence_bps` it
@@ -154,6 +157,7 @@ pub struct StressTrigger {
 /// winners on short horizons are picking off stale prices and pay a wider spread. From `V54` the
 /// score is `toxicity`'s, whose horizon is the protocol's 5 s and whose tiers are `score_tiers`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToxicityParams {
     /// From `V54`, the protocol's `toxicity::HORIZON_MS`.
@@ -179,6 +183,7 @@ pub struct ToxicityParams {
 /// that, each markout weighs its fill's notional against `memory` of history, and older markouts
 /// fade. A single fill never sets a score, and dust barely moves one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NotionalWeighting {
     /// The neutral history every account starts with, in USD of fill notional.
@@ -188,6 +193,7 @@ pub struct NotionalWeighting {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToxicityTier {
     pub min_score_bps: i64,
@@ -196,8 +202,10 @@ pub struct ToxicityTier {
 
 /// Daily financing rollover, e.g. 22:00 Europe/London.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Rollover {
+    #[cfg_attr(feature = "bounds", schemars(with = "crate::bounds::TimeZoneName"))]
     pub tz: Tz,
     pub hour: u32,
     pub minute: u32,

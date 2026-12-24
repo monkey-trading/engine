@@ -24,6 +24,7 @@ pub const MAX_EVIDENCE_LEAD_MS: Millis = MAX_QUOTE_LEAD_MS;
 
 /// A client's declaration, without additional qualification claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EligibilityClass {
     Professional,
@@ -42,6 +43,7 @@ impl EligibilityClass {
 
 /// A declaration always requires a signature, including in unsigned development logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EligibilityRequest {
     pub account: AccountId,
@@ -51,6 +53,7 @@ pub struct EligibilityRequest {
 
 /// The source identity and freshness bound recorded once for the lifetime of a log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccessPolicy {
     pub source: AccountId,
@@ -59,6 +62,7 @@ pub struct AccessPolicy {
 
 /// The configured source classifies jurisdictions; the engine contains no country list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Jurisdiction {
     Allowed,
@@ -69,6 +73,7 @@ pub enum Jurisdiction {
 
 /// Unknown screening results never mean clear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SanctionsStatus {
     Clear,
@@ -82,6 +87,7 @@ pub enum SanctionsStatus {
 /// From `V85` a client request's decision may name none, so it covers its account and the client address
 /// the source screened for as long as it is fresh.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Screening {
     pub source: AccountId,
@@ -98,6 +104,7 @@ pub struct Screening {
 
 /// A bounded source failure is logged as a typed reason, without transport error details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFailure {
     NotConfigured,
@@ -108,6 +115,7 @@ pub enum SourceFailure {
 
 /// The actual source result used for one action, including failures.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccessEvidence {
     Screened(Screening),
@@ -117,6 +125,7 @@ pub enum AccessEvidence {
 /// A receipt access screening refused: held for good when the refusal holds deposits, otherwise
 /// pending a retry. Its principal never entered cash or the withdrawal lock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UncreditedReceipt {
     /// The vault caller that funded the receipt, as the vault event names it.
@@ -133,6 +142,7 @@ pub(crate) struct CreditScreening<'a> {
 
 /// A final deposit screened at the custody boundary, including the actual funding address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccessDeposit {
     /// `None` credits house capital.
@@ -144,6 +154,7 @@ pub struct AccessDeposit {
 
 /// No held deposit has an automatic release or refund path.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct HeldDeposit {
     pub deposit: AccessDeposit,
@@ -152,6 +163,7 @@ pub struct HeldDeposit {
 
 /// Deterministic access refusal reasons, carried in the public log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AccessReject {
     ProtocolInactive,

@@ -28,8 +28,10 @@ use chrono::{DateTime, Datelike, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::bounds::check_count;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::params::MAX_BENCHMARK_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 
@@ -44,6 +46,7 @@ pub const MAX_BENCHMARK_MOVE_BPS_PER_DAY: i64 = 300;
 const MAX_WESTWARD_OFFSET_MS: Millis = 18 * 60 * 60 * 1_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BenchmarkRate {
     pub benchmark: String,
@@ -53,6 +56,7 @@ pub struct BenchmarkRate {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BenchmarkBatch {
     /// The rollover-local date through which the worker attempted to fetch publisher histories.
@@ -116,6 +120,8 @@ impl Engine {
     /// Error cases:
     /// - before V18, wrong as-of date, too many rates, an unchecked market, or invalid/duplicate data
     /// - from V46, a rate the cap refuses (see `split_by_cap`)
+    /// - from `V114`, more benchmark names kept than `MAX_BENCHMARK_NAMES` (`Engine::check_benchmark_names`), or more
+    ///   observations than `MAX_BENCHMARK_RATES` once pruned (`Engine::check_benchmark_observations`)
     pub(crate) fn set_benchmark_rates(&mut self, batch: &BenchmarkBatch) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V18 {
             return Err("dated benchmark rates need protocol V18".into());
@@ -144,21 +150,56 @@ impl Engine {
                 return Err("duplicate benchmark effective date".into());
             }
         }
+        self.check_benchmark_names(batch.rates.iter().map(|rate| &rate.benchmark))?;
         if self.protocol_version >= ProtocolVersion::V46
             && let Some(refused) = split_by_cap(&self.benchmark_history, &self.benchmarks, &batch.rates).1.first()
         {
             return Err(refused.to_string());
         }
+        let mut history = self.benchmark_history.clone();
         for rate in &batch.rates {
-            self.benchmark_history
-                .entry(rate.benchmark.clone())
-                .or_default()
-                .insert(rate.effective_date, rate.annual_rate);
+            history.entry(rate.benchmark.clone()).or_default().insert(rate.effective_date, rate.annual_rate);
         }
         if let Some(at) = self.next_rollover {
-            self.prune_benchmark_history(self.benchmark_date(at));
+            self.prune_history(&mut history, self.benchmark_date(at));
         }
+        self.check_benchmark_observations(&history)?;
+        self.benchmark_history = history;
         Ok(())
+    }
+
+    /// Sets `benchmark`'s undated rate, and from `V18` records it as today's observation.
+    /// Error cases:
+    /// - a rate outside ±`MAX_BENCHMARK_BPS`, or one `Engine::check_undated_benchmark_rate` refuses
+    /// - from `V114`, more benchmark names kept than `MAX_BENCHMARK_NAMES`, or more observations than
+    ///   `MAX_BENCHMARK_RATES`
+    pub(crate) fn set_benchmark_rate(&mut self, benchmark: &String, annual_bps: i64) -> Result<(), String> {
+        if !(-MAX_BENCHMARK_BPS..=MAX_BENCHMARK_BPS).contains(&annual_bps) {
+            return Err(format!("benchmark rate {annual_bps}bps out of range"));
+        }
+        self.check_undated_benchmark_rate(benchmark, annual_bps)?;
+        self.check_benchmark_names([benchmark])?;
+        if self.protocol_version >= ProtocolVersion::V18 {
+            let date = self.benchmark_date(self.now);
+            let mut history = self.benchmark_history.clone();
+            history.entry(benchmark.clone()).or_default().insert(date, Fixed::from_bps(annual_bps));
+            self.check_benchmark_observations(&history)?;
+            self.benchmark_history = history;
+        }
+        self.benchmarks.insert(benchmark.clone(), annual_bps);
+        Ok(())
+    }
+
+    /// From `V114`, checks `history` keeps at most `MAX_BENCHMARK_RATES` dated observations in all, which a catch-up
+    /// behind by many days could otherwise pass until its rollovers prune them.
+    /// Error cases:
+    /// - from `V114`, more observations than `MAX_BENCHMARK_RATES`
+    pub(crate) fn check_benchmark_observations(&self, history: &BenchmarkHistory) -> Result<(), String> {
+        if self.protocol_version < ProtocolVersion::V114 {
+            return Ok(());
+        }
+        let observations = history.values().map(BTreeMap::len).sum();
+        check_count("benchmark observations kept", observations, MAX_BENCHMARK_RATES)
     }
 
     /// From V46, checks a signed undated rate as an observation dated today, as `SetBenchmarkRate`
@@ -210,12 +251,19 @@ impl Engine {
 
     /// Keeps predecessors for unpaid rollovers and any local date a future calendar can select.
     pub(crate) fn prune_benchmark_history(&mut self, date: NaiveDate) {
+        let mut history = std::mem::take(&mut self.benchmark_history);
+        self.prune_history(&mut history, date);
+        self.benchmark_history = history;
+    }
+
+    /// `prune_benchmark_history` on `histories`.
+    fn prune_history(&self, histories: &mut BenchmarkHistory, date: NaiveDate) {
         // Monotone engine time and the offset bound protect future calendars; `date` protects catch-up.
         let earliest_future_date = DateTime::from_timestamp_millis(self.now - MAX_WESTWARD_OFFSET_MS)
             .expect("engine timestamps fit chrono")
             .date_naive();
         let date = date.min(earliest_future_date);
-        for history in self.benchmark_history.values_mut() {
+        for history in histories.values_mut() {
             if let Some((&last, _)) = history.range(..=date).next_back() {
                 *history = history.split_off(&last);
             }
@@ -296,6 +344,7 @@ pub fn business_days(from: NaiveDate, to: NaiveDate) -> i64 {
 
 /// The state the operator worker reads before fetching a restart's missing history.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct BenchmarkState {
     pub next_rollover: Option<Millis>,
     pub rollover: Option<crate::params::Rollover>,

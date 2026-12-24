@@ -14,6 +14,7 @@ pub const ACTIVATION_LEVEL: usize = 2;
 
 /// A stress level's loss threshold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LossTrigger {
     pub level: usize,

@@ -61,6 +61,7 @@ pub struct TokenUnits(pub u128);
 
 /// The schedule the operator's initialisation records once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EmissionSchedule {
     /// When period 0 starts, in sequenced epoch milliseconds. Never earlier than the
@@ -72,6 +73,7 @@ pub struct EmissionSchedule {
 
 /// Emissions once initialised: the schedule, the open period, and what finalised periods did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Emissions {
     pub schedule: EmissionSchedule,
     /// The period losses accrue to: the one the last command fell in, or 0 before the start.
@@ -118,6 +120,7 @@ impl EmissionClose {
 
 /// An account's emission ledger from `V32`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct EmissionLedger {
     /// Loss weight the account earned that no write-off has been charged against.
     pub earned: Fixed,
@@ -127,6 +130,7 @@ pub struct EmissionLedger {
 
 /// An account's realised trading result in the open period.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct PeriodResult {
     /// The sum of its fills' realised PnL in USD, liquidations included, before the profit fee, and
     /// from `V23` of the cash in lieu its positions' splits realise.

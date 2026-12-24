@@ -86,7 +86,12 @@ mod sub_accounts;
 pub use sub_accounts::sub_account_key;
 // From `V95`, the senior notes.
 mod notes;
+// From `V114`, the collections that move out of the remaining-state leaf.
+mod relaid;
+mod relayout;
 pub use notes::{note_holding_key, note_redemption_key};
+pub use relaid::Relaid;
+pub use relayout::RelayoutCursor;
 pub use volume::volume_key;
 pub(crate) mod state;
 pub use state::{CommitInputs, RootDelta, RootWork, TreeEvent};

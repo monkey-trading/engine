@@ -28,6 +28,7 @@ use crate::Fixed;
 use crate::command::Command;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis};
 
@@ -158,6 +159,7 @@ impl Engine {
             }
         }
         self.prune_binary_models();
+        self.prune_binary_state();
     }
 
     /// From `V109`, marks `markets`, the strikes of an expiry past, at what a yes contract of each pays: 1 when the
@@ -196,6 +198,7 @@ impl Engine {
             .collect();
         for id in held {
             self.binaries.models.remove(&id);
+            self.record_relaid(Relaid::Model(id));
         }
     }
 

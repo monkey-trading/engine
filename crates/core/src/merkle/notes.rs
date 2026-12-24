@@ -29,6 +29,7 @@ const NOTE_REDEMPTION: u8 = 42;
 
 /// What the notes' market leaf's state hash covers.
 #[derive(Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 struct NotesRest<'a> {
     terms: &'a NoteTerms,
     #[serde(skip_serializing_if = "Option::is_none")]

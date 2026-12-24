@@ -19,6 +19,7 @@ const MAX_TENTH_BPS: i64 = 100_000;
 /// A size spread band: its rate applies to the slice of position notional (USD) from the band
 /// before's bound up to `up_to`. `up_to: None` means unbounded and must be last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(try_from = "SpreadTierEncoding", into = "SpreadTierEncoding")]
 pub struct SpreadTier {
     pub up_to: Option<Fixed>,
@@ -30,6 +31,7 @@ pub struct SpreadTier {
 /// How a band is written: its rate in whole bps (`bps`) before `V52`, and in tenths of a bp
 /// (`tenth_bps`) from it.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct SpreadTierEncoding {
     #[serde(default)]

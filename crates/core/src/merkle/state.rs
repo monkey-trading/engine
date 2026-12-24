@@ -15,7 +15,10 @@ use alloy_primitives::B256;
 use sha3::{Digest, Keccak256};
 
 mod globals;
+#[cfg(all(test, feature = "bounds"))]
+pub(crate) use globals::globals_schema;
 mod leaves;
+mod rest;
 mod touched;
 use crate::engine::{Engine, Markout};
 use crate::merkle::tree::{LeafUpdate, StateTree, TermsInput};
@@ -222,9 +225,10 @@ impl Engine {
         self.changed_key_count()
     }
 
-    /// How many keys of that record a part takes: all but the markets', which wait for the root.
+    /// How many keys of that record a part takes: all but the markets' and, from `V114`, the entries in leaves of their
+    /// own (`merkle::relaid`), which wait for the root.
     pub fn root_part_backlog(&self) -> usize {
-        self.changed_key_count() - self.markets.touched_len()
+        self.changed_key_count() - self.markets.touched_len() - self.changed.relaid.len()
     }
 
     /// What a protocol version change asks of a detached tree's owner before any later leaf write,

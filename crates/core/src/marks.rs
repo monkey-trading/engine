@@ -2,6 +2,7 @@
 //! at its index from them.
 
 use crate::Fixed;
+use crate::bounds::{MAX_QUOTE_SOURCES, check_quotes};
 use crate::corporate::Adjustment;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
@@ -26,11 +27,15 @@ impl Engine {
     /// From `V12`, a quote stamped ahead is stored as stamped at the sequenced time. From `V21`, a
     /// quote is refused unless its market stays open from its venue stamp to the sequenced time
     /// (`MarketState::in_session`), so no quote from outside the session it prices ever counts.
+    /// From `V114` a price with more quotes, or a source's name or contract's code longer, than its cap stores
+    /// none, and a quote from a new source the market has no room for, once the quotes past its freshness window have
+    /// given theirs up, is refused (`bounds`).
     /// Returns whether the market is listed.
     pub(crate) fn store_quotes(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Events) -> bool {
         let now = self.now;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
         let v21 = self.protocol_version >= ProtocolVersion::V21;
+        let v114 = self.protocol_version >= ProtocolVersion::V114;
         let pending_split = self
             .corporate_actions
             .values()
@@ -57,6 +62,11 @@ impl Engine {
             let kind = if market.spec.option.is_some() { "an option series" } else { "a binary" };
             events.push(Event::PricesRejected { market: market_id, reason: format!("{kind} takes no venue quotes") });
             return false;
+        }
+        // From `V114` a price past a cap stores none of its quotes, and its refusal names the cap alone (`bounds`).
+        if v114 && let Err(reason) = check_quotes(quotes) {
+            events.push(Event::PricesRejected { market: market_id, reason });
+            return true;
         }
         for quote in quotes {
             if pending_split.is_some_and(|(close, open)| now >= close || quote.ts >= open) {
@@ -93,6 +103,7 @@ impl Engine {
             if market.rolled_off(quote.contract.as_deref()) {
                 continue;
             }
+            let max_age_ms = market.spec.price_rules.max_age_ms;
             let Some(held) = market.quotes_for_mut(quote.contract.as_deref()) else {
                 let contract = quote.contract.as_deref().unwrap_or("none");
                 let reason =
@@ -102,6 +113,15 @@ impl Engine {
             };
             // A stored quote stamped after the sequenced time does not count yet, so it never holds
             // back a replacement.
+            if v114 && !held.contains_key(&quote.source) && held.len() >= MAX_QUOTE_SOURCES {
+                // A quote older than the freshness window never counts again, so it gives its place up.
+                held.retain(|_, old| old.ts >= now.saturating_sub(max_age_ms));
+                if held.len() >= MAX_QUOTE_SOURCES {
+                    let reason = format!("a market holds quotes from at most {MAX_QUOTE_SOURCES} sources a contract");
+                    events.push(Event::PricesRejected { market: market_id, reason });
+                    continue;
+                }
+            }
             if held.get(&quote.source).is_none_or(|old| quote.ts >= old.ts || old.ts > now) {
                 held.insert(quote.source.clone(), quote);
             }

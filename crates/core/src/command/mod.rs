@@ -38,6 +38,7 @@ pub use multi::*;
 pub use requests::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     /// The account's signed professional or eligible-client declaration, from V24, with the API's
@@ -282,6 +283,7 @@ pub enum Command {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum AdminCommand {
     /// Node-only activation with legacy EVM credits reconstructed from the verified public log.
@@ -430,6 +432,7 @@ pub enum AdminCommand {
 /// An admin command with the operator's signature, nonce, and expiry, as `engine admin` signs and
 /// posts it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AdminRequest {
     pub command: AdminCommand,
@@ -437,6 +440,7 @@ pub struct AdminRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct Sequenced {
     pub seq: u64,
     pub ts: Millis,
@@ -444,6 +448,7 @@ pub struct Sequenced {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct OrderRequest {
     pub account: AccountId,

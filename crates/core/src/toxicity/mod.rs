@@ -69,6 +69,7 @@ pub const MARKOUT_FLOOR_BPS: RangeInclusive<Fixed> =
 /// A score tier: from `min_score` standard errors up, `extra_spread_bps` on every fill but a
 /// close-out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ScoreTier {
     pub min_score: Fixed,
@@ -77,6 +78,7 @@ pub struct ScoreTier {
 
 /// An account's score as of a decay step: the decayed sums the score and its weight cap read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToxicityScore {
     /// `E`: the decayed sum of each scored fill's weight times its markout, in USD standard errors.
@@ -93,6 +95,7 @@ pub struct ToxicityScore {
 
 /// An account's score as the account read gives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct ToxicityStanding {
     /// `E / sqrt(W2)`, rounded down; zero with no weight.
     pub score: Fixed,
@@ -106,6 +109,7 @@ pub struct ToxicityStanding {
 
 /// The protocol's scoring constants, for the parameters read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct ScoreRules {
     pub horizon_ms: Millis,
     pub half_life_ms: Millis,

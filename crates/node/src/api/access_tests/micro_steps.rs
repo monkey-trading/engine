@@ -1,14 +1,15 @@
 //! The micro-steps dev scenario (`scripts/dev-micro-steps.sh`): a dev node on deterministic time trades through a
-//! MONKEY period with 2,000 accounts, refuses a multi-order and a malformed quote naming a 200 KiB source, and
+//! MONKEY period with 2,000 accounts, refuses a multi-order and a quote naming a 200 KiB source at its cap, and
 //! `engine replay --micro-steps` runs every command of its log again unit by unit, as a replay dispute dissects
 //! it, to the events, entry digests and checkpoint roots the log holds; claims inside the period close and the
 //! multi-order agree when computed twice.
 
 use std::collections::BTreeMap;
 
+use engine_core::bounds::MAX_SOURCE_NAME_BYTES;
 use engine_core::command::{AdminCommand, Sequenced};
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
-use engine_core::machine::{Claim, EVENT_BYTES_PER_UNIT};
+use engine_core::machine::Claim;
 use engine_core::types::MarketId;
 
 use super::batch::multi::{leg, multi_until, next_nonce, types};
@@ -55,7 +56,7 @@ async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
     let close = last_seq(&node).await;
 
     println!(
-        "==> 3. a multi-order whose ETH-USD leg slips is refused, and a quote naming a 200 KiB source is malformed"
+        "==> 3. a multi-order whose ETH-USD leg slips is refused, and a quote naming a 200 KiB source is refused at its cap"
     );
     let first = &clients[0];
     let slipping = vec![leg(1, Side::Buy, "0.001", 99900), leg(2, Side::Sell, "1", 4000)];
@@ -68,8 +69,8 @@ async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
     let source: String = (0..200 * 1024).map(|i| char::from(b'a' + (i * 7 % 26) as u8)).collect();
     let quote = SourceQuote { source: source.clone(), mid: "99900".parse().unwrap(), ts: -1, contract: None };
     let events = node.state.submit(Command::Prices { market: BTC, quotes: vec![quote] }).await.unwrap();
-    let reason = format!("malformed quote from {source}");
-    assert!(events.contains(&Event::PricesRejected { market: BTC, reason }), "the quote is refused as malformed");
+    let reason = format!("a quote source's name is over {MAX_SOURCE_NAME_BYTES} bytes");
+    assert!(events.contains(&Event::PricesRejected { market: BTC, reason }), "the quote is refused at its cap");
     let malformed = last_seq(&node).await;
     // A checkpoint after the last command, so the replay checks a root past every case.
     node.state.submit(Command::Tick).await.unwrap();
@@ -84,7 +85,7 @@ async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
     let total: u64 = stepped.values().map(|command| command.units).sum();
     println!("    {commands} commands in {total} units");
     for (name, seq) in
-        [("the period close", close), ("the refused multi-order", multi), ("the malformed quote", malformed)]
+        [("the period close", close), ("the refused multi-order", multi), ("the quote past its cap", malformed)]
     {
         let command = &stepped[&seq];
         let (units, read, drains) = (command.units, command.largest_read, command.drains);
@@ -93,8 +94,8 @@ async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
         );
     }
     assert!(stepped[&close].units > 2 * u64::from(ACCOUNTS), "the close weighs and allocates one account a unit");
-    let streamed = (200 * 1024 / EVENT_BYTES_PER_UNIT) as u64 - 1;
-    assert!(stepped[&malformed].drains >= streamed, "the malformed quote's 200 KiB event streams 64 KiB a unit");
+    // The refusal echoes none of the source, so its event fits a unit.
+    assert_eq!(stepped[&malformed].drains, 0, "the refusal of a quote past its cap streams no event bytes");
 
     println!("==> 5. claims inside the period close and the multi-order agree when computed twice");
     let entries: Vec<CommandEntry> = node

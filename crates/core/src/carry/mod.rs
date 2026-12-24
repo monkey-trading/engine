@@ -55,6 +55,7 @@ pub const MAX_CARRY_ENTRIES: usize = 128;
 /// The checkpoint a carried genesis carries from: the source log's custody chain and vault, which its client
 /// auth records, and the seq and state root of its checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CarrySource {
     pub chain_id: u64,
@@ -65,6 +66,7 @@ pub struct CarrySource {
 
 /// One part of a carried genesis, as `AdminCommand::CarryState` carries it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "part", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CarryPart {
     /// First: the source, and its remaining-state leaf as the JSON its value hashes, with the leaf's siblings.
@@ -86,6 +88,7 @@ pub enum CarryPart {
 
 /// An account's entitlement or stake in base units, with its leaf's siblings in the source root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CarriedBalance {
     pub account: AccountId,
@@ -95,6 +98,7 @@ pub struct CarriedBalance {
 
 /// An award as the source holds it under `id`, with its leaf's siblings in the source root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CarriedAward {
     pub id: u64,
@@ -104,6 +108,7 @@ pub struct CarriedAward {
 
 /// The proof that a key has no leaf: the place it would take is empty, or holds `other`, a leaf of another key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AbsenceProof {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +119,7 @@ pub struct AbsenceProof {
 /// `StateCarried`: a carried genesis applied in full, with what it carried: the accounts holding an entitlement
 /// or a stake, the totals entitled and staked, and the number of awards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct StateCarried {
     pub source: CarrySource,
     pub accounts: u64,
@@ -124,6 +130,7 @@ pub struct StateCarried {
 
 /// Where a carried genesis has reached between `Begin` and `End`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CarryStage {
     Begun,
@@ -137,6 +144,7 @@ pub enum CarryStage {
 /// A carried genesis between `Begin` and `End`: the source, what of it `End` takes and checks against, and what
 /// the parts have carried so far. Held in the remaining-state leaf until `End`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CarryProgress {
     pub source: CarrySource,

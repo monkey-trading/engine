@@ -108,6 +108,9 @@ rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto
 # The memory-hard key derivation that encrypts the operator's ML-DSA-65 key file under its passphrase, with AWS-LC's
 # AES-256-GCM (`admin::pq_file`); `engine admin` alone uses it.
 scrypt = { version = "0.12", default-features = false }
+# The shape of every state leaf and command, which `engine-core`'s bounds test walks for a collection or string with
+# no stated bound (`engine-core`'s `bounds` feature, on in its tests alone).
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std", "chrono04"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The SEV-SNP guest's derived key and its own report, which seal the enclave's keys to its launch

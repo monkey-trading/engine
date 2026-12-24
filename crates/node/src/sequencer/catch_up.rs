@@ -11,10 +11,11 @@
 //! mass event's or the refusal's events sit in the `Tick`'s entry and the client's reply holds only its own.
 
 use anyhow::{Result, bail};
+use engine_core::bounds::check_command_bytes;
 use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::types::Millis;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::sequencer::required::runs_alone;
 use crate::sequencer::{Sequencer, Stamped};
@@ -24,12 +25,22 @@ impl Sequencer {
     /// `None`, with nothing logged, when a detected rollback froze sequencing, or the liveness rule's
     /// fence closed, while the request was admitted: the remaining ticks and the command itself are
     /// refused, like an unadmitted stamp.
+    /// A command whose canonical encoding could pass `MAX_COMMAND_BYTES` is refused the same way, under Warning
+    /// `command_too_large`: the tools that build commands split or refuse one first, so only a fault in one reaches here.
     /// Error cases:
     /// - as `stamp_once`
     /// - the engine defers a command although the catch-up was drained, which means the engine's
     ///   deferral and `Engine::catch_up_pending` disagree
     pub(super) fn stamp(&mut self, ts: Millis, cmd: Command) -> Result<Option<Stamped>> {
         if self.stopped() {
+            return Ok(None);
+        }
+        if let Err(reason) = check_command_bytes(&cmd) {
+            // Its kind, and an admin command's action, the tags its canonical JSON carries, name what sent it.
+            let tags = serde_json::to_value(&cmd).ok();
+            let tag = |name: &str| tags.as_ref().and_then(|tags| tags.get(name)?.as_str().map(str::to_owned));
+            let (kind, action) = (tag("type").unwrap_or_default(), tag("action").unwrap_or_default());
+            warn!(alert = "command_too_large", kind, action, "{reason}; refused before sequencing");
             return Ok(None);
         }
         let snapshot = cmd.is_benchmark_batch();

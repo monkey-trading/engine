@@ -51,6 +51,29 @@ fn replay_refuses_a_tampered_root_or_a_misplaced_checkpoint() {
 }
 
 #[test]
+fn from_v114_replay_refuses_an_entry_whose_command_passes_the_size_cap() {
+    let text = "x".repeat(engine_core::bounds::MAX_COMMAND_BYTES);
+    let notice = |seq| {
+        let cmd = Command::Admin(AdminCommand::SetNotice { text: text.clone() });
+        LogEntry::Command(CommandEntry { seal: None, sequenced: Sequenced { seq, ts: 0, cmd }, events: None })
+    };
+    // An earlier version's log took a command of any size: it replays, to the tail no checkpoint covers.
+    let before = replay(&[tick(0), notice(1)]).err().map(|err| format!("{err:#}"));
+    assert!(before.as_deref().is_none_or(|err| !err.contains("is malformed")), "{before:?}");
+    let cfg = crate::test_support::dev_config();
+    let (auth, operator) = (cfg.client_auth().unwrap(), cfg.operator().unwrap());
+    let genesis = crate::sequencer::genesis::sequenced_genesis(&auth, operator, Vec::new(), 0);
+    let mut log: Vec<LogEntry> = genesis
+        .into_iter()
+        .map(|sequenced| LogEntry::Command(CommandEntry { seal: None, sequenced, events: None }))
+        .collect();
+    let seq = log.len() as u64;
+    log.push(notice(seq));
+    let err = replay(&log).err().unwrap();
+    assert!(format!("{err:#}").contains(&format!("seq {seq} is malformed")), "{err:#}");
+}
+
+#[test]
 fn replay_refuses_a_gap_in_the_log() {
     let err = replay(&[tick(0), tick(2)]).err().unwrap();
     assert!(format!("{err:#}").contains("applying seq 2"), "{err:#}");

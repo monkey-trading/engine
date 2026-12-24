@@ -39,6 +39,7 @@ const WINDOW: i64 = WINDOW_MS / GRID_MS;
 
 /// A market's sampled index changes over the trailing hour.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MarkoutSpread {
     /// The grid point last sampled, and the index the market had there; `None` when it had none.

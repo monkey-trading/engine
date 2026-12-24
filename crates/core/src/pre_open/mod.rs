@@ -42,6 +42,7 @@ pub const MAX_PRE_OPEN_WINDOW_MS: Millis = 24 * 60 * 60 * 1000;
 
 /// How long a market's pre-open window runs: after a rollback, and before an open of its session, ending at it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PreOpenWindows {
     pub rollback_ms: Millis,
@@ -52,6 +53,7 @@ pub struct PreOpenWindows {
 /// until its reopening, the first stamp from `until` at which it is in its session and has an index. A window that
 /// another extends keeps its `from`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PreOpen {
     pub from: Millis,

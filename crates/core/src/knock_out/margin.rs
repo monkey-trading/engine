@@ -19,6 +19,7 @@ use crate::types::{AccountId, MarketId};
 
 /// What a knock-out order would pay and hold back, as the trader sees it before placing it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct KnockOutPreview {
     /// The level the order names.
     pub level: Fixed,
@@ -30,6 +31,7 @@ pub struct KnockOutPreview {
 
 /// A knock-out position as its holder sees it: its level, what it pays if the level fires and what it can lose, in USD.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct KnockOutStanding {
     pub level: Fixed,
     /// The premium the position pays if its level fires, held back from free margin until then.

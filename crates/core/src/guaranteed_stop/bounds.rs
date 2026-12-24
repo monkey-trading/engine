@@ -6,6 +6,7 @@ use crate::engine::Engine;
 use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::listing_bounds::{LaunchBands, ListingNotice};
 use crate::market::MarketSpec;
+use crate::merkle::Relaid;
 use crate::params::{MAX_RATE_BPS, ProtocolParams};
 use crate::protocol::ProtocolVersion;
 
@@ -158,6 +159,7 @@ impl Engine {
             && let Some(launch) = self.operator_bounds.launch_bands.get_mut(&spec.id)
         {
             launch.guaranteed_stop = with_launch_distances(launch.guaranteed_stop, spec.guaranteed_stop);
+            self.record_relaid(Relaid::MarketBounds(spec.id));
         }
     }
 }

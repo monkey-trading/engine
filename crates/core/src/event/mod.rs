@@ -26,6 +26,7 @@ pub(crate) use sink::{Earlier, Events, Group};
 
 /// Engine outputs. Clients and the custody layer act on events; they never read state directly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     CorporateActionScheduled {
@@ -317,6 +318,11 @@ pub enum Event {
     },
     AdminApplied,
     AdminRejected {
+        reason: String,
+    },
+    /// From `V114`, a command refused before it acted because an input passes its size cap (`bounds`): `reason` names
+    /// the cap and echoes none of the input.
+    InputRefused {
         reason: String,
     },
     /// From `V19`, an account's share of a finalised emission period: `weight` is its eligible
