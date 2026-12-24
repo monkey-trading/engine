@@ -250,14 +250,15 @@ impl LiveReplay {
         &self.replay.engine
     }
 
+    /// The state root of the entries applied so far, for a test that compares replicas.
+    #[cfg(test)]
+    pub(crate) fn state_root(&mut self) -> [u8; 32] {
+        self.replay.engine.state_root()
+    }
+
     /// The `TurnTaken` commands and mirrored reassignments the entries applied so far record.
     pub(crate) fn takings(&self) -> &crate::log_check::Takings {
         &self.replay.takings
-    }
-
-    /// The state root of the entries applied so far.
-    pub(crate) fn state_root(&mut self) -> [u8; 32] {
-        self.replay.engine.state_root()
     }
 
     /// The seq of the last command applied.
@@ -290,14 +291,15 @@ impl LiveReplay {
     /// holds no checkpoint entry there: the vault's latest checkpoint a promotion fixed may be one the
     /// outgoing key posted while no member received its entry (#595). It names the last command's
     /// sealer, the key that signed the vault's checkpoint if there is one, and the state root computed
-    /// now, so it anchors only a start whose vault checkpoint is at this seq with this root, and is kept
-    /// past the retention window, as a checkpoint entry is, when `keep` names its seq.
+    /// now beside the last checkpoint entry's version (`tip_root`), so it anchors only a start whose vault
+    /// checkpoint is at this seq with this root, and is kept past the retention window, as a checkpoint
+    /// entry is, when `keep` names its seq.
     pub(crate) fn capture_tip(&mut self) {
         let (Some(seq), Some(signer)) = (self.last_seq(), self.replay.last_sealer()) else { return };
         if self.checkpoints.contains_key(&seq) {
             return;
         }
-        let root = B256::from(self.replay.engine.state_root());
+        let root = self.tip_root();
         let checkpoint = crate::sequencer::replay::unheld::unheld(seq, root, signer, self.replay.domain);
         let engine = &self.replay.engine;
         self.retained.checkpoint(&checkpoint);

@@ -26,6 +26,11 @@ const RECORD: &str = "rollback.json";
 /// replica (`named_rollback`): a record that still names none never stands.
 const ROOT_UNKNOWN: B256 = B256::ZERO;
 
+/// Whether `rollback` is a promotion's cut that names no root: one whose start never took it up, which never stands.
+pub(crate) fn unnamed(rollback: &Rollback) -> bool {
+    rollback.checkpoint_root == ROOT_UNKNOWN
+}
+
 /// The rollback cutting the log in `dir` back to the checkpoint `to` names makes: that checkpoint, and the sequenced
 /// time from its command's stamp to the stamp of the last command after it, which the cut drops; `None` when it
 /// drops no command. Read from the checkpoint's command on, as a takeover's cut is decided
@@ -155,7 +160,7 @@ pub(crate) enum Standing {
     /// activation, a genesis): it describes the cut this log came from.
     Stands,
     /// The log holds its anchor as `Stands` describes and has gone on past it without recording it, as when the
-    /// resumption came under a version that records none.
+    /// resumption came under a version that records none, or no longer holds the anchor's segment on this host.
     Overtaken,
     /// The log holds no anchor `Stands` describes, or the command there has another stamp.
     Refused,
@@ -163,15 +168,16 @@ pub(crate) enum Standing {
 
 /// How `rollback` stands against the log in `dir`: whether the log holds its checkpoint at its seq and root, or, where
 /// it holds none at that seq, as after a promotion's cut, a `pq` seal there and a root, the command there stamped at
-/// its start, and what follows it.
+/// its start, and what follows it. A record that stands has its anchor at the log's tip, in the segment the local
+/// window never removes, so a log whose segments on this host start after the anchor has gone on past it.
 /// Error cases:
-/// - the log cannot be read from the checkpoint's command on
+/// - the log cannot be read from the checkpoint's command on, but for a segment no longer on this host
 pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Result<Standing> {
     let (mut stamped, mut only_admin) = (false, true);
     // Whether the log holds a checkpoint at the seq, and one at its root; whether it holds a seal there.
     let (mut checkpoint, mut root_held, mut sealed) = (false, false, false);
     let root = rollback.checkpoint_root.to_string();
-    SegmentedLog::open_from(dir, Offset::start_of(rollback.checkpoint_seq), |entry| {
+    let read = SegmentedLog::open_from(dir, Offset::start_of(rollback.checkpoint_seq), |entry| {
         match entry {
             LogEntry::Command(command) if command.sequenced.seq == rollback.checkpoint_seq => {
                 stamped = command.sequenced.ts == rollback.from_ms;
@@ -186,7 +192,11 @@ pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Resu
             _ => {}
         }
         Ok(())
-    })?;
+    });
+    match read {
+        Err(e) if e.is::<crate::log::NotLocal>() => return Ok(Standing::Overtaken),
+        read => drop(read?),
+    }
     // A checkpoint at the seq holds the record to its root; without one, a promotion's cut, a seal and a root stand.
     let anchored = if checkpoint { root_held } else { sealed && rollback.checkpoint_root != ROOT_UNKNOWN };
     Ok(match (stamped && anchored, only_admin) {
