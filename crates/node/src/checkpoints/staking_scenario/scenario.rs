@@ -236,6 +236,7 @@ impl Scenario {
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         };
         let parent = match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
             Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },

@@ -47,6 +47,7 @@ impl Scenario {
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         };
         let custody = self.custody();
         let minter_schedule = crate::custody::minter::read(&custody, self.minter).await.unwrap();

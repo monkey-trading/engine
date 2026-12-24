@@ -89,6 +89,7 @@ fn a_promotion_carried_into_a_drawn_turn_takes_it_on_the_starts_generations() {
         at: 0,
         block: 0,
         carried: turn,
+        struck: false,
     };
     generations.send_replace(promotion.generations());
     seq.sequence(Command::Tick).unwrap().expect("admitted");

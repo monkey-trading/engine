@@ -21,6 +21,7 @@ mod rpc;
 pub(crate) mod setup;
 pub(crate) mod signature;
 pub(crate) mod store;
+pub(crate) mod strikes;
 mod times;
 pub(crate) use rpc::{CheckpointRpc, Superseded, Takeover};
 pub use times::CheckpointTimes;
@@ -239,6 +240,8 @@ pub(crate) struct Poster<R> {
     pub episodes: crate::episodes::Episodes,
     /// The relayer's gas balance, watched when `[checkpoints.relayer_gas]` is set.
     pub relayer_gas: Option<RelayerGas>,
+    /// Set once a strike retires this node's signer (`strikes`), which the API reads to admit no client request.
+    pub struck: crate::limits::StrikeFreeze,
 }
 
 impl<R: CheckpointChain> Poster<R> {
@@ -336,6 +339,7 @@ impl<R: CheckpointChain> Poster<R> {
         let mut timer = interval(self.retry);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut gas_read: Option<tokio::time::Instant> = None;
+        let mut strikes = None;
         loop {
             tokio::select! {
                 work = rx.recv(), if queued.len() < 64 => match work {
@@ -348,6 +352,7 @@ impl<R: CheckpointChain> Poster<R> {
                         gas_read = Some(tokio::time::Instant::now());
                         self.check_relayer_gas().await;
                     }
+                    self.watch_strikes(&mut strikes).await;
                     let work = queued.front().or(latest.as_ref());
                     let Some(work) = work else { continue };
                     let registered = self.registry.as_ref().map(|registry| registry.lock()

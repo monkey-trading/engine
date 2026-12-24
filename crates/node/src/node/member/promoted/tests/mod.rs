@@ -41,6 +41,7 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
         at: 0,
         block: 0,
         carried: 20_400,
+        struck: false,
     };
     assert_eq!(missing(replica, &promotion), None, "both prefixes held");
     let ahead = Promotion { head_seq: last + 3, ..promotion };
@@ -54,6 +55,52 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
     assert!(missing(replica, &later).unwrap().contains("up to the vault's latest checkpoint"));
     let none = Promotion { head_seq: 0, checkpoint_seq: 0, ..promotion };
     assert_eq!(missing(replica, &none), None, "a first epoch with no head and no checkpoint fixes nothing");
+}
+
+/// A promotion past a struck epoch cuts the copy back to the checkpoint it fixed, which the copy must hold at its
+/// root, and refuses a strike that left the vault no checkpoint.
+#[tokio::test]
+async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() {
+    let dir = scratch_dir("promoted-struck");
+    let node = TestSequencer::start(&dir, 1024);
+    for _ in 0..12 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let follower = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    let replica = follower.replica();
+    let checkpoint = replica.last_checkpoint().cloned().expect("the log holds a checkpoint");
+    assert!(replica.last_seq() > Some(checkpoint.seq), "commands follow the checkpoint");
+    let promotion = Promotion {
+        turn: 20_400,
+        position: 1,
+        signer_epoch: 3,
+        generation: 9,
+        head_seq: 0,
+        head_link: B256::ZERO,
+        checkpoint_seq: checkpoint.seq,
+        checkpoint_root: checkpoint.root.parse().unwrap(),
+        at: 0,
+        block: 0,
+        carried: 20_400,
+        struck: true,
+    };
+    let fixed = struck_cut(replica, &promotion).unwrap();
+    assert_eq!((fixed.seq, fixed.root.as_str()), (checkpoint.seq, checkpoint.root.as_str()));
+    assert_eq!(fixed.signer, signer);
+    let other = Promotion { checkpoint_root: B256::repeat_byte(0xee), ..promotion };
+    assert!(struck_cut(replica, &other).unwrap_err().to_string().contains("lacks the checkpoint"));
+    let none = Promotion { checkpoint_seq: 0, checkpoint_root: B256::ZERO, ..promotion };
+    assert!(struck_cut(replica, &none).unwrap_err().to_string().contains("no checkpoint"));
+    // The cut keeps the rollback first, then drops every command after the checkpoint.
+    drop(follower);
+    crate::standby::keep_rollback(&dir, &fixed).unwrap();
+    crate::standby::cut_marked(&dir, &fixed).unwrap();
+    let rollback = crate::standby::kept_rollback(&dir).unwrap().expect("the cut drops commands");
+    assert_eq!(rollback.checkpoint_seq, checkpoint.seq);
+    let reopened = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    assert_eq!(reopened.replica().last_seq(), Some(checkpoint.seq));
 }
 
 /// Setting a removed promotion's history aside records its phase first and moves the record last, so
@@ -210,6 +257,7 @@ const PROMOTION: Promotion = Promotion {
     at: 0,
     block: 0,
     carried: 20_400,
+    struck: false,
 };
 
 /// A promotion trusts a clean head only under a key an expectation confirmed: a replica that took the outgoing signer's

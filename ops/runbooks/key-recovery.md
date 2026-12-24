@@ -96,6 +96,9 @@ days remain, the owner decides whether to start the installation anyway or to le
    multisig transaction. Afterwards, `cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC`
    prints `0x0000000000000000000000000000000000000000`.
 
+   A proven strike of the signer's checkpoints retires the signer by itself, so the guardian need not make
+   this call in that case. Follow [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck).
+
 2. **If the key may be exposed, pause withdrawals.** `pauseWithdrawals()` stops the claims of
    authorisations already issued. The pause lasts seven days, and the guardian cannot extend it. The
    timelock renews it with `setPauses`.

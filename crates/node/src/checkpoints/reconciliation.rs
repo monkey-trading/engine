@@ -228,6 +228,9 @@ impl<R: CheckpointChain> Poster<R> {
             Some((seq, _)) if *seq > cp.seq => {
                 return Err(Conflict("vault advanced beyond the local checkpoint").into());
             }
+            // A retired signer posts nothing, wherever the vault's latest checkpoint is: a strike that retired it
+            // moved that checkpoint back behind this node's own, which no later checkpoint of this key extends.
+            _ if state.signer_retired() => debug!("checkpoint not posted: the vault's signer is retired"),
             _ => {
                 if cp.signer.parse::<engine_core::types::AccountId>()? != self.signer {
                     return Err(Conflict("unposted checkpoint signer differs from the authorized vault signer").into());
@@ -252,9 +255,7 @@ impl<R: CheckpointChain> Poster<R> {
                     );
                     return Err(Conflict("signed parent differs from the latest vault checkpoint").into());
                 }
-                if state.signer_retired() {
-                    debug!("checkpoint not posted: the vault's signer is retired");
-                } else if self.withholds(known).await? {
+                if self.withholds(known).await? {
                     // The finalized vault diverges from the ledger: a new root would let
                     // distribution claims drain a vault the ledger says is short. Skip the post;
                     // the finalized read below still returns the verdict, so a repaired vault

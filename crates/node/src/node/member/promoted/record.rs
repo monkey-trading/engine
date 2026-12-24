@@ -46,6 +46,9 @@ pub(crate) struct Record {
     /// What the promotion's history is being set aside: a start finishes that first.
     #[serde(default)]
     pub quarantining: bool,
+    /// Whether a strike struck the outgoing epoch, so the start went on from the checkpoint the promotion fixed.
+    #[serde(default)]
+    pub struck: bool,
 }
 
 /// What the chain records of a promotion a record names.
@@ -85,6 +88,7 @@ impl Record {
             at,
             block,
             carried: _,
+            struck,
         } = promotion;
         Self {
             candidate,
@@ -102,6 +106,7 @@ impl Record {
             from_seq,
             reorged: false,
             quarantining: false,
+            struck,
         }
     }
 
@@ -119,6 +124,7 @@ impl Record {
             at: self.at,
             block: self.block,
             carried: self.turn,
+            struck: self.struck,
         }
     }
 

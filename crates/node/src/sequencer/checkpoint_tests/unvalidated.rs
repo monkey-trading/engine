@@ -247,6 +247,7 @@ pub(super) async fn worker_status(mut work: Work, comparison: Comparison) -> (Op
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     };
     let (work_tx, work_rx) = mpsc::channel(4);
     let (tx, mut rx) = mpsc::channel(4);

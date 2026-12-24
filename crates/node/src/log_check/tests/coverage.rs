@@ -30,6 +30,7 @@ async fn an_own_check_counts_only_when_the_read_covers_a_checkpoint_older_than_e
         at: 0,
         block: 0,
         carried: 12,
+        struck: false,
     };
     let promoted = crate::node::log_check::read_promoted(&schedule, &recorded, Some(head(20)), &promotion);
     let promoted = promoted.await.unwrap();

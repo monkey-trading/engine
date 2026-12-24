@@ -309,6 +309,7 @@ async fn connect_with(
             balance_eth: metrics.checkpoint_relayer_balance_eth.clone(),
             low: Default::default(),
         }),
+        struck: Default::default(),
     };
     let (tx, rx) = mpsc::channel(64);
     Ok(Some(Setup {

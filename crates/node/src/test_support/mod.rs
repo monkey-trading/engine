@@ -457,5 +457,6 @@ pub fn poster<R>(chain: R, domain: crate::log::CheckpointDomain, signer: Account
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     }
 }

@@ -281,6 +281,14 @@ pub(crate) trait CheckpointChain: Send + Sync {
         Ok(false)
     }
 
+    /// The strikes the vault's checkpoint store recorded from block `from`, or from shortly before the latest block
+    /// when it is none, and the block to read from next (`strikes::Strikes`). A chain with no store records none.
+    /// Error cases:
+    /// - the chain cannot be read, or a strike's log does not decode
+    async fn strikes(&self, from: Option<u64>) -> anyhow::Result<crate::checkpoints::strikes::Strikes> {
+        Ok(crate::checkpoints::strikes::Strikes { found: Vec::new(), next: from.unwrap_or(0) })
+    }
+
     /// The relayer's balance in wei at a block the custody providers agree is final, or `None` when
     /// this chain does not watch it.
     /// Error cases:

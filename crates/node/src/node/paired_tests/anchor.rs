@@ -188,6 +188,7 @@ async fn recover(cfg: &NodeConfig, finalized: &Checkpoint) -> anyhow::Result<Opt
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     };
     let mut seq_cfg = sequencer_config(&cfg.node.log_dir, watch::channel(Manifest::default()).0);
     seq_cfg.checkpoint_parent = parent;

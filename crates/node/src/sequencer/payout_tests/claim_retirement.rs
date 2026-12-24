@@ -84,6 +84,7 @@ async fn recovered_claims_retire_without_trusted_time_or_healthy_reconciliation(
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         };
         let (tx, rx) = mpsc::channel(16);
         let task = tokio::spawn(recovered.run(rx));

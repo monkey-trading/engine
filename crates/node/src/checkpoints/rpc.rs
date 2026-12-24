@@ -26,6 +26,7 @@ mod authority;
 mod chain;
 mod observation;
 mod schedule;
+mod strikes;
 mod submission;
 mod takeover;
 mod times;

@@ -12,9 +12,9 @@ use engine_core::types::Millis;
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
     assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointSignerCall, checkpointSignerPqCall,
-    in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall, revisionOfReturn,
-    scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall, standbyOfReturn,
-    turnAtCall, turnAtReturn, turnOfCall,
+    epochStruckCall, in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall,
+    revisionOfReturn, scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall,
+    standbyOfReturn, turnAtCall, turnAtReturn, turnOfCall,
 };
 use super::*;
 use crate::liveness::chain::{rotationStateCall, rotationStateReturn};
@@ -241,6 +241,7 @@ const PROMOTION: Promotion = Promotion {
     at: 0,
     block: 0,
     carried: 9,
+    struck: false,
 };
 
 // ── Helpers ──
@@ -365,6 +366,9 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
             .unwrap_or_else(|| (empty_assignment(), Vec::new()));
         let revision = revisions.get(usize::try_from(call.index)?).cloned().unwrap_or_else(no_revision);
         revisionOfCall::abi_encode_returns(&revisionOfReturn { candidate: assignment.candidate, revision })
+    } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<epochStruckCall>(data) {
+        // No strike struck an epoch in these tests.
+        epochStruckCall::abi_encode_returns(&false)
     } else {
         bail!("the fake chain does not answer this call to {to}")
     })

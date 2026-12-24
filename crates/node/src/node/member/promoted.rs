@@ -40,7 +40,6 @@ use crate::node::member::standby::Standby;
 use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Replica, Sampling};
 use crate::node::ready::{Moved, Ready, Start};
-use crate::sequencer::replay::LiveReplay;
 use crate::standby_key::chain::{Promotion, StandbyDomain};
 use crate::tee::keys::{SealedEnd, SealedIdentity};
 use crate::tee::sealing::KeyStore;
@@ -129,10 +128,43 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if let Err(e) = confirmed {
             return Err(refuse_start(standby, &promotion, e).await);
         }
+        // A struck outgoing epoch's key signed what the log does not support: the promotion goes on from the
+        // checkpoint it fixed, the vault's latest the strike left, and drops every command after it, as a takeover
+        // does, with the rollback the start records first.
+        if promotion.struck && follower.replica().last_seq() > Some(promotion.checkpoint_seq) {
+            let fixed = match struck_cut(follower.replica(), &promotion) {
+                Ok(fixed) => fixed,
+                Err(e) => return Err(refuse_start(standby, &promotion, e).await),
+            };
+            warn!(to = fixed.seq, tip = ?follower.replica().last_seq(), "the outgoing epoch was struck: the promotion goes on from the checkpoint it fixed");
+            drop((follower, stats, history, marks));
+            crate::standby::keep_rollback(&self.cfg.node.log_dir, &fixed)?;
+            crate::standby::cut_marked(&self.cfg.node.log_dir, &fixed)?;
+            (follower, stats, history, marks) =
+                match Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await {
+                    Err(e) if refused_for_good(&e) => {
+                        return Err(refuse_start(
+                            standby,
+                            &promotion,
+                            e.context("the copy cut to the fixed checkpoint"),
+                        )
+                        .await);
+                    }
+                    rebuilt => rebuilt?,
+                };
+            if follower.replica().last_seq() != Some(fixed.seq) {
+                let ended = anyhow::anyhow!(
+                    "the copy cut to the checkpoint at seq {} reads back ending at {:?}",
+                    fixed.seq,
+                    follower.replica().last_seq()
+                );
+                return Err(refuse_start(standby, &promotion, ended).await);
+            }
+        }
         // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
         // so every run end in the log stays sealed. A copy that already ends on that seal is kept whole; one with no
         // seal of the signer was refused above.
-        if let Some(clean) = provisional(follower.replica()) {
+        else if let Some(clean) = provisional(follower.replica()) {
             warn!(to = clean.seq, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
             let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
             drop((follower, stats, history, marks));
@@ -445,49 +477,10 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
     Ok(())
 }
 
-/// What the replica lacks of `promotion`'s prefixes, if anything: the outgoing epoch's latest head,
-/// matched by link, and the vault's latest accepted checkpoint, matched by root.
-pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<String> {
-    let last = replica.last_seq().unwrap_or(0);
-    if promotion.head_seq > 0 {
-        match replica.link_at(promotion.head_seq) {
-            Some(link) if link.link == promotion.head_link => {}
-            Some(link) => {
-                return Some(format!(
-                    "the head at seq {} (it holds link {} there, not {})",
-                    promotion.head_seq, link.link, promotion.head_link
-                ));
-            }
-            None if last < promotion.head_seq => {
-                return Some(format!("seqs {}..={} up to the outgoing epoch's head", last + 1, promotion.head_seq));
-            }
-            None => return Some(format!("the link at the outgoing epoch's head, seq {}", promotion.head_seq)),
-        }
-    }
-    if promotion.checkpoint_seq > 0 {
-        let root = format!("{:#x}", promotion.checkpoint_root);
-        match replica.checkpoint_at(promotion.checkpoint_seq) {
-            Some(checkpoint) if checkpoint.root.eq_ignore_ascii_case(&root) => {}
-            Some(checkpoint) => {
-                return Some(format!(
-                    "the checkpoint at seq {} (it holds root {}, not {root})",
-                    promotion.checkpoint_seq, checkpoint.root
-                ));
-            }
-            None if last < promotion.checkpoint_seq => {
-                return Some(format!(
-                    "seqs {}..={} up to the vault's latest checkpoint",
-                    last + 1,
-                    promotion.checkpoint_seq
-                ));
-            }
-            None => return Some(format!("the vault's latest checkpoint at seq {}", promotion.checkpoint_seq)),
-        }
-    }
-    None
-}
-
+mod fixed;
 mod gap;
+pub(crate) use fixed::missing;
+use fixed::struck_cut;
 mod outgoing;
 use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, restart_expects};
 mod record;

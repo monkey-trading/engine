@@ -46,6 +46,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
         at: 0,
         block: 0,
         carried: 20_400,
+        struck: false,
     };
     let sealer = MockSealer { launch_digest: DIGEST };
     let sealing = cfg.tee.sealing.as_ref().unwrap();
@@ -156,6 +157,7 @@ async fn a_promoted_start_checks_its_staking_config_against_the_contract() {
         at: 0,
         block: 0,
         carried: 1,
+        struck: false,
     };
     let sample = std::future::ready(Err(anyhow::anyhow!("the start sampled time after its staking check failed")));
     let start = crate::node::KeyStart::default();
@@ -194,6 +196,7 @@ async fn a_promoted_start_publishes_the_generation_of_the_turn_it_carries_into()
         at: 0,
         block: 0,
         carried: 20_401,
+        struck: false,
     };
     let sample = std::future::ready(Ok(sample_around(&crate::clock::SystemClock)));
     let start = crate::node::KeyStart::default();

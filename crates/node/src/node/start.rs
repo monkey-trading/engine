@@ -328,6 +328,8 @@ pub(super) async fn serve_node(
         let (samples, samples_rx) = watch::channel(sample);
         let trusted = || trusted_time::TrustedClock::new(clock.clone(), samples_rx.clone(), cfg.time.max_drift);
         let final_signer = promoted.map(|_| AccountId(key.address()));
+        // A strike that retires this node's signer stops the API admitting client requests at once.
+        let struck = checkpoint_setup.as_ref().map(|setup| setup.poster.struck.clone()).unwrap_or_default();
         liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
@@ -429,7 +431,8 @@ pub(super) async fn serve_node(
         let certificates = CertificateTask::configured(&cfg.api, tls.key, metrics, sealed)?;
         let listener =
             TcpListener::bind(cfg.node.listen).await.with_context(|| format!("binding {}", cfg.node.listen))?;
-        let limits = Arc::new(ApiLimits::new(&cfg.api).with_timing(&metrics.latency).frozen(start.frozen));
+        let limits =
+            Arc::new(ApiLimits::new(&cfg.api).with_timing(&metrics.latency).frozen(start.frozen).struck(struck));
         ticker::start_screening_refresh(access.as_ref(), &client_auth, &operator, clock, &mut tasks);
         let signing = Signing::new(key, cfg.custody.chain_id, vault, cfg.api.heartbeat_interval, trusted_clock);
         let app = router(ApiState {

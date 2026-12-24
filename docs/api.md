@@ -668,6 +668,10 @@ reaches the log. The refused requests include these:
 
 Reads, the stream, `POST /v1/admin` and `POST /v1/standby/vouch` answer as before.
 
+A server whose signer the vault has retired after a proven fault refuses the same requests, with 503
+`the vault struck this node's checkpoints and retired its signer: it takes no client request, and trading resumes under the next signer`.
+It keeps answering reads and the stream until the next signer's server takes over.
+
 ### Browser origins
 
 A web page may call the API only from an origin that `api.allowed_origins` lists, such as

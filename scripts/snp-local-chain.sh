@@ -99,7 +99,7 @@ prepare() {
   pq_verifier="$(create "$deployer_key" src/PqVerifier.sol:PqVerifier --constructor-args "$verifier" "$pq_key_store")"
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
     --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" "$pq_verifier" "$timelock" \
-    "$proposer" 2592000 2592000 2592000 "(900,1,10000,86400)")"
+    "$proposer" 2592000 2592000 2592000 "(900,1,10000,86400)" "[]")"
   # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
   # development values, not approved production parameters.
   minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000 \

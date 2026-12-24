@@ -297,6 +297,7 @@ async fn a_provisional_then_orphaned_approval_never_releases_a_signature() {
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     };
     for orphan in [false, true] {
         if orphan {
@@ -391,6 +392,7 @@ pub(super) fn poster() -> (Poster<Chain>, Work, EnclaveKey) {
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         },
         work,
         key,

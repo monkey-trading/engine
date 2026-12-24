@@ -119,6 +119,7 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     };
     make_poster().startup(None).await.unwrap();
 
