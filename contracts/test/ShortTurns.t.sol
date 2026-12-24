@@ -83,7 +83,7 @@ contract ShortTurnsTest is ScheduleTest {
         uint64 later = _nextTurn() + 1;
         _relayPicking(later, setId, alice);
         _draw(later);
-        assertEq(schedule.sourceOf(later), alice);
+        assertEq(schedule.turnOf(later).source, alice);
         assertEq(schedule.turnOf(later).prior, turn);
         vm.warp(schedule.boundary(later));
         assertTrue(registry.holdsTurn(alice));

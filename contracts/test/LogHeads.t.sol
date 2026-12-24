@@ -29,7 +29,8 @@ contract LogHeadsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         heads = new LogHeads(vault);
     }
@@ -188,7 +189,8 @@ contract LogHeadsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         LogHeads otherHeads = new LogHeads(other);
         vm.expectRevert(LogHeads.InvalidSigner.selector);

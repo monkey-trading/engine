@@ -29,8 +29,16 @@ import {Vault} from "./Vault.sol";
 /// hours, kept in hourly buckets so each payment counts for 24 to 25 hours; past it, such a payment waits until its
 /// checkpoint is `youngFor` old. The exit
 /// takes the latest checkpoint whose window has passed, and its period counts from that checkpoint's posting.
+/// @notice Strikes: the vault's dispute contracts, named at deployment, to which the vault's timelock may add and
+/// from which nothing is removed (`isDisputeContract`), strike a signer epoch whose key they proved signed what the
+/// log does not support (`strike`). The epoch's checkpoints whose window has not passed are refused with every
+/// checkpoint after them, and the latest checkpoint moves back to the last one left. When the proven key is the
+/// vault's current signer, the vault retires it, and withdrawals and claims pause until a checkpoint of a later
+/// signer epoch has passed its window. A strike refuses only checkpoints inside their window, which nothing has
+/// paid against, so it never moves back past one a payment proved against.
 /// @dev The vault deploys it in its constructor, right after its `ExitVerifier`, so it sits at the vault's
-/// CREATE nonce 2. There is no admin and no upgrade: the vault reference and the terms are immutable.
+/// CREATE nonce 2. There is no admin and no upgrade: the vault reference and the terms are immutable, and the
+/// dispute contracts only grow.
 contract CheckpointStore {
     /// @notice A checkpoint as posted. `stamp` is the stamp of the command at `seq` in milliseconds; `inputs`
     /// is the digest of the input counters it consumed; `epoch` is the vault signer epoch it was signed
@@ -86,10 +94,12 @@ contract CheckpointStore {
         uint64 youngFor;
     }
 
-    /// @notice A posting, in order: the checkpoint's seq and the block time it was posted at.
+    /// @notice A posting, in order: the checkpoint's seq, the block time it was posted at and the signer epoch it was
+    /// signed under. Postings' times and epochs never fall.
     struct Posting {
         uint64 seq;
         uint64 postedAt;
+        uint64 epoch;
     }
 
     /// @notice What payments against young checkpoints took within one hour, `hour` counted from the Unix epoch.
@@ -135,15 +145,46 @@ contract CheckpointStore {
     /// @notice When the latest checkpoint was posted, or, before the first, when the store was deployed,
     /// with the vault.
     uint64 public lastCheckpointAt;
-    /// @dev Every posted checkpoint, by seq; empty, with no signer, for a seq never posted.
+    /// @notice The latest signer epoch whose strike paused withdrawals and claims, zero while none has: the pause
+    /// holds until a checkpoint of a later epoch has passed its window (`strikePaused`).
+    uint64 public strikePausedThrough;
+    /// @dev Every posted checkpoint, by seq; empty, with no signer, for a seq never posted. A struck checkpoint's
+    /// record stays until its seq is posted again, but no posting names it (`_valid`).
     mapping(uint64 seq => Stored) private records;
-    /// @dev Every posting in order, whose times never fall, for the search for the latest past its window.
-    Posting[] private postings;
+    /// @dev The postings of the checkpoints the vault holds, in order, at indices below `postingCount`, for the search
+    /// for the latest past its window; a strike drops the struck ones from the end, and later postings take their
+    /// places.
+    mapping(uint256 index => Posting) private postings;
+    uint256 private postingCount;
+    /// @dev One past the index of the posting that recorded each seq's record.
+    mapping(uint64 seq => uint256 index) private postingOf;
     /// @dev The rolling period's payments against young checkpoints, at `hour % CAP_BUCKETS`.
     Bucket[CAP_BUCKETS] private buckets;
+    /// @dev The vault's dispute contracts.
+    mapping(address account => bool) private disputeContracts;
+    /// @notice Whether a dispute contract struck signer epoch `epoch`, or the strike of another epoch whose key it held:
+    /// its key is not trusted again. The vault's schedule promotes past a struck epoch at once, and installs no standby
+    /// key it vouched for.
+    mapping(uint64 epoch => bool) public epochStruck;
 
     /// @notice Checkpoint `seq` committed `root`; `signature` is its ECDSA half.
     event CheckpointPosted(uint64 indexed seq, bytes32 root, bytes signature);
+    /// @notice `disputeContract` became one of the vault's dispute contracts: at deployment, or added by the vault's
+    /// timelock.
+    event DisputeContractAdded(address indexed disputeContract);
+    /// @notice Dispute contract `by` struck signer epoch `epoch`: the vault refuses checkpoint `firstSeq` and every
+    /// checkpoint after it, `refused` in all, none when zero, and its latest checkpoint is `latestSeq` again, or none
+    /// when `hasCheckpoint` is false. With `paused`, the epoch's key was the vault's current signer: the vault retired
+    /// it, and withdrawals and claims pause until a checkpoint of a later epoch passes its window.
+    event CheckpointsStruck(
+        uint64 indexed epoch,
+        address indexed by,
+        uint64 firstSeq,
+        uint64 refused,
+        bool hasCheckpoint,
+        uint64 latestSeq,
+        bool paused
+    );
 
     error InvalidStampTolerance();
     error InvalidChallengeTerms();
@@ -165,13 +206,24 @@ contract CheckpointStore {
     error InvalidSignerEpoch();
     error NoSigner();
     error ExitNotDue(uint256 dueAt);
+    error ZeroAddress();
+    error NotGovernance();
+    error NoCode(address account);
+    error AlreadyDisputeContract(address account);
+    error NotDisputeContract(address account);
+    error UnknownEpoch(uint64 epoch);
+    /// @notice A strike of signer epoch `through` pauses withdrawals and claims until a checkpoint of a later epoch has
+    /// passed its window.
+    error StrikePaused(uint64 through);
 
     /// @param usdc_ The vault's USDC.
     /// @param terms The stamp tolerance, from a minute to 30 days: 15 minutes in production, and as long as its
     /// warps on a development chain whose clock a scenario moves days ahead; the challenge window, from a second
     /// to 12 hours; the cap's share, from one basis point to the whole; and how long a checkpoint is young, longer
     /// than the window and at most 7 days.
-    constructor(IERC20 usdc_, Terms memory terms) {
+    /// @param disputeContracts_ The vault's dispute contracts at deployment, none of them zero: deployed after the
+    /// vault, at addresses their deployer predicts, so none need have code yet.
+    constructor(IERC20 usdc_, Terms memory terms, address[] memory disputeContracts_) {
         if (terms.stampTolerance < MIN_STAMP_TOLERANCE || terms.stampTolerance > MAX_STAMP_TOLERANCE) {
             revert InvalidStampTolerance();
         }
@@ -188,6 +240,13 @@ contract CheckpointStore {
         youngFor = terms.youngFor;
         deployedAt = uint64(block.timestamp);
         lastCheckpointAt = uint64(block.timestamp);
+        for (uint256 i; i < disputeContracts_.length; ++i) {
+            address account = disputeContracts_[i];
+            if (account == address(0)) revert ZeroAddress();
+            if (disputeContracts[account]) revert AlreadyDisputeContract(account);
+            disputeContracts[account] = true;
+            emit DisputeContractAdded(account);
+        }
     }
 
     /// @notice Anyone may relay an enclave checkpoint. A successful receipt must precede withdrawal signing.
@@ -248,35 +307,53 @@ contract CheckpointStore {
         );
     }
 
-    /// @notice The latest checkpoint's root, zero before the first.
+    /// @notice The latest checkpoint's root, zero while the vault holds none.
     function latestRoot() external view returns (bytes32) {
-        return records[latestSeq].root;
+        return hasCheckpoint ? records[latestSeq].root : bytes32(0);
     }
 
-    /// @notice Whether checkpoint `seq` has been posted.
+    /// @notice Whether the vault holds checkpoint `seq`: posted, and not struck. Each view of a checkpoint below reads
+    /// a struck one as never posted.
     function hasCheckpointAt(uint64 seq) external view returns (bool) {
-        return records[seq].signer != address(0);
+        return _valid(seq);
     }
 
-    /// @notice Checkpoint `seq`'s root, zero if it was never posted.
+    /// @notice Checkpoint `seq`'s root, zero if the vault does not hold it.
     function checkpointRoots(uint64 seq) external view returns (bytes32) {
-        return records[seq].root;
+        return _held(seq).root;
     }
 
-    /// @notice The signer that accepted checkpoint `seq`, unchanged by later rotations; zero if it was never
-    /// posted.
+    /// @notice The signer that accepted checkpoint `seq`, unchanged by later rotations; zero if the vault does not
+    /// hold it.
     function checkpointSignerAt(uint64 seq) external view returns (address) {
-        return records[seq].signer;
+        return _held(seq).signer;
     }
 
-    /// @notice The signer epoch checkpoint `seq` was signed under; zero if it was never posted.
+    /// @notice The signer epoch checkpoint `seq` was signed under; zero if the vault does not hold it.
     function checkpointEpochAt(uint64 seq) external view returns (uint64) {
-        return records[seq].epoch;
+        return _held(seq).epoch;
     }
 
-    /// @notice Everything checkpoint `seq` keeps, all zero if it was never posted.
+    /// @notice Everything checkpoint `seq` keeps, all zero if the vault does not hold it.
     function checkpointAt(uint64 seq) external view returns (Stored memory) {
-        return records[seq];
+        return _held(seq);
+    }
+
+    /// @notice Whether `account` is one of the vault's dispute contracts, which strike here, and which `Staking` lets
+    /// slash and the bond escrow lets post bonds, through the vault's `isDisputeContract`.
+    function isDisputeContract(address account) external view returns (bool) {
+        return disputeContracts[account];
+    }
+
+    /// @notice Whether the vault's schedule never promotes standby key `key`, which signer epoch `vouchedUnder` vouched
+    /// for (`OperatorSchedule.promotable`): the vault installed it as a signer once, or a strike struck that epoch.
+    function standbyExcluded(address key, uint64 vouchedUnder) external view returns (bool) {
+        return epochStruck[vouchedUnder] || vault.wasSigner(key);
+    }
+
+    /// @notice Whether a strike's pause holds withdrawals and claims (`strikePausedThrough`).
+    function strikePaused() external view returns (bool) {
+        return _strikePaused();
     }
 
     /// @notice Checkpoint `seq`'s root and signer epoch.
@@ -287,29 +364,29 @@ contract CheckpointStore {
     }
 
     /// @notice The root a claim proves against (`Vault.claimRoot`): checkpoint `seq`'s, once its challenge window
-    /// has passed, while the signer epoch it was signed under is still the vault's and its signer not retired.
-    /// @dev Reverts, in this order, `UnknownCheckpoint` if it was never posted, `InvalidSignerEpoch` once its epoch
-    /// has ended, `NoSigner` while the guardian has retired the signer, and `ChallengeWindowOpen` inside its window:
-    /// a refusal no wait ends before one that waiting does.
+    /// has passed, while the signer epoch it was signed under is still the vault's and its signer not retired, and
+    /// no strike's pause holds.
+    /// @dev Reverts, in this order, `UnknownCheckpoint` if the vault does not hold it, `InvalidSignerEpoch` once its
+    /// epoch has ended, `NoSigner` while the signer is retired, `ChallengeWindowOpen` inside its window and
+    /// `StrikePaused` while a strike's pause holds: a refusal no wait ends before one that waiting does.
     function claimRoot(uint64 seq) external view returns (bytes32) {
         Stored storage record = _known(seq);
         _requireClaimable(record);
         _requirePastWindow(seq, record);
+        if (_strikePaused()) revert StrikePaused(strikePausedThrough);
         return record.root;
     }
 
     /// @notice When the challenge window of checkpoint `seq` ends, from which a withdrawal or claim proven
-    /// against it pays; zero if it was never posted.
+    /// against it pays; zero if the vault does not hold it.
     function payableFrom(uint64 seq) external view returns (uint256) {
-        Stored storage record = records[seq];
-        return record.signer == address(0) ? 0 : uint256(record.postedAt) + challengeWindow;
+        return _valid(seq) ? uint256(records[seq].postedAt) + challengeWindow : 0;
     }
 
     /// @notice When checkpoint `seq` stops being young, from which the cap no longer counts payments against it;
-    /// zero if it was never posted.
+    /// zero if the vault does not hold it.
     function uncappedFrom(uint64 seq) external view returns (uint256) {
-        Stored storage record = records[seq];
-        return record.signer == address(0) ? 0 : uint256(record.postedAt) + youngFor;
+        return _valid(seq) ? uint256(records[seq].postedAt) + youngFor : 0;
     }
 
     /// @notice USDC base units that payments against young checkpoints may still take now.
@@ -333,13 +410,73 @@ contract CheckpointStore {
 
     /// @notice Admits a payment of `amount` USDC base units proven against checkpoint `seq`: only the vault calls
     /// it, for each withdrawal and distribution claim, right before it pays.
-    /// @dev Reverts `NotVault` for any other caller, `UnknownCheckpoint` if the checkpoint was never posted,
-    /// `ChallengeWindowOpen` inside its window, and `YoungCheckpointCapReached` past the cap (`_takeYoungCap`).
+    /// @dev Reverts `NotVault` for any other caller, `UnknownCheckpoint` if the vault does not hold the checkpoint,
+    /// `ChallengeWindowOpen` inside its window, `StrikePaused` while a strike's pause holds, and
+    /// `YoungCheckpointCapReached` past the cap (`_takeYoungCap`). The first payment once the pause has lifted clears
+    /// it.
     function spend(uint64 seq, uint256 amount) external {
         if (msg.sender != address(vault)) revert NotVault();
         Stored storage record = _known(seq);
         _requirePastWindow(seq, record);
+        uint64 through = strikePausedThrough;
+        if (through != 0) {
+            if (_strikePaused()) revert StrikePaused(through);
+            strikePausedThrough = 0;
+        }
         _takeYoungCap(seq, record, amount);
+    }
+
+    /// @notice Strikes signer epoch `epoch`, whose key the calling dispute contract proved signed what the log does
+    /// not support: the vault refuses the epoch's checkpoints whose challenge window has not passed with every
+    /// checkpoint after them, its latest checkpoint moves back to the last one left, and the epoch is marked struck.
+    /// When the epoch's key is the vault's current signer's, as for the epoch in force or one whose address the vault
+    /// installed again, the epoch in force is marked struck too, the vault retires its signer unless it is retired
+    /// already, and withdrawals and claims pause until a checkpoint of a later epoch has passed its window. Another
+    /// strike of an epoch already struck refuses what is left of it and changes nothing else.
+    /// @return refused The checkpoints the strike refused.
+    /// @return paused Whether the epoch's key was the vault's current signer's.
+    /// @dev Reverts `NotDisputeContract` for any other caller and `UnknownEpoch` for an epoch the vault has not begun.
+    /// Every refused checkpoint was posted inside the window, after any a payment proved against, so the latest moves
+    /// back past none of those. Two binary searches over the postings, so its cost does not grow with them.
+    function strike(uint64 epoch) external returns (uint64 refused, bool paused) {
+        if (!disputeContracts[msg.sender]) revert NotDisputeContract(msg.sender);
+        Vault vault_ = vault;
+        uint64 current = vault_.signerEpoch();
+        if (epoch == 0 || epoch > current) revert UnknownEpoch(epoch);
+        epochStruck[epoch] = true;
+        uint256 count = postingCount;
+        uint256 first = _firstStruck(epoch, count);
+        uint64 firstSeq;
+        if (first < count) {
+            firstSeq = postings[first].seq;
+            refused = uint64(count - first);
+            postingCount = first;
+            if (first == 0) {
+                (hasCheckpoint, latestSeq, lastCheckpointAt) = (false, 0, deployedAt);
+            } else {
+                Posting memory last = postings[first - 1];
+                (latestSeq, lastCheckpointAt) = (last.seq, last.postedAt);
+            }
+        }
+        paused = vault_.signerAtEpoch(current) == vault_.signerAtEpoch(epoch);
+        if (paused) {
+            epochStruck[current] = true;
+            if (current > strikePausedThrough) strikePausedThrough = current;
+            vault_.retireSigner();
+        }
+        emit CheckpointsStruck(epoch, msg.sender, firstSeq, refused, hasCheckpoint, latestSeq, paused);
+    }
+
+    /// @notice Adds `account`, a deployed contract, to the vault's dispute contracts: only the vault's timelock calls
+    /// it, so an addition waits out its delay. Nothing removes one.
+    /// @dev Reverts `NotGovernance` for any other caller, `NoCode` for an address with no code and
+    /// `AlreadyDisputeContract` for one already named.
+    function addDisputeContract(address account) external {
+        if (msg.sender != address(vault.governance())) revert NotGovernance();
+        if (account.code.length == 0) revert NoCode(account);
+        if (disputeContracts[account]) revert AlreadyDisputeContract(account);
+        disputeContracts[account] = true;
+        emit DisputeContractAdded(account);
     }
 
     /// @notice The checkpoint an exit starting now takes, the latest whose challenge window has passed, once
@@ -355,21 +492,60 @@ contract CheckpointStore {
     /// @notice The latest checkpoint whose challenge window has passed, which the exit takes, with `since` its
     /// posting time; none before one has, with `since` the store's deployment.
     function latestPastWindow() public view returns (bool found, uint64 seq, bytes32 root, uint64 since) {
-        if (block.timestamp >= challengeWindow) {
-            uint256 index;
-            (found, index) = _lastPostedBy(block.timestamp - challengeWindow);
-            if (found) {
-                Posting memory posting = postings[index];
-                return (true, posting.seq, records[posting.seq].root, posting.postedAt);
-            }
+        (bool past, uint256 index) = _lastPastWindow();
+        if (past) {
+            Posting memory posting = postings[index];
+            return (true, posting.seq, records[posting.seq].root, posting.postedAt);
         }
         return (false, 0, 0, deployedAt);
     }
 
-    /// @dev The record of checkpoint `seq`, reverting `UnknownCheckpoint` if it was never posted.
+    /// @dev The record of checkpoint `seq`, reverting `UnknownCheckpoint` if the vault does not hold it.
     function _known(uint64 seq) private view returns (Stored storage record) {
+        if (!_valid(seq)) revert UnknownCheckpoint();
         record = records[seq];
-        if (record.signer == address(0)) revert UnknownCheckpoint();
+    }
+
+    /// @dev Whether the vault holds checkpoint `seq`: the posting that recorded it is still among the vault's postings,
+    /// not struck and not taken by a later one.
+    function _valid(uint64 seq) private view returns (bool) {
+        uint256 index = postingOf[seq];
+        return index != 0 && index <= postingCount && postings[index - 1].seq == seq;
+    }
+
+    /// @dev Checkpoint `seq`'s record while the vault holds it, an empty one otherwise.
+    function _held(uint64 seq) private view returns (Stored memory record) {
+        if (_valid(seq)) record = records[seq];
+    }
+
+    /// @dev Whether a strike's pause holds: one struck the epoch `strikePausedThrough` names, and no checkpoint of a
+    /// later epoch has passed its window since. Postings' epochs never fall, so the latest past its window decides.
+    function _strikePaused() private view returns (bool) {
+        uint64 through = strikePausedThrough;
+        if (through == 0) return false;
+        (bool past, uint256 index) = _lastPastWindow();
+        return !past || postings[index].epoch <= through;
+    }
+
+    /// @dev The index of the latest posting whose challenge window has passed, if any.
+    function _lastPastWindow() private view returns (bool found, uint256 index) {
+        if (block.timestamp >= challengeWindow) (found, index) = _lastPostedBy(block.timestamp - challengeWindow);
+    }
+
+    /// @dev The index of the first of the `count` postings a strike of `epoch` refuses, `count` when it refuses none:
+    /// the first of the epoch's inside its challenge window. Postings' times and epochs never fall, so the postings
+    /// inside the window are those after the latest past it, and the first of them of `epoch` or a later epoch is the
+    /// epoch's first inside it, or none of the epoch's is.
+    function _firstStruck(uint64 epoch, uint256 count) private view returns (uint256) {
+        (bool past, uint256 low) = _lastPastWindow();
+        if (past) ++low;
+        uint256 high = count;
+        while (low < high) {
+            uint256 middle = (low + high) / 2;
+            if (postings[middle].epoch < epoch) low = middle + 1;
+            else high = middle;
+        }
+        return low < count && postings[low].epoch == epoch ? low : count;
     }
 
     /// @dev Reverts `InvalidSignerEpoch` once the signer epoch of the checkpoint of record `record` has ended, and
@@ -419,7 +595,7 @@ contract CheckpointStore {
     /// however many were posted since.
     function _lastPostedBy(uint256 time) private view returns (bool found, uint256 index) {
         // Every posting from `high` on is later than `time`.
-        uint256 high = postings.length;
+        uint256 high = postingCount;
         uint256 step = 1;
         while (high > 0) {
             uint256 low = high > step ? high - step : 0;
@@ -443,7 +619,9 @@ contract CheckpointStore {
         uint64 latest = latestSeq;
         Stored storage parent = records[latest];
         if (posted && checkpoint.seq <= latest) revert CheckpointNotExtended();
-        if (checkpoint.hasParent != posted || checkpoint.parentSeq != latest || checkpoint.parentRoot != parent.root) {
+        // With none held, a struck record may sit at seq 0: the first checkpoint names no root.
+        bytes32 parentRoot = posted ? parent.root : bytes32(0);
+        if (checkpoint.hasParent != posted || checkpoint.parentSeq != latest || checkpoint.parentRoot != parentRoot) {
             revert CheckpointParentMismatch();
         }
         uint64 epoch = vault_.signerEpoch();
@@ -469,6 +647,9 @@ contract CheckpointStore {
         (record.stamp, record.turn, record.generation, record.postedAt) =
         (checkpoint.stamp, checkpoint.turn, checkpoint.generation, uint64(block.timestamp));
         (hasCheckpoint, latestSeq, lastCheckpointAt) = (true, checkpoint.seq, uint64(block.timestamp));
-        postings.push(Posting(checkpoint.seq, uint64(block.timestamp)));
+        uint256 index = postingCount;
+        postings[index] = Posting(checkpoint.seq, uint64(block.timestamp), checkpoint.epoch);
+        postingOf[checkpoint.seq] = index + 1;
+        postingCount = index + 1;
     }
 }

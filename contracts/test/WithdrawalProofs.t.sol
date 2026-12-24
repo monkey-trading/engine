@@ -24,7 +24,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
     function test_OlderAcceptedRootRemainsClaimableAfterManyCheckpoints() public {
         Vault.Withdrawal memory withdrawal = _approval(0, 10e6);
         _postApproval(withdrawal);
-        bytes32 rightfulRoot = vault.latestRoot();
+        bytes32 rightfulRoot = vault.checkpointStore().latestRoot();
         for (uint64 seq = 11; seq <= 42; ++seq) {
             postNextCheckpoint(vault, seq, bytes32(uint256(seq)), KEY);
         }
@@ -101,12 +101,12 @@ contract WithdrawalProofsTest is WithdrawalTest {
                 vm.warp(block.timestamp + 1);
             }
             _postApproval(changed);
-            uint64 checkpointSeq = vault.latestSeq();
+            uint64 checkpointSeq = vault.checkpointStore().latestSeq();
             vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
             vault.withdraw(changed, checkpointSeq, new bytes32[](0), signature, "");
         }
         original.signerEpoch++;
-        uint64 latestSeq = vault.latestSeq();
+        uint64 latestSeq = vault.checkpointStore().latestSeq();
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
         vault.withdraw(original, latestSeq, new bytes32[](0), signature, "");
         assertEq(usdc.balanceOf(trader), 0);

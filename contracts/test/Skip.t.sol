@@ -57,7 +57,7 @@ abstract contract SkipTest is LivenessTest {
         _draw(turn);
         vm.warp(schedule.boundary(turn));
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), alice);
+        assertEq(schedule.turnOf(turn + 1).source, alice);
         (turn, seed) = (turn + 1, next);
         vm.warp(schedule.boundary(turn));
     }
@@ -327,7 +327,7 @@ contract SkipScheduleTest is SkipTest {
     function test_ASkippedToHolderCannotLeaveBeforeTheNextTurnsMemberTakesTheKeys() public {
         _skipAfterTheNextDraw();
         vm.warp(schedule.boundary(turn + 1));
-        assertEq(schedule.sourceOf(turn + 1), alice, "the draw's source stays");
+        assertEq(schedule.turnOf(turn + 1).source, alice, "the draw's source stays");
         assertTrue(registry.holdsTurn(bob), "bob holds the keys carol takes");
         vm.expectRevert(OperatorRegistry.OperatorCannotLeave.selector);
         vm.prank(bob);
@@ -364,7 +364,7 @@ contract SkipScheduleTest is SkipTest {
     function test_TheNextTurnsSourceASkipPassedMayLeaveAtItsBoundary() public {
         _skipAfterTheNextDraw();
         vm.warp(schedule.boundary(turn + 1));
-        assertEq(schedule.sourceOf(turn + 1), alice);
+        assertEq(schedule.turnOf(turn + 1).source, alice);
         assertFalse(registry.holdsTurn(alice));
         vm.prank(alice);
         registry.deregister();
@@ -397,7 +397,7 @@ contract SkipScheduleTest is SkipTest {
         _draw(turn);
         vm.warp(schedule.boundary(turn));
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), bob);
+        assertEq(schedule.turnOf(turn + 1).source, bob);
         _marked(TAKE);
         schedule.skip();
         assertEq(schedule.turnOf(turn).candidate, carol);
@@ -406,7 +406,7 @@ contract SkipScheduleTest is SkipTest {
         (,, address latched,,) = logHeads.latches(turn, schedule.turnOf(turn).position);
         assertEq(latched, carol);
         _draw(turn + 2);
-        assertEq(schedule.sourceOf(turn + 2), dave);
+        assertEq(schedule.turnOf(turn + 2).source, dave);
         vm.warp(schedule.boundary(turn + 2));
         assertFalse(registry.holdsTurn(bob));
         vm.prank(bob);
@@ -456,7 +456,7 @@ contract SkipScheduleTest is SkipTest {
         _draw(turn);
         vm.warp(schedule.boundary(turn));
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), bob);
+        assertEq(schedule.turnOf(turn + 1).source, bob);
         _marked(TAKE);
         schedule.skip();
         assertEq(schedule.turnOf(turn).candidate, carol);
@@ -488,7 +488,7 @@ contract SkipScheduleTest is SkipTest {
         for (uint64 next = first + 1; next <= first + 8; ++next) {
             _draw(next);
         }
-        assertEq(schedule.sourceOf(first + 1), alice);
+        assertEq(schedule.turnOf(first + 1).source, alice);
         vm.warp(schedule.boundary(first + 8));
         assertTrue(registry.holdsTurn(alice), "the source of the turn seven turns back");
         _draw(first + 9);

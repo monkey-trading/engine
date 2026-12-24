@@ -61,7 +61,9 @@ contract MonkeyMinterHandler is GovernanceTest {
             if (amounts[i] > highestProven[i]) highestProven[i] = amounts[i];
         }
         newest[index] = amounts;
-        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : uint64(bound(seed, 0, 1));
+        uint64 seq = vault.checkpointStore().hasCheckpoint()
+            ? vault.checkpointStore().latestSeq() + 1
+            : uint64(bound(seed, 0, 1));
         amountsAt[index][seq] = amounts;
         seqsOf[index].push(seq);
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(amounts);
@@ -221,7 +223,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         Vault launch = new Vault(
             new MockUSDC(),
@@ -233,7 +236,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
         // wait for their periods to end.

@@ -25,7 +25,8 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         store = vault.checkpointStore();
     }
@@ -33,8 +34,8 @@ contract CheckpointsTest is GovernanceTest {
     function testFuzzOnlyIncreasingSignedCheckpoints(uint64 seq, bytes32 root) public {
         CheckpointStore.Checkpoint memory first = checkpoint(seq, root, false, 0, 0);
         store.postCheckpoint(first, sign(vault, first, KEY), "");
-        assertEq(vault.latestSeq(), seq);
-        assertEq(vault.latestRoot(), root);
+        assertEq(vault.checkpointStore().latestSeq(), seq);
+        assertEq(vault.checkpointStore().latestRoot(), root);
         CheckpointStore.Checkpoint memory same = checkpoint(seq, root, true, seq, root);
         bytes memory sameSignature = sign(vault, same, KEY);
         vm.expectRevert(CheckpointStore.CheckpointNotExtended.selector);
@@ -48,7 +49,7 @@ contract CheckpointsTest is GovernanceTest {
         if (seq < type(uint64).max) {
             CheckpointStore.Checkpoint memory next = checkpoint(seq + 1, root, true, seq, root);
             store.postCheckpoint(next, sign(vault, next, KEY), "");
-            assertEq(vault.latestSeq(), seq + 1);
+            assertEq(vault.checkpointStore().latestSeq(), seq + 1);
         }
     }
 
@@ -65,8 +66,8 @@ contract CheckpointsTest is GovernanceTest {
         (right.parentSeq, right.parentRoot) = (10, bytes32(uint256(10)));
         vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
         store.postCheckpoint(right, rightSignature, "");
-        assertEq(vault.latestSeq(), 10);
-        assertEq(vault.latestRoot(), bytes32(uint256(10)));
+        assertEq(vault.checkpointStore().latestSeq(), 10);
+        assertEq(vault.checkpointStore().latestRoot(), bytes32(uint256(10)));
     }
 
     function testRefusesForgedSignerAndModifiedRootOrSeq() public {
@@ -81,7 +82,7 @@ contract CheckpointsTest is GovernanceTest {
         bytes memory forged = sign(vault, signed, KEY + 1);
         vm.expectRevert(CheckpointStore.InvalidCheckpointSigner.selector);
         store.postCheckpoint(signed, forged, "");
-        assertFalse(vault.hasCheckpoint());
+        assertFalse(vault.checkpointStore().hasCheckpoint());
     }
 
     function testRefusesNoncanonicalEmptyParent() public {
@@ -104,7 +105,8 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         CheckpointStore otherStore = other.checkpointStore();
 
@@ -127,7 +129,8 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.chainId(uint256(type(uint64).max) + 1);
         vm.expectRevert(Vault.UnsupportedChain.selector);
@@ -141,7 +144,8 @@ contract CheckpointsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

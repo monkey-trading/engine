@@ -176,7 +176,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         bytes memory wrongVault = _sign(other, withdrawal, KEY);
@@ -219,7 +220,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);
@@ -247,7 +249,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);
@@ -277,7 +280,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);

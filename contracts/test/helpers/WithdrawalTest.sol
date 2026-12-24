@@ -27,7 +27,8 @@ abstract contract WithdrawalTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         usdc.mint(address(vault), 1_000_000e6);
@@ -93,7 +94,8 @@ abstract contract WithdrawalTest is GovernanceTest {
     }
 
     function _postApproval(Vault.Withdrawal memory withdrawal) internal {
-        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : withdrawal.approvedSeq;
+        uint64 seq =
+            vault.checkpointStore().hasCheckpoint() ? vault.checkpointStore().latestSeq() + 1 : withdrawal.approvedSeq;
         _post(vault, seq, _root(withdrawal, new bytes32[](0)), KEY);
     }
 }

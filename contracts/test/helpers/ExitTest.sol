@@ -42,7 +42,8 @@ abstract contract ExitTest is GovernanceTest {
             PERIOD,
             WINDOW,
             STALE,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

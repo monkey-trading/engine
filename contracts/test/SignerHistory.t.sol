@@ -20,7 +20,7 @@ contract SignerHistoryTest is WithdrawalTest {
         Vault.Withdrawal memory epochTwo = _approval(7, 10e6);
         bytes memory epochTwoSignature = _sign(vault, epochTwo, KEY + 1);
         assertEq(epochTwo.signerEpoch, 2);
-        assertEq(vault.latestSeq(), 10);
+        assertEq(vault.checkpointStore().latestSeq(), 10);
         assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
         assertFalse(vault.usedNonces(trader, 7));
 
@@ -100,7 +100,7 @@ contract SignerHistoryTest is WithdrawalTest {
         assertEq(vault.signerAtEpoch(6), address(0));
         assertEq(vault.checkpointStore().checkpointRoots(10), root);
         assertEq(vault.checkpointStore().checkpointEpochAt(10), 1);
-        assertEq(vault.latestSeq(), 10);
+        assertEq(vault.checkpointStore().latestSeq(), 10);
         current = _approval(9, 25e6);
         bytes memory reissued = _sign(vault, current, KEY);
         vm.expectRevert(Vault.WithdrawalAlreadyPaid.selector);

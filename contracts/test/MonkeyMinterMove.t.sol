@@ -41,7 +41,8 @@ contract MonkeyMinterMoveTest is ExitTest {
             PERIOD,
             WINDOW,
             STALE,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

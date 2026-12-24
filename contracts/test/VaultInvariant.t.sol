@@ -71,7 +71,8 @@ contract VaultInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         handler = new VaultHandler(usdc, vault);

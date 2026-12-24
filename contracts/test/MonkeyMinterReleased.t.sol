@@ -231,7 +231,8 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR)
+            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            new address[](0)
         );
     }
 

@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {ARB_SYS} from "./ArbSys.sol";
+import {CheckpointStore} from "./CheckpointStore.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {PqCheck} from "./PqVerifier.sol";
@@ -35,7 +36,8 @@ function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32)
 /// while it is current records that the assignment held office under that epoch (`boundUnder`), the
 /// only epochs `FaultProof` takes a fault of the assignment in. Each epoch's newest verified v2 head's
 /// release names the enclave holding the keys, whichever assignment it binds, and `keyHolder` names
-/// that enclave's candidate for the schedule's skips and promotions.
+/// that enclave's candidate for the schedule's skips and promotions, but for an epoch a strike marked
+/// (`CheckpointStore.epochStruck`), whose key signed what the log does not support, so whose heads name no one.
 /// @notice Every head carries the enclave's ML-DSA-65 signature over its digest beside the ECDSA one,
 /// which signs the digest bound to the ML-DSA half's keccak-256 (`hybridHeadDigest`), so the pair is the
 /// signer's as a whole and a relayer cannot swap in another half; the contract stores that hash
@@ -360,7 +362,8 @@ contract LogHeads {
 
     /// @notice The candidate whose enclave holds the vault's signer epoch's keys while a turn of the registry's
     /// schedule names the operator, zero when nothing says. While the epoch's verified head is a v2 head its
-    /// enclave signed since the schedule's `registryTurn` began, however late it was relayed, it is the
+    /// enclave signed since the schedule's `registryTurn` began, however late it was relayed, and no strike marked
+    /// the epoch, it is the
     /// candidate the registry binds the head's release to for good (`OperatorRegistry.releaseOwner`), so a
     /// release its candidate moved off still names it; zero for a release the registry binds to none, which
     /// leaves the holder unknown. Otherwise no member has taken the keys in the epoch since then, so they are
@@ -370,7 +373,7 @@ contract LogHeads {
     /// which a skip that moved the turn on since recorded (`skippedHolder`); else the source of `registryTurn`,
     /// where the walk ends. One step per turn run with no head, each at a cost that does not grow with the
     /// turn's revisions.
-    function keyHolder() external view returns (address holder, uint64 epoch) {
+    function keyHolder() public view returns (address holder, uint64 epoch) {
         OperatorRegistry registry = vault.registry();
         OperatorSchedule schedule = registry.schedule();
         epoch = vault.signerEpoch();
@@ -394,17 +397,39 @@ contract LogHeads {
 
     /// @notice The release of the vault's signer epoch's verified head while it is a v2 head its enclave signed
     /// since the schedule's `registryTurn` began, however late it was relayed: the release whose enclave
-    /// holds the keys, as `keyHolder` reads it. Zero otherwise, as after a verified v1 head, or for a head
-    /// signed before that turn began, whose enclave an installation since has replaced.
+    /// holds the keys, as `keyHolder` reads it. Zero otherwise, as after a verified v1 head, for a head
+    /// signed before that turn began, whose enclave an installation since has replaced, or for an epoch a strike
+    /// marked.
     function freshRelease() external view returns (bytes32) {
         OperatorSchedule schedule = vault.registry().schedule();
         return _freshRelease(vault.signerEpoch(), schedule.boundary(schedule.registryTurn()));
     }
 
+    /// @notice The key holder and the vault's signer epoch, as `keyHolder` names them, and whether a strike struck the
+    /// epoch (`CheckpointStore.epochStruck`), past whose key holder the schedule's promotion runs at once.
+    function promotionHolder() external view returns (address holder, uint64 epoch, bool struck) {
+        (holder, epoch) = keyHolder();
+        struck = vault.checkpointStore().epochStruck(epoch);
+    }
+
+    /// @notice What a promotion out of signer epoch `epoch` fixes (`OperatorSchedule.promote`): the epoch's newest
+    /// verified head, none for an epoch a strike marked, whose heads may be another history's, and the vault's latest
+    /// checkpoint, zeros while it holds none.
+    function promotionAnchors(uint64 epoch)
+        external
+        view
+        returns (uint64 headSeq, bytes32 headLink, uint64 checkpointSeq, bytes32 checkpointRoot)
+    {
+        CheckpointStore store = vault.checkpointStore();
+        if (!store.epochStruck(epoch)) (headSeq, headLink) = (verifiedHeads[epoch].seq, verifiedHeads[epoch].link);
+        if (store.hasCheckpoint()) (checkpointSeq, checkpointRoot) = (store.latestSeq(), store.latestRoot());
+    }
+
     /// @dev `epoch`'s `headRelease` while its verified head is a v2 head signed at or after `since`, in
-    /// seconds; zero otherwise.
+    /// seconds, and no strike marked the epoch; zero otherwise.
     function _freshRelease(uint64 epoch, uint64 since) private view returns (bytes32) {
-        return verifiedHeads[epoch].signedAt >= uint256(since) * 1000 ? headRelease[epoch] : bytes32(0);
+        if (verifiedHeads[epoch].signedAt < uint256(since) * 1000) return bytes32(0);
+        return vault.checkpointStore().epochStruck(epoch) ? bytes32(0) : headRelease[epoch];
     }
 
     /// @dev Reverts unless the head extends the epoch's held head: its parent is the held head, and

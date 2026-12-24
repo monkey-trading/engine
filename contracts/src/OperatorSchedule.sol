@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {ARB_SYS} from "./ArbSys.sol";
+import {CheckpointStore} from "./CheckpointStore.sol";
 import {GovernanceRecord} from "./GovernanceRecord.sol";
 import {LogHeads} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
@@ -155,9 +156,12 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @notice A candidate's standby key pair, the address `key` and the ML-DSA-65 key whose PQ key id is
-    /// `pqKeyId`, vouched for `release`, registered at `at`.
+    /// `pqKeyId`, vouched for `release`, registered at `at`; `vouchedUnder` is the signer epoch that vouched for
+    /// it, directly or through the standby keys that vouched for it (`StandbyCheck.vouchedUnder`), kept beside the
+    /// key so `promotable` reads both at once.
     struct Standby {
         address key;
+        uint64 vouchedUnder;
         bytes32 pqKeyId;
         bytes32 release;
         uint64 at;
@@ -212,6 +216,9 @@ contract OperatorSchedule is SeedSchedule {
     /// @notice The check of a standby key pair's registration (`registerStandby`), which this schedule deployed.
     StandbyCheck public immutable standbyCheck;
 
+    /// @dev The checkpoint store of the vault `logHeads` follows, which marks the signer epochs a strike struck.
+    CheckpointStore private immutable checkpoints;
+
     /// @notice The heartbeat rule in force, and the bounds the timelock changes it within, fixed at
     /// deployment.
     Liveness public liveness;
@@ -226,7 +233,7 @@ contract OperatorSchedule is SeedSchedule {
     mapping(uint64 slot => Mark) public marks;
 
     /// @notice The slot the latest witness marked.
-    uint64 public latestMarkedSlot;
+    uint64 private latestMarkedSlot;
 
     /// @dev What `candidate` held of `turn`: `ASSIGNED` once it held an assignment of it, and `KEYS` once
     /// it held the turn's keys as a promotion or skip found it: the member a promotion names, the key holder
@@ -243,8 +250,8 @@ contract OperatorSchedule is SeedSchedule {
     /// timelock installed in that turn before its take. Zero when no skip did.
     mapping(uint64 epoch => address candidate) public skippedHolder;
 
-    /// @notice Each candidate's standby key pair record; deleted when a promotion installs it.
-    mapping(address candidate => Standby) public standbyOf;
+    /// @dev Each candidate's standby key pair record; deleted when a promotion installs it.
+    mapping(address candidate => Standby) private standbys;
 
     /// @notice The candidate each standby key was first registered for; never cleared, so no key
     /// registers twice.
@@ -404,6 +411,7 @@ contract OperatorSchedule is SeedSchedule {
         takeWindow = takeWindow_;
         governanceRecord = new GovernanceRecord(registry_, logHeads_.vault());
         standbyCheck = new StandbyCheck();
+        checkpoints = logHeads_.vault().checkpointStore();
     }
 
     modifier onlyRegistry() {
@@ -584,11 +592,15 @@ contract OperatorSchedule is SeedSchedule {
     /// The promotion records the key holder and the member it names as having held the turn's keys
     /// (`heldKeys`), becomes the turn's assignment in a new generation, fixing the outgoing epoch's
     /// latest verified head (`LogHeads.verifiedHeads`, which a caller moves to the latest head by
-    /// `LogHeads.verifyHead` first) and the vault's latest accepted checkpoint, and consumes the standby record.
+    /// `LogHeads.verifyHead` first) and the vault's latest accepted checkpoint (`LogHeads.promotionAnchors`), and
+    /// consumes the standby record.
+    /// While a strike has struck the signer epoch in force (`CheckpointStore.epochStruck`), which retires its
+    /// signer, the promotion is due at once and never names the key holder, which `LogHeads.keyHolder` then names
+    /// from no head of the epoch, and fixes none of its heads (`LogHeads.promotionHolder`).
     /// Refused while no turn names the operator
-    /// (`NoTurn`), before `promotionDueAt` (`PromotionNotDue`), while the key holder is unknown
-    /// (`KeyHolderUnknown`), when no position qualifies (`NoQualifiedPosition`), and by the vault once its
-    /// exit has started or while the guardian has retired the signer.
+    /// (`NoTurn`), before `promotionDueAt` unless the epoch is struck (`PromotionNotDue`), while the key
+    /// holder is unknown (`KeyHolderUnknown`), when no position qualifies (`NoQualifiedPosition`), and by the
+    /// vault once its exit has started or while the guardian has retired the signer.
     /// @dev On the missed-head path a head included before it in the same block restarts the count, so
     /// it reverts `PromotionNotDue`; one included after it is signed for the old epoch and fails.
     /// @return turn The turn promoted in.
@@ -596,19 +608,19 @@ contract OperatorSchedule is SeedSchedule {
     function promote() external returns (uint64 turn, uint16 position) {
         if (_noTurn()) revert NoTurn();
         Vault vault = _vault();
-        uint64 epoch = vault.signerEpoch();
+        (address holder, uint64 epoch, bool struck) = logHeads.promotionHolder();
         uint64 dueAt = _dueAt(vault, epoch);
-        if (block.timestamp < dueAt) revert PromotionNotDue(dueAt);
+        if (block.timestamp < dueAt && !struck) revert PromotionNotDue(dueAt);
+        if (holder == address(0)) revert KeyHolderUnknown();
         (turn,) = turnAt(uint64(block.timestamp));
         Turn storage named = turns[turn];
         Member memory member;
         address key;
-        (address holder,) = _keyHolder();
-        (position, member, key) = _promotion(turn, named, holder);
-        Assignment memory promoted = _promoted(vault, epoch, member, named.setId, key);
-        bytes32 pqKeyId = standbyOf[member.candidate].pqKeyId;
-        _reassign(turn, named, position, promoted, standbyOf[member.candidate].release);
-        delete standbyOf[member.candidate];
+        (position, member, key) = _promotion(turn, named, holder, struck);
+        Assignment memory promoted = _promoted(epoch, member, named.setId, key);
+        bytes32 pqKeyId = standbys[member.candidate].pqKeyId;
+        _reassign(turn, named, position, promoted, standbys[member.candidate].release);
+        delete standbys[member.candidate];
         emit StandbyConsumed(member.candidate, key, promoted.signerEpoch);
         emit Promoted(
             turn,
@@ -744,24 +756,42 @@ contract OperatorSchedule is SeedSchedule {
         bytes calldata pqVouch
     ) private {
         address voucher;
-        (vouched.pqKeyId, vouched.release, voucher) = standbyCheck.check(vouched, pqPublicKey, vouch, pqVouch);
-        standbyOf[vouched.candidate] = Standby(vouched.key, vouched.pqKeyId, vouched.release, uint64(block.timestamp));
+        uint64 vouchedUnder;
+        (vouched.pqKeyId, vouched.release, voucher, vouchedUnder) =
+            standbyCheck.check(vouched, pqPublicKey, vouch, pqVouch);
+        standbys[vouched.candidate] =
+            Standby(vouched.key, vouchedUnder, vouched.pqKeyId, vouched.release, uint64(block.timestamp));
         standbyHolder[vouched.key] = vouched.candidate;
         delete keyless[vouched.candidate];
         emit StandbyRegistered(vouched.candidate, vouched.key, vouched.release, voucher, vouched.pqKeyId, pqPublicKey);
     }
 
+    /// @notice Each candidate's standby key pair record, the address `key` and the ML-DSA-65 key whose PQ key id
+    /// is `pqKeyId`, vouched for `release`, registered at `at`, by the key of signer epoch `vouchedUnder` or through
+    /// keys it vouched for; zeros once a promotion has installed it.
+    function standbyOf(address candidate)
+        external
+        view
+        returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder)
+    {
+        Standby storage record = standbys[candidate];
+        return (record.key, record.pqKeyId, record.release, record.at, record.vouchedUnder);
+    }
+
     /// @notice `candidate`'s standby key while a promotion may install it, zero otherwise: the
     /// candidate still runs the release the key was registered for, that release is still approved
-    /// for it, no promotion consumed the record, and the key was never the vault's signer.
+    /// for it, no promotion consumed the record, the key was never the vault's signer, and no strike
+    /// marked the signer epoch that vouched for it (`CheckpointStore.epochStruck`), so a struck key's vouches,
+    /// and the vouches of the keys it vouched for, install no signer.
     function promotable(address candidate) public view returns (address key) {
-        Standby storage record = standbyOf[candidate];
+        Standby storage record = standbys[candidate];
         key = record.key;
         if (key == address(0)) return key;
         bytes32 release = record.release;
-        if (_releaseOf(candidate) != release || !_approved(candidate, release) || _vault().wasSigner(key)) {
-            return address(0);
-        }
+        if (
+            _releaseOf(candidate) != release || !_approved(candidate, release)
+                || checkpoints.standbyExcluded(key, record.vouchedUnder)
+        ) return address(0);
     }
 
     /// @notice Turn `turn`'s assignment at `position`, how many revisions it has and the latest, zeros when
@@ -882,15 +912,6 @@ contract OperatorSchedule is SeedSchedule {
         return last == 0 ? 0 : boundary(last + 1);
     }
 
-    /// @notice The operator the registry named when `turn` was drawn, where its member is to take the keys
-    /// from; zero when it was not drawn. That is the member of the turn drawn before it, or, for the first
-    /// turn and the first after an installation, the operator the registry named itself. A skip or a
-    /// promotion leaves it as drawn, so it need not be where the keys are: `LogHeads.keyHolder` names the
-    /// key holder.
-    function sourceOf(uint64 turn) external view returns (address) {
-        return turns[turn].source;
-    }
-
     /// @dev Stores the next set, returning its id.
     function _record(
         uint64 epoch,
@@ -978,15 +999,16 @@ contract OperatorSchedule is SeedSchedule {
     /// @dev The member a promotion in `turn` names, with its position and promotable standby key: the
     /// first `_next` finds of ranks 0 and 1 together, a member that never held the turn's keys and is not
     /// `holder`, whether or not it held an assignment, since whether an assignment's member took the keys
-    /// is the holder's choice; else of rank 2. Records it and `holder` as having held the turn's keys.
+    /// is the holder's choice; else of rank 2, unless the epoch is `struck`, which names the holder never.
+    /// Records it and `holder` as having held the turn's keys.
     /// Reverts `NoQualifiedPosition` when no position qualifies.
-    function _promotion(uint64 turn, Turn storage named, address holder)
+    function _promotion(uint64 turn, Turn storage named, address holder, bool struck)
         private
         returns (uint16 position, Member memory member, address key)
     {
         bool found;
         (found, position, member, key) = _next(turn, named, true, holder, 3);
-        if (!found) (found, position, member, key) = _next(turn, named, true, holder, 4);
+        if (!found && !struck) (found, position, member, key) = _next(turn, named, true, holder, 4);
         if (!found) revert NoQualifiedPosition(turn);
         _recordKeys(turn, holder);
         _recordKeys(turn, member.candidate);
@@ -1028,16 +1050,17 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @dev A promotion's assignment of `member` from set `setId` to `key`, in the epoch after
-    /// `epoch`, fixing `epoch`'s latest verified head and the vault's latest accepted checkpoint.
-    function _promoted(Vault vault, uint64 epoch, Member memory member, uint32 setId, address key)
+    /// `epoch`, fixing what `LogHeads.promotionAnchors` names: `epoch`'s latest verified head, none for a struck
+    /// epoch, and the vault's latest accepted checkpoint.
+    function _promoted(uint64 epoch, Member memory member, uint32 setId, address key)
         private
         view
         returns (Assignment memory promoted)
     {
         promoted = _drawn(member, setId);
         (promoted.reason, promoted.standbyKey, promoted.signerEpoch) = (PROMOTED, key, epoch + 1);
-        (promoted.headSeq, promoted.headLink,,,) = logHeads.verifiedHeads(epoch);
-        (promoted.checkpointSeq, promoted.checkpointRoot) = (vault.latestSeq(), vault.latestRoot());
+        (promoted.headSeq, promoted.headLink, promoted.checkpointSeq, promoted.checkpointRoot) =
+            logHeads.promotionAnchors(epoch);
     }
 
     /// @dev Makes `assignment` on `release` the turn's at `position`, in a new generation that a turn drawn

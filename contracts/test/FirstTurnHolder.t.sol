@@ -57,7 +57,7 @@ abstract contract FirstTurnTest is SkipTest {
         if (moveBeforeDraw) _aliceUpgrades();
         _draw(turn);
         assertTrue(schedule.turnOf(turn).candidate != alice, "the first turn is drawn for another member");
-        assertEq(schedule.sourceOf(turn), alice, "alice, the operator in effect, is its source");
+        assertEq(schedule.turnOf(turn).source, alice, "alice, the operator in effect, is its source");
         if (moveAfterDraw) _aliceUpgrades();
         holderRelease = registry.candidateOf(alice).release;
         assertEq(registry.operatorRelease(), holderRelease, "the vault names the release alice runs");
@@ -356,7 +356,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         nextOrder.push(alice);
         _aliceIsTheSource(order, false, false);
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), bob, "drawn while bob was named");
+        assertEq(schedule.turnOf(turn + 1).source, bob, "drawn while bob was named");
         _post(_nextHead());
         _lapse();
         schedule.promote();
@@ -463,7 +463,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         _aliceIsTheSource(order, false, false);
         silent = true;
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), bob, "the registry named bob at the draw");
+        assertEq(schedule.turnOf(turn + 1).source, bob, "the registry named bob at the draw");
         turn += 1;
         seed = schedule.turnOf(turn).seed;
         vm.warp(schedule.boundary(turn));
@@ -517,7 +517,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         turn = _nextTurn() + 1;
         seed = _relayOrder(turn, order);
         _draw(turn);
-        assertEq(schedule.sourceOf(turn), alice);
+        assertEq(schedule.turnOf(turn).source, alice);
         assertEq(schedule.turnOf(turn).prior, taken);
         vm.warp(schedule.boundary(turn));
         silent = true;
@@ -559,7 +559,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         turn = _nextTurn() + 1;
         seed = _relayOrder(turn, order);
         _draw(turn);
-        assertEq(schedule.sourceOf(turn), alice);
+        assertEq(schedule.turnOf(turn).source, alice);
         assertEq(schedule.registryTurn(), turn, "drawn while the registry named its own operator");
         vm.warp(schedule.boundary(turn));
         assertEq(vault.signerEpoch(), epoch, "the signer epoch stays");
@@ -706,7 +706,7 @@ contract DeploymentOperatorHolderTest is SkipTest {
         seed = _relayOrder(turn, order);
         _draw(turn);
         assertEq(schedule.turnOf(turn).candidate, alice);
-        assertEq(schedule.sourceOf(turn), deployerKey, "the deployment's operator is the source");
+        assertEq(schedule.turnOf(turn).source, deployerKey, "the deployment's operator is the source");
         vm.warp(schedule.boundary(turn));
         LogHeads.HeadV2 memory head = _nextHead();
         (head.turn, head.position, head.release, head.generation) = (0, 0, release, 0);

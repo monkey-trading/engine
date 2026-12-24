@@ -536,7 +536,7 @@ contract OperatorScheduleTest is ScheduleTest {
         _relay(turn, keccak256("seed"));
         assertEq(_draw(turn), deployerKey);
         assertEq(schedule.turnOf(turn).generation, 1);
-        assertEq(schedule.sourceOf(turn), deployerKey);
+        assertEq(schedule.turnOf(turn).source, deployerKey);
         assertEq(vault.generationCounter(), 1, "no generation reserved");
         vm.warp(schedule.boundary(turn));
         assertEq(vault.currentRelease(), _release(0));
@@ -599,7 +599,7 @@ contract OperatorScheduleTest is ScheduleTest {
         uint64 later = _nextTurn();
         assertEq(_draw(later), alice);
         assertEq(schedule.turnOf(later).generation, 2, "the installed operator held the keys in between");
-        assertEq(schedule.sourceOf(later), carol);
+        assertEq(schedule.turnOf(later).source, carol);
     }
 
     function test_ATurnDrawsFromTheSetInEffectAtItsDeadline() public {
@@ -857,8 +857,8 @@ contract OperatorScheduleTest is ScheduleTest {
         (started,) = schedule.turnAt(since - 1);
         assertEq(started, 0);
         assertEq(schedule.turnsRunUntil(), since + 2 days);
-        assertEq(schedule.sourceOf(turn + 1), alice);
-        assertEq(schedule.sourceOf(turn), deployerKey, "the first turn takes the keys from the operator before it");
+        assertEq(schedule.turnOf(turn + 1).source, alice);
+        assertEq(schedule.turnOf(turn).source, deployerKey, "the first turn takes the keys from the operator before it");
         assertTrue(registry.holdsTurn(alice));
         assertTrue(registry.holdsTurn(bob));
         assertFalse(registry.holdsTurn(carol));

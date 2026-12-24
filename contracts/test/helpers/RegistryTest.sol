@@ -65,7 +65,8 @@ abstract contract RegistryTest is GovernanceTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         minter = new MonkeyMinter(governance, 1e24, EMISSIONS_START);
         monkey = minter.monkey();

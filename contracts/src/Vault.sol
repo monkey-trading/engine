@@ -126,6 +126,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Authorized enclave address, provisioned after verifying its attestation.
     address public checkpointSigner;
     uint64 public signerEpoch = 1;
+    /// @notice The signer epoch whose key a strike retired (`retireSigner`), zero while none has: while it is the epoch
+    /// in force, the schedule's promotion installs a signer though the signer is retired.
+    uint64 public struckEpoch;
     /// @notice Historical signer identity for replay; custody still requires the current signer.
     mapping(uint64 epoch => address signer) public signerAtEpoch;
     /// @notice Each epoch's PQ key id, keccak256 of its signer's ML-DSA-65 public key.
@@ -342,6 +345,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// `exitPeriod_`.
     /// @param checkpointTerms_ The store's terms (`CheckpointStore.Terms`): the stamp tolerance, the challenge
     /// window, which `exitPeriod_` must exceed, the cap's share and how long a checkpoint is young.
+    /// @param disputeContracts_ The dispute contracts named at deployment, which the store keeps
+    /// (`isDisputeContract`).
     constructor(
         IERC20 usdc_,
         address checkpointSigner_,
@@ -352,7 +357,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         uint64 exitPeriod_,
         uint64 claimWindow_,
         uint64 staleAfter_,
-        CheckpointStore.Terms memory checkpointTerms_
+        CheckpointStore.Terms memory checkpointTerms_,
+        address[] memory disputeContracts_
     ) EIP712("EngineWithdrawal", "1") {
         if (address(usdc_) == address(0) || checkpointSigner_ == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
@@ -379,7 +385,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         staleAfter = staleAfter_;
         exitVerifier = new ExitVerifier();
         // Second, at CREATE nonce 2, where the node finds it.
-        checkpointStore = new CheckpointStore(usdc_, checkpointTerms_);
+        checkpointStore = new CheckpointStore(usdc_, checkpointTerms_, disputeContracts_);
     }
 
     modifier onlyGovernance() {
@@ -410,12 +416,13 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Installs the pair `signer` and `signerPq`, the standby key pair of the member the registry's
     /// schedule promotes, in a new signer epoch, as `setSigner` does but with no timelock: only the schedule
     /// calls it, and only for a vouched standby key pair, whose blob the schedule stored at its registration.
-    /// Refused once the exit has started and while the guardian has retired the signer.
+    /// Refused once the exit has started and while the guardian has retired the signer, but not once a strike has
+    /// retired it (`CheckpointStore.epochStruck`).
     /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on.
     function promoteSigner(address signer, bytes32 signerPq) external {
         if (msg.sender != address(registry.schedule())) revert UnauthorizedSchedule();
         if (exitStartedAt != 0) revert ExitActive();
-        if (checkpointSigner == address(0)) revert NoSigner();
+        if (checkpointSigner == address(0) && struckEpoch != signerEpoch) revert NoSigner();
         if (signer == address(0)) revert ZeroAddress();
         if (signerPq == 0) revert NoPqKey();
         _install(signer, signerPq);
@@ -563,12 +570,20 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice Clears the signer, so no withdrawal signed in the current epoch, checkpoint, or claim on
     /// a root of this epoch is accepted again; installing a signer through the timelock starts the
-    /// next epoch.
-    /// @dev The retirement never expires. It leaves `signerEpoch` and `signerAtEpoch` as they were,
-    /// and reverts `NoSigner` once retired.
-    function retireSigner() external onlyGuardian {
+    /// next epoch. The guardian calls it, and so does the checkpoint store for a strike of the signer's key
+    /// (`CheckpointStore.strike`), which marks the epoch as `struckEpoch`, so the schedule's promotion may install
+    /// a signer too, as it may not after the guardian's.
+    /// @dev The retirement never expires. It leaves `signerEpoch` and `signerAtEpoch` as they were.
+    /// The guardian's reverts `NoSigner` once retired; the store's marks the epoch whether or not it is.
+    function retireSigner() external {
         address retired = checkpointSigner;
-        if (retired == address(0)) revert NoSigner();
+        if (msg.sender == address(checkpointStore)) {
+            struckEpoch = signerEpoch;
+            if (retired == address(0)) return;
+        } else {
+            if (msg.sender != guardian) revert UnauthorizedGuardian();
+            if (retired == address(0)) revert NoSigner();
+        }
         checkpointSigner = address(0);
         emit SignerRetired(retired, signerEpoch);
     }
@@ -578,19 +593,10 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         return block.timestamp < withdrawalsPausedUntil;
     }
 
-    /// @notice Whether a checkpoint has been posted (`CheckpointStore.hasCheckpoint`).
-    function hasCheckpoint() public view returns (bool) {
-        return checkpointStore.hasCheckpoint();
-    }
-
-    /// @notice The latest checkpoint's seq, zero before the first (`CheckpointStore.latestSeq`).
-    function latestSeq() public view returns (uint64) {
-        return checkpointStore.latestSeq();
-    }
-
-    /// @notice The latest checkpoint's root, zero before the first (`CheckpointStore.latestRoot`).
-    function latestRoot() public view returns (bytes32) {
-        return checkpointStore.latestRoot();
+    /// @notice Whether `account` is one of the vault's dispute contracts (`CheckpointStore.isDisputeContract`), which
+    /// `Staking` asks before a slash and the bond escrow before a bond.
+    function isDisputeContract(address account) external view returns (bool) {
+        return checkpointStore.isDisputeContract(account);
     }
 
     /// @notice When the latest checkpoint was posted, or, before the first, when the vault was deployed

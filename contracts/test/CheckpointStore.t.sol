@@ -86,7 +86,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         store.postCheckpoint(valid, signature, "");
         vm.expectRevert(CheckpointStore.ExitActive.selector);
         store.postCheckpoint(wrong, "", "");
-        assertFalse(vault.hasCheckpoint());
+        assertFalse(vault.checkpointStore().hasCheckpoint());
     }
 
     function test_aCheckpointMustExtendTheLatest() public {
@@ -185,7 +185,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         store.postCheckpoint(c, signature, "");
         c.stamp = parent.stamp;
         store.postCheckpoint(c, signCheckpoint(address(vault), c, KEY), "");
-        assertEq(vault.latestSeq(), 6, "a stamp equal to its parent's posts");
+        assertEq(vault.checkpointStore().latestSeq(), 6, "a stamp equal to its parent's posts");
     }
 
     function test_anotherKeysEcdsaSignatureIsRefused() public {
@@ -210,7 +210,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
         store.postCheckpoint(c, signature, "");
         store.postCheckpoint(c, signature, pqSign(TEST_PQ_KEY, digest));
-        assertEq(vault.latestSeq(), 5);
+        assertEq(vault.checkpointStore().latestSeq(), 5);
     }
 
     /// @notice A checkpoint wrong in every way is refused for the first check it fails, and each fix moves the
@@ -246,7 +246,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
         store.postCheckpoint(c, signature, "");
         store.postCheckpoint(c, signature, pqSign(TEST_PQ_KEY, checkpointDigestOf(address(vault), c)));
-        assertEq(vault.latestSeq(), 11);
+        assertEq(vault.checkpointStore().latestSeq(), 11);
     }
 
     // ── What a checkpoint keeps ──
@@ -303,9 +303,9 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(store.latestSeq(), 42);
         assertEq(store.latestRoot(), c.root);
         assertEq(store.lastCheckpointAt(), block.timestamp);
-        assertTrue(vault.hasCheckpoint());
-        assertEq(vault.latestSeq(), 42);
-        assertEq(vault.latestRoot(), c.root);
+        assertTrue(vault.checkpointStore().hasCheckpoint());
+        assertEq(vault.checkpointStore().latestSeq(), 42);
+        assertEq(vault.checkpointStore().latestRoot(), c.root);
         assertEq(vault.lastCheckpointAt(), block.timestamp);
     }
 
@@ -333,8 +333,8 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(store.checkpointAt(5).postedAt, first);
         assertEq(store.checkpointAt(9).postedAt, block.timestamp);
         assertEq(store.checkpointRoots(5), keccak256("root 5"));
-        assertEq(vault.latestSeq(), 9);
-        assertEq(vault.latestRoot(), keccak256("root 9"));
+        assertEq(vault.checkpointStore().latestSeq(), 9);
+        assertEq(vault.checkpointStore().latestRoot(), keccak256("root 9"));
         assertEq(vault.lastCheckpointAt(), block.timestamp);
     }
 
@@ -429,7 +429,8 @@ contract CheckpointStoreTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR)
+            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            new address[](0)
         );
     }
 

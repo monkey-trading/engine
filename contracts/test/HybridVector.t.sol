@@ -48,7 +48,17 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         deployCodeTo(
             "Vault.sol:Vault",
             abi.encode(
-                usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER, checkpointTerms()
+                usdc,
+                signer,
+                keyId,
+                pq,
+                governance,
+                multisig,
+                EXIT_PERIOD,
+                CLAIM_WINDOW,
+                STALE_AFTER,
+                checkpointTerms(),
+                new address[](0)
             ),
             at
         );
@@ -80,7 +90,7 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         uint256 before = gasleft();
         checkpoints.postCheckpoint(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
         vm.snapshotValue("Vault", "postCheckpointHybridCold", before - gasleft());
-        assertEq(target.latestSeq(), checkpoint.seq);
+        assertEq(target.checkpointStore().latestSeq(), checkpoint.seq);
         assertEq(checkpoints.checkpointRoots(checkpoint.seq), checkpoint.root);
         assertEq(checkpoints.checkpointAt(checkpoint.seq).sealLink, checkpoint.sealLink);
     }
@@ -93,9 +103,9 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         coolStack();
         vm.expectRevert(CheckpointStore.InvalidPqSignature.selector);
         checkpoints.postCheckpoint{gas: 1_000_000}(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
-        assertFalse(target.hasCheckpoint());
+        assertFalse(target.checkpointStore().hasCheckpoint());
         checkpoints.postCheckpoint(checkpoint, signedCheckpoint.signature, signedCheckpoint.pqSignature);
-        assertEq(target.latestSeq(), checkpoint.seq);
+        assertEq(target.checkpointStore().latestSeq(), checkpoint.seq);
     }
 
     function test_aHybridWithdrawalPaysOnlyWithBothHalves() public {

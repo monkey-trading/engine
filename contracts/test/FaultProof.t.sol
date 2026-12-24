@@ -291,7 +291,8 @@ contract FaultProofTest is LivenessTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.prank(address(governance));
         other.setRegistry(address(registry));
@@ -317,7 +318,8 @@ contract FaultProofTest is LivenessTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         FaultProof unbound = new FaultProof(bare);
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();

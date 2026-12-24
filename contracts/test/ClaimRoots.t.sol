@@ -107,7 +107,8 @@ contract ClaimRootsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
@@ -307,7 +308,8 @@ contract ClaimRootsTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         token.mint(address(target), 1_000);
         bytes32 older = _singleLeaf(alice, 100);

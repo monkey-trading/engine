@@ -36,7 +36,8 @@ contract DistributionsTest is Test {
             365 days,
             30 days,
             365 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

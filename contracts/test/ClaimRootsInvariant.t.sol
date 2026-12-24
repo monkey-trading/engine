@@ -57,7 +57,9 @@ contract ClaimRootsHandler is GovernanceTest {
             usdc.mint(address(vault), distribution);
             funded += distribution;
         }
-        uint64 seq = vault.hasCheckpoint() ? vault.latestSeq() + 1 : uint64(bound(seed, 0, 1));
+        uint64 seq = vault.checkpointStore().hasCheckpoint()
+            ? vault.checkpointStore().latestSeq() + 1
+            : uint64(bound(seed, 0, 1));
         emissionsAt[seq] = emissions;
         distributionsAt[seq] = distributions;
         seqs.push(seq);
@@ -166,7 +168,8 @@ contract ClaimRootsInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
