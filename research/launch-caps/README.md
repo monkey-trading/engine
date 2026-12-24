@@ -365,7 +365,8 @@ the attacker's gain is the house's loss.
 | XAG-USD | 256 | 23 bps | -3,023 | -2,201 | -1,015 | -963 | 7.2% | 2,008 |
 | WTI | 267 | 38 bps | -2,349 | -357 | 1,271 | 1,364 | 9.0% | 4,752 |
 
-A selective attacker holds pairs only across the closures that pay. Across weekends alone:
+A selective attacker holds pairs only across the closures that pay. The table gives the pairs held
+across weekend closures alone:
 
 | Market | Closures a year | Mean gap | Tier 0 (20x) | Tier 1 (50x) | Tier 2 | Tier 3 | Past a tier-2 position's balance | House's bad debt, tier 2 |
 |---|---|---|---|---|---|---|---|---|
@@ -447,11 +448,11 @@ at the launch pricing, and grows with the discount:
 - **BTC-USD's floor is the lever.** BTC-USD refuses most, so its floor is the lever. The study did
   not run it larger.
 - **The total floor of $61M costs launch-week refusals and little else.** It is a quarter of the
-  market floors. Against the sum of the floors, it refuses 0.16 to 0.22 points more of launch-week
-  notional on current flow, and 0.36 to 0.49 points more on target flow.
-- **Over 90 days, the total floor costs little.** It refuses 0.02 to 0.05 points more over 90 days,
-  and no path has NAV below zero on current flow. By the same line, BTC-USD reaches 1% refused at
-  about 24% off at $61M on target flow, with the same caveat
+  market floors. Against the sum of the floors, it refuses 0.16 to 0.22 percentage points more
+  of launch-week notional on current flow, and 0.36 to 0.49 percentage points more on target flow.
+- **Over 90 days, the total floor costs little.** It refuses 0.02 to 0.05 percentage points more
+  over 90 days, and no path has NAV below zero on current flow. By the same line, BTC-USD reaches 1%
+  refused at about 24% off at $61M on target flow, with the same caveat
   (`results/discount/tier*/total_genesis.csv` and `total_genesis_target.csv`).
 - **The sets the study proposes move with the flow.** On current flow, the smallest set that serves
   every market at all four tiers is $223M, under the launch $244M, at every discount
@@ -519,7 +520,7 @@ The 60-minute alternative fires in 0.85% to 1.09% of hours on target flow at eve
 The 0% row takes the balance less half the market's requirement as the buffer before a close-out, as
 every discounted run does. The trigger study's own results take half the balance instead. That moves
 honest income by 0.1% on current flow and 0.6% on target flow. It moves the hours the trigger fires
-in on target flow by 0.01 points, and the pairs by $0.1M.
+in on target flow by 0.01 percentage points, and the pairs by $0.1M.
 
 **Pairs opened ahead of 2025-10-10's crash are what the discount costs.** The attack is the trigger
 study's unpriced pairs on BTC-USD and ETH-USD at $50M a side. The pairs are opened at level 0 before
@@ -535,9 +536,10 @@ recorded hours:
 | 20% | 0.80% | $30.6M | $25.5M | $35.1M |
 | 30% | 0.70% | $31.2M | $29.1M | $47.3M |
 
-Across 0% to 30%, the loss under the trigger rises by about $0.6M a point on average, though not at
-every step. The figures come from one day. The loss under the trigger steps by $5.7M from 0% to 5%
-on target flow, and falls from 10% to 15%, as the day's honest loss differs between runs.
+Across 0% to 30%, the loss under the trigger rises by about $0.6M a percentage point of discount on
+average, though not at every step. The figures come from one day. The loss under the trigger steps
+by $5.7M from 0% to 5% on target flow, and falls from 10% to 15%, as the day's honest loss differs
+between runs.
 
 The discount that a stress-day budget allows is where a straight line between neighbouring runs
 first reaches the budget. The table gives it with the measured runs either side:
@@ -653,9 +655,10 @@ or after 300 seconds. The study applies the launch rules to it:
 - **Stress spreads.** A stress level multiplies the size spread. A fill pays the level's minimum
   plus the band times its multiplier. That is 2 bps plus twice the band at level 1, and 10 bps plus
   four times the band at level 2.
-- **The move.** The engine keeps a source's quote only if it is no older than the one it holds
-  (`marks.rs`, `store_quotes`). A spell's move therefore counts from no earlier than the market's
-  last repricing. The rogue-operator study's rule counts it from 3 seconds before every spell.
+- **The move.** The engine keeps a source's incoming quote only if its timestamp is no older than
+  that of the quote it already holds for the source (`marks.rs`, `store_quotes`). A spell's move
+  therefore counts from no earlier than the market's last repricing. The rogue-operator study's rule
+  counts it from 3 seconds before every spell.
 - **The opening.** In the rogue-operator study's run of the rule, each spell opens a new pair just
   before it, at the level that the engine's index sets then (`trigger`). A pair opened ahead has
   stood for 15 minutes and was opened in a calm market, at level 0 (`standing`). There is one per
@@ -739,8 +742,9 @@ The study adds no market data. It reads:
 
 ## Re-running
 
-From a virtualenv outside the repository with `requirements.txt` (Python 3.12 or newer), in this
-directory. The house-model stages take hours, so run them under `nice`:
+The stages need Python 3.12 or newer. Install the packages that `requirements.txt` lists in a
+virtualenv outside the repository, and run the commands from `research/launch-caps/`. The
+house-model stages take hours, so run them under `nice`:
 
 ```shell
 python -I run.py sweep --tier 0                  # and --tier 3: about an hour each
