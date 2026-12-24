@@ -30,7 +30,8 @@ is an administrative instruction that the operator's key signs, and the public l
 - A move larger than either limit is rejected with
   `the volatility level moves faster than the underlying's steps allow`. To move a level far, set it
   again in steps inside both limits.
-- A level can be set at least 5 seconds after the level of the underlying was last set.
+- A level must be set at least 5 seconds after the underlying's level was last set. An earlier
+  setting is rejected with `the volatility level is set at most once in five seconds`.
 - A BTC-USD level can be used to price strikes for 10 minutes after it is set, and an ETH-USD level
   for 15 minutes. That period is the level's staleness limit. The worker sets the level at least
   every third of that period, so that two missed updates do not stop trading.
