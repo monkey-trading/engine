@@ -45,10 +45,10 @@ limits it. The study measures two such attacks. At 1% margin on BTC-USD and ETH-
 opened ahead of a move that the operator leaves unpriced. Those pairs take $12.9M of house loss over
 the four stress hours of 10 October 2025.
 
-Pairs held across weekends pay at the market's own leverage on WTI, Japan 225, silver and US Tech
-100. The study proposes weekend margins that stop them: 7.5% on WTI, 1.5% on Japan 225 and silver,
-and 1% on US Tech 100. Launch keeps every market's margin constant instead, with no weekend margin,
-so the house carries the gap risk of these pairs.
+Pairs held across weekends pay at the market's own leverage on WTI, Japan 225, silver and US
+Tech 100. The study proposes weekend margins that stop them: 7.5% on WTI, 1.5% on Japan 225 and
+silver, and 1% on US Tech 100. Launch keeps every market's margin constant instead, with no weekend
+margin, so the house carries the gap risk of these pairs.
 
 Rates are given in basis points (bps). One basis point is one hundredth of one percent, so a
 utilisation level of 8000 bps is 80% of the cap.
@@ -645,10 +645,12 @@ prices the market again once the move has covered the margin divided by one less
 or after 300 seconds. The study applies the launch rules to it:
 
 - **Accounts.** A margin of 1% needs tier 2 or above, and holds only on each account's first $2M.
-    Each position stays within its tier's best-price size, $2M on BTC-USD and $1M on ETH-USD at tier
-  2. Every fill therefore pays the first band, 2 bps on BTC-USD and 3 on ETH-USD. A pair of $50M a
-     side therefore spans 25 tier-2 accounts a side on BTC-USD and 50 on ETH-USD. The winning
-     position pays the fee past the curve, as if the pair had stood for 15 minutes.
+  Each position stays within its tier's best-price size, which for a tier-2 account is $2M on
+  BTC-USD and $1M on ETH-USD. Every fill therefore pays the first band, 2 bps on BTC-USD and 3 on
+  ETH-USD. A pair of $50M a side therefore spans 25 tier-2 accounts a side on BTC-USD and 50 on
+  ETH-USD.
+
+  The winning position pays the fee past the curve, as if the pair had stood for 15 minutes.
 - **Balances.** The engine admits a fill only if the account's equity after it, at the mid, covers
   the requirement (`check_risk`). Each account therefore holds 1% plus its opening spread, and that
   is the most its position loses. The fee is on the realised profit at the execution prices.
