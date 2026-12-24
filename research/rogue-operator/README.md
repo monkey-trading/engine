@@ -339,9 +339,10 @@ on those attacks is weaker than on attacks that cost the house. The self-bond is
 the operator stakes on itself. The study treats it as never slashed, so it adds a loss only through
 MONKEY's price. At 0.1% of MONKEY's maximum supply, it is worth what the market says.
 
-The staking contract can now slash a member's self-bond for a proven fault (`slashBond`). Only a
-dispute contract of the vault that the registry follows can ask it to, and the study does not count
-that loss.
+The staking contract can slash a member's self-bond for a proven fault (`slashBond`), but only when
+a dispute contract of the vault that the registry follows asks it to. This repository's vault names
+no dispute contract, so while the registry follows it, no self-bond can be slashed. The study does
+not count a slashing loss.
 
 ### Where extraction stops paying
 
@@ -555,8 +556,8 @@ which the operator receives `0.2 + 0.8 stake`. Removal is measured in the days t
 operating once stakers act:
 
 - under the election rules, until the next election closes, which is 7 days away on average, plus
-  the 8 days of notice and finality margin;
-- for an operator still inside its 90-day minimum term, up to 98 days;
+  the 8 days of notice and finality margin. For an operator still inside its 90-day minimum term,
+  removal by election takes up to 98 days;
 - under daily rotation, the remaining day, at the operator's share of the days;
 - through the timelock, 3 days.
 
