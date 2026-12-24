@@ -55,11 +55,14 @@ The command prints `null` while the launch limits apply. At launch, `max_dividen
   at launch. A split must be logged at least seven days before its `previous_close`. A split may not
   go ex at or before the previous close of a dividend already pending on the market, so schedule the
   split first.
-- **Votes.** Members' votes govern while rotation is on and a rotation set with members is in
-  effect, as [Parameter votes](operator-candidate.md#parameter-votes) describes. While they govern,
-  the engine rejects the operator's instruction. A member proposes the action on the vote
-  contract instead. The action applies seven days after the engine logs the passed vote. The trading
-  days above must still be met at that time, so propose it well ahead.
+- **Votes.** Members' votes govern while both of these hold, as
+  [Parameter votes](operator-candidate.md#parameter-votes) describes:
+  - operator rotation is on;
+  - a rotation set with members is in effect.
+
+  While votes govern, the engine rejects the operator's instruction. A member proposes the action on
+  the vote contract instead. The action applies seven days after the engine logs the passed vote.
+  The trading days above must still be met at that time, so propose it well ahead.
 
 ## Schedule a corporate action
 
@@ -223,8 +226,8 @@ Use this table to follow an action from the time it is scheduled until the ex-da
 
 Replay verifies these events and the state roots that they produce, the fingerprints of the whole
 state. After the open, `$ENGINE replay --log archive` prints a line that begins `verified:`. A
-previous close or an ex-date open may fall while the trading server is down. It is then processed
-before the first instruction that the trading server sequences after it returns.
+previous close or an ex-date open may fall while the trading server is down. The engine then applies
+that close or open before the first instruction that the trading server processes after it restarts.
 
 [What the engine does](#what-the-engine-does) describes the split's effect on positions, working
 orders and quotes.
@@ -289,14 +292,15 @@ timestamped at that time, and keeps the record across restarts.
   scales the engine's running totals, the stress trigger's reference prices, and the prices of
   markouts not yet measured. Each scaled price rounds once, at nine decimals:
   - An entry price rounds against its holder, up for a long position and down for a short one.
-  - A working limit or stop price never executes sooner than the client asked. It rounds down for a
-    buy limit and a sell stop, and up for a sell limit and a buy stop.
+  - A working limit or stop price rounds so that the order never executes sooner than the client
+    asked. It rounds down for a buy limit and a sell stop, and up for a sell limit and a buy stop.
   - Marks, quotes, indices, stress references and markout prices round towards zero.
 
   Quantities round towards zero. A position's take profit scales as a limit order that closes the
-  position does. Its stop loss scales as a stop order that closes the position does. Neither
-  therefore fires sooner. A level that rounds to zero, or that leaves the input limit, is removed,
-  with the event `position_levels_removed` and the reason `split`.
+  position does. Its stop loss scales as a stop order that closes the position does. Neither level
+  therefore triggers sooner than it would have before the split. A level that rounds to zero, or
+  that leaves the input limit, is removed, with the event `position_levels_removed` and the reason
+  `split`.
 - The fraction that rounding removes from a position is closed at the post-split mark. Its profit or
   loss against the rounded entry price is rounded down and converted at the FX valuation mark. That
   amount moves between the account and the house as `corporate_cash_in_lieu`. No profit fee is

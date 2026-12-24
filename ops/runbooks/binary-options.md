@@ -7,9 +7,9 @@ fire. Use it also to refresh the caps of the ladders when the index leaves the b
 which they were derived.
 
 A ladder is the set of strikes that the engine lists for one expiry of an underlying, daily or
-weekly. Its caps limit what the house can lose on each strike and expiry. The index is the
-underlying's price, from which the engine settles each expiry. The house is the account that takes
-the other side of every trade.
+weekly. The house is the account that takes the other side of every trade. A ladder's caps limit
+what the house can lose on each strike and expiry. The index is the underlying's price, from which
+the engine settles each expiry.
 
 The engine lists, quotes and settles binary options by itself. The volatility level is the one input
 that the operator supplies, and **no binary option trades unless the worker, or the operator by
@@ -22,10 +22,11 @@ Each underlying has one level, the 30-day volatility that every strike's price i
 level is in basis points, each a hundredth of a percent, so 4500 is a volatility of 45%. Setting it
 is an administrative instruction that the operator's key signs, and the public log records it.
 
-- A level is accepted only inside the underlying's limits: 1000 to 17500 for BTC-USD and 1000 to
-  22500 for ETH-USD.
-- A level may differ by at most 75 from every level that applied over the last minute. It may differ
-  by at most 650 for BTC-USD, or 750 for ETH-USD, from every level that applied over the last hour.
+- A level is accepted only inside the underlying's limits: 1000 to 17500 basis points for BTC-USD
+  and 1000 to 22500 for ETH-USD.
+- A level may differ by at most 75 basis points from every level that applied over the last minute.
+  It may differ by at most 650 basis points for BTC-USD, or 750 for ETH-USD, from every level that
+  applied over the last hour.
   Both windows roll with the time at which the level is set.
 - A move larger than either limit is rejected with
   `the volatility level moves faster than the underlying's steps allow`. To move a level far, set it
@@ -47,8 +48,8 @@ order**, including a sale back. The strikes show `tradable: false` with the reas
 `GET /v1/binaries`.
 
 An expiry's settlement window is the period over which the engine averages the index to settle it.
-Expiries that have reached their settlement window still settle, because settlement uses the index
-and not the level. Positions already held are not touched.
+While a level is stale, expiries that have reached their settlement window still settle, because
+settlement uses the index and not the level. A stale level does not change positions already held.
 
 ## The worker
 
@@ -63,8 +64,8 @@ each level that it signs.
 
 The worker reads the 30-day volatility index of a crypto options venue, with a plain request that
 needs no API key. The worker reads the index for each underlying that meets two conditions.
-`GET /v1/binaries` shows a `vol_range` for it, and `[binary_vol]` names a source currency for it. It
-signs `set-binary-vol` with the operator key. Each pass takes these steps:
+`GET /v1/binaries` shows a `vol_range` for it, and `[binary_vol]` names a source currency for it.
+The worker signs `set-binary-vol` with the operator key. Each pass takes these steps:
 
 1. It reads `GET /v1/binaries`. That gives each underlying's level, when the level was set,
    `vol_range` and `min_set_interval_ms`. `vol_range` is the lowest and highest level that can be
@@ -78,16 +79,16 @@ signs `set-binary-vol` with the operator key. Each pass takes these steps:
    was last set. It then signs the clamped level.
 
 A notice of a parameter change can drop an underlying from the parameters. That underlying keeps its
-`vol_range` while strikes on it are listed, since they stay quotable under the model they were
-listed with. The worker therefore goes on setting its level until they expire.
+`vol_range` while strikes on it are listed, since they stay quotable under the pricing terms they
+were listed with. The worker therefore goes on setting its level until they expire.
 
 An underlying with a range and no source currency in `[binary_vol]` is logged and left unset, and
 its level lapses.
 
 The worker reaches a reading beyond the steps by setting the level several times, once every 30
-seconds, as the steps allow. A pass runs every `interval`. It runs sooner when a level's staleness
-limit leaves time for fewer than three more updates. A failed pass retries after one second, then
-two, doubling up to `interval`.
+seconds, as the steps allow. A pass runs every `interval`. When a third of the underlying's
+`shortest_staleness_ms` is shorter, a pass runs at that third instead. A failed pass retries after
+one second, then two, doubling up to `interval`.
 
 The worker keeps no state of its own. The trading server holds the level and the time at which it
 was set. The worker reads both at each pass, so a restarted worker continues from the current level.
@@ -114,7 +115,10 @@ Deploy the worker as the benchmark worker is deployed, with these parts:
   `-binary-vol-worker` added. That directory must be creatable, writable and persistent on the
   worker's host.
 
-Start it with this command, with `[binary_vol]` in the configuration:
+Start it with this command, with `[binary_vol]` in the configuration.
+
+**Changes the live system.** The worker signs volatility levels into the live engine with the
+operator's key, so the owner must approve starting it.
 
 ```shell
 $ENGINE admin --config $CONFIG --node $API --pin $PIN sync-binary-vol --watch
@@ -126,8 +130,8 @@ appear only in its own log, so watch that log.
 
 ## When `binary_vol_stale` fires
 
-The alert fires only for these underlyings, once for each whose level is missing or has lapsed,
-whether or not strikes are listed:
+The alert fires once for each underlying whose level is missing or has lapsed. It fires whether or
+not strikes are listed. It covers only these underlyings:
 
 - an underlying that the protocol parameters name;
 - an underlying that a notice has dropped, while a strike on it is still listed.
@@ -150,7 +154,8 @@ server starts with no level set, the alert fires until the worker first sets one
 
    - the source failed, or gave a reading that the worker cannot use or will not sign;
    - the trading server did not answer, or returned an error;
-   - another signer took the operator's nonce each time that the worker tried it;
+   - another process using the operator key, such as the other worker or a hand-signed change, took
+     the nonce on each attempt;
    - the parameters leave no level that can be set now;
    - the operator's key could not sign;
    - the engine rejected the level.
@@ -173,7 +178,9 @@ server starts with no level set, the alert fires until the worker first sets one
    command ends with `Error: the engine rejected the command: <reason>`, and the level is unchanged.
 
    `shortest_staleness_ms` is a field of each underlying's `volatility` in the first command's
-   output. Until the worker works again, set the level again on this schedule:
+   output. It is the shortest staleness limit among the pricing terms that the underlying's strikes
+   are quoted under, the current terms and those of each listed series. Until the worker works
+   again, set the level again on this schedule:
    - at least every third of `shortest_staleness_ms`;
    - no sooner than `min_set_interval_ms` after the level was last set.
 
