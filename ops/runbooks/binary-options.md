@@ -142,7 +142,7 @@ server starts with no level set, the alert fires until the worker first sets one
 
    | Alert | Cause | What to do |
    | --- | --- | --- |
-   | `binary_vol_sync_failed` | The source or the trading server did not answer, the source's reading was too old, or the engine rejected the level. The message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
+   | `binary_vol_sync_failed` | The source failed or gave a reading that the worker cannot use, the trading server returned an error, or the engine rejected the level. The message says which. The worker retries. | Check the source's address and the worker's host. If the engine rejected a level, read its reason against `vol_range`. |
    | `binary_vol_source_implausible` | The source gives a reading that the worker will not sign. The worker signs nothing for that underlying until the source gives a plausible reading. | Compare the reading with the venue's own page. If the source is wrong, set the level by hand below. |
 
 3. While the source fails, set the level by hand, within the range that `GET /v1/binaries` shows. If
@@ -196,6 +196,10 @@ ladder is listed.
 
 `GET /v1/binaries` shows `prices: true` for each underlying, and `binary_vol_stale` has resolved.
 
-**When to escalate.** If a level is rejected each time, tell the owner. A hand-set level needs the
-owner's approval, so while the owner cannot be reached the level stays lapsed. A lapsed level never
+**When to escalate.** Tell the owner in either of two cases:
+
+- a level is rejected each time;
+- the owner cannot be reached before an expiry's cut-off.
+
+An expiry's cut-off is the time before the expiry from which nothing trades. A lapsed level never
 changes a settlement.
