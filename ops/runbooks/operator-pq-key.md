@@ -256,7 +256,8 @@ which only this release reads.
 the enclave's keys requires both halves in two cases:
 
 - the key that answers for the successor is a turn's admin key, or the operator's key that the
-  registry names. In protocol version V111 and later, the registry names its ML-DSA-65 id beside it;
+  registry names, with an ML-DSA-65 id beside it. The registry names such an id in protocol version
+  V111 and later;
 - the key that answers for the successor is the operator key that the holder's log records with that
   key's ML-DSA-65 id, as in an upgrade while rotation is off.
 

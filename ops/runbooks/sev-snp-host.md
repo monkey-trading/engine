@@ -160,11 +160,10 @@ each store from the soak's measurements, and the history index from a recorded l
 the server alerts on. It says what can and cannot be relied on in the figures that the server
 reports.
 
-**With `archive.local_window` and without `[snapshots]`, each store on the host is bounded by its
-window.**
+**Three of the stores on the host are bounded by their windows.**
 
-- **The log** is bounded to 30 days, up to a day more, and what the archive's bucket does not hold
-  yet.
+- **The log,** with `archive.local_window` and without `[snapshots]`, is bounded to 30 days, up to a
+  day more, and what the archive's bucket does not hold yet.
 - **The history index** keeps 30 days of account events.
 - **The daily snapshots,** with `[archive]`, are kept on the host for 30 days.
 
@@ -478,9 +477,10 @@ Run these steps on the host, over SSH as the `ubuntu` user that OVHcloud's templ
    sudo parted -s /dev/nvme1n1 unit GB print free
    ```
 
-   On an Advance-5, the root filesystem is mirrored across its two 960 GB drives. Each drive then
-   has about 740 GB of free space after the root, the EFI partition and the swap. The last partition
-   of `nvme0n1`, `nvme0n1p4`, is OVHcloud's 2 MB configuration drive. Leave it as it is.
+   The figures here are for an Advance-5 whose root filesystem is mirrored across its two 960 GB
+   drives. In that layout, each drive has about 740 GB of free space after the root, the EFI
+   partition and the swap. The last partition of `nvme0n1`, `nvme0n1p4`, is OVHcloud's 2 MB
+   configuration drive. Leave it as it is.
 
    Make one partition in each drive's largest free space, with the next unused partition number.
    That is 5 on `nvme0n1` and 4 on `nvme1n1` in that layout. Then format and mount both:
@@ -868,7 +868,7 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    a reported TCB 0c00000000001c1c CPUID 19a002
    ```
 
-      - **The version** is 5.
+   - **The version** is 5.
    - **The policy** is `0x30000` in little-endian order. The key byte `00` names the VCEK as the
      report's signing key.
    - **The reported TCB's bytes** are, in order, the boot loader, the TEE, four reserved bytes, the
@@ -878,15 +878,16 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    - **The report data** equals the bundle hash. That shows that the report binds the enclave
      address, the configuration and the TLS key that the guest serves.
 
-   Any of these needs a change before step 3 can pass. If any of them holds, record the values and
-   stop.
+   If any of the following holds, record the values and stop.
 
-   - The verifier rejects a version below `03000000` or above `06000000`.
-   - It rejects a family byte other than `19`.
-   - It rejects a key byte that names a VLEK, the chip-secret VCEK or no key.
-   - A CPUID other than `19a002` is not a Siena part, and the release does not accept it.
-   - A digest that differs from `measurement.json` means that `sev-snp-measure` and this QEMU
-     disagree about the launch.
+   - **A version below `03000000` or above `06000000`.** The verifier rejects it.
+   - **A family byte other than `19`.** The verifier rejects it.
+   - **A key byte that names a VLEK, the chip-secret VCEK or no key.** The verifier rejects it.
+   - **A CPUID other than `19a002`.** It is not a Siena part, and the release does not accept it.
+   - **A digest that differs from `measurement.json`.** `sev-snp-measure` and this QEMU disagree
+     about the launch.
+
+   For each of the first three, the verifier needs a change before step 3 can pass.
 
 3. Run the verifier for each guest, ten seconds apart:
 

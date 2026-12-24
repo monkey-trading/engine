@@ -363,9 +363,10 @@ In protocol version V111 and later, the registry names every admin key as a pair
 seat a new pair. `installOperator` names the new admin key's ML-DSA-65 key id, and a candidate
 registers both halves.
 
-In versions up to V110, every installation and election names no ML-DSA-65 key id, so neither path
-can seat a new key. Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then
-leaves the log with no key that can sign an administrative instruction.
+In versions up to V110, every installation and election names no ML-DSA-65 key id. On a log that
+activated V108 with the operator's ML-DSA-65 key id, neither path can therefore seat a new key.
+Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then leaves the log with no
+key that can sign an administrative instruction.
 
 The recovery there is a backup, as [Restore the key](operator-pq-key.md#restore-the-key) describes.
 [If the key or its passphrase is lost](operator-pq-key.md#if-the-key-or-its-passphrase-is-lost)

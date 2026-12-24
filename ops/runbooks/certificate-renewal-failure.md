@@ -106,7 +106,7 @@ Use this procedure when `sealed_certificates_unreadable` fires. This Critical al
 trading server would not start, because `<release id>.certificates.json` in `[tee.sealing].dir` does
 not open for this release. The disk damaged the file, or the host altered it, or the host put
 another release's file under its name. The trading server opens this file before the keys. A daily
-turn's member that rejects therefore leaves the keys with the current operator.
+turn's member that refuses to start therefore leaves the keys with the current operator.
 
 The file holds only the certificate, which is public, and nothing that the trading server needs in
 order to sign. Removing the file costs one new certificate order.
