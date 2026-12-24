@@ -143,7 +143,7 @@ fn growth(state: &VolumeState, now: Instant, cfg: &StorageSection) -> Option<f64
     let (first_at, first) = *state.samples.front()?;
     let (_, last) = *state.samples.back()?;
     let span = now.duration_since(first_at);
-    (span >= cfg.rate_window).then(|| (last as f64 - first as f64) / span.as_secs_f64())
+    (span >= cfg.rate_window).then_some((last as f64 - first as f64) / span.as_secs_f64())
 }
 
 /// The level a volume is at, given the level it held: a held level needs its measure past the threshold by a tenth
