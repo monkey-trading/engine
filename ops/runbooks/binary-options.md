@@ -67,8 +67,8 @@ signs `set-binary-vol` with the operator key. Each pass takes these steps:
 
 1. It reads `GET /v1/binaries`. That gives each underlying's level, when the level was set,
    `vol_range` and `min_set_interval_ms`. `vol_range` is the lowest and highest level that can be
-   set now. `min_set_interval_ms` is the least time between two settings of the level, 5 seconds at
-   launch.
+   set now. `min_set_interval_ms` is the least time between two settings of the level, which is 5
+   seconds.
 2. It reads the source's newest one-minute reading, and rejects one older than `max_age`.
 3. It will not sign a reading more than `sanity_margin_bps` outside the underlying's limits. Nor
    will it sign a reading more than `max_jump_bps` from the current level, when that level can still
