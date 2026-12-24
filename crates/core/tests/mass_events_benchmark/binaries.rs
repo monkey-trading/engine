@@ -24,7 +24,7 @@ use crate::common::micro::copy;
 use crate::common::session_keys::funded_at;
 use crate::common::{BTC, Client, Harness};
 use crate::report::timed;
-use crate::support::{accounts, check_unit_reads, count, finish, held, report, report_held};
+use crate::support::{accounts, count, finish, held, report, report_held, unit_reads};
 
 const INDEX: &str = "100000";
 const MINUTE_MS: i64 = 60_000;
@@ -67,11 +67,14 @@ fn mass_binary_settlement_measured() {
     let (mut slowest, mut slowest_events, mut root_us) = (0, Vec::new(), None);
     while due(&h) {
         h.advance_to(h.ts + TICK_MS);
-        let before = paid.is_empty().then(|| copy(&h.engine));
+        let stepped = paid
+            .is_empty()
+            .then(|| unit_reads("mass_binary_settlement", copy(&h.engine), (h.ts, Command::Tick), Phase::Binaries));
         let (events, us) = timed(|| h.cmd(Command::Tick));
-        if let Some(before) = before {
-            check_unit_reads("mass_binary_settlement", before, (h.ts, Command::Tick), Phase::Binaries, &events);
-        }
+        assert!(
+            stepped.is_none_or(|stepped| stepped == events),
+            "its units release the events the whole command emits"
+        );
         paid.push(h.engine.take_derived().binary_payouts.len());
         root_us = root_us.or_else(|| Some(timed(|| h.engine.state_root()).1));
         settled += count(&events, |e| matches!(e, Event::BinarySettled(s) if s.remaining == 0));

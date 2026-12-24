@@ -33,18 +33,20 @@ thread_local! {
 /// the unit's own member and what it reads of it, bounded whatever the book's size.
 pub const UNIT_READS: u64 = 64;
 
-/// Runs the command `cmd` at `ts` on `engine`, the book before the mass event, unit by unit to `events`, the events it
-/// emitted whole, and checks that no unit of `phase` read more than every listed market and `UNIT_READS` entries.
-/// Prints the units and the largest read as `UNITS <name> ...`.
-pub fn check_unit_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), phase: Phase, events: &[Event]) {
-    let bound = engine.markets().len() as u64 + UNIT_READS;
+/// Runs the command `cmd` at `ts` on `engine`, a copy of the book before the mass event, unit by unit, and checks that
+/// no unit of `phase` read more than every market listed before or after it and `UNIT_READS` entries. Prints the units
+/// and the largest read as `UNITS <name> ...`, and returns the events, which the caller holds to the command's whole
+/// run once its timed run is done, the copy dropped first so it does not weigh on the timing.
+pub fn unit_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), phase: Phase) -> Vec<Event> {
+    let before = engine.markets().len() as u64;
     let sequenced = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts, cmd };
     let stepped = step_through(&mut engine, &sequenced, None, true, false);
-    assert_eq!(stepped.events, events, "{name}: its units release the events the whole command emits");
+    let bound = before.max(engine.markets().len() as u64) + UNIT_READS;
     let largest = stepped.largest_read_in.get(&phase).copied().unwrap_or_default();
     let walked = stepped.units_in(phase);
     println!("UNITS {name} units={} {phase:?}={walked} largest_read={largest} bound={bound}", stepped.units);
     assert!(largest <= bound, "{name}: a unit of {phase:?} read {largest} entries, past {bound}");
+    stepped.events
 }
 
 /// Prints `name`'s time and what it emitted, its standing against the bar, and notes it if over the guard.

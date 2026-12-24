@@ -212,8 +212,7 @@ impl Engine {
                 }
             }
             if let Some(expiry) = settlement.expiry.as_mut() {
-                let markets = self.due_binaries().remove(&expiry.due).unwrap_or_default();
-                match markets.into_iter().find(|market| expiry.after.is_none_or(|after| *market > after)) {
+                match self.next_due_strike(expiry.due, expiry.after) {
                     Some(market) if settlement.budget > 0 => {
                         settlement.strike = Some(self.open_strike(market, expiry));
                         continue;
@@ -235,6 +234,17 @@ impl Engine {
             };
             settlement.expiry = Some(ExpirySettlement { due, void, average, after: None, settled: true });
         }
+    }
+
+    /// The strike of `due` past its expiry with the least market id after `after`: an expiry's strikes settle in id
+    /// order.
+    fn next_due_strike(&self, (underlying, expiry, kind): Due, after: Option<MarketId>) -> Option<MarketId> {
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        self.markets.range((from, Bound::Unbounded)).find_map(|(id, market)| {
+            let binary = market.spec.binary.as_ref()?;
+            let of_due = (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind);
+            (of_due && binary.expiry_ms <= self.now).then_some(*id)
+        })
     }
 
     /// The settlement of `market`, a strike of `expiry`, before its first holder.

@@ -46,11 +46,13 @@ impl ReserveWalk {
             if engine.protocol_version >= ProtocolVersion::V28 { engine.unfinalised_house_deposits.raw() } else { 0 };
         Self { after: None, sums: Reserves { principal: Fixed::from_raw(principal), ..Reserves::default() } }
     }
+}
 
-    /// Whether each sum is far from overflow, as an honest one is, so the walk can go on from it.
+impl Reserves {
+    /// Whether each sum is far from overflow, as an honest one is, so a walk can go on from it and an excess be
+    /// measured with it.
     pub(crate) fn far_from_overflow(&self) -> bool {
-        let Reserves { reserved, uncollectible, principal } = self.sums;
-        [reserved, uncollectible, principal].into_iter().all(far_from_overflow)
+        [self.reserved, self.uncollectible, self.principal].into_iter().all(far_from_overflow)
     }
 }
 
@@ -73,7 +75,7 @@ impl Engine {
     /// at most the unapproved withdrawal capacity, from which each allocation, paid or not, is reserved;
     /// `V31`'s activation reserves every earlier allocation once, and a negative gap it leaves blocks
     /// approvals until funded. From `V75` the clients' parts are what their reversals would leave the
-    /// house to bear (`reversal_shortfalls`). From `V95` `NAV'` and `cash'` are both less the senior notes'
+    /// house to bear (`add_reserve`). From `V95` `NAV'` and `cash'` are both less the senior notes'
     /// value (`notes`), so only junior equity is distributed, and from `V100` less what the notes are owed out of NAV
     /// exactly (`senior_reserve`) in place of that value rounded down. A close's work is
     /// `O(accounts + open positions + stakers + note holders)`.

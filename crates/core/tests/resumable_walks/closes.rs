@@ -98,7 +98,13 @@ fn a_close_pays_the_awards_one_a_unit_oldest_first() {
     // The same votes, three approved or one approved and two refused as duplicates.
     let (_, three) = awarded(&["GHSA-bbbb-0001", "GHSA-bbbb-0002", "GHSA-bbbb-0003"]);
     let (_, one) = awarded(&["GHSA-bbbb-0001", "ghsa-BBBB-0001", "GHSA-BBBB-0001"]);
-    let paid = |close: &Stepped| close.events.iter().filter(|event| matches!(event, Event::AwardPaid(_))).count();
-    assert_eq!((paid(&three), paid(&one)), (3, 1));
+    let paid = |close: &Stepped| -> Vec<u64> {
+        close
+            .events
+            .iter()
+            .filter_map(|event| if let Event::AwardPaid(paid) = event { Some(paid.award) } else { None })
+            .collect()
+    };
+    assert_eq!((paid(&three), paid(&one)), (vec![0, 1, 2], vec![0]), "oldest first");
     assert_eq!(three.units_in(Phase::StakingClose), one.units_in(Phase::StakingClose) + 2, "an award a unit");
 }

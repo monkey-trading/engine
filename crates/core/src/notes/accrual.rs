@@ -156,8 +156,8 @@ impl Engine {
     /// to, in turn, at most `epochs.limit` of them, putting a waiting change of terms in force at its time on the way,
     /// and emits `NotesAccrued` for each that gained anything. So the coupon compounds at every epoch's end however
     /// late the staking mirror lets the epoch close, a close measures its excess after it, and each accrual reads its
-    /// tier before a later command can settle the holder's volume past it. Done with whether epochs that ended by `by`
-    /// remain unaccrued.
+    /// tier before a later command can settle the holder's volume past it. A micro-step takes one holding a unit, and
+    /// ends its unit at each epoch's end. Done with whether epochs that ended by `by` remain unaccrued.
     pub(crate) fn accrue_epochs(
         &mut self,
         epochs: &mut NoteEpochs,
@@ -198,6 +198,10 @@ impl Engine {
             notes.accrued_epochs = epoch + 1;
             if accrued.is_positive() {
                 events.push(Event::NotesAccrued(NotesAccrued { epoch, until, accrued, claims: notes.claims }));
+            }
+            // An epoch's end is a member of the walk too, so a unit takes at most one, holdings or none.
+            if stepping {
+                return Progress::More;
             }
         }
     }

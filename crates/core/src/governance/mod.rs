@@ -419,7 +419,7 @@ impl Engine {
 
     /// `keccak256` of what `command` replaces, for a `SetParams`, `UpsertMarket` or `RelistMarkets`: the
     /// baseline parameters, or each market's baseline spec, `null` while it is unlisted.
-    pub(super) fn basis_of(&self, command: &AdminCommand) -> Option<B256> {
+    fn basis_of(&self, command: &AdminCommand) -> Option<B256> {
         // Parameters and specs serialise: their fields are maps, lists, strings and integers.
         let hash = |value: serde_json::Result<Vec<u8>>| keccak256(value.expect("the baseline serialises"));
         match command {

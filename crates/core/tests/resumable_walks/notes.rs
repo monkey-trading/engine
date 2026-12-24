@@ -38,8 +38,9 @@ fn each_holding_accrues_to_an_epochs_end_one_a_unit_before_the_command_acts() {
     let accruing = commands_with(&stepped, |event| matches!(event, Event::NotesAccrued(_)));
     let last = accruing.last().expect("an epoch's end accrued the holdings");
     let epochs = last.events.iter().filter(|event| matches!(event, Event::NotesAccrued(_))).count();
-    // Each epoch's end takes a unit a holding and one that finds none left.
-    assert_eq!(last.units_in(Phase::NotesSettle), epochs * (clients.len() + 1), "{epochs} epochs' ends");
+    // Each epoch's end takes a unit a holding and one that finds none left and ends the epoch, and a last unit finds no
+    // epoch's end left.
+    assert_eq!(last.units_in(Phase::NotesSettle), epochs * (clients.len() + 1) + 1, "{epochs} epochs' ends");
     // The close that follows finds every holding accrued.
     let closing = commands_with(&stepped, |event| matches!(event, Event::DistributionEpochClosed { .. }));
     let close = closing.last().expect("the epoch closed");

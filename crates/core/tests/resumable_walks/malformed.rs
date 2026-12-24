@@ -6,6 +6,7 @@ use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::machine::{CommandInput, Phase, StepError};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
+use engine_core::types::AccountId;
 use serde_json::{Value, json};
 
 use crate::common::Harness;
@@ -88,8 +89,10 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
     };
     let stakes = json!({ "stakes": { "total": "0x0" } });
     let near_overflow = engine_core::Fixed::from_raw(i128::MAX / 2).to_string();
+    // A USDC base unit more than the house's cash, in base units.
+    let beyond_cash = (h.engine.house_cash().raw() / 1_000 + 1).to_string();
     let credits = |total: &str| json!({ "credits": { "total": total, "to_stakers": "10" } });
-    let cases: [Case<'_>; 9] = [
+    let cases: [Case<'_>; 11] = [
         (
             "a walk of the accounts for an epoch the clocks have not ended",
             json!({ "step": { "reserves": { "closed": 1, "walk": { "sums": {} } } } }),
@@ -112,6 +115,17 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
         ),
         ("an allocation past the excess", close(json!({ "excess": "10", "allocated": "11" }), stakes.clone())),
         ("an excess past what converts back", close(json!({ "excess": u128::MAX.to_string() }), stakes.clone())),
+        (
+            "an excess past the house's cash, all of it allocated, with no staker left to credit",
+            close(
+                json!({ "excess": beyond_cash, "allocated": beyond_cash }),
+                json!({ "credits": { "after": AccountId([0xff; 20]), "total": "0x1", "to_stakers": "0" } }),
+            ),
+        ),
+        (
+            "a reserve near overflow carried to the next close",
+            json!({ "reserves": { "reserved": near_overflow }, "step": "next" }),
+        ),
         ("a credit over no stake", close(json!({ "excess": "10" }), credits("0x0"))),
         (
             "a credit whose next share passes what the excess leaves",
@@ -126,7 +140,7 @@ fn a_staking_close_no_unit_can_go_on_from_is_refused() {
 fn a_voted_walk_no_unit_can_go_on_from_is_refused() {
     let mut h = governed(ProtocolVersion::LATEST, "90000000");
     let approval = engine_core::awards::AwardApproval {
-        recipient: engine_core::types::AccountId([0x7e; 20]),
+        recipient: AccountId([0x7e; 20]),
         severity: engine_core::awards::Severity::Low,
         advisory: "GHSA-cccc-0001".into(),
         amount: engine_core::awards::Severity::Low.amount(),

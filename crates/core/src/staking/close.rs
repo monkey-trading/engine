@@ -269,26 +269,32 @@ impl Engine {
     }
 
     /// Whether the closes under way can go on here, a command stamped `now`: a close past finding its epoch names one
-    /// the clocks have ended that no close has passed, with staking initialised, the walk's sums and the close's
-    /// amounts far from overflow and within the excess, the notes accruing to its end, the awards' payment within the
-    /// cap, and the next staker's share within what the excess leaves.
+    /// the clocks have ended that no close has passed, with staking initialised, the accounts' reserves far from
+    /// overflow, the close's amounts within an excess the house's cash could pay, the notes accruing to its end, the
+    /// awards' payment within the cap, and the next staker's share within what the excess leaves.
     pub(crate) fn admits_staking_close(&self, close: &StakingClose, now: Millis) -> bool {
         let Some(staking) = self.staking.as_ref() else { return matches!(close.step, CloseStep::Next) };
         let config = staking.config;
         let closes = |closed: u64| staking.epoch <= closed && closed < config.epochs_elapsed(now);
-        match &close.step {
-            CloseStep::Next => true,
-            CloseStep::Reserves { closed, walk } => closes(*closed) && walk.far_from_overflow(),
-            CloseStep::Epoch(epoch) => {
-                close.reserves.is_some() && closes(epoch.closed) && self.admits_epoch_close(epoch, &config)
+        let reserves_fit = close.reserves.as_ref().is_none_or(Reserves::far_from_overflow);
+        reserves_fit
+            && match &close.step {
+                CloseStep::Next => true,
+                CloseStep::Reserves { closed, walk } => closes(*closed) && walk.sums.far_from_overflow(),
+                CloseStep::Epoch(epoch) => {
+                    close.reserves.is_some() && closes(epoch.closed) && self.admits_epoch_close(epoch, &config)
+                }
             }
-        }
     }
 
-    /// `admits_staking_close` for the close of an epoch.
+    /// `admits_staking_close` for the close of an epoch. An honest excess is at most the house's cash, and from `V31`
+    /// its withdrawal capacity, which the close debits by what it allocates of it.
     fn admits_epoch_close(&self, close: &EpochClose, config: &StakingConfig) -> bool {
         let (excess, awarded, allocated) = (close.excess.0, close.awarded.0, close.allocated.0);
-        let amounts_fit = excess <= MAX_USDC_EXCESS && awarded <= allocated && allocated <= excess;
+        let payable = |cash: Fixed| excess <= MAX_USDC_EXCESS && (excess as i128) * USDC_SCALE <= cash.raw();
+        let capacity = self.withdrawal_cash.filter(|_| self.protocol_version >= ProtocolVersion::V31);
+        let excess_fits = payable(self.house_cash) && capacity.is_none_or(payable);
+        let amounts_fit = excess_fits && awarded <= allocated && allocated <= excess;
         match &close.step {
             EpochStep::Notes(epochs) => {
                 let by = config.epoch_end(close.closed);
@@ -409,7 +415,7 @@ impl Engine {
         (config.epoch_end(closed).saturating_add(CLOSE_HORIZON_MS) > now).then_some(closed)
     }
 
-    /// Whether a command stamped `ts` would close a distribution epoch (`finalise_staking`).
+    /// Whether a command stamped `ts` would close a distribution epoch (`close_epochs`).
     pub fn staking_close_due(&self, ts: Millis) -> bool {
         let Some(staking) = &self.staking else { return false };
         let (config, open) = (staking.config, staking.epoch);
