@@ -432,9 +432,10 @@ for it. `gstops/slope.py` holds the fit, and `tests/test_slope.py` checks it on 
 
 ### Stress widening
 
-For each market, `stage_stress` finds the entries in the top 2% (level 1) and the top 0.5% (level 2)
-of open steps. It ranks the steps by the range of the entry step or one of the three before it,
-which picks the hours after a fast move. Level 1 of the launch parameters fires in under 2% of open
+For each market, `stage_stress` takes the 98th percentile (level 1) and the 99.5th percentile
+(level 2) of the ranges of its open steps. An entry qualifies at a level when the range of its step,
+or of one of the three steps before it, reaches that percentile. That picks the hours after a fast
+move. Level 1 of the launch parameters fires in under 2% of open
 hours.
 
 `stage_stress` then divides the mean shortfall given a trigger in those hours by the normal one at
