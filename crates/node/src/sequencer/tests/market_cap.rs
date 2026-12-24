@@ -1,7 +1,7 @@
 //! The market cap on a node's sequencer under the dev genesis with a labelled fixture of listings: the operator lists
-//! markets up to 256 that are not binary strikes through signed admin commands and is refused a further market, a
-//! knock-out pair and an option series, the engine's binary ladders list on, and a restart recovers the same markets
-//! and root. Run by `scripts/dev-market-cap.sh`.
+//! markets up to 256 that are not binary strikes through signed admin commands, BTC-USD's binary ladders already
+//! listed, and is refused a further market, a knock-out pair and an option series, ETH-USD's ladders list at the cap,
+//! and a restart recovers the same markets and root. Run by `scripts/dev-market-cap.sh`.
 
 use super::*;
 
@@ -23,6 +23,7 @@ use crate::test_support::{dev_config_with_binaries, sequencer_config_on};
 
 const START: Millis = 1_792_530_000_000;
 const BTC: u32 = 1;
+const ETH: u32 = 2;
 /// The fixture's first market id; the series the scenario lists count up from `SERIES`.
 const FIXTURE: u32 = 1_000;
 const SERIES: u32 = 2_000;
@@ -78,7 +79,7 @@ fn operate(seq: &mut Sequencer, clock: &TestClock, command: AdminCommand) -> Vec
     seq.sequence(Command::SignedAdmin(Box::new(signed))).unwrap().expect("admitted").to_vec()
 }
 
-fn price_btc(seq: &mut Sequencer, clock: &TestClock, mid: &str) {
+fn price(seq: &mut Sequencer, clock: &TestClock, market: u32, mid: &str) {
     let quotes = ["venue-a", "venue-b"]
         .map(|source| SourceQuote {
             source: source.into(),
@@ -87,7 +88,23 @@ fn price_btc(seq: &mut Sequencer, clock: &TestClock, mid: &str) {
             contract: None,
         })
         .to_vec();
-    seq.sequence(Command::Prices { market: BTC, quotes }).unwrap();
+    seq.sequence(Command::Prices { market, quotes }).unwrap();
+}
+
+/// How many listed binary strikes settle on `underlying`.
+fn strikes_on(engine: &Engine, underlying: u32) -> usize {
+    engine
+        .markets()
+        .values()
+        .filter(|market| market.spec.binary.as_ref().is_some_and(|b| b.underlying == underlying))
+        .count()
+}
+
+/// Sets `underlying`'s volatility level, which has the engine list its binary ladders.
+fn set_vol(seq: &mut Sequencer, clock: &TestClock, underlying: u32) {
+    let level = engine_core::binary::VolChange { underlying, level_bps: 4_500 };
+    let events = operate(seq, clock, AdminCommand::SetBinaryVol(level));
+    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
 }
 
 /// How many listed markets are not binary strikes.
@@ -109,14 +126,12 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
     let genesis = fixture();
     let mut seq = start(&dir, &clock, Some(&genesis));
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM, "the fixture leaves {ROOM} places");
-    price_btc(&mut seq, &clock, "100000");
+    price(&mut seq, &clock, BTC, "100000");
 
-    // BTC-USD's volatility level has the engine list its binary ladders, which take no place of the 256.
-    let level = engine_core::binary::VolChange { underlying: BTC, level_bps: 4_500 };
-    let events = operate(&mut seq, &clock, AdminCommand::SetBinaryVol(level));
-    assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
-    let strikes = seq.engine.markets().len() - listed(&seq.engine);
-    assert!(strikes > 10, "{strikes} strikes listed");
+    // BTC-USD's volatility level has the engine list its binary ladders, which take no place of the 256, so the
+    // series below list with strikes already listed.
+    set_vol(&mut seq, &clock, BTC);
+    assert!(strikes_on(&seq.engine, BTC) > 10, "{} strikes listed", strikes_on(&seq.engine, BTC));
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS - ROOM);
 
     // The operator lists option series, which need no ceiling, into the last places.
@@ -160,6 +175,13 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
 
     // A relisting adds no market.
     assert_eq!(operate(&mut seq, &clock, AdminCommand::UpsertMarket(btc)), [Event::AdminApplied]);
+    assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
+
+    // At the cap, ETH-USD's volatility level has the engine list its ladders too.
+    price(&mut seq, &clock, ETH, "4000");
+    assert_eq!(strikes_on(&seq.engine, ETH), 0, "no ETH-USD strike is listed yet");
+    set_vol(&mut seq, &clock, ETH);
+    assert!(strikes_on(&seq.engine, ETH) > 10, "{} strikes listed", strikes_on(&seq.engine, ETH));
     assert_eq!(listed(&seq.engine), MAX_LISTED_MARKETS);
     let (root, markets) = (seq.engine.state_root(), seq.engine.markets().len());
     drop(seq);

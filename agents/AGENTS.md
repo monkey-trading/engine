@@ -1758,9 +1758,9 @@ an index: load only the rule whose hint matches the current action.
   reversal and a close-out, a tier-0 wallet refused levels past its 25th slot, a WTI stop loss filled at the first
   price after the weekend, the history by kind, restart and replay;
   `dev-market-cap.sh`, the V113 market cap on a node's sequencer under the dev genesis and a labelled fixture of listings
-  that leaves six places of 256: six option series take them through signed admin commands, a seventh, a further market
-  and a knock-out pair are each refused naming the cap, a relisting adds none, the volatility level lists BTC-USD's
-  binary ladders on at the cap, restart and replay to the same root;
+  that leaves six places of 256: BTC-USD's binary ladders list and take none, six option series take them through signed
+  admin commands, a seventh, a further market and a knock-out pair are each refused naming the cap, a relisting adds
+  none, ETH-USD's volatility level lists its ladders at the cap, restart and replay to the same root;
   `dev-pre-open.sh`, the V112 pre-open window on a dev node: WTI after the weekend and US500 after its daily break each
   enter a window five minutes before the open, a market order waits in it, and the open's first price fills the
   triggered stop loss, the resting limit and stop and the waiting orders at one price, then a close-out at it; the node
