@@ -299,6 +299,9 @@ fi
 
 # A possessive of an indefinite pronoun is formal English, not a contraction.
 expect possessive 0 "" "Anyone's balance and everyone's orders stay their own, as nobody's do."
+# "Let's Encrypt" names the certificate authority, and "let's" alone is still a contraction.
+expect lets-encrypt 0 "" "The node asks Let's Encrypt for a certificate."
+expect lets-alone 1 "1: contraction: Let's" "Let's begin."
 # A sentence may scope a rule to versions up to one, or to one version alone.
 expect scope-in-earlier 0 "" "In V97 and earlier, logs keep separate tiers."
 expect scope-in-only 0 "" "In protocol version V98 only, this fixture uses one account."

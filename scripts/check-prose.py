@@ -63,10 +63,10 @@ REFERENCE_LINK = re.compile(r"!?\[([^\]]*)\]\[([^\]]*)\]")
 URL = re.compile(r"<https?://[^>]*>|https?://[^\s)>]*[^\s)>.,;:!?'\"]")
 
 # "Anyone's" and the like are read as possessives, which are formal English, so their rarer use as a
-# contraction of "is" or "has" passes too.
+# contraction of "is" or "has" passes too. "Let's Encrypt" is the certificate authority's name.
 CONTRACTION = re.compile(
     r"(?i)\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|(?:it|that|there|here|what|where|when|why|who|let|how|he|she"
-    r"|(?:every|some|no|any)thing)['’]s)\b"
+    r"|(?:every|some|no|any)thing)['’]s)\b(?<!\blet['’]s(?=\s+Encrypt\b))"
 )
 HASH = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
 COMMIT = re.compile(r"(?i:\bcommits?)\s+[`*_]*([0-9a-f]{7,40}|[0-9A-F]{7,40})\b")
