@@ -35,8 +35,7 @@ distance of 250 to 1,000 bps. One milli is 0.0001 bps of premium per bp of dista
 The caps are 0.20 to 0.26 of each market's exposure cap (0.52 for MSFT), and 0.204 of the total.
 When a quarter of positions carry a stop, those caps hold the worst week since 2016 to 1.9% to 3.5%
 of NAV. The production configuration takes this study's premiums, distances, slopes, stress
-multiples and caps, in the engine's own fields and measures. The engine does not read these files
-when it runs.
+multiples and caps, in the engine's own fields and measures. Nothing in the engine reads these files.
 
 - [Results](#results)
 - [Method](#method)
