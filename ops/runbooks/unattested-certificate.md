@@ -37,14 +37,15 @@ foreign one.
    `node.release` at the new `release.toml`, and restart the watcher, as step 6 of
    [Upgrade to a new release](deploy-and-rollback.md#upgrade-to-a-new-release) describes.
 
-   The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not
-   name: its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. If
-   that address is the vault's signing key, after a promotion or a timelock `setSigner`, add it to
-   `node.enclaves` and restart the watcher:
+   The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not name.
+   Its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. After a
+   promotion or a timelock `setSigner`, read the address of the vault's signing key:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
    ```
+
+   If it matches the address in the log line, add it to `node.enclaves` and restart the watcher.
 
    An address that the vault does not name is another enclave answering the trading server's
    address, so treat any certificate for its key as foreign.
@@ -181,5 +182,5 @@ TLS key hash that those attestations have named. It reads the Certificate Transp
 configuration. For a certificate that names the domain, or a wildcard that covers it, with a key not
 in that set, it raises `unattested_certificate`.
 
-It waits `grace` after the entry's log time before it raises the alert, which is 10 minutes by
-default. The alert repeats until an attestation names the key or the certificate expires.
+It waits `grace` after the entry's log time before it raises the alert. `grace` defaults to 10
+minutes. The alert repeats until an attestation names the key or the certificate expires.

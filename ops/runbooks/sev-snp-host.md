@@ -1,7 +1,7 @@
 <!-- prose-check -->
 # SEV-SNP host
 
-Use this runbook to order a bare-metal AMD SEV-SNP server from OVHcloud and set it up. It then boots
+Use this runbook to order a bare-metal AMD SEV-SNP server from OVHcloud and set it up. You then boot
 the enclave image on the server as three confidential guests, one for each operator. Each guest runs
 the trading server against a local chain, and you verify each guest's attestation from outside it.
 

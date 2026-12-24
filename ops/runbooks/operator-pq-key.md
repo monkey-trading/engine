@@ -115,7 +115,7 @@ them without the passphrase. A wrong passphrase and an altered file are rejected
 Use this procedure to make a deployment's log record the key.
 
 **A deployment that runs daily turns names the key from its log's genesis.** The rotation sets of a
-log that records no id name their members' admin addresses alone. Once the id were recorded, the
+log that records no id name their members' admin addresses alone. If the id were recorded, the
 engine would therefore reject every turn to another member.
 
 A trading server whose configuration names the key therefore will not start on a log that runs
@@ -269,7 +269,8 @@ procedure.
 Use this procedure as soon as `pq-keygen` has written a file, and again after every replacement.
 
 **If every copy of the key file, or the passphrase, is lost, no one can sign an administrative
-instruction or a rotation again. No election, installation or turn can name a new key either.**
+instruction or a rotation again. In versions up to V110, no election, installation or turn can name
+a new key either.**
 [If the key or its passphrase is lost](#if-the-key-or-its-passphrase-is-lost) describes what
 follows.
 

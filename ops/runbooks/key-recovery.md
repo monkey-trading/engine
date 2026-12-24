@@ -234,8 +234,8 @@ changes it for a log that has already begun.
 
 A configuration that also names `operator.pq_public_key` makes the key a pair. Once the log records
 the ML-DSA-65 key's id, that half signs every instruction beside the secp256k1 half.
-[The operator's ML-DSA-65 key](operator-pq-key.md) covers that half: making it, signing with it on a
-Ledger, and backing it up.
+[The operator's ML-DSA-65 key](operator-pq-key.md) covers that half: making it, signing with it
+beside a Ledger that holds the secp256k1 half, and backing it up.
 
 ### Rotate the operator key
 
@@ -281,18 +281,18 @@ rotation off, and with no election waiting to take effect, the old key signs the
 
    For a pair, add `--pq-key-file <new key file>` as well.
 
-When the rotation names a new address, `operator.public_key` and `operator.pq_public_key` in the
-configuration can stay as they are. The trading server starts on a log under the key that a logged
-rotation names.
+When the rotation names a new address, the configuration's `operator.public_key` and
+`operator.pq_public_key` can stay as they are. That is because the trading server starts on a log
+under the key that a logged rotation names.
+
+Until it has read the log, however, a restarted enclave takes a secrets bundle only from the key
+that its configuration names, as [The operator key is exposed](#the-operator-key-is-exposed)
+describes. Keep the old key until a release whose configuration names the new one runs.
 
 A rotation that keeps the address and replaces only the ML-DSA-65 key needs the configuration to
-name the new key before it takes effect. The trading server will not start under another ML-DSA-65
-key for the address that the log records, as
+name the new key before the rotation takes effect. The trading server will not start under another
+ML-DSA-65 key for the address that the log records, as
 [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes.
-
-Until it has read the log, though, a restarted enclave takes a secrets bundle only from the key that
-its configuration names, as [The operator key is exposed](#the-operator-key-is-exposed) describes.
-Keep the old key until a release whose configuration names the new one runs.
 
 ### The operator key is exposed
 
@@ -312,8 +312,8 @@ the exposed key can also seal a secrets bundle into the enclave. At every restar
 rotation has been read, the delivery listener accepts only the key that the configuration names.
 With rotation on, the listener accepts that key the whole time.
 
-A bundle that the exposed key seals sets the webhook URLs that pages go to from the next restart.
-Nothing bounds its version, so a bundle sealed at the highest version rejects every later delivery
+A bundle that the exposed key seals sets the webhook URLs that pages go to from the next restart. No
+limit applies to its version, so a bundle sealed at the highest version rejects every later delivery
 on this release. The rejection lasts until a new release's own sealed file replaces it, or the host
 deletes the file.
 
@@ -368,11 +368,13 @@ activated V108 with the operator's ML-DSA-65 key id, neither path can therefore 
 Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then leaves the log with no
 key that can sign an administrative instruction.
 
-The recovery there is a backup, as [Restore the key](operator-pq-key.md#restore-the-key) describes.
+On such a log, the recovery is a backup, as [Restore the key](operator-pq-key.md#restore-the-key)
+describes.
 [If the key or its passphrase is lost](operator-pq-key.md#if-the-key-or-its-passphrase-is-lost)
 describes what follows without one. Call the owner at once.
 
-On a log that records no ML-DSA-65 key id, or that runs V111, the following paths apply.
+On a log that records no ML-DSA-65 key id, or that runs protocol version V111 or later, the
+following paths apply.
 
 While rotation is off, no other key can sign an administrative instruction or a rotation. The
 governance fallback in [When no standby qualifies](standby.md#when-no-standby-qualifies) restores
@@ -546,5 +548,5 @@ A new release asks the running release for the bundle first, without stopping it
 moves nothing. An elected operator delivers its own bundle to its own enclave, as
 [Standing as an operator candidate](operator-candidate.md) describes.
 
-The log records the access source's signing key with its freshness bound. Replacing that key needs a
+The log records the access source's signing key with its freshness limit. Replacing that key needs a
 fresh log, but replacing the source's endpoint does not.
