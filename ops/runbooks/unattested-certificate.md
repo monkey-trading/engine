@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # `unattested_certificate`
 
 Use this runbook when `unattested_certificate` fires, or when the Certificate Transparency watcher

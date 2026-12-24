@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Key recovery
 
 Use this runbook when a key is lost, must be replaced, or may be exposed, and to deliver or rotate

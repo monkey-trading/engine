@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # The operator's ML-DSA-65 key
 
 Use this runbook to create the operator's ML-DSA-65 key, name it in a configuration, sign with it,

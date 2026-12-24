@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Certificate renewal failure
 
 Use this runbook when the API's public certificate is missing or does not renew, when the sealed

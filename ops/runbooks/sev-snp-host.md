@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # SEV-SNP host
 
 Use this runbook to order a bare-metal AMD SEV-SNP server from OVHcloud and set it up. It then boots
