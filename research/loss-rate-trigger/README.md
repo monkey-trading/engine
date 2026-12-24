@@ -1,22 +1,34 @@
+<!-- prose-check -->
 # House loss-rate trigger
 
-This study sets the stress trigger that limits how fast the house can lose money to its clients:
-what it measures, its threshold and window, and what it leaves an attacker. The trigger it proposes,
-which the launch configuration carries, raises every market's stress level to 2 when the house's
-marked loss to its clients over the trailing 24 hours is above zero. Honest flow at the target
-client mix fires it in 0.87% of hours and holds level 2 for 0.65% of the time, and the current
-client mix fires it in 0.01% of hours. While the level is down, an attacker can take at most the
-day's honest income plus the one trade that crosses zero, which is $2.18M a day on average on target
-flow. The trigger therefore caps how fast the house can lose. It does not cap what an attacker can
-take from the house's income.
+This study sets the stress trigger that limits how fast the house can lose money to its clients. The
+study sets what the trigger measures and its threshold and window, and measures what the trigger
+leaves an attacker.
+
+The house is the account that takes the other side of every client trade. A market's stress level,
+from 0 to 2, widens its spreads when a trigger fires, such as a fast price move, high house exposure
+or this study's loss trigger. The operator runs the trading server. 2025-10-10 was the largest
+crypto liquidation day on record, as the [rogue operator study](../rogue-operator/README.md) puts
+it.
+
+The trigger that the study proposes is in the launch configuration. It raises every market's stress
+level to 2 when the house's marked loss to its clients over the trailing 24 hours is above zero.
+Honest flow at the target client mix fires it in 0.87% of hours, and holds level 2 for 0.65% of the
+time. The current client mix fires it in 0.01% of hours.
+
+While the level is down, an attacker can take at most the day's honest income, plus the one trade
+that crosses zero. On target flow, that is $2.18M a day on average. The trigger therefore caps how
+fast the house can lose. It does not cap what an attacker can take from the house's income.
 
 The study also tests the trigger against two launch criteria. The first is that the fastest honest
 client takes nothing from the house. No loss-rate threshold meets it without firing almost always,
-and that client keeps $101k a day under the trigger. The second is that the operator's attacks take
-less than its honest share of distributions. That criterion holds on ordinary days, where the
-attacks take $289k a day against a share of $386k on target flow. On a day like 2025-10-10, it holds
-only for an operator with at most a few paired positions opened in advance. Such pairs keep $10.4M
-of the $18.0M they would take without the trigger.
+and that client keeps $101k a day under the trigger.
+
+The second criterion is that the operator's attacks take less than its honest share of
+distributions. That criterion holds on ordinary days, where the attacks take $289k a day against a
+share of $386k on target flow. On a day like 2025-10-10, it holds only for an operator with at most
+a few paired positions opened in advance. Such pairs keep $10.4M of the $18.0M that they would take
+without the trigger.
 
 Amounts are in US dollars. Rates are in basis points, abbreviated to bps. One basis point is one
 hundredth of one percent.
@@ -29,12 +41,16 @@ hundredth of one percent.
 
 ## Results
 
-Every figure is at the launch values the study read: the profit fee at 100% up to a 10 s hold,
-falling to 10% at 15 minutes; the spread bands of `config/production-genesis.toml` in tenths of a
-basis point; markout-spread floors at each market's markout spread over a year; and BTC-USD and
-ETH-USD at 1% margin. Honest flow and paired positions pay tier 3's fee, 8% past the curve, which is
-the least any tier pays. [`results/report.md`](results/report.md) holds every table, and the tables
-below come from it.
+Every figure is at the launch values that the study read:
+
+- the profit fee at 100% up to a 10 s hold, falling to 10% at 15 minutes;
+- the spread bands of `config/production-genesis.toml`, in tenths of a basis point;
+- markout-spread floors at each market's markout spread over a year;
+- BTC-USD and ETH-USD at 1% margin.
+
+Honest flow and paired positions pay tier 3's fee. Tier 3 pays 8% on positions held 15 minutes or
+more, the lowest rate of any tier. [`results/report.md`](results/report.md) holds every table, and
+the tables below come from it.
 
 Two client flows run through every stage:
 
@@ -47,10 +63,12 @@ Two client flows run through every stage:
 
 The marked loss is the realised loss to clients, net of profit fees and spreads, plus the change in
 clients' unrealised profit and loss. It is the house's loss of net asset value (NAV) to its clients.
+
 When the marked loss over the trailing 24 hours, summed over every market, is above zero, every
-market's stress level rises to 2. The level steps down as it does for the other triggers, five
-minutes after the trigger clears. A threshold of zero needs no scaling to NAV or to the exposure
-caps, because the trigger fires exactly when the house has lost money to its clients over a day.
+market's stress level rises to 2. The level stays at 2 for at least five minutes after it rises, as
+for the other triggers. After that, it steps down once the loss is no longer above zero. A threshold
+of zero needs no scaling to NAV or to the exposure caps. That is because the trigger fires exactly
+when the house has lost money to its clients over a day.
 
 While the level is down, the house cannot have lost money to its clients over the day. An attacker
 therefore takes at most the day's honest income plus the one command that crosses zero. On target
@@ -86,11 +104,12 @@ take is 80% of its own accounts' profit, and its honest share is 20% of the hous
   level 2 almost all the time reaches it.
 - **Paired positions opened ahead keep $10.4M of the stress day's $18.0M.** Once a pair is open,
   level 2 raises only the spread on closing it. A move of 1.4% already raises the market to level 1,
-  where closing costs 6 to 8 bps, and level 2 raises that cost to 18 to 22 bps. A pair opened at
-  level 0 still pays from a 1.31% move on BTC-USD and 1.37% on ETH-USD, which 2025-10-10 offered
-  again and again. Each pair opened ahead is $1M of margin over two accounts that have reached tier
-  2, and the day takes 100 of them for $10.4M. Every candidate trigger tried, including thresholds
-  that fire in half of all hours, leaves them $6.7M or more.
+  where closing costs 6 to 8 bps, and level 2 raises that cost to 18 to 22 bps.
+- A pair opened at level 0 still pays from a 1.31% move on BTC-USD and 1.37% on ETH-USD, which
+  2025-10-10 offered again and again. Each pair opened ahead is $1M of margin over two accounts that
+  have reached tier 2, and the day takes 100 of them for $10.4M.
+- Every candidate trigger tried leaves the pairs $6.7M or more, including thresholds that fire in
+  half of all hours.
 
 ### Honest flow's loss over one to sixty minutes
 
@@ -110,7 +129,7 @@ The 99th percentile of each hour's highest marked loss is:
 | 24 hours | -$4.74M | -$74k |
 
 By market, the loss follows the flow. On current flow, the 60-minute threshold that fires in 1% of
-hours is $263k on BTC-USD, $175k on ETH-USD, $30k on SOL-USD and $38k on US500, and a few thousand
+hours is $263k on BTC-USD, $175k on ETH-USD, $30k on SOL-USD and $38k on US500. It is a few thousand
 dollars or less on the FX majors (`results/report.md`, "Per market"). The realised loss, without the
 unrealised change, has smaller tails over the long windows, and the same order over the short ones.
 
@@ -123,30 +142,33 @@ of bad debt across the house within 60 minutes occurs in 0.16% of hours.
 ### The measure
 
 - **Marked, not realised.** A realised reading sees what the house pays when a client closes a
-  position. An operator holding pairs across an unpriced move lets the engine close out the losing
-  leg, which the house realises as a gain of that leg's balance, and keeps the winning leg open. On
-  the stress day, no realised threshold holds such pairs, and they take $17.9M to $18.0M. The marked
-  reading counts the winning leg's gain when the market is priced again. The engine computes house
-  NAV from each market's client quantity and cost (`engine/house.rs`), so the reading is the fall in
-  house NAV over the window. It leaves out house capital credits and distributions, and needs no
-  state beyond the window's buckets.
-- **House-wide, not per market.** The markets' losses partly offset each other, so one house-wide
-  threshold usually leaves an attacker less room than per-market thresholds that fire as often. Of
-  the eight daily fire rates tried, from 0.1% to 50% of honest hours, the house-wide threshold
-  leaves the stress day's pairs less at six (`results/stress_target.json`). On target flow, the
-  launch trigger, house-wide over a day at a threshold of zero, leaves them $10.4M. Per-market
-  thresholds over a day, set to fire in 1% of honest hours, leave them $12.0M. Each market's honest
-  time at level 2 stays about the same. A per-market reading would catch an attack on one small
-  market sooner, but no measured class needs it.
+  position. An operator may hold pairs across an unpriced move. It lets the engine close out the
+  losing leg, which the house realises as a gain of that leg's balance, and keeps the winning leg
+  open.
+- On the stress day, no realised threshold holds such pairs, and they take $17.9M to $18.0M. The
+  marked reading counts the winning leg's gain when the market is priced again.
+- The engine computes house NAV from each market's client quantity and cost (`engine/house.rs`), so
+  the reading is the fall in house NAV over the window. It leaves out house capital credits and
+  distributions, and needs no state beyond the window's buckets.
+- **House-wide, not per market.** The markets' losses partly offset each other. One house-wide
+  threshold therefore usually leaves an attacker less room than per-market thresholds that fire as
+  often. Of the eight daily fire rates tried, from 0.1% to 50% of honest hours, the house-wide
+  threshold leaves the stress day's pairs less at six (`results/stress_target.json`).
+- On target flow, the launch trigger, house-wide over a day at a threshold of zero, leaves the pairs
+  $10.4M. Per-market thresholds over a day, set to fire in 1% of honest hours, leave them $12.0M.
+  Each market's honest time at level 2 stays about the same.
+- A per-market reading would catch an attack on one small market sooner, but no measured class needs
+  it.
 - **Against zero.** Honest flow's income and the spread of its losses both grow with its volume.
   Whether the house lost money over a day therefore does not change when the same flow grows or
-  shrinks, and the threshold needs neither NAV nor the caps to scale it. It does depend on the
-  flow's mix. Target flow has less short-hold income against the same long-hold exposure, and fires
-  the trigger in 0.87% of hours, against 0.01% for current flow. A threshold against NAV or the
-  total cap would have to be negative, at -$4.74M, to fire in 1% of hours over a day on current
-  flow, and would then fire most of the time if the flow halved. The 60-minute alternative needs a
-  positive threshold, and 22.5 bps of the total exposure cap, `max(NAV x 200%, total floor)`, keeps
-  it scaled to the house.
+  shrinks. The threshold needs neither NAV nor the caps to scale it.
+- How often the trigger fires does depend on the flow's mix. Target flow has less short-hold income
+  against the same long-hold exposure. Target flow therefore fires the trigger in 0.87% of hours,
+  against 0.01% for current flow.
+- A threshold against NAV or the total cap would have to be negative, at -$4.74M, to fire in 1% of
+  hours over a day on current flow. It would then fire most of the time if the flow halved.
+- The 60-minute alternative needs a positive threshold. 22.5 bps of the total exposure cap,
+  `max(NAV x 200%, total floor)`, keeps it scaled to the house.
 - **Bad debt as a reading of its own** was tried. At $25k over 60 minutes, it fires in 0.16% of
   hours on target flow and leaves the stress day's pairs $8.2M. That is about what the marked
   reading leaves, since a pair opened ahead still pays at level 2.
@@ -155,8 +177,8 @@ of bad debt across the house within 60 minutes occurs in 0.16% of hours.
 
 The room that a threshold firing in 1% of hours leaves an attacker each day falls as the window
 lengthens. Honest flow's loss over a window grows more slowly than the number of windows in a day
-shrinks. On target flow the room is $191M a day at one minute, $35M at 15 minutes, $13.8M at
-60 minutes, $4.7M at six hours and $2.1M at a day. A day's window at zero is the tightest bound that
+shrinks. On target flow the room is $191M a day at one minute, $35M at 15 minutes, $13.8M at 60
+minutes, $4.7M at six hours and $2.1M at a day. A day's window at zero is the tightest bound that
 fires in at most 1% of hours on both flows.
 
 | Trigger | Flow | Threshold | Hours fired | Level 2 | Periods a year, mean length | Room a day, mean / p95 | 2025-10-10, pairs opened ahead |
@@ -172,10 +194,12 @@ reading on target flow. That would raise its fire rate to between 1% and 2% of h
 ### What the trigger does when it fires
 
 The trigger raises every market to level 2, which adds a 10 bps minimum spread and multiplies the
-size spread by four. A market stays at level 2 for the five-minute cooldown, and until the day's
-marked loss is back below zero, as `stress.rs` steps any level down. Level 1, with 2 bps and twice
-the size spread, would do less. The latency classes do not fire the trigger, and a pair opened ahead
-pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at level 2.
+size spread by four. A market stays at level 2 for at least the five-minute cooldown, as `stress.rs`
+steps any level down. After that, it steps down once the day's marked loss is no longer above zero.
+
+Level 1, with 2 bps and twice the size spread, would do less. The latency classes do not fire the
+trigger, and a pair opened ahead pays at level 1 from a 1.19% move on BTC-USD, against 1.31% at
+level 2.
 
 The spread on closing a position stays clamped at its market's closing spread cap. Closing a
 position within the first band costs 18 bps at level 2 on BTC-USD and SOL-USD and 22 bps on ETH-USD,
@@ -184,11 +208,11 @@ averages 7.1 bps through its bands, which is 38 bps at level 2, so closing it co
 
 ### The bound on each attack class
 
-- **The most the house can lose in a day** is its honest income for the day, plus the one command
-  that crosses zero, plus what is lost at level 2 while the level holds. The largest single command
-  on the stress day, a pair's repricing, loses $0.82M. A latency trade loses its $6.9M position
-  times the move it catches. On the worst single day of 102 weeks, the room is $4.41M on target flow
-  and $10.9M on current flow.
+- **The most the house can lose in a day** is the sum of three amounts. They are its honest income
+  for the day, the one command that crosses zero, and what is lost at level 2 while the level holds.
+  The largest single command on the stress day, a pair's repricing, loses $0.82M. A latency trade
+  loses its $6.9M position times the move it catches. On the worst single day of 102 weeks, the room
+  is $4.41M on target flow and $10.9M on current flow.
 - **Latency arbitrage on crypto, with the operator's 3 s view,** takes $160k a day at the 10 s fee
   curve. Its best strategy holds each position for 15 minutes and recycles wallets at tier 0. Under
   the trigger, which it sits out, it takes $158k (`run.py recommend`, at the exact threshold on
@@ -200,22 +224,26 @@ averages 7.1 bps through its bands, which is 38 bps at level 2, so closing it co
 - **Unpriced pairs over 2025-10-10's four stress hours.** With the engine's level spreads, an
   operator that reopens one $50M pair before each spell loses $0.58M, with or without the trigger.
   Pairs opened ahead take $18.0M without the trigger, over 137 spells and so 137 pairs, and $10.4M
-  under it on target flow, over 100. The first pairs used take little: 10 pairs take $181k, 25 pairs
-  $1.75M, and 50 pairs $6.71M.
+  under it on target flow, over 100. The first pairs used take little. Ten pairs take $181k, 25
+  pairs take $1.75M, and 50 pairs take $6.71M.
 - **The held sync's kill option** takes $2k a day, with or without the trigger.
 - **The fastest honest client** takes $102k a day without the trigger and $101k under it.
 
 ### The launch criteria at the 10 s fee curve
 
-The criteria are that the trigger bring the fastest honest client's take to zero or less, and that
-it hold the operator's take below its honest share, with the stress day's paired positions at 1%
-margin included.
+The criteria are these:
+
+- The trigger must bring the fastest honest client's take to zero or less.
+- The trigger must hold the operator's take below its honest share, including the stress day's
+  paired positions at 1% margin.
 
 No loss-rate threshold can meet the first criterion. The client's trades are too few and too small
-to move the reading, and only a level held nearly always would price its entries. On its upper
-bound, with its whole position at the first tier, the client reaches zero only with about 20 bps
-more on every fill, or with a fee floor of 95% to 100% at every hold. Such a floor would cost the
-target client 85% to 90% of its gross profit.
+to move the reading, and only a level held nearly always would price its entries.
+
+Take the client's upper bound, which places its whole position in the first spread band. The
+client's take then reaches zero only with one of two changes. One is about 20 bps more on every
+fill. The other is a fee floor of 95% to 100% at every hold, the lowest floor that does so. Such a
+floor would cost the target client 85% to 90% of its gross profit.
 
 The second criterion is met on ordinary days before the trigger fires. On a stress day it is met
 only for an operator that holds at most a few pairs opened ahead. The day's remaining budget is
@@ -225,19 +253,21 @@ unpriced spells to 60 s or 30 s leaves them $12.3M or $8.1M.
 
 The honest share, on the spread calibration's corrected income model at the 10 s fee curve, is $386k
 a day on target flow and $1.15M on current flow. That model runs 1,000 paths, with tier 3's fee and
-the least fee that the moments of churn's holds allow. At a curve that holds the full fee to 1 s,
-the share is $385k and $1.14M, so the steeper short end adds little to churn's lower bound. Every
-class together takes $289k on target flow and $402k on current flow, so the operator criterion holds
-before the trigger on both flows. The classes the trigger can see take $303k a day of house loss,
-and the trigger must hold them to $424k on target flow and $1.24M on current flow
-(`results/criterion.json`).
+the least fee that the moments of churn's holds allow.
+
+At a curve that holds the full fee to 1 s, the share is $385k and $1.14M. The steeper short end
+therefore adds little to churn's lower bound. Every class together takes $289k on target flow and
+$402k on current flow, so the operator criterion holds before the trigger on both flows. The classes
+the trigger can see take $303k a day of house loss, and the trigger must hold them to $424k on
+target flow and $1.24M on current flow (`results/criterion.json`).
 
 ### Proposals
 
-1. **The trigger.** A day's marked loss above zero. Status: in the launch configuration, as level
-   2's `house_loss = "0"` in `config/production-genesis.toml`. The faster alternative, a 60-minute
-   window at 22.5 bps of the total exposure cap ($483k at the retained NAV), answers a sudden drain
-   within the hour but leaves an attacker $13.8M a day. Status: not adopted.
+1. **The trigger.** The proposed trigger fires on a day's marked loss above zero. It is in the
+   launch configuration, as level 2's `house_loss = "0"` in `config/production-genesis.toml`. The
+   faster alternative is a 60-minute window at 22.5 bps of the total exposure cap, $483k at the
+   retained NAV. It answers a sudden drain within the hour, but leaves an attacker $13.8M a day.
+   This alternative is not adopted.
 2. **The fastest honest client.** The trigger cannot bring this client to zero. On the client's
    upper bound, about 20 bps more on every fill, or a fee near 95% at every hold, would do so. That
    fee would cost the target client 85% of its gross profit. Status: the launch rules add neither,
@@ -250,23 +280,27 @@ and the trigger must hold them to $424k on target flow and $1.24M on current flo
 
 The study also corrects the spread calibration's stress-day figure of $30.6M of house loss, of which
 $24.4M goes to the operator. That figure charged each raised level's minimum spread but not its size
-multiplier, and let a spell count a move from before the market's last repricing. With the engine's
-level spreads and quote order, an operator that reopens one $50M pair before each spell loses $0.58M
-on the stress day, and only pairs opened ahead pay. The
+multiplier. It also let a spell count a move from before the market's last repricing.
+
+With the engine's level spreads and quote order, an operator that reopens one $50M pair before each
+spell loses $0.58M on the stress day, and only pairs opened ahead pay. The
 [launch caps study](../launch-caps/README.md) runs the pairs at the engine's level spreads.
 
 ### Margin discounts by tier
 
-Every figure above is at each market's own bands and the study's committed close-out rule. Run with
-`--discount` and every account posts margin that much under the bands while its close-out still
-reads the market's own: honest positions take the leverage of the cheaper bands, sit nearer their
-close-out level, and the unpriced pairs post that margin on BTC-USD and ETH-USD. A run that sets a
-discount, 0 included, takes the balance less half the market's requirement as the buffer before a
-close-out, where the committed run takes half the balance, so its 0% row differs from the figures
-above by $0.01M of honest income a day, 0.01 points of hours on target flow and $0.1M of pairs.
-The proposed trigger, the day's marked loss above zero, at 0% to 30% off the bands
-(`results/discount_0/` to `results/discount_30/`), with every account at one discount and on
-target flow:
+Every figure above is at each market's own bands, and the study's committed close-out rule. In a run
+with `--discount`, every account posts margin that is lower than the market's margin bands by the
+discount. Its close-out is still measured against the market's own margin bands. Honest positions
+then take the leverage of the cheaper bands, and sit nearer their close-out level. The unpriced
+pairs post that margin on BTC-USD and ETH-USD.
+
+A run that sets a discount, including 0, takes the balance less half the market's requirement as the
+buffer before a close-out. The committed run takes half the balance. The 0% row therefore differs
+from the figures above by $0.01M of honest income a day and $0.1M of the pairs' take. It also
+differs by 0.01 percentage points of the hours in which the trigger fires on target flow.
+
+The table gives the proposed trigger, the day's marked loss above zero, at 0% to 30% off the bands
+(`results/discount_0/` to `results/discount_30/`). Every account is at one discount, on target flow:
 
 | Discount | Honest income a day | Hours it fires in | Time at level 2 | Room an attacker has a day | 2025-10-10's pairs opened ahead, under it | With no trigger |
 |---|---|---|---|---|---|---|
@@ -278,15 +312,31 @@ target flow:
 | 30% | $2.79M | 0.21% | 0.15% | $2.8M | $29.1M | $47.3M |
 
 The trigger fires in under 1% of hours at every discount, and in fewer at 20% and 30% than with
-none, though not at every step: 15% fires in 0.83% of hours, about the 0% run's 0.89%, so the rate
-is noisy between neighbouring discounts. The house earns more from the extra leverage, and the
-pairs take more: their loss rises by about $0.6M a point from 0% to 30%, not at every step. The
+none. The rate does not fall at every step. At 15% the trigger fires in 0.83% of hours, close to the
+0.89% of the 0% run, so the rate is noisy between neighbouring discounts.
+
+The house earns more from the extra leverage, and the pairs take more. Their loss rises by about
+$0.6M a point from 0% to 30%, though not at every step. The
 [launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
-cap floors and the retained NAV. Re-run a discount's stages with
-`run.py honest --flow current --discount 0.3` and the same for `--flow target`, then `stress` for
-each flow and `recommend`, which reads both.
+cap floors and the retained NAV.
+
+To re-run a discount's stages, from `research/loss-rate-trigger` in the virtual environment that
+[Re-running](#re-running) sets up, give each stage `--discount 0.3`, as below. `recommend` reads
+both flows' results, and the results go to `results/discount_30/`.
+
+```shell
+python -I run.py honest --flow current --discount 0.3
+python -I run.py honest --flow target --discount 0.3
+python -I run.py stress --flow current --discount 0.3
+python -I run.py stress --flow target --discount 0.3
+python -I run.py recommend --discount 0.3
+```
 
 ## Method
+
+The results were computed at commit
+[02872131a](https://github.com/monkey-trading/engine/commit/02872131a), at protocol version V109
+([version list](../../crates/core/src/protocol/versions.rs)).
 
 The study's model is its own (`trigger/`). The trigger needs honest flow settled position by
 position on a 10 s clock, which the spread calibration's hourly cohorts and per-hour sums of each
@@ -294,11 +344,12 @@ attack cannot give. The model reads the sibling studies' code and results withou
 
 **Honest flow, position by position** (`trigger/honest.py`, `trigger/paths.py`). Each open hour of a
 market's bars becomes 360 bins of 10 s. The path is a Brownian bridge from the hour's open to its
-close with the hour's Parkinson variance, so the hour's volatility, gaps and sessions carry over.
-Each market's mean return over its open hours is taken off, as the cap calibration does. On that
-path, every flow class brings its share of the market's margin at the steady state of $181.7M a day,
-the mean of the reference venue's last seven full days. Positions arrive at random over the market's
-open time:
+close, with the hour's Parkinson variance, so the hour's volatility, gaps and sessions carry over.
+Each market's mean return over its open hours is taken off, as the cap calibration does.
+
+On that path, every flow class brings its share of the market's margin, at the steady state of
+$181.7M a day. That is the mean of the reference venue's last seven full days. Positions arrive at
+random over the market's open time:
 
 - A position's notional comes from its kind's size profile on the market's margin bands, counted by
   position. Its hold comes from a lognormal distribution with the class's measured mean hold and
@@ -308,9 +359,9 @@ open time:
 - Every fill pays the market's size spread through its bands, on the part that opens and on the part
   that closes. A position is closed out once its equity falls below half its margin, at the first
   bin past that level, and loses at most its balance. The rest is bad debt.
-- Closing a winning position pays the fee at its hold: the fee curve with the full fee to 10 s and
-  10% at 15 minutes, at tier 3's discount of 8% past the curve, the least any tier pays, as the
-  spread calibration's honest share does.
+- Closing a winning position pays the fee at its hold. The fee follows the curve, with the full fee
+  to 10 s and 10% at 15 minutes. It is charged at tier 3's rate, 8% for positions held 15 minutes or
+  more, which is the lowest that any tier pays, as the spread calibration's honest share does.
 
 Each close's loss to the house is the client's realised profit at the spread-adjusted prices, less
 its fee. Three readings follow from it, each summed over a trailing window:
@@ -321,10 +372,12 @@ its fee. Three readings follow from it, each summed over a trailing window:
 - **bad debt**, what accounts lost past their balance when they were closed out.
 
 **The trigger** (`trigger/windows.py`) follows `stress.rs`. The level rises at once when the reading
-meets the threshold, and steps down once the five-minute cooldown has passed and the reading is
-under the threshold again. A threshold is set at honest flow's fire rate, the share of hours in
-which the reading meets it at some moment. The time the level is held raised is measured on the same
-series.
+meets the threshold. It steps down once the five-minute cooldown has passed and the reading no
+longer meets the threshold. The engine's loss trigger fires only when the loss is above its
+threshold, while the model fires at or above it.
+
+A threshold is set at honest flow's fire rate, the share of hours in which the reading meets it at
+some moment. The time the level is held raised is measured on the same series.
 
 **Room for an attacker.** While the level is down, the reading is under the threshold. Over any
 window, an attacker therefore adds at most the threshold less honest flow's loss in that window,
@@ -339,34 +392,40 @@ after 96 hours of synthetic history at the market's median hourly volatility, wi
 of its stratum.
 
 **The stress day's pairs** (`trigger/pairs.py`, `run.py stress`). The study runs the rogue operator
-study's causal rule over 2025-10-10's four recorded hours on BTC-USD and ETH-USD, at $50M a side, 1%
-margin and tier 3's fee of 8%, as the spread calibration runs it. With that study's conventions, it
-reproduces that study's $30.56M exactly. Three things change:
+study's causal rule over 2025-10-10's four recorded hours on BTC-USD and ETH-USD. It runs it at $50M
+a side, 1% margin and tier 3's fee of 8%, as the spread calibration runs it. With that study's
+conventions, it reproduces that study's $30.56M exactly. Three things change:
 
 - Each fill pays the engine's spread at its stress level, `min_spread + multiplier x first tier`
   (`execution/mod.rs`). The spread calibration added the level's minimum alone.
 - A spell's move counts from no earlier than the market's last repricing. The engine keeps a
-  source's quote only if it is no older than the one it holds (`marks.rs`, `store_quotes`), so once
-  the market has been priced again, no later index can show an older price. The rogue operator
+  source's quote only if it is no older than the one it holds (`marks.rs`, `store_quotes`). Once the
+  market has been priced again, no later index can therefore show an older price. The rogue operator
   study's rule counted the move from 3 s before each spell started.
-- The operator either reopens one pair before each spell at the level then in force, as the rogue
-  operator study's rule does, or opens its pairs ahead at level 0, one per spell. In the second
-  case, a crash's raised levels reach only the spreads on closing.
+- The operator does one of two things. It reopens one pair before each spell at the level then in
+  force, as the rogue operator study's rule does. Or it opens its pairs ahead at level 0, one per
+  spell. In the second case, a crash's raised levels reach only the spreads on closing.
 
-The loss trigger runs beside the fast-move trigger. It is fed by honest flow's loss in each bin over
-that day and the day before on the hourly bars (`honest`), and by the stress markets' bad debt over
-the four hours from honest flow on their recorded trades. Each spell's loss is added when the market
-is priced again, and the level is read again after every loss, as the engine reads it on every
-command. While the trigger holds level 2, the operator either waits or runs spells with the rule's
-target derived again from its costs, and each candidate keeps the better of the two over the day.
-Under a realised reading, the operator keeps each winning leg open, so the reading sees only the
-losing leg's close-out.
+The loss trigger runs beside the fast-move trigger. Two series feed it:
 
-**Latency arbitrage under the trigger** (`run.py latency`). The operator's 3 s view and an honest
-trading server's fastest client at the 10 s fee curve, as the spread calibration measures them
-(`carrot.best_responses` on `latency_hours.csv.gz`), sit out the time the level is raised. Each
-crypto market's take falls by the share of it earned in raised time, from honest flow's raised time
-in each volatility stratum. Each FX and index market's take falls by its raised time overall.
+- honest flow's loss in each bin over that day and the day before, on the hourly bars (`honest`);
+- the stress markets' bad debt over the four hours, from honest flow on their recorded trades.
+
+Each spell's loss is added when the market is priced again. The level is read again after every
+loss, as the engine reads it on every command.
+
+While the trigger holds level 2, the operator either waits, or runs spells with the rule's target
+derived again from its costs. Each candidate keeps the better of the two over the day. Under a
+realised reading, the operator keeps each winning leg open, so the reading sees only the losing
+leg's close-out.
+
+**Latency arbitrage under the trigger** (`run.py latency`). Two latency strategies sit out the time
+the level is raised. The first is the operator's, with its 3 s view. The second is the fastest
+client of an honest trading server. The spread calibration measures both at the 10 s fee curve
+(`carrot.best_responses` on `latency_hours.csv.gz`).
+
+Each crypto market's take falls by the share of it earned in raised time, from honest flow's raised
+time in each volatility stratum. Each FX and index market's take falls by its raised time overall.
 
 **The honest share at the 10 s fee curve** (`run.py share`). The study runs the spread calibration's
 `owner_income` on the cap calibration's corrected income model, with the hold curve at the full fee
@@ -381,13 +440,15 @@ raised and its periods, the room a day and in the worst window, and the stress d
 The study adds no data. It reads:
 
 - the [cap calibration](../cap-calibration/README.md)'s 102 weeks of hourly bars for every genesis
-  market, and its client flow, carried over by margin from a live house-counterparty venue, with its
-  holding-time classes, sizes, leverage, and the long share's hourly AR(1);
+  market;
+- the cap calibration's client flow, carried over by margin from a live house-counterparty venue. It
+  comes with its holding-time classes, sizes, leverage, and the long share's hourly AR(1);
 - the [spread calibration](../spread-calibration/README.md)'s target flow, which keeps the flow held
   15 minutes or more and a tenth of the rest;
-- the [rogue operator study](../rogue-operator/README.md)'s 50 ms grids of Coinbase trades over
-  52 hours a market, sampled by volatility stratum from a year of BTC-USD, ETH-USD and SOL-USD, and
-  2025-10-10's four most volatile hours;
+- the [rogue operator study](../rogue-operator/README.md)'s 50 ms grids of Coinbase trades, over 52
+  hours a market. The hours are sampled by volatility stratum from a year of BTC-USD, ETH-USD and
+  SOL-USD. The grids also cover 2025-10-10's four most volatile hours, selected apart from that
+  sample;
 - the spread calibration's profit-fee function on the engine's table (`calib/fee.py`), and its
   measured takes at the launch values (`results/owner_latency.json`, `owner_fx.json`,
   `owner_criterion.json` and `latency_hours.csv.gz`);
@@ -405,11 +466,11 @@ The study adds no data. It reads:
   honest bad debt and the tails of the shortest windows come from the recorded crypto hours, which
   cover three markets.
 - **The flow does not respond to prices or to the trigger.** Honest income uses the genesis bands on
-  flow that the caps do not refuse, so it is above the spread calibration's figures: $6.81M a day on
-  current flow, against that study's $5.70M of distributions. Less income would fire the day's
-  trigger more often. On these results, $200k a day less on target flow acts as a threshold of
-  -$200k, which fires in about 1.3% of hours. Financing is left out, and it adds to the house's
-  income.
+  flow that the caps do not reject. It is therefore $6.81M a day on current flow, above the spread
+  calibration's $5.70M of distributions.
+- Less income would fire the day's trigger more often. On these results, $200k a day less on target
+  flow acts as a threshold of -$200k, which fires in about 1.3% of hours. Financing is left out, and
+  it adds to the house's income.
 - **Each attack is measured alone,** with honest flow's loss as the background. Together the attacks
   add to the reading, which raises the fire rate a little and lowers what each takes.
 - **Latency under the trigger** is the spread calibration's best response, with its take cut by
@@ -418,16 +479,21 @@ The study adds no data. It reads:
 - **The stress day's operator** chooses with hindsight, for the whole day, whether to wait or run
   spells while the level is raised. The rogue operator study's causal rule is one family of rules,
   and the pairs opened ahead are taken as unlimited, each used once.
-- **The fastest client's levers** are measured on its upper bound, with its whole position at the
-  first tier and no toxicity add-on. Its measured take with the size tiers is lower, so less of an
-  extra spread or fee would reach it.
+- **The fastest client's levers** are measured on its upper bound, with its whole position in the
+  first spread band and no toxicity add-on. Its measured take with the spread bands is lower, so
+  less of an extra spread or fee would reach it.
 
 ## Re-running
 
-From a virtualenv outside the repo with `requirements.txt`, in this directory. Each stage reads
-committed data and the results of earlier stages:
+The scripts need Python 3.12 or newer. From the repository root, create a virtual environment
+outside the repository, install the requirements, and run the stages from
+`research/loss-rate-trigger`. Each stage reads committed data and the results of earlier stages:
 
-```
+```shell
+python3 -m venv ../loss-rate-venv
+. ../loss-rate-venv/bin/activate
+pip install -r research/loss-rate-trigger/requirements.txt
+cd research/loss-rate-trigger
 python -I run.py honest --flow current
 python -I run.py honest --flow target
 python -I run.py grid --flow current
@@ -442,5 +508,6 @@ python -I -m pytest tests
 
 `honest` writes each flow's per-bin series for BTC-USD, ETH-USD and the house to the gitignored
 `data/`, which `stress` and `recommend` read. `latency` reads both flows' `honest` results. `share`
-takes about half an hour a flow on two workers. The model is in [`trigger/`](trigger), its tests in
-[`tests/`](tests), and each stage's output in [`results/`](results).
+keeps the runs already in `results/share.json`. Deleting that file makes `share` compute both flows
+again, in about half an hour a flow on two workers. The model is in [`trigger/`](trigger), its tests
+in [`tests/`](tests), and each stage's output in [`results/`](results).
