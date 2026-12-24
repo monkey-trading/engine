@@ -44,7 +44,8 @@ Its proposal is in [`results/proposal.toml`](results/proposal.toml).
 - **SOL-USD.** The test does not bind on SOL-USD. Its few large fills leave more headroom than a
   fill at its 2 bp spread uses. The signer's own break-even fills therefore dilute the hour for
   nothing, and SOL-USD's skew reaches the per-quote room.
-- **SOL-USD's take.** That room is $5.54M a day from one book held below the utilisation trigger.
+- **SOL-USD's take.** At that room, the signer takes $5.54M a day from one book held below the
+  utilisation trigger.
   There is no limit once the signer holds offsetting positions in accounts of its own. SOL-USD needs
   another rule, an open question for the owner.
 - **What the tolerances wait on.** The recording runs until 2026-12-21, and the crypto values wait
@@ -62,9 +63,9 @@ Its proposal is in [`results/proposal.toml`](results/proposal.toml).
 - **Who pays the launch's watchers.** The first operator has no self-bond, so the operator funds the
   launch's watchers. It runs its own and pays for two independent of it, each holding the capital to
   challenge after a bond-inflation attack, $209,400 a year in all.
-- **The vote with the owner.** The owner holds 51% of the stake and votes on every challenge.
-  Keeping a false checkpoint then means bribing every other staker, and staking the new MONKEY that
-  tips the vote.
+- **The vote with the owner.** Suppose that the owner holds 51% of the stake and votes on every
+  challenge. Keeping a false checkpoint then means bribing every other staker, and staking the new
+  MONKEY that tips the vote.
 - **What a bribe costs.** If the bribed count MONKEY's fall, that costs more than the launch vault
   once $292M is staked. If each sells its vote for its own slash risk, it costs more only once $5.0B
   is staked.
@@ -265,8 +266,8 @@ venue stamps in the same millisecond, where an observer cannot tell which the tr
 They also come from quiet books that the trading server re-dated at a ping.
 
 The index recomputed at each command's stamp, by the engine's rule, sits up to 6.58 bps from the
-log's on BTC-USD, 8.50 on ETH-USD and 17.09 on SOL-USD. It also carries the gap between the trading
-server's clock and the venues'. A watcher's
+log's on BTC-USD, 8.50 on ETH-USD and 17.09 on SOL-USD. This is because it also carries the gap
+between the trading server's clock and the venues'. A watcher's
 recording is evidence for the watcher, which challenges on it, but not for a vote, since no voter
 can fetch it afterwards.
 
@@ -398,9 +399,9 @@ That is $10,150 a year for a crypto-only watcher, and $15,550 for one of every c
 | Every class | 1 | 10 | $156k | 15.6M MONKEY |
 | Crypto only | 1 | 3 | $30.5k | 3.0M MONKEY |
 
-- A rotation member's self-bond is 0.1% of MONKEY's supply, 5.26M MONKEY. It pays a watcher of every
-  class racing two others at one fault a year once MONKEY is worth $0.009. It pays at a fault a
-  decade once MONKEY is worth $0.09.
+- Take a rotation member at the minimum self-bond, 0.1% of MONKEY's maximum supply or 5.26M MONKEY.
+  The bond pays a watcher of every class racing two others at one fault a year once MONKEY is worth
+  $0.009. It pays at a fault a decade once MONKEY is worth $0.09.
 - The first operator has no self-bond, so a fault it signs pays its prover nothing, and with no
   faults no watcher earns. The operator therefore funds the launch's watchers. The window's bound
   needs two that it does not control, since its own watcher counts for nothing against an attack it
@@ -455,8 +456,8 @@ the staked value, and MONKEY halving once the theft is public:
   stakers.
 - **Quorum is a liability against a false checkpoint.** A vote that misses quorum keeps the
   checkpoint, so honest turnout below the quorum keeps a false checkpoint for nothing. A lower
-  quorum protects against that. At a 10% quorum and no owner, it takes $992M against $1.52B for
-  stakers counting the fall. 
+  quorum protects against that. With no owner, corruption costs more than the vault once $992M is
+  staked at a 10% quorum, against $1.52B at 20%, for stakers who count the fall.
 - **A higher quorum.** A higher quorum protects an honest checkpoint from a strike when turnout is
   low, which costs a pause, not the vault. The 20% quorum stands while the owner's share alone
   exceeds it.
@@ -497,7 +498,7 @@ what a skew just inside each rule takes a day (`model/skew.py`):
 - **The most an hour gives.** An hour that passes the test gives at most a skew of 1.5 bps on
   BTC-USD's clients and 1.75 on ETH-USD's, at launch flow. `skew.py` computes it (`under_size_test`,
   by market in `results/skew_size_test.csv`). The diluting fills are at 0.61 and 0.51 bps, and cost
-  $29k a day. Over a day that is $2.71M.
+  $29k a day. After the cost of the diluting fills, the signer takes $2.71M a day.
 - **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size
   by 0.80 bps. That is less than the 1.18 bps of headroom that its 20 effective fills an hour leave.
 - **SOL-USD's take.** The signer's break-even fills there dilute the hour for nothing. It therefore
@@ -556,9 +557,9 @@ watchers reading the chain beyond the outages modelled.
 
 ### The window and the cap
 
-`model/window.py` draws outages over a 5,000-year horizon, each as an alternating renewal process.
-It draws the outages of Arbitrum's sequencer, of each chain provider, of each watcher's host, and of
-the market data that a price fault is checked against. It also draws Arbitrum's congestion:
+`model/window.py` draws five sources over a 5,000-year horizon, each as an alternating renewal
+process. They are the outages of Arbitrum's sequencer, of each chain provider, of each watcher's
+host and of the market data that a price fault is checked against, and Arbitrum's congestion:
 
 - **The sequencer.** Arbitrum One has four recorded outages in 4.3 years, and their durations are
   drawn from them. They were on 2021-09-14 (about 45 minutes), in January 2022 (about 7 hours), in
@@ -592,9 +593,12 @@ A watcher blinded again before it lands waits until it is up. Blinded during the
 what it has replayed. Blinded after the replay, it detects and posts again.
 
 A challenge whose moment falls in a sequencer outage lands when the sequencer resumes, with the
-attacker's withdrawal taken to win that first block. The attacker takes nothing if the first
-challenge lands before the window ends. It takes the cap if the challenge lands before the
-checkpoint is a day old, and the vault after.
+attacker's withdrawal taken to win that first block. The first challenge's landing sets what the
+attacker takes:
+
+- before the window ends, the attacker takes nothing;
+- after the window ends and before the checkpoint is a day old, it takes the cap;
+- once the checkpoint is a day old, it takes the vault.
 
 Each setting runs 2,000,000 attacks at random times. It also runs an attack at every provider
 outage's start, 20,018 to 99,541 by how many providers the setting holds. It runs an attack at every
@@ -689,7 +693,8 @@ notional its fills carry. With fills spread at random over the slots, the hour i
   hour, at an 82% fee. That gives 3,456 cycles a day for a market open around the clock.
 - **The round trips' book.** The round trips use one book, held below the share of each market's cap
   at which the utilisation trigger raises its stress level. That is below 80% at level 0's spreads,
-  or 95% at level 1's, whichever earns more. Together the books are at most the $61M total cap.
+  or 95% at level 1's, whichever earns more. Across all markets, the book's positions together stay
+  within the $61M total cap.
 - **Stress level 2.** At stress level 2, each fill pays the level's 10 bps and four times its size
   spread, as the engine charges it.
 
