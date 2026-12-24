@@ -826,13 +826,18 @@ and of its markout spreads, and requires each to be given or proven absent.
 
 Scoring measures each markout in units of the market's markout spread. Every command reads the
 spreads. The engine samples each market's index price on a grid of points 5 seconds apart. A
-market's spread entry is open when the market had an index price at the last grid point. A quote
-that ages out, or a price command that leaves the market without an index price, closes the entry
-before the next grid point.
+market's spread history is open when the market had an index price at the last grid point. At the
+next grid point, the change in the index price since the last one counts toward the spread only if
+the history is still open.
 
-The first command after a grid point walks every market's spread history
-(`sample_markout_spreads`). A command between grid points walks only the open entries, because only
-a quote that ages out can change them.
+The history closes before the next grid point when the market is left without a tradeable index
+price. That happens when one of the market's quotes ages out, or when a price update or a relisting
+leaves the market without one.
+
+The engine's `sample_markout_spreads` function runs at the start of every command and does two
+walks. The first command after a grid point walks every market's spread history. Any later command
+before the next grid point walks only the open histories, to look for quotes that have aged out. A
+price update or a relisting closes its own market's history itself.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
