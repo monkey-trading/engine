@@ -1178,8 +1178,8 @@ on the log disk as the image mounts it. It runs the launch configuration's stora
 - the log and the snapshots are therefore the disk that it needs, and the guest's memory holds the
   bucket.
 
-Make the soak guest's data disk and its log disk 600G each. Give it the vCPUs at which step 5's load
-test stops being short of CPUs. Give it a list with this one line:
+Make the data disk and the log disk of the soak's guest 600G each. Give the guest the vCPUs at which
+step 5's load test stops being short of CPUs. Give the guest a list with this one line:
 
 ```text
 soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
@@ -1188,9 +1188,9 @@ soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored
 Add `SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can
 grow by about 400 GB in a run.
 
-Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and
-its days begin at even hours. Each restart, every two hours from the soak's start, then goes on from
-a daily snapshot a few minutes old.
+With the launch configuration's storage, launch the soak's guest about five minutes past an even
+hour, UTC. The soak's day is two hours, and its days begin at even hours. Each restart, every two
+hours from the soak's start, then goes on from a daily snapshot a few minutes old.
 
 The load generator's clients give up once the trading server has been unreachable for 7 minutes. A
 restart from an older snapshot takes longer. In the guest at ten times launch flow, a restart that

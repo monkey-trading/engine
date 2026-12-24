@@ -52,9 +52,9 @@ computer that recovered the secp256k1 key from its public key therefore still co
   the registry names every admin key as a pair. A candidate registers its admin key's address and
   ML-DSA-65 key together, and the timelock's `installOperator` names both. An election, an
   installation or a turn then hands the whole pair to its candidate's admin key.
-- **An election, installation or turn that names an address alone.** One that the log mirrored in
-  versions up to V110 names an address alone. So does a turn from a rotation set adopted in those
-  versions.
+- **An election, installation or turn that names an address alone.** An election, installation or
+  turn that the log mirrored in versions up to V110 names an address alone. So does a turn from a
+  rotation set adopted in those versions.
 - **The rejection.** In V108 and later, the engine rejects an election, installation or turn that
   names another address alone when it comes due, and keeps the current pair. It raises a Warning:
   `election_refused`, `installation_refused` or `turn_refused`. [Alerts](alerts.md) says what to do
