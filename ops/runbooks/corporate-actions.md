@@ -47,9 +47,10 @@ The command prints `null` while the launch limits apply. At launch, `max_dividen
   on the market whose ex-date open is within seven days of the dividend's own. Each dividend is
   measured in the shares held when the engine records the holdings for it.
 
+  For a dividend after a split that is scheduled to go ex first, enter the amount for each
+  post-split share. The cap is then measured against the mark divided by the split.
+
   A dividend above the cap must be logged at least seven days before its `previous_close`.
-- **A dividend after a split.** For a dividend after a split that is scheduled to go ex first, enter
-  the amount for each post-split share, against the mark divided by the split.
 - **Splits.** A split's ratio is at most `max_split_ratio` either way, which is 20 to 1 or 1 to 20
   at launch. A split must be logged at least seven days before its `previous_close`. A split may not
   go ex at or before the previous close of a dividend already pending on the market, so schedule the
@@ -57,8 +58,8 @@ The command prints `null` while the launch limits apply. At launch, `max_dividen
 - **Votes.** Members' votes govern while rotation is on and a rotation set with members is in
   effect, as [Parameter votes](operator-candidate.md#parameter-votes) describes. While they govern,
   the engine rejects the operator's instruction. A member proposes the action on the vote
-  contract instead. The action applies seven days after the vote passes. The trading days above must
-  still be met at that time, so propose it well ahead.
+  contract instead. The action applies seven days after the engine logs the passed vote. The trading
+  days above must still be met at that time, so propose it well ahead.
 
 ## Schedule a corporate action
 
