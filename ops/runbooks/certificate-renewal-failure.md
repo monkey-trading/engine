@@ -217,7 +217,7 @@ The certificate is validated over TLS-ALPN-01 on the API's own port, and renewed
   makes it the account of the turn's keys.
 - **Renewal.** The trading server renews once `renew_before` of the certificate's life remains. The
   configuration rejects a `renew_before` shorter than 14 days. When `renew_before` is unset, or is
-  not shorter than the certificate's life, renewal starts with one third of the life remaining. 
+  not shorter than the certificate's life, renewal starts with one third of the life remaining.
 - **A failed attempt.** A failed attempt keeps the current certificate. The next attempt follows
   after a minute, with the wait doubling up to an hour. Once fewer than 14 days remain, each failure
   logs `certificate_expiring`.

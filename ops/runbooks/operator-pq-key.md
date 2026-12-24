@@ -52,12 +52,13 @@ computer that recovered the secp256k1 key from its public key therefore still co
   the registry names every admin key as a pair. A candidate registers its admin key's address and
   ML-DSA-65 key together, and the timelock's `installOperator` names both. An election, an
   installation or a turn then hands the whole pair to its candidate's admin key.
-- **One that names an address alone.** An election, installation or turn that the log mirrored in
+- **An election, installation or turn that names an address alone.** One that the log mirrored in
   versions up to V110 names an address alone. So does a turn from a rotation set adopted in those
   versions.
-- **The rejection.** In V108 and later, the engine rejects each such one that names another address
-  when it comes due, and keeps the current pair. It raises a Warning: `election_refused`,
-  `installation_refused` or `turn_refused`. [Alerts](alerts.md) says what to do for each.
+- **The rejection.** In V108 and later, the engine rejects an election, installation or turn that
+  names another address alone when it comes due, and keeps the current pair. It raises a Warning:
+  `election_refused`, `installation_refused` or `turn_refused`. [Alerts](alerts.md) says what to do
+  for each.
 - **What a rejection leaves.** The candidate seated before a rejected election keeps its seat, its
   share and its time in office. A rejected installation still ends the drawn turns and unseats the
   elected candidate, as the registry does on chain. The operator's share then follows the operator's
@@ -269,8 +270,8 @@ procedure.
 Use this procedure as soon as `pq-keygen` has written a file, and again after every replacement.
 
 **If every copy of the key file, or the passphrase, is lost, no one can sign an administrative
-instruction or a rotation again. In versions up to V110, no election, installation or turn can name
-a new key either.**
+instruction or a rotation with the current pair again. In versions up to V110, no election,
+installation or turn can name a new key either.**
 [If the key or its passphrase is lost](#if-the-key-or-its-passphrase-is-lost) describes what
 follows.
 
@@ -390,7 +391,7 @@ trading server both reject `--new-pq-key-file` then, and nothing reaches the log
    ```
 
    The output shows the address, the new key's id in `pq_key_id`, and an `effective_at` seven days
-   later. Check that `pq_key_id` is the id that `pq-keygen` printed. The pair in effect keeps
+   later. Check that `pq_key_id` is the id that `pq-keygen` printed. The current pair keeps
    signing until `effective_at`.
 
 4. From `effective_at`, sign with the new key file and `--rotated`, which holds the signature to the

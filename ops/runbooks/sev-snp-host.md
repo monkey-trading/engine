@@ -869,8 +869,8 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    ```
 
    - **The version** is 5.
-   - **The policy** is `0x30000` in little-endian order. The key byte `00` names the VCEK as the
-     report's signing key.
+   - **The policy** is `0x30000` in little-endian order.
+   - **The key byte** `00` names the VCEK as the report's signing key.
    - **The reported TCB's bytes** are, in order, the boot loader, the TEE, four reserved bytes, the
      SNP firmware and the microcode security versions: 0x0C, 0, 0x1C and 0x1C.
    - **The CPUID bytes** are the processor's family, model and stepping, `19a002`, which is Siena.
@@ -1178,13 +1178,15 @@ on the log disk as the image mounts it. It runs the launch configuration's stora
 - the log and the snapshots are therefore the disk that it needs, and the guest's memory holds the
   bucket.
 
-Add `SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can
-grow by about 400 GB in a run. Give it a list with this one line, and make its data disk and its log
-disk 600G each. Give it the vCPUs at which step 5's load test stops being short of CPUs:
+Make the soak guest's data disk and its log disk 600G each. Give it the vCPUs at which step 5's load
+test stops being short of CPUs. Give it a list with this one line:
 
 ```text
 soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
 ```
+
+Add `SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can
+grow by about 400 GB in a run.
 
 Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and
 its days begin at even hours. Each restart, every two hours from the soak's start, then goes on from

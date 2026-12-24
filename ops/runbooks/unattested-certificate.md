@@ -45,7 +45,8 @@ foreign one.
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
    ```
 
-   If it matches the address in the log line, add it to `node.enclaves` and restart the watcher.
+   If the printed address matches the address in the log line, add it to `node.enclaves` and restart
+   the watcher.
 
    An address that the vault does not name is another enclave answering the trading server's
    address, so treat any certificate for its key as foreign.

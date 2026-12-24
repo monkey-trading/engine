@@ -78,10 +78,10 @@ a delay, three days at launch, which `cast call $TIMELOCK 'getMinDelay()(uint256
 reads. Meanwhile, the vault accepts no checkpoint, and no withdrawal authorisation is valid.
 
 **Start the clock now.** The vault's `exitPeriod`, 14 days, counts from the posting of the latest
-checkpoint whose challenge window has passed. That posting time is the last value that the
-checkpoint store's `latestPastWindow()` gives. Once the period has passed, anyone may start the
-permanent exit. If fewer than about five days remain, the owner decides whether to start the
-installation anyway or to let the exit run.
+checkpoint whose challenge window has passed. That posting time is `since`, the last of the values
+that the checkpoint store's `latestPastWindow()` returns. Once the period has passed, anyone may
+start the permanent exit. If fewer than about five days remain, the owner decides whether to start
+the installation anyway or to let the exit run.
 
 1. **If the key may be exposed, retire the signing key at once.** The guardian calls
    `retireSigner()`, which clears the vault's signing key. No checkpoint, and no withdrawal signed
