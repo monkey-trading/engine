@@ -324,9 +324,11 @@ tier 1 within 1,000 fills, and at most 0.2% reach tier 2. A separate draw of 4,0
 1.3% at worst.
 
 With the floor at half the year's markout spread, the same case gives 16% at the median market and
-19% at worst. The latency trader still reaches tier 1 at the 20-fill minimum on every crypto market.
-It carries 1.4 to 1.8 standard errors a fill at the launch floor, the full year's markout spread,
-against 1.6 to 2.0 at half the year's spread.
+19% at worst.
+
+In normal hours, scored against the trailing hour's markout spread, the latency trader still reaches
+tier 1 at the 20-fill minimum on every crypto market. It carries 1.4 to 1.8 standard errors a fill
+at the launch floor, the full year's markout spread, against 1.6 to 2.0 at half the year's spread.
 
 The study does not measure how long the host can hold an index still within the limits on a price's
 age, so this case is an upper bound. `results/markout_floors.md` gives the same measures at half,
@@ -613,8 +615,9 @@ The study adds no data. It reads:
 
 ## Re-running
 
-Install `requirements.txt` in a virtualenv outside the repository, and run the stages from this
-directory. Each stage reads committed data and earlier stages' results:
+The stages need Python 3.12 or newer. Create a virtualenv outside the repository, install the
+packages that `requirements.txt` lists with `pip install -r requirements.txt`, and run the stages
+from this directory. Each stage reads committed data and earlier stages' results:
 
 ```shell
 python -I run.py spreads
@@ -646,7 +649,9 @@ python -I -m pytest tests
 in under a minute. Each rewrites its committed files unchanged.
 
 `order_limits` reads `results/resting_bench.txt`, which holds the `WAIT` lines of the following
-command, run from the repository root in a quiet CPU window:
+command, run from the repository root in a quiet CPU window. At the current commit, the command
+prints `price_stamp_with_<n>_resting_orders_out_of_reach` lines, which `order_limits` does not
+parse, so it no longer reproduces the committed file:
 
 ```shell
 cargo test -p engine-node --lib sequencer::resting_bench -- --ignored --nocapture --test-threads=1
