@@ -1057,10 +1057,10 @@ calm for crypto, with BTC at 44% against 67%.
 From a virtualenv outside the repository (Python 3.12 or newer):
 
 ```sh
-python3 -m venv /tmp/cap-venv && /tmp/cap-venv/bin/pip install -r
-research/cap-calibration/requirements.txt cd research/cap-calibration /tmp/cap-venv/bin/python -I -m
-pytest tests     # the accounting tests /tmp/cap-venv/bin/python -I run.py all          #
-per-market, joint, sensitivity, then results/report.md
+python3 -m venv /tmp/cap-venv && /tmp/cap-venv/bin/pip install -r research/cap-calibration/requirements.txt
+cd research/cap-calibration
+/tmp/cap-venv/bin/python -I -m pytest tests     # the accounting tests
+/tmp/cap-venv/bin/python -I run.py all          # per-market, joint, sensitivity, then results/report.md
 ```
 
 `all` runs the floor study again from the committed `data/derived/`, with the committed results'
