@@ -940,8 +940,8 @@ Several sets are retained history and only grow:
 
 The launch book alone holds 100,000 credited fund references, about 2 MB, so an ordinary command's
 step must never need such a set whole. Only the activations among the walked sets need the receipts
-or the staking references whole, split under N as [Limiting the reads](#limiting-the-reads)
-describes.
+or the staking references whole, split under N as
+[Limiting what commands read](#limiting-what-commands-read) describes.
 
 The legacy principals and the pending and held deposits also lose members, by adoption, screening
 and reversal.
@@ -1008,9 +1008,10 @@ carries.
 #### Checking the classification
 
 The classification in [Leaf kinds outside the addresses](#leaf-kinds-outside-the-addresses) is a
-hand audit of the leaf kinds, and of the reads that it found commands making. It is not a proof that
-the classification is complete. The reads that such an audit can miss include reads of a kind that
-it has already classified. A walk of a set, a test of a set for emptiness and a scan are examples.
+hand audit of the leaf kinds, and of what it found commands reading. It is not a proof that the
+classification is complete. Such an audit can miss a way in which a command reads a kind that the
+audit has already classified. A walk of a set, a test of a set for emptiness and a scan are
+examples.
 
 A test that only requires each leaf kind to have a class therefore catches too little. It fails on a
 new kind with no class, but it passes a command that reads a classified kind in a way that the
@@ -1021,21 +1022,21 @@ commands behave, in three parts:
 - the step requires each derived key's leaf to be given or proven absent;
 - a read-mode test and an omission test hold the commands to the classes.
 
-The read-mode test records each command's reads of each leaf kind through the state's tracked
-accessors. Each accessor records how a read covered its collection: by one key, by iteration, by
-its length or whether it is empty, or by its first or last entry. A derived index, such as the
-receipts awaiting finality, records nothing itself, so a read through one counts as an iteration of
+The read-mode test records, through the state's tracked accessors, how each command reads each leaf
+kind. Each accessor records how the command covered its collection: by one key, by iteration, by its
+length or whether it is empty, or by its first or last entry. A derived index, such as the receipts
+awaiting finality, records nothing itself. Reading through one therefore counts as an iteration of
 the leaf kind that it is built from.
 
 The test runs the mass events and every reference log, which is the log committed for each protocol
-version in `crates/core/tests/reference/`. It fails on any read whose mode the kind's class does not
-allow.
+version in `crates/core/tests/reference/`. It fails on any way of reading a kind that the kind's
+class does not allow.
 
-The omission test takes the sets that each command walks, scans or tests for emptiness from the
-reads that the read-mode test records, not from the table. It drops each member of each such set
-from the command's witness, one member at a time. The step must refuse each such witness, or give
-the same root as the full witness. The test works as `tests/root_coverage.rs` does, which changes
-each leaf of the engine's encoding in turn and requires a different root.
+The omission test takes the sets that each command walks, scans or tests for emptiness from what the
+read-mode test records, not from the table. It drops each member of each such set from the command's
+witness, one member at a time. The step must refuse each such witness, or give the same root as the
+full witness. The test works as `tests/root_coverage.rs` does, which changes each leaf of the
+engine's encoding in turn and requires a different root.
 
 Those two tests, not the table, decide what the root must commit.
 
