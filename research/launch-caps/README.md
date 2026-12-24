@@ -321,9 +321,11 @@ attacker's best on the year in every variant, and `results/unpriced_pairs.json` 
   financing at $50M a side, which is the 5% financing markup on both positions. These figures leave
   that financing out.
 - **The figures agree with the spread calibration's under its conventions.** On the same hours, this
-  code gives that study's $30.6M under its rules (`check_697`). Under those rules, the size band is
-  not multiplied by the stress level. Every move counts from 3 seconds before its spell, and each
-  position closes at the move's level.
+  code gives that study's $30.6M under its rules (`check_697`). Those rules differ from this study's
+  in three ways:
+  - the size band is not multiplied by the stress level;
+  - every move counts from 3 seconds before its spell;
+  - each position closes at the move's level.
 - **The figures agree with the loss-rate trigger study's under its conventions.** Under that study's
   rules, this code gives its -$0.58M for pairs reopened before each spell, and its $18.0M for pairs
   opened ahead (`check_734`).
