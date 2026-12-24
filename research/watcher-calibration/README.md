@@ -18,6 +18,8 @@ Its proposal is in [`results/proposal.toml`](results/proposal.toml).
 - [Limits](#limits)
 - [Re-running](#re-running)
 
+The study's main results are these:
+
 - **The window.** Two independent watchers can each run on their own host, read and post through
   three chain providers, and take market data by a path of their own. Such watchers let a false
   checkpoint go unchallenged for a 60-minute window in 3 of 2,000,000 simulated proof or replay
@@ -145,7 +147,7 @@ study's prices.
 
 The Monte Carlo (`model/window.py`) races each attack against every watcher's first moment of seeing
 the chain and posting to it. The table gives the chance that no challenge lands within the window,
-at launch flow. Unless a row says otherwise, it has two watchers, each on three providers.
+at launch flow. Unless a row says otherwise, each setting has two watchers, each on three providers.
 
 | Watchers | Fault | Timing | 10 min | 30 min | 60 min | 120 min | 240 min |
 |---|---|---|---|---|---|---|---|
@@ -358,7 +360,8 @@ costs least an hour, which stretches the longest holds by about 1%:
   and $40k for availability. Every watcher that the window relies on must hold that.
 - **Past the multiple's cap.** Past the cap of 8 on the multiple, griefing becomes linear. It is
   cheapest through replay challenges, at $400k a 15-hour hold, about $637k a day. A cap of 4 halves
-  the capital that each watcher must hold, and lets $10M hold withdrawals 786 hours instead of 449.
+  the capital that each watcher must hold, and lets $10M hold withdrawals for 786 hours instead of
+  449 hours.
 - **At a 20% forfeit, an inconclusive challenge is the cheapest hold. At 80%, it costs about what a
   lost one does.** A price challenge naming a quote whose reference window holds no trade ends
   inconclusive.
@@ -619,10 +622,10 @@ challenges. Each kind's bond doubles after every loss, up to a largest multiple,
 challenges take what is left. A price challenge ending inconclusive forfeits only its share.
 
 That search leaves out the halving of a kind's bond after 30 days without a loss of it. A second
-search (`halving_hold`) therefore runs challenges back to back, each the one costing least an hour
-at the bonds that apply at that step, including halvings. It finds a hold, not the longest, and the
-longer of the two is reported. The bond inflation attack raises a kind's bond by losing challenges,
-then attacks.
+search (`halving_hold`) therefore runs challenges back to back. It picks each challenge as the one
+that costs least an hour at the bonds that apply when it is posted, including halvings. It finds a
+hold, not the longest, and the longer of the two is reported. The bond inflation attack raises a
+kind's bond by losing challenges, then attacks.
 
 ### Rewards and the vote
 
@@ -801,13 +804,13 @@ computed against it.
   exist.
 - **The size test's extraction takes the honest distance as normal,** with its measured standard
   deviation. The measured distance is more peaked, under which a skew raises the mean size sooner.
-- **The signer can aim its skew.** However, the signer sees the trades printed in the first half of
+- **However, the signer can aim its skew.** The signer sees the trades printed in the first half of
   each fill's reference window. It can skew most where the distance already points against the
   client, which raises the mean size less than an independent skew does. The figure may therefore
   lean low.
-- **Diluting fills.** The extraction takes the signer's diluting fills as unlimited. The tier's
-  request rate and resting-order limit restrict one account's fills, but the signer can open many
-  accounts.
+- **Diluting fills.** The extraction takes the signer's diluting fills as unlimited. The request
+  rate and the limit on working orders at an account's volume tier restrict that account's fills.
+  However, the signer can open many accounts.
 - **Fills 10 seconds apart are taken as independent.** Each fill's reference averages 20 seconds of
   trades, so fills in neighbouring slots share half of them. A correlation that outlasts 10 seconds
   leaves an hour fewer independent fills than counted. That gives a noisier statistic, and more
