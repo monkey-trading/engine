@@ -825,9 +825,14 @@ Each committed market id is complete in the same way. The step derives the keys 
 and of its markout spreads, and requires each to be given or proven absent.
 
 Scoring measures each markout in units of the market's markout spread. Every command reads the
-spreads. At each grid point, `sample_markout_spreads` walks every market's spread history. Between
-grid points, it walks only the open spread entries. An open spread entry is a market's spread
-history whose latest 5-second interval began at a grid point and is not yet counted.
+spreads. The engine samples each market's index price on a grid of points 5 seconds apart. A
+market's spread entry is open when the market had an index price at the last grid point. A quote
+that ages out, or a price command that leaves the market without an index price, closes the entry
+before the next grid point.
+
+The first command after a grid point walks every market's spread history
+(`sample_markout_spreads`). A command between grid points walks only the open entries, because only
+a quote that ages out can change them.
 
 Scoring a markout that has come due divides it by its market's trailing spread, or by the market's
 floor where the floor is higher. If a witness leaves out a market's spreads, the step starts that
@@ -1023,10 +1028,10 @@ commands behave, in three parts:
 - a read-mode test and an omission test hold the commands to the classes.
 
 The read-mode test records, through the state's tracked accessors, how each command reads each leaf
-kind. Each accessor records how the command covered its collection: by one key, by iteration, by its
-length or whether it is empty, or by its first or last entry. A derived index, such as the receipts
-awaiting finality, records nothing itself. Reading through one therefore counts as an iteration of
-the leaf kind that it is built from.
+kind. Each accessor records how the command read the accessor's collection: by one key, by
+iteration, by its length or whether it is empty, or by its first or last entry. A derived index,
+such as the receipts awaiting finality, records nothing itself. Reading through one therefore counts
+as an iteration of the leaf kind that it is built from.
 
 The test runs the mass events and every reference log, which is the log committed for each protocol
 version in `crates/core/tests/reference/`. It fails on any way of reading a kind that the kind's
