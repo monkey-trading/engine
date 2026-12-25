@@ -12,7 +12,8 @@
 //! under both halves of the standby pair the promotion installed; that it vouches for its replacement standby key pair
 //! with the signer pair it now holds, in a registration its candidate sends as written; that it reissues A's
 //! authorization under the promotion's epoch, which pays once while A's reverts; and that its log replays across the
-//! change of signer.
+//! change of signer. The strike leg runs the same through the other member's follow, then proves that the promoted
+//! member's key signed two histories and checks that the third member starts past the strike (`struck`).
 
 mod claims;
 mod nodes;
@@ -20,6 +21,7 @@ mod registered;
 mod rollback;
 #[cfg(feature = "short-turns")]
 mod short_turns;
+mod struck;
 mod third;
 
 use std::collections::BTreeSet;
@@ -71,13 +73,27 @@ const HOUSE: u64 = 1_000_000_000_000;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Anvil and compiled contracts; scripts/dev-liveness.sh runs it"]
 async fn dev_scenario_a_promoted_member_trades_within_its_start_budget() {
-    run().await.unwrap();
+    run(Leg::Killed).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Anvil and compiled contracts; scripts/dev-liveness.sh runs it"]
+async fn dev_scenario_a_strike_promotes_the_third_member_from_the_checkpoint_it_fixed() {
+    run(Leg::Struck).await.unwrap();
+}
+
+/// How the leg ends once the other member follows the promoted one: the promoted member's checks, or a strike of its
+/// epoch and the third member's start past it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leg {
+    Killed,
+    Struck,
 }
 
 /// The leg: see the module docs.
 /// Error cases:
 /// - any chain, node or client step, or a behavioural check, fails
-async fn run() -> anyhow::Result<()> {
+async fn run(leg: Leg) -> anyhow::Result<()> {
     // The turn in effect now, which A is drawn for, with a boundary too close waited out before the
     // configs fix the genesis staking start a few minutes ahead: a start the wait left behind the
     // nodes' first command is refused, and no node starts.
@@ -312,6 +328,9 @@ async fn run() -> anyhow::Result<()> {
     .await?;
     println!("PASS: {}'s first checkpoint landed once the promotion was final, over the one it fixed", seats[p].name);
     third::the_other_member_follows(&chain, log_heads, epoch, &mut seats, p).await?;
+    if leg == Leg::Struck {
+        return struck::strike_and_resume((&chain, &services), &mut seats, (p, epoch), &trader, &signing).await;
+    }
 
     // The promotion consumed its standby key: it vouches for the replacement with the signer key it
     // now holds, which a set of no other member needs, before asking another member.
