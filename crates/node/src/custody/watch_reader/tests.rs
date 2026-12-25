@@ -87,7 +87,12 @@ impl VaultReader for Provider {
             let mut stored = self.latest.into_iter().chain(self.posted.iter().map(|event| (event.seq, event.root)));
             let record = stored.find(|(posted, _)| *posted == seq).map(|(_, root)| (root, SIGNER));
             let (root, signer) = record.unwrap_or((B256::ZERO, Address::ZERO));
-            return Ok(checkpointAtCall::abi_encode_returns(&record_of(root, signer)).into());
+            return Ok(checkpointAtCall::abi_encode_returns(&crate::checkpoints::store::StoredCheckpoint {
+                root,
+                signer,
+                ..crate::checkpoints::store::StoredCheckpoint::absent()
+            })
+            .into());
         }
         anyhow::ensure!(to == VAULT, "a call of another contract");
         let answer = if selector == checkpointSignerCall::SELECTOR {
@@ -103,25 +108,6 @@ impl VaultReader for Provider {
             bail!("an unexpected call")
         };
         Ok(answer.into())
-    }
-}
-
-/// The store's record of a checkpoint of `root` accepted by `signer`, zero but for them.
-fn record_of(root: B256, signer: Address) -> crate::checkpoints::store::StoredCheckpoint {
-    crate::checkpoints::store::StoredCheckpoint {
-        root,
-        prefix: B256::ZERO,
-        inputs: B256::ZERO,
-        sealLink: B256::ZERO,
-        points: B256::ZERO,
-        release: B256::ZERO,
-        signer,
-        epoch: 0,
-        position: 0,
-        stamp: 0,
-        turn: 0,
-        generation: 0,
-        postedAt: 0,
     }
 }
 

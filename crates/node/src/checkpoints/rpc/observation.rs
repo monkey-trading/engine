@@ -105,8 +105,11 @@ impl CheckpointRpc {
     /// - the read fails, or the record names no signer: the read missed the posting the seq's read saw
     pub(super) async fn latest_record(&self, seq: u64, at: BlockId) -> anyhow::Result<StoredCheckpoint> {
         let store = crate::checkpoints::store::address(self.domain.vault);
-        let record =
-            checkpointAtCall::abi_decode_returns(&self.call(store, checkpointAtCall { seq }.abi_encode(), at).await?)?;
+        let read = self.call(store, checkpointAtCall { seq }.abi_encode(), at).await?;
+        // A vault from before checkpoint v3 deploys no store at its CREATE nonce 2, which then answers nothing.
+        let record = checkpointAtCall::abi_decode_returns(&read).with_context(|| {
+            format!("decoding the checkpoint store's record of {seq}, at the vault's CREATE nonce 2")
+        })?;
         ensure!(
             !record.signer.is_zero(),
             "the vault's latest checkpoint {seq} has no record in the same block's reads"
@@ -234,7 +237,7 @@ impl CheckpointRpc {
         at: &Observation,
         seq: u64,
     ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
-        use crate::checkpoints::store::{self, checkpointAtCall};
+        use crate::checkpoints::store;
         ensure!(at.view == View::Finalized, "a stored checkpoint requires a finalized observation");
         let evidence = at.lifecycle.as_ref().context("a stored checkpoint requires a pinned canonical observation")?;
         let block = BlockId::hash_canonical(evidence.block_hash);

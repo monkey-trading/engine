@@ -130,25 +130,6 @@ impl Server {
     }
 }
 
-/// The store's record of a checkpoint of `root` that `signer` posted under signer epoch `epoch`, zero but for them.
-fn record(root: B256, signer: alloy::primitives::Address, epoch: u64) -> StoredCheckpoint {
-    StoredCheckpoint {
-        root,
-        prefix: B256::ZERO,
-        inputs: B256::ZERO,
-        sealLink: B256::ZERO,
-        points: B256::ZERO,
-        release: B256::ZERO,
-        signer,
-        epoch,
-        position: 0,
-        stamp: 0,
-        turn: 0,
-        generation: 0,
-        postedAt: 0,
-    }
-}
-
 impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
@@ -321,7 +302,12 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
                         let signer = cp.signer.parse::<engine_core::types::AccountId>().unwrap();
                         (cp.root.parse().unwrap(), alloy::primitives::Address::from(signer.0), epoch)
                     });
-                checkpointAtCall::abi_encode_returns(&record(root, signer, epoch))
+                checkpointAtCall::abi_encode_returns(&StoredCheckpoint {
+                    root,
+                    signer,
+                    epoch,
+                    ..StoredCheckpoint::absent()
+                })
             } else if selector == hex::encode(balanceOfCall::SELECTOR) {
                 balanceOfCall::abi_encode_returns(&state.balance)
             } else if selector == hex::encode(totalDepositedCall::SELECTOR) {
