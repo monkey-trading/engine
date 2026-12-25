@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {StdStorage, stdStorage} from "forge-std/Test.sol";
+
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
@@ -19,10 +21,13 @@ import {pqSign} from "./mocks/MockPqVerifier.sol";
 /// the epoch in force promotes at once, past its key holder, and the struck epoch's heads and vouches count for no
 /// one.
 contract FaultProofStrikeTest is LivenessTest {
+    using stdStorage for StdStorage;
+
     address internal prover = makeAddr("prover");
     address internal payee = makeAddr("payee");
     address internal copier = makeAddr("copier");
     CheckpointStore internal store;
+    StdStorage internal slots;
 
     function setUp() public {
         _deployLiveness();
@@ -605,6 +610,36 @@ contract FaultProofStrikeTest is LivenessTest {
         schedule.promote();
     }
 
+    /// @notice A struck epoch's key holder reads at a cost that does not grow with the turns the epoch ran: its latches
+    /// name no one, so the walk starts at the turn the epoch began in, and names the same member as before.
+    function test_aStruckEpochsKeyHolderReadsAtACostThatDoesNotGrowWithItsTurns() public {
+        uint256[2] memory runs = [uint256(1), 25];
+        uint256[2] memory costs;
+        address[2] memory holders;
+        for (uint256 k; k < 2; ++k) {
+            setUp();
+            for (uint256 i; i < runs[k]; ++i) {
+                _draw(turn + 1);
+                _relay(turn + 2, keccak256(abi.encode("a later turn's seed", turn + 2)));
+                vm.warp(schedule.boundary(turn + 1));
+                turn += 1;
+                _beat();
+            }
+            LogHeads.HeadV2 memory head = _beat();
+            CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+            c.prefix = keccak256("another prefix");
+            faultProof.strike(_signed(c), _v2(head), address(0));
+            assertEq(vault.signerEpoch(), 1, "epoch 1 vouched for every key, so the struck epoch stays in force");
+            _coolStrike();
+            bool struck;
+            (holders[k],, struck) = logHeads.promotionHolder();
+            costs[k] = vm.lastCallGas().gasTotalUsed;
+            assertTrue(struck);
+        }
+        assertEq(holders[1], holders[0], "the member the epoch began with");
+        assertEq(costs[1], costs[0], "the read does not grow with the turns");
+    }
+
     /// @notice While the epoch in force is struck, its promotion reads as due at once: a strike whose promotion found no
     /// promotable standby key promotes as soon as one is registered, with no heartbeat deadline to wait out.
     function test_aStruckEpochsPromotionIsDueAtOnceWhenAKeyQualifies() public {
@@ -648,8 +683,9 @@ contract FaultProofStrikeTest is LivenessTest {
     }
 
     /// @notice A strike's promotion completes within its reserve at the member limit, every member registered with the
-    /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches:
-    /// given the least gas that passes the reserve check, the strike promotes that member.
+    /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches,
+    /// every key before it refused at the dearest check, as a key the vault once installed: given the least gas that
+    /// passes the reserve check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -679,11 +715,14 @@ contract FaultProofStrikeTest is LivenessTest {
         schedule.promote();
         assertEq(vault.signerEpoch(), 2);
         LogHeads.HeadV2 memory head = _beat();
-        // Every key but the last member's the scan reaches is now vouched for by epoch 2's key, which the strike
-        // excludes, so the scan reads every member before it finds the one it promotes.
+        // Every key but the last member's the scan reaches reads as one the vault once installed, which it refuses
+        // after every other check, so the scan reads every member in full before it finds the one it promotes.
         address late = _lastReached(members.length);
         for (uint256 i = 0; i < members.length; ++i) {
-            if (members[i] != late && !schedule.heldTurn(turn, members[i])) _registerStandby(members[i]);
+            if (members[i] == late || schedule.heldTurn(turn, members[i])) continue;
+            (address key,,,,) = schedule.standbyOf(members[i]);
+            slots.target(address(vault)).sig("wasSigner(address)").with_key(key).checked_write(true);
+            assertEq(schedule.promotable(members[i]), address(0));
         }
         CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
         c.prefix = keccak256("another prefix");

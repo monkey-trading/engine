@@ -1328,9 +1328,11 @@ an index: load only the rule whose hint matches the current action.
   (`test/KeyHolder.t.sol`, `test/FirstTurnHolder.t.sol`, `test/PromotionOrder.t.sol`).
   From #1691 `promote` is due at once while the epoch in force is struck and names neither its key holder (both from
   `LogHeads.promotionHolder`) nor any member that held an assignment of the turn (rank 0 alone), fixing no head of
-  it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, and no standby
+  it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, starting its walk
+  at the turn the epoch began in, and no standby
   key vouched for under a struck epoch, directly or through the keys vouched for under it, is promotable (`StandbyCheck.check` returns the vouching epoch, kept beside the key, `standbyOf`'s fifth value;
-  `CheckpointStore.standbyExcluded`).
+  `CheckpointStore.standbyExcluded`); a promotion's scan reads each member's release as one word
+  (`OperatorRegistry.releaseOf`), so a strike's `PROMOTION_GAS` covers it at the member limit.
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
   position and release that name different links at one seq, checks both heads' ECDSA halves, each over the
   head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read

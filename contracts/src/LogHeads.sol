@@ -373,7 +373,10 @@ contract LogHeads {
     /// a turn the epoch began in, the member the vault's timelock installed as the operator the registry named,
     /// which a skip that moved the turn on since recorded (`skippedHolder`); else the source of `registryTurn`,
     /// where the walk ends. One step per turn run with no head, each at a cost that does not grow with the
-    /// turn's revisions.
+    /// turn's revisions. For an epoch a strike marked, every latch since the epoch began counts as none and no
+    /// turn since then holds a promotion, so the walk starts at the turn it would end at, the latest drawn turn whose
+    /// boundary is at or before the epoch's start (`_turnSince`), at a cost that does not grow with the turns the
+    /// epoch ran.
     function keyHolder() public view returns (address holder, uint64 epoch) {
         OperatorRegistry registry = vault.registry();
         OperatorSchedule schedule = registry.schedule();
@@ -384,6 +387,7 @@ contract LogHeads {
         uint64 since = vault.signerSince();
         (uint64 turn, OperatorSchedule.Turn memory named) = schedule.turnAt(uint64(block.timestamp));
         CheckpointStore store = vault.checkpointStore();
+        if (store.epochStruck(epoch)) (turn, named) = _turnSince(schedule, since, turn, first);
         while (named.reason != REASON_PROMOTED && !_latched(store, turn, named.position)) {
             if (since >= schedule.boundary(turn)) {
                 holder = schedule.skippedHolder(epoch);
@@ -395,6 +399,24 @@ contract LogHeads {
             named = schedule.turnOf(turn);
         }
         return (named.candidate, epoch);
+    }
+
+    /// @dev The latest drawn turn at or before `current` whose boundary is at or before `since`, by its number and then
+    /// one read for each turn not drawn below it, or `first` with its own turn when that turn is later: where
+    /// `keyHolder`'s walk from `current` ends for an epoch that began at `since`.
+    function _turnSince(OperatorSchedule schedule, uint64 since, uint64 current, uint64 first)
+        private
+        view
+        returns (uint64 turn, OperatorSchedule.Turn memory named)
+    {
+        uint64 start = schedule.boundary(0);
+        turn = since < start ? 0 : (since - start) / schedule.turnLength();
+        if (turn > current) turn = current;
+        if (turn < first) turn = first;
+        named = schedule.turnOf(turn);
+        while (turn > first && named.candidate == address(0)) {
+            named = schedule.turnOf(--turn);
+        }
     }
 
     /// @dev Whether a head latched turn `turn`'s assignment at `position` under an epoch no strike marked: a struck
