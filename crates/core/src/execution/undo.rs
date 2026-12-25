@@ -30,13 +30,13 @@ use crate::volume_tier::AccountVolume;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MarketPart {
-    id: MarketId,
-    open: bool,
-    stress: StressState,
-    client_qty: Fixed,
-    client_cost: Fixed,
-    trail_peaks: TrailPeaks,
-    guaranteed_notional: Fixed,
+    pub(super) id: MarketId,
+    pub(super) open: bool,
+    pub(super) stress: StressState,
+    pub(super) client_qty: Fixed,
+    pub(super) client_cost: Fixed,
+    pub(super) trail_peaks: TrailPeaks,
+    pub(super) guaranteed_notional: Fixed,
 }
 
 /// Everything but the markouts a multi-leg order's legs can change, as it stands at one point.
@@ -44,21 +44,21 @@ pub(crate) struct MarketPart {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Parts {
     pub(crate) account: AccountId,
-    acct: Account,
-    markets: Vec<MarketPart>,
-    house_cash: Fixed,
-    next_order_id: OrderId,
+    pub(super) acct: Account,
+    pub(super) markets: Vec<MarketPart>,
+    pub(super) house_cash: Fixed,
+    pub(super) next_order_id: OrderId,
     /// The account's standing account, whose emission period result the legs' fills join.
-    standing: AccountId,
+    pub(super) standing: AccountId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_result: Option<PeriodResult>,
+    pub(super) period_result: Option<PeriodResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    volume: Option<AccountVolume>,
+    pub(super) volume: Option<AccountVolume>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reversed: Option<ReversedDeposits>,
+    pub(super) reversed: Option<ReversedDeposits>,
     /// Whether the account is noted for the check after the command's fills.
     #[serde(default)]
-    noted: bool,
+    pub(super) noted: bool,
 }
 
 /// The state a multi-leg order's legs can change, as it stood before the first.

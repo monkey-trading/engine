@@ -18,7 +18,7 @@ use reorg::{credit, receipt, rejected, revision};
 use support::{DAY_MS, EXCESS, USDC};
 
 /// `support::harness(version)` with the close-out level at 1 bp of the requirement.
-fn harness(version: ProtocolVersion) -> Harness {
+pub(super) fn harness(version: ProtocolVersion) -> Harness {
     let floor = Fixed::from_int(HOUSE_CAPITAL) - Fixed::from_raw(EXCESS as i128 * USDC);
     let mut h = Harness::staking(floor, DAY_MS, 3 * DAY_MS);
     let params =

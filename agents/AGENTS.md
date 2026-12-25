@@ -329,8 +329,9 @@ an index: load only the rule whose hint matches the current action.
   at the front one a unit), a fill's booking matching one markout a unit (`execution/book.rs`, `toxicity/marking.rs`),
   orders, close-alls and pairs (`execution/place.rs`, `batch.rs`, `oco.rs`), a multi-order's legs, written to the
   continuation's copy-on-write overlay and applied a part a unit once accepted (`execution/multi/legs.rs`,
-  `execution/overlay.rs` over `undo.rs`'s parts), and the price updates and close-out checks new parameters, a listing
-  and a vote's restriction set off, which the action names as it applies and its command runs before its outcome
+  `execution/overlay/` over `undo.rs`'s parts, its checks against the state in `admit.rs`), and the price updates and
+  close-out checks new parameters, a listing and a vote's restriction set off, which the action names as it applies and
+  its command runs before its outcome
   (`admin/walks.rs`), a passed change's own walk first; from #1877 every activation's migration (`admin/activation/`:
   `ActivateProtocol` and `ActivateCustodyFinality` start a `Migration` whose `MigrationStep`s, the checks, the ledger
   moves and each rule set in the order replay depends on, run in the phase the command applies in, in the dispatch

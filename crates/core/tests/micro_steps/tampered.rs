@@ -1,7 +1,6 @@
 //! Continuations whose walks carry what no unit takes: each is refused as malformed before it changes anything, and
 //! the continuation it was taken from resumes.
 
-use engine_core::Engine;
 use engine_core::awards::{AwardApproval, Severity};
 use engine_core::command::{AdminCommand, Command, OrderKind, Sequenced};
 use engine_core::governance::VotedChange;
@@ -9,6 +8,7 @@ use engine_core::machine::{CommandInput, Continuation, Phase, StepError};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, OrderId, Side};
+use engine_core::{Engine, Fixed};
 
 use crate::common::batch::{legs, multi_order};
 use crate::common::close_spread::trade;
@@ -40,7 +40,7 @@ fn a_continuation_whose_walks_carry_places_or_values_no_unit_takes_is_refused() 
     let (mut booking, input, taken) = mid_walk(&h.log, "book");
     let account = serde_json::to_value(a.account).unwrap();
     let pair = serde_json::json!([{ "oco": { "account": account, "ids": [1, 2], "mid": "100000", "at": 0 } }]);
-    let book_cases: [Case; 7] = [
+    let book_cases: [Case; 8] = [
         ("an FX index on a USD market's fill", &|value| {
             value["program"]["work"][2]["book"]["priced"]["fx"] = "1".into()
         }),
@@ -49,6 +49,11 @@ fn a_continuation_whose_walks_carry_places_or_values_no_unit_takes_is_refused() 
         }),
         ("matching past the fill's quantity", &|value| {
             value["program"]["work"][2]["book"]["booked"]["marking"]["left"] = "1000".into()
+        }),
+        ("matching whose left and matched quantities pass the closing part together", &|value| {
+            let marking = &mut value["program"]["work"][2]["book"]["booked"]["marking"];
+            marking["left"] = "0.1".into();
+            marking["matched"] = "0.1".into();
         }),
         ("a booked position the account does not hold", &|value| {
             value["program"]["work"][2]["book"]["booked"]["position"] = "5".into()
@@ -117,6 +122,78 @@ fn a_continuation_whose_trigger_leaves_levels_its_caller_does_not_is_refused() {
         trigger["trigger"]["leaves_levels"] = true.into();
     })];
     refused(&mut engine, &input, &taken, &cases);
+}
+
+/// A multi-order's overlay whose order counter, cash, bets, open times, stress, volume book, matched markout or queued
+/// markout its priced legs do not leave is refused.
+#[test]
+fn a_continuation_whose_multi_order_overlay_its_legs_do_not_leave_is_refused() {
+    // A multi-order selling the 0.1 BTC ten buys of 0.01 left, beside a buy of ETH, where the account holds 0.01: its
+    // first leg matches each buy.
+    let (mut h, a, _) = ten_markets();
+    for _ in 0..10 {
+        open_with(&mut h, &a, BTC, Side::Buy, "0.01", "100", levels(None, None));
+    }
+    open_with(&mut h, &a, ETH, Side::Buy, "0.01", "100", levels(None, None));
+    let specs = [(BTC, Side::Sell, "0.1", "100"), (ETH, Side::Buy, "0.01", "100")];
+    let nonce = h.engine.next_request_nonce(a.account);
+    h.cmd(multi_order(&h, &a, a.account, nonce, legs(&specs), false, None));
+    let (mut matching, input, taken) =
+        boundary(&h.log, |top| top["multi"]["overlay"]["matched"].as_object().is_some_and(|rows| !rows.is_empty()));
+    let at =
+        taken["program"]["work"][0]["multi"]["overlay"]["matched"].as_object().expect("rows").keys().next().cloned();
+    let at = at.expect("a matched row");
+    let volume = |value: &mut serde_json::Value, book: serde_json::Value| overlay(value)["parts"]["volume"] = book;
+    let matching_cases: [Case; 11] = [
+        ("an accepted order with a leg still booking", &|value| {
+            value["program"]["work"][0]["multi"]["accepted"] = true.into();
+            value["stream"]["earlier"]["group"] = serde_json::Value::Null;
+        }),
+        ("an order counter past the legs priced", &|value| overlay(value)["parts"]["next_order_id"] = u64::MAX.into()),
+        ("cash the account gains and the house does not lose", &|value| {
+            overlay(value)["parts"]["acct"]["balance"] = "1000000000000".into()
+        }),
+        ("a stress level past the stress table", &|value| {
+            overlay(value)["parts"]["markets"][0]["stress"]["level"] = 99.into()
+        }),
+        ("a matched markout matched past what its leg took", &|value| {
+            overlay(value)["matched"][&at]["matched"] = "1000000000000".into()
+        }),
+        ("a matched markout of another account", &|value| {
+            overlay(value)["matched"][&at]["account"] = serde_json::to_value(AccountId([9; 20])).unwrap()
+        }),
+        ("a bet the account does not hold", &|value| {
+            overlay(value)["parts"]["acct"]["binaries"] = serde_json::json!({ "11": { "qty": "1", "entry": "1" } })
+        }),
+        ("no open time for a position the legs have not traded", &|value| {
+            overlay(value)["parts"]["acct"]["opened_at"].as_object_mut().expect("open times").remove(&ETH.to_string());
+        }),
+        ("a stress clock before the epoch", &|value| {
+            overlay(value)["parts"]["markets"][0]["stress"]["auto_since"] = i64::MIN.into()
+        }),
+        ("a volume day before the epoch", &|value| {
+            volume(value, serde_json::json!({ "days": [{ "day": i64::MIN, "volume": "0" }] }))
+        }),
+        ("a closing lot whose matured units pass its quantity", &|value| {
+            let lot = serde_json::json!({ "market": BTC, "side": "sell", "index": "100", "closed_at": 0, "leg": "0.01",
+                "matured_leg": "0.01", "qty": "0", "notional": "0" });
+            volume(value, serde_json::json!({ "closing": [lot] }))
+        }),
+    ];
+    refused(&mut matching, &input, &taken, &matching_cases);
+    let (mut queued, input, taken) =
+        boundary(&h.log, |top| top["multi"]["overlay"]["queued"].as_array().is_some_and(|rows| !rows.is_empty()));
+    let queued_cases: [Case; 3] = [
+        ("a queued markout of more than its leg", &|value| overlay(value)["queued"][0]["qty"] = "1000".into()),
+        ("a queued markout no leg priced at", &|value| overlay(value)["queued"][0]["price"] = "7".into()),
+        ("a queued markout with a part below zero that keeps its sum", &|value| {
+            let row = &mut overlay(value)["queued"][0];
+            let open = row["open"].as_str().map_or(Fixed::ZERO, f);
+            row["matched"] = (row["matched"].as_str().map_or(Fixed::ZERO, f) - f("1")).to_string().into();
+            row["open"] = (open + f("1")).to_string().into();
+        }),
+    ];
+    refused(&mut queued, &input, &taken, &queued_cases);
 }
 
 /// A level's firing at a price past the bound, or carrying a guaranteed close its position does not give, is refused.
@@ -250,6 +327,11 @@ fn a_refused_step_leaves_the_clock_as_it_was() {
 /// The walk on top of a continuation's encoding.
 fn top(value: &mut serde_json::Value) -> &mut serde_json::Value {
     value["program"]["work"].as_array_mut().and_then(|work| work.last_mut()).expect("a walk")
+}
+
+/// The overlay of the multi-order on top of a continuation's encoding.
+fn overlay(value: &mut serde_json::Value) -> &mut serde_json::Value {
+    &mut top(value)["multi"]["overlay"]
 }
 
 /// A tampering: what it does, and its edit of a continuation's encoding.

@@ -9,8 +9,9 @@
 //! (`merkle::SetCounts`); and each other entry the unit reads. Its part of the state tree (`Part`) proves all of it
 //! against the claim's root, and takes each subtree off its paths by its two children's hashes.
 //!
-//! The step checks the witness, runs the unit on it with every read recorded, checks each read against the classes of
-//! the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
+//! The step checks the witness, runs the unit on it with every read recorded but those a check makes of entries the
+//! witness gives whole for another reason (`Engine::unrecorded`: a multi-order's matched markouts, its account's own),
+//! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
 //! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).

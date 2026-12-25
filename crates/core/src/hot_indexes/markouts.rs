@@ -51,6 +51,16 @@ impl Engine {
         indexed.flatten().into_iter().flatten().copied().chain(scanned.into_iter().flatten())
     }
 
+    /// Whether the markout at queue index `at` is one of `account`'s: from the index once it is built, and otherwise
+    /// from the queue.
+    pub(crate) fn holds_markout(&self, account: AccountId, at: u64) -> bool {
+        if let Some(indexes) = self.hot_indexes.as_ref() {
+            return indexes.markouts_by_account.get(&account).is_some_and(|held| held.contains(&at));
+        }
+        let position = at.checked_sub(self.markout_base).and_then(|at| usize::try_from(at).ok());
+        position.and_then(|position| (*self.markouts).get(position)).is_some_and(|m| !m.elided && m.account == account)
+    }
+
     /// Rebuilds each account's markouts from the queue, after a change that moved their indices.
     pub(crate) fn rebuild_markout_accounts(&mut self) {
         let by_account = markouts_by_account(&self.markouts, self.markout_base);

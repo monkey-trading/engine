@@ -7,6 +7,8 @@
 
 mod shape;
 
+pub(crate) use shape::in_bound;
+
 use serde::{Deserialize, Serialize};
 
 use crate::admin::walks::AdminWalks;

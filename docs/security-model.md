@@ -1538,6 +1538,10 @@ and it fails on any read that no class allows. A second test fails on any kind o
 class. A walk visits the members of a set one at a time, in the order of their keys, from a cursor
 that the claim commits.
 
+One check reads without this record. An order of several legs checks the pending markouts that its
+legs matched. These are its account's own, and the witness gives all of them once the step reads
+the account.
+
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, pending corporate actions, the operator, vote and binary records in leaves of their own |

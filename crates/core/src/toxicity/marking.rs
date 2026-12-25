@@ -52,10 +52,19 @@ pub(crate) struct Marking {
 }
 
 impl Marking {
-    /// Whether every quantity this matching holds is within a fill of `qty`.
-    pub(crate) fn within(&self, qty: Fixed) -> bool {
-        let fits = |value: Fixed| !value.is_negative() && value <= qty;
-        fits(self.left) && fits(self.matched) && self.closed_matched.is_none_or(fits)
+    /// Whether this is a matching of a fill on `side` that `mark` tells of, at a place its steps reach: on the part
+    /// that closes, nothing matched yet of the part that opens, and on the part that opens, what the closing part
+    /// matched within it; on either, what is left and what it matched within the part, as each markout it takes moves
+    /// the one by the most it moves the other. Its quantities then sum to the fill's at most, as its end adds them.
+    pub(crate) fn fits(&self, side: Side, mark: FillMark) -> bool {
+        let closing = closing_of(side, mark);
+        let within = |part: Fixed, value: Fixed| !value.is_negative() && value <= part;
+        let (part, closed_fits) = match self.leg {
+            Leg::Open => (closing, self.closed_matched.is_none()),
+            Leg::Closed => (mark.qty - closing, self.closed_matched.is_some_and(|matched| within(closing, matched))),
+        };
+        let taken = self.left.raw().checked_add(self.matched.raw()).map(Fixed::from_raw);
+        closed_fits && within(part, self.left) && within(part, self.matched) && taken.is_some_and(|taken| taken <= part)
     }
 }
 
