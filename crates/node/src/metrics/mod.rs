@@ -94,6 +94,7 @@ pub struct Metrics {
     pub access_pending_deposits: Gauge,
     pub withdrawals_paused: Gauge,
     pub log_sync_held: Gauge,
+    pub trace_horizon_stalled: Gauge,
     pub withdrawals_verdict_seq: Gauge,
     pub fills: Family<MarketLabel, Counter>,
     pub rejections: Family<RejectionLabels, Counter>,
@@ -139,6 +140,7 @@ impl Metrics {
             access_pending_deposits: Gauge::default(),
             withdrawals_paused: Gauge::default(),
             log_sync_held: Gauge::default(),
+            trace_horizon_stalled: Gauge::default(),
             withdrawals_verdict_seq: Gauge::default(),
             fills: Family::default(),
             rejections: Family::default(),
@@ -197,6 +199,11 @@ impl Metrics {
              request; served from memory, so it reports a hold even while the disk keeps the alert outbox from \
              committing the page",
             metrics.log_sync_held.clone(),
+        );
+        r.register(
+            "trace_horizon_stalled",
+            "1 once a catch-up the dispute's horizon stops has halted sequencing, until the node restarts",
+            metrics.trace_horizon_stalled.clone(),
         );
         r.register(
             "withdrawals_paused",

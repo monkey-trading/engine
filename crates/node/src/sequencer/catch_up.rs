@@ -22,9 +22,10 @@ use crate::sequencer::{Sequencer, Stamped};
 
 impl Sequencer {
     /// Stamps and sequences `cmd` at `ts`, after the catch-up the engine owes before `ts`.
-    /// `None`, with nothing logged, when a detected rollback froze sequencing, or the liveness rule's
-    /// fence closed, while the request was admitted: the remaining ticks and the command itself are
-    /// refused, like an unadmitted stamp.
+    /// `None`, with nothing logged, when a detected rollback froze sequencing, the liveness rule's
+    /// fence closed, or the horizon guard stalled a catch-up tick, while the request was admitted: the
+    /// remaining ticks and the command itself are refused, like an unadmitted stamp. A command the
+    /// guard stalls sequencing at is logged and answered with its refusal.
     /// A command whose canonical encoding could pass `MAX_COMMAND_BYTES` is refused the same way, under Warning
     /// `command_too_large`: the tools that build commands split or refuse one first, so only a fault in one reaches here.
     /// Error cases:
@@ -60,7 +61,13 @@ impl Sequencer {
                 return Ok(None);
             }
         }
+        let stalled_before = self.horizon_stalled;
         let events = self.stamp_once(ts, cmd)?;
+        if self.horizon_stalled && !stalled_before {
+            // The horizon guard refused this command and stalled sequencing at it (`alerts::horizon`): it is
+            // logged, and answered with its refusal.
+            return Ok(Some(events));
+        }
         if self.stopped() {
             // The latch tripped, or the fence closed, between the request's admission checks and the
             // stamp itself: `stamp_once` refused it, and a refused stamp is never acknowledged as
@@ -86,6 +93,10 @@ impl Sequencer {
         let mut ticks = 0_u64;
         while self.engine.catch_up_pending(ts) && !self.stopped() {
             let events = self.stamp_once(tick_at, Command::Tick)?;
+            if self.stopped() {
+                // The horizon guard stalled the catch-up at this `Tick` (`alerts::horizon`), or sequencing froze.
+                break;
+            }
             if !is_deferred(&events) && self.engine.catch_up_pending(ts) {
                 bail!("a tick finished its catch-up but the engine still reports one pending");
             }

@@ -25,15 +25,17 @@ pub(crate) enum Cause {
     LogSyncHeld,
     /// A detected log rollback froze sequencing until the node restarts.
     LogRollback,
+    /// A catch-up the dispute's horizon stops halted sequencing until the node restarts.
+    TraceHorizonStalled,
 }
 
 impl Cause {
-    const ALL: [Cause; 3] = [Cause::TrustedTime, Cause::LogSyncHeld, Cause::LogRollback];
+    const ALL: [Cause; 4] = [Cause::TrustedTime, Cause::LogSyncHeld, Cause::LogRollback, Cause::TraceHorizonStalled];
 }
 
 /// When each hold was first seen by a status read, or 0 while it does not hold. Cloned handles share them.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Operating(Arc<[AtomicU64; 3]>);
+pub(crate) struct Operating(Arc<[AtomicU64; 4]>);
 
 impl Operating {
     /// Records whether `cause` holds sequencing at `now_ms`; the time a read first saw it is kept while it
@@ -75,6 +77,8 @@ pub(crate) struct Status {
     pub rollback: Option<crate::log_heads::FreezeLatch>,
     /// The gauge the sequencer already sets while a log sync is held past its bound.
     pub log_sync_held: Option<prometheus_client::metrics::gauge::Gauge>,
+    /// The gauge the sequencer sets once the horizon guard stalls a catch-up.
+    pub trace_horizon_stalled: Option<prometheus_client::metrics::gauge::Gauge>,
     /// The view the stream last read and when, so every status subscription shares one read an
     /// interval (see `ApiState::shared_operating_state`).
     pub shared: Arc<tokio::sync::Mutex<Option<(std::time::Instant, StatusView)>>>,
@@ -112,7 +116,12 @@ impl Status {
     /// A status that reads the poster's rollback latch, if the node runs one.
     pub(crate) fn watching(poster: Option<&crate::log_heads::Publisher>, metrics: &crate::metrics::Metrics) -> Self {
         let rollback = poster.map(|poster| poster.freeze.clone());
-        Self { rollback, log_sync_held: Some(metrics.log_sync_held.clone()), ..Self::default() }
+        Self {
+            rollback,
+            log_sync_held: Some(metrics.log_sync_held.clone()),
+            trace_horizon_stalled: Some(metrics.trace_horizon_stalled.clone()),
+            ..Self::default()
+        }
     }
 
     /// The operating state at `engine`'s last stamp, read at the node's time `now_ms`, with trusted time
@@ -125,6 +134,8 @@ impl Status {
         self.operating.hold(Cause::TrustedTime, halted, now_ms);
         self.operating.hold(Cause::LogSyncHeld, sync_held, now_ms);
         self.operating.hold(Cause::LogRollback, self.rollback.as_ref().is_some_and(|latch| latch.frozen()), now_ms);
+        let stalled = self.trace_horizon_stalled.as_ref().is_some_and(|gauge| gauge.get() > 0);
+        self.operating.hold(Cause::TraceHorizonStalled, stalled, now_ms);
         let holds = self.operating.holds();
         let (now, venues) = (engine.now(), self.feeds.venues());
         let unpriced_markets = engine

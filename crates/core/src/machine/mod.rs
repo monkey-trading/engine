@@ -12,12 +12,15 @@
 mod classes;
 mod digest;
 mod driver;
+mod horizon;
 mod input;
 mod program;
 mod reads;
 mod stream;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
+pub(crate) use horizon::{Guard, Mode, RestoreStates};
+pub use horizon::{Horizon, TRACE_HORIZON, TRACE_RESERVE};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
 pub(crate) use program::is_admin;
 pub use reads::{Read, ReadMode, UnitReads};
@@ -29,6 +32,7 @@ use alloy_primitives::{B256, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Sequenced;
+use crate::corporate::TimelineWalk;
 use crate::emissions::EmissionClose;
 use crate::engine::SequenceError;
 use crate::event::{Event, Events};
@@ -162,6 +166,12 @@ pub(crate) struct Locals {
     /// The stress refresh under way: its NAV and the admin outcome it re-appends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) stress: Option<StressRefresh>,
+    /// From `V23`, the corporate timeline's place once it has started a boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timeline: Option<TimelineWalk>,
+    /// From `V115`, the catch-up boundary the horizon guard defers the command at, counted from one (`horizon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) defer_at: Option<u64>,
 }
 
 /// Where a command is in its phases, and `apply`'s locals.
@@ -254,6 +264,9 @@ pub struct Continuation {
     /// HALT's d: the entry's digest, once the command has halted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) halted: Option<B256>,
+    /// From `V115`, the horizon guard's restore points, from the command's first phase (`horizon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guard: Option<Guard>,
 }
 
 impl Continuation {
@@ -270,6 +283,7 @@ impl Continuation {
             filled_accounts: BTreeSet::new(),
             units: 0,
             halted: None,
+            guard: None,
         }
     }
 
@@ -341,8 +355,37 @@ impl Continuation {
         let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
         let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
         // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
-        let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
-            && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
+        let digest_fits =
+            |digest: &EntryDigest| digest.len < u64::MAX / 2 && digest.in_chunk <= (ENTRY_CHUNK as u64).min(digest.len);
+        let counts_fit =
+            [self.units, self.stream.events].iter().all(|count| *count < u64::MAX / 2) && digest_fits(&self.digest);
+        // The timeline's place from its first boundary on, and a deferral only where the guard names one.
+        let walk = self.program.locals.timeline.as_ref();
+        let started = walk.map_or(0, |walk| walk.started);
+        let walk_fits = walk.is_none_or(|walk| {
+            frame.phase >= Phase::Timeline && walk.started >= 1 && walk.walked <= walk.started && walk.first.is_some()
+        });
+        let guard = self.guard.as_ref();
+        let fired = guard.is_some_and(|guard| guard.fired);
+        let defer_fits = self.program.locals.defer_at.is_none_or(|at| {
+            (frame.phase == Phase::Timeline && fired && at == started + 1) || frame.phase == Phase::Finish
+        });
+        let guard_fits = guard.is_none_or(|guard| {
+            // The latest boundary's point is the start of the boundary the timeline last started, until it fires.
+            let boundary_fits = guard.boundary.as_ref().map_or(started < 2 || guard.fired, |point| {
+                point.well_formed(Phase::Timeline)
+                    && digest_fits(&point.digest)
+                    && point.program.locals.emission.is_none()
+                    && point.program.locals.stress.is_none()
+                    && (guard.fired
+                        || point.program.locals.timeline.as_ref().map(|walk| walk.started + 1) == Some(started))
+            });
+            frame.phase > Phase::Begin
+                && guard.init.well_formed(Phase::Begin)
+                && digest_fits(&guard.init.digest)
+                && boundary_fits
+                && (!guard.fired || frame.phase == Phase::Finish || (frame.phase == Phase::Timeline && defer_fits))
+        });
         cursor_fits
             && segments_fit
             && read_fits
@@ -350,6 +393,9 @@ impl Continuation {
             && counts_fit
             && hold_fits
             && fills_fit
+            && walk_fits
+            && defer_fits
+            && guard_fits
             && (self.halted.is_none() || frame.phase == Phase::Finish)
     }
 }
@@ -373,6 +419,9 @@ pub struct UnitReport {
     pub events: Vec<Event>,
     /// The state the unit read.
     pub reads: UnitReads,
+    /// For the unit that returned to a horizon restore point, the events the command had released there: those
+    /// released after them are undone, and the command's events are the first this many and those from this unit on.
+    pub restored: Option<u64>,
 }
 
 /// Why a step was refused.
@@ -382,6 +431,8 @@ pub enum StepError {
     InputMismatch,
     #[error("the continuation names a place no unit resumes from")]
     Malformed,
+    #[error("the unit returns to a horizon restore point at which no state was kept")]
+    Unrestorable,
     #[error(transparent)]
     Sequence(#[from] SequenceError),
 }

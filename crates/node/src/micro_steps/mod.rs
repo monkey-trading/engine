@@ -41,6 +41,10 @@ pub(crate) fn step_command(engine: &mut Engine, command: &CommandEntry) -> anyho
             engine.step(continuation, &input).with_context(|| format!("seq {seq} refused a unit"))?;
         largest_read = largest_read.max(report.reads.entries());
         drains += u64::from(report.drain);
+        // A unit that returned to a horizon restore point undoes the events released after it.
+        if let Some(kept) = report.restored {
+            events.truncate(usize::try_from(kept).expect("a count of events held in memory"));
+        }
         events.extend(report.events);
     }
     ensure!(&events == logged, "seq {seq}: its units release other events than the log holds");

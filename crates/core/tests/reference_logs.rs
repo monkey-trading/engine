@@ -180,18 +180,27 @@ fn verify_roots(entries: &[ReferenceEntry]) -> Result<(), String> {
     })
 }
 
-/// Replays `entries` whole and unit by unit on fresh engines, comparing each command's events, root and entry digest.
+/// Replays `entries` whole and unit by unit on fresh engines, comparing each command's events, root and entry digest,
+/// and holding each command's units to the bound the live path decides from (`Engine::trace_bound`).
 /// Error cases:
 /// - a command's units release other events than the whole replay, reach another root, or halt at another digest
+/// - a command takes more units than its bound
 fn verify_units(entries: &[ReferenceEntry]) -> Result<(), String> {
     let (mut whole, mut stepped) = (Engine::new(), Engine::new());
     entries.iter().try_for_each(|entry| {
         let seq = entry.sequenced.seq;
         let events = whole.apply(&entry.sequenced).map_err(|e| format!("seq {seq} refused: {e}"))?;
         let chunked = seq % 2 == 1;
+        let bound = stepped.trace_bound(&entry.sequenced);
         let units =
             panic::catch_unwind(AssertUnwindSafe(|| step_through(&mut stepped, &entry.sequenced, None, chunked, true)))
                 .map_err(|payload| format!("seq {seq} panicked unit by unit: {}", panic_message(payload.as_ref())))?;
+        if units.units > bound {
+            return Err(format!(
+                "seq {seq}: {} units, past the bound of {bound} the live path counts from",
+                units.units
+            ));
+        }
         if units.events != events {
             return Err(format!("seq {seq}: units release {:?}, the whole replay {events:?}", units.events));
         }

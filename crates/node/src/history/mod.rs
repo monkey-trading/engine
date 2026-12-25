@@ -442,6 +442,7 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::AdminApplied
         | Event::AdminRejected { .. }
         | Event::InputRefused { .. }
+        | Event::TraceHorizonRefused { .. }
         | Event::EmissionPeriodClosed { .. }
         | Event::EmissionPeriodsCancelled { .. }
         | Event::DistributionEpochClosed { .. }

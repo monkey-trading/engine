@@ -14,6 +14,7 @@ use crate::sequencer::Sequencer;
 use crate::throttle::{REALERT_AFTER, Throttle};
 
 pub(crate) mod binary_vol;
+mod horizon;
 mod loss;
 mod notes;
 pub(super) use binary_vol::{BinaryVolAlert, Levels};
@@ -165,6 +166,8 @@ impl BenchmarkAlerts {
     }
 }
 
+#[cfg(test)]
+mod horizon_tests;
 #[cfg(test)]
 mod retirement_tests;
 

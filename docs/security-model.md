@@ -579,6 +579,22 @@ listed there as such. State a version before `V114` wrote within its own rules s
 the remaining-state leaf and every market's leaves; at every cap at once that is about 34 MB once a market's trail
 peaks leave its leaf, which the dispute's step budget has yet to be measured against.
 
+A dispute narrows a disagreement to one instruction, then to one micro-step of it, splitting each range 16 ways
+for eight levels. A micro-step is one bounded unit of the engine's work on an instruction, such as an account of a
+walk over every account. Every instruction's trace must therefore fit 2^32 micro-steps, the dispute's horizon. The
+engine keeps the last 4,096 of them for an instruction's end. An instruction whose micro-steps reach the rest
+returns to a restore point: the state root and the event stream as they stood at the instruction's start, or at
+the start of a catch-up boundary. A catch-up that reaches it after its first boundary is deferred at the start of
+the boundary it reached it in, or of its last boundary when it reached it after them all. The next tick goes on
+from there, as after any deferred catch-up. A catch-up that reaches it inside its first boundary is undone and
+rejected, and the trading server stops sequencing under Critical `trace_horizon_stalled`, since no later
+instruction can pass that boundary. Any other instruction is undone and rejected as `trace_horizon_refused`, taking
+only its sequence number. The trading server counts no micro-step of an instruction that a bound from its full
+state keeps below a sixteenth of the horizon. It counts the others on a copy of the engine before it applies them,
+so the bound decides only what an instruction costs to apply, never its outcome. The guard counts the micro-steps
+the engine's code divides an instruction into, so a change to that division moves where an instruction near the
+horizon stops. A log before protocol `V115` has no guard.
+
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
 before it serves anything or opens its history for writing. Checkpoint signatures are verified

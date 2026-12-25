@@ -39,7 +39,10 @@ The other entry points are on `Engine` too:
 - `Engine::step` runs one unit of a command, such as one account of the MONKEY emission close, from a
   committed machine state: the state the root commits and a `Continuation` holding everything else a later unit
   reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
-  `apply` runs the same units, all in one call.
+  `apply` runs the same units, all in one call. A command whose units reach the dispute's horizon, 2^32 less the
+  4,096 kept for its end, returns to a restore point and is deferred or rejected (`src/machine/horizon/`).
+  `Engine::trace_bound` bounds a command's units from the state, so `apply` counts only a command that could
+  reach a sixteenth of the horizon.
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under

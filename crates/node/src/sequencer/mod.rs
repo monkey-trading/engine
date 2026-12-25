@@ -190,6 +190,8 @@ pub struct Sequencer {
     handover_waits: Option<(tokio::sync::oneshot::Sender<anyhow::Result<()>>, Instant)>,
     /// The log's MACs, ML-DSA seals and signer keys (`journal`).
     journal: journal::Journal,
+    /// A catch-up the horizon guard stalled: nothing is stamped before a restart (`alerts::horizon`).
+    horizon_stalled: bool,
 }
 
 impl Sequencer {
@@ -276,6 +278,7 @@ impl Sequencer {
         self.log_check.applied(sequenced.seq, sequenced.ts, &events);
         self.next_seq += 1;
         self.last_ts = ts;
+        self.note_trace(&sequenced, &events);
         let stamped = self.log_command(sequenced, events, derived.as_ref().map(|(_, rows)| rows))?;
         let events: &[Event] = &stamped;
         if let Some((seq, derived)) = derived {

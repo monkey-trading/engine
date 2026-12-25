@@ -49,10 +49,13 @@ impl Sequencer {
         self.log_heads.as_ref().is_some_and(|publisher| publisher.freeze.frozen())
     }
 
-    /// Whether an admitted request's next command seals nothing: sequencing froze, or the liveness
-    /// rule's fence closed since its admission (a log append the host held, say).
+    /// Whether an admitted request's next command seals nothing: sequencing froze, the liveness
+    /// rule's fence closed since its admission (a log append the host held, say), or the horizon guard
+    /// stalled a catch-up.
     pub(super) fn stopped(&self) -> bool {
-        self.frozen() || self.log_heads.as_ref().is_some_and(|publisher| !publisher.gate.signs())
+        self.frozen()
+            || self.horizon_stalled
+            || self.log_heads.as_ref().is_some_and(|publisher| !publisher.gate.signs())
     }
 
     /// Tells the head poster what holds the sequencer: a trusted-time halt, a benchmark-sync hold, or

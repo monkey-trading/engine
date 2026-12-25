@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::corporate::{Adjustment, MAX_CATCH_UP_BOUNDARIES};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
@@ -9,14 +11,41 @@ use crate::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
 
+/// Where the corporate timeline is between a micro-step's units: the boundaries it has started and those the `V33`
+/// bound counts, and when the first was.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TimelineWalk {
+    pub(crate) started: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) walked: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) first: Option<Millis>,
+}
+
+/// How a call of the corporate timeline left it.
+pub(crate) enum TimelineStep {
+    /// A micro-step's unit took a boundary and another follows.
+    More,
+    /// The command is deferred (`Event::CatchUpDeferred`).
+    Deferred,
+    /// The timeline reached the command's stamp: whether target-time adjustments require an account-wide margin
+    /// check.
+    Done(bool),
+}
+
 impl Engine {
     /// Whether, from `V33`, a command stamped `ts` would be deferred: more than `MAX_CATCH_UP_BOUNDARIES` distinct
     /// rollover and corporate boundaries precede `ts`, or from `V100` the notes have yet to accrue to more than
-    /// `MAX_NOTE_EPOCHS_PER_COMMAND` staking epochs' ends by `ts`. The sequencer sequences `Tick`s while this holds,
-    /// so no command is deferred.
+    /// `MAX_NOTE_EPOCHS_PER_COMMAND` staking epochs' ends by `ts`, or from `V115` the horizon guard could defer it
+    /// (`Engine::horizon_catch_up_pending`). The sequencer sequences `Tick`s while this holds, so no command is
+    /// deferred.
     pub fn catch_up_pending(&self, ts: Millis) -> bool {
         if self.protocol_version < ProtocolVersion::V33 {
             return false;
+        }
+        if self.horizon_catch_up_pending(ts) {
+            return true;
         }
         // From `V100` more staking epochs' ends than `MAX_NOTE_EPOCHS_PER_COMMAND` to accrue the notes to defer it too.
         if self.protocol_version >= ProtocolVersion::V100 && self.note_epochs_behind(ts) > MAX_NOTE_EPOCHS_PER_COMMAND {
@@ -53,19 +82,26 @@ impl Engine {
 
     /// Advances past boundaries at recorded prices; target-time execution waits for the incoming
     /// quote. From `V60` the start of a market's weekend gap, where its weekend close-outs run first,
-    /// and its reopening are boundaries too, though ones the `V33` bound does not count. Returns
-    /// whether target-time adjustments require an account-wide margin check, or `None` when, from
-    /// `V33`, more than `MAX_CATCH_UP_BOUNDARIES` boundaries precede `target`: the rest wait for later
-    /// commands and this one does nothing else.
+    /// and its reopening are boundaries too, though ones the `V33` bound does not count. Reports
+    /// whether target-time adjustments require an account-wide margin check, or a deferral when, from
+    /// `V33`, more than `MAX_CATCH_UP_BOUNDARIES` boundaries precede `target`, or from `V115` the horizon
+    /// guard defers the command at the boundary `defer_at` counts: the rest wait for later commands and
+    /// this one does nothing else. When `stepping`, it takes one boundary a call and reports `More`
+    /// before the next, so a micro-step's unit holds one boundary and the next unit starts at a
+    /// boundary's start (`machine::horizon`); `walk` keeps its place between calls.
     pub(crate) fn run_corporate_timeline(
         &mut self,
-        previous: Millis,
-        target: Millis,
+        (previous, target): (Millis, Millis),
+        walk: &mut TimelineWalk,
+        defer_at: Option<u64>,
+        stepping: bool,
         events: &mut Events,
-    ) -> Option<bool> {
-        self.now = previous;
+    ) -> TimelineStep {
+        if walk.started == 0 {
+            self.now = previous;
+        }
         let bounded = self.protocol_version >= ProtocolVersion::V33;
-        let mut walked = 0;
+        let mut taken = false;
         loop {
             let corporate = self
                 .corporate_actions
@@ -78,14 +114,20 @@ impl Engine {
             // counts.
             let weekend = self.next_weekend_boundary().filter(|at| *at <= target);
             let Some(at) = counted.into_iter().chain(weekend).min() else { break };
-            if bounded && at < target && counted == Some(at) {
-                if walked == MAX_CATCH_UP_BOUNDARIES {
-                    events.push(Event::CatchUpDeferred { due: at });
-                    self.now = target;
-                    return None;
-                }
-                walked += 1;
+            let counts = bounded && at < target && counted == Some(at);
+            // From `V115` the horizon guard defers the command at the boundary its trace reached the horizon in.
+            if (counts && walk.walked == MAX_CATCH_UP_BOUNDARIES as u64) || defer_at == Some(walk.started + 1) {
+                events.push(Event::CatchUpDeferred { due: at });
+                self.now = target;
+                return TimelineStep::Deferred;
             }
+            if stepping && taken {
+                return TimelineStep::More;
+            }
+            walk.walked += u64::from(counts);
+            walk.started += 1;
+            walk.first.get_or_insert(at);
+            taken = true;
             self.now = at;
             // A floor or restriction still in force at this boundary prices what the boundary does.
             self.lapse_stress_floors(events);
@@ -164,7 +206,7 @@ impl Engine {
                 }
             }
             if at == target {
-                return Some(adjusted);
+                return TimelineStep::Done(adjusted);
             }
             // No opening margin check may see another market's pre-split books at this instant.
             self.advance_markets(&[], events);
@@ -178,6 +220,11 @@ impl Engine {
         self.now = target;
         self.lapse_stress_floors(events);
         self.lapse_restrictions(events);
-        Some(false)
+        TimelineStep::Done(false)
     }
+}
+
+/// Whether `n` is zero, for serde.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }

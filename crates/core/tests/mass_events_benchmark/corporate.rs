@@ -8,8 +8,7 @@ use engine_core::types::{MarketId, Millis};
 
 use crate::common::launch_book::{Mix, NamedCounts, build};
 use crate::common::{f, ny};
-use crate::report::timed;
-use crate::support::{accounts, finish, held, report, roll_to};
+use crate::support::{accounts, bounded_apply, finish, held, report, roll_to};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// AAPL, which half the accounts hold in this book.
@@ -26,7 +25,7 @@ fn corporate(case: &str, adjustment: Adjustment, previous_close: Millis, ex_open
     let events = book.operate(AdminCommand::ScheduleCorporateAction(action.clone()));
     assert!(events.iter().any(|e| matches!(e, Event::CorporateActionScheduled { .. })), "{events:?}");
     roll_to(&mut book, action.previous_close);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let captured: usize = events
         .iter()
         .filter_map(
@@ -44,7 +43,7 @@ fn corporate(case: &str, adjustment: Adjustment, previous_close: Millis, ex_open
         .filter_map(|(id, account)| Some((*id, account.positions.get(&AAPL)?.qty)))
         .collect();
     assert_eq!(before.len(), holders);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     match adjustment {
         Adjustment::Split { .. } => {
             assert!(events.iter().any(|e| matches!(e, Event::CorporateSplit { .. })), "{}", events.len());

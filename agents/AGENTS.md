@@ -310,7 +310,17 @@ an index: load only the rule whose hint matches the current action.
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
-  stress refresh's markets, withdrawal approvals and note payments, every other walk one unit; every field the root
+  stress refresh's markets, withdrawal approvals and note payments, the corporate timeline's catch-up boundaries,
+  every other walk one unit; from `V115` the horizon guard (`machine/horizon/`, #1876): every trace fits
+  `TRACE_HORIZON` (2^32) units, `TRACE_RESERVE` (2^12) kept for a command's end, the continuation's `Guard` holding
+  the restore points (root, digest, stream, place, filled accounts) at INIT and the latest boundary's start, and a
+  unit at the horizon less its reserve returning there: a catch-up past its first boundary deferred at that
+  boundary's start (`CatchUpDeferred`), one inside its first refused naming it, any other command undone and refused
+  (`TraceHorizonRefused`); `apply` counts a command only when `Engine::trace_bound` (`machine/horizon/bound.rs`)
+  reaches a sixteenth of the horizon, on a copy, and runs the verdict, and `catch_up_pending` asks for `Tick`s first
+  where a deferral could fall; the `short-horizon` feature takes 2^9 for development stacks, which a `production`
+  node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
+  count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
   whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`, and

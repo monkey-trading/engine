@@ -14,7 +14,7 @@ use engine_core::types::MarketId;
 use crate::common::BTC;
 use crate::common::launch_book::{Book, Mix, NamedCounts, build, price_command};
 use crate::report::timed;
-use crate::support::{accounts, finish, held, report, report_accepted, roll_to};
+use crate::support::{accounts, bounded_apply, finish, held, report, report_accepted, roll_to};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// Tier 0's resting-order limit, and every tier's (#614 D11), which the one-market books fill.
@@ -37,7 +37,7 @@ fn mass_activation() {
     // A book from `V108` on records the operator's ML-DSA-65 key id, which its activation needed.
     assert!(book.h.engine.operator().is_some_and(|operator| operator.pq_key_id.is_some()));
     let (events, us) =
-        timed(|| book.apply(Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST })));
+        bounded_apply(&mut book, Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST }));
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(book.h.engine.protocol_version(), ProtocolVersion::LATEST);
     report_accepted("mass_activation_to_latest", us, &events, &format!("accounts={}", accounts()));
@@ -107,7 +107,7 @@ fn rekey(book: &mut Book, market: MarketId, case: &str) {
     for (first, name, mid) in [(true, "first_price", "100.0001"), (false, "second_price", "100")] {
         book.h.advance(1);
         let cmd = price_command(&book.h, market, mid, book.h.ts);
-        let (events, us) = timed(|| book.apply(cmd));
+        let (events, us) = bounded_apply(&mut book, cmd);
         let fills = events.iter().filter(|e| matches!(e, Event::Fill(_))).count();
         assert_eq!(fills, 0, "no order is reached: {fills}");
         assert_eq!(held(book), resting, "the price leaves the resting book as it was");

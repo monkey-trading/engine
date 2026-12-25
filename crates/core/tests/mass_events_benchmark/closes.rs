@@ -7,8 +7,7 @@ use engine_core::event::Event;
 use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
 use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
-use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report};
+use crate::support::{accounts, bounded_apply, count, finish, held, report};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const STAKERS: usize = 10_000;
@@ -36,7 +35,7 @@ fn mass_emission_period_close_measured() {
     book.h.advance_to(end - 1);
     book.apply(Command::Tick);
     book.h.advance_to(end);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let allocated = count(&events, |e| matches!(e, Event::EmissionAllocated { .. }));
     assert_eq!(allocated, accounts() - book.named_total(), "every account that lost is allocated");
     assert!(book.h.engine.period_results().is_empty());
@@ -85,7 +84,7 @@ fn mass_staking_epoch_close_measured() {
     let events = book.apply(frontier);
     assert!(events.is_empty(), "{events:?}");
     book.h.advance_to(end);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let paid = count(&events, |e| matches!(e, Event::DistributionAllocated { .. }));
     assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { .. })), "{}", events.len());
     assert_eq!(paid, stakers, "the close distributes to every staker");
@@ -128,7 +127,7 @@ fn accrual_after(name: &str, epochs: u64) {
     book.h.advance_to(config.epoch_end(epochs - 1));
     let (mut commands, mut slowest, mut emitted) = (0, 0, Vec::new());
     loop {
-        let (events, us) = timed(|| book.apply(Command::Tick));
+        let (events, us) = bounded_apply(&mut book, Command::Tick);
         let deferred = events.iter().any(|e| matches!(e, Event::CatchUpDeferred { .. }));
         (commands, slowest) = (commands + 1, slowest.max(us));
         emitted.extend(events);
