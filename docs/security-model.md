@@ -1598,9 +1598,9 @@ touches. The argument differs by the kind of step.
   next account after a cursor that the claim commits. The step reads that account by address. The
   honest list names it.
 
-  Closing a staking period first walks every account. The walk adds up what the house would bear if
-  every deposit that is not yet final were reversed, because the stakers do not share that amount.
-  The step then walks the stakers.
+  Closing a staking period first walks every account. That walk adds up what the house would bear if
+  every deposit that is not yet final were reversed. The period distributes none of that amount.
+  Closing the period then walks the stakers.
 
   Accruing the coupon walks the holders of senior notes. It runs when a staking period ends, and
   before a vote's change of the notes' terms takes effect.
@@ -1610,12 +1610,15 @@ touches. The argument differs by the kind of step.
   genuine member lies after the cursor. The totals that a walk adds up are part of the claim.
 
   Closing a staking period pays the awards before the stakers. Each step reads one award by its id.
-  The award ids run from 0 without a gap, and the remaining-state leaf commits how many awards there
-  are. The step therefore needs no list.
-- **Approving an award.** Each award names a published security advisory, and an advisory can be
-  awarded only once. A vote that approves an award first compares it with each earlier award, one
-  award a step, and refuses the approval on a match. Each step reads one award by its id, which
-  needs no list, as for closing a staking period.
+  The award ids run from 0 without a gap. The remaining-state leaf commits how many awards there
+  are. The step therefore needs no list of award ids.
+
+  The step reads the award's recipient by address, so the honest list names the recipient.
+- **Approving an award.** Each award names a published security advisory by its identifier. An
+  advisory can be awarded only once. A vote that approves an award first compares its advisory with
+  the advisory of each earlier award. Each step compares one earlier award, which it reads by its
+  id. A match refuses the approval. As when a staking period closes, the committed count of awards
+  means that the step needs no list of award ids.
 - **Binary settlement.** Each step pays the next holder of a strike after a cursor that the claim
   commits, from an index that the step rebuilds from the accounts the witness gives. The argument
   for closing a staking period therefore applies.
@@ -1624,10 +1627,12 @@ touches. The argument differs by the kind of step.
   until none is left, from the count in the market's leaf. Later steps settle the debts of the
   holders paid, from a list that the claim commits.
 
-  A holder that owes and holds no position then tries to sell back each of its other bets, one bet a
-  step. Each bet is the holder's own entry, which the witness gives in full. A last step writes off
-  what the holder still owes once it holds no bet. A bet that cannot be sold, such as one past its
-  cut-off, pays the debt when its strike settles.
+  A holder that owes and holds no position then has its other bets sold back, one bet a step. Each
+  bet is the holder's own entry, which the witness gives in full. A last step writes off what the
+  holder still owes once it holds no bet.
+
+  A bet that cannot be sold, such as one past its cut-off, waits for its strike to settle. Its
+  payout, if any, pays the debt first.
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every unit of the latest reference log
