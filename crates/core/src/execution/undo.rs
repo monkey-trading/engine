@@ -7,7 +7,9 @@
 //! snapshot holds each of those as it stood before the first leg and restores them through the same recording
 //! methods a fill uses, so the state root and the derived indexes see exactly what they would after a command
 //! that changed nothing. A micro-step's legs keep the same parts in the continuation's overlay (`overlay`),
-//! written and put back through the same methods.
+//! written and put back through the same methods. Before `V117` a leg that leaves the account with no position and
+//! negative cash also sells its bets back in their binary markets, which these parts do not hold, and the logs of
+//! those versions replay with that sale left in place; from `V117` a leg settles no debt (`execution::multi`).
 
 use serde::{Deserialize, Serialize};
 

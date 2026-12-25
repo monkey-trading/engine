@@ -13,6 +13,11 @@
 //! `MultiOrderRejected`, which names the leg whose refusal it is. An order that fills is
 //! `MultiOrderAccepted`, with its legs' fills after it, and its group is its command's seq.
 //!
+//! From `V117` the account's bad debt settles once, after the order is accepted (`Engine::settle_debt`), in the live
+//! path and a micro-step's alike: a leg that leaves the account with no position and negative cash sells no bet back
+//! and writes nothing off, so a refusal has nothing outside the legs to put back, and a later leg cannot spend what
+//! that sale pays. Before it each leg's fill settled the debt at once, as a single order's does.
+//!
 //! A request is signed as `MultiOrderRequest`, its legs as `MultiLeg[]` in order. Before `V101` it is
 //! refused as `Reject::BatchUnsupported`, using no nonce.
 

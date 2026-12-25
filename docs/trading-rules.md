@@ -220,6 +220,17 @@ even though neither leg could be opened alone.
 A pair that only reduces positions is checked only when it raises the requirement, as a single
 reducing order is.
 
+The legs may leave you with no open positions and a negative cash balance. Any
+[binary option bets](#binary-options) you hold are then sold back and any debt that remains is
+written off, as in a close-out. A bet that cannot be sold back, such as one past its cut-off, waits
+for settlement, and its payout pays the debt first.
+
+The trading server sells the bets back and writes the debt off only once, after every leg has been
+executed and your margin has been checked. A rejected pair or basket therefore sells no bet back.
+
+A pair or basket is rejected if a leg before the last leaves you with no open positions and a
+negative cash balance. Your bets are not sold back to pay for the legs after it.
+
 The house's limits are checked leg by leg, in the order the legs are listed. Positions are kept per
 market, so a leg adds to any position you already hold in that market. A pair is shown as one trade,
 because its legs share an order. You close the pair with another pair order.

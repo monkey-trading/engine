@@ -7,7 +7,7 @@
 use crate::Fixed;
 use crate::account::Account;
 use crate::admin::walks::Walk;
-use crate::closeout::{CloseOut, Context, Site};
+use crate::closeout::{BadDebt, CloseOut, Context, Site};
 use crate::command::{Command, OrderKind};
 use crate::engine::Engine;
 use crate::execution::{Booking, TriggerStage};
@@ -126,9 +126,11 @@ fn rests(task: &Task) -> bool {
         Task::CloseAll(walk) => walk.at <= walk.req.closes.len(),
         Task::Oco(oco) => oco.at <= oco.ids.len(),
         Task::Multi(walk) => {
+            let settling = walk.accepted && walk.booking.is_none() && walk.overlay.is_applied();
             walk.priced.len() <= walk.req.legs.len()
                 && (walk.begun || !walk.accepted)
                 && walk.booking.as_ref().is_none_or(|booking| booking.booked.is_some())
+                && (walk.debt.is_none() || settling && walk.priced.len() == walk.req.legs.len())
         }
         Task::Reopen(reopening) => {
             let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
@@ -228,10 +230,14 @@ impl Engine {
                         self.markets.get(market).is_some_and(|state| state.spec.quote_currency.fx_market().is_some());
                     fill.fits(*market, converts)
                 });
+                let debt_fits = walk.debt.as_ref().is_none_or(|debt| {
+                    self.protocol_version >= ProtocolVersion::V117 && self.debt_under_way(debt, walk.req.account)
+                });
                 held(&walk.req.account)
                     && markets.iter().all(listed)
                     && booking_fits
                     && priced_fit
+                    && debt_fits
                     && walk.overlay.parts.as_ref().is_none_or(|parts| parts.covers(walk.req.account, &markets))
                     && walk.overlay.matched.keys().all(queued)
             }
@@ -291,17 +297,25 @@ impl Engine {
             ),
         };
         let acct = self.accounts.get(&close_out.account);
-        let debt_fits = close_out.debt.as_ref().is_none_or(|debt| {
-            let flat = acct.is_some_and(|acct| acct.positions.is_empty());
-            let binary = |market| self.markets.get(&market).is_some_and(|state| state.spec.binary.is_some());
-            let begun = debt.sale.is_some_and(|sale| sale.after.is_some_and(binary));
-            debt.account == close_out.account && begun && flat && !close_out.filling()
-        });
+        let debt_fits = close_out
+            .debt
+            .as_ref()
+            .is_none_or(|debt| self.debt_under_way(debt, close_out.account) && !close_out.filling());
         let members = close_out.members().iter().all(|(market, pos)| {
             let marked = self.markets.get(market).is_some_and(|state| !weekend || state.mark.is_some());
             marked && acct.is_some_and(|acct| acct.positions.get(market) == Some(pos))
         });
         context_fits && members && debt_fits
+    }
+
+    /// Whether `debt` is a settlement of `account`'s debt under way as a unit leaves it: `account`'s own, once it holds no
+    /// position and its bets' sale has tried a listed binary market (the sale's first unit names the market it tried,
+    /// which stays listed through the command).
+    fn debt_under_way(&self, debt: &BadDebt, account: AccountId) -> bool {
+        let flat = self.accounts.get(&account).is_some_and(|acct| acct.positions.is_empty());
+        let binary = |market| self.markets.get(&market).is_some_and(|state| state.spec.binary.is_some());
+        let begun = debt.sale.is_some_and(|sale| sale.after.is_some_and(binary));
+        debt.account == account && begun && flat
     }
 
     /// Whether `fire`'s firing, when under way, closes its account's position in its market through `child`'s booking,
