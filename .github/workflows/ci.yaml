@@ -483,8 +483,8 @@ jobs:
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's. The groups
-  # build the same dependencies, so they share one cache of them. Each group's timeout is a third over its measured
-  # time.
+  # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
+  # measured time, as a loaded runner has taken half as long again as a measured run.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -493,9 +493,9 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
         include:
-          - { group: state, timeout: 60 }
-          - { group: trading, timeout: 60 }
-          - { group: custody, timeout: 60 }
+          - { group: state, timeout: 35 }
+          - { group: trading, timeout: 30 }
+          - { group: custody, timeout: 25 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     steps:

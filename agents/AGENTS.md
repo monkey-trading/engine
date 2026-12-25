@@ -2110,7 +2110,7 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, with a test that holds each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
   bond escrow deployments to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout a third over each group's measured time) and every other crate's (`test-rest`), and the node's
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's measured time) and every other crate's (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
