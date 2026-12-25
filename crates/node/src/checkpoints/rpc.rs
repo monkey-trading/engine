@@ -36,7 +36,6 @@ sol! {
     function checkpointSigner() external view returns (address);
     function hasCheckpoint() external view returns (bool);
     function latestSeq() external view returns (uint64);
-    function latestRoot() external view returns (bytes32);
     function depositCount() external view returns (uint256);
     function signerEpoch() external view returns (uint64);
     function signerAtEpoch(uint64 epoch) external view returns (address);

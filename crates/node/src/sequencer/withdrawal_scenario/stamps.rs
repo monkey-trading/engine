@@ -16,9 +16,10 @@ use tokio::time::{sleep, timeout};
 
 use crate::checkpoints::store;
 use crate::log::{Assignment, Checkpoint, CheckpointDomain, CheckpointParent, CheckpointV3, LogEntry};
+use crate::sequencer::withdrawal_scenario::exit_wallet::accepted_root;
 use crate::sequencer::withdrawal_scenario::flows::entries;
 use crate::sequencer::withdrawal_scenario::node::Node;
-use crate::sequencer::withdrawal_scenario::rpc::{latestRootCall, latestSeqCall, signerEpochCall};
+use crate::sequencer::withdrawal_scenario::rpc::{latestSeqCall, signerEpochCall};
 use crate::tee::EnclaveKey;
 use crate::test_support::{DEV_STAMP_TOLERANCE, LOADED_WAIT, dev_config};
 
@@ -54,7 +55,7 @@ pub(super) async fn stale_stamps_and_stored_fields(node: &Node) -> anyhow::Resul
 async fn stale_reverts(node: &Node) -> anyhow::Result<()> {
     let vault = node.chain.vault;
     let latest = node.chain.read(vault, latestSeqCall {}).await?;
-    let root = node.chain.read(vault, latestRootCall {}).await?;
+    let root = accepted_root(&node.chain, latest).await?;
     let epoch = node.chain.read(vault, signerEpochCall {}).await?;
     let block: Value = node.chain.request("eth_getBlockByNumber", json!(["latest", false])).await?;
     let time = u64::from_str_radix(block["timestamp"].as_str().context("timestamp")?.trim_start_matches("0x"), 16)?;

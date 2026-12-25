@@ -12,9 +12,10 @@ use tokio::time::{sleep, timeout};
 
 use crate::checkpoints::store;
 use crate::log::{Checkpoint, CheckpointParent, LogEntry};
+use crate::sequencer::withdrawal_scenario::exit_wallet::accepted_root;
 use crate::sequencer::withdrawal_scenario::flows::entries;
 use crate::sequencer::withdrawal_scenario::node::Node;
-use crate::sequencer::withdrawal_scenario::rpc::{hasCheckpointAtCall, latestRootCall, latestSeqCall};
+use crate::sequencer::withdrawal_scenario::rpc::{hasCheckpointAtCall, latestSeqCall};
 use crate::sequencer::withdrawal_scenario::stamps::wait_posted;
 use crate::test_support::LOADED_WAIT;
 
@@ -64,8 +65,8 @@ pub(super) async fn a_refused_checkpoint_is_superseded() -> anyhow::Result<()> {
 async fn settled(node: &Node) -> anyhow::Result<CheckpointParent> {
     let read = || async {
         let vault = node.chain.vault;
-        let (seq, root) =
-            (node.chain.read(vault, latestSeqCall {}).await?, node.chain.read(vault, latestRootCall {}).await?);
+        let seq = node.chain.read(vault, latestSeqCall {}).await?;
+        let root = accepted_root(&node.chain, seq).await?;
         let nonce = |tag: &'static str| {
             node.chain.request::<String>("eth_getTransactionCount", json!([node.chain.relayer, tag]))
         };

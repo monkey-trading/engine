@@ -82,11 +82,12 @@ impl VaultReader for Provider {
         anyhow::ensure!(at.hash == hash(at.number), "a call at a block off the chain");
         let selector = &data[..4];
         if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) {
-            anyhow::ensure!(selector == checkpointRootsCall::SELECTOR, "an unexpected call of the checkpoint store");
-            let seq = checkpointRootsCall::abi_decode(&data)?.seq;
+            anyhow::ensure!(selector == checkpointAtCall::SELECTOR, "an unexpected call of the checkpoint store");
+            let seq = checkpointAtCall::abi_decode(&data)?.seq;
             let mut stored = self.latest.into_iter().chain(self.posted.iter().map(|event| (event.seq, event.root)));
-            let root = stored.find(|(posted, _)| *posted == seq).map_or(B256::ZERO, |(_, root)| root);
-            return Ok(checkpointRootsCall::abi_encode_returns(&root).into());
+            let record = stored.find(|(posted, _)| *posted == seq).map(|(_, root)| (root, SIGNER));
+            let (root, signer) = record.unwrap_or((B256::ZERO, Address::ZERO));
+            return Ok(checkpointAtCall::abi_encode_returns(&record_of(root, signer)).into());
         }
         anyhow::ensure!(to == VAULT, "a call of another contract");
         let answer = if selector == checkpointSignerCall::SELECTOR {
@@ -102,6 +103,25 @@ impl VaultReader for Provider {
             bail!("an unexpected call")
         };
         Ok(answer.into())
+    }
+}
+
+/// The store's record of a checkpoint of `root` accepted by `signer`, zero but for them.
+fn record_of(root: B256, signer: Address) -> crate::checkpoints::store::StoredCheckpoint {
+    crate::checkpoints::store::StoredCheckpoint {
+        root,
+        prefix: B256::ZERO,
+        inputs: B256::ZERO,
+        sealLink: B256::ZERO,
+        points: B256::ZERO,
+        release: B256::ZERO,
+        signer,
+        epoch: 0,
+        position: 0,
+        stamp: 0,
+        turn: 0,
+        generation: 0,
+        postedAt: 0,
     }
 }
 
@@ -158,6 +178,10 @@ async fn reads_straddling_a_posting_never_pair_one_checkpoints_seq_with_anothers
     let newer = Provider { seq_read: Some(9), ..provider(Some((8, hash(8_000)))) };
     let observed = reader([newer.clone(), newer.clone(), newer]).observe().await.unwrap();
     assert_eq!(observed.latest, None, "a seq the records read do not hold shows no latest checkpoint");
+    // A checkpoint posted with a zero root is posted all the same, and judged.
+    let zero = provider(Some((9, B256::ZERO)));
+    let observed = reader([zero.clone(), zero.clone(), zero]).observe().await.unwrap();
+    assert_eq!(observed.latest, Some((9, B256::ZERO)), "a posted zero root");
 }
 
 #[tokio::test]

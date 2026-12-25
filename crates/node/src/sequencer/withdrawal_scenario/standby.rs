@@ -24,7 +24,7 @@ use crate::sequencer::withdrawal_scenario::client::{Client, Stream, User};
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, Node, free_port, write_config};
 use crate::sequencer::withdrawal_scenario::rpc::{
-    Chain, currentReleaseCall, executeCall, latestRootCall, latestSeqCall, operatorInEffectCall, pauseWithdrawalsCall,
+    Chain, currentReleaseCall, executeCall, latestSeqCall, operatorInEffectCall, pauseWithdrawalsCall,
     pendingElectionCall, promoteCall, scheduleCall, setEnclaveCall, setPausesCall, setSignerCall,
 };
 use crate::sequencer::withdrawal_scenario::{
@@ -154,7 +154,7 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
     .await
     .context("no checkpoint covered the approval before the takeover")??;
     let takeover_seq = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
-    let takeover_root: B256 = node.chain.read(node.chain.vault, latestRootCall {}).await?;
+    let takeover_root: B256 = super::exit_wallet::accepted_root(&node.chain, takeover_seq).await?;
 
     // B follows A's real stream into its copy until the copy holds A's latest checkpoint.
     let b_standby_config = b_dir.join("standby.toml");

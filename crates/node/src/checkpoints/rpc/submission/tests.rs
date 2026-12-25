@@ -19,6 +19,7 @@ use crate::tee::EnclaveKey;
 use crate::test_support::scratch_dir;
 
 mod fakes;
+mod latest;
 mod lifecycle;
 mod nonce_progress;
 mod signing;
