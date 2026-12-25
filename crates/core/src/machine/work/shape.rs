@@ -110,15 +110,17 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
         }
         (Task::Timeline(timeline), Task::FilledCheck(_)) => timeline.stage == TimelineStage::Deferred,
         (Task::Boundary(boundary), child) => {
-            let named =
-                |ids: &[String], id: &String| boundary.taken.checked_sub(1).and_then(|at| ids.get(at)) == Some(id);
+            let taken = boundary.taken.checked_sub(1);
+            let named = |ids: &[String], id: &String| taken.and_then(|at| ids.get(at)) == Some(id);
+            let opening =
+                |id: &String| taken.and_then(|at| boundary.openings.get(at)).is_some_and(|(_, _, at)| at == id);
             match (boundary.stage, child) {
                 (BoundaryStage::Weekend, Task::Closeouts(walk)) => {
                     matches!(&walk.site, Site::Weekend { at, .. } if *at == boundary.at)
                 }
                 (BoundaryStage::Captures, Task::Capture(capture)) => named(&boundary.due, &capture.id),
-                (BoundaryStage::Openings, Task::Dividend(dividend)) => named(&boundary.openings, &dividend.id),
-                (BoundaryStage::Openings, Task::Split(split)) => named(&boundary.openings, &split.id),
+                (BoundaryStage::Openings, Task::Dividend(dividend)) => opening(&dividend.id),
+                (BoundaryStage::Openings, Task::Split(split)) => opening(&split.id),
                 (BoundaryStage::Advance, Task::Indices(_)) => true,
                 (BoundaryStage::Closeouts, Task::Closeouts(walk)) => {
                     matches!(walk.site, Site::All) && !boundary.openings.is_empty()
@@ -189,12 +191,13 @@ fn rests(task: &Task) -> bool {
             }
             RolloverStage::Closeouts => false,
         },
-        Task::Indices(_)
-        | Task::LevelFire(_)
-        | Task::Trigger(_)
-        | Task::OrderFill(_)
-        | Task::Place(_)
-        | Task::Boundary(_) => false,
+        // A boundary rests only once it has read an action due at it and called nothing for it.
+        Task::Boundary(boundary) => match boundary.stage {
+            BoundaryStage::Captures => (1..=boundary.due.len()).contains(&boundary.taken),
+            BoundaryStage::Openings => (1..=boundary.openings.len()).contains(&boundary.taken),
+            _ => false,
+        },
+        Task::Indices(_) | Task::LevelFire(_) | Task::Trigger(_) | Task::OrderFill(_) | Task::Place(_) => false,
     }
 }
 

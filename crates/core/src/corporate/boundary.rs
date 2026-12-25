@@ -16,7 +16,7 @@ use crate::corporate::split::SplitWalk;
 use crate::engine::Engine;
 use crate::event::Events;
 use crate::machine::work::{Outcome, Step, Task};
-use crate::types::Millis;
+use crate::types::{MarketId, Millis};
 
 /// The boundary at `at` under way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,9 +29,10 @@ pub(crate) struct Boundary {
     /// The pending actions due at it, in id order, as the timeline found them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) due: Vec<String>,
-    /// Its openings once its captures are done: dividends before splits, then by market and id.
+    /// Its openings, each whether it is a split, its market and its id, found as it reads the actions due, and taken
+    /// once its captures are done in that order: dividends before splits, then by market and id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) openings: Vec<String>,
+    pub(crate) openings: Vec<(bool, MarketId, String)>,
     pub(crate) stage: BoundaryStage,
     /// How many of the stage's actions it has taken.
     #[serde(default)]
@@ -65,10 +66,21 @@ impl Boundary {
 }
 
 impl Engine {
-    /// One step of a boundary: it calls its next walk, or once its walks are done, hands back, at the command's
-    /// stamp, whether its openings call for a check of every account's margin.
-    pub(crate) fn step_boundary(&mut self, task: &mut Boundary, events: &mut Events) -> Step {
+    /// One step of a boundary: it reads the next action due at it, a unit's end unless it calls that action's capture,
+    /// and a capture or opening that has ended ends a unit too; it calls its next walk; or once its walks are done, it
+    /// hands back, at the command's stamp, whether its openings call for a check of every account's margin.
+    pub(crate) fn step_boundary(
+        &mut self,
+        task: &mut Boundary,
+        outcome: Option<Outcome>,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Step {
         let at = task.at;
+        // A capture or an opening that has just ended ends its unit, so no unit reads two of the actions due.
+        if stepping && outcome.is_some() && matches!(task.stage, BoundaryStage::Captures | BoundaryStage::Openings) {
+            return Step::Yield;
+        }
         loop {
             match task.stage {
                 BoundaryStage::Begin => {
@@ -87,24 +99,34 @@ impl Engine {
                     task.stage = BoundaryStage::Captures;
                 }
                 BoundaryStage::Captures => {
-                    if let Some(id) = task.due.get(task.taken).cloned() {
-                        task.taken += 1;
-                        // An action due here and not yet captured closes here: its capture takes its holders.
-                        let pending = self.corporate_actions.get(&id);
-                        let closes = pending.filter(|pending| {
-                            pending.failure.is_none() && !pending.captured() && pending.instruction.previous_close == at
-                        });
-                        if let Some(market) = closes.map(|pending| pending.instruction.market) {
-                            return Step::Call(Task::Capture(CaptureWalk::new(id, market)));
-                        }
+                    let Some(id) = task.due.get(task.taken).cloned() else {
+                        self.refresh_all_sessions(events);
+                        // Same-open dividends pay the holdings captured at the previous close, in those share units,
+                        // before any split, and a stable market and id order resolves ties across markets.
+                        task.openings.sort();
+                        (task.stage, task.taken) = (BoundaryStage::Openings, 0);
                         continue;
+                    };
+                    task.taken += 1;
+                    let pending = self.corporate_actions.get(&id).filter(|pending| pending.failure.is_none());
+                    if let Some(pending) = pending {
+                        let action = &pending.instruction;
+                        // An action due here and not yet captured closes here: its capture takes its holders. One
+                        // captured before opens here, a capture never opening at its own boundary.
+                        if !pending.captured() && action.previous_close == at {
+                            return Step::Call(Task::Capture(CaptureWalk::new(id, action.market)));
+                        }
+                        if pending.captured() && action.ex_open == at {
+                            let split = matches!(action.adjustment, Adjustment::Split { .. });
+                            task.openings.push((split, action.market, id));
+                        }
                     }
-                    self.refresh_all_sessions(events);
-                    task.openings = self.openings_at(&task.due, at);
-                    (task.stage, task.taken) = (BoundaryStage::Openings, 0);
+                    if stepping {
+                        return Step::Yield;
+                    }
                 }
                 BoundaryStage::Openings => {
-                    if let Some(id) = task.openings.get(task.taken).cloned() {
+                    if let Some((_, _, id)) = task.openings.get(task.taken).cloned() {
                         task.taken += 1;
                         let pending = self.corporate_actions.get(&id);
                         match pending.map(|pending| &pending.instruction.adjustment) {
@@ -112,6 +134,7 @@ impl Engine {
                                 return Step::Call(Task::Dividend(DividendWalk::new(id)));
                             }
                             Some(Adjustment::Split { .. }) => return Step::Call(Task::Split(SplitWalk::new(id))),
+                            None if stepping => return Step::Yield,
                             None => continue,
                         }
                     }
@@ -138,22 +161,5 @@ impl Engine {
                 BoundaryStage::Rollover => return Step::Return(Outcome::Boundary(None)),
             }
         }
-    }
-
-    /// The actions of `due` that open at `at`, captured and not failed: same-open dividends pay the holdings captured
-    /// at the previous close, in those share units, before any split, and a stable market and id order resolves ties
-    /// across markets.
-    fn openings_at(&self, due: &[String], at: Millis) -> Vec<String> {
-        let mut openings: Vec<_> = due
-            .iter()
-            .filter_map(|id| {
-                let pending = self.corporate_actions.get(id)?;
-                let action = &pending.instruction;
-                let opens = pending.failure.is_none() && pending.captured() && action.ex_open == at;
-                opens.then(|| (matches!(action.adjustment, Adjustment::Split { .. }), action.market, id.clone()))
-            })
-            .collect();
-        openings.sort();
-        openings.into_iter().map(|(_, _, id)| id).collect()
     }
 }

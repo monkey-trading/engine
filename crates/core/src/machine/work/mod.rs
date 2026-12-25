@@ -206,7 +206,7 @@ impl Engine {
             Task::Markouts(pass) => self.step_markouts(pass),
             Task::Admin(walks) => self.step_admin_walks(walks, events),
             Task::Timeline(timeline) => self.step_timeline(timeline, outcome, events, stepping),
-            Task::Boundary(boundary) => self.step_boundary(boundary, events),
+            Task::Boundary(boundary) => self.step_boundary(boundary, outcome, events, stepping),
             Task::Capture(capture) => self.step_capture(capture, events, stepping),
             Task::Dividend(dividend) => self.step_dividend(dividend, events, stepping),
             Task::Split(split) => self.step_split(split, events, stepping),

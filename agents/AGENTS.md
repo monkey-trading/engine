@@ -340,15 +340,17 @@ an index: load only the rule whose hint matches the current action.
   custody finality activation's lock of its legacy credits and the tail, whose index rebuild runs untracked, one unit
   each; `tests/activation_steps.rs`, and at 100k accounts `tests/mass_events_benchmark/migrations.rs`); and from #1872
   the corporate timeline (`machine/timeline.rs` over `corporate/timeline.rs`: the pending actions read one a unit for
-  the next boundary, the `V33` bound counted in the walk, each boundary a task, `corporate/boundary.rs`, calling a
-  weekend gap's close-outs one candidate a unit, each capture one holder a unit into its leaf, `corporate/capture.rs`,
-  each dividend, which checks every transfer and running total one holder a unit before it pays one a unit,
-  `corporate/cash.rs`, each split, which checks every holder, resting order's owner and pending markout one a unit
-  before it scales one a unit, `corporate/split/`, every market brought to it, the close-outs its openings call for and
-  its rollover, which charges one account a unit, the financing root built from its frontier, `financing/walk.rs`, as
-  the stamp's rollover after the prices does); the live path runs each to its end, every other walk one unit, among them
-  before `V23` the rollovers, new parameters' toxicity history clamp over every account until #2005, and from `V11` to
-  `V53` a markout queued behind later ones moves those in its unit;
+  the next boundary, the `V33` bound counted in the walk, each boundary a task reading one action due at it a unit,
+  `corporate/boundary.rs`, calling a weekend gap's close-outs one candidate a unit, each capture one holder a unit into
+  its leaf, `corporate/capture.rs`, each dividend, which checks every transfer and running total one holder a unit
+  before it pays one a unit, `corporate/cash.rs`, each split, which checks every holder, resting order's owner (from the
+  trigger book's owner counts, `hot_indexes/triggers.rs`) and pending markout one a unit before it scales one a unit,
+  the trail index passing over a stop whose record price it lost until it scales the stop's account, `corporate/split/`,
+  every market brought to it, the close-outs its openings call for and its rollover, which charges one account a unit,
+  the financing root built from its frontier, `financing/walk.rs`, as the stamp's rollover after the prices does); the
+  live path runs each to its end, every other walk one unit, among them before `V23` the rollovers, new parameters'
+  toxicity history clamp over every account until #2005, and from `V11` to `V53` a markout queued behind later ones
+  moves those in its unit;
   derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
   and the trigger index against full scans; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's

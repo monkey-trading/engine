@@ -3,11 +3,12 @@
 //! the action's leaf first. Before `V117` the snapshot is the action's own, written at once.
 
 use std::collections::BTreeMap;
-use std::ops::{Bound, Not};
+use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::closeout::Site;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::machine::work::{Outcome, Step};
@@ -62,7 +63,7 @@ impl Engine {
             }
         }
         loop {
-            let Some(account) = self.next_market_holder(task.market, task.after) else {
+            let Some(account) = self.next_holder(&Site::Market(task.market), task.after) else {
                 return Step::Return(Outcome::Done);
             };
             task.after = Some(account);
@@ -72,16 +73,6 @@ impl Engine {
             if stepping {
                 return Step::Yield;
             }
-        }
-    }
-
-    /// The first holder of `market` after `after`, or its first, from the holders index.
-    pub(crate) fn next_market_holder(&mut self, market: MarketId, after: Option<AccountId>) -> Option<AccountId> {
-        self.ensure_hot_indexes();
-        let holders = self.hot_indexes.as_ref().expect("built above").holders.get(&market)?;
-        match after {
-            Some(after) => holders.range((Bound::Excluded(after), Bound::Unbounded)).next().copied(),
-            None => holders.first().copied(),
         }
     }
 

@@ -148,8 +148,9 @@ impl Engine {
     }
 
     /// The levels of `account`'s position `held` in the split market after the split, with `peaks` the market's
-    /// scaled record prices, the entries the scaling lost still among them, and `lost` those entries: the scaled levels, or `None` when the split takes
-    /// them off, unset when it holds none; the levels it takes off; and whether their trailing stop lost its entry.
+    /// scaled record prices and `lost` the entries the scaling lost: the scaled levels, or `None` when the split
+    /// takes them off, unset when it holds none; the levels it takes off; and whether their trailing stop lost its
+    /// entry.
     /// From `V79` the levels scale as the position's resting orders' prices do, and go with a position rounded away
     /// or a level scaled out of range; from `V96` a trail goes with its lost entry, or when its stop off the scaled
     /// best is no valid price.
@@ -164,27 +165,31 @@ impl Engine {
         let levels = self.accounts.get(&account).and_then(|state| state.levels.get(&terms.market).copied());
         let Some(levels) = levels else { return (None, None, false) };
         let side = if held.qty.is_positive() { Side::Buy } else { Side::Sell };
-        // The market keeps a lost entry until the split has scaled every account, so each trail still finds its own.
+        // A trail's entry was lost when the scaling lost an entry at or after the stop's attachment that no kept entry
+        // precedes: the one that covered it. An earlier account's release can take a kept entry no stop then covers,
+        // but never the one that covers this stop, so the entries before it stand.
         let trail_lost = |trail: Trail| {
-            peaks.covering(trail.long, trail.since).is_some_and(|(seq, _)| lost.contains(&(trail.long, seq)))
+            let kept = peaks.covering(trail.long, trail.since).map(|(seq, _)| seq);
+            let lost_at = |(long, seq): &(bool, u64)| *long == trail.long && *seq >= trail.since;
+            lost.iter().filter(|entry| lost_at(entry)).any(|(_, seq)| kept.is_none_or(|kept| *seq < kept))
         };
-        let lost = levels.trail.is_some_and(trail_lost);
+        let stop_lost = levels.trail.is_some_and(trail_lost);
         // A trail whose stop, off the scaled best, is no valid price could never fire.
         let unpriceable = levels.trail.is_some_and(|trail| {
             let best = peaks.best(trail.long, trail.since);
-            !lost && best.is_none_or(|best| !trail.stop(best).is_valid_input())
+            !stop_lost && best.is_none_or(|best| !trail.stop(best).is_valid_input())
         });
-        let keeps = !scaled.qty.is_zero() && !lost && !unpriceable;
+        let keeps = !scaled.qty.is_zero() && !stop_lost && !unpriceable;
         let guarded = self.protocol_version >= ProtocolVersion::V103;
         let kept = keeps.then(|| scale_levels(levels, side, terms.old, terms.new, guarded)).flatten();
-        (Some(kept), kept.is_none().then_some(levels), lost)
+        (Some(kept), kept.is_none().then_some(levels), stop_lost)
     }
 }
 
 /// `state` with its prices scaled by a split of `old` units into `new` going ex at `ex_open`, each toward zero, and
 /// the record-price entries the scaling lost: from `V96` the record prices trailing stops follow scale as their stops'
 /// prices do, a long's down and a short's up, and an entry scaled out of range is lost with its stops, which the
-/// split drops; the market keeps a lost entry, unscaled, until the split has scaled every account.
+/// split drops as it scales each account.
 /// Error cases:
 /// - a market price rounds to zero or overflows
 pub(super) fn scaled_market(
@@ -213,7 +218,7 @@ pub(super) fn scaled_market(
         bucket.high = market_price(bucket.high)?;
     }
     market.last_split_at = Some(ex_open);
-    let lost = market.trail_peaks.scaled_keeping(|long, price| {
+    let lost = market.trail_peaks.scaled(|long, price| {
         let rounding = if long { Rounding::Down } else { Rounding::Up };
         scale(price, old, new, rounding).ok().filter(|price| price.is_valid_input())
     });

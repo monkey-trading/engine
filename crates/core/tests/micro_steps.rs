@@ -15,6 +15,8 @@ mod setup;
 #[allow(dead_code)]
 #[path = "corporate_snapshots/support.rs"]
 mod snapshots;
+#[path = "micro_steps/split_trails.rs"]
+mod split_trails;
 #[path = "micro_steps/tampered.rs"]
 mod tampered;
 #[path = "micro_steps/timeline_mass.rs"]

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::closeout::Site;
 use crate::corporate::Adjustment;
 use crate::corporate::split::scale::{OVERFLOW, ScaledBooks, SplitTerms, scaled_market, scaled_markout_price};
 use crate::engine::Engine;
@@ -56,8 +57,8 @@ pub(crate) enum SplitStage {
         #[serde(default)]
         at: u64,
     },
-    /// Scaling each account: the last scaled, and the record-price entries the market's scaling lost, which it keeps
-    /// until every account is scaled.
+    /// Scaling each account: the last scaled, and the record-price entries the market's scaling lost, whose stops
+    /// each account's scaling drops.
     Scale {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<AccountId>,
@@ -169,10 +170,6 @@ impl Engine {
                 },
                 SplitStage::Scale { after, lost } => {
                     let Some(account) = self.next_split_account(market, *after, &mut task.affected, stepping) else {
-                        // Every stop a lost entry covered is dropped, so the entries go now.
-                        if let Some(state) = self.markets.get_mut(&market) {
-                            state.trail_peaks.remove_lost(lost);
-                        }
                         task.stage = SplitStage::ScaleMarkouts { at: 0 };
                         continue;
                     };
@@ -245,7 +242,7 @@ impl Engine {
             let from = after.map_or(0, |after| accounts.partition_point(|account| *account <= after));
             return accounts.get(from).copied();
         }
-        let holder = self.next_market_holder(market, after);
+        let holder = self.next_holder(&Site::Market(market), after);
         let resting = self.hot_indexes.as_ref().and_then(|indexes| indexes.next_resting_owner(market, after));
         holder.into_iter().chain(resting).min()
     }

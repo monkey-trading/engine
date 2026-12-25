@@ -6,12 +6,11 @@
 use engine_core::command::{Command, OrderKind};
 use engine_core::corporate::MAX_CATCH_UP_BOUNDARIES;
 use engine_core::event::Event;
-use engine_core::machine::Phase;
+use engine_core::machine::{CommandInput, Continuation, Phase, UnitReads};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{Millis, Side};
 
-use crate::common::close_spread::{reduce, rest, trade};
-use crate::common::levels::{open_with, trailing};
+use crate::common::close_spread::{rest, trade};
 use crate::common::micro::{Stepped, largest_by_collection, replay_both_ways, replayed};
 use crate::common::toxicity::v54_params;
 use crate::common::weekend::{OIL, OIL_WEEKEND_BPS, chicago, client, genesis_with, globex};
@@ -128,7 +127,7 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
         }),
         ("a dividend walk of the split", &|value| value["program"]["work"][2]["dividend"]["id"] = "two-for-one".into()),
         ("a boundary waiting on another action's opening", &|value| {
-            value["program"]["work"][1]["boundary"]["openings"][0] = "another".into()
+            value["program"]["work"][1]["boundary"]["openings"][0][2] = "another".into()
         }),
         ("a boundary at another time than the engine's", &|value| {
             value["program"]["work"][1]["boundary"]["at"] = (at - 1).into()
@@ -158,11 +157,11 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
     let cases: [Case; 3] = [
         ("a split walk of no pending action", &|value| value["program"]["work"][2]["split"]["id"] = "gone".into()),
         ("a split walk of a dividend its boundary opens", &|value| {
-            value["program"]["work"][1]["boundary"]["openings"][0] = "later".into();
+            value["program"]["work"][1]["boundary"]["openings"][0][2] = "later".into();
             value["program"]["work"][2]["split"]["id"] = "later".into();
         }),
         ("a boundary waiting on another opening's split", &|value| {
-            value["program"]["work"][1]["boundary"]["openings"][0] = "later".into()
+            value["program"]["work"][1]["boundary"]["openings"][0][2] = "later".into()
         }),
     ];
     refused(&mut engine, &input, &taken, &cases);
@@ -227,85 +226,47 @@ fn a_continuation_whose_boundary_walks_another_time_is_refused() {
     refused(&mut engine, &input, &taken, &cases);
 }
 
-/// A split that scales a later holder's trailing stop's record price out of range keeps that entry until it has
-/// scaled the holder, so a unit between, on an engine whose derived indexes were rebuilt from its state, still finds
-/// every stop's entry; and it takes the stop with the entry, as whole.
+/// A dividend and a split opening together on one market, with a dividend captured there too: no unit reads more
+/// than one pending action, the timeline reading each in turn and its boundary each it takes.
 #[test]
-fn a_split_losing_a_later_holder_s_record_price_resumes_on_a_rebuilt_engine() {
+fn no_unit_of_a_boundary_reads_two_actions_due_at_it() {
     let mut h = genesis(ProtocolVersion::LATEST);
-    let mut clients = [numbered(20_000), numbered(20_001)];
-    clients.sort_by_key(|client| client.account);
-    clients.iter().for_each(|client| onboard(&mut h, client));
-    let [first, trailing_holder] = &clients;
-    // At a price a ninth of the input bound's third, scaling by 4/3 leaves the record price past the bound.
-    h.price(AAPL, "900000000");
-    let events = trade(&mut h, first, AAPL, Side::Buy, "0.00000002", "900000000");
-    assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");
-    let events =
-        open_with(&mut h, trailing_holder, AAPL, Side::Buy, "0.00000002", "900000000", trailing(None, Some(500)));
-    assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");
-    schedule(&mut h, split("lost", 3, 4, next_friday_close(), next_ex_open()));
-    h.advance_to(next_friday_close());
-    both_ways(&mut h, Command::Tick);
-    h.advance_to(next_ex_open());
-    let (events, units) = both_ways(&mut h, Command::Tick);
-    let removed = events.iter().find_map(|event| match event {
-        Event::PositionLevelsRemoved { account, trail_bps, .. } => Some((*account, *trail_bps)),
-        _ => None,
-    });
-    assert_eq!(removed, Some((trailing_holder.account, Some(500))), "{events:?}");
-    assert!(h.engine.markets()[&AAPL].trail_peaks.is_empty(), "the entry went with its stop");
-    assert!(units.units > 4, "{} units", units.units);
-}
-
-/// A split over trailing stops decides each stop as whole and unit by unit: a long's stop whose record price the
-/// split scales out of range goes with it, though a later record price is kept; two stops sharing a kept record price
-/// keep it, scaled, after the earlier holder's position rounds away and releases its stop; and the record price goes
-/// only once no stop is left on it.
-#[test]
-fn a_split_over_shared_and_lost_record_prices_decides_each_trail_as_whole() {
-    let mut h = genesis(ProtocolVersion::LATEST);
-    let mut clients = [numbered(30_000), numbered(30_001), numbered(30_002)];
-    clients.sort_by_key(|client| client.account);
-    clients.iter().for_each(|client| onboard(&mut h, client));
-    let [rounded, kept, lost] = &clients;
-    let trail = || trailing(None, Some(500));
-    // The lost stop's record price, 900m, scales by 4/3 past the input bound; the shared one, 600m, to 800m. The
-    // lost stop trails by half, so the fall to 600m does not reach it.
-    h.price(AAPL, "900000000");
-    let filled = |events: Vec<Event>| assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
-    filled(open_with(&mut h, lost, AAPL, Side::Buy, "0.00000002", "900000000", trailing(None, Some(5_000))));
-    h.price(AAPL, "600000000");
-    filled(open_with(&mut h, rounded, AAPL, Side::Buy, "0.00000002", "600000000", trail()));
-    filled(open_with(&mut h, kept, AAPL, Side::Buy, "0.00000002", "600000000", trail()));
-    // One raw unit is left, which three for four rounds to nothing.
-    filled(reduce(&mut h, rounded, AAPL, Side::Sell, "0.000000019", "600000000"));
-    let peaks = &h.engine.markets()[&AAPL].trail_peaks;
-    assert_eq!((peaks.held(), peaks.side(true).len()), (3, 2), "{peaks:?}");
-    schedule(&mut h, split("trails", 3, 4, next_friday_close(), next_ex_open()));
-    h.advance_to(next_friday_close());
-    both_ways(&mut h, Command::Tick);
-    h.advance_to(next_ex_open());
-    let (events, _) = both_ways(&mut h, Command::Tick);
-    let removed: Vec<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            Event::PositionLevelsRemoved { account, trail_bps, .. } => Some((*account, *trail_bps)),
-            _ => None,
-        })
-        .collect();
-    let mut wanted = vec![(rounded.account, Some(500)), (lost.account, Some(5_000))];
-    wanted.sort();
-    assert_eq!(removed, wanted, "{events:?}");
-    let accounts = h.engine.accounts();
-    assert!(accounts[&kept.account].levels[&AAPL].trail.is_some(), "the shared stop is kept");
-    assert!(accounts[&rounded.account].positions.is_empty() && !accounts[&lost.account].positions.is_empty());
-    let peaks = &h.engine.markets()[&AAPL].trail_peaks;
-    let prices: Vec<_> = peaks.side(true).values().map(|peak| (peak.price, peak.stops)).collect();
-    assert_eq!((peaks.held(), prices), (1, vec![(f("800000000"), 1)]), "{peaks:?}");
+    holders(&mut h, 3);
+    schedule(&mut h, dividend("same-open-cash", next_friday_close(), next_ex_open()));
+    schedule(&mut h, split("same-open-split", 2, 1, next_friday_close(), next_ex_open()));
+    for at in [next_friday_close(), next_ex_open()] {
+        h.advance_to(at);
+        let widest = unit_reads(&mut h, Command::Tick)
+            .iter()
+            .map(|reads| {
+                let actions = reads.reads.iter().filter(|read| read.collection == "corporate_actions");
+                actions.filter_map(|read| read.key.clone()).collect::<std::collections::BTreeSet<_>>().len()
+            })
+            .max();
+        assert_eq!(widest, Some(1), "at {at}");
+    }
+    assert!(h.engine.corporate_actions().is_empty(), "both applied");
 }
 
 // ── Helpers ──
+
+/// Applies `command` to the harness and, from the state before it, unit by unit, returning each unit's reads.
+fn unit_reads(h: &mut Harness, command: Command) -> Vec<UnitReads> {
+    let mut engine: engine_core::Engine =
+        serde_json::from_slice(&serde_json::to_vec(&h.engine).expect("encodes")).expect("decodes");
+    engine.rebuild_transients();
+    h.cmd(command);
+    let sequenced = h.log.last().expect("applied").clone();
+    let input = CommandInput::new(sequenced.clone(), None);
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    let mut reads = Vec::new();
+    while continuation.halted().is_none() {
+        let report;
+        (continuation, report) = engine.step(continuation, &input).expect("a unit");
+        reads.push(report.reads);
+    }
+    reads
+}
 
 /// `corporate_book`'s log with ticks at `ticks` last.
 fn corporate_log(n: u32, ticks: [Millis; 4]) -> Vec<engine_core::command::Sequenced> {

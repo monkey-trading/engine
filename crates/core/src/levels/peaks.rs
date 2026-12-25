@@ -173,30 +173,22 @@ impl TrailPeaks {
         Some(seq)
     }
 
-    /// Scales every price by `scale`, given its side, and leaves in place, at its price, each entry whose price it
-    /// cannot scale, which it returns as its side and `seq`: a split keeps them, so each stop still finds its entry
-    /// in every unit, until it has dropped every stop they cover, then removes them (`TrailPeaks::remove_lost`).
-    pub(crate) fn scaled_keeping(&mut self, scale: impl Fn(bool, Fixed) -> Option<Fixed>) -> Vec<(bool, u64)> {
+    /// Scales every price by `scale`, given its side. An entry whose price it cannot scale is removed
+    /// with the stops it covers, which the caller removes too, and returned as its side and `seq`.
+    pub(crate) fn scaled(&mut self, scale: impl Fn(bool, Fixed) -> Option<Fixed>) -> Vec<(bool, u64)> {
         self.check_held();
-        let mut lost = Vec::new();
+        let mut failed = Vec::new();
         for long in [true, false] {
-            for (seq, peak) in self.side_mut(long).iter_mut() {
+            let side = self.side_mut(long);
+            for (seq, peak) in std::mem::take(side) {
                 match scale(long, peak.price) {
-                    Some(price) => peak.price = price,
-                    None => lost.push((long, *seq)),
+                    Some(price) => drop(side.insert(seq, Peak { price, ..peak })),
+                    None => failed.push((long, seq, peak.stops)),
                 }
             }
         }
-        lost
-    }
-
-    /// Removes the entries `lost` names, with the stops they cover.
-    pub(crate) fn remove_lost(&mut self, lost: &[(bool, u64)]) {
-        for (long, seq) in lost {
-            if let Some(peak) = self.side_mut(*long).remove(seq) {
-                self.held = self.held.saturating_sub(peak.stops);
-            }
-        }
+        self.held -= failed.iter().map(|(_, _, stops)| stops).sum::<u32>();
+        failed.into_iter().map(|(long, seq, _)| (long, seq)).collect()
     }
 }
 
