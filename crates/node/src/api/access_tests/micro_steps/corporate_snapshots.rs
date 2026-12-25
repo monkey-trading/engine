@@ -3,11 +3,11 @@
 //! the week after. The first dividend's capture keeps its snapshot in the action's leaf; the node's next boot activates
 //! the latest version, which splits that snapshot into its holders' leaves one holder a unit, and the open pays from
 //! them. The next weekend's dividend and split capture each holder into a leaf of its own, a command between those
-//! captures and their open that finds none of the three actions left due walks them all and reads no holder's leaf,
-//! and the open reads them; `engine replay --micro-steps` runs every command again unit by unit, the activation's
+//! captures and their open that finds none of the three actions left due walks them one a unit and reads no holder's
+//! leaf, and the open reads them; `engine replay --micro-steps` runs every command again unit by unit, the activation's
 //! included; and a restart and a replay of the log reach the same root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::command::{AdminCommand, Sequenced};
 use engine_core::corporate::{Adjustment, CorporateAction};
@@ -143,7 +143,7 @@ async fn dev_scenario_corporate_snapshots_per_holder_and_the_activation_between_
     println!("    {total} commands; the activation, seq {activation}, in {} units", units[&activation]);
     assert!(units[&activation] > u64::from(HOLDERS), "the activation moves one holder a unit");
     let walked = walked_reads(&entries, quiet_seq);
-    assert_eq!(walked, (3, 0), "the quiet command walks the three actions and reads no holder's leaf");
+    assert_eq!(walked, (3, 1, 0), "the quiet command walks the three actions one a unit and reads no holder's leaf");
 
     println!("==> 10. a restart and the log's replay reach the same root");
     let restarted = boot(&mut node, &genesis, false).await;
@@ -221,15 +221,15 @@ fn commands(node: &Node) -> Vec<CommandEntry> {
 }
 
 /// The command at `seq`, run unit by unit from a replay of the commands before it: how many corporate actions its
-/// timeline walked, and how many of its reads were of a holder's leaf.
-fn walked_reads(entries: &[CommandEntry], seq: u64) -> (u64, usize) {
+/// timeline walked, the most one read of them covered, and how many of its reads were of a holder's leaf.
+fn walked_reads(entries: &[CommandEntry], seq: u64) -> (usize, u64, usize) {
     let mut engine = Engine::new();
     let before: Vec<&Sequenced> = entries.iter().map(|entry| &entry.sequenced).take_while(|s| s.seq < seq).collect();
     before.into_iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("the log applies")));
     let command = entries.iter().find(|entry| entry.sequenced.seq == seq).expect("the command");
     let (input, chunked): (CommandInput, bool) = micro_steps::input_of(command).expect("its input");
     let mut continuation = Continuation::init(seq, command.sequenced.ts, input.commitment(), chunked);
-    let (mut walked, mut holdings) = (0, 0);
+    let (mut walked, mut widest, mut holdings) = (BTreeSet::new(), 0, 0);
     while continuation.halted().is_none() {
         let report;
         (continuation, report) = engine.step(continuation, &input).expect("a unit");
@@ -238,12 +238,13 @@ fn walked_reads(entries: &[CommandEntry], seq: u64) -> (u64, usize) {
                 && read.collection == "corporate_actions"
                 && read.mode == ReadMode::Iteration
             {
-                walked = walked.max(read.entries);
+                walked.extend(read.key.clone());
+                widest = widest.max(read.entries);
             }
             holdings += usize::from(read.collection == "corporate_holdings");
         }
     }
-    (walked, holdings)
+    (walked.len(), widest, holdings)
 }
 
 /// Stops `node`'s sequencer and serves its API from one recovered from its log, as the node's next boot does: with
