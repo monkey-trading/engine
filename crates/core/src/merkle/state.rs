@@ -22,7 +22,7 @@ mod rest;
 mod touched;
 use crate::engine::{Engine, Markout};
 use crate::merkle::tree::{LeafUpdate, StateTree, TermsInput};
-use crate::merkle::{globals_key, json_hash};
+use crate::merkle::{custody_state_key, globals_key, json_hash};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 pub use touched::RootWork;
@@ -164,7 +164,7 @@ impl Engine {
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
         // From `V115` the custody state, which every root writes, as it does the remaining state.
         if let Some(hash) = self.custody_state_hash() {
-            updates.push(LeafUpdate::hashed(crate::merkle::custody_state_key(), Some(hash)));
+            updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
         updates.extend(self.notes_market_update());
         // A seq has been applied: `V9` takes effect through a sequenced `ActivateProtocol`.

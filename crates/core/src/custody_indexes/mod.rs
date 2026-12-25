@@ -13,10 +13,10 @@
 //! or queued withdrawal a unit (`build`).
 
 mod build;
-pub(crate) mod coverage;
-mod touched;
 pub(crate) use build::BuildItem;
+pub(crate) mod coverage;
 pub(crate) use coverage::{ReceiptCoverage, TermsFrontier};
+mod touched;
 pub(crate) use touched::CustodyTouched;
 
 use alloy_primitives::B256;

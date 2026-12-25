@@ -42,21 +42,6 @@ struct CustodyState<'a> {
     build: &'a Option<BuildCursor>,
 }
 
-/// The custody state leaf's key, `keccak256(abi.encodePacked(uint8(58)))`.
-pub fn custody_state_key() -> B256 {
-    keccak(&[&[CUSTODY_STATE]])
-}
-
-/// The key of a reference's or transaction reference's leaf of `kind`.
-fn text_key(kind: u8, text: &str) -> B256 {
-    keccak(&[&[kind], text.as_bytes()])
-}
-
-/// The key of an id's, start's or ticket's leaf of `kind`.
-fn number_key(kind: u8, number: u64) -> B256 {
-    keccak(&[&[kind], &number.to_be_bytes()])
-}
-
 impl Engine {
     /// The custody state leaf's value hash, from `V115`.
     pub(super) fn custody_state_hash(&self) -> Option<B256> {
@@ -97,4 +82,19 @@ impl Engine {
         );
         leaves
     }
+}
+
+/// The custody state leaf's key, `keccak256(abi.encodePacked(uint8(58)))`.
+pub fn custody_state_key() -> B256 {
+    keccak(&[&[CUSTODY_STATE]])
+}
+
+/// The key of a reference's or transaction reference's leaf of `kind`.
+fn text_key(kind: u8, text: &str) -> B256 {
+    keccak(&[&[kind], text.as_bytes()])
+}
+
+/// The key of an id's, start's or ticket's leaf of `kind`.
+fn number_key(kind: u8, number: u64) -> B256 {
+    keccak(&[&[kind], &number.to_be_bytes()])
 }

@@ -39,11 +39,7 @@ fn the_activation_builds_the_indexes_over_5000_receipts_one_a_unit() {
     let (coverage, pending) = (h.engine.custody_deposit_coverage(), h.engine.unfinalised_deposits(0, u64::MAX));
     let terms = terms(&mut h.engine);
     assert_eq!(coverage, Some(1 + RECEIPTS), "the frontier's count and every live receipt above it");
-    let activation = Sequenced {
-        seq: h.log.len() as u64,
-        ts: h.ts,
-        cmd: Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V115 }),
-    };
+    let activation = activate(&h, ProtocolVersion::V115);
     let mut stepped = decoded(&h.engine);
     let whole = h.engine.apply(&activation).expect("in sequence");
     let units = step_through(&mut stepped, &activation, None, false, true);
@@ -59,14 +55,40 @@ fn the_activation_builds_the_indexes_over_5000_receipts_one_a_unit() {
     assert_eq!(self::terms(&mut h.engine), terms, "the committed coverage gives the derived one's terms");
 }
 
+/// One activation from `V113` moves `V114`'s collections into their leaves, then builds the custody indexes, each one a
+/// unit, whole and unit by unit to the same root, and to the coverage and exit terms the derived indexes gave.
+#[test]
+fn an_activation_across_v114_moves_its_collections_then_builds_the_indexes() {
+    let mut h = populated(ProtocolVersion::V113);
+    let (coverage, terms) = (h.engine.custody_deposit_coverage(), terms(&mut h.engine));
+    let early = |reads: &[(Phase, Vec<Read>)]| -> Vec<bool> {
+        let takes_receipt =
+            |reads: &Vec<Read>| reads.iter().any(|r| r.collection == "deposits" && r.mode == ReadMode::Key);
+        reads.iter().filter(|(phase, _)| *phase == Phase::Early).map(|(_, reads)| takes_receipt(reads)).collect()
+    };
+    // `V114`'s activation alone: its own unit, then one a moved entry.
+    let alone = early(&unit_reads(&mut decoded(&h.engine), &activate(&h, ProtocolVersion::V114)));
+    assert!(alone.len() > 2 && !alone.contains(&true), "the book holds collections to move: {alone:?}");
+    let activation = activate(&h, ProtocolVersion::V115);
+    let units = early(&unit_reads(&mut decoded(&h.engine), &activation));
+    // The same units move the collections, and each later one takes a receipt, one walk over them and then another.
+    assert_eq!(units[..alone.len()], alone[..]);
+    let receipts = 1 + RECEIPTS + RECEIPTS / 9;
+    assert!(units[alone.len()..].iter().filter(|takes| **takes).count() as u64 >= 2 * receipts);
+    let mut stepped = decoded(&h.engine);
+    let whole = h.engine.apply(&activation).expect("in sequence");
+    let units = step_through(&mut stepped, &activation, None, false, true);
+    assert_eq!(units.events, whole);
+    assert_eq!(stepped.state_root(), h.engine.state_root(), "unit by unit, from rebuilt transients, to the same root");
+    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V115);
+    assert_eq!(h.engine.custody_deposit_coverage(), coverage);
+    assert_eq!(self::terms(&mut h.engine), terms, "the committed coverage gives the derived one's terms");
+}
+
 #[test]
 fn a_build_unit_reads_its_item_and_the_next() {
     let mut h = populated(ProtocolVersion::V114);
-    let activation = Sequenced {
-        seq: h.log.len() as u64,
-        ts: h.ts,
-        cmd: Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V115 }),
-    };
+    let activation = activate(&h, ProtocolVersion::V115);
     let reads = unit_reads(&mut h.engine, &activation);
     let builds: Vec<&Vec<Read>> =
         reads.iter().filter(|(phase, _)| *phase == Phase::Early).map(|(_, reads)| reads).skip(1).collect();
@@ -386,4 +408,9 @@ fn replacement_cmd(
         replacement_reversed_at_seq: None,
     };
     Command::AccessCustodyReplacement { update: Box::new(update), payer: Some(payer), evidence }
+}
+
+/// The activation of `version` as `h`'s next command.
+fn activate(h: &Harness, version: ProtocolVersion) -> Sequenced {
+    Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Admin(AdminCommand::ActivateProtocol { version }) }
 }

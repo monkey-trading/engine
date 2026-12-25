@@ -1276,8 +1276,9 @@ frontier. The trading server sequences that frontier only after every change of 
 deposits in a signed root always match the chain at that frontier. Any intermediate state between a
 reorganisation's first change and the next frontier is never committed to a signed root.
 
-The state root also commits the indexes that the deposit instructions read. Each vault deposit has
-a deposit id, which the vault assigns in order. The indexes hold the following:
+The state root also commits the indexes that deposit instructions and withdrawal approvals read.
+Each vault deposit has a deposit id, which the vault assigns in order. The indexes hold the
+following:
 
 - the receipt that holds each deposit id above the finalised frontier;
 - the receipts that still await Ethereum finality, in block order;
@@ -1287,7 +1288,11 @@ a deposit id, which the vault assigns in order. The indexes hold the following:
   receipt;
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
-A credit, a reversal or a replacement therefore reads only the index entries for its own deposit.
+A credit, a reversal or a replacement reads its own deposit's index entries. It also refreshes the
+exit terms, which reads entries for the deposit ids that no receipt holds. These are the ids that
+the instruction changes, the at most 64 that the terms name, and the ids that a receipt at a new
+highest id moves past.
+
 Anyone who checks one such instruction needs those entries, not every receipt the state holds. The
 exit terms change only with an instruction that changes a receipt or the finalised frontier.
 

@@ -61,7 +61,7 @@ pub(crate) struct Touched {
     pub(crate) corporate_refs: BTreeSet<String>,
     pub(crate) note_holdings: BTreeSet<AccountId>,
     pub(crate) note_queue: BTreeSet<u64>,
-    /// From `V114`, the committed custody indexes' keys.
+    /// From `V115`, the committed custody indexes' keys.
     pub(crate) custody: CustodyTouched,
     pub(crate) changed: Changed,
 }
@@ -86,7 +86,7 @@ impl crate::engine::Engine {
 impl crate::engine::Engine {
     /// The keys of everything changed since the last root, clearing the record.
     pub(super) fn take_touched(&mut self) -> Touched {
-        // Before `V114` the receipt coverage is derived, and no root commits what it records.
+        // Before `V115` the receipt coverage is derived, and no root commits what it records.
         if let Some(indexes) = &mut self.hot_indexes {
             indexes.coverage.forget_touched();
         }
