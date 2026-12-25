@@ -175,12 +175,21 @@ activated V90, no build older than V90 can read it.
 ### 3. Deploy the launch contracts
 
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
-account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier and its checkpoint store,
-with the checkpoint store's terms and its dispute contracts as its last two arguments; `LogHeads` for the launch vault; `OperatorSchedule`
-over the kept registry, the kept `SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule;
-`FaultProof` for the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with
-`cast compute-address`, and use the constructor values that
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. From the same
+account, deploy the exit verifier's blueprint, as step 3 there describes. Plan the addresses of the
+contracts below with `cast compute-address`. Then, from one deployer account, deploy them in this
+order:
+
+1. `Vault` on real USDC. It takes `$PQ_VERIFIER` and `$EXIT_VERIFIER_BLUEPRINT` after its signer
+   pair, and the checkpoint store's terms and its dispute contracts as its last two arguments. It
+   creates its exit verifier and its checkpoint store itself.
+2. `LogHeads` for the launch vault.
+3. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`.
+4. `ParameterVote` over the new schedule.
+5. `FaultProof` for the launch vault.
+6. `BondEscrow` for the launch vault on real USDC.
+
+Use the constructor values that
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts),
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) and
 [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) give. The
@@ -190,14 +199,16 @@ in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
 
-The launch vault takes the checkpoint store's terms as its second-to-last constructor argument, the tuple
-`(900,3600,1000,86400)` from `[vault]` in [production-deployment.toml](production-deployment.toml): the stamp
-tolerance of 900 seconds, the challenge window of 3,600 seconds, the cap of 1,000 basis points of the vault's
-USDC on payments against young checkpoints, and the 86,400 seconds a checkpoint stays young. The last argument
-is the list of dispute contracts the vault names, which holds the launch `FaultProof` alone, written
-`"[$FAULT_PROOF]"`. The fault proof's address is planned with the others, so it is known before the vault
-deploys. The vault deploys its checkpoint store at its CREATE nonce 2. Check that the store is where the node will look, which is the
-address the vault names, and that it holds the terms:
+The launch vault takes the checkpoint store's terms as its second-to-last constructor argument, the
+tuple `(900,3600,1000,86400)` from `[vault]` in
+[production-deployment.toml](production-deployment.toml): the stamp tolerance of 900 seconds, the
+challenge window of 3,600 seconds, the cap of 1,000 basis points of the vault's USDC on payments
+against young checkpoints, and the 86,400 seconds a checkpoint stays young. The last argument is the
+list of dispute contracts the vault names, which holds the launch `FaultProof` alone, written
+`"[$FAULT_PROOF]"`. The fault proof's address is planned with the others, so it is known before the
+vault deploys. The vault creates its exit verifier at its CREATE nonce 1 and its checkpoint store at
+nonce 2, where the trading server looks for the store. Check that each is at its address, that the
+vault names them, and that the store holds the terms:
 
 ```shell
 STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
@@ -207,13 +218,16 @@ cast call $STORE 'stampTolerance()(uint64)' --rpc-url $RPC
 cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
 cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
 cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
+cast compute-address $VAULT --nonce 1
+cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
 ```
 
-The first two print the same address, and the rest print 900, 3600, 1000 and 86400. The launch log's first
-release writes checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
-store. From the launch, a withdrawal or claim pays once its checkpoint's window has passed, and withdrawals and
-distribution claims against checkpoints younger than a day share the cap; nothing changes the terms after
-deployment.
+The first two print the same address, the next four print 900, 3600, 1000 and 86400, and the last
+two print the same address. The launch log's first release writes checkpoints as
+`engine.checkpoint.v3` from its first one, so the launch vault posts only to the store. From the
+launch, a withdrawal or claim pays once its checkpoint's window has passed, and withdrawals and
+distribution claims against checkpoints younger than a day share the cap; nothing changes the terms
+after deployment.
 
 Check the pairing that `setCustody` requires:
 

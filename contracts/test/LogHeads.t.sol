@@ -6,6 +6,7 @@ import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// `engine.log-head.v1` anchors: the signature vector, the newest head per epoch, the parent fence, fuzzed
 /// stale and replayed seqs, a forged signer and modified fields, another vault or chain, rotation into a
@@ -19,7 +20,7 @@ contract LogHeadsTest is GovernanceTest {
 
     function setUp() public {
         governance = _deployGovernance();
-        vault = new Vault(
+        vault = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -179,7 +180,7 @@ contract LogHeadsTest is GovernanceTest {
 
     function testRefusesAnotherVaultOrChain() public {
         bytes memory signature = sign(2, bytes32(uint256(7)), 0, bytes32(0), KEY);
-        Vault other = new Vault(
+        Vault other = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,

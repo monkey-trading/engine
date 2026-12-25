@@ -8,6 +8,7 @@ import {CheckpointStore} from "../../src/CheckpointStore.sol";
 import {PqVerifier} from "../../src/PqVerifier.sol";
 import {Vault} from "../../src/Vault.sol";
 import {VM} from "../mocks/MockPqVerifier.sol";
+import {Vaults} from "./Vaults.sol";
 
 // The stamp tolerance the vault tests deploy with: production's 15 minutes.
 uint64 constant STAMP_TOLERANCE = 15 minutes;
@@ -36,7 +37,7 @@ function newVault(
     uint64 claimWindow,
     uint64 staleAfter
 ) returns (Vault) {
-    return new Vault(
+    return Vaults.deploy(
         usdc,
         signer,
         signerPq,

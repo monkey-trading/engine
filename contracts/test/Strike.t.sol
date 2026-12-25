@@ -8,6 +8,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 import {
     CHALLENGE_WINDOW,
     checkpointTerms,
@@ -461,7 +462,7 @@ contract StrikeTest is WithdrawalTest {
     // ── Helpers ──
 
     function _deploy(address[] memory disputes) internal returns (Vault) {
-        return new Vault(
+        return Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,

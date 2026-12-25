@@ -2,7 +2,7 @@
 # Sets up one SEV-SNP guest's deployment on a local Anvil chain, as a first deployment does on a real
 # one (ops/runbooks/sev-snp-host.md, ops/runbooks/deploy-and-rollback.md):
 #   prepare   deploys a mock USDC, a timelock with a one-second delay, the ML-DSA-65 verifier, its key
-#             store and `PqVerifier`, a vault whose signer pair is a placeholder, and the MONKEY minter; writes the guest's node.toml from config/anvil.toml with real attestation,
+#             store and `PqVerifier`, the exit verifier's blueprint, a vault whose signer pair is a placeholder, and the MONKEY minter; writes the guest's node.toml from config/anvil.toml with real attestation,
 #             paths under /data and the chain reached over TLS at <rpc-host> (snp-node-config.py);
 #             has the timelock name the release (the image's launch digest and the config's
 #             SHA-256); and writes release.toml, a fresh operator key, chain.env and the data disk's
@@ -33,7 +33,7 @@ mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 # Anvil's account 0 deploys the token, the Keccak-f[1600] helper, the ML-DSA-65 verifier, the key store,
 # `PqVerifier`, the vault and the minter, and sends each guest's key blob; 1 is the placeholder signer, guardian
-# and the timelock's proposer, and 2 deploys the timelock.
+# and the timelock's proposer, and 2 deploys the timelock and the exit verifier's blueprint.
 deployer_key="$(key 0)"
 proposer_key="$(key 1)"
 proposer="$(cast wallet address --private-key "$proposer_key")"
@@ -83,7 +83,7 @@ prepare() {
   relayer_key="$(key "${RELAYER_INDEX:-3}")"
   relayer="$(cast wallet address --private-key "$relayer_key")"
 
-  echo "deploying the mock USDC, the timelock, the ML-DSA-65 verifier, the vault and the MONKEY minter on $rpc" >&2
+  echo "deploying the mock USDC, the timelock, the ML-DSA-65 verifier, the exit verifier's blueprint, the vault and the MONKEY minter on $rpc" >&2
   cd "$root/contracts"
   create() { forge create --rpc-url "$rpc" --private-key "$1" --broadcast --json "${@:2}" | jq -er .deployedTo; }
   usdc="$(create "$deployer_key" test/mocks/MockUSDC.sol:MockUSDC)"
@@ -97,9 +97,14 @@ prepare() {
   verifier="$(create "$deployer_key" src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args "$helper")"
   pq_key_store="$(create "$deployer_key" src/pq/PqKeyStore.sol:PqKeyStore --constructor-args "$helper")"
   pq_verifier="$(create "$deployer_key" src/PqVerifier.sol:PqVerifier --constructor-args "$verifier" "$pq_key_store")"
+  # The blueprint the vault creates its exit verifier from: the byte 0xfe, then `ExitVerifier`'s creation code.
+  local blueprint
+  blueprint="fe$(forge inspect src/ExitVerifier.sol:ExitVerifier bytecode | sed 's/^0x//')"
+  exit_verifier_blueprint="$(cast send --private-key "$(key 2)" --rpc-url "$rpc" --json \
+    --create "0x61$(printf '%04x' $((${#blueprint} / 2)))8061000b5f395ff3$blueprint" | jq -er .contractAddress)"
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
-    --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" "$pq_verifier" "$timelock" \
-    "$proposer" 2592000 2592000 2592000 "(900,1,10000,86400)" "[]")"
+    --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" \
+    "$pq_verifier" "$exit_verifier_blueprint" "$timelock" "$proposer" "(2592000,2592000,2592000)" "(900,1,10000,86400)" "[]")"
   # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
   # development values, not approved production parameters.
   minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000 \

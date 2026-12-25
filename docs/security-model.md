@@ -1837,6 +1837,15 @@ the vault refuses withdrawals, checkpoints and promotions until the timelock ins
 roots prove no MONKEY or USDC claim until that signer posts a checkpoint, which an exit that starts
 first rules out.
 
+The vault's exit verifier checks every proof that the vault pays on. The exit verifier also values
+the exit's claims. The vault creates the exit verifier in the vault's own constructor. The creation
+code comes from a separate contract, the exit verifier's blueprint. The blueprint's code is a marker
+byte followed by that creation code.
+
+Before it creates the exit verifier, the vault checks the blueprint's code against a hash that the
+vault's own code fixes. So the exit verifier runs the code built with the vault, starts with no
+registered claims and serves only that vault. Nothing changes the exit verifier after deployment.
+
 Known limits:
 
 - The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install

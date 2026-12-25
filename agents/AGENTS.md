@@ -1226,9 +1226,16 @@ an index: load only the rule whose hint matches the current action.
   `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode
   prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas, which the
   contracts job holds the tests to (`FORGE_SNAPSHOT_CHECK`).
-  The constructor takes the token, the signer pair, its `PqVerifier`, an existing OpenZeppelin timelock
-  with a nonzero delay, the guardian, the exit timings below and the stamp tolerance (60 s to 30 days, 900 in
-  production); `claimRoot` gives the root of any recorded
+  The constructor takes the token, the signer pair, its `PqVerifier`, the exit verifier's blueprint, an existing
+  OpenZeppelin timelock with a nonzero delay, the guardian, the exit timings below as one static triple
+  (`Vault.ExitTimes`, so the arguments decode within the legacy pipeline's stack) and the stamp tolerance (60 s to
+  30 days, 900 in production); it creates its `ExitVerifier` at its CREATE nonce 1 from the blueprint's code, the
+  byte 0xfe and the verifier's creation code, whose hash it pins (`EXIT_VERIFIER_BLUEPRINT_CODEHASH`, a file-level
+  constant `test/ExitVerifierBlueprint.t.sol` holds to the build; `WrongExitVerifierBlueprint`), so its initcode,
+  which holds its store's, stays within EIP-3860 with its arguments appended; the tests put the blueprint in place by
+  a cheatcode (`test/helpers/Vaults.sol`), the scenarios deploy it through
+  `checkpoints::scenario::exit_verifier_blueprint` and the scripts through `dev-pq-stack.sh`'s
+  `deploy_exit_verifier_blueprint`; `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,
   MONKEY's only minter for good, takes the timelock, the engine's initial MONKEY emission period
   budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys, and the emission schedule's start in seconds:
@@ -1862,8 +1869,9 @@ an index: load only the rule whose hint matches the current action.
   left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
   tests it on a scratch repository and `release.yaml`'s draft-release step with `gh` stubbed;
-  `dev-pq-stack.sh`, sourced by the Anvil scenarios that deploy a vault, which deploys the ML-DSA-65 stack before it
-  (the node's scenario tests do so through `test_support::pq_stack`);
+  `dev-pq-stack.sh`, sourced by the Anvil scenarios that deploy a vault, which deploys the ML-DSA-65 stack and the
+  exit verifier's blueprint (`deploy_exit_verifier_blueprint`) before it (the node's scenario tests do so through
+  `test_support::pq_stack` and `checkpoints::scenario::exit_verifier_blueprint`);
   `dev-vault-deposits.sh`, the vault deposit and RPC quorum dev scenarios on Anvil, with
   `dev-rpc-proxy.py` providing three local fault-injection endpoints and `dev-alert-audit.py`
   judging its node log's alerts (a provider Warning, or a missed Roughtime round's `trusted_time_no_sample`, that clears within a bounded window passes); `dev-metrics-alerts.sh`,

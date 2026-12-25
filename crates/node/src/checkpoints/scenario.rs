@@ -5,6 +5,8 @@
 use crate::checkpoints::Health;
 mod anvil;
 pub(crate) use anvil::Anvil;
+mod exit_verifier;
+pub(crate) use exit_verifier::{assert_placed, blueprint_deployer, blueprint_initcode, exit_verifier_blueprint};
 mod pq;
 pub(crate) use pq::{deploy_pq, deploy_pq_with_store, store_key};
 mod source;
@@ -88,9 +90,11 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let terms = crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
     // The exit timings, a static tuple, encode inline as the flat arguments do; the vault names no dispute contract.
     let exit = (exit_period, claim_window, stale_after);
-    let args =
-        (token, signer, signer_pq, pq_verifier, governance, relayer, exit, terms, NO_DISPUTES).abi_encode_params();
+    let blueprint = exit_verifier_blueprint(&provider).await;
+    let args = (token, signer, signer_pq, pq_verifier, blueprint, governance, relayer, exit, terms, NO_DISPUTES)
+        .abi_encode_params();
     let vault = deploy(&provider, relayer, "Vault.sol/Vault.json", &args).await;
+    assert_placed(&provider, vault).await;
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) };
     let section: CheckpointSection = toml::from_str(&format!(
         "rpc_url = {url:?}\nrelayer = '{checkpoint_relayer:#x}'\nretry_interval = '40ms'\nrpc_timeout = '2s'"
