@@ -70,6 +70,9 @@ pub use limits::{
 pub const MIN_HOLD_MS: Millis = 60_000;
 /// The UTC days of sequenced time counted volume is kept for, the current one included.
 pub const WINDOW_DAYS: usize = 30;
+/// The most days an account's volume book holds: a catch-up keeps the window ending on its boundary's day, then counts
+/// a close-out on its command's later day, up to `MAX_CATCH_UP_BOUNDARIES` daily rollovers on.
+pub const MAX_VOLUME_DAYS: usize = WINDOW_DAYS + crate::corporate::MAX_CATCH_UP_BOUNDARIES + 2;
 /// A UTC day of sequenced time.
 pub const DAY_MS: Millis = 24 * 60 * 60 * 1000;
 /// The most tiers a table may hold.

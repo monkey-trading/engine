@@ -20,7 +20,7 @@ use crate::carry::MAX_CARRY_ENTRIES;
 use crate::command::MAX_MULTI_LEGS;
 use crate::governance::MAX_RESTRICTIONS;
 use crate::holding_fee::MAX_CURVE_POINTS;
-use crate::house_loss::{SLOT_MS, WINDOW_MS as LOSS_WINDOW_MS};
+use crate::house_loss::MAX_SLOTS;
 use crate::levels::MAX_PEAKS_PER_SIDE;
 use crate::market::MAX_LISTED_MARKETS;
 use crate::notes::MAX_BOOSTS;
@@ -30,7 +30,7 @@ use crate::session_keys::MAX_SESSION_KEYS_PER_ACCOUNT;
 use crate::stress::MAX_MOVE_BUCKETS;
 use crate::toxicity::{GRID_MS, WINDOW_MS as MARKOUT_WINDOW_MS};
 use crate::turns::MAX_SET_MEMBERS;
-use crate::volume_tier::{MAX_CLOSING_LOTS, MAX_OPENING_LOTS, MAX_VOLUME_TIERS, WINDOW_DAYS};
+use crate::volume_tier::{MAX_CLOSING_LOTS, MAX_OPENING_LOTS, MAX_VOLUME_DAYS, MAX_VOLUME_TIERS};
 
 /// A map key of a `u32`, written as its decimal digits in quotes.
 const KEY_U32: usize = 12;
@@ -44,8 +44,6 @@ const KEY_HASH: usize = 68;
 const KEY_DATE: usize = 15;
 /// The proof siblings of a key: one a level of the tree.
 const SIBLINGS: usize = 256;
-/// The house loss's 15-minute slots over its trailing day, and the one it opens.
-const LOSS_SLOTS: usize = (LOSS_WINDOW_MS / SLOT_MS) as usize + 1;
 /// A market's markout spread history: a square each grid point over its window, and the window's start.
 const MARKOUT_SQUARES: usize = (MARKOUT_WINDOW_MS / GRID_MS) as usize + 1;
 /// A volatility level's history: the levels set in the last hour, five seconds apart at the least, and the one in
@@ -273,7 +271,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("RotationSet", "noticed"), &[Entries { most: MAX_SET_MEMBERS, key: KEY_ACCOUNT }]),
     // An account's leaves.
     (("AccountSessionKeys", "keys"), &[Entries { most: MAX_SESSION_KEYS_PER_ACCOUNT, key: KEY_ACCOUNT }]),
-    (("AccountVolume", "days"), &[Items(WINDOW_DAYS)]),
+    (("AccountVolume", "days"), &[Items(MAX_VOLUME_DAYS)]),
     (("AccountVolume", "opening"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }, Items(MAX_OPENING_LOTS)]),
     (("AccountVolume", "closing"), &[Items(MAX_CLOSING_LOTS)]),
     (("Award", "advisory"), &[Bound::Bytes(MAX_ADVISORY_CHARS)]),
@@ -289,7 +287,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("BinaryUnderlying", "hour_factor_bps"), &[Items(MAX_HOUR_FACTORS)]),
     (("Engine", "options"), OPTION_SURFACES),
     (("Globals", "options"), OPTION_SURFACES),
-    (("HouseLoss", "slots"), &[Items(LOSS_SLOTS)]),
+    (("HouseLoss", "slots"), &[Items(MAX_SLOTS)]),
     (("HouseLoss", "unpriced_dividends"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }]),
     (("StressState", "move_window"), &[Items(MAX_MOVE_BUCKETS)]),
     (("MarkoutSpread", "squares"), &[Items(MARKOUT_SQUARES)]),

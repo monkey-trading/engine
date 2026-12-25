@@ -1,7 +1,10 @@
 //! `V114`'s activation moving the collections that take leaves of their own (`merkle::relaid`) one entry a unit, in
 //! the order of their `Relaid` keys: each collection in turn, each by its key. The engine keeps the last entry moved,
-//! which the remaining-state leaf commits, and finds the next from it with a lookup in that entry's collection, so no
-//! unit reads more of the state than the entry it moves and its neighbour.
+//! which the remaining-state leaf commits, and finds the next from it with a lookup in that entry's collection, so a
+//! unit reads the entry it moves and its neighbour. Two collections are not kept in their keys' order, and a unit scans
+//! them whole: the binary underlyings' launch terms, one for each underlying the parameters have named, which only a
+//! listed market can be from `V114`, and the changes waiting out their notice, at most
+//! `governance::MAX_PENDING_CHANGES`.
 
 use std::ops::Bound::{self, Excluded, Unbounded};
 
@@ -143,8 +146,10 @@ impl Engine {
         match (collection, after) {
             (Collection::Elections, after) => {
                 let after = after.map(|after| if let Relaid::Election(epoch) = after { epoch } else { unreachable!() });
-                least_past(self.operator_election.waiting.iter().map(|election| election.epoch), after)
-                    .map(Relaid::Election)
+                // The waiting elections' epochs rise strictly, as each is mirrored after the last.
+                let waiting = &self.operator_election.waiting;
+                let at = waiting.partition_point(|election| after.is_some_and(|after| election.epoch <= after));
+                waiting.get(at).map(|election| Relaid::Election(election.epoch))
             }
             (Collection::Sets, after) => {
                 let key = if let Some(Relaid::RotationSet(set)) = after { Some(set) } else { None };

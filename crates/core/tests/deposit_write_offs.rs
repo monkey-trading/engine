@@ -28,9 +28,11 @@ use reorg::{V83, credit, credited_deposits, moved, moves, receipt, rejected, reo
 
 /// The second of `credited_deposits`' clients, flat after closing its long at a loss, its deposit
 /// reversed at the head: the write-off the reversal charged the house, and its cash and the house's
-/// before the reversal.
+/// before the reversal. From `V114`, where each reversed deposit has a leaf of its own, every command from the close
+/// on checks the root the engine keeps against a tree built afresh.
 fn reversed_at_a_loss(version: ProtocolVersion) -> (Harness, Client, DepositReceipt, Fixed, (Fixed, Fixed)) {
     let (mut h, [_, second], [_, second_old]) = credited_deposits(version, true);
+    h.fresh_roots = version >= ProtocolVersion::V114;
     let sold = trade(&mut h, &second, BTC, Side::Sell, "0.05", "97000");
     assert_eq!(fills(&sold).len(), 1, "{sold:?}");
     let before = (h.balance(second.account), h.engine.house_cash());
@@ -194,9 +196,22 @@ fn a_credit_of_the_same_transaction_for_another_account_repays_nothing() {
 
 #[test]
 fn a_write_off_after_an_untradeable_market_reopens_is_repaid_too() {
-    // The second client's deposit reverses while BTC has no price, so its long cannot close out; the
-    // write-off comes with the next price, and the deposit's return repays it.
-    let (mut h, [_, second], [_, second_old]) = credited_deposits(V83, true);
+    write_off_after_reopening(V83);
+}
+
+/// From `V114`, the write-off counted in a later command than its deposit's keep rewrites the deposit's leaf in the
+/// tree the engine keeps, as a tree built afresh holds it.
+#[test]
+fn from_v114_a_write_off_after_its_keep_rewrites_the_kept_leaf() {
+    write_off_after_reopening(ProtocolVersion::LATEST);
+}
+
+/// The second client's deposit reverses while BTC has no price, so its long cannot close out; the write-off comes with
+/// the next price, and the deposit's return repays it. From `V114` every command from the reversal on checks the kept
+/// root against a tree built afresh.
+fn write_off_after_reopening(version: ProtocolVersion) {
+    let (mut h, [_, second], [_, second_old]) = credited_deposits(version, true);
+    h.fresh_roots = version >= ProtocolVersion::V114;
     let house = h.engine.house_cash();
     h.advance(10 * 60 * 1000);
     h.cmd(Command::Tick);
@@ -310,9 +325,9 @@ fn a_reversed_deposit_record_is_committed_incrementally_as_a_rebuild_commits_it(
 
 #[test]
 fn from_v114_each_reversed_deposit_has_a_leaf_kept_as_a_rebuild_keeps_it() {
+    // The record is kept and its write-off counted with the tree built before the reversal.
     let (mut h, second, second_old, written_off, _) = reversed_at_a_loss(ProtocolVersion::LATEST);
-    h.fresh_roots = true;
-    h.assert_fresh_root("kept and counted");
+    assert!(h.fresh_roots);
     // The same deposit waits on its screening, and the retry, which names its receipt's reference, credits it, repays
     // the write-off and releases the record.
     let again = waiting(&mut h, &second, &second_old);
@@ -363,11 +378,24 @@ fn a_deposit_reversed_after_a_write_off_repays_none_of_it() {
 
 #[test]
 fn a_write_off_while_two_deposits_are_missing_is_repaid_once_by_whichever_returns_first() {
-    // A client's two deposits of 1,000 USDC are dropped one after the other, and the second drop leaves
-    // it below zero. Either deposit's presence would have prevented the write-off, so whichever the chain
-    // includes again first repays all of it, and the other then repays nothing.
+    two_deposits_missing(V83);
+}
+
+/// From `V114`, releasing the earlier of two kept deposits moves the later one down a leaf in the tree the engine
+/// keeps, as a tree built afresh holds it.
+#[test]
+fn from_v114_releasing_an_earlier_kept_deposit_moves_the_later_one_down_a_leaf() {
+    two_deposits_missing(ProtocolVersion::LATEST);
+}
+
+/// A client's two deposits of 1,000 USDC are dropped one after the other, and the second drop leaves it below zero.
+/// Either deposit's presence would have prevented the write-off, so whichever the chain includes again first repays
+/// all of it, and the other then repays nothing. From `V114` every command from the first credit on checks the kept
+/// root against a tree built afresh.
+fn two_deposits_missing(version: ProtocolVersion) {
     for later_first in [true, false] {
-        let (mut h, _, _) = credited_deposits(V83, false);
+        let (mut h, _, _) = credited_deposits(version, false);
+        h.fresh_roots = version >= ProtocolVersion::V114;
         let client = Client::new(0x5d);
         attest(&mut h, &client);
         let deposits = [

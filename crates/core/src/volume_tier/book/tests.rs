@@ -1,5 +1,5 @@
 use super::*;
-use crate::volume_tier::DAY_MS;
+use crate::volume_tier::{DAY_MS, MAX_VOLUME_DAYS};
 
 /// Noon on day 100.
 const NOON: Millis = 100 * DAY_MS + DAY_MS / 2;
@@ -268,6 +268,22 @@ fn a_days_volume_saturates_rather_than_overflowing() {
     count(&mut days, 1, Fixed::from_raw(i128::MAX - 1));
     count(&mut days, 1, usd("5"));
     assert_eq!(days[0].volume, Fixed::from_raw(i128::MAX));
+}
+
+/// A catch-up keeps the window that ends on its boundary's day and then counts a close-out on its command's later
+/// day, so the book holds more than `WINDOW_DAYS` days.
+#[test]
+fn a_catch_up_holds_more_days_than_the_window() {
+    let mut volume = AccountVolume::default();
+    (100..130).for_each(|day| count(&mut volume.days, day, usd("1")));
+    let boundary = 129 * DAY_MS + DAY_MS / 2;
+    let stamp = boundary + 3 * DAY_MS;
+    volume.settle(stamp, boundary, None);
+    // The close-out counts on the command's day, after the settlement (`Engine::count_volume`).
+    count(&mut volume.days, day_of(stamp), usd("1"));
+    assert_eq!(volume.days.len(), WINDOW_DAYS + 1);
+    assert_eq!((volume.days[0].day, volume.days[WINDOW_DAYS].day), (100, 132));
+    assert!(volume.days.len() <= MAX_VOLUME_DAYS, "within the bound the leaf's size takes");
 }
 
 // ── Helpers ──

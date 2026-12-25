@@ -136,12 +136,12 @@ fn is_zero_id(id: &u32) -> bool {
     *id == 0
 }
 
-/// The entries of `map` whose key has not `moved`.
-fn kept<K: Ord + Copy, V>(map: &BTreeMap<K, V>, moved: impl Fn(&K) -> bool) -> BTreeMap<K, &V> {
-    map.iter().filter(|(key, _)| !moved(key)).map(|(key, value)| (*key, value)).collect()
-}
-
 impl Engine {
+    /// The entries of one of a market's bounds maps that `V114`'s activation has still to move into the market's leaf.
+    fn kept<'a, V>(&self, map: &'a BTreeMap<MarketId, V>) -> BTreeMap<MarketId, &'a V> {
+        self.unmoved(map.iter(), |(market, _)| Relaid::MarketBounds(**market)).map(|(market, v)| (*market, v)).collect()
+    }
+
     /// Staking's part of the remaining-state leaf.
     pub(in crate::merkle::state) fn staking_part(&self) -> Part<'_, Option<Staking>, Option<StakingRest<'_>>> {
         let whole = &self.staking;
@@ -150,13 +150,10 @@ impl Engine {
         };
         let office = staking.office.as_ref().map(|office| OfficeRest {
             since: office.since,
-            served: (office.served.iter())
-                .filter(|(id, _)| !self.is_relaid(Relaid::Served(**id)))
+            served: (self.unmoved(office.served.iter(), |(id, _)| Relaid::Served(**id)))
                 .map(|(id, ms)| (*id, *ms))
                 .collect(),
-            later: (0..)
-                .zip(&office.later)
-                .filter(|(at, _)| !self.is_relaid(Relaid::Stint(*at)))
+            later: (self.unmoved((0..).zip(&office.later), |(at, _)| Relaid::Stint(*at)))
                 .map(|(_, stint)| stint)
                 .collect(),
             inherited_to: office.inherited_to,
@@ -183,15 +180,12 @@ impl Engine {
         }
         let launch = whole.launch.as_ref().map(|launch| LaunchRest {
             price_tick_bps: launch.price_tick_bps,
-            underlyings: (launch.underlyings.iter())
-                .filter(|terms| !self.is_relaid(Relaid::Launch(terms.market)))
-                .collect(),
+            underlyings: self.unmoved(launch.underlyings.iter(), |terms| Relaid::Launch(terms.market)).collect(),
         });
         let rest = BinaryBookRest {
             next_offset: whole.next_offset,
             levels: &whole.levels,
-            models: (whole.models.iter())
-                .filter(|(id, _)| !self.is_relaid(Relaid::Model(**id)))
+            models: (self.unmoved(whole.models.iter(), |(id, _)| Relaid::Model(**id)))
                 .map(|(id, model)| (*id, model))
                 .collect(),
             next_model: whole.next_model,
@@ -217,16 +211,15 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V114 {
             return Part { form: Form::Whole(whole), empty: whole.is_default() };
         }
-        let gone = |market: &MarketId| self.is_relaid(Relaid::MarketBounds(*market));
         let rest = OperatorBoundsRest {
             launch: &whole.launch,
             notice: &whole.notice,
             rotation: &whole.rotation,
             rotations: whole.rotations,
             global_floor_set_at: whole.global_floor_set_at,
-            markups: kept(&whole.markups, gone),
-            launch_bands: kept(&whole.launch_bands, gone),
-            proposed_listings: kept(&whole.proposed_listings, gone),
+            markups: self.kept(&whole.markups),
+            launch_bands: self.kept(&whole.launch_bands),
+            proposed_listings: self.kept(&whole.proposed_listings),
             launch_score_tiers: &whole.launch_score_tiers,
             launch_curve: &whole.launch_curve,
             launch_volume_tiers: &whole.launch_volume_tiers,
