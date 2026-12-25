@@ -4,6 +4,8 @@
 
 use std::cell::OnceCell;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::account::{Account, Position};
 use crate::engine::{Engine, MarketState};
@@ -36,12 +38,25 @@ pub(crate) struct MarginAfter {
 
 /// What a booked leg of a multi-leg order leaves for the margin check: its market, the index and FX index
 /// its fill priced at, and whether it grew the account's position there.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LegFill {
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LegFill {
     pub(super) market: MarketId,
     pub(super) mid: Fixed,
     pub(super) fx: Option<Fixed>,
     pub(super) increases: bool,
+}
+
+impl LegFill {
+    /// Whether this is a leg in `market` priced at an index within the input bound, and at an FX index within it
+    /// exactly when the market `converts` at one.
+    pub(crate) fn fits(&self, market: MarketId, converts: bool) -> bool {
+        let fx_fits = match self.fx {
+            Some(fx) => converts && fx.is_valid_input(),
+            None => !converts,
+        };
+        self.market == market && self.mid.is_valid_input() && fx_fits
+    }
 }
 
 impl HouseTotals {

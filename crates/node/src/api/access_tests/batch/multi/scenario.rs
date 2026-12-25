@@ -152,6 +152,7 @@ async fn dev_scenario_a_multi_leg_order_fills_every_leg_or_none() {
     // 6. The public log replays to the same state, and a restart recovers the root it replays to.
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let live = standing(&node, a_id).await.0;
     assert_eq!(replayed.accounts()[&a_id], live);

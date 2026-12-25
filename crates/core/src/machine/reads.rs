@@ -1,6 +1,7 @@
 //! The state a micro-step's unit reads: each read of the engine's committed keyed collections, with how it read, which
 //! the witness a unit's proof needs follows from. An account's own parts are read through its key. The derived indexes
-//! record nothing: a step rebuilds them from the accounts its witness lists (`classes`).
+//! record nothing: a step rebuilds them from the accounts its witness lists (`classes`), and their upkeep within a
+//! unit runs untracked (`Engine::untracked`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,6 +105,18 @@ impl Engine {
             logs.extend([("note_holdings", notes.holdings.read_log()), ("note_queue", notes.queue.read_log())]);
         }
         logs
+    }
+
+    /// Runs `upkeep`, the upkeep of a derived index, with no read recorded: a micro-step's proof rebuilds the derived
+    /// indexes from the accounts it lists, so what keeping them reads is no read of the unit's.
+    pub(crate) fn untracked<R>(&mut self, upkeep: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.accounts.read_log().recording() {
+            return upkeep(self);
+        }
+        self.read_logs().iter().for_each(|(_, log)| log.set_recording(false));
+        let kept = upkeep(self);
+        self.read_logs().iter().for_each(|(_, log)| log.set_recording(true));
+        kept
     }
 
     /// Starts recording the reads of every keyed collection, for one unit.

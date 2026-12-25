@@ -318,6 +318,11 @@ impl Engine {
 
     /// Restores transient indexes from authoritative state once after construction or recovery.
     pub(crate) fn ensure_hot_indexes(&mut self) {
+        self.untracked(Self::ensure_hot_indexes_upkeep);
+    }
+
+    /// `ensure_hot_indexes`'s work, which runs untracked.
+    fn ensure_hot_indexes_upkeep(&mut self) {
         if self.hot_indexes.is_none() {
             self.hot_indexes = Some(self.build_hot_indexes());
             self.index_all_levels();

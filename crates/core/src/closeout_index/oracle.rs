@@ -8,9 +8,10 @@ use crate::Fixed;
 use crate::account::{Account, Position};
 use crate::closeout_index::valuation::Valuation;
 use crate::closeout_index::{Noted, Standing};
+use crate::command::OrderKind;
 use crate::engine::Engine;
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MarketId, Millis};
+use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
 
 /// How an engine's close-out checks run under test.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +54,15 @@ pub struct CloseoutCoverage {
     pub skipped_calls: u64,
     /// Accounts a check site named below their level with nothing that can trade, under `verify`.
     pub below_untradeable: u64,
+    /// Level rounds whose candidates were checked against every holder of a level or trail in their market, and
+    /// the levels and trails among them a full check found reached, under `verify`.
+    pub level_rounds: u64,
+    pub levels_reached: u64,
+    pub trails_reached: u64,
+    /// Resting-order walks whose triggered orders were checked against every resting order in their market, and
+    /// the orders a full check found triggered, under `verify`.
+    pub trigger_walks: u64,
+    pub orders_triggered: u64,
 }
 
 /// Each other account's balance and positions, and each listed market's valuation.
@@ -122,6 +132,67 @@ impl Engine {
         let coverage = &mut self.closeout_index.coverage;
         coverage.skipped_calls += (full.len() - named.len()) as u64;
         coverage.below_untradeable += untradeable as u64;
+    }
+
+    /// Under `verify`, checks a level round's `candidates` in `market` at index mid `mid` against every account
+    /// holding a level or a trail there: each candidate holds one, and every one whose closing price reaches it is a
+    /// candidate, so the level index leaves out no level a full check would fire.
+    pub(crate) fn oracle_level_round(&mut self, market: MarketId, mid: Fixed, candidates: &[AccountId]) {
+        if !self.closeout_index.oracle.verify {
+            return;
+        }
+        let holders: Vec<(AccountId, bool)> = self
+            .accounts
+            .iter()
+            .filter_map(|(id, acct)| acct.levels.get(&market).map(|levels| (*id, levels.trail.is_some())))
+            .collect();
+        assert!(
+            candidates.iter().all(|account| holders.iter().any(|(holder, _)| holder == account)),
+            "a level candidate in market {market} holds no level there"
+        );
+        let mut reached = (0, 0);
+        for (account, trail) in holders {
+            if self.reached_level(account, market).is_none() {
+                continue;
+            }
+            assert!(candidates.contains(&account), "the level index left out {account:?}'s reached level at {mid:?}");
+            if trail { reached.1 += 1 } else { reached.0 += 1 }
+        }
+        let coverage = &mut self.closeout_index.coverage;
+        coverage.level_rounds += 1;
+        coverage.levels_reached += reached.0;
+        coverage.trails_reached += reached.1;
+    }
+
+    /// Under `verify`, checks the orders the trigger index finds triggered in `market` at index mid `mid`,
+    /// `triggered`, against a full scan of every resting order there: exactly the stops whose price the mid reaches
+    /// and, from `V74`, the limits whose key at the market's least fill rate it reaches (`hot_indexes::reach`), in
+    /// order id order.
+    pub(crate) fn oracle_triggers(&mut self, market: MarketId, mid: Fixed, triggered: &[(OrderId, AccountId)]) {
+        if !self.closeout_index.oracle.verify {
+            return;
+        }
+        let rate = self.least_fill_rate(market);
+        let reached = |order: &crate::account::RestingOrder| match (order.kind, order.side) {
+            (OrderKind::Limit { price }, Side::Buy) => mid <= crate::hot_indexes::reach(price, Side::Buy, rate),
+            (OrderKind::Limit { price }, Side::Sell) => mid >= crate::hot_indexes::reach(price, Side::Sell, rate),
+            (OrderKind::Stop { price }, Side::Buy) => mid >= price,
+            (OrderKind::Stop { price }, Side::Sell) => mid <= price,
+            (OrderKind::Market { .. }, _) => false,
+        };
+        let mut full: Vec<(OrderId, AccountId)> = self
+            .accounts
+            .iter()
+            .flat_map(|(account, acct)| {
+                let in_market = acct.orders.values().filter(|order| order.market == market && reached(order));
+                in_market.map(|order| (order.order_id, *account))
+            })
+            .collect();
+        full.sort_unstable();
+        assert_eq!(triggered, full, "the trigger index's orders in market {market} at {mid:?} are not the full scan's");
+        let coverage = &mut self.closeout_index.coverage;
+        coverage.trigger_walks += 1;
+        coverage.orders_triggered += full.len() as u64;
     }
 
     /// Under `verify`, checks a weekend gap's close-out over `closing` at `at` acts on `candidates`

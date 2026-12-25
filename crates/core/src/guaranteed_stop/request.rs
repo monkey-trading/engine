@@ -1,5 +1,7 @@
 //! Setting a guaranteed stop: what an order or a levels request may flag, and what it is checked against.
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::account::Position;
 use crate::command::{OrderKind, OrderRequest};
@@ -14,7 +16,8 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
 
 /// The stop loss an order names, and whether it guarantees it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NamedStop {
     pub(crate) level: Fixed,
     pub(crate) guaranteed: bool,

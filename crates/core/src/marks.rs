@@ -1,23 +1,67 @@
 //! Venue prices and marks: storing a market's quotes, and marking it and the markets that convert
-//! at its index from them.
+//! at its index from them. What the marks set off, a market's guaranteed stops, resting orders, levels and
+//! close-outs, runs as a task (`Indices`), one market's walk after another.
+
+use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::bounds::{MAX_QUOTE_SOURCES, check_quotes};
+use crate::closeout::{CloseoutWalk, Site};
 use crate::corporate::Adjustment;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::execution::RestingWalk;
+use crate::levels::LevelRound;
+use crate::machine::work::{Outcome, Step, Task};
 use crate::market::QuoteCurrency;
+use crate::pre_open::Reopening;
 use crate::price::{Index, MAX_QUOTE_LEAD_MS, SourceQuote};
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
+/// What new marks set off, under way: the markets marked, in the order they were, each with its index mid, and those
+/// whose close-outs the marks call for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Indices {
+    pub(crate) marked: Vec<(MarketId, Fixed)>,
+    pub(crate) closeouts: Vec<MarketId>,
+    pub(crate) stage: IndicesStage,
+    /// The market of its stage it is at.
+    #[serde(default)]
+    pub(crate) at: usize,
+}
+
+/// Which of the marks' consequences is under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum IndicesStage {
+    Guarantees,
+    Derived,
+    Triggers(MarketStep),
+    Closeouts,
+}
+
+/// Where one marked market's triggers are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MarketStep {
+    Begin,
+    Resting,
+    Levels,
+    Done,
+}
+
 impl Engine {
     /// Before `V12`, stores venue quotes, then marks the market from them (`reprice`). From `V12`,
     /// `apply` stores them and brings every market to the sequenced time instead.
-    pub(crate) fn on_prices(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Events) {
-        if self.store_quotes(market_id, quotes, events) {
-            self.reprice(market_id, events);
-        }
+    pub(crate) fn on_prices(
+        &mut self,
+        market_id: MarketId,
+        quotes: &[SourceQuote],
+        events: &mut Events,
+    ) -> Option<Task> {
+        if self.store_quotes(market_id, quotes, events) { self.reprice(market_id, events) } else { None }
     }
 
     /// Stores venue quotes, refusing one by one the malformed ones, those stamped more than
@@ -130,15 +174,15 @@ impl Engine {
     }
 
     /// Marks a market from its stored quotes, as a price update does: if it is open with a valid
-    /// index, processes it at that index (`process_indices`).
-    pub(crate) fn reprice(&mut self, market_id: MarketId, events: &mut Events) {
+    /// index, processes it at that index (`process_indices`), whose consequences the task it gives runs.
+    pub(crate) fn reprice(&mut self, market_id: MarketId, events: &mut Events) -> Option<Task> {
         self.refresh_session(market_id, events);
         let market = &self.markets[&market_id];
         if !market.open || self.params.is_none() {
-            return;
+            return None;
         }
-        let Ok(index) = market.index(self.now) else { return };
-        self.process_indices(&[(market_id, index)], events);
+        let index = market.index(self.now).ok()?;
+        Some(Task::Indices(self.process_indices(&[(market_id, index)], events)))
     }
 
     /// From `V12`, brings every market to the sequenced time: refreshes every session, then
@@ -150,6 +194,13 @@ impl Engine {
     /// futures roll first where a roll is due. Its cost per command grows with the listed markets,
     /// which only operator commands add.
     pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Events) {
+        let indices = self.begin_advance(priced, events);
+        self.run_task(Task::Indices(indices), events);
+    }
+
+    /// `advance_markets` up to the marks: every session refreshed, futures rolled, reopenings opened and every
+    /// changed market marked, with what the marks set off left to the task it gives.
+    pub(crate) fn begin_advance(&mut self, priced: &[MarketId], events: &mut Events) -> Indices {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {
             self.roll_futures(events);
@@ -169,7 +220,7 @@ impl Engine {
                 index.map(|index| (market_id, index))
             })
             .collect();
-        self.process_indices(&changed, events);
+        self.process_indices(&changed, events)
     }
 
     /// The index a fill in the market would use at the sequenced time, from its own quotes, or
@@ -203,8 +254,9 @@ impl Engine {
     /// moved and that has a price from its own quotes, takes its mark, unless its FX market has no
     /// price. Each step runs over every market before the next: only once every mark is set does
     /// each marked market update its stress (before `V13`), then trigger its resting orders and, from
-    /// `V79`, its levels, and then close-outs run in every market whose value moved.
-    fn process_indices(&mut self, indices: &[(MarketId, Index)], events: &mut Events) {
+    /// `V79`, its levels, and then close-outs run in every market whose value moved: the task it gives,
+    /// run as `Engine::step_indices` says.
+    fn process_indices(&mut self, indices: &[(MarketId, Index)], events: &mut Events) -> Indices {
         let ids: Vec<MarketId> = indices.iter().map(|(id, _)| *id).collect();
         // The markets each index converts, apart from the FX market itself: those outside `indices`
         // are marked below from their own quotes, and those in it already have their index.
@@ -242,46 +294,82 @@ impl Engine {
                 self.update_stress(*id, index.mid, index.divergence_bps, events);
             }
         }
-        // From `V103` every marked market's guaranteed stops settle before any market's resting orders are checked, so
-        // a knock-out's level fires before an order of its underlying, which could not otherwise see the knock-out
-        // closed at its level, is judged against its marked loss.
-        let guarantees_first = self.protocol_version >= ProtocolVersion::V103;
-        if guarantees_first {
-            for (id, _) in &marked {
-                if !self.markets[id].guaranteed_notional.is_zero() {
-                    self.trigger_levels_of(*id, true, events);
-                }
-            }
-        }
-        if self.protocol_version >= ProtocolVersion::V104 {
-            for (id, index) in &marked {
-                self.mark_options(*id, index.mid, None);
-            }
-        }
-        if self.protocol_version >= ProtocolVersion::V107 {
-            for (id, _) in &marked {
-                self.mark_binaries(*id);
-            }
-        }
-        for (id, _) in &marked {
-            // From `V112` a market whose pre-open window has ended reopens at its index (`pre_open`).
-            if self.reopens(*id) {
-                self.reopen(*id, events);
-                continue;
-            }
-            let guarded =
-                self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero();
-            if guarded && !guarantees_first {
-                self.trigger_levels_of(*id, true, events);
-            }
-            self.trigger_resting(*id, events);
-            self.trigger_levels(*id, events);
-        }
         // A new FX mark moves the USD value of every market that took it, marked or not.
         let moved = |id: &MarketId| marked.iter().any(|(m, _)| m == id) || fx_moved.contains(id);
         let closeouts: Vec<MarketId> = ids.iter().copied().filter(moved).chain(dependents.iter().copied()).collect();
-        for market_id in closeouts {
-            self.check_closeouts(market_id, events);
+        let marked = marked.into_iter().map(|(id, index)| (id, index.mid)).collect();
+        Indices { marked, closeouts, stage: IndicesStage::Guarantees, at: 0 }
+    }
+
+    /// One step of what new marks set off. From `V103` every marked market's guaranteed stops settle before any
+    /// market's resting orders are checked, so a knock-out's level fires before an order of its underlying, which
+    /// could not otherwise see the knock-out closed at its level, is judged against its marked loss. Then each
+    /// marked market's derived marks, from `V104` its option series' and from `V107` its binaries'. Then each marked
+    /// market in turn reopens from its pre-open window, from `V112`, or fires its guaranteed stops (from `V97`, before
+    /// `V103`), its resting orders and its levels. Then the close-outs of each market whose value moved.
+    pub(crate) fn step_indices(&mut self, task: &mut Indices) -> Step {
+        loop {
+            let market = task.marked.get(task.at).map(|(id, _)| *id);
+            match task.stage {
+                IndicesStage::Guarantees if self.protocol_version >= ProtocolVersion::V103 => {
+                    let Some(id) = market else {
+                        (task.stage, task.at) = (IndicesStage::Derived, 0);
+                        continue;
+                    };
+                    task.at += 1;
+                    if !self.markets[&id].guaranteed_notional.is_zero() {
+                        return Step::Call(LevelRound::task(id, true));
+                    }
+                }
+                IndicesStage::Guarantees => task.stage = IndicesStage::Derived,
+                IndicesStage::Derived => {
+                    if self.protocol_version >= ProtocolVersion::V104 {
+                        for (id, mid) in &task.marked {
+                            self.mark_options(*id, *mid, None);
+                        }
+                    }
+                    if self.protocol_version >= ProtocolVersion::V107 {
+                        task.marked.iter().for_each(|(id, _)| self.mark_binaries(*id));
+                    }
+                    (task.stage, task.at) = (IndicesStage::Triggers(MarketStep::Begin), 0);
+                }
+                IndicesStage::Triggers(step) => {
+                    let Some(id) = market else {
+                        (task.stage, task.at) = (IndicesStage::Closeouts, 0);
+                        continue;
+                    };
+                    let next = |step| IndicesStage::Triggers(step);
+                    match step {
+                        MarketStep::Begin => {
+                            // From `V112` a market whose pre-open window has ended reopens at its index (`pre_open`).
+                            if self.reopens(id) {
+                                task.stage = next(MarketStep::Done);
+                                return Step::Call(Reopening::task(id));
+                            }
+                            task.stage = next(MarketStep::Resting);
+                            let guarded = self.protocol_version >= ProtocolVersion::V97
+                                && !self.markets[&id].guaranteed_notional.is_zero();
+                            if guarded && self.protocol_version < ProtocolVersion::V103 {
+                                return Step::Call(LevelRound::task(id, true));
+                            }
+                        }
+                        MarketStep::Resting => {
+                            task.stage = next(MarketStep::Levels);
+                            return Step::Call(RestingWalk::task(id));
+                        }
+                        MarketStep::Levels => {
+                            task.stage = next(MarketStep::Done);
+                            return Step::Call(LevelRound::task(id, false));
+                        }
+                        MarketStep::Done => (task.stage, task.at) = (next(MarketStep::Begin), task.at + 1),
+                    }
+                }
+                IndicesStage::Closeouts => {
+                    let Some(id) = task.closeouts.get(task.at).copied() else { return Step::Return(Outcome::Done) };
+                    task.at += 1;
+                    return Step::Call(Task::Closeouts(CloseoutWalk::new(Site::Market(id))));
+                }
+            }
         }
     }
 

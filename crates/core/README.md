@@ -36,10 +36,12 @@ The other entry points are on `Engine` too:
   `src/merkle/mod.rs` documents it.
 - `Engine::quote` prices an order with the same functions that execute it, without changing state.
 - `Engine::exit_proof` builds the proof that an account presents to the vault's exit.
-- `Engine::step` runs one unit of a command, such as one account of the MONKEY emission close, from a
-  committed machine state: the state the root commits and a `Continuation` holding everything else a later unit
-  reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
-  `apply` runs the same units, all in one call.
+- `Engine::step` runs one unit of a command. A long operation takes many units, such as closing
+  out every account that a price move leaves below its close-out level. Each unit is one bounded
+  part of the operation, such as closing one position. A unit starts from the state that the state
+  root commits and from a `Continuation`, which holds everything else that a later unit reads.
+  `Engine::claim_at` gives the state root and the continuation hash at a step, which a replay
+  dispute posts. `apply` runs the same units, all in one call.
 - `witness::Witness::step` runs one unit from a witness instead of the whole state. A witness is the part of the
   state that the unit reads for the addresses the two sides of a dispute list. It comes with the part of the state
   tree that proves it against the claim's root. The step checks the witness, runs the unit and gives the claim
@@ -73,7 +75,7 @@ server against a root without trusting the server.
 | State and dispatch | `engine/`, `machine/`, `command/`, `event/`, `account`, `market/`, `params/`, `types` | The engine's state, a command's phases as resumable units with the continuation between them, the commands it accepts, the events and refusals it returns, accounts, market listings and protocol parameters |
 | Prices and calendars | `price`, `marks`, `session/`, `pre_open/`, `futures`, `benchmark`, `corporate/`, `options/`, `binary/` | The multi-venue reference price, marks, trading hours, the pre-open window a market reopens through at each open and after a rollback, at one price, futures rolls, dated benchmark rates, dividends and splits, option series, whose mark the engine derives from an underlying's index, a volatility surface and time, and binary options, yes/no bets the engine lists in ladders and settles on the index's average |
 | Orders and charges | `execution/`, `spread_tier/`, `close_spread`, `stress`, `holding_fee/`, `volume_tier/`, `levels/`, `guaranteed_stop/`, `knock_out/` | Order placement and execution, spread bands, the closing spread cap, stress levels, the profit fee, volume tiers, take profit and stop loss, guaranteed stops and knock-outs |
-| Risk | `closeout`, `closeout_index/`, `weekend/`, `portfolio/`, `house_loss/`, `hot_indexes/` | Margin and close-out, weekend margin, portfolio margin, which close-outs read from `V81` and new risk and withdrawals from `V84`, the house loss trigger, and the indexes that find the accounts and orders a price affects |
+| Risk | `closeout/`, `closeout_index/`, `weekend/`, `portfolio/`, `house_loss/`, `hot_indexes/` | Margin and close-out, weekend margin, portfolio margin, which close-outs read from `V81` and new risk and withdrawals from `V84`, the house loss trigger, and the indexes that find the accounts and orders a price affects |
 | Toxicity | `markouts`, `toxicity/` | Markouts after each trade and the toxicity score built from them |
 | Funds and access | `funds`, `financing/`, `deposits/`, `withdrawal`, `access/`, `auth`, `eip712`, `hybrid`, `session_keys`, `sub_accounts` | Deposits, overnight financing and the root over each account's charges, withdrawals and their queue, eligibility and screening, signed requests, the ML-DSA-65 half of the operator's signature, and session keys, and sub-accounts with the transfers between an owner's accounts and the volume tier, toxicity score and emissions they share with it |
 | Operator and governance | `admin/`, `operator_bounds/`, `listing_bounds/`, `notice/`, `governance/`, `election`, `turns/`, `operator_faults`, `protocol/` | Operator instructions and the bounds on them, notices, votes, the elected operator, daily turns, fault penalties and protocol versions |
@@ -92,7 +94,8 @@ from `SIGNER_KEY`. The crate has two features:
 - `short-turns` makes an operator's turn five minutes long instead of a day, for development
   stacks. A log written under this feature replays only under it, and a production build of the
   trading server refuses it.
-- `closeout-oracle` adds test hooks to the close-out index. The crate's own tests turn it on.
+- `closeout-oracle` adds test hooks that check the close-out index, the level index and the
+  trigger index against a full scan. The crate's own tests turn it on.
 
 ## Testing
 

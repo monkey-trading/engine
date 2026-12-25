@@ -10,7 +10,7 @@ use crate::Fixed;
 use crate::access::AccessPolicy;
 use crate::auth::ClientAuth;
 use crate::close_spread::CloseSpreadCeiling;
-use crate::command::{AdminCommand, Command};
+use crate::command::{AdminCommand, Command, Sequenced};
 use crate::common::close_spread::{attest, ceilings, fund, source_key, trade};
 use crate::common::levels::{levels, set};
 use crate::common::rerun::rerun_once;
@@ -50,8 +50,8 @@ impl Draws {
 #[test]
 fn the_index_fires_exactly_the_levels_pricing_them_all_fires() {
     for seed in 0..SESSIONS {
-        let cached = session(seed, false);
-        let uncached = session(seed, true);
+        let (cached, _) = session(seed, false);
+        let (uncached, _) = session(seed, true);
         for (step, (cached, uncached)) in cached.iter().zip(&uncached).enumerate() {
             assert_eq!(cached, uncached, "session {seed}, step {step}");
         }
@@ -61,9 +61,12 @@ fn the_index_fires_exactly_the_levels_pricing_them_all_fires() {
     }
 }
 
+/// Each step's events and state root.
+type Trace = Vec<(Vec<Event>, [u8; 32])>;
+
 /// The events and root of every step of session `seed`, pricing every level on each price when
-/// `uncached`, and checking the index's keys after each step when not.
-fn session(seed: u64, uncached: bool) -> Vec<(Vec<Event>, [u8; 32])> {
+/// `uncached`, and checking the index's keys after each step when not, with the session's log.
+fn session(seed: u64, uncached: bool) -> (Trace, Vec<Sequenced>) {
     let mut draws = Draws(seed);
     let (mut h, clients) = setup();
     super::trigger::UNCACHED_LEVELS.set(uncached);
@@ -114,7 +117,7 @@ fn session(seed: u64, uncached: bool) -> Vec<(Vec<Event>, [u8; 32])> {
         }
         trace.push((events, h.engine.state_root()));
     }
-    trace
+    (trace, h.log)
 }
 
 #[test]
@@ -470,5 +473,6 @@ fn copy_account(h: &mut Harness, account: crate::types::AccountId, market: Marke
     h.engine.restore_indexes();
 }
 
+mod replay;
 mod standing;
 mod trails;

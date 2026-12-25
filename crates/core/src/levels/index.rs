@@ -42,6 +42,11 @@ impl Engine {
     /// From `V79`, re-keys the levels of `account`'s position in `market`, or takes them out of the index
     /// once the account holds none there.
     fn key_levels(&mut self, account: AccountId, market: MarketId) {
+        self.untracked(|engine| engine.key_levels_upkeep(account, market));
+    }
+
+    /// `key_levels`'s work, which runs untracked.
+    fn key_levels_upkeep(&mut self, account: AccountId, market: MarketId) {
         if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
             return;
         }
@@ -77,6 +82,11 @@ impl Engine {
     /// score, re-keying its levels if they moved; from `V98` those of every account in its standing family,
     /// whose tier and add-on that book or score sets too (`Engine::standing_family`).
     pub(crate) fn refresh_level_inputs(&mut self, account: AccountId) {
+        self.untracked(|engine| engine.refresh_level_inputs_upkeep(account));
+    }
+
+    /// `refresh_level_inputs`'s work, which runs untracked.
+    fn refresh_level_inputs_upkeep(&mut self, account: AccountId) {
         if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
             return;
         }
@@ -88,6 +98,11 @@ impl Engine {
     /// Reads every account's inputs again when the tier tables changed, and those of each account whose
     /// time to be read again has come.
     pub(crate) fn sync_levels(&mut self) {
+        self.untracked(Self::sync_levels_upkeep);
+    }
+
+    /// `sync_levels`'s work, which runs untracked.
+    fn sync_levels_upkeep(&mut self) {
         let Some(indexes) = self.hot_indexes.as_ref() else { return };
         let held = indexes.levels.tables.as_ref().map(|(score, volume)| (score.as_slice(), volume.as_slice()));
         let live = self.params.as_ref().map(|_| (self.score_tiers(), self.volume_tiers_in_force().unwrap_or_default()));
@@ -109,6 +124,11 @@ impl Engine {
 
     /// Reads `market`'s inputs again, re-keying every level in it if they moved.
     pub(crate) fn sync_market_levels(&mut self, market: MarketId) {
+        self.untracked(|engine| engine.sync_market_levels_upkeep(market));
+    }
+
+    /// `sync_market_levels`'s work, which runs untracked.
+    fn sync_market_levels_upkeep(&mut self, market: MarketId) {
         let Some(indexes) = self.hot_indexes.as_ref() else { return };
         let inputs = self.market_level_inputs(market);
         let Some(levels) = indexes.levels.markets.get(&market) else {

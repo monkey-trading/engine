@@ -6,12 +6,18 @@
 //! until they price again. A loss beyond the account's balance is written off against the house once
 //! the account is flat.
 //!
-//! A price update checks the accounts holding its market. From `V6`, financing and parameter or
+//! A price update checks the accounts holding its market, one account's close-out a unit of a micro-step, and within
+//! it one position or portfolio step a unit (`walk`, `account`). From `V6`, financing and parameter or
 //! listing changes check accounts too, only a market inside its trading session can trade, and a
 //! market that can trade counts at the index a close-out would fill it at. From `V12`, so does any
 //! change to a market's index without a price update, before the next command acts. From `V81`, while
 //! the parameters name an offset grid, the requirement is the portfolio requirement and a close-out
 //! closes the least that restores the level, keeping each group together (`portfolio::closeout`).
+
+mod account;
+pub(crate) use account::{CloseOut, Context};
+mod walk;
+pub(crate) use walk::{CloseoutWalk, FilledCheck, Site};
 
 use std::collections::BTreeMap;
 
@@ -23,13 +29,12 @@ use crate::binary::BetSale;
 use crate::closeout_index::Valuation;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
-use crate::execution::{Exec, PriceGuard};
 use crate::fixed::Rounding;
-use crate::levels::FillCause;
 use crate::machine::Progress;
+use crate::machine::work::Task;
 use crate::portfolio::CloseoutContext;
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MarketId, Side};
+use crate::types::{AccountId, MarketId};
 
 /// The settlement of a flat account's debt under way: its bets sold back, one a unit, then what it still owes written
 /// off.
@@ -50,25 +55,11 @@ impl BadDebt {
 }
 
 impl Engine {
-    /// Closes out every account holding a position in `market_id` that has fallen below the
-    /// close-out level, in account order. The close-out index names them (`closeout_index`), so the
-    /// holders at or above their level are not valued.
-    pub(crate) fn check_closeouts(&mut self, market_id: MarketId, events: &mut Events) {
-        let accounts = self.closeout_accounts(Some(market_id));
-        self.close_out_each(accounts, events);
-    }
-
-    /// Closes out every account holding any position that has fallen below the close-out level, in
-    /// account order, as the close-out index names them.
-    pub(crate) fn check_all_closeouts(&mut self, events: &mut Events) {
-        let accounts = self.closeout_accounts(None);
-        self.close_out_each(accounts, events);
-    }
-
     /// Checks executable positions after a custody reversal, then settles a flat shortfall.
     pub(crate) fn close_out_after_balance_change(&mut self, account: AccountId, events: &mut Events) {
         if let Some(params) = &self.params {
-            self.close_out(account, params.closeout_level_bps, events);
+            let context = Context::Price { level_bps: params.closeout_level_bps };
+            self.run_task(Task::CloseOut(CloseOut::new(account, context)), events);
         } else {
             self.settle_bad_debt(account, events);
         }
@@ -109,52 +100,6 @@ impl Engine {
             events.push(Event::BadDebt { account, amount });
         }
         Progress::Done(())
-    }
-
-    /// Closes out each of `accounts`, in turn.
-    fn close_out_each(&mut self, accounts: Vec<AccountId>, events: &mut Events) {
-        let level_bps = self.params.as_ref().expect("callers check params are set").closeout_level_bps;
-        for account in accounts {
-            #[cfg(feature = "closeout-oracle")]
-            let before = self.oracle_before_close_out(account);
-            self.close_out(account, level_bps, events);
-            #[cfg(feature = "closeout-oracle")]
-            self.oracle_after_close_out(account, before);
-        }
-    }
-
-    /// Closes the account's positions, largest loser first, while it is below `level_bps` of its
-    /// margin requirement, then settles any bad debt; from `V81`, while a grid applies, step by step
-    /// under portfolio margin (`Engine::close_out_portfolio`).
-    fn close_out(&mut self, account: AccountId, level_bps: i64, events: &mut Events) {
-        if self.portfolio_rules().is_some() {
-            return self.close_out_portfolio(account, CloseoutContext::Price { level_bps }, events);
-        }
-        let mut announced = false;
-        while let Some((market, pos, equity, margin)) = self.next_closeout(account, level_bps) {
-            if !announced {
-                events.push(Event::CloseOut { account, equity, margin });
-                announced = true;
-            }
-            let order_id = self.alloc_order_id();
-            let exec = Exec {
-                account,
-                order_id,
-                market,
-                side: if pos.qty.is_positive() { Side::Sell } else { Side::Buy },
-                qty: pos.qty.abs(),
-                reduce_only: true,
-                guard: PriceGuard::None,
-                liquidation: true,
-                close_checked: false,
-                named_stop: None,
-            };
-            match self.execute(exec, events) {
-                Ok(fill) => self.after_fill(fill, FillCause::CloseOut, events),
-                Err(_) => break,
-            }
-        }
-        self.settle_bad_debt(account, events);
     }
 
     /// Whether a close-out of `account` at `level_bps` would close anything now, under the rules in

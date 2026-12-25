@@ -14,27 +14,29 @@
 //! From `V52` reduce-only orders, closing limits and stops, close-alls and close-outs pay the bands as
 //! well, so a round trip pays them twice. A close-out pays no toxicity add-on.
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::access::AccessEvidence;
 use crate::account::Position;
 use crate::auth::RequestScope;
-use crate::command::{OrderKind, OrderRequest};
+use crate::command::OrderRequest;
 use crate::eip712::order_hash;
 use crate::engine::Engine;
 use crate::event::{Event, Events, Fill, Reject};
 use crate::fixed::Rounding;
 use crate::guaranteed_stop::NamedStop;
-use crate::holding_fee;
 use crate::levels::FillCause;
+use crate::machine::work::Task;
 use crate::protocol::ProtocolVersion;
-use crate::toxicity::FillMark;
 use crate::types::{AccountId, MarketId, OrderId, Side};
 use crate::volume_tier::AccountBands;
 
 use self::validation::{closing, growth};
 
 /// What the live price is checked against before filling.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum PriceGuard {
     None,
     /// Market order: decline if the live price is more than `max_bps` worse than the price the
@@ -50,6 +52,8 @@ pub(crate) enum PriceGuard {
 }
 
 /// One fill to price, risk-check, and book.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Exec {
     pub account: AccountId,
     pub order_id: OrderId,
@@ -64,28 +68,37 @@ pub(crate) struct Exec {
     /// triggered order's or level's (D14) and a close-out's never are.
     pub close_checked: bool,
     /// From `V97`, the stop loss the order names for the position its fill leaves, and whether it is guaranteed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_stop: Option<NamedStop>,
 }
 
 /// A priced fill that has passed its price guard but is not yet booked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Priced {
     pub(crate) qty: Fixed,
     pub(crate) delta: Fixed,
     pub(crate) price: Fixed,
     pub(crate) mid: Fixed,
     /// The FX index the fill converts to USD at; `None` for a USD market.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fx: Option<Fixed>,
     spread_bps: i64,
     increases: bool,
 }
 
 impl Engine {
-    /// Authorises the request, then fills a market order now or rests a limit or stop order,
-    /// emitting acceptance or rejection. A resting order is checked against the live price at once:
-    /// from `V14` only that order, and before `V14` the market's whole book.
-    pub(crate) fn place_order(&mut self, req: &OrderRequest, evidence: Option<&AccessEvidence>, events: &mut Events) {
+    /// Authorises the request, then fills a market order now or rests a limit or stop order, emitting
+    /// acceptance or rejection, as the task it gives does (`Placing`), or fills a binary bet at once.
+    pub(crate) fn place_order(
+        &mut self,
+        req: &OrderRequest,
+        evidence: Option<&AccessEvidence>,
+        events: &mut Events,
+    ) -> Option<Task> {
         let reject = |reason, events: &mut Events| {
-            events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
+            events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason });
+            None
         };
         if let Err(reason) = crate::guaranteed_stop::check_no_guaranteed_trail(req.guaranteed_stop, req.trail_bps) {
             return reject(reason, events);
@@ -106,47 +119,18 @@ impl Engine {
             .and_then(|()| self.validate_turned(req));
         match checked {
             Err(reason) => reject(reason, events),
-            Ok(_) if self.binary_spec(req.market).is_some() => self.fill_binary(req, events),
-            Ok(turned) => self.place_validated(turned.as_ref().unwrap_or(req), FillCause::Order, events),
+            Ok(_) if self.binary_spec(req.market).is_some() => {
+                self.fill_binary(req, events);
+                None
+            }
+            Ok(turned) => Some(Placing::task(turned.unwrap_or_else(|| req.clone()), FillCause::Order)),
         }
     }
 
-    /// Fills or rests an order that has passed authorisation, access screening and validation, its fill
-    /// booked as `cause`. Emits acceptance or rejection, as `place_order` does after those checks. From
-    /// `V79` a market order's levels are checked against its priced fill before it is booked, and the
-    /// position the fill leaves on the order's side takes them.
-    fn place_validated(&mut self, req: &OrderRequest, cause: FillCause, events: &mut Events) {
-        let reject = |reason, events: &mut Events| {
-            events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
-        };
-        self.refresh_session(req.market, events);
-
-        match req.kind {
-            // From `V112` a market order in a pre-open window waits for the reopening price; a close-all closes now.
-            OrderKind::Market { .. } if cause != FillCause::CloseAll && self.waits_for_reopening(req.market) => {
-                self.wait_for_reopening(req, events)
-            }
-            OrderKind::Market { .. } => {
-                let order_id = self.alloc_order_id();
-                if let Err(reason) = self.fill_market_order(req, order_id, cause, false, events) {
-                    reject(reason, events);
-                }
-            }
-            OrderKind::Limit { .. } | OrderKind::Stop { .. } => {
-                let order_id = self.alloc_order_id();
-                self.rest_order(req, order_id, None, events);
-                if self.protocol_version < ProtocolVersion::V14 {
-                    self.trigger_resting(req.market, events);
-                } else if let Some(mid) = self.trigger_mid(req.market) {
-                    self.trigger_order(order_id, req.account, mid, events);
-                }
-            }
-        }
-    }
-
-    /// Prices and risk-checks one fill, then books it. From `V13` the market's stress level is
-    /// re-evaluated first, so the fill pays the level its inputs set now, after any fill before it;
-    /// nothing else is mutated on error.
+    /// Prices and risk-checks one fill, with `check` run on the priced fill, at the account's best-price share,
+    /// so its refusal refuses the fill, for its caller to book (`Booking`). From `V13` the market's stress level is
+    /// re-evaluated first, so the fill pays the level its inputs set now, after any fill before it; nothing else is
+    /// mutated on error.
     /// Error cases:
     /// - the market is closed, or has no valid index, or its FX market has no price
     /// - reduce-only with no opposite position, or new risk in a reduce-only market
@@ -157,21 +141,13 @@ impl Engine {
     ///   the risk the fill adds
     /// - from `V84`, while a grid applies, not enough margin for the requirement a fill that only reduces
     ///   raises, unless `exec` is one margin never refuses (`Exec::close_checked`)
-    pub(crate) fn execute(&mut self, exec: Exec, events: &mut Events) -> Result<Fill, Reject> {
-        self.execute_checked(exec, events, |_, _, _| Ok(()))
-    }
-
-    /// `execute`, with `check` run on the priced fill, at the account's best-price share, before anything
-    /// is booked, so its refusal refuses the fill.
-    /// Error cases:
-    /// - as `execute`
     /// - `check`'s refusal
-    pub(crate) fn execute_checked(
+    pub(crate) fn price_checked(
         &mut self,
-        exec: Exec,
+        exec: &Exec,
         events: &mut Events,
         check: impl FnOnce(&Self, &Priced, Option<i64>) -> Result<(), Reject>,
-    ) -> Result<Fill, Reject> {
+    ) -> Result<Priced, Reject> {
         if self.protocol_version >= ProtocolVersion::V13 {
             let nav = self.house_nav();
             self.refresh_stress(exec.market, nav, events);
@@ -180,28 +156,26 @@ impl Engine {
         // raises the initial requirement risk is checked against.
         let tier = self.tier_in_force(exec.account);
         let share = tier.map(|tier| tier.best_price_share_bps);
-        let priced = self.price(&exec, share)?;
+        let priced = self.price(exec, share)?;
         if priced.increases && !exec.liquidation {
-            self.check_risk(&exec, &priced, &HouseTotals::of(self), self.tier_margin_of(tier))?;
+            self.check_risk(exec, &priced, &HouseTotals::of(self), self.tier_margin_of(tier))?;
         } else if exec.close_checked {
-            self.check_close(&exec, &priced, self.tier_margin_of(tier))?;
+            self.check_close(exec, &priced, self.tier_margin_of(tier))?;
         }
         check(self, &priced, share)?;
-        Ok(self.book(&exec, priced))
+        Ok(priced)
     }
 
-    /// Prices a close-out's fill at index `mid`, converting to USD at `fx`, and books it: from `V60`
-    /// a weekend close-out fills at its market's mark once the market has shut, where its own
-    /// index no longer prices; from `V67` at the market's level or the one the house's loss sets now,
-    /// whichever is higher.
+    /// Prices a close-out's fill at index `mid`, converting to USD at `fx`, for its caller to book: from `V60` a
+    /// weekend close-out fills at its market's mark once the market has shut, where its own index no longer prices;
+    /// from `V67` at the market's level or the one the house's loss sets now, whichever is higher.
     /// Error cases:
     /// - as `price_at`
-    pub(crate) fn execute_at(&mut self, exec: Exec, mid: Fixed, fx: Option<Fixed>) -> Result<Fill, Reject> {
+    pub(crate) fn price_close_at(&self, exec: &Exec, mid: Fixed, fx: Option<Fixed>) -> Result<Priced, Reject> {
         // A close-out only reduces, so it passes no risk check.
         assert!(exec.liquidation && exec.reduce_only, "only a close-out fills at a price it is given");
         let level = self.close_out_stress_level(exec.market);
-        let priced = self.price_at(&exec, mid, fx, level, self.best_price_share(exec.account))?;
-        Ok(self.book(&exec, priced))
+        self.price_at(exec, mid, fx, level, self.best_price_share(exec.account))
     }
 
     /// Records a fill, from `V79` removes the levels of a position it closed or turned (`levels`), writes
@@ -209,12 +183,20 @@ impl Engine {
     /// account of a fill but a close-out's for the check once the command's fills are done
     /// (`Engine::note_filled`).
     pub(crate) fn after_fill(&mut self, fill: Fill, cause: FillCause, events: &mut Events) {
+        let account = fill.account;
+        self.record_fill(fill, cause, events);
+        self.settle_bad_debt(account, events);
+        self.note_filled(account, cause);
+    }
+
+    /// `after_fill` short of the debt and the note: what a close-out's fill does, which `note_filled` leaves out and
+    /// whose task, once the account is flat, starts settling the debt before it returns to its caller, a bet a unit
+    /// when stepping (`CloseOut::debt`).
+    pub(crate) fn record_fill(&mut self, fill: Fill, cause: FillCause, events: &mut Events) {
         let (account, market, side, qty, position) = (fill.account, fill.market, fill.side, fill.qty, fill.position);
         self.fill_times.push(self.now);
         events.push(Event::Fill(fill));
         self.settle_levels(account, market, position - side.signed(qty), position, cause, events);
-        self.settle_bad_debt(account, events);
-        self.note_filled(account, cause);
     }
 
     /// The next order id; ids are never reused.
@@ -376,61 +358,6 @@ impl Engine {
         Ok(Priced { qty, delta, price, mid, fx, spread_bps, increases })
     }
 
-    /// Books a priced fill: the position, from `V55` its open time, the market aggregates, realised PnL
-    /// in USD (rounded down) and the profit fee at the closed slice's hold against house cash, the PnL
-    /// in the account's emission period result, a markout to score the flow later
-    /// (`Engine::mark_fill`), and from `V59` its notional in the account's volume (`Engine::count_volume`).
-    fn book(&mut self, exec: &Exec, priced: Priced) -> Fill {
-        let guaranteed_before = self.guaranteed_contribution(exec.account, exec.market);
-        let (hold, fee_bps) = self.close_fee_terms(exec.account, exec.market);
-        let (version, now, clamp_hold) = (self.protocol_version, self.hold_clock_time(), self.add_clamp_hold());
-        let market = self.markets.get_mut(&exec.market).expect("priced against this market");
-        let acct = self.accounts.get_mut(&exec.account).expect("priced for this account");
-
-        let pos = acct.positions.entry(exec.market).or_default();
-        let held = pos.qty;
-        market.client_qty -= pos.qty;
-        market.client_cost -= pos.cost();
-        let realised = pos.apply(priced.delta, priced.price, version);
-        let realised_pnl = market.spec.quote_currency.to_usd(realised, priced.fx, Rounding::Down);
-        market.client_qty += pos.qty;
-        market.client_cost += pos.cost();
-        let position = pos.qty;
-        if position.is_zero() {
-            acct.positions.remove(&exec.market);
-        }
-        holding_fee::move_open_time(version, &mut acct.opened_at, exec.market, (held, position), (now, clamp_hold));
-        let (hold_ms, profit_fee_bps) = holding_fee::closed_terms(held, priced.delta, hold, fee_bps);
-        let fee = profit_fee(realised_pnl, fee_bps, version);
-        acct.balance += realised_pnl - fee;
-        self.house_cash -= realised_pnl - fee;
-
-        self.record_position(exec.account, exec.market);
-        self.record_period_result(exec.account, realised_pnl, Fixed::ZERO);
-        let guaranteed_after = self.guaranteed_contribution(exec.account, exec.market);
-        self.move_guaranteed(exec.market, guaranteed_before, guaranteed_after);
-        let mark = FillMark { held, qty: priced.qty, index: priced.mid, price: priced.price, fx: priced.fx };
-        let closed_matched = self.mark_fill(exec, mark);
-        self.count_volume(exec, &mark, closed_matched);
-        Fill {
-            account: exec.account,
-            order_id: exec.order_id,
-            market: exec.market,
-            side: exec.side,
-            qty: priced.qty,
-            price: priced.price,
-            index: priced.mid,
-            spread_bps: priced.spread_bps,
-            realised_pnl,
-            fx_index: priced.fx,
-            profit_fee: fee,
-            hold_ms,
-            profit_fee_bps,
-            position,
-            liquidation: exec.liquidation,
-        }
-    }
-
     /// How a spread charge or a margin requirement rounds: up from `V10`, so a trader never pays or
     /// posts less than the exact amount, and toward zero before.
     pub(crate) fn charge_rounding(&self) -> Rounding {
@@ -439,15 +366,23 @@ impl Engine {
 }
 
 mod batch;
+pub(crate) use batch::CloseAllWalk;
+mod book;
+pub(crate) use book::Booking;
 mod cancel;
 mod multi;
+pub(crate) use multi::MultiOrderWalk;
 mod oco;
+pub(crate) use oco::OcoTriggers;
+mod overlay;
 mod place;
+pub(crate) use place::{OrderFill, Placing};
 mod quote;
 pub use quote::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter, ReopeningWait};
 mod risk;
 use risk::HouseTotals;
 mod trigger;
+pub(crate) use trigger::{OrderTrigger, RestingWalk, TriggerStage};
 mod undo;
 mod validation;
 pub(crate) use validation::profit_fee;

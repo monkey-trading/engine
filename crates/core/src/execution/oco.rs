@@ -8,6 +8,9 @@
 //! `CancelReason::Linked`; a cancel-all cancels each leg as `CancelReason::Client`. A pair is signed as
 //! `OcoRequest`; before `V99` it is refused as `Reject::OcoUnsupported`, using no nonce.
 
+use serde::{Deserialize, Serialize};
+
+use crate::Fixed;
 use crate::access::AccessEvidence;
 use crate::account::RestingOrder;
 use crate::auth::RequestScope;
@@ -15,8 +18,21 @@ use crate::command::{OcoRequest, OrderKind, OrderRequest};
 use crate::eip712::oco_hash;
 use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Events, Reject};
+use crate::execution::OrderTrigger;
+use crate::machine::work::{Outcome, Step, Task};
 use crate::protocol::ProtocolVersion;
-use crate::types::AccountId;
+use crate::types::{AccountId, OrderId};
+
+/// A pair's legs, both resting, checked against the live price `mid` in leg order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OcoTriggers {
+    pub(crate) account: AccountId,
+    pub(crate) ids: [OrderId; 2],
+    pub(crate) mid: Fixed,
+    #[serde(default)]
+    pub(crate) at: usize,
+}
 
 impl Engine {
     /// Authorises and screens the request once, then rests both legs and checks each against the live
@@ -29,10 +45,16 @@ impl Engine {
     /// - a leg `Engine::validate_order` refuses, as a single order of its own would be, naming its
     ///   `client_id`
     /// - fewer than two resting-order slots free (`Engine::check_order_slots`), naming the second leg
-    pub(crate) fn place_oco(&mut self, req: &OcoRequest, evidence: &AccessEvidence, events: &mut Events) {
+    pub(crate) fn place_oco(
+        &mut self,
+        req: &OcoRequest,
+        evidence: &AccessEvidence,
+        events: &mut Events,
+    ) -> Option<Task> {
         let account = req.account;
         let reject = |client_id, reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id, reason });
+            None
         };
         if self.protocol_version < ProtocolVersion::V99 {
             return reject(0, Reject::OcoUnsupported, events);
@@ -61,11 +83,18 @@ impl Engine {
             self.rest_order(leg, ids[n], Some(ids[1 - n]), events);
         }
         // Both legs rest before either is checked, so a fill finds its partner to cancel.
-        if let Some(mid) = self.trigger_mid(legs[0].market) {
-            for id in ids {
-                self.trigger_order(id, account, mid, events);
-            }
+        let mid = self.trigger_mid(legs[0].market)?;
+        Some(Task::Oco(OcoTriggers { account, ids, mid, at: 0 }))
+    }
+
+    /// One step of a pair's legs checked against the live price, in leg order: the next leg's trigger, or none left.
+    pub(crate) fn step_oco(&mut self, oco: &mut OcoTriggers, outcome: Option<Outcome>) -> Step {
+        if outcome.is_some() {
+            return Step::Yield;
         }
+        let Some(order_id) = oco.ids.get(oco.at).copied() else { return Step::Return(Outcome::Done) };
+        oco.at += 1;
+        Step::Call(OrderTrigger::task(order_id, oco.account, oco.mid))
     }
 
     /// Checks `legs` can rest together: limit or stop orders in one market, each one a single order of its

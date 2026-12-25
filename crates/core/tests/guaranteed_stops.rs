@@ -100,6 +100,8 @@ fn a_guaranteed_stop_fills_at_its_level_through_a_gap_and_pays_its_premium() {
     assert_eq!(held(&h, &a, BTC), None);
     assert_eq!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
     h.assert_conserved(Fixed::ZERO);
+    // The guaranteed stop fires in its round before the price's ordinary stops, one a unit.
+    common::micro::replay_both_ways(&h.log);
 }
 
 fn removed_by(events: &[Event], account: engine_core::types::AccountId) -> LevelsRemoved {

@@ -310,19 +310,36 @@ an index: load only the rule whose hint matches the current action.
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
-  stress refresh's markets, withdrawal approvals and note payments, and from #1871 the notes' accrual at an epoch's
+  stress refresh's markets, withdrawal approvals and note payments; from #1871 the notes' accrual at an epoch's
   end, a waiting change of terms and an immediate one (`notes/accrual.rs`), the staking epoch close's walk of every
   account for its reserves, its stakes' sum and its stakers' credits (`staking/close.rs`, `staking/excess.rs`), an
   award's search for its advisory and a close's payment of the awards by contiguous id (`awards.rs`,
   `governance/voted.rs`), and the binary settlement's holders, then the debts of those paid that are flat and owe,
-  each bet sold back one a unit (`binary/settle.rs`, `closeout.rs`), each walk's state in `apply`'s locals and checked
+  each bet sold back one a unit (`binary/settle.rs`, `closeout/`), each walk's state in `apply`'s locals and checked
   before a unit resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a
-  walk's next member read by `TrackedMap::next_after`; every other walk one unit; every field the root
+  walk's next member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
+  continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
+  guaranteed stops, resting orders one a unit, `execution/trigger.rs`, level rounds whose candidates are taken one a
+  unit, `levels/trigger.rs`, a reopening's orders, levels and closes, `pre_open/reopen.rs`, then close-outs, one
+  account and within it one position or portfolio step a unit and the debt it leaves a bet a unit, `closeout/`), the
+  post-fill checks and the markout pass (`markouts.rs`: a waiting markout put behind the queue's back and the attempted
+  put back at the front one a unit), a fill's booking matching one markout a unit (`execution/book.rs`,
+  `toxicity/marking.rs`), orders, close-alls and pairs (`execution/place.rs`, `batch.rs`, `oco.rs`), a multi-order's
+  legs, written to the continuation's copy-on-write overlay and applied a part a unit once accepted
+  (`execution/multi/legs.rs`, `execution/overlay.rs` over `undo.rs`'s parts), and the price updates and close-out
+  checks new parameters, a listing and a vote's restriction set off, which the action names as it applies and its
+  command runs before its outcome (`admin/walks.rs`), a passed change's own walk first; the live path runs each to its
+  end, every other walk one unit, the corporate timeline's boundaries, a weekend gap's close-outs and a rollover's
+  close-out check included, among them until #1872 nests these tasks, new parameters' toxicity history clamp over
+  every account until #2005, and from `V11` to `V53` a markout queued behind later ones moves those in its unit;
+  derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
+  and the trigger index against full scans; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
-  whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`,
-  `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`, and `tests/reference_logs.rs` replays every log unit
-  by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
+  whose declared buffers are an admin command's last event and a multi-order's group, held across its legs' units
+  (`tests/micro_steps.rs` and `tests/micro_steps/`, whose `mass.rs` holds a crash and a stress change on the launch
+  book to unit reads that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
+  and `tests/reference_logs.rs` replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
   to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
@@ -356,7 +373,7 @@ an index: load only the rule whose hint matches the current action.
   `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
-  `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
+  `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
   corners show them at or above their level; built at recovery and inside an activation, moving no root; its
   test-only `closeout-oracle` feature, which this crate's tests turn on and nothing sets outside a test, checks it

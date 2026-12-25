@@ -1,5 +1,7 @@
 //! A guaranteed stop's fill: the position closes at the stop's level, and the account pays the premium.
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::{Event, Events, GuaranteedStopFill};
@@ -7,7 +9,8 @@ use crate::fixed::Rounding;
 use crate::types::{AccountId, MarketId, OrderId};
 
 /// What a guaranteed stop's fill is worked out from before the position closes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GuaranteedClose {
     /// The position's units, signed.
     pub(crate) qty: Fixed,

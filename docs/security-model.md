@@ -1555,12 +1555,13 @@ A step proven from the union of the lists is correct when every genuine superset
 reads gives the same result. Each such superset must include every member of each family it
 touches. The argument differs by the kind of step.
 
-- **Reading the command, streaming its events and halting.** These steps read no state, so the
-  witness only has to match the claim's root.
+- **Reading the command, streaming its events and halting.** These steps read no state but what the
+  check of the claim's continuation reads, which the honest list names.
 - **A command's own work, run as one step.** This covers placing or cancelling an order, an operator
   instruction and every other command that changes no custody state, apart from the walks that the
-  bullets below describe. It also covers the parts of every command that run as one step. These are
-  the session refresh, prices, rollovers, the close-out check after fills and the markout pass.
+  bullets below describe. It also covers the parts of every command that still run as one step.
+  These are the session refresh, the rollovers with the close-out check that a rollover runs, the
+  corporate timeline's dates and the close-outs at the start of a weekend gap.
 
   The step selects the accounts it acts on from indexes that it rebuilds from the accounts the
   witness gives. For example, it selects the resting orders that a price triggers, the levels that
@@ -1581,6 +1582,25 @@ touches. The argument differs by the kind of step.
   the market's stress level up to date. That test reads the account of the market's first holder of
   levels. The honest list therefore names a holder, and the index that the union rebuilds holds at
   least one.
+- **Prices, fills and close-outs.** A price walks the guaranteed stops, resting orders and
+  take-profit and stop-loss levels that it reaches, and then the accounts below their close-out
+  level, one member a step. Each walk takes the next member after a place that the claim commits,
+  from an index that the step rebuilds from the accounts the witness gives.
+
+  Whether an account is a member depends only on its own entries, its family's entries and the
+  market's state, so the argument for closing a staking period applies. A close-out check visits
+  every holder of the market and tests one account a step. Its order therefore does not depend on
+  the index of close-out levels that the live path keeps.
+
+  Within one account's close-out, each step closes one position or offset group, or sells back one
+  bet, and reads no other account. A fill that matches earlier fills of its account for the
+  toxicity score takes one of the account's pending markouts a step, and the witness gives all of
+  them. An order of several legs keeps what its legs change in the claim until every leg has filled,
+  and then writes those changes to the state one part a step.
+- **The checks after fills and the markout pass.** The claim holds the accounts that a command's
+  fills touched, and each step checks one of them, read by address. The markout pass takes one
+  markout a step from the head of the queue, and returns those that must still wait one a step. The
+  queue runs without a gap, so the step reads it at its ends or by position and needs no list.
 - **The emission close's weighing pass.** Each step weighs one account, the one with the least
   address that still has a period result. The honest list names that account, and the witness
   proves that no listed address below it has a period result. The union therefore yields the same

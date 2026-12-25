@@ -352,6 +352,19 @@ impl Engine {
         self.record_counts(account);
     }
 
+    /// Takes the markout at the back of the queue, recording its index for the state root: one a markout pass put
+    /// behind the back to wait, or one a multi-order's leg queued, taken back. No other markout's index moves.
+    pub(crate) fn pop_back_markout(&mut self) -> Option<Markout> {
+        let markout = self.markouts.pop_back()?;
+        let at = self.markout_base + self.markouts.len() as u64;
+        self.changed.markouts.insert(at);
+        if let Some(indexes) = self.hot_indexes.as_mut() {
+            indexes.remove_markout(markout.account, at);
+        }
+        self.record_counts(markout.account);
+        Some(markout)
+    }
+
     /// Takes the markout at the front of the queue, recording its index for the state root. From
     /// `V9` the next markout's index moves up by one; earlier versions keep every index at 0, which
     /// their encoding leaves out.

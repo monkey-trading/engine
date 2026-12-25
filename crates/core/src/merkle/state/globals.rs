@@ -235,6 +235,7 @@ impl Engine {
             fill_times: _,
             markouts_seq: _,
             filled_accounts: _,
+            admin_walks: _,
         } = self;
         // Each part holds the entries of its collections `V114`'s activation has still to move (`merkle::relayout`).
         let operator_election = self.election_part();

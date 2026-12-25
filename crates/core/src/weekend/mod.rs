@@ -32,13 +32,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::account::{Account, Position};
+use crate::closeout::{CloseoutWalk, Site};
 use crate::engine::{Engine, MarketState};
-use crate::event::{Event, Events};
-use crate::execution::{Exec, PriceGuard};
+use crate::event::Events;
 use crate::fixed::Rounding;
-use crate::levels::FillCause;
+use crate::machine::work::Task;
 use crate::portfolio::{Basis, CloseoutContext, at_mark};
-use crate::types::{AccountId, MarketId, Millis, Side};
+use crate::types::{AccountId, MarketId, Millis};
 use crate::volume_tier::TierMargin;
 
 /// How long before a weekend gap starts its weekend margin applies: two hours.
@@ -211,58 +211,14 @@ impl Engine {
         }
     }
 
-    /// Closes out, at `at`, each account holding a market in `closing` whose equity is below its
-    /// requirement with the weekend margins that apply then (`Engine::weekend_close_out`).
-    /// The close-out index names them (`Engine::weekend_closeout_accounts`), so the holders it shows
-    /// meeting that requirement are not valued.
+    /// Closes out, at `at`, each account holding a market in `closing` whose equity is below its requirement with the
+    /// weekend margins that apply then, largest loser first, at their marks, until it meets it, then settles any bad
+    /// debt; from `V81`, while a grid applies, step by step under portfolio margin in its weekend context
+    /// (`closeout::CloseOut`). The close-out index names them (`Engine::weekend_closeout_accounts`), so the holders
+    /// it shows meeting that requirement are not valued.
     fn weekend_close_outs(&mut self, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Events) {
-        let accounts = self.weekend_closeout_accounts(closing);
-        #[cfg(feature = "closeout-oracle")]
-        self.oracle_weekend_site(closing, at, &accounts);
-        for account in accounts {
-            self.weekend_close_out(account, closing, at, events);
-        }
-    }
-
-    /// Closes `account`'s positions in `closing`, largest loser first, at their marks, while its
-    /// equity is below its margin requirement with the weekend margins that apply at `at`, then
-    /// settles any bad debt; from `V81`, while a grid applies, step by step under portfolio margin in
-    /// its weekend context (`Engine::close_out_portfolio`).
-    fn weekend_close_out(&mut self, account: AccountId, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Events) {
-        let discount_bps = self.gap_margin(account, at).discount_bps;
-        if self.portfolio_rules().is_some() {
-            return self.close_out_portfolio(account, CloseoutContext::Weekend { at, closing, discount_bps }, events);
-        }
-        let mut announced = false;
-        while let Some((market, qty, equity, margin)) = self.next_weekend_closeout(account, closing, at, discount_bps) {
-            if !announced {
-                events.push(Event::CloseOut { account, equity, margin });
-                announced = true;
-            }
-            let (mark, fx_mark) = {
-                let state = &self.markets[&market];
-                (state.mark.expect("only a marked market is closed out"), state.fx_mark)
-            };
-            let order_id = self.alloc_order_id();
-            let side = if qty.is_positive() { Side::Sell } else { Side::Buy };
-            let exec = Exec {
-                account,
-                order_id,
-                market,
-                side,
-                qty: qty.abs(),
-                reduce_only: true,
-                guard: PriceGuard::None,
-                liquidation: true,
-                close_checked: false,
-                named_stop: None,
-            };
-            match self.execute_at(exec, mark, fx_mark) {
-                Ok(fill) => self.after_fill(fill, FillCause::WeekendCloseOut, events),
-                Err(_) => break,
-            }
-        }
-        self.settle_bad_debt(account, events);
+        let site = Site::Weekend { at, closing: closing.clone() };
+        self.run_task(Task::Closeouts(CloseoutWalk::new(site)), events);
     }
 
     /// Whether a weekend gap's close-out of `account` over `closing` at `at` would close anything,

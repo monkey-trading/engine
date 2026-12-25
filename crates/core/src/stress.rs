@@ -34,7 +34,7 @@ pub const MAX_OPERATOR_STRESS_FLOOR: usize = 1;
 /// From `V46`, how long an operator's stress floor lasts unless it is set again: 72 hours.
 pub const STRESS_FLOOR_LAPSE_MS: Millis = 72 * 60 * 60 * 1000;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct StressState {
     /// Effective level: max(auto, floor, global floor).

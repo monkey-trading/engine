@@ -39,6 +39,8 @@ fn a_triggered_stop_closing_one_leg_is_followed_by_the_accounts_close_out() {
         fills(&events).into_iter().map(|fill| (fill.market, fill.liquidation)).collect();
     assert_eq!(closed, vec![(BTC, false), (ETH, true)], "{events:?}");
     assert!(h.engine.accounts()[&a.account].positions.is_empty());
+    // The check after the fills is a walk of its own, one account a unit.
+    crate::common::micro::replay_both_ways(&h.log);
 }
 
 #[test]
@@ -91,6 +93,7 @@ fn a_close_all_fills_every_entry_before_the_check() {
         fills(&events).into_iter().map(|fill| (fill.market, fill.liquidation)).collect();
     assert_eq!(closed, vec![(BTC, false), (ETH, false)], "{events:?}");
     assert!(!events.iter().any(|e| matches!(e, Event::CloseOut { .. })), "{events:?}");
+    crate::common::micro::replay_both_ways(&h.log);
 }
 
 #[test]

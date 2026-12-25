@@ -1,0 +1,102 @@
+//! The early phase: a benchmark batch's or an activation's action before catch-up, the epochs an activation that
+//! changes the reserves closes, and an activation's later units, which move `V114`'s collections into leaves of their
+//! own and write `V116`'s count leaves.
+
+use crate::admin::admin_event;
+use crate::command::Command;
+use crate::engine::Engine;
+use crate::event::Event;
+use crate::machine::{Flow, Progress, Run};
+use crate::protocol::ProtocolVersion;
+use crate::staking::StakingClose;
+
+impl Engine {
+    /// From `V23`, installs authenticated dated history before catch-up, without letting today's incoming quote price
+    /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
+    /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
+    /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
+    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), once
+    /// an activation that changes the reserves has closed the epochs ended, as the live path does, and from `V116` they
+    /// write the accounts' count leaves (`count_walk`).
+    pub(super) fn early(&mut self, run: &mut Run<'_>) -> Flow {
+        // The walks run once the epochs an activation closes are closed: the relayout first, then the count leaves.
+        if run.program.locals.staking.is_none() {
+            if self.relayout.is_some() {
+                return self.relayout(run);
+            }
+            if self.counts_walk.is_some() {
+                return self.count_walk(run);
+            }
+        }
+        if self.protocol_version < ProtocolVersion::V23 {
+            return Flow::Next;
+        }
+        let cmd = &run.cmd.cmd;
+        let staking_activation = run.program.locals.staking_activation;
+        let activation = cmd.is_activation() || staking_activation;
+        // An activation that changes the reserves applies, then closes the epochs ended under its rules, one account,
+        // award or staker a unit.
+        if let Some(close) = run.program.locals.staking.as_mut() {
+            let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
+            run.program.locals.staking = None;
+        } else if cmd.is_benchmark_batch() || activation {
+            let result = match cmd {
+                Command::Admin(cmd) => self.unsigned_admin(cmd, &mut run.events),
+                Command::SignedAdmin(req) => self.signed_admin(req, &mut run.events),
+                Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut run.events),
+                _ => unreachable!("benchmark batches and activations are admin commands"),
+            };
+            let applied = result.is_ok();
+            run.program.locals.early_outcome = Some(admin_event(result));
+            if staking_activation && applied {
+                let close = run.program.locals.staking.insert(StakingClose::default());
+                let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else {
+                    return Flow::More;
+                };
+                run.program.locals.staking = None;
+            }
+        }
+        let early_outcome = &mut run.program.locals.early_outcome;
+        if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
+            self.check_filled_accounts(None, &mut run.events);
+            run.events.extend(early_outcome.take());
+            // From `V114` its activation moves the collections that take leaves of their own next, one a unit, and from
+            // `V116` it then writes the accounts' count leaves, one a unit.
+            return if self.relayout.is_some() || self.counts_walk.is_some() { Flow::More } else { Flow::Done };
+        }
+        if run.program.locals.notes_behind {
+            self.defer_notes_catch_up(&mut run.events, early_outcome.take());
+            return Flow::Done;
+        }
+        Flow::Next
+    }
+
+    /// From `V114`'s activation, in the units of its phase after the one that activates it, moves each entry of the
+    /// collections that take leaves of their own into its leaf, one a unit, and ends the command once the last has
+    /// moved (`merkle::relayout`), unless `V116`'s count walk follows it. The last moved is the engine's, which the root
+    /// commits, so the frame holds no cursor.
+    fn relayout(&mut self, run: &mut Run<'_>) -> Flow {
+        while let Some(more) = self.relayout_next() {
+            if !more {
+                // An activation that also takes `V116` writes the accounts' count leaves in the units after.
+                return if self.counts_walk.is_some() { Flow::More } else { Flow::Done };
+            }
+            if run.stepping {
+                return Flow::More;
+            }
+        }
+        unreachable!("a relayout under way moves an entry")
+    }
+
+    /// From `V116`'s activation, in the units of its phase after the one that activates it, writes the count leaf of
+    /// the next account with orders, markouts or bets, one a unit, and ends the command once none is left
+    /// (`merkle::counts`). The walk's cursor is the engine's, which the root commits, so the frame holds none.
+    fn count_walk(&mut self, run: &mut Run<'_>) -> Flow {
+        while self.write_next_counts() {
+            if run.stepping {
+                return Flow::More;
+            }
+        }
+        Flow::Done
+    }
+}

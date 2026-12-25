@@ -3,9 +3,17 @@
 //! kept as its place in the input, a refused and an accepted ten-leg multi-order rewrite only their own group, the
 //! emission close takes one account a unit, a step from HALT is the identity, and claims agree when computed twice.
 
+#[path = "micro_steps/admin.rs"]
+mod admin;
 mod common;
+#[path = "micro_steps/mass.rs"]
+mod mass;
 #[path = "withdrawals/setup.rs"]
 mod setup;
+#[path = "micro_steps/tampered.rs"]
+mod tampered;
+#[path = "micro_steps/walks.rs"]
+mod walks;
 
 use std::fs;
 use std::path::Path;
@@ -321,9 +329,9 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
     assert_eq!(engine.entitlement(acct(1)).0, budget, "{report:?}");
 }
 
-/// Each markout the unit takes is an entry of its own, beside the empty front that ends the walk.
+/// The pass takes one markout a unit, each its own entry, and a last unit finds the front not yet due.
 #[test]
-fn the_markouts_unit_records_the_markouts_it_takes() {
+fn the_markout_pass_takes_one_markout_a_unit() {
     let mut h = Harness::emitting(1_000_000);
     let accounts: [_; 3] = funded(&mut h);
     h.price(BTC, "100000");
@@ -336,18 +344,20 @@ fn the_markouts_unit_records_the_markouts_it_takes() {
     let mut engine = replayed(before);
     let input = CommandInput::new(last.clone(), None);
     let mut continuation = Continuation::init(last.seq, last.ts, input.commitment(), true);
-    let mut markouts = None;
+    let mut markouts = Vec::new();
     while continuation.halted().is_none() {
         let report;
         (continuation, report) = engine.step(continuation, &input).expect("a unit");
         if report.phase == Phase::Markouts && !report.drain {
-            markouts = Some(report.reads);
+            markouts.push(report.reads);
         }
     }
-    let reads = markouts.expect("the markouts unit");
-    let queue = UnitReads { reads: reads.reads.into_iter().filter(|read| read.collection == "markouts").collect() };
-    assert!(queue.reads.iter().all(|read| read.mode == ReadMode::First), "{queue:?}");
-    assert_eq!(queue.entries(), 4, "{queue:?}");
+    assert_eq!(markouts.len(), 4, "{markouts:?}");
+    for reads in markouts {
+        let queue = UnitReads { reads: reads.reads.into_iter().filter(|read| read.collection == "markouts").collect() };
+        assert!(queue.reads.iter().all(|read| matches!(read.mode, ReadMode::First | ReadMode::Len)), "{queue:?}");
+        assert_eq!(queue.entries(), 1, "{queue:?}");
+    }
 }
 
 /// No engine code takes events back but through the sink's declared buffers: every event sink is `Events`, which

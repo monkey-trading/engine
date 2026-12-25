@@ -120,6 +120,7 @@ async fn dev_scenario_trailing_stops_follow_the_index_and_close_at_the_closing_p
     assert_eq!(set.iter().map(|event| event["trail_bps"].clone()).collect::<Vec<_>>(), [json!(100)]);
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let live = node.state.query(|engine| engine.markets()[&BTC].trail_peaks.clone()).await.unwrap();
     assert_eq!(live, replayed.markets()[&BTC].trail_peaks);

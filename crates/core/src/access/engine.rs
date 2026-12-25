@@ -13,21 +13,27 @@ use crate::deposits::legacy_chain_reference;
 use crate::eip712::{self, B256, Eip712Domain, deposit_screening_hash, eligibility_hash};
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
+use crate::machine::work::Task;
 use crate::types::{AccountId, Millis};
 
 impl Engine {
     /// Dispatches the access-screened commands and, from `V24`, wraps raw funding ingress without
-    /// a payer as payer-less access deposits. Returns false for every other command.
-    pub(crate) fn access_dispatch(&mut self, cmd: &Command, events: &mut Events) -> bool {
+    /// a payer as payer-less access deposits, handing back the walk an order sets off. Returns `None` for every
+    /// other command.
+    pub(crate) fn access_dispatch(&mut self, cmd: &Command, events: &mut Events) -> Option<Option<Task>> {
         match cmd {
             Command::AttestEligibility { request, evidence } => self.attest_eligibility(request, evidence, events),
             Command::RetryDepositScreening { chain_ref, evidence } => {
                 self.retry_deposit_screening(chain_ref, evidence, events)
             }
-            Command::AccessOrder { request, evidence } => self.place_order(request, Some(evidence), events),
-            Command::AccessCloseAll { request, evidence } => self.close_all(request, evidence, events),
-            Command::AccessPlaceOco { request, evidence } => self.place_oco(request, evidence, events),
-            Command::AccessMultiOrder { request, evidence } => self.multi_order(request, evidence, events),
+            Command::AccessOrder { request, evidence } => {
+                return Some(self.place_order(request, Some(evidence), events));
+            }
+            Command::AccessCloseAll { request, evidence } => return Some(self.close_all(request, evidence, events)),
+            Command::AccessPlaceOco { request, evidence } => return Some(self.place_oco(request, evidence, events)),
+            Command::AccessMultiOrder { request, evidence } => {
+                return Some(self.multi_order(request, evidence, events));
+            }
             Command::AccessSetPositionLevels { request, evidence } => {
                 self.set_position_levels(request, evidence, events)
             }
@@ -68,9 +74,9 @@ impl Engine {
                     AccessDeposit { account: None, payer: None, amount: *amount, chain_ref: chain_ref.clone() };
                 self.access_deposit(&deposit, None, events);
             }
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(None)
     }
 
     /// The access source and freshness bound the public log records.

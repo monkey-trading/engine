@@ -1,17 +1,21 @@
 //! A settlement as micro-steps: each holder paid in a unit, then each holder paid that is flat and owes settled, its
 //! bets sold back one a unit before what it still owes is written off, whole and unit by unit to the same events,
-//! root and entry digest; and a settlement no unit can go on from refused before it changes anything.
+//! root and entry digest; and a settlement no unit can go on from refused before it changes anything. A close-out that
+//! leaves its account flat and owing sells its bets the same way.
 
 use super::settlement::{expiry_of, straddling};
-use super::trading::{buy, f, sell};
+use super::trading::{buy, f, market_ready, sell};
 use super::*;
 use chrono::{TimeZone, Utc};
+use common::ETH;
 use common::binaries::{holder, write_holders_with};
+use common::close_spread::{attest, fund, trade};
 use common::micro::{apply_both_ways, at_phase, copy, with_walk};
+use engine_core::Engine;
 use engine_core::binary::BinarySettled;
 use engine_core::command::{Command, Sequenced};
 use engine_core::machine::{CommandInput, Continuation, Phase, StepError};
-use engine_core::types::{AccountId, Millis};
+use engine_core::types::{AccountId, Millis, Side};
 use serde_json::{Value, json};
 
 const MINUTE_MS: i64 = 60_000;
@@ -135,4 +139,108 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
         assert_eq!(engine.state_root(), root, "{case} changes nothing");
     }
     engine.step(with_walk(&honest, "binaries", &settlement(strike(low, fresh))), &input).expect("a strike to pay");
+}
+
+/// A close-out that leaves its account flat and owing sells its two bets back one a unit, then writes off what it still
+/// owes, whole and unit by unit to the same events, root and entry digest. A debt no unit leaves is refused: a sale
+/// while the account holds a position, and on the account flat, a sale not begun, one that tried no market and one
+/// that tried a market other than a binary; while the account between its closes, the account flat and the sale as a
+/// unit leaves it each resume.
+#[test]
+fn a_close_out_sells_a_flat_debtors_bets_one_a_unit() {
+    let (mut h, _, _) = market_ready();
+    let (below, above) = straddling(&h);
+    let client = Client { expires_at: h.ts + 3_600_000, ..Client::new(0x41) };
+    attest(&mut h, &client);
+    fund(&mut h, &client, "100000");
+    // Longs of 5 BTC and 10 ETH, then a yes below the index and a no above it, which a gap down in BTC to 60000
+    // leaves owing once both longs close.
+    trade(&mut h, &client, BTC, Side::Buy, "5", "100000");
+    h.price(ETH, "4000");
+    trade(&mut h, &client, ETH, Side::Buy, "10", "4000");
+    let ask = h.engine.binary_quote(below).expect("quoted").ask;
+    assert!(trade(&mut h, &client, below, Side::Buy, "20000", &ask.to_string()).iter().any(sold_by(&client)));
+    let bid = h.engine.binary_quote(above).expect("quoted").bid;
+    assert!(trade(&mut h, &client, above, Side::Sell, "20000", &bid.to_string()).iter().any(sold_by(&client)));
+    h.price(ETH, "4000");
+    let before = copy(&h.engine);
+    let events = h.price(BTC, "60000");
+    assert_eq!(events.iter().filter(|&event| sold_by(&client)(event)).count(), 2, "both bets sold back: {events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::BadDebt { account, .. } if *account == client.account)));
+    let gap = h.log.last().expect("the gap").clone();
+    let (whole, _) = apply_both_ways(&mut copy(&before), gap.ts, gap.cmd.clone(), true);
+    assert_eq!(whole, events);
+    let input = CommandInput::new(gap, None);
+    let account = json!(client.account);
+    let ours = |top: &Value| top["close_out"]["account"] == account && top["close_out"]["debt"].is_null();
+    let holds = |engine: &Engine| !engine.accounts()[&client.account].positions.is_empty();
+    // A unit a bet: the close-out yields with its sale under way after each.
+    let selling = |top: &Value| top["close_out"]["account"] == account && top["close_out"]["debt"]["sale"].is_object();
+    assert_eq!(boundaries(&before, &input, selling), 2, "each bet sold in a unit of its own");
+    // Between the longs' closes, the account holding one of them and both bets.
+    let (mut engine, taken) = at_boundary(&before, &input, |top, engine| ours(top) && holds(engine));
+    let cases = [("a sale while the account holds a position", json!({ "after": below }))];
+    refuses_debts(&mut engine, &input, &taken, &cases);
+    // Just after the second close, the account flat and owing, holding both bets.
+    let (mut engine, taken) = at_boundary(&before, &input, |top, engine| ours(top) && !holds(engine));
+    let cases = [
+        ("a debt whose sale has not begun", Value::Null),
+        ("a sale that tried no market", json!({})),
+        ("a sale that tried a market other than a binary", json!({ "after": BTC })),
+    ];
+    refuses_debts(&mut engine, &input, &taken, &cases);
+    let (mut engine, taken) = at_boundary(&before, &input, |top, _| selling(top));
+    refuses_debts(&mut engine, &input, &taken, &[]);
+}
+
+/// Steps `engine` from `taken` with each case's sale as the debt of the close-out on top, checking each is refused with
+/// nothing changed, then from `taken` itself.
+fn refuses_debts(engine: &mut Engine, input: &CommandInput, taken: &Value, cases: &[(&str, Value)]) {
+    let root = engine.state_root();
+    for (case, sale) in cases {
+        let mut value = taken.clone();
+        let top = value["program"]["work"].as_array_mut().and_then(|work| work.last_mut()).expect("a walk");
+        let account = top["close_out"]["account"].clone();
+        top["close_out"]["debt"] = json!({ "account": account, "sale": sale });
+        let continuation = Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes");
+        assert_eq!(engine.step(continuation, input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
+        assert_eq!(engine.state_root(), root, "{case} changes nothing");
+    }
+    let continuation = Continuation::decode(&serde_json::to_vec(taken).unwrap()).expect("it decodes");
+    engine.step(continuation, input).expect("the continuation as taken resumes");
+}
+
+/// Whether an event is a fill of `client`'s bets.
+fn sold_by(client: &Client) -> impl Fn(&Event) -> bool + '_ {
+    move |event| matches!(event, Event::BinaryFilled(fill) if fill.account == client.account)
+}
+
+/// How many unit boundaries of `input`'s command, stepped from `before`, have a walk on top that `pick` picks.
+fn boundaries(before: &Engine, input: &CommandInput, pick: impl Fn(&Value) -> bool) -> usize {
+    let mut engine = copy(before);
+    let sequenced = input.sequenced();
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    let mut picked = 0;
+    while continuation.halted().is_none() {
+        continuation = engine.step(continuation, input).expect("an honest unit").0;
+        let value: Value = serde_json::from_slice(&continuation.encode()).expect("an encoding");
+        picked += usize::from(value["program"]["work"].as_array().and_then(|work| work.last()).is_some_and(&pick));
+    }
+    picked
+}
+
+/// The engine and the continuation's encoding at the first unit boundary of `input`'s command, stepped from `before`,
+/// whose walk on top and engine `pick` picks.
+fn at_boundary(before: &Engine, input: &CommandInput, pick: impl Fn(&Value, &Engine) -> bool) -> (Engine, Value) {
+    let mut engine = copy(before);
+    let sequenced = input.sequenced();
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    loop {
+        continuation = engine.step(continuation, input).expect("an honest unit").0;
+        let value: Value = serde_json::from_slice(&continuation.encode()).expect("an encoding");
+        if value["program"]["work"].as_array().and_then(|work| work.last()).is_some_and(|top| pick(top, &engine)) {
+            return (engine, value);
+        }
+        assert!(continuation.halted().is_none(), "the command has no such boundary");
+    }
 }
