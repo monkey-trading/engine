@@ -234,8 +234,9 @@ impl Scenario {
         )
         .await;
         let (signer_pq, pq_verifier) = deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
-        let args =
-            funding::vault_args(usdc, (Address::from(key.address()), signer_pq, pq_verifier), governance, accounts[0]);
+        let blueprint = crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await;
+        let signer = (Address::from(key.address()), signer_pq, pq_verifier);
+        let args = funding::vault_args(usdc, signer, blueprint, governance, accounts[0]);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.

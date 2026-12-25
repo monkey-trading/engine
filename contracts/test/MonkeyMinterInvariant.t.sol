@@ -11,6 +11,7 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// @dev Two vaults, each posting roots whose entitlements grow, signers rotated and retired, and the
 /// minter moved between them whenever the timelock asks; a launch vault's growth starts from what
@@ -211,7 +212,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
     function setUp() public {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
-        Vault alpha = new Vault(
+        Vault alpha = Vaults.deploy(
             new MockUSDC(),
             vm.addr(0x1234),
             TEST_PQ_KEY,
@@ -224,7 +225,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             checkpointTerms(),
             new address[](0)
         );
-        Vault launch = new Vault(
+        Vault launch = Vaults.deploy(
             new MockUSDC(),
             vm.addr(0x1234 + 10),
             TEST_PQ_KEY,

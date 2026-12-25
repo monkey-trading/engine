@@ -195,8 +195,9 @@ impl Chain {
         let vault_at = from.create(nonce.to::<u64>() + 1);
         let fault_proof =
             deploy(&provider, from, "FaultProof.sol/FaultProof.json", &(vault_at,).abi_encode_params()).await;
-        let args =
-            (usdc, signer, signer_pq, pq_verifier, governance, from, exit.0, exit.1, exit.2, terms, vec![fault_proof]);
+        let verifiers = (pq_verifier, crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await);
+        // The verifiers and the exit's timings, static tuples, encode as their members in a row.
+        let args = (usdc, signer, signer_pq, verifiers, governance, from, exit, terms, vec![fault_proof]);
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         assert_eq!(vault, vault_at, "the vault the fault proof names");
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production

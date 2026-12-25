@@ -14,6 +14,7 @@ import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier, pqSign} from "../mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./CheckpointSigning.sol";
+import {Vaults} from "./Vaults.sol";
 
 /// @dev A stand-in for the ML-DSA-65 public key of `adminKey`'s pair: 1,952 bytes distinct per key, which the tests'
 /// verifiers (`acceptingPqVerifier`, `encodingPqVerifier`) take without a blob.
@@ -64,7 +65,7 @@ abstract contract RegistryTest is GovernanceTest {
         faultProof = new FaultProof(Vault(vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1)));
         address[] memory disputes = new address[](1);
         disputes[0] = address(faultProof);
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc_,
             makeAddr("enclave"),
             TEST_PQ_KEY,

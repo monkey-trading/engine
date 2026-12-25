@@ -8,6 +8,7 @@ import {GovernanceTest} from "./GovernanceTest.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 import {checkpointTerms, pastWindow, postNextCheckpoint} from "./CheckpointSigning.sol";
+import {Vaults} from "./Vaults.sol";
 
 /// @notice A vault with short exit timings and a state tree the test fills leaf by leaf, encoded as
 /// `crates/core/src/merkle/` lays the leaves out, then posts as a checkpoint.
@@ -32,7 +33,7 @@ abstract contract ExitTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,

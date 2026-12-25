@@ -6,6 +6,7 @@ import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {CHALLENGE_WINDOW, checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// `test/fixtures/withdrawal.json` is the vector the Rust signer and this vault share: the exact domain
 /// and type, the approval leaf's key and value, four ordered siblings, the accepted root, the hashes,
@@ -47,11 +48,10 @@ contract WithdrawalVectorTest is WithdrawalTest {
                 signer,
                 TEST_PQ_KEY,
                 acceptingPqVerifier(),
+                Vaults.exitVerifierBlueprint(),
                 governance,
                 multisig,
-                EXIT_PERIOD,
-                CLAIM_WINDOW,
-                STALE_AFTER,
+                Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
                 checkpointTerms(),
                 new address[](0)
             ),

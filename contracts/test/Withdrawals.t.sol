@@ -10,6 +10,7 @@ import {FeeOnTransferToken} from "./mocks/FeeOnTransferToken.sol";
 import {WithdrawalToken} from "./mocks/WithdrawalToken.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// Signed withdrawals: replay, time and epoch boundaries, signature tampering, fee tokens, failure
 /// rollback and reentrancy.
@@ -177,7 +178,7 @@ contract WithdrawalsTest is WithdrawalTest {
     function test_RevertWhen_SignatureDomainUsesAnotherVaultOrChain() public {
         Vault.Withdrawal memory withdrawal = _approval(0, 1);
         _postApproval(withdrawal);
-        Vault other = new Vault(
+        Vault other = Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -221,7 +222,7 @@ contract WithdrawalsTest is WithdrawalTest {
 
     function test_FeeOnTransferWithdrawalRevertsWithoutBurningFundsOrNonce() public {
         FeeOnTransferToken token = new FeeOnTransferToken();
-        Vault target = new Vault(
+        Vault target = Vaults.deploy(
             token,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -250,7 +251,7 @@ contract WithdrawalsTest is WithdrawalTest {
 
     function test_SenderFeeAndFailedTokenTransferPreserveNonce() public {
         WithdrawalToken token = new WithdrawalToken();
-        Vault target = new Vault(
+        Vault target = Vaults.deploy(
             token,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -281,7 +282,7 @@ contract WithdrawalsTest is WithdrawalTest {
 
     function test_OutgoingTransferCannotReenterWithdrawOrAnyDeposit() public {
         WithdrawalToken token = new WithdrawalToken();
-        Vault target = new Vault(
+        Vault target = Vaults.deploy(
             token,
             vm.addr(KEY),
             TEST_PQ_KEY,

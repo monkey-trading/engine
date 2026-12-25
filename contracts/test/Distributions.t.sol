@@ -10,6 +10,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, nextCheckpoint, pastWindow, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// USDC distribution claims against posted checkpoint roots, as the engine's staking dev scenario
 /// also exercises end to end.
@@ -26,7 +27,7 @@ contract DistributionsTest is Test {
         proposers[0] = vm.addr(KEY);
         address[] memory executors = new address[](1);
         TimelockController governance = new TimelockController(2 days, proposers, executors, address(0));
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,

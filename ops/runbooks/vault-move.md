@@ -187,11 +187,12 @@ activated V90, no build older than V90 can read it.
 ### 3. Deploy the launch contracts
 
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one
-deployer account, deploy these in this order:
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. From the same
+account, deploy the exit verifier's blueprint, as step 3 there describes. Then, from one deployer
+account, deploy these in this order:
 
-1. `Vault` on real USDC, which deploys its exit verifier and its checkpoint store, with the
-   checkpoint store's terms and its dispute contracts as its last two arguments;
+1. `Vault` on real USDC, which creates its exit verifier from the blueprint and its checkpoint
+   store, with the checkpoint store's terms and its dispute contracts as its last two arguments;
 2. `LogHeads` for the launch vault;
 3. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
 4. `ParameterVote` over the new schedule;
@@ -226,8 +227,9 @@ The last argument is the list of dispute contracts that the vault names. It hold
 `FaultProof` alone, written `"[$FAULT_PROOF]"`. The fault proof's address is planned with the
 others, so it is known before the vault deploys.
 
-The vault deploys its checkpoint store at its CREATE nonce 2. Check that the store is where the
-trading server will look, which is the address that the vault names, and that it holds the terms:
+The vault creates its exit verifier at its CREATE nonce 1, and its checkpoint store at nonce 2,
+where the trading server will look for the store. Check that each is at the address that the vault
+names, and that the store holds the terms:
 
 ```shell
 STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
@@ -237,11 +239,13 @@ cast call $STORE 'stampTolerance()(uint64)' --rpc-url $RPC
 cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
 cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
 cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
+cast compute-address $VAULT --nonce 1
+cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
 ```
 
-The first two commands print the same address, and the rest print 900, 3600, 1000 and 86400. The
-launch log's first release writes checkpoints as `engine.checkpoint.v3` from its first one, so the
-launch vault posts only to the store.
+The first two commands print the same address. The next four print 900, 3600, 1000 and 86400, and
+the last two print the same address. The launch log's first release writes checkpoints as
+`engine.checkpoint.v3` from its first one, so the launch vault posts only to the store.
 
 From the launch, a withdrawal or claim pays once its checkpoint's window has passed. Withdrawals and
 distribution claims against checkpoints younger than a day share the cap. Nothing changes the terms
