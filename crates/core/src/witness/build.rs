@@ -220,7 +220,8 @@ fn whole_set(engine: &Engine, collection: &str, accounts: &mut BTreeSet<AccountI
         ),
         "withdrawal_queue" => keep.withdrawal_queue.extend((*engine.withdrawal_queue).keys()),
         "markouts" => keep.markouts.extend((0..(*engine.markouts).len() as u64).map(|at| engine.markout_base + at)),
-        // A read of every holding gives every action's, so it covers as many as it reads (`reads::group`).
+        // A read of every holding, which no step makes, gives every action's, so it records as many as there are and
+        // the step refuses it rather than pass a witness that gives none (`reads::group`).
         "corporate_holdings" => {
             keep.corporate_holdings.extend((*engine.corporate_holdings).keys().map(|(id, _)| id.clone()))
         }

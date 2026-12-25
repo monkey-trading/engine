@@ -3,7 +3,7 @@
 //! action's snapshot, and an action that completes takes its leaves with it; every scan of the pending actions walks
 //! them all, which the remaining-state leaf counts, a scan that finds none due included; the activation splits each
 //! snapshot captured before it into its holders' leaves, one holder a unit, whole and unit by unit to the same events
-//! and root, on a market with 2,000 captured holders too; and a step's witness gives an action's holders whole.
+//! and root, on a market with 2,000 captured holders too; and a step's witness gives each holding its unit reads.
 
 #[path = "corporate_snapshots/activation.rs"]
 mod activation;
