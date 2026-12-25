@@ -193,7 +193,8 @@ impl Node {
             operator.address = seat.operator;
             operator.pq_key_id = seat.operator_pq_key_id.or(operator.pq_key_id);
         }
-        let custody_cfg = custody_section(chain, &dir, cfg.custody);
+        let host = host_dir(&dir, &key);
+        let custody_cfg = custody_section(chain, &host, cfg.custody);
         let genesis = setup::scenario_genesis(chain, cfg.genesis);
         let (stream, _) = broadcast::channel(1024);
         let (stamps, tracking) = stamps::track(&stream);
@@ -207,7 +208,7 @@ impl Node {
             (None, false) => None,
         };
         let relayer = seat.map_or(chain.accounts[9], |seat| seat.relayer);
-        let poster = post_checkpoints.then(|| setup::poster(chain, &dir, &key, relayer));
+        let poster = post_checkpoints.then(|| setup::poster(chain, &host, &key, relayer));
         // The API refuses client requests once the poster reads a strike that retired this key, as a node's does.
         let struck = poster.as_ref().map(|poster| poster.struck.clone()).unwrap_or_default();
         let (due, asked) = watch::channel(None);
@@ -482,5 +483,14 @@ mod http;
 mod lifecycle;
 mod setup;
 pub(super) use setup::{carry_config, custody_section, earlier_signers, minter_schedule, scenario_config};
+
+/// Where the host of the node `key` signs for keeps the custody watcher's cursors and the checkpoint worker's
+/// reservation beside the log in `dir`, created: a directory for each signer, as the next signer's host holds none of
+/// its predecessor's files, so a write the predecessor's watcher started before it stopped lands in its own.
+pub(super) fn host_dir(dir: &std::path::Path, key: &EnclaveKey) -> std::path::PathBuf {
+    let host = dir.join(format!("host-{}", hex::encode(key.address())));
+    std::fs::create_dir_all(&host).expect("the host's directory");
+    host
+}
 mod stamps;
 pub(super) use stamps::Stamps;

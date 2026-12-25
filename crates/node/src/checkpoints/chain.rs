@@ -282,15 +282,16 @@ pub(crate) trait CheckpointChain: Send + Sync {
     }
 
     /// The strikes the vault's checkpoint store recorded from block `from`, or from shortly before the latest block
-    /// when it is none, and the block to read from next (`strikes::Strikes`). A chain with no store records none.
+    /// when it is none, over at most `span` blocks, and the block to read from next (`strikes::Strikes`). A chain with
+    /// no store records none.
     /// Error cases:
     /// - the chain cannot be read, or a strike's log does not decode
-    async fn strikes(&self, from: Option<u64>) -> anyhow::Result<crate::checkpoints::strikes::Strikes> {
+    async fn strikes(&self, from: Option<u64>, _span: u64) -> anyhow::Result<crate::checkpoints::strikes::Strikes> {
         Ok(crate::checkpoints::strikes::Strikes { found: Vec::new(), next: from.unwrap_or(0) })
     }
 
-    /// The signer a strike last retired, with its epoch and the vault's signer now, at the latest block
-    /// (`Vault.struckEpoch`); none while no strike has retired one, or on a chain with no store.
+    /// The vault's record of a strike that took a signer out (`strikes::Retired`), with its epoch and the vault's
+    /// signer now, at the latest block; none while it records none, or on a chain with no store.
     /// Error cases:
     /// - the chain cannot be read
     async fn retired(&self) -> anyhow::Result<Option<crate::checkpoints::strikes::Retired>> {

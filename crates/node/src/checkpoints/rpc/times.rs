@@ -6,7 +6,7 @@ use alloy::sol_types::SolCall;
 use anyhow::Context;
 
 use crate::checkpoints::rpc::{CheckpointRpc, exitSeqCall, exitStartedAtCall};
-use crate::checkpoints::store::{self, latestPastWindowCall, payableFromCall, uncappedFromCall};
+use crate::checkpoints::store::{self, challengeWindowCall, latestPastWindowCall, payableFromCall, uncappedFromCall};
 use crate::checkpoints::{CheckpointTimes, LifecycleEvidence, Observation, TIMES_PER_READ};
 
 impl CheckpointRpc {
@@ -75,6 +75,15 @@ impl CheckpointRpc {
         let past = self.call(store::address(self.domain.vault), latestPastWindowCall {}.abi_encode(), block).await?;
         let past = latestPastWindowCall::abi_decode_returns(&past)?;
         Ok(past.found.then(|| (past.seq, format!("{:#x}", past.root))))
+    }
+
+    /// The store's `challengeWindow`, fixed at its deployment, at the latest block.
+    /// Error cases:
+    /// - the RPC call or its decoding fails
+    pub(crate) async fn read_challenge_window(&self) -> anyhow::Result<std::time::Duration> {
+        let call = challengeWindowCall {}.abi_encode();
+        let answer = self.call(store::address(self.domain.vault), call, BlockId::latest()).await?;
+        Ok(std::time::Duration::from_secs(challengeWindowCall::abi_decode_returns(&answer)?))
     }
 
     /// The store's `payableFrom(seq)` at `block`: zero for a seq it holds no checkpoint at.

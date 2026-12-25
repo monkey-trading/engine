@@ -923,7 +923,10 @@ an index: load only the rule whose hint matches the current action.
   the latest block, each read from `OVERLAP_BLOCKS` before the last one's end, and paged Critical `checkpoint_struck`
   once an epoch and for any that refused or retired anything, the worker posting nothing and stopping on no conflict
   once frozen, one that retired this node's signer, or the vault's
-  `struckEpoch` naming it, freezing its API and leaving it posting nothing (`checkpoints/strikes.rs`,
+  `struckEpoch` naming it, or the store's `epochStruck` of the epoch in force after the guardian's retirement,
+  freezing its API and leaving it posting nothing, a refused read tried again over half the blocks down to
+  `MIN_SPAN_BLOCKS`, Warning `checkpoint_strikes_unread` after `UNREAD_WARN_AFTER` failed reads in a row, and a
+  promoted member's finality wait handing what it read to the worker (`checkpoints/strikes.rs`,
   `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
   `pq_signature` and the vault's `pqSignature` (#1600), the payouts read's `payable_from` and `uncapped_from` for each

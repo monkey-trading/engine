@@ -10,7 +10,7 @@ use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
 
 use crate::checkpoints::rpc::CheckpointRpc;
-use crate::checkpoints::strikes::{LOOKBACK_BLOCKS, Retired, SPAN_BLOCKS, Strike, Strikes};
+use crate::checkpoints::strikes::{LOOKBACK_BLOCKS, Retired, Strike, Strikes};
 
 // As `contracts/src/CheckpointStore.sol` declares it.
 sol! {
@@ -25,24 +25,26 @@ sol! {
         address retired
     );
     function struckEpoch() external view returns (uint64);
+    function signerEpoch() external view returns (uint64);
     function signerAtEpoch(uint64 epoch) external view returns (address);
     function checkpointSigner() external view returns (address);
+    function epochStruck(uint64 epoch) external view returns (bool);
 }
 
 impl CheckpointRpc {
     /// The strikes the vault's checkpoint store recorded from block `from`, or from `LOOKBACK_BLOCKS` before the
-    /// latest when it is none, through at most `SPAN_BLOCKS` blocks and no further than the latest, in chain order,
-    /// and the block after the last one read.
+    /// latest when it is none, through at most `span` blocks and no further than the latest, in chain order, and the
+    /// block after the last one read.
     /// Error cases:
     /// - a request fails or times out
     /// - a log is removed, lacks its transaction or position, or does not decode as `CheckpointsStruck`
-    pub(super) async fn read_strikes(&self, from: Option<u64>) -> anyhow::Result<Strikes> {
+    pub(super) async fn read_strikes(&self, from: Option<u64>, span: u64) -> anyhow::Result<Strikes> {
         let latest = self.deadline(self.client.request::<_, U64>("eth_blockNumber", ())).await?.to::<u64>();
         let from = from.unwrap_or_else(|| latest.saturating_sub(LOOKBACK_BLOCKS));
         if from > latest {
             return Ok(Strikes { found: Vec::new(), next: from });
         }
-        let to = latest.min(from.saturating_add(SPAN_BLOCKS - 1));
+        let to = latest.min(from.saturating_add(span.max(1) - 1));
         let filter = Filter::new()
             .address(crate::checkpoints::store::address(self.domain.vault))
             .event_signature(CheckpointsStruck::SIGNATURE_HASH)
@@ -54,15 +56,23 @@ impl CheckpointRpc {
         Ok(Strikes { found: found.into_iter().map(|(_, strike)| strike).collect(), next: to + 1 })
     }
 
-    /// The vault's `struckEpoch`, with that epoch's signer and its signer now, all read at one latest block; none
-    /// while no strike has retired a signer.
+    /// The vault's epoch in force when its checkpoint store records a strike of it, else its `struckEpoch`, with that
+    /// epoch's signer and its signer now, all read at one latest block; none while neither names an epoch.
     /// Error cases:
     /// - a request fails or times out, or an answer does not decode
     pub(super) async fn read_retired(&self) -> anyhow::Result<Option<Retired>> {
         let latest = self.deadline(self.client.request::<_, U64>("eth_blockNumber", ())).await?.to::<u64>();
         let (vault, block) = (Address::from(self.domain.vault.0), BlockId::number(latest));
-        let epoch =
-            struckEpochCall::abi_decode_returns(&self.call(vault, struckEpochCall {}.abi_encode(), block).await?)?;
+        let store = crate::checkpoints::store::address(self.domain.vault);
+        let current =
+            signerEpochCall::abi_decode_returns(&self.call(vault, signerEpochCall {}.abi_encode(), block).await?)?;
+        let struck = self.call(store, epochStruckCall { epoch: current }.abi_encode(), block).await?;
+        let epoch = match epochStruckCall::abi_decode_returns(&struck)? {
+            true => current,
+            false => {
+                struckEpochCall::abi_decode_returns(&self.call(vault, struckEpochCall {}.abi_encode(), block).await?)?
+            }
+        };
         if epoch == 0 {
             return Ok(None);
         }

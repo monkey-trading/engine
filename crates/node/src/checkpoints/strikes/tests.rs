@@ -7,7 +7,7 @@ use engine_core::types::AccountId;
 use super::*;
 use crate::checkpoints::{VaultState, View};
 use crate::log::{Checkpoint, CheckpointDomain};
-use crate::test_support::{Alert, capture_alerts};
+use crate::test_support::{Alert, capture_alerts, capture_alerts_and_resolutions};
 
 #[tokio::test]
 async fn only_a_strike_that_retired_this_nodes_key_freezes_the_api() {
@@ -115,6 +115,62 @@ async fn a_failed_read_is_tried_again_from_the_same_block() {
     assert!(!poster.struck.is_set());
 }
 
+/// A read the provider refuses is tried again over half the blocks, never fewer than twice the overlap, so each read
+/// still moves on.
+#[tokio::test]
+async fn a_refused_read_is_tried_again_over_half_the_blocks_down_to_its_floor() {
+    let refused = || Err(anyhow::anyhow!("query exceeds the provider's block range"));
+    let poster = poster(vec![refused(), refused(), refused(), Ok(Strikes { found: Vec::new(), next: 9 })], Vec::new());
+    let mut watch = StrikeWatch::default();
+    for _ in 0..4 {
+        poster.watch_strikes(&mut watch).await;
+    }
+    assert_eq!(*poster.chain.spans.lock().unwrap(), [SPAN_BLOCKS, SPAN_BLOCKS / 2, MIN_SPAN_BLOCKS, MIN_SPAN_BLOCKS]);
+}
+
+/// Reads failing `UNREAD_WARN_AFTER` times in a row raise Warning `checkpoint_strikes_unread` once, and the next read
+/// that succeeds resolves it.
+#[tokio::test]
+async fn reads_failing_in_a_row_warn_once_and_the_next_that_succeeds_resolves_it() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let failing = usize::try_from(UNREAD_WARN_AFTER).unwrap() + 3;
+    let mut answers: Vec<_> = (0..failing).map(|_| Err(anyhow::anyhow!("RPC unavailable"))).collect();
+    answers.push(Ok(Strikes { found: Vec::new(), next: 9 }));
+    let poster = poster(answers, Vec::new());
+    let mut watch = StrikeWatch::default();
+    for read in 1..=failing {
+        poster.watch_strikes(&mut watch).await;
+        let raised = drain(&mut alerts);
+        match read == usize::try_from(UNREAD_WARN_AFTER).unwrap() {
+            true => assert!(raised.len() == 1 && raised[0]["alert"] == "checkpoint_strikes_unread", "{raised:?}"),
+            false => assert!(raised.is_empty(), "read {read}: {raised:?}"),
+        }
+    }
+    drain(&mut resolved);
+    poster.watch_strikes(&mut watch).await;
+    let ended = drain(&mut resolved);
+    assert!(ended.iter().any(|line| line["alert_resolved"] == "checkpoint_strikes_unread"), "{ended:?}");
+}
+
+/// A strike the wait for the promotion's finality paged is not paged again by the worker's first read, which reads it
+/// again over the overlap: the wait hands what it read to the worker.
+#[tokio::test]
+async fn a_strike_the_finality_wait_paged_is_not_paged_again_by_the_worker() {
+    let (_guard, mut alerts) = capture_alerts();
+    let ours = strike(5, SIGNER, Some(SIGNER), 0x0a, 100);
+    let poster = poster(
+        vec![Ok(Strikes { found: vec![ours.clone()], next: 120 }), Ok(Strikes { found: vec![ours], next: 140 })],
+        Vec::new(),
+    );
+    let mut watch = tokio::time::timeout(Duration::from_secs(5), poster.await_final_watching_strikes(SIGNER))
+        .await
+        .expect("the strike ends the wait");
+    assert_eq!(drain(&mut alerts).len(), 1, "the wait pages the strike");
+    poster.watch_strikes(&mut watch).await;
+    assert_eq!(*poster.chain.asked.lock().unwrap(), [None, Some(0)], "the worker reads on from the wait's cursor");
+    assert!(drain(&mut alerts).is_empty(), "the worker reads the strike again and pages nothing");
+}
+
 // ── Helpers ──
 
 /// The key the tests' node holds.
@@ -126,6 +182,7 @@ struct Strikers {
     answers: Mutex<VecDeque<anyhow::Result<Strikes>>>,
     retired: Mutex<VecDeque<anyhow::Result<Option<Retired>>>>,
     asked: Mutex<Vec<Option<u64>>>,
+    spans: Mutex<Vec<u64>>,
 }
 
 impl CheckpointChain for Strikers {
@@ -135,8 +192,9 @@ impl CheckpointChain for Strikers {
     async fn post(&self, _: &Checkpoint) -> anyhow::Result<()> {
         anyhow::bail!("the strike tests post nothing")
     }
-    async fn strikes(&self, from: Option<u64>) -> anyhow::Result<Strikes> {
+    async fn strikes(&self, from: Option<u64>, span: u64) -> anyhow::Result<Strikes> {
         self.asked.lock().unwrap().push(from);
+        self.spans.lock().unwrap().push(span);
         self.answers.lock().unwrap().pop_front().expect("an answer for each read")
     }
     async fn retired(&self) -> anyhow::Result<Option<Retired>> {
@@ -150,6 +208,7 @@ fn poster(answers: Vec<anyhow::Result<Strikes>>, retired: Vec<anyhow::Result<Opt
             answers: Mutex::new(answers.into()),
             retired: Mutex::new(retired.into()),
             asked: Mutex::new(Vec::new()),
+            spans: Mutex::new(Vec::new()),
         },
         registry: None,
         domain: CheckpointDomain { chain_id: 31337, vault: AccountId([7; 20]) },
@@ -190,7 +249,7 @@ async fn a_strike_before_the_promotion_is_final_freezes_and_ends_the_wait() {
         vec![Ok(Strikes { found: Vec::new(), next: 50 }), Ok(Strikes { found: vec![ours], next: 120 })],
         Vec::new(),
     );
-    tokio::time::timeout(Duration::from_secs(5), poster.await_final_watching_strikes(SIGNER))
+    let _ = tokio::time::timeout(Duration::from_secs(5), poster.await_final_watching_strikes(SIGNER))
         .await
         .expect("the strike ends the wait");
     assert!(poster.struck.is_set());

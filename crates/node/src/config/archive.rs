@@ -35,8 +35,9 @@ pub struct ArchiveSection {
     pub access_key_id_secret: SecretName,
     /// The delivered secret holding the bucket's secret access key.
     pub secret_access_key_secret: SecretName,
-    /// How long a whole range of the log may wait for its upload to be confirmed, the vault's finality and a covering
-    /// checkpoint's challenge window included, before Warning `archive_upload_lagging`.
+    /// How long a tail, a resume or a daily snapshot may wait for its upload to be confirmed before Warning
+    /// `archive_upload_lagging`, and a whole range of the log, the vault's finality included, past the challenge window
+    /// of the checkpoint it waits for.
     #[serde(with = "humantime_serde", default = "default_lag_alert")]
     pub lag_alert: Duration,
     /// How long, in sequenced time, the host keeps the log's segments once the bucket holds them: a segment whose
@@ -115,10 +116,9 @@ impl ArchiveSection {
     }
 }
 
-/// Three hours: the time a whole range may wait for its upload to be confirmed by default, past the hour a covering
-/// checkpoint's challenge window takes at launch and the time checkpoints take to post and finalize.
+/// An hour: the time an upload may wait to be confirmed by default, a range's past its checkpoint's challenge window.
 fn default_lag_alert() -> Duration {
-    Duration::from_secs(3 * 3600)
+    Duration::from_secs(3600)
 }
 
 /// Refuses a URL that is more than an origin, or not `https` but under the mock TEE to a loopback
@@ -156,10 +156,10 @@ mod tests {
     }
 
     #[test]
-    fn an_https_section_validates_with_three_hours_to_lag() {
+    fn an_https_section_validates_with_an_hour_to_lag() {
         let section = section("https://account.r2.cloudflarestorage.com", "https://archive.example.com");
         section.validate(false).expect("valid");
-        assert_eq!(section.lag_alert, Duration::from_secs(3 * 3600));
+        assert_eq!(section.lag_alert, Duration::from_secs(3600));
         assert_eq!(section.local_window, None, "every segment stays on the host by default");
     }
 

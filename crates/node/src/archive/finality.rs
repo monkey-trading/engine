@@ -16,6 +16,14 @@ pub(crate) trait Finality {
     /// Error cases:
     /// - the vault cannot be read
     async fn finalized(&self) -> anyhow::Result<Option<(u64, String)>>;
+
+    /// How long after its posting a checkpoint stays inside its challenge window, which a range waits out besides the
+    /// vault's finality; none for a vault without one.
+    /// Error cases:
+    /// - the vault cannot be read
+    async fn challenge_window(&self) -> anyhow::Result<std::time::Duration> {
+        Ok(std::time::Duration::ZERO)
+    }
 }
 
 impl Finality for CheckpointRpc {
@@ -23,6 +31,11 @@ impl Finality for CheckpointRpc {
     async fn finalized(&self) -> anyhow::Result<Option<(u64, String)>> {
         let at = self.observe(View::Finalized, &[]).await?;
         self.read_past_window(&at).await
+    }
+
+    /// Reads the store's `challengeWindow`, fixed at its deployment, through the checkpoint endpoint.
+    async fn challenge_window(&self) -> anyhow::Result<std::time::Duration> {
+        self.read_challenge_window().await
     }
 }
 

@@ -3344,7 +3344,8 @@ held an assignment of the current turn, since such a member may have taken the s
 calls it in the same transaction. Anyone can call it again if it could not run. The promotion fixes the vault's latest checkpoint left and
 no head of a struck epoch. The vault takes the promotion although its signing key is retired. After the guardian has
 retired the signing key, a strike retires nothing further and the vault takes no promotion. The guardian's halt
-therefore holds until the timelock acts.
+therefore holds until the timelock acts. A trading server whose signing key such a strike struck still stops taking
+client requests, as the checkpoint store records the struck epoch.
 
 `LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a struck epoch when it
 does, so it names the member the epoch began with. No standby key is promotable if it was vouched for under a struck

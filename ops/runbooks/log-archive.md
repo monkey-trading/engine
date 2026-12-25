@@ -130,7 +130,8 @@ first release that names a production bucket.
 
 **A first release with the archive uploads the whole log from its first range.**
 `engine_archive_pending_ranges` falls as the backlog uploads, and `archive_upload_lagging` fires if it
-takes longer than `archive.lag_alert`. Nothing needs to be done unless it stops falling.
+takes longer than the challenge window and `archive.lag_alert` together. Nothing needs to be done unless it stops
+falling.
 
 ## Read the log from the bucket alone
 
@@ -182,11 +183,12 @@ succeeds once the cache's entry expires.
 ## When `archive_upload_lagging` fires
 
 **What is happening.** A whole range of the log, or the tail of a checkpoint past the vault's finalized one, has
-waited longer than `archive.lag_alert`, three hours by default, for its upload to be confirmed, or the
+waited longer than `archive.lag_alert`, an hour by default, for its upload to be confirmed, or the
 node has not reached the bucket for that long to find where to resume, or to read its own log for the
 checkpoints whose tails it uploads. While a tail waits, the bucket alone does not hold the log
 through the vault's latest checkpoint. A range's wait includes the time the vault takes to finalize a
-checkpoint past it, and that checkpoint's challenge window. With the field `objects` set to `daily_snapshots`, a daily snapshot has waited that
+checkpoint past it. A range also waits for that checkpoint's challenge window, which the alert allows it
+besides `archive.lag_alert`. With the field `objects` set to `daily_snapshots`, a daily snapshot has waited that
 long instead, with no vault to wait for. The host keeps the whole log and every snapshot not yet in the
 bucket, so nothing is lost, and the trading server keeps sequencing. Clients see no change.
 
@@ -233,8 +235,8 @@ alone does not hold the log through that checkpoint; the ranges and later tails 
 keeps the node from replacing it, so the node never counts that range as archived, uploads nothing
 past it, and its host keeps the log from there on. A restart
 stops there again, unless other nodes have since uploaded later ranges that match this node's copy.
-The trading server keeps sequencing, and for a range `archive_upload_lagging` follows within
-`archive.lag_alert`.
+The trading server keeps sequencing, and for a range `archive_upload_lagging` follows within the
+challenge window and `archive.lag_alert`.
 Every node builds a range's bytes the same way from its own copy. It uploads a range only once the
 vault has finalized a checkpoint past it whose challenge window has passed, which no strike can
 refuse, so a range never changes once it is uploaded. Two nodes that
