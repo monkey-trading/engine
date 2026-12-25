@@ -1504,10 +1504,13 @@ Each market's leaf counts the accounts that hold a position in the market. For a
 counts the accounts that hold the strike's contracts. A step that holds only some members of a set
 reads the set's size from one of these leaves.
 
-A witness may leave out two kinds of entry that a step does not read. It may leave out a market's
-trailing-stop peaks, the record prices that its trailing stops follow, whose stops the market leaf
-still counts. It may also leave out the pending markouts of accounts that no list names. If a step reads an entry that the witness left out, the step ends without a
-result.
+A witness may leave out two kinds of entry that a step does not read. The first is a market's
+trailing-stop peaks. A trailing stop follows the best price that the market has reached since the
+stop was set. The peaks hold those prices for the market's stops. The market's leaf still counts the
+stops that the peaks cover.
+
+The second is the pending markouts of accounts that no list names. If a step reads an entry that the
+witness left out, the step ends without a result.
 
 The witness proves each part against the claim's root with the part of the state tree on the
 paths to its keys. A subtree off those paths that holds two or more leaves is given by its two
@@ -1552,10 +1555,10 @@ touches. The argument differs by the kind of step.
 
 - **Reading the command, streaming its events and halting.** These steps read no state, so the
   witness only has to match the claim's root.
-- **A command's own work, run as one step.** This covers an order, a cancel, an operator
-  instruction and every other command that changes no custody state. It also covers the parts of
-  every command that run as one step. These are the session refresh, prices, rollovers, the
-  close-out check after fills and the markout pass.
+- **A command's own work, run as one step.** This covers an order, a cancel, an operator instruction
+  and every other command that changes no custody state, apart from the walks that the bullets below
+  describe. It also covers the parts of every command that run as one step. These are the session
+  refresh, prices, rollovers, the close-out check after fills and the markout pass.
 
   The step selects the accounts it acts on from indexes that it rebuilds from the accounts the
   witness gives. For example, it selects the resting orders that a price triggers, the levels that
@@ -1591,22 +1594,32 @@ touches. The argument differs by the kind of step.
   queue runs without a gap up to the ticket before the next one, and the remaining-state leaf
   commits its size. The step therefore reads the head by its ticket and needs no list. It reads the
   holder's account by address.
-- **The staking epoch close and the notes' accrual.** Each step takes the next account after a
-  cursor that the claim commits: an account whose reserve it counts, a staker or a holder of senior
-  notes. The step reads that account by address, and the honest list names it.
+- **Closing a staking period and paying the senior notes' coupon.** Each step takes the next
+  account after a cursor that the claim commits, and reads that account by address. The honest list
+  names it. Closing a staking period walks every account, to add up the cash held back, and then the
+  stakers. Paying the coupon walks the holders of senior notes.
 
-  Every member that the witness gives is proven present, so no given member lies between the
-  cursor and the true next member, and the union yields the same one. When no member is left, no
-  genuine member lies after the cursor. The totals that the walk adds up are part of the claim. The
-  close pays the awards before the stakers, reading each award by its id, and the ids run without
-  a gap from a size that the remaining-state leaf commits.
+  Every member that the witness gives is proven present, so none of them lies between the cursor
+  and the true next member. The union therefore yields the same member. When no member is left, no
+  genuine member lies after the cursor. The totals that a walk adds up are part of the claim.
+
+  Before it pays the stakers, a staking period's closing pays the awards. It reads each award by its
+  id. The award ids run from 0 without a gap, up to the number that the remaining-state leaf
+  commits.
+- **An award's approval.** A vote that approves an award first looks for an award with the same
+  advisory, one award a step. Each step reads one award by its id, from 0 upwards. The award ids run
+  without a gap, up to the number that the remaining-state leaf commits, so the step needs no list.
 - **Binary settlement.** Each step pays the next holder of a strike after a cursor that the claim
   commits, from an index that the step rebuilds from the accounts the witness gives. The argument
-  for the staking close therefore applies.
+  for closing a staking period therefore applies.
 
   The step reports how many holders of the strike it leaves unpaid, and keeps the strike listed
   until none is left, from the count in the market's leaf. Later steps settle the debts of the
-  holders paid, one account a step, from a list that the claim commits.
+  holders paid, from a list that the claim commits.
+
+  A holder that owes and holds no position first sells back its other bets, one bet a step. Each bet
+  is the holder's own entry, which the witness gives in full. A last step writes off what the holder
+  still owes.
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every unit of the latest reference log
