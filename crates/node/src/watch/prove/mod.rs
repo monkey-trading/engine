@@ -62,6 +62,8 @@ const STRIKE_GAS: u64 = 15_000_000;
 const PROMOTION_GAS: u64 = 6_000_000;
 /// A commitment's and a settlement's least gas limit, well above what each takes.
 const COMMIT_GAS: u64 = 200_000;
+/// The least gas a transfer of nothing that fills a nonce takes.
+const FILL_GAS: u64 = 21_000;
 const SETTLE_GAS: u64 = 300_000;
 /// How long a poll waits for a transaction it sent to land before it goes on, so a commitment's strike goes from the
 /// next block it can reach rather than the next poll.
@@ -179,14 +181,17 @@ impl Prover {
         let store = crate::checkpoints::store::address(engine_core::types::AccountId(vault.0.0));
         info!(account = %account.address, recipient = %cfg.recipient, "the watcher proves what it finds");
         // A strike's page an earlier run queued may have been lost to a crash: sent again until the strike is final.
-        for (epoch, held) in &proofs.epochs {
-            if let Some((seq, Stage::Landed { paged: Some(transaction), .. })) =
-                held.proof.as_ref().map(|proof| (proof.seq, &proof.stage))
-            {
+        for (epoch, proof) in proofs.epochs.iter().filter_map(|(epoch, held)| Some((epoch, held.proof.as_ref()?))) {
+            let paged = match &proof.stage {
+                Stage::Landed { paged, .. } => *paged,
+                _ => proof.restruck,
+            };
+            if let Some(transaction) = paged {
                 error!(
-                    alert = "watch_proof_submitted", epoch, seq, %transaction,
-                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {seq}; an earlier run \
-                     paged this strike, which is not final yet"
+                    alert = "watch_proof_submitted", epoch, seq = proof.seq, %transaction,
+                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {}; an earlier run \
+                     paged this strike, which is not final yet",
+                    proof.seq
                 );
             }
         }
@@ -301,8 +306,11 @@ impl Prover {
                         return Ok(());
                     };
                     // A strike of this proof that a reorganisation left behind its commitment may land behind the new
-                    // one: it is followed, not signed again.
+                    // one: it is followed, not signed again, once every nonce below it is held, as a commitment another
+                    // account sent leaves the account's own nonce unused.
                     if let Some(earlier) = self.orphaned_strike(&proof) {
+                        self.fill_below(chain, now, earlier.nonce).await?;
+                        self.unorphan(&earlier);
                         info!(epoch, transaction = %earlier.hash, "the proof's earlier strike is followed again");
                         self.set_stage(epoch, Stage::Striking { sent: earlier })?;
                         continue;

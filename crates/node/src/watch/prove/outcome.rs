@@ -186,12 +186,12 @@ impl Prover {
         // commitment's block number, as one a reorganisation left behind the commitment can: it is struck once more,
         // from a later block, to claim the reward.
         let retry = proof.commitment.is_some()
-            && !proof.restruck
+            && proof.restruck.is_none()
             && reward.recipient.is_zero()
             && event.as_ref().is_some_and(|event| !event.member.is_zero());
         if retry {
             if let Some(kept) = self.epoch(epoch).proof.as_mut() {
-                (kept.restruck, kept.stage) = (true, Stage::Committed);
+                (kept.restruck, kept.stage) = (Some(hash), Stage::Committed);
             }
             self.save()?;
             error!(

@@ -18,7 +18,7 @@ use crate::watch::chain::WatchChain;
 use crate::watch::prove::account::{Account, Gas, Sent};
 use crate::watch::prove::artefact;
 use crate::watch::prove::state::{Proof, Stage};
-use crate::watch::prove::{LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
+use crate::watch::prove::{FILL_GAS, LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
 
 /// What became of a kept transaction.
 pub(super) enum Kept {
@@ -211,13 +211,45 @@ impl Prover {
 }
 
 impl Prover {
-    /// Takes back from the orphans a strike of `proof`, one a reorganisation left behind the commitment it followed,
-    /// as it may still land, or has.
-    pub(super) fn orphaned_strike(&mut self, proof: &Proof) -> Option<Sent> {
+    /// The orphan that is a strike of `proof`, one a reorganisation left behind the commitment it followed, which may
+    /// still land, or has.
+    pub(super) fn orphaned_strike(&self, proof: &Proof) -> Option<Sent> {
         let strike = (proof.fault_proof, Bytes::from(artefact::strike_call(&proof.a, &proof.b, proof.recipient)));
-        let at =
-            self.proofs.orphans.iter().position(|sent| Account::call_of(sent).is_some_and(|call| call == strike))?;
-        Some(self.proofs.orphans.remove(at))
+        self.proofs.orphans.iter().find(|sent| Account::call_of(sent).is_some_and(|call| call == strike)).cloned()
+    }
+
+    /// Takes `sent` back from the orphans, for a stage that keeps it.
+    pub(super) fn unorphan(&mut self, sent: &Sent) {
+        self.proofs.orphans.retain(|kept| kept.hash != sent.hash);
+    }
+
+    /// Fills the lowest nonce below `nonce` that no kept transaction holds, if the mined nonce at the agreed block
+    /// `now`'s leaves one, with a transfer of nothing to the account itself, kept as an orphan, so a transaction at
+    /// `nonce` can land.
+    /// Error cases:
+    /// - the nonce or the fees have no quorum, or the progress cannot be kept (`ProgressUnsaved`)
+    pub(super) async fn fill_below(
+        &mut self,
+        chain: &impl WatchChain,
+        now: &Observed,
+        nonce: u64,
+    ) -> anyhow::Result<()> {
+        let mined = chain.mined_nonce(now.at, self.account.address).await?;
+        let kept = self.proofs.kept_nonces();
+        if !(mined..nonce).any(|free| !kept.contains(&free)) {
+            return Ok(());
+        }
+        let to = self.account.address;
+        let gas = gas_limit(chain, (to, to), Bytes::new(), FILL_GAS, 0).await;
+        let filler = self.sign(chain, now.at, to, Bytes::new(), gas).await?;
+        self.orphan(&filler);
+        self.save()?;
+        let (transaction, nonce) = (filler.hash, filler.nonce);
+        warn!(%transaction, nonce, "a nonce no kept transaction holds is filled with a transfer of nothing");
+        if let Err(e) = self.broadcast(chain, &filler).await {
+            debug!(%transaction, "sending the transfer that fills a nonce failed: {e:#}");
+        }
+        Ok(())
     }
 
     /// Keeps `sent`, whose work is done with or signed again, as an orphan: it holds its nonce, and is sent again,

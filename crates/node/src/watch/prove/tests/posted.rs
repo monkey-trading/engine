@@ -244,3 +244,21 @@ async fn a_form_held_that_verified_under_a_pair_its_epoch_no_longer_has_is_let_g
     prover.evict_stale(&chain, &chain.now()).await;
     assert!(prover.posted.is_empty(), "let go, so the posting under the pair that stands is read");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_epochs_pair_is_read_at_the_finalized_block_and_kept_while_the_latest_block_runs_ahead() {
+    let honest = call(&EnclaveKey::test_key());
+    let chain = chain(vec![(Some(store()), honest.abi_encode().into())]);
+    // The finalized block trails the latest, as it does on a live chain.
+    *chain.lag.lock().unwrap() = Some(5);
+    let mut prover = prover(&scratch_dir("watch-prove-final-pair"));
+    let posting = ((10, B256::repeat_byte(7)), 2);
+    assert!(prover.posting(&chain, &chain.now(), &Scan::after(0), posting).await.unwrap().is_some());
+    assert!(prover.signers.final_pair(2).is_none(), "read at the latest block, which is not final, it is not kept");
+    prover.evict_stale(&chain, &chain.now()).await;
+    assert!(
+        prover.signers.final_pair(2).is_some(),
+        "read at the finalized block, it is kept, so no poll reads it again"
+    );
+    assert_eq!(prover.posted.len(), 1);
+}

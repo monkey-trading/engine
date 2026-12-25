@@ -205,15 +205,19 @@ final.
 
 A pair that holds a seal pays nothing, so the watcher sends its strike at once, with no commitment.
 Before it sends a strike, the watcher simulates it. It does not send a strike that would revert. It
-tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. It keeps
-such a pair, with both its records, in `<data_dir>/proofs.json`, so it tries the pair again after a
-restart, even once the records have left its other stores. An epoch that an earlier proof has struck
-is proven again only by a pair that can claim a reward that no proof has claimed yet.
+tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. An epoch
+that an earlier proof has struck is proven again only by a pair that can claim a reward that no
+proof has claimed yet.
+
+The watcher keeps a pair whose strike would revert in `<data_dir>/proofs.json`, with both its
+records. It tries the pair again after a restart. It does so even when its other stores no longer
+hold the records.
 
 A strike that claims nothing, while its commitment is on chain and the reward is unclaimed, is sent
 once more from a later block. If a reorganisation undoes a commitment while its strike waits, the
 watcher commits again and follows the strike it already sent, which can still land. It signs no
-second strike for the same pair unless the first one claimed nothing.
+second strike for the same pair unless the first one claimed nothing. If a nonce below that strike
+stays unused, the watcher fills it with a transfer of nothing to its own account.
 
 The watcher keeps each transaction in `<data_dir>/proofs.json` before it sends it, so a restart
 finds the transaction on chain or sends the same signed bytes again. Each transaction's fee cap is

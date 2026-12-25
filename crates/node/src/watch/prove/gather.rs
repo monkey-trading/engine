@@ -281,9 +281,10 @@ impl Prover {
         postings.chain(heads).cloned().collect()
     }
 
-    /// Lets go each posted form held that verified under another pair than its epoch's on the chain at the agreed block
-    /// `observed`'s, as a reorganisation can begin an epoch with another pair until its block is final, so the posting
-    /// under the pair that stands is read instead. A pair that cannot be read leaves the forms of its epoch held.
+    /// Lets go each posted form held that verified under another pair than its epoch's on the chain, as a
+    /// reorganisation can begin an epoch with another pair until its block is final, so the posting under the pair that
+    /// stands is read instead. The pair is read at the finalized block of `observed`, and kept, once the epoch has begun
+    /// there, else at its agreed block. A pair that cannot be read leaves the forms of its epoch held.
     pub(super) async fn evict_stale(&mut self, chain: &impl WatchChain, observed: &Observed) {
         let epochs: BTreeSet<u64> = self
             .posted
@@ -293,8 +294,17 @@ impl Prover {
             .filter(|(epoch, pair)| self.signers.final_pair(*epoch) != Some(*pair))
             .map(|(epoch, _)| epoch)
             .collect();
+        let vault = self.deployment.vault;
+        let finalized = observed.finalized.map(|at| Observed { at, finalized: Some(at), ..*observed });
         for epoch in epochs {
-            let pair = match self.signers.pair(chain, observed, self.deployment.vault, epoch).await {
+            let read = match finalized {
+                Some(finalized) => match self.signers.pair(chain, &finalized, vault, epoch).await {
+                    Ok(pair) if self.signers.final_pair(epoch).is_some() => Ok(pair),
+                    _ => self.signers.pair(chain, observed, vault, epoch).await,
+                },
+                None => self.signers.pair(chain, observed, vault, epoch).await,
+            };
+            let pair = match read {
                 Ok(pair) => pair,
                 Err(e) => {
                     debug!(epoch, "the pair of an epoch whose posted forms are held could not be read: {e:#}");

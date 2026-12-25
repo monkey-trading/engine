@@ -180,6 +180,25 @@ async fn a_pair_set_aside_is_kept_with_its_artefacts_and_taken_again_after_a_res
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pair_set_aside_that_a_final_strike_leaves_nothing_to_do_is_let_go_for_good() {
+    let dir = scratch_dir("watch-prove-aside-pruned");
+    let chain = Fake::default();
+    let (forged, seal) = (checkpoint(2, 10, 9), seal(2, 10, 1));
+    let reverting = Bytes::from(artefact::strike_call(&forged, &seal, RECIPIENT));
+    let refusal = NotDisputeContract { account: FAULT_PROOF }.abi_encode();
+    *chain.reverts.lock().unwrap() = Some((reverting, refusal.into()));
+    let mut prover = prover(&dir);
+    prover.consider(&chain, &chain.now(), (2, 10), &[forged.clone(), seal.clone()]).await.unwrap();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert_eq!(prover.aside_seqs(), BTreeSet::from([(2, 10)]), "set aside");
+    // Another proof strikes the epoch, and its block is final: a pair that pays nothing is left nothing to do.
+    chain.landed.lock().unwrap().struck.insert(2, 90);
+    tokio::time::advance(RETRY_AFTER).await;
+    assert!(prover.consider(&chain, &chain.now(), (2, 10), &[forged, seal]).await.unwrap());
+    assert!(super::prover(&dir).aside_seqs().is_empty(), "let go, and kept so");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_seq_whose_pair_is_set_aside_stays_scheduled_once_every_other_pair_is_proven() {
     let (chain, artefacts) = reverting();
     let mut prover = prover(&scratch_dir("watch-prove-aside-scheduled"));

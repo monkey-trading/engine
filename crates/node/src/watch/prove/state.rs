@@ -85,9 +85,10 @@ pub(crate) struct Proof {
     pub commitment: Option<B256>,
     pub committed: Option<u64>,
     pub stage: Stage,
-    /// Whether its strike landed and claimed nothing while the reward was unclaimed, and was sent once more.
+    /// The strike that landed and claimed nothing while the reward was unclaimed, so it is sent once more: its page is
+    /// sent again at a start until the next strike lands, as an alert queued before a crash may be lost.
     #[serde(default)]
-    pub restruck: bool,
+    pub restruck: Option<B256>,
 }
 
 /// How far a proof has gone.

@@ -56,7 +56,9 @@ impl Prover {
         // A final strike leaves the pairs that can pay to look at, in the same call.
         let (id, a, b, paying) = loop {
             let settled = self.settled.get(&epoch).copied();
-            self.prune_aside(epoch, settled);
+            if self.prune_aside(epoch, settled) {
+                self.save()?;
+            }
             if settled == Some(Settled::Claimed) {
                 return Ok(!aside);
             }
@@ -96,7 +98,7 @@ impl Prover {
             commitment,
             committed: None,
             stage: Stage::Planned,
-            restruck: false,
+            restruck: None,
         };
         let held = self.proofs.epochs.entry(epoch).or_default();
         held.tried.insert(id);
@@ -113,17 +115,20 @@ impl Prover {
     }
 
     /// Lets go the pairs of `epoch` set aside that what a final block showed, `settled`, leaves nothing to do: every pair
-    /// once the reward is claimed, those that cannot pay once the epoch is struck.
-    fn prune_aside(&mut self, epoch: u64, settled: Option<Settled>) {
-        let Some(kept) = self.proofs.aside.get_mut(&epoch) else { return };
+    /// once the reward is claimed, those that cannot pay once the epoch is struck. Whether any went.
+    fn prune_aside(&mut self, epoch: u64, settled: Option<Settled>) -> bool {
+        let Some(kept) = self.proofs.aside.get_mut(&epoch) else { return false };
+        let before = kept.len();
         match settled {
-            None => return,
+            None => return false,
             Some(Settled::Claimed) => kept.clear(),
             Some(Settled::Struck) => kept.retain(|aside| pays(&aside.a, &aside.b)),
         }
+        let pruned = kept.len() != before;
         if kept.is_empty() {
             self.proofs.aside.remove(&epoch);
         }
+        pruned
     }
 
     /// The signer epochs and seqs of the pairs set aside, which are judged again at every poll from what was kept of

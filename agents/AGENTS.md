@@ -1179,7 +1179,8 @@ an index: load only the rule whose hint matches the current action.
   backwards, a head once (`search.rs`), its ECDSA half checked against
   the vault's signer of its epoch and its ML-DSA half by the vault's `pqVerifier` under `signerPqAtEpoch`, called
   through the quorum, the pair kept once read at a final block (`posted.rs`) and each form held with the pair it
-  verified under, let go when its epoch's pair on the chain differs (`evict_stale`), the copy's checkpoint entry and v2 seal,
+  verified under, let go when its epoch's pair on the chain differs (`evict_stale`, read at the finalized block once
+  the epoch has begun there), the copy's checkpoint entry and v2 seal,
   the seal chain walked from the last checkpoint entry before it (`copy.rs`), and the kept heads; the local conflict
   rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
   (`artefact.rs`); a pair that pays committed under a commitment computed locally, so no provider sees the proof first,
@@ -1192,8 +1193,9 @@ an index: load only the rule whose hint matches the current action.
   is then kept by epoch, a seq kept scheduled while its epoch's strike is not final (`consider.rs`); what each transaction did read from voted state once the voted mined nonce
   shows its nonce used, a receipt taken only as a strict majority of the providers show it alike, a landed strike's
   proof kept until its block is final and struck again if a reorganisation undid it or its claim, a strike left behind
-  a commitment a reorganisation undid followed again rather than signed anew, a paying strike that claimed nothing
-  while the reward was unclaimed sent once more (`restruck`), a fair takeover by an earlier commitment let go, its page's transaction kept so a start pages it again until final (`outcome.rs`); each transaction signed from the key file (`account.rs`, alloy consensus with `eip712::sign`)
+  a commitment a reorganisation undid followed again rather than signed anew, any unused nonce below it filled first
+  with a transfer of nothing (`fill_below`), a paying strike that claimed nothing while the reward was unclaimed sent
+  once more (`restruck`, whose hash a start pages again until the next strike lands), a fair takeover by an earlier commitment let go, its page's transaction kept so a start pages it again until final (`outcome.rs`); each transaction signed from the key file (`account.rs`, alloy consensus with `eip712::sign`)
   at the lowest nonce from the voted mined nonce that no kept one holds, each epoch's from the newest agreed block the
   poll has read, at fees and over a gas estimate a strict majority of the providers agree on within a factor of two,
   kept in `proofs.json` with the account that signed it before it is sent to every custody provider, sent again every
