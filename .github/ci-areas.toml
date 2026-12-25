@@ -1,0 +1,829 @@
+# The table `scripts/ci-areas.py` sorts a change's files with, for `ci.yaml`'s `changes` job. Each area is the `if` of
+# one or more jobs.
+#
+# The Rust jobs follow the workspace's crates, which the script reads from `cargo metadata`. Each member has a lane,
+# and a change to a member's code runs its lane and the lane of every member that depends on it. A change to its
+# `tests/`, `examples/` or `benches/` runs its own lane alone, since no other member compiles them unless it names
+# them as an input below. The lanes set the Rust areas:
+#
+# - `clippy` lints every member whose lane runs (`clippy_packages`);
+# - `test_rest` tests every such member but those `[test-rest] exclude` names, a new crate's included
+#   (`test_rest_packages`);
+# - each area in `[lane-areas]` is true while its member's lane runs.
+#
+# Every other area comes from `[[rules]]`: a path runs the areas of the first rule that names it. `*` matches any
+# characters, `/` included, as in a shell `case` pattern. A path in a member's directory that no rule names runs the
+# member's `scenarios`. A path that is neither in a member's directory nor named by a rule runs every job, as a change
+# to a workflow, to this table or to the script does.
+#
+# In a rule's `areas`, `@<group>` is a group below and `@member` is the `scenarios` of the member whose directory holds
+# the path. A rule with `source = false` names paths in a member's directory that no build reads, so they run no lane.
+# A rule with `all-lanes = true` runs every lane.
+
+# Every area the script sets but the Rust areas above, each an output of the `changes` job.
+areas = [
+  "contracts", "image", "agent_scripts", "merge_approval", "ci_changes", "snp_host", "prose", "release",
+  "rust_sources", "reference_logs_frozen", "cargo_deny",
+  "vault_deposits", "sub_accounts", "daily_rotation", "short_turns", "metrics_alerts", "alert_outbox",
+  "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
+  "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
+  "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
+  "wasm_verifier",
+]
+
+# The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
+# check every member's files.
+member-area = "rust_sources"
+
+# What a change to the code of a member with no `scenarios` runs: every scenario and the image, as a change to the
+# node's shared code does.
+default-scenarios = ["image", "@scenarios"]
+
+# Areas that follow from others: true when any area they list is.
+[derived]
+# `engine-build` builds the node once for the scenarios that only run it.
+engine_build = ["@prebuilt"]
+
+[lane-areas]
+# `test-core`, `reference-examples` and `reference-logs`.
+engine_core = "engine-core"
+# `test-production`.
+engine_node = "engine-node"
+
+[test-rest]
+# Members whose tests run in jobs of their own.
+exclude = ["engine-core"]
+
+[groups]
+# The scenarios that run the node from `engine-build`'s artifact.
+prebuilt = [
+  "metrics_alerts", "alert_outbox", "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch",
+  "snapshot_restart", "signed_api", "production_secrets", "log_heads", "watch",
+]
+# The scenarios on Anvil that run engine-node's lib tests.
+anvil = ["vault_deposits", "sub_accounts", "daily_rotation", "short_turns"]
+# The scenarios against loopback venues.
+feeds = ["toxicity", "loss_trigger", "rwa_feeds", "cme_feeds", "share_feeds", "venue_load", "node_load", "soak"]
+# Every scenario that runs engine-node's lib tests.
+lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale"]
+# The scenarios that drive the API.
+api = [
+  "signed_api", "browser_origin", "proxy_protocol", "batch_orders", "dashboard_data", "acme", "scenario_tests",
+  "node_load", "soak", "sub_accounts",
+]
+# Every scenario that runs the node, and every scenario.
+node = ["@prebuilt", "@lib_tests", "acme"]
+scenarios = ["@node", "wasm_verifier"]
+
+# Each member's scenarios, and the files outside its directory that its build or its tests read: `build-inputs` run
+# its lane and every lane above it, `test-inputs` its lane alone.
+[members.engine-core]
+# The scenarios on deterministic time, which replay the engine's logs and hold its latency to the budgets, and the
+# recovery scenario, which replays a long log of launch flow. Rules below add the scenarios that drive one part of the
+# engine end to end.
+scenarios = ["scenario_tests", "recovery_scale"]
+test-inputs = [
+  # The agreement tests read the research studies' shared vectors.
+  "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
+  "research/benchmark-cap/results/refused.csv",
+  # The launch book builds on the production genesis, the deployment's inputs and the cap study's market mix.
+  "research/cap-calibration/data/derived/market_mix.csv", "config/production-genesis.toml",
+  "ops/runbooks/production-deployment.toml",
+  # The `test-core` jobs run engine-core's tests through it.
+  "scripts/test-core.sh",
+]
+
+[members.engine-node]
+# The node's shared code: the sequencer, config, startup and recovery, the TEE, trusted time and the log.
+scenarios = ["image", "@scenarios"]
+# The node compiles the published development keys in.
+build-inputs = ["config/test-keys.toml"]
+test-inputs = [
+  "config/*.toml", "config/*.json", "config/release/*",
+  "ops/grafana/*", "ops/prometheus/*", "ops/runbooks/*.toml", "ops/runbooks/deploy-and-rollback.md",
+  "ops/runbooks/vault-move.md",
+  "contracts/test/fixtures/hybrid.json", "contracts/test/fixtures/log-heads-hybrid.json",
+  "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/withdrawal.json",
+  "contracts/test/fixtures/sub_account_code.json", "contracts/src/pq/f1600/f1600_170.hex",
+  "scripts/release-files.py", "scripts/snp-node-config.py", "scripts/dev-rpc-proxy.py",
+  "research/cap-calibration/data/derived/market_mix.csv",
+  # The node's tests take engine-core's shared harness with its fixtures, an EIP-712 vector and its reference logs.
+  "crates/core/tests/common/*", "crates/core/tests/fixtures/*", "crates/core/tests/reference/*",
+  # And engine-wire's signed-answer vectors.
+  "crates/wire/tests/vectors.json",
+]
+
+[members.engine-wire]
+scenarios = ["image", "@scenarios"]
+test-inputs = ["contracts/test/fixtures/ml-dsa-65/keys.json"]
+
+[members.engine-verify]
+# Attestation verification, which the node's CLI, the CT watcher and the image run.
+scenarios = ["image", "attestation_verifier", "wasm_verifier", "ct_watch", "signed_api"]
+
+[members.engine-verify-wasm]
+scenarios = ["wasm_verifier"]
+test-inputs = ["crates/wire/tests/vectors.json"]
+
+# The rules, in order; the first that names a path decides its areas.
+
+[[rules]]
+# The review-delta helper and its test.
+paths = ["agents/skills/agent-code-review/scripts/*"]
+areas = ["agent_scripts"]
+
+[[rules]]
+# The merge queue's approval gate and its test.
+paths = ["scripts/check-merge-approved.sh", "scripts/check-merge-approved-test.sh"]
+areas = ["merge_approval"]
+
+[[rules]]
+# The classifier's end-to-end test, and engine-core's test groups, which it also checks.
+paths = ["scripts/ci-changes-test.sh", "scripts/test-core.sh"]
+areas = ["ci_changes"]
+
+[[rules]]
+# The SEV-SNP host's preflight and launch scripts and their fixture tests.
+paths = [
+  "scripts/snp-host-check.sh", "scripts/snp-host-check-test.sh", "scripts/snp-launch.sh", "scripts/snp-launch-test.sh",
+]
+areas = ["snp_host"]
+
+[[rules]]
+# The SEV-SNP guest's config writer, which an engine-node test runs.
+paths = ["scripts/snp-node-config.py"]
+areas = []
+
+[[rules]]
+# The release's workflows, its gate and their test. The shared build actions, like any path no rule names, run every
+# job.
+paths = [
+  ".github/workflows/release.yaml", ".github/workflows/release-build.yaml", "scripts/release-gate.sh",
+  "scripts/release-test.sh",
+]
+areas = ["release"]
+
+[[rules]]
+# The writer of the release's configurations and manifest, which an engine-node test also runs.
+paths = ["scripts/release-files.py"]
+areas = ["release"]
+
+[[rules]]
+# The research studies' vectors that engine-core's agreement tests read.
+paths = [
+  "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
+  "research/benchmark-cap/results/refused.csv",
+]
+areas = []
+
+[[rules]]
+# The cap study's market mix deals out the launch book's holdings.
+paths = ["research/cap-calibration/data/derived/market_mix.csv"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+
+[[rules]]
+# The prose check, whose list of pages the classifier's test reads, and its test.
+paths = ["scripts/check-prose.py"]
+areas = ["prose", "ci_changes"]
+
+[[rules]]
+paths = ["scripts/check-prose-test.sh"]
+areas = ["prose"]
+
+[[rules]]
+# A README inside a crate's own directories may be a test's input, so it runs every job; the rule below would take it
+# as a public page.
+paths = ["crates/*/*/README.md"]
+areas = ["@all"]
+
+[[rules]]
+# The public pages, any of which the prose check may list, and which no build reads.
+paths = ["README.md", "SECURITY.md", "docs/*", "research/*/README.md", "image/README.md", "crates/*/README.md"]
+areas = ["prose"]
+source = false
+
+[[rules]]
+# Read by no build, test, scenario, or image.
+paths = [
+  "agents/*", "AGENTS.md", "CLAUDE.md", "research/*", "scripts/seed-relay-fixtures.sh", "scripts/snp-local-chain.sh",
+  "scripts/snp-bench-guest.sh",
+]
+areas = []
+
+[[rules]]
+# The contracts' tests read the engine's proof vectors, its released emission vectors, the sub-account derivation
+# vectors, the withdrawal, log-head and standby vouch signature vectors and the ML-DSA-65 keys' blob code hashes, which
+# the engine's, the node's and engine-wire's tests also read.
+paths = [
+  "crates/core/tests/fixtures/emissions.json", "crates/core/tests/fixtures/emissions_released.json",
+  "crates/core/tests/fixtures/exit.json", "crates/core/tests/fixtures/sub_accounts.json",
+  "contracts/test/fixtures/withdrawal.json", "contracts/test/fixtures/log-heads-hybrid.json",
+  "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/ml-dsa-65/keys.json",
+]
+areas = ["contracts"]
+
+[[rules]]
+# The hybrid signature vector too, whose ML-DSA key the log heads scenario's vault takes.
+paths = ["contracts/test/fixtures/hybrid.json"]
+areas = ["contracts", "log_heads"]
+
+[[rules]]
+# The sub-account contracts' code hashes, which the release's configurations pin and the writer of its configurations
+# checks.
+paths = ["contracts/test/fixtures/sub_account_code.json"]
+areas = ["contracts", "release"]
+
+[[rules]]
+# The committed reference logs, which must never change.
+paths = ["crates/core/tests/reference/*", "crates/node/tests/reference/*"]
+areas = ["reference_logs_frozen"]
+
+# Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`) compile under `cfg(test)`
+# alone, into no binary a scenario or the image runs. A scenario that runs engine-node's lib tests takes each test
+# module its tests reach.
+
+[[rules]]
+paths = [
+  "crates/node/src/test_support/*", "crates/node/src/test_tracing.rs", "crates/node/tests/common/*",
+  "crates/node/src/trusted_time/tests/*",
+]
+areas = ["@lib_tests"]
+
+[[rules]]
+paths = ["crates/node/src/feeds/tests/*"]
+areas = ["@feeds", "scenario_tests"]
+
+[[rules]]
+# The hybrid TLS scenario's own test files, which the generic test-only rule below would give no scenario:
+# `dev-hybrid-tls.sh` names their tests, so a renamed one fails on its pull request.
+paths = [
+  "crates/node/src/standby/tls/archive_tests.rs", "crates/node/src/tls/provider/tests.rs",
+  "crates/node/src/tls/tests/key_exchange.rs", "crates/node/src/feeds/venue/transport/tests.rs",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
+# The archive's readers, which every standby, member and handover backfill reads through, and the window's restore and
+# history start, which a start reads through.
+paths = [
+  "crates/node/src/archive/read/mod.rs", "crates/node/src/archive/read/segments.rs",
+  "crates/node/src/archive/read/source.rs", "crates/node/src/archive/window/restore.rs",
+  "crates/node/src/archive/window/bounds.rs",
+]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "soak"]
+
+[[rules]]
+# The log archive: its uploader, its bucket's stand-in, its readers' tests and its dev scenarios, which no other
+# scenario turns on but the soak, whose node runs the archive beside its log.
+paths = ["crates/node/src/archive/*"]
+areas = ["scenario_tests", "soak"]
+
+[[rules]]
+# The flow report, read from a log on disk or an archive's URL, and its dev scenario.
+paths = ["crates/node/src/flow_report/*"]
+areas = ["scenario_tests"]
+
+[[rules]]
+paths = [
+  "crates/node/src/verify/tests/*", "crates/node/src/api/tests.rs", "crates/node/src/api/tests/*",
+  "crates/node/src/log/authenticated_tests*",
+]
+areas = ["attestation_verifier"]
+
+[[rules]]
+# The owner's standing scenario, which the sub-accounts job runs beside its Anvil scenario.
+paths = ["crates/node/src/api/access_tests/sub_accounts/*"]
+areas = ["sub_accounts"]
+
+[[rules]]
+paths = [
+  "crates/node/src/api/access_tests*", "crates/node/src/api/benchmark_tests*",
+  "crates/node/src/sequencer/wait_bench.rs",
+  "crates/node/src/sequencer/wait_bench/*", "crates/node/src/stats/bench.rs", "crates/node/src/stats/launch_bench.rs",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
+# The node load scenario drives the node it assembles from the sequencer, feeds and API; it and the mass-event
+# benchmarks seed a sequencer with the launch book.
+paths = ["crates/node/src/load_scenario/*"]
+areas = ["node_load", "soak", "recovery_scale"]
+
+[[rules]]
+paths = ["crates/node/src/sequencer/seeded.rs"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+
+[[rules]]
+# The daily snapshot archive's dev scenario, which runs on the recovery scenario's node.
+paths = ["crates/node/src/sequencer/recovery_scale/snapshot_archive.rs"]
+areas = ["scenario_tests"]
+
+[[rules]]
+# The recovery scenario writes a long log on the launch book and recovers, replicates and hands it over.
+paths = ["crates/node/src/sequencer/recovery_scale/*"]
+areas = ["recovery_scale", "soak"]
+
+[[rules]]
+paths = ["crates/node/src/api/admin_tests*", "crates/node/src/sequencer/fixture_tests.rs"]
+areas = ["scenario_tests", "vault_deposits", "attestation_verifier"]
+
+[[rules]]
+paths = ["crates/node/src/checkpoints/scenario*", "crates/node/src/checkpoints/tests*"]
+areas = ["scenario_tests", "@anvil"]
+
+[[rules]]
+paths = [
+  "crates/node/src/custody/tests/*", "crates/node/src/seed_relay/tests/*", "crates/node/src/node/tests*",
+  "crates/node/src/node/member/turn/tests/*", "crates/node/src/secrets/tests*", "crates/node/src/log_check/tests*",
+  "crates/node/src/sequencer/withdrawal_scenario/*", "crates/node/src/checkpoints/*_scenario*",
+  "crates/node/src/checkpoints/accounting/tests*", "crates/node/src/sequencer/checkpoints/accounting_tests*",
+  "crates/node/src/sequencer/replay/accounting_tests*",
+]
+areas = ["@anvil"]
+
+[[rules]]
+# The engine's latency benchmarks, which `dev-scenario-tests` runs.
+paths = [
+  "crates/core/tests/hot_path_benchmark*", "crates/core/tests/launch_book_benchmark*",
+  "crates/core/tests/mass_events_benchmark*", "crates/core/tests/binaries_benchmark*",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
+# The harness, whose launch book the node load scenario also runs on.
+paths = ["crates/core/tests/common/*"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+
+[[rules]]
+paths = ["crates/core/tests/short_turns.rs"]
+areas = ["short_turns"]
+
+[[rules]]
+# The replay fixture the checkpoint scenario's accounting test reaches.
+paths = ["crates/node/tests/fixtures/*"]
+areas = ["vault_deposits"]
+
+[[rules]]
+# The scenarios' signed access source and request signer.
+paths = ["crates/node/examples/access_source.rs", "crates/core/examples/sign_request.rs"]
+areas = ["vault_deposits", "dashboard_data", "proxy_protocol", "batch_orders", "production_secrets", "snapshot_restart"]
+
+[[rules]]
+# The log heads and log watcher scenarios' signer of the mock enclave's ML-DSA halves.
+paths = ["crates/node/examples/mock_pq_sign.rs"]
+areas = ["log_heads", "watch"]
+
+[[rules]]
+# engine-wire's signed-answer vectors, which the browser verifier's scenario replays.
+paths = ["crates/wire/tests/vectors.json"]
+areas = ["wasm_verifier"]
+
+[[rules]]
+# The stand-in vendor chain's attestation fixtures, which the browser verifier's scenario writes.
+paths = ["crates/verify/examples/*"]
+areas = ["wasm_verifier"]
+
+[[rules]]
+# The other integration tests, examples and benchmarks run in the Rust jobs alone.
+paths = ["crates/*/tests/*", "crates/*/examples/*", "crates/*/benches/*"]
+areas = []
+
+[[rules]]
+paths = [
+  "crates/*/src/tests.rs", "crates/*/src/tests/*", "crates/*/src/*/tests.rs", "crates/*/src/*/tests/*",
+  "crates/*/src/*_tests.rs", "crates/*/src/*_tests/*", "crates/*/src/*/scenario.rs", "crates/*/src/*/scenario/*",
+  "crates/*/src/*_scenario.rs", "crates/*/src/*_scenario/*", "crates/*/src/*bench.rs",
+]
+areas = []
+
+# The parts of the engine that a scenario beyond those on deterministic time drives end to end. A change to the rest
+# of the engine runs its `scenarios` alone.
+
+[[rules]]
+# Daily turns, whose five-minute development length only the short-turns build compiles.
+paths = ["crates/core/src/turns*"]
+areas = ["@member", "short_turns", "daily_rotation"]
+
+[[rules]]
+# Parameter votes, operator faults, bug bounty awards and the move to a new vault.
+paths = [
+  "crates/core/src/governance*", "crates/core/src/operator_faults*", "crates/core/src/awards*",
+  "crates/core/src/carry*",
+]
+areas = ["@member", "daily_rotation"]
+
+[[rules]]
+# Elections, the operator's bounds and its hybrid key, which the election, handover and rotation scenarios drive.
+paths = ["crates/core/src/election*", "crates/core/src/operator_bounds*", "crates/core/src/hybrid*"]
+areas = ["@member", "vault_deposits", "daily_rotation"]
+
+[[rules]]
+# Deposits, withdrawals, screened access, staking, emissions, senior notes and the state tree's proofs, which the
+# vault's scenarios prove on chain.
+paths = [
+  "crates/core/src/deposits*", "crates/core/src/withdrawal*", "crates/core/src/funds*", "crates/core/src/access*",
+  "crates/core/src/staking*", "crates/core/src/emissions*", "crates/core/src/notes*", "crates/core/src/merkle*",
+]
+areas = ["@member", "vault_deposits", "sub_accounts"]
+
+[[rules]]
+paths = ["crates/core/src/sub_accounts*"]
+areas = ["@member", "sub_accounts"]
+
+[[rules]]
+# The toxicity score and the markouts it reads, which the toxicity scenario scores through real feeds.
+paths = ["crates/core/src/toxicity*", "crates/core/src/markouts*"]
+areas = ["@member", "toxicity"]
+
+[[rules]]
+# The house loss trigger, which the loss trigger scenario raises through real feeds.
+paths = ["crates/core/src/house_loss*"]
+areas = ["@member", "loss_trigger"]
+
+# The node's module families, each starting the scenarios that drive it directly. A scenario that only reaches a
+# family through another is left to the full runs on `main` and nightly.
+
+[[rules]]
+paths = ["crates/node/src/ct_watch/*"]
+areas = ["ct_watch", "scenario_tests"]
+
+[[rules]]
+# The log watcher, which reads the vault, the standby's copy and the replica's checks.
+paths = ["crates/node/src/watch/*"]
+areas = ["watch", "scenario_tests"]
+
+[[rules]]
+# Feeds: the venue adapters and the mock feed. The sequencer's quote bound stamps every command, so it stays with the
+# sequencer.
+paths = ["crates/node/src/feeds/*", "crates/node/src/node/price_feeds.rs"]
+areas = ["@feeds", "scenario_tests", "metrics_alerts", "production_secrets"]
+
+[[rules]]
+# Rotation and liveness: handovers, members, standbys, log checks and heads, the seed relay, turns and votes, and the
+# custody mirrors of the registry, schedule and staking.
+paths = [
+  "crates/node/src/handover/*", "crates/node/src/liveness/*", "crates/node/src/standby/*",
+  "crates/node/src/standby_key/*", "crates/node/src/log_check/*", "crates/node/src/log_heads/*",
+  "crates/node/src/seed_relay/*", "crates/node/src/node/member*", "crates/node/src/node/handover.rs",
+  "crates/node/src/node/liveness*", "crates/node/src/node/log_check.rs", "crates/node/src/node/ready*",
+  "crates/node/src/node/turn_keys*", "crates/node/src/node/keys*", "crates/node/src/node/registration.rs",
+  "crates/node/src/sequencer/turns*", "crates/node/src/sequencer/liveness*", "crates/node/src/sequencer/log_check*",
+  "crates/node/src/sequencer/governance*", "crates/node/src/sequencer/prefixes*",
+  "crates/node/src/sequencer/replay/live*", "crates/node/src/sequencer/checkpoints/handover*",
+  "crates/node/src/custody/registry*", "crates/node/src/custody/staking*", "crates/node/src/custody/evm/staking*",
+  "crates/node/src/custody/standby_keys*", "crates/node/src/custody/operators/*", "crates/node/src/api/operator*",
+  "crates/node/src/api/standby*", "crates/node/src/api/archive.rs", "crates/node/src/api/awards.rs",
+]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale"]
+
+[[rules]]
+# Custody: the vault's deposits, checkpoints, withdrawals and payouts, the exit, and screened access.
+paths = [
+  "crates/node/src/custody/*", "crates/node/src/checkpoints/*", "crates/node/src/withdrawals.rs",
+  "crates/node/src/sequencer/payout*", "crates/node/src/exit/*", "crates/node/src/api/payouts.rs",
+  "crates/node/src/api/reissue.rs", "crates/node/src/api/withdrawal_queue.rs", "crates/node/src/api/exit.rs",
+]
+areas = [
+  "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
+  "recovery_scale",
+]
+
+[[rules]]
+paths = [
+  "crates/node/src/access*", "crates/node/src/sequencer/access*", "crates/node/src/api/access.rs",
+  "crates/node/src/api/state*",
+]
+areas = ["vault_deposits", "scenario_tests", "snapshot_restart", "@api"]
+
+[[rules]]
+# The API: its routes, stream, TLS and limits.
+paths = [
+  "crates/node/src/api/stream/quotes/*", "crates/node/src/api/admin.rs", "crates/node/src/api/distributions.rs",
+  "crates/node/src/limits/*",
+]
+areas = ["@api", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/attestation.rs"]
+areas = ["@api", "attestation_verifier"]
+
+[[rules]]
+# The stream's feed, which the recovery scenario's history catch-up reads the log through.
+paths = ["crates/node/src/api/stream/mod.rs", "crates/node/src/api/stream/backfill.rs"]
+areas = ["@api", "recovery_scale"]
+
+[[rules]]
+paths = ["crates/node/src/api/*", "crates/node/src/tls/*"]
+areas = ["@api"]
+
+[[rules]]
+# Checkpoint caches.
+paths = [
+  "crates/node/src/snapshot/*", "crates/node/src/sequencer/snapshots*", "crates/node/src/sequencer/replay/snapshot*",
+]
+areas = ["snapshot_restart", "recovery_scale", "soak"]
+
+[[rules]]
+# Delivered secrets.
+paths = ["crates/node/src/secrets/*", "crates/node/src/node/secrets*"]
+areas = ["production_secrets"]
+
+[[rules]]
+# The verifier's CLI, the collateral it relays and the CT watcher's checks.
+paths = ["crates/node/src/verify/*"]
+areas = ["attestation_verifier", "wasm_verifier", "signed_api", "dashboard_data", "ct_watch"]
+
+[[rules]]
+# Stats, history and metrics, and the node watching itself.
+paths = [
+  "crates/node/src/stats/*", "crates/node/src/history/*", "crates/node/src/metrics/*", "crates/node/src/monitor/*",
+  "crates/node/src/storage/*", "crates/node/src/node/marks.rs",
+]
+areas = [
+  "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
+]
+
+[[rules]]
+# Alert routing.
+paths = ["crates/node/src/alerts/*", "crates/node/src/throttle.rs", "crates/node/src/episodes.rs"]
+areas = ["metrics_alerts", "alert_outbox", "ct_watch", "production_secrets"]
+
+[[rules]]
+# The operator's signing client and the benchmark publishers' worker and client.
+paths = ["crates/node/src/admin/*", "crates/node/src/benchmarks/*"]
+areas = ["scenario_tests", "dashboard_data", "production_secrets", "vault_deposits", "ct_watch", "signed_api"]
+
+[[rules]]
+# engine-core's manifest, which also declares the short-turns feature, and what `cargo-deny` checks. Its dependencies
+# and features build into the image's node, which only the image job builds as a release does.
+paths = ["crates/core/Cargo.toml"]
+areas = ["@member", "short_turns", "cargo_deny", "image"]
+
+[[rules]]
+# A member's manifest, which also changes what `cargo-deny` checks.
+paths = ["crates/*/Cargo.toml"]
+areas = ["@member", "cargo_deny"]
+
+[[rules]]
+# The workspace's manifest: every member's dependencies and the build's profiles.
+paths = ["Cargo.toml"]
+areas = ["image", "@scenarios", "cargo_deny"]
+all-lanes = true
+
+[[rules]]
+# The script picks the lanes and scenarios a lockfile change runs from the packages whose entries changed. Every
+# package builds into the image's node, which only the image job builds as a release does.
+paths = ["Cargo.lock"]
+areas = ["cargo_deny", "image"]
+
+[[rules]]
+# The image embeds config/test-keys.toml and boots on config/dev.toml; the scenarios run on dev.toml and anvil.toml.
+paths = ["config/dev.toml", "config/test-keys.toml", "config/dev-operator-pq.json"]
+areas = ["image", "@node"]
+
+[[rules]]
+paths = ["config/anvil.toml"]
+areas = ["@lib_tests", "acme", "production_secrets", "log_heads", "watch"]
+
+[[rules]]
+paths = ["config/watch.toml"]
+areas = ["watch"]
+
+[[rules]]
+# The launch book's benchmarks build on the production genesis.
+paths = ["config/production-genesis.toml"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+
+[[rules]]
+paths = ["config/benchmark-publishers.toml", "config/ct-watch.toml", "config/release/*"]
+areas = []
+
+[[rules]]
+# The launch values scenario deploys from it, and the launch book's emissions and staking start from it.
+paths = ["ops/runbooks/production-deployment.toml"]
+areas = ["vault_deposits", "scenario_tests", "node_load", "soak", "recovery_scale"]
+
+[[rules]]
+# The node load scenario's connections, limits and screening slots are the template's, and the launch values scenario
+# reads its ticker.
+paths = ["ops/runbooks/production-node.toml"]
+areas = ["node_load", "soak", "vault_deposits"]
+
+[[rules]]
+paths = ["ops/runbooks/*.md"]
+areas = ["prose"]
+
+[[rules]]
+# The dashboard and alerting rules, which the node's tests read.
+paths = ["ops/grafana/*", "ops/prometheus/*"]
+areas = []
+
+[[rules]]
+paths = ["rustfmt.toml", "scripts/check-file-loc.sh"]
+areas = ["rust_sources"]
+
+[[rules]]
+paths = ["deny.toml"]
+areas = ["cargo_deny"]
+
+[[rules]]
+paths = ["scripts/check-reference-logs.sh"]
+areas = ["reference_logs_frozen"]
+
+[[rules]]
+# The scenarios on Anvil deploy the contracts and their mocks; the contracts' own tests stay with the contracts job.
+paths = ["contracts/test/mocks/*"]
+areas = ["contracts", "@anvil", "production_secrets", "log_heads", "watch"]
+
+[[rules]]
+paths = ["contracts/README.md"]
+areas = ["contracts", "prose"]
+
+[[rules]]
+paths = ["contracts/test/*"]
+areas = ["contracts"]
+
+[[rules]]
+paths = ["contracts/*"]
+areas = ["contracts", "@anvil", "production_secrets", "log_heads", "watch"]
+
+# Each scenario's scripts, and the helpers they run.
+
+[[rules]]
+paths = [
+  "scripts/dev-vault-deposits.sh", "scripts/dev-checkpoints.sh", "scripts/dev-monkey-emissions.sh",
+  "scripts/dev-minter-released.sh", "scripts/dev-monkey-staking.sh", "scripts/dev-launch-values.sh",
+  "scripts/dev-operator-election.sh", "scripts/dev-staking-reads.sh", "scripts/dev-seed-relay.sh",
+  "scripts/dev-operator-share.sh", "scripts/dev-stake-slashing.sh", "scripts/dev-bond-escrow.sh",
+  "scripts/dev-standby-operator.sh", "scripts/dev-operator-handover.sh", "scripts/dev-deposit-finality.sh",
+  "scripts/dev-withdrawals.sh", "scripts/dev-key-lifecycle.sh", "scripts/dev-exit.sh",
+  "scripts/dev-access-enforcement.sh", "scripts/dev-access-cases.sh", "scripts/dev-quotes.sh",
+  "scripts/dev-quotes-cases.sh", "scripts/dev-quotes-client.py",
+]
+areas = ["vault_deposits"]
+
+[[rules]]
+paths = [
+  "scripts/dev-daily-rotation.sh", "scripts/dev-parameter-votes.sh", "scripts/dev-liveness.sh",
+  "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
+]
+areas = ["daily_rotation"]
+
+[[rules]]
+paths = ["scripts/dev-short-turns.sh"]
+areas = ["short_turns"]
+
+[[rules]]
+paths = ["scripts/dev-sub-accounts.sh"]
+areas = ["sub_accounts"]
+
+[[rules]]
+paths = ["scripts/dev-rpc-proxy.py"]
+areas = ["@anvil", "production_secrets", "log_heads", "watch"]
+
+[[rules]]
+paths = ["scripts/dev-pq-stack.sh"]
+areas = ["vault_deposits", "production_secrets", "log_heads", "watch"]
+
+[[rules]]
+paths = ["scripts/dev-alert-audit.py"]
+areas = ["vault_deposits", "log_heads"]
+
+[[rules]]
+paths = ["scripts/dev-access-fixture.sh"]
+areas = [
+  "vault_deposits", "dashboard_data", "proxy_protocol", "batch_orders", "production_secrets", "snapshot_restart",
+  "watch",
+]
+
+[[rules]]
+paths = ["scripts/dev-metrics-alerts.sh"]
+areas = ["metrics_alerts"]
+
+[[rules]]
+paths = ["scripts/dev-alert-outbox.sh"]
+areas = ["alert_outbox"]
+
+[[rules]]
+paths = ["scripts/dev-browser-origin.sh"]
+areas = ["browser_origin"]
+
+[[rules]]
+paths = ["scripts/dev-dashboard-data.sh"]
+areas = ["dashboard_data"]
+
+[[rules]]
+paths = ["scripts/dev-proxy-protocol.sh"]
+areas = ["proxy_protocol"]
+
+[[rules]]
+paths = ["scripts/dev-batch-orders.sh"]
+areas = ["batch_orders"]
+
+[[rules]]
+paths = ["scripts/dev-ct-watch.sh", "scripts/dev-ct-log.py"]
+areas = ["ct_watch"]
+
+[[rules]]
+paths = ["scripts/dev-snapshot-restart.sh"]
+areas = ["snapshot_restart"]
+
+[[rules]]
+paths = ["scripts/dev-signed-api.sh", "scripts/dev-status-notice.sh"]
+areas = ["signed_api"]
+
+[[rules]]
+paths = ["scripts/dev-production-secrets.sh"]
+areas = ["production_secrets"]
+
+[[rules]]
+paths = ["scripts/dev-log-heads.sh"]
+areas = ["log_heads"]
+
+[[rules]]
+paths = ["scripts/dev-watch.sh", "scripts/dev-watch-load.sh", "scripts/dev-watch-load-test.sh"]
+areas = ["watch"]
+
+[[rules]]
+paths = ["scripts/dev-watch-late.sh"]
+areas = ["scenario_tests", "watch"]
+
+[[rules]]
+paths = ["scripts/dev-acme.sh"]
+areas = ["acme"]
+
+[[rules]]
+paths = [
+  "scripts/dev-corporate-actions.sh", "scripts/dev-operator-bounds.sh", "scripts/dev-params-notice.sh",
+  "scripts/dev-holding-fee.sh", "scripts/dev-volume-tiers.sh", "scripts/dev-weekend-margin.sh",
+  "scripts/dev-earned-leverage.sh", "scripts/dev-margin-discount.sh", "scripts/dev-tier-limits.sh",
+  "scripts/dev-volume-benefits.sh", "scripts/dev-spreads.sh", "scripts/dev-portfolio-margin.sh",
+  "scripts/dev-position-levels.sh", "scripts/dev-multi-leg-orders.sh", "scripts/dev-trailing-stops.sh",
+  "scripts/dev-guaranteed-stops.sh", "scripts/dev-oco-orders.sh", "scripts/dev-knock-outs.sh",
+  "scripts/dev-pre-open.sh",
+  "scripts/dev-market-cap.sh", "scripts/dev-option-marks.sh", "scripts/dev-binary-options.sh",
+  "scripts/dev-marks-backfill.sh", "scripts/dev-daily-snapshots.sh", "scripts/dev-member-snapshot-start.sh",
+  "scripts/dev-storage-alerts.sh", "scripts/dev-history-retention.sh", "scripts/dev-log-archive.sh",
+  "scripts/dev-snapshot-start.sh", "scripts/dev-archive-read.sh", "scripts/dev-snapshot-archive.sh",
+  "scripts/dev-log-tail.sh", "scripts/dev-log-window.sh", "scripts/dev-senior-notes.sh", "scripts/dev-flow-report.sh",
+  "scripts/dev-hybrid-tls.sh", "scripts/dev-micro-steps.sh", "scripts/dev-witness.sh",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
+paths = ["scripts/dev-toxicity.sh"]
+areas = ["toxicity"]
+
+[[rules]]
+paths = ["scripts/dev-venue-load.sh"]
+areas = ["venue_load"]
+
+[[rules]]
+paths = ["scripts/dev-load.sh"]
+areas = ["node_load"]
+
+[[rules]]
+paths = ["scripts/dev-soak.sh"]
+areas = ["soak"]
+
+[[rules]]
+paths = ["scripts/dev-recovery-scale.sh"]
+areas = ["recovery_scale"]
+
+[[rules]]
+paths = ["scripts/dev-loss-trigger.sh"]
+areas = ["loss_trigger"]
+
+[[rules]]
+paths = ["scripts/dev-rwa-feeds.sh"]
+areas = ["rwa_feeds"]
+
+[[rules]]
+paths = ["scripts/dev-cme-feeds.sh"]
+areas = ["cme_feeds"]
+
+[[rules]]
+paths = ["scripts/dev-share-feeds.sh"]
+areas = ["share_feeds"]
+
+[[rules]]
+paths = ["scripts/dev-attestation-verifier.sh"]
+areas = ["attestation_verifier"]
+
+[[rules]]
+paths = ["scripts/dev-wasm-verifier.sh", "scripts/dev-wasm-verifier.mjs", "scripts/build-wasm-verifier.sh"]
+areas = ["wasm_verifier"]
+
+[[rules]]
+# A scenario file no rule above names.
+paths = ["scripts/dev-*"]
+areas = ["@scenarios"]
+
+[[rules]]
+# The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
+paths = ["image/retry"]
+areas = ["image", "acme", "release"]
+
+[[rules]]
+paths = ["image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh"]
+areas = ["image"]

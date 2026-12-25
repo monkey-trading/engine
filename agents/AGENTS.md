@@ -1804,7 +1804,14 @@ an index: load only the rule whose hint matches the current action.
   `check-reference-logs.sh`, which fails a branch that changes a committed reference log;
   `check-merge-approved.sh`, the merge queue's approval gate, with `check-merge-approved-test.sh`
   running it against a stubbed GitHub API;
-  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths and checks every job's wiring (its cancel companion, its place in `ci-passed` and its area entry) and engine-core's test groups;
+  `ci-areas.py` (Python 3.11 or later), `ci.yaml`'s classifier: the areas a change's files run by
+  `.github/ci-areas.toml` and the crate graph `cargo metadata` gives, the crates `clippy` and `test-rest` build, and
+  with `lanes` the paths that run each crate's lane; `ci-areas-test.py`, its unit tests on small workspaces and tables
+  and the repository's table against the workspace, the tracked files and the paths the crates include, which the
+  `changes` job runs first;
+  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` step, `git` stubbed, on a table of events, paths and
+  lockfiles and checks every job's wiring (its cancel companion, its place in `ci-passed`, its area entry and an `if`
+  on an area the classifier prints) and engine-core's test groups;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
   runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
   the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
@@ -2139,7 +2146,7 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, with a test that holds each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
   bond escrow deployments to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's measured time) and every other crate's (`test-rest`), and the node's
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's measured time) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
@@ -2166,31 +2173,49 @@ an index: load only the rule whose hint matches the current action.
   the builds differ), on every push to `main`, every PR, every merge group of the merge queue, and
   nightly. A PR and a merge group build the package and the image once, and the image job also
   builds and boots the dev image; the second builds and the two compare jobs run on pushes to
-  `main`, nightly, and on manual runs. The first job, `changes`, sorts the changed files from an
-  explicit path list into the Rust, contracts, image, agent-script, merge-approval,
-  classifier-test, SEV-SNP host script, prose and release areas and one area per scenario job, and each job runs only when its area changed. A PR's files are its diff
-  against its base; a merge group's are its diff against `main`, since the queue merges every entry
-  under a head group that passes, and a merge group always runs the Rust and contracts jobs.
-  Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`) build
-  into no binary, so they run the Rust jobs and only the scenarios whose engine-node lib tests reach
-  them. The node's other source is sorted into module families, each running the Rust jobs and the
-  scenarios that drive it directly: feeds; rotation and liveness (handovers, members, standbys, log
-  checks and heads, the seed relay, turns, votes and the custody mirrors of the registry, schedule
-  and staking); custody (deposits, checkpoints, withdrawals, payouts, the exit, screened access);
-  the API, TLS and limits; stats, history and metrics; alerts; snapshots; delivered secrets; the
-  verifier's CLI; the operator's client; and the CT watcher. The shared foundations, the engine,
-  engine-wire, the rest of the node (the sequencer, config, startup and recovery, the TEE, trusted
-  time, the log) and the workspace manifests, run every scenario and the image. A scenario that
-  reaches a family only through another is left to the full runs on `main` and nightly. Contracts
-  run the scenarios on Anvil, and a scenario's scripts run it alone. `agents/` (but for the review-delta helper in
+  `main`, nightly, and on manual runs. The first job, `changes`, runs `scripts/ci-areas-test.py`, then sorts the
+  changed files with `scripts/ci-areas.py` by the table `.github/ci-areas.toml` into areas, one or more per job, and
+  each job runs only when its area is true. A PR's files are its diff against its base, and a merge group's its diff
+  against `main`, which holds every entry ahead of it, so a group runs what its entries need together, as a PR does.
+  The Rust jobs follow the crate graph `cargo metadata` gives, every kind of dependency counted: a change to a crate's
+  code runs its lane and the lane of every crate that depends on it, so an `engine-node`-only change runs no
+  `engine-core` job, and a change to its `tests/`, `examples/` or `benches/` its own lane alone; the table names each
+  crate's inputs outside its directory (`build-inputs` reach the lanes above it, `test-inputs` its own), which a test
+  holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path in the crates. `clippy`
+  lints every crate whose lane runs, `test-core`, `reference-examples` and `reference-logs` run on `engine-core`'s lane,
+  `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other crate whose lane runs, a
+  new crate's included. A `Cargo.lock` change runs the lanes of the crates that reach a package whose entry changed
+  against the diff's base, and the lanes above them, with no base counting every package as changed, and one that
+  reaches no crate is linted whole; it, the workspace manifest and `engine-core`'s manifest also run the image, which
+  alone builds the node as a release does. `fmt` and `file-loc` run on any change in a crate's directory,
+  `reference-logs-frozen` on the reference logs and its script, and `cargo-deny` on the manifests, the lockfile and
+  `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
+  `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
+  engine-node lib tests reach them. A change to the engine's code runs the scenarios on deterministic time
+  (`dev-scenario-tests`) and the recovery scenario, and a part of it that a scenario drives end to end runs that
+  scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry the daily
+  rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's; deposits,
+  withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts'; sub-accounts
+  the sub-accounts'; the toxicity score and markouts the toxicity scenario; and the house loss trigger its scenario.
+  The node's other source is sorted into module families, each running the scenarios that drive it directly: feeds;
+  rotation and liveness (handovers, members, standbys, log checks and heads, the seed relay, turns, votes and the
+  custody mirrors of the registry, schedule and staking); custody (deposits, checkpoints, withdrawals, payouts, the
+  exit, screened access); the API, TLS and limits; stats, history and metrics; alerts; snapshots; delivered secrets;
+  the verifier's CLI; the operator's client; and the CT watcher. The node's shared code (the sequencer, config, startup
+  and recovery, the TEE, trusted time, the log), engine-wire and the workspace manifest run every scenario and the
+  image, a crate the table gives no scenarios does too, `engine-verify` runs the image and the scenarios that verify
+  attestations and answers, and `engine-verify-wasm` the browser verifier's. A scenario that reaches a family only
+  through another is left to the full runs on `main` and nightly. Contracts run the scenarios on Anvil, and a
+  scenario's scripts run it alone. `agents/` (but for the review-delta helper in
   `agents/skills/agent-code-review/scripts/`), `research/` (but for the close-spread study's
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
   `data/derived/market_mix.csv`, which `engine-core` tests read, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
   `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` change none; the public pages (`docs/`, the
   root `README.md`, `SECURITY.md`, each research study's and each crate's `README.md`, and `image/`'s) run only
-  `prose`, and the runbooks' and contracts' pages run it beside their own areas. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and `release-build.yaml` (the `release` area), a failed diff, or
-  any path the list does not name runs every job, so whatever a PR or a group skipped runs once it
-  lands. When a
+  `prose`; the contracts' page runs it beside the contracts job, and the runbooks run only `prose` but for the two that
+  `engine-node`'s tests read. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and
+  `release-build.yaml` (the `release` area) or to the classifier, its table or its test, a failed diff, or any path the
+  table does not place runs every job, so whatever a PR or a group skipped runs once it lands. When a
   push to `main` or the nightly run fails, `main-failure-issue` opens a `bug` issue titled "CI
   failing on main", or comments on the open one, naming the run, its commit and the failed jobs; its
   body lists the likely causes of a failure: a timing guard or race, a timeout, a cancelled run, or a path its area misses.
@@ -2903,7 +2928,10 @@ Run from the repo root:
   a scratch git repository; needs only `git`, `sed`, and `diff`)
 - Merge approval gate tests: `scripts/check-merge-approved-test.sh` (stubs the GitHub API; needs
   only `jq`)
-- CI area tests: `scripts/ci-changes-test.sh` (stubs `git diff` and `cargo metadata`; needs `yq`, `jq` and Python 3)
+- CI areas: `python3 -I scripts/ci-areas-test.py` (needs Python 3.11 or later, cargo and git), what a change runs:
+  `python3 -I scripts/ci-areas.py classify <file of paths> [<base Cargo.lock> <head Cargo.lock>]`, and the paths that
+  run each crate's lane: `python3 -I scripts/ci-areas.py lanes`; the `changes` step's end-to-end test:
+  `scripts/ci-changes-test.sh` (stubs `git`; needs `yq`, `jq`, cargo and Python 3.11 or later)
 
 ## Repo facts
 
