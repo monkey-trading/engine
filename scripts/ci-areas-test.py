@@ -205,7 +205,7 @@ TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
 # A path from the crate's root or up from the current module, `crate::` or one `super::` a level, to an item, a group
 # of items in braces, or every item of a module.
 MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[A-Za-z_][A-Za-z0-9_]*)")
-# A scenario script another runs or sources, and an example a script builds or runs, with its crate.
+# A scenario script another runs or sources.
 SCRIPT_NAME = re.compile(r"scripts/(dev-[a-z0-9-]+\.(?:sh|py))")
 # A metric name a script greps, after the registry's prefix, and the suffixes the registry adds to a name.
 METRIC = re.compile(r"(?<![\w])engine_([a-z][a-z0-9_]*)")
@@ -213,7 +213,8 @@ METRIC_SUFFIXES = ("_total", "_bucket", "_sum", "_count", "_seconds")
 # An API route the node declares, with its handlers, and a request a script makes.
 ROUTE = re.compile(r'\.route\(\s*"(/v1/[^"]*)"\s*,\s*(.*?)\)\s*$', re.M)
 REQUEST = re.compile(r"/v1/[A-Za-z0-9_/{}.$()-]*")
-EXAMPLE = re.compile(r"-p (engine-[a-z-]+)[^\n]*?--example (\w+)")
+# The crate a `cargo` line names.
+PACKAGE = re.compile(r"(?:-p|--package)[ =](engine-[a-z-]+)")
 # Module paths a script names that are no test: an item a scenario test reads, named in a message.
 NOT_TESTS = {"engine_core::inputs::InputRecord"}
 # A test binary that compiles only under a feature.
@@ -949,7 +950,7 @@ class RepositoryTest(unittest.TestCase):
 
     def binary_of(self, line):
         """The root file of the integration test binary a `cargo test` line names with `--test`, or None."""
-        crate, binary = re.search(r"-p (engine-[a-z-]+)", line), re.search(r"--test (\w+)", line)
+        crate, binary = PACKAGE.search(line), re.search(r"--test[ =](\w+)", line)
         if "cargo test" not in line or crate is None or binary is None or crate[1] not in self.workspace.dirs:
             return None
         tests = f"{self.workspace.dirs[crate[1]]}/tests"
@@ -1166,10 +1167,19 @@ class RepositoryTest(unittest.TestCase):
     def test_every_example_a_scenario_runs_runs_that_scenario(self):
         # A script's `--example` builds, and those of the scripts it runs or sources.
         for script, areas, text in self.scenario_scripts():
-            for crate, example in EXAMPLE.findall(text):
-                directory = self.workspace.dirs[crate]
-                for file in (f"{directory}/examples/{example}.rs", f"{directory}/examples/{example}/main.rs"):
-                    if file in self.tracked:
+            for line in text.splitlines():
+                crate = PACKAGE.search(line)
+                for example in re.findall(r"--example[ =](\w+)", line):
+                    with self.subTest(source=script, line=line):
+                        self.assertIsNotNone(crate)
+                    if crate is None:
+                        continue
+                    directory = self.workspace.dirs[crate[1]]
+                    files = [file for file in (f"{directory}/examples/{example}.rs",
+                                               f"{directory}/examples/{example}/main.rs") if file in self.tracked]
+                    with self.subTest(source=script, example=example):
+                        self.assertTrue(files)
+                    for file in files:
                         self.assert_runs(file, areas, source=script)
 
     def test_every_file_an_integration_test_a_job_alone_runs_reads_runs_that_job(self):
@@ -1187,10 +1197,12 @@ class RepositoryTest(unittest.TestCase):
             elif "cargo test" in line and area is not None and area in self.table.areas:
                 commands.append((f"ci.yaml {job}", {area}, line))
         for source, areas, line in commands:
-            crate = re.search(r"-p (engine-[a-z-]+)", line)
-            if crate is None:
-                continue
-            for binary in re.findall(r"--test (\w+)", line):
+            crate = PACKAGE.search(line)
+            for binary in re.findall(r"--test[ =](\w+)", line):
+                with self.subTest(source=source, line=line):
+                    self.assertIsNotNone(crate)
+                if crate is None:
+                    continue
                 tests = f"{self.workspace.dirs[crate[1]]}/tests"
                 files = [path for path in self.tracked
                          if path == f"{tests}/{binary}.rs" or path.startswith(f"{tests}/{binary}/")]
