@@ -81,6 +81,13 @@ impl<K: Ord, V> Default for TrackedMap<K, V> {
     }
 }
 
+impl<K: Ord, V> From<BTreeMap<K, V>> for TrackedMap<K, V> {
+    /// The map, with nothing recorded, as a decoded map starts.
+    fn from(map: BTreeMap<K, V>) -> Self {
+        Self { map, ..Self::default() }
+    }
+}
+
 impl<K: Ord, V> Deref for TrackedMap<K, V> {
     type Target = BTreeMap<K, V>;
 
