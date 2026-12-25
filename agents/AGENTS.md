@@ -1007,7 +1007,9 @@ an index: load only the rule whose hint matches the current action.
   sends `verifyHead` for the newest head before a promotion (`liveness/caller/heads.rs`). Minute-scale liveness
   (#595, `liveness/`): while a turn names the operator the
   poster posts `engine.log-head.v2` heads (`log_heads/v2.rs`) twice per heartbeat interval,
-  held through a benchmark-sync hold or trusted-time halt; with another member in the turn's set the
+  held through a benchmark-sync hold or trusted-time halt, a held head that a member's `Witness` marked past
+  before it landed signed again over the newer block and posted a second later, at most three times
+  (`log_heads/marks.rs`); with another member in the turn's set the
   operator's rule (`liveness/operator.rs`) asks the members' handover endpoints for their copies'
   signed statuses (`liveness/link.rs`), taking a member's status on its promotable standby key or, with
   none, on the key whose attestation its enclave verified (`liveness/operator/attested.rs`), signs heads

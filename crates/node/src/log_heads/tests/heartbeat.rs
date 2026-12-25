@@ -451,5 +451,6 @@ fn stamp(seq: u64) -> u64 {
 }
 
 mod cadence;
+mod marks;
 mod spawn;
 use spawn::{spawn_retrying_at, spawn_sampled};

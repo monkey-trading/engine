@@ -61,10 +61,21 @@ struct FakeState {
     /// Checks of a head's ML-DSA half that fail to read, and every check made.
     verdict_failures: usize,
     verdicts: usize,
-    /// Refuse every v2 send, as an endpoint that cannot pay for gas would.
-    fail_v2: bool,
+    /// Refuse every v2 send with this error, as an endpoint that cannot pay for gas would.
+    fail_v2: Option<String>,
     /// Answer the next v2 sends with `Waiting`, as a send pending at the relayer's nonce would.
     wait_v2: usize,
+    /// Each of the next v2 sends finds a member's witness landed first, marking a slot in a block after the newest
+    /// a turn read showed.
+    witnesses: usize,
+    /// How many turn reads after each witness still show the turn as it stood before it, as a quorum whose agreed
+    /// block trails the block the send was estimated at; and the turn they show, with the reads left.
+    trailing_reads: usize,
+    trailing: Option<(TurnHeads, usize)>,
+    /// Turn reads that fail.
+    fail_turn_reads: usize,
+    /// When each v2 send reached the chain, refused or not, by the runtime's clock.
+    v2_attempts: Vec<tokio::time::Instant>,
 }
 
 /// A chain whose posted head, epoch, and read failures the test drives. `post` enforces the
@@ -166,12 +177,38 @@ impl FakeChain {
 
     /// Refuses every v2 send from now on.
     pub(super) fn fail_v2_posts(&self) {
-        self.0.lock().unwrap().fail_v2 = true;
+        self.refuse_v2_posts_with("the endpoint refused the send");
+    }
+
+    /// Refuses every v2 send from now on with `error`.
+    pub(super) fn refuse_v2_posts_with(&self, error: &str) {
+        self.0.lock().unwrap().fail_v2 = Some(error.to_owned());
+    }
+
+    /// The next `reads` turn reads after each witness show the turn as it stood before the witness.
+    pub(super) fn trail_turn_reads_after_witnesses(&self, reads: usize) {
+        self.0.lock().unwrap().trailing_reads = reads;
+    }
+
+    /// The next `count` turn reads fail.
+    pub(super) fn fail_next_turn_reads(&self, count: usize) {
+        self.0.lock().unwrap().fail_turn_reads = count;
     }
 
     /// Answers the next `count` v2 sends with `Waiting`, sending nothing.
     pub(super) fn wait_next_v2_posts(&self, count: usize) {
         self.0.lock().unwrap().wait_v2 = count;
+    }
+
+    /// Each of the next `count` v2 sends lands after a member's witness, which marks a slot in the block after the
+    /// newest a turn read showed, as a `Witness` landing between the poster's read and its post does.
+    pub(super) fn witness_before_next_v2_posts(&self, count: usize) {
+        self.0.lock().unwrap().witnesses = count;
+    }
+
+    /// When each v2 send reached the chain, refused or not.
+    pub(super) fn v2_attempts(&self) -> Vec<tokio::time::Instant> {
+        self.0.lock().unwrap().v2_attempts.clone()
     }
 
     /// A turn names the operator from now on, as `turn` reads it.
@@ -260,7 +297,20 @@ impl HeadsChain for FakeChain {
             state.turn_latency
         };
         tokio::time::sleep(latency).await;
-        Ok(self.0.lock().unwrap().turn)
+        let mut state = self.0.lock().unwrap();
+        if state.fail_turn_reads > 0 {
+            state.fail_turn_reads -= 1;
+            anyhow::bail!("the quorum was lost");
+        }
+        if let Some((before, left)) = state.trailing.as_mut() {
+            let before = *before;
+            *left -= 1;
+            if *left == 0 {
+                state.trailing = None;
+            }
+            return Ok(Some(before));
+        }
+        Ok(state.turn)
     }
 
     async fn verdict(
@@ -285,8 +335,19 @@ impl HeadsChain for FakeChain {
     async fn post_v2(&self, epoch: u64, head: &HeadV2, signature: &HybridSignature) -> anyhow::Result<PostOutcome> {
         signed_by_the_test_key(head.digest(CHAIN_ID, Address::from(VAULT), epoch), signature)?;
         let mut state = self.0.lock().unwrap();
-        let turn = state.turn.ok_or_else(|| anyhow::anyhow!("UseV1"))?;
-        anyhow::ensure!(!state.fail_v2, "the endpoint refused the send");
+        anyhow::ensure!(state.turn.is_some(), "UseV1");
+        state.v2_attempts.push(tokio::time::Instant::now());
+        if state.witnesses > 0 {
+            state.witnesses -= 1;
+            let reads = state.trailing_reads;
+            state.trailing = state.turn.filter(|_| reads > 0).map(|before| (before, reads));
+            let turn = state.turn.as_mut().expect("checked above");
+            (turn.block_number, turn.marked_block) = (turn.block_number + 1, turn.block_number + 1);
+        }
+        let turn = state.turn.expect("checked above");
+        if let Some(error) = &state.fail_v2 {
+            anyhow::bail!("{error}");
+        }
         if state.wait_v2 > 0 {
             state.wait_v2 -= 1;
             return Ok(PostOutcome::Waiting);
@@ -302,7 +363,12 @@ impl HeadsChain for FakeChain {
         }
         if held {
             anyhow::ensure!(head.block_number > turn.bound_block, "BlockNotNewer");
-            anyhow::ensure!(head.block_number >= turn.marked_block, "BlockBeforeMark");
+            // As an endpoint reports the revert at the send's estimate: its selector, then its data.
+            let (block, marked) = (head.block_number, turn.marked_block);
+            anyhow::ensure!(
+                block >= marked,
+                "execution reverted: custom error 0x8603c52f: BlockBeforeMark({block}, {marked})"
+            );
         } else {
             anyhow::ensure!(head.signed_at > turn.signed_at, "SigningTimeNotNewer");
         }
