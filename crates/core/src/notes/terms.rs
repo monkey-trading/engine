@@ -15,13 +15,14 @@
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::notes::accrual::HolderAccrual;
 use crate::notes::{
     BOOST_BPS, COUPON_BPS, COVERAGE_BPS, MAX_BOOSTS, MAX_CUT_NOTICE_MS, NOTES_MARKET, NoteTerms, NoteTermsSet,
     REDEMPTION_NOTICE_MS, SeniorNotes, WaitingTerms,
 };
 use crate::protocol::ProtocolVersion;
 use crate::tracked::TrackedMap;
-use crate::types::{MAX_STAMP_MS, Millis};
+use crate::types::MAX_STAMP_MS;
 
 /// Checks terms are within the version's bounds.
 /// Error cases:
@@ -92,12 +93,18 @@ impl Engine {
 
     /// Sets the terms a passed vote names: at once, or, while notes are outstanding and they are worse for holders,
     /// once the cut notice in force has run and the last queued redemption is due, so a holder who asks to redeem as
-    /// the vote applies is due first. Starts the notes on a log that never initialised them.
+    /// the vote applies is due first. Starts the notes on a log that never initialised them. Terms set at once wait for
+    /// every holding to accrue to now under the terms they replace: this returns that walk, after which
+    /// `put_note_terms_in_force` sets them.
     /// Error cases:
     /// - before `V95`
     /// - terms `check_note_terms` refuses
     /// - starting the notes with a market listed at their market id
-    pub(crate) fn set_note_terms(&mut self, terms: &NoteTerms, events: &mut Events) -> Result<(), String> {
+    pub(crate) fn set_note_terms(
+        &mut self,
+        terms: &NoteTerms,
+        events: &mut Events,
+    ) -> Result<Option<HolderAccrual>, String> {
         self.check_notes_version()?;
         check_note_terms(terms)?;
         if self.notes.is_none() {
@@ -106,7 +113,7 @@ impl Engine {
         let now = self.now;
         let Some(notes) = &mut self.notes else {
             self.start_notes(terms, events);
-            return Ok(());
+            return Ok(None);
         };
         if notes.claims.is_positive() && worse_for_holders(&notes.terms, terms) {
             // No earlier than the last queued redemption is due, which a request made now waits behind.
@@ -114,34 +121,19 @@ impl Engine {
             let applies_at = now.saturating_add(notes.terms.cut_notice_ms).min(MAX_STAMP_MS).max(queued);
             notes.waiting = Some(WaitingTerms { terms: terms.clone(), applies_at });
             events.push(Event::NoteTermsSet(NoteTermsSet { terms: terms.clone(), applies_at: Some(applies_at) }));
-            return Ok(());
+            return Ok(None);
         }
         // Holdings accrue under the terms they held until now.
-        self.accrue_every_holding(now);
-        let notes = self.notes.as_mut().expect("read above");
+        Ok(Some(HolderAccrual::to(now)))
+    }
+
+    /// Puts `terms` in force at once, replacing any change still waiting, once every holding has accrued to now under
+    /// the terms they replace.
+    pub(crate) fn put_note_terms_in_force(&mut self, terms: &NoteTerms, events: &mut Events) {
+        let notes = self.notes.as_mut().expect("terms set at once are the notes'");
         notes.waiting = None;
         notes.terms = terms.clone();
         events.push(Event::NoteTermsSet(NoteTermsSet { terms: terms.clone(), applies_at: None }));
-        Ok(())
-    }
-
-    /// From `V95`, before every command acts (`by` the command's time) and at each epoch's end the notes accrue to
-    /// (`by` that end): puts a waiting change of terms in force once its time has come by `by`, after accruing every
-    /// holding to that time under the terms it replaces. Returns what that accrual added to the claims.
-    pub(crate) fn apply_waiting_terms(&mut self, by: Millis, events: &mut Events) -> Fixed {
-        if self.protocol_version < ProtocolVersion::V95 {
-            return Fixed::ZERO;
-        }
-        let Some(waiting) = self.notes.as_ref().and_then(|notes| notes.waiting.clone()) else { return Fixed::ZERO };
-        if waiting.applies_at > by {
-            return Fixed::ZERO;
-        }
-        let accrued = self.accrue_every_holding(waiting.applies_at);
-        let notes = self.notes.as_mut().expect("read above");
-        notes.waiting = None;
-        notes.terms = waiting.terms.clone();
-        events.push(Event::NoteTermsSet(NoteTermsSet { terms: waiting.terms, applies_at: None }));
-        accrued
     }
 
     /// Starts the notes under `terms`, with nothing held, their first accrual at the end of the staking epoch now

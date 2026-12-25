@@ -13,7 +13,8 @@
 # minute settlement window, the tick at the expiry, and no price, settles the yes strike and the no one and pays each
 # holder, the history listing each
 # payout and the payouts read proving it against its strike's logged root, and the strikes leave the read; and the
-# public log's replay and a restart report the same accounts and root. Then the volatility worker
+# public log's replay and a restart report the same accounts and root, and `engine replay --micro-steps` runs every
+# command again unit by unit, the settlement one holder a unit, to its events, digest and roots. Then the volatility worker
 # (`engine admin sync-binary-vol --watch`) against a loopback stand-in for its source and a node: a level read and
 # signed, a reading past the steps clamped to what a set may take, one that cannot be real never signed and paged, a
 # failing source paged and resolved, and a restarted worker resuming from the node's level. Needs only Cargo.

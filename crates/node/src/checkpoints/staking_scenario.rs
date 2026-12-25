@@ -175,6 +175,10 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     s.mirror_unstake(receipt, s.stakers[0], TokenUnits(unstaking)).await;
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter / 2));
     s.stop().await;
+
+    // 7. `engine replay --micro-steps` runs every command again unit by unit, each epoch close one account a unit for
+    //    the reserves and one staker a unit for the stakes' sum and the credits, to its events, digest and roots.
+    crate::micro_steps::replay_scenario(&s.dir).expect("every command replays unit by unit");
 }
 
 impl Scenario {

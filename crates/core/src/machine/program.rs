@@ -10,9 +10,10 @@ use crate::command::Command;
 use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
-use crate::machine::{Cursor, Flow, Phase, Run};
+use crate::machine::{Cursor, Flow, Phase, Progress, Run};
 use crate::notes::MAX_PAYMENTS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
+use crate::staking::StakingClose;
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 impl Engine {
@@ -136,23 +137,6 @@ impl Engine {
         Flow::Next
     }
 
-    /// From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`); from
-    /// `V100` a command past more epochs than the bound accrues its share and closes nothing, and is deferred later.
-    fn notes_settle(&mut self, run: &mut Run<'_>) -> Flow {
-        run.program.locals.notes_behind = self.settle_notes(&mut run.events);
-        run.program.locals.staking_activation = run.cmd.cmd.changes_staking_reserves(self.protocol_version);
-        Flow::Next
-    }
-
-    /// Closes the staking epochs ended, unless the command changes the reserves or the notes are behind.
-    fn staking_close(&mut self, run: &mut Run<'_>) -> Flow {
-        let locals = &run.program.locals;
-        if !locals.staking_activation && !locals.notes_behind {
-            self.finalise_staking(&mut run.events);
-        }
-        Flow::Next
-    }
-
     /// From `V51` a turn taken, and from `V112` a resumption after a rollback, apply alone (`alone`): no market,
     /// rollover or corporate catch-up runs in its command.
     fn turn_taken(&mut self, run: &mut Run<'_>) -> Flow {
@@ -163,9 +147,10 @@ impl Engine {
     /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
-    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`).
+    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), once
+    /// an activation that changes the reserves has closed the epochs ended, as the live path does.
     fn early(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.relayout.is_some() {
+        if self.relayout.is_some() && run.program.locals.staking.is_none() {
             return self.relayout(run);
         }
         if self.protocol_version < ProtocolVersion::V23 {
@@ -174,17 +159,27 @@ impl Engine {
         let cmd = &run.cmd.cmd;
         let staking_activation = run.program.locals.staking_activation;
         let activation = cmd.is_activation() || staking_activation;
-        if cmd.is_benchmark_batch() || activation {
+        // An activation that changes the reserves applies, then closes the epochs ended under its rules, one account,
+        // award or staker a unit.
+        if let Some(close) = run.program.locals.staking.as_mut() {
+            let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
+            run.program.locals.staking = None;
+        } else if cmd.is_benchmark_batch() || activation {
             let result = match cmd {
                 Command::Admin(cmd) => self.unsigned_admin(cmd, &mut run.events),
                 Command::SignedAdmin(req) => self.signed_admin(req, &mut run.events),
                 Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut run.events),
                 _ => unreachable!("benchmark batches and activations are admin commands"),
             };
-            if staking_activation && result.is_ok() {
-                self.finalise_staking(&mut run.events);
-            }
+            let applied = result.is_ok();
             run.program.locals.early_outcome = Some(admin_event(result));
+            if staking_activation && applied {
+                let close = run.program.locals.staking.insert(StakingClose::default());
+                let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else {
+                    return Flow::More;
+                };
+                run.program.locals.staking = None;
+            }
         }
         let early_outcome = &mut run.program.locals.early_outcome;
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
@@ -269,7 +264,7 @@ impl Engine {
         Flow::Next
     }
 
-    /// The command's own action.
+    /// The command's own action: a passed change's walk one member a unit (`Engine::apply_voted`).
     fn dispatch(&mut self, run: &mut Run<'_>) -> Flow {
         let events = &mut run.events;
         let early_outcome = &mut run.program.locals.early_outcome;
@@ -287,6 +282,14 @@ impl Engine {
         }
         match &run.cmd.cmd {
             _ if early_outcome.is_some() => events.extend(early_outcome.take()),
+            Command::ApplyProposal(voted) => {
+                let walk = &mut run.program.locals.voted;
+                let Progress::Done(result) = self.apply_voted(voted, walk, events, run.stepping) else {
+                    return Flow::More;
+                };
+                *walk = None;
+                push_admin_event(result, events);
+            }
             // From `V12` the quotes are stored and processed above.
             Command::Prices { .. } if v12 => {}
             Command::Prices { market, quotes } => self.on_prices(*market, quotes, events),
@@ -306,7 +309,6 @@ impl Engine {
             Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), events),
             Command::Admin(cmd) => push_admin_event(self.unsigned_admin(cmd, events), events),
             Command::SignedAdmin(req) => push_admin_event(self.signed_admin(req, events), events),
-            Command::ApplyProposal(voted) => push_admin_event(self.apply_proposal(voted, events), events),
             Command::PassProposal(passed) => self.pass_proposal(passed, events),
             Command::ProveFault(fault) => self.prove_fault(fault, events),
             Command::Stake { account, amount, block, chain_ref } => {
@@ -418,14 +420,6 @@ impl Engine {
         self.bounded_walk(run, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND, Engine::approve_withdrawal_head)
     }
 
-    /// From `V95`, the senior notes' terms whose wait has run.
-    fn note_terms(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.protocol_version >= ProtocolVersion::V95 && self.notes.is_some() {
-            self.apply_waiting_terms(self.now, &mut run.events);
-        }
-        Flow::Next
-    }
-
     /// From `V95`, pays the redemption queue's due head while house cash covers it, one a unit, at most
     /// `MAX_PAYMENTS_PER_COMMAND` a command.
     fn note_payments(&mut self, run: &mut Run<'_>) -> Flow {
@@ -433,13 +427,6 @@ impl Engine {
             return Flow::Next;
         }
         self.bounded_walk(run, MAX_PAYMENTS_PER_COMMAND, Engine::pay_note_head)
-    }
-
-    /// From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, then the next ladders list.
-    fn binaries(&mut self, run: &mut Run<'_>) -> Flow {
-        self.settle_binaries(&run.cmd.cmd, &mut run.events);
-        self.list_binaries(&mut run.events);
-        Flow::Next
     }
 
     /// Runs `take`, which acts on a queue's head and says whether it took one, up to `bound` times a command, one a

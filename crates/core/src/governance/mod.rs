@@ -53,6 +53,8 @@
 
 mod restriction;
 mod rotation;
+mod voted;
+pub(crate) use voted::VotedWalk;
 
 use std::collections::BTreeMap;
 
@@ -413,54 +415,6 @@ impl Engine {
         self.record_relaid(Relaid::Pending(proposal));
         events.push(Event::ProposalScheduled { proposal, applies_at });
         Ok(())
-    }
-
-    /// Applies the passed normal change `voted` names, once its notice has run; it is spent whether
-    /// or not the command then applies.
-    /// Error cases:
-    /// - before `V56`
-    /// - no change waits under the proposal, or it waits with another command
-    /// - its notice has not run
-    /// - a `SetParams`, `UpsertMarket` or `RelistMarkets` whose baseline has moved since it was mirrored,
-    ///   which it would otherwise undo, or a ceiling adoption while another waits, which it would replace
-    /// - any error case of the command (`Engine::admin`), with the notices the vote's own replaces, or of
-    ///   `Engine::approve_award`, `Engine::set_award_cap` and `Engine::set_note_terms`
-    pub(crate) fn apply_proposal(&mut self, voted: &VotedChange, events: &mut Events) -> Result<(), String> {
-        if self.protocol_version < ProtocolVersion::V56 {
-            return Err(format!("parameter votes need protocol {:?}", ProtocolVersion::V56));
-        }
-        let at = self
-            .governance
-            .pending
-            .iter()
-            .position(|pending| pending.proposal == voted.proposal)
-            .ok_or_else(|| format!("no change waits under proposal {}", voted.proposal))?;
-        let pending = &self.governance.pending[at];
-        if pending.command != voted.command {
-            return Err(format!("proposal {} waits with another command", voted.proposal));
-        }
-        if pending.applies_at > self.now {
-            return Err(format!("proposal {} applies from {}", voted.proposal, pending.applies_at));
-        }
-        let basis = pending.basis;
-        self.governance.pending.remove(at);
-        // It and every change after it, which moves up a place in the order they apply from.
-        let moved: Vec<u64> = self.governance.pending[at..].iter().map(|change| change.proposal).collect();
-        for proposal in moved.into_iter().chain([voted.proposal]) {
-            self.record_relaid(Relaid::Pending(proposal));
-        }
-        if basis != self.basis_of(&voted.command) {
-            return Err(format!("what proposal {} replaces changed after it passed; propose it again", voted.proposal));
-        }
-        if matches!(voted.command, AdminCommand::AdoptCloseSpreadCeiling { .. }) && self.pending_ceiling.is_some() {
-            return Err("another close-spread ceiling adoption waits; propose it again once that applies".into());
-        }
-        match &voted.command {
-            AdminCommand::ApproveAward(approval) => self.approve_award(voted.proposal, approval, events),
-            AdminCommand::SetAwardCap(cap) => self.set_award_cap(cap),
-            AdminCommand::SetNoteTerms(terms) => self.set_note_terms(terms, events),
-            command => self.admin(command, true, events),
-        }
     }
 
     /// `keccak256` of what `command` replaces, for a `SetParams`, `UpsertMarket` or `RelistMarkets`: the

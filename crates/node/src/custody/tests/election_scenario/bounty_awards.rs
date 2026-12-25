@@ -8,7 +8,7 @@
 //! then close two epochs, each paying the front award 5% of its excess before the operator's share and
 //! the stakers; a client's win puts the house below the floor, and that close pays nothing; the next
 //! close finishes the first award and pays the second. Each researcher claims through the vault, every
-//! answer of `GET /v1/awards` matches the queue, and the log replays.
+//! answer of `GET /v1/awards` matches the queue, and the log replays, whole and unit by unit.
 
 use alloy::primitives::{Address, U256};
 use axum::http::StatusCode;
@@ -156,6 +156,11 @@ async fn dev_scenario_voted_awards_are_paid_from_closes_first_and_claimed_from_t
     let replayed = replay_path(&dir).expect("the log replays");
     assert_eq!((replayed.engine.awards().clone(), replayed.engine.distribution(AccountId(researcher.into()))), live);
     println!("PASS: the log replays to its roots, with the same awards");
+
+    // 8. `engine replay --micro-steps` runs every command again unit by unit, each approval searching the awards one a
+    //    unit and each close paying them one a unit, to its events, digest and roots.
+    crate::micro_steps::replay_scenario(&dir).expect("every command replays unit by unit");
+    println!("PASS: every command replays unit by unit to its events, digest and roots");
 }
 
 /// An award to `recipient` at the scale's amount for `severity`.

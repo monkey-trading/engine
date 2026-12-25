@@ -13,7 +13,9 @@
 # nothing;
 # that the next close finishes the High award and pays the Low one, and each researcher claims the award
 # from the vault with a distribution proof against a posted root;
-# that /v1/awards lists the queue and what each award has been paid; and that the log replays to its roots.
+# that /v1/awards lists the queue and what each award has been paid; that the log replays to its roots; and that
+# `engine replay --micro-steps` runs every command again unit by unit, each approval searching the awards and each
+# close paying them one a unit, to its events, digest and roots.
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
