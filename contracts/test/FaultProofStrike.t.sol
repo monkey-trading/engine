@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
+import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Staking} from "../src/Staking.sol";
 import {Vault} from "../src/Vault.sol";
@@ -604,6 +605,35 @@ contract FaultProofStrikeTest is LivenessTest {
         schedule.promote();
     }
 
+    /// @notice While the epoch in force is struck, its promotion reads as due at once: a strike whose promotion found no
+    /// promotable standby key promotes as soon as one is registered, with no heartbeat deadline to wait out.
+    function test_aStruckEpochsPromotionIsDueAtOnceWhenAKeyQualifies() public {
+        _lapse();
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 2);
+        address promoted = schedule.turnOf(turn).candidate;
+        LogHeads.HeadV2 memory head = _beat();
+        // The members that held no assignment of the turn take keys epoch 2's key vouches for, which the strike excludes.
+        address[4] memory members = [alice, bob, carol, dave];
+        address waiting;
+        for (uint256 i; i < 4; ++i) {
+            if (members[i] == alice || members[i] == promoted) continue;
+            _registerStandby(members[i]);
+            waiting = members[i];
+        }
+        assertGt(schedule.promotionDueAt(), block.timestamp, "a heartbeat holds the ordinary promotion off");
+        CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+        c.prefix = keccak256("another prefix");
+        faultProof.strike(_signed(c), _v2(head), address(0));
+        assertEq(vault.signerEpoch(), 2, "no key qualified");
+        assertEq(schedule.promotionDueAt(), block.timestamp, "due at once while the epoch in force is struck");
+        // Alice's key, vouched under epoch 1, vouches for a new key, which inherits epoch 1 and qualifies.
+        _registerStandby(waiting, _freshStandbyKey(), privateKeyOf[schedule.promotable(alice)]);
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 3);
+        assertEq(schedule.turnOf(turn).candidate, waiting);
+    }
+
     /// @notice A strike that pauses the vault keeps gas for its promotion: with less left, it reverts, so no gas
     /// estimate lands it with the promotion starved; with enough, it lands.
     function test_aStrikeThatPausesKeepsGasForItsPromotion() public {
@@ -615,6 +645,68 @@ contract FaultProofStrikeTest is LivenessTest {
         assertFalse(store.epochStruck(1), "the refused strike changed nothing");
         faultProof.strike{gas: 1_000_000 + faultProof.PROMOTION_GAS()}(a, b, address(0));
         assertTrue(store.epochStruck(1));
+    }
+
+    /// @notice A strike's promotion completes within its reserve at the member limit, every member registered with the
+    /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches:
+    /// given the least gas that passes the reserve check, the strike promotes that member.
+    function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
+        _deployLiveness();
+        store = vault.checkpointStore();
+        OperatorRegistry.Parameters memory wide = _parameters();
+        wide.maxCandidates = uint16(registry.CANDIDATE_LIMIT());
+        wide.eligibilityBps = 0;
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (wide)));
+        for (uint256 i = 0; i < registry.CANDIDATE_LIMIT(); ++i) {
+            _longestCandidate(makeAddr(string(abi.encode("member", i))), MIN_BOND + i * 1e18, i + 1);
+        }
+        // The named operator takes the one place beyond the cap.
+        _longestCandidate(deployerKey, MIN_BOND, 0);
+        _setRotation(true);
+        _closeNext();
+        setId = schedule.pendingSetId();
+        (, uint64 effectiveAt, address[] memory members,) = schedule.setOf(setId);
+        assertEq(members.length, registry.CANDIDATE_LIMIT() + 1);
+        vm.warp(effectiveAt);
+        turn = _nextTurn() + 1;
+        seed = keccak256("the member limit's seed");
+        _relay(turn, seed);
+        _draw(turn);
+        vm.warp(schedule.boundary(turn));
+        _beat();
+        // A liveness promotion first, so the members' keys rest on an epoch the strike leaves.
+        _lapse();
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 2);
+        LogHeads.HeadV2 memory head = _beat();
+        // Every key but the last member's the scan reaches is now vouched for by epoch 2's key, which the strike
+        // excludes, so the scan reads every member before it finds the one it promotes.
+        address late = _lastReached(members.length);
+        for (uint256 i = 0; i < members.length; ++i) {
+            if (members[i] != late && !schedule.heldTurn(turn, members[i])) _registerStandby(members[i]);
+        }
+        CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+        c.prefix = keccak256("another prefix");
+        bytes memory strike = abi.encodeCall(FaultProof.strike, (_signed(c), _v2(head), address(0)));
+
+        uint256 snapshot = vm.snapshotState();
+        (uint256 low, uint256 high) = (faultProof.PROMOTION_GAS(), 30_000_000);
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            _coolStrike();
+            (bool ok, bytes memory reason) = address(faultProof).call{gas: mid}(strike);
+            bool short = !ok && bytes4(reason) == FaultProof.PromotionGasShort.selector;
+            assertTrue(ok || short, "the strike fails only on its reserve");
+            vm.revertToState(snapshot);
+            if (short) low = mid + 1;
+            else high = mid;
+        }
+        _coolStrike();
+        (bool landed,) = address(faultProof).call{gas: low}(strike);
+        assertTrue(landed);
+        emit log_named_uint("the least gas a pausing strike lands with at the member limit", low);
+        assertEq(vault.signerEpoch(), 3, "the promotion completed within the reserve");
+        assertEq(schedule.turnOf(turn).candidate, late);
     }
 
     /// @notice The guardian's retirement leaves the promotion to its own due time, and the vault refuses it.
@@ -754,6 +846,65 @@ contract FaultProofStrikeTest is LivenessTest {
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return FaultProof.Artefact(FaultProof.Kind.Seal, abi.encode(seq, epoch, link), abi.encodePacked(r, s, v), "");
+    }
+
+    /// @dev Registers `candidate` as `_candidate` does, with the longest hostname and handover endpoint the registry
+    /// takes, delegating its own stake to itself.
+    function _longestCandidate(address candidate, uint256 stake, uint256 seed) internal {
+        _stake(candidate, stake);
+        bytes memory authorization = _authorization(candidate);
+        bytes memory pqAuthorization = _pqAuthorization(candidate);
+        OperatorRegistry.Registration memory registration = _registration(_key(candidate), MIN_BOND, seed);
+        registration.apiHostname = string(_filled(253, "a"));
+        registration.handoverEndpoint = string(_filled(512, "h"));
+        vm.prank(candidate);
+        registry.register(registration, authorization, pqAuthorization);
+        _govern(
+            address(registry),
+            abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed), CONFIG, true))
+        );
+        _registerStandby(candidate);
+        _delegate(candidate, candidate);
+    }
+
+    function _filled(uint256 length, bytes1 fill) internal pure returns (bytes memory filled) {
+        filled = new bytes(length);
+        for (uint256 i = 0; i < length; ++i) {
+            filled[i] = fill;
+        }
+    }
+
+    /// @dev Of the members a struck promotion in `turn` may name, those that held no assignment of it, the one its scan
+    /// reaches last: the positions after the current one through one whole scan of a set of `count` members past the
+    /// later of the weighted positions and the current one.
+    function _lastReached(uint256 count) internal view returns (address late) {
+        uint16 current = schedule.turnOf(turn).position;
+        uint16 weighted = schedule.MAX_DRAW_POSITIONS();
+        uint256 last = (current < weighted ? weighted - 1 : current) + count;
+        address[] memory reached = new address[](count);
+        uint256 found;
+        for (uint256 position = current + 1; position <= last; ++position) {
+            address member = schedule.memberAt(setId, seed, turn, uint16(position));
+            if (schedule.heldTurn(turn, member)) continue;
+            bool seen;
+            for (uint256 i = 0; i < found && !seen; ++i) {
+                seen = reached[i] == member;
+            }
+            if (!seen) (reached[found++], late) = (member, member);
+        }
+    }
+
+    /// @dev Cools every contract a strike and its promotion read, as a strike's own transaction finds them.
+    function _coolStrike() internal {
+        vm.cool(address(faultProof));
+        vm.cool(address(vault));
+        vm.cool(address(store));
+        vm.cool(address(schedule));
+        vm.cool(address(registry));
+        vm.cool(address(logHeads));
+        vm.cool(address(staking));
+        vm.cool(address(vault.pqVerifier()));
+        vm.cool(address(ARB));
     }
 
     /// @dev The private key of signer epoch `epoch`'s signer, or of the one in force for an epoch not begun.

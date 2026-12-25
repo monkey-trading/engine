@@ -651,12 +651,15 @@ contract OperatorSchedule is SeedSchedule {
     /// can latch only
     /// the current assignment, and a promotion past a latched one restarts both counts at its signer
     /// change, where the missed-head path passes first, so an unlatched current assignment stands for
-    /// no assignment of the turn latched. At or before now while a count passes; `type(uint64).max`
-    /// while no turn names the operator.
+    /// no assignment of the turn latched. At or before now while a count passes, and now while a strike has
+    /// struck the signer epoch in force (`CheckpointStore.epochStruck`), when `promote` is due at once;
+    /// `type(uint64).max` while no turn names the operator.
     function promotionDueAt() external view returns (uint64) {
         if (_noTurn()) return type(uint64).max;
         Vault vault = _vault();
-        return _dueAt(vault, vault.signerEpoch());
+        uint64 epoch = vault.signerEpoch();
+        if (checkpoints.epochStruck(epoch)) return uint64(block.timestamp);
+        return _dueAt(vault, epoch);
     }
 
     /// @notice Moves the turn in effect from its current assignment, which no head has latched, to the
@@ -1028,15 +1031,10 @@ contract OperatorSchedule is SeedSchedule {
         if (holder == address(0)) revert KeyHolderUnknown();
     }
 
-    /// @dev The release the registry records for `candidate`.
-    function _releaseOf(address candidate) private view returns (bytes32 release) {
-        (, release) = _registered(candidate);
-    }
-
-    /// @dev The admin key and release the registry records for `candidate`, zero when it is not registered.
-    function _registered(address candidate) private view returns (address adminKey, bytes32 release) {
-        OperatorRegistry.Candidate memory registered = registry.candidateOf(candidate);
-        return (registered.adminKey, registered.release);
+    /// @dev The release the registry records for `candidate`, zero when it is not registered, read as one word
+    /// (`OperatorRegistry.releaseOf`), so a promotion's scan reads no member's hostname or endpoint.
+    function _releaseOf(address candidate) private view returns (bytes32) {
+        return registry.releaseOf(candidate);
     }
 
     /// @dev Whether the registry lists `member` under the admin key its set adopted.

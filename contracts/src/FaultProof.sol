@@ -55,9 +55,9 @@ import {Vault} from "./Vault.sol";
 /// contract among its dispute contracts for `strike` to strike and slash.
 contract FaultProof {
     /// @notice The gas a strike that paused the vault keeps for the promotion it asks for: the schedule's scan of a
-    /// turn's positions at the member limit, with room to spare, so a caller's gas estimate cannot let the strike land
-    /// with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 3_000_000;
+    /// turn's positions at the member limit, about 4.0M gas with every member scanned before the one it promotes, with
+    /// room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
+    uint256 public constant PROMOTION_GAS = 5_000_000;
 
     /// @notice The vault whose signer history and registry the proofs are checked against.
     Vault public immutable vault;
