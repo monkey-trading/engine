@@ -79,6 +79,8 @@ mod caps;
 mod exit;
 #[path = "binaries/hardening.rs"]
 mod hardening;
+#[path = "binaries/holders.rs"]
+mod holders;
 #[path = "binaries/listing.rs"]
 mod listing;
 #[path = "binaries/marks.rs"]
