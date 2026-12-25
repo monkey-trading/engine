@@ -1,9 +1,9 @@
 //! The scenario node's stop, and its restarts under another signer: a promotion's standby key over the same log, and
 //! a takeover's, which cuts the log back to the vault's finalized checkpoint first, as the next signer's start does.
 //! Each mines past Anvil's finality lag first, so the vault's finalized checkpoint, which the start anchors its log at,
-//! is its latest, and starts with none of the host files its predecessor kept beside the log, which the next signer's
-//! host does not hold: the custody watcher scans again from what the engine's state records, and the checkpoint
-//! worker reserves its relayer's next nonce afresh.
+//! is its latest. Under the next signer the node keeps its host files in a directory of its own (`Node::launch`), as
+//! the next signer's host holds none of its predecessor's: the custody watcher scans again from what the engine's
+//! state records, and the checkpoint worker reserves its relayer's next nonce afresh.
 
 use std::sync::Arc;
 
@@ -57,7 +57,6 @@ impl Node {
         let (posting, dir, clock) = (self.posting, self.dir.clone(), self.clock.clone());
         let access = self.stop().await;
         finalize_latest(chain).await;
-        forget_cursors(&dir).await;
         Self::launch(chain, key, posting, Some((dir, clock, access)), None).await
     }
 
@@ -73,10 +72,9 @@ impl Node {
         let (posting, dir, clock) = (self.posting, self.dir.clone(), self.clock.clone());
         let access = self.stop().await;
         finalize_latest(chain).await;
-        let reader = super::setup::poster(chain, &dir, &key, chain.accounts[9]);
+        let reader = super::setup::poster(chain, &super::host_dir(&dir, &key), &key, chain.accounts[9]);
         let ours = engine_core::types::AccountId(key.address());
         let kept = crate::node::cut_against(&dir, ours, &reader.chain).await.expect("the takeover's cut");
-        forget_cursors(&dir).await;
         (Self::launch(chain, key, posting, Some((dir, clock, access)), None).await, kept)
     }
 }
@@ -84,20 +82,4 @@ impl Node {
 /// Mines past Anvil's finality lag, two epochs of 32 slots, so its finalized block is its latest.
 async fn finalize_latest(chain: &Chain) {
     chain.rpc("anvil_mine", json!(["0x41"])).await;
-}
-
-/// Removes the custody watcher's deposit and staking cursors beside the log in `dir` (`setup::custody_section`),
-/// which name seqs a cut drops, and the checkpoint worker's submission reservation, the predecessor's work.
-async fn forget_cursors(dir: &std::path::Path) {
-    // The watcher stores its cursors on blocking threads, which outlive the task's abort: a write already started
-    // lands after the stop, so each is removed again until a second passes with none.
-    for _ in 0..10 {
-        for cursor in ["custody.json", "staking.json", "checkpoint-submission.json"] {
-            match std::fs::remove_file(dir.join(cursor)) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                removed => removed.expect("the cursor is removed"),
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
 }

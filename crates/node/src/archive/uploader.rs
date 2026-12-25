@@ -334,6 +334,9 @@ impl<F: Finality> Work<F> {
         if self.anchor.pending.is_none() && self.read_at.is_none_or(|at| at.elapsed() >= FINALITY_EVERY) {
             self.read_at = Some(Instant::now());
             let finalized = finality.finalized().await.context("reading the vault's finalized checkpoint")?;
+            if self.backlog.window.is_none() {
+                self.backlog.take_window(finality.challenge_window().await);
+            }
             let held = self.anchor.held.as_ref().map(|(seq, _)| *seq);
             self.anchor.pending = finalized.filter(|(seq, _)| Some(*seq) > held);
         }

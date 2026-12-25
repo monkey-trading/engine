@@ -168,11 +168,11 @@ async fn checkpoints(
     recovery: Vec<crate::checkpoints::Work>,
     final_signer: Option<AccountId>,
 ) -> TaskResult {
-    if let Some(signer) = final_signer {
-        setup.poster.await_final_watching_strikes(signer).await;
-        info!("the promotion is final, or a strike retired the key: checkpoints resume");
-    }
-    let run = setup.poster.run_with_approvals(setup.rx, sequencer, recovery, setup.approvals, setup.times);
+    let strikes = match final_signer {
+        Some(signer) => setup.poster.await_final_watching_strikes(signer).await,
+        None => Default::default(),
+    };
+    let run = setup.poster.run_after_strikes(setup.rx, sequencer, recovery, setup.approvals, setup.times, strikes);
     ("checkpoints", run.await)
 }
 

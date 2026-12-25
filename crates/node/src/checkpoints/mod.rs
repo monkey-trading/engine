@@ -317,17 +317,35 @@ impl<R: CheckpointChain> Poster<R> {
         self.run_with_approvals(rx, tx, recovery, Default::default(), Default::default()).await
     }
 
+    /// `run_after_strikes` from no reads of the strikes.
+    /// Error cases:
+    /// - as `run_after_strikes`
+    #[cfg(test)]
+    pub async fn run_with_approvals(
+        self,
+        rx: mpsc::Receiver<Work>,
+        tx: mpsc::Sender<Request>,
+        recovery: Vec<Work>,
+        approvals: ApprovalRegistry,
+        times: TimesRegistry,
+    ) -> anyhow::Result<()> {
+        self.run_after_strikes(rx, tx, recovery, approvals, times, strikes::StrikeWatch::default()).await
+    }
+
     /// Polls bounded pages of replay-registered approvals while extending the checkpoint chain, and reads the
-    /// times of the checkpoints `times` names at each finalized observation.
+    /// times of the checkpoints `times` names at each finalized observation. Its reads of the strikes go on from
+    /// `strikes`, what a promoted member's wait for its promotion's finality read (`await_final_watching_strikes`), so
+    /// a strike that wait paged is not paged again.
     /// Error cases:
     /// - the sequencer disappears, registry is poisoned, or two observations in a row conflict
-    pub async fn run_with_approvals(
+    pub(crate) async fn run_after_strikes(
         self,
         mut rx: mpsc::Receiver<Work>,
         tx: mpsc::Sender<Request>,
         recovery: Vec<Work>,
         approvals: ApprovalRegistry,
         times: TimesRegistry,
+        mut strikes: strikes::StrikeWatch,
     ) -> anyhow::Result<()> {
         let mut approval_cursor = None;
         let mut queued = VecDeque::from(recovery);
@@ -339,7 +357,6 @@ impl<R: CheckpointChain> Poster<R> {
         let mut timer = interval(self.retry);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut gas_read: Option<tokio::time::Instant> = None;
-        let mut strikes = strikes::StrikeWatch::default();
         loop {
             tokio::select! {
                 work = rx.recv(), if queued.len() < 64 => match work {

@@ -56,8 +56,8 @@ impl CheckpointChain for CheckpointRpc {
         self.read_payable_from(at, seq).await.map(Some)
     }
 
-    async fn strikes(&self, from: Option<u64>) -> anyhow::Result<crate::checkpoints::strikes::Strikes> {
-        self.read_strikes(from).await
+    async fn strikes(&self, from: Option<u64>, span: u64) -> anyhow::Result<crate::checkpoints::strikes::Strikes> {
+        self.read_strikes(from, span).await
     }
 
     async fn retired(&self) -> anyhow::Result<Option<crate::checkpoints::strikes::Retired>> {
