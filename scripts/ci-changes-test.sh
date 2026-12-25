@@ -1,22 +1,37 @@
 #!/usr/bin/env bash
-# Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git diff` stubbed: the areas
-# each event and path sets, from test-only modules, scenario scripts, contracts, the node's module
-# families and the shared foundations to the workflow itself, a failed diff, and the events that run
-# every job, and the range each event diffs, and that every page the prose check lists runs it; the
-# wiring of every job: its cancel companion, its place in ci-passed's needs and its area entry; and engine-core's test
-# groups: the `test-core` matrix runs each group `scripts/test-core.sh` names, whose check refuses a test binary in no
-# group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3 and git.
+# Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git` stubbed, over the repository's table
+# (`.github/ci-areas.toml`) and crates: the areas each event and path sets, from test-only modules, scenario scripts,
+# contracts, the engine's parts, the node's module families and the shared foundations to the workflow itself, a failed
+# diff, and the events that run every job; the crates `clippy` and `test-rest` build; the lanes a `Cargo.lock` change
+# runs; the range each event diffs; and that every page the prose check lists runs it. Then the wiring of every job:
+# its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the classifier sets;
+# and engine-core's test groups: the `test-core` matrix runs each group `scripts/test-core.sh` names, whose check
+# refuses a test binary in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq,
+# Python 3.11 or later, cargo and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-# Records the range it was asked for and lists $FILES as the diff, or fails as a missing base would.
+# Records the range `diff` was asked for and lists $FILES as the diff, or fails as a missing base would; names `fork`
+# as the merge base; and shows $BASE_LOCK as the lockfile at `fork`, failing when it is unset, and $HEAD_LOCK at any
+# other commit.
 cat > "$tmp/bin/git" <<'EOF'
 #!/usr/bin/env bash
-echo "${*: -1}" > "$RANGE_FILE"
-[[ "$1" == diff && -z "${DIFF_FAILS:-}" ]] || exit 128
-printf '%s\n' "$FILES"
+case "$1" in
+  diff)
+    echo "${*: -1}" > "$RANGE_FILE"
+    [[ -z "${DIFF_FAILS:-}" ]] || exit 128
+    printf '%s\n' "$FILES" ;;
+  merge-base) echo fork ;;
+  show)
+    case "$2" in
+      fork:Cargo.lock) [[ -n "${BASE_LOCK:-}" ]] || exit 128; cat "$BASE_LOCK" ;;
+      *:Cargo.lock) cat "$HEAD_LOCK" ;;
+      *) exit 128 ;;
+    esac ;;
+  *) exit 128 ;;
+esac
 EOF
 chmod +x "$tmp/bin/git"
 
@@ -26,19 +41,32 @@ prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protoc
   snapshot_restart signed_api production_secrets log_heads watch"
 node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
-every="rust contracts image agent_scripts merge_approval ci_changes snp_host prose release $node wasm_verifier"
+# The Rust areas: a change to engine-node's code, which no crate depends on; to engine-core's code, which engine-node
+# also builds; to engine-core's tests alone; and to a file outside the crates that engine-node's tests read.
+node_code="rust_sources clippy test_rest engine_node"
+core_code="rust_sources clippy test_rest engine_core engine_node"
+core_tests="rust_sources clippy engine_core"
+node_input="clippy test_rest engine_node"
+# Every lane, and every area.
+lanes="clippy test_rest engine_core engine_node"
+every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
+  reference_logs_frozen cargo_deny $node wasm_verifier $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
-# case <event> <expected areas> <file>...: the runner's shell, with a pull request's base and head
-# commits `base` and `head`, and the group's or push's commit `group`.
+# run <event> <file>...: the runner's shell, in the repository, with a pull request's base and head commits `base` and
+# `head`, and the group's or push's commit `group`; its outputs are left in $tmp/output.
+run() {
+  local event=$1; shift
+  : > "$tmp/output"; : > "$RANGE_FILE"
+  (cd "$root" && FILES="$(printf '%s\n' "$@")" PATH="$tmp/bin:$PATH" EVENT=$event BASE=base HEAD=head SHA=group \
+    RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null)
+}
+# case_ <event> <expected areas> <file>...
 case_() {
-  local event=$1 expected=$2; shift 2
-  local out="$tmp/output" got want
-  : > "$out"; : > "$RANGE_FILE"
-  FILES="$(printf '%s\n' "$@")" PATH="$tmp/bin:$PATH" EVENT=$event BASE=base HEAD=head SHA=group \
-    GITHUB_OUTPUT=$out bash --noprofile --norc -eo pipefail -c "$script" > /dev/null
-  got=$(sed -n 's/=true$//p' "$out" | sort | xargs)
+  local event=$1 expected=$2 got want; shift 2
+  run "$event" "$@"
+  got=$(sed -n 's/=true$//p' "$tmp/output" | sort | xargs)
   want=$(tr -s ' ' '\n' <<<"$expected" | sort -u | xargs)
   if [[ "$got" == "$want" ]]; then
     echo "ok   $event $*"
@@ -46,120 +74,274 @@ case_() {
     echo "FAIL $event $*"; echo "     want: $want"; echo "     got:  $got"; failed=1
   fi
 }
+# each <event> <expected areas> <file>...: case_ for each file on its own, so no file's areas stand in for another's.
+each() {
+  local event=$1 expected=$2 file; shift 2
+  for file in "$@"; do case_ "$event" "$expected" "$file"; done
+}
+# packages <event> <clippy's crates> <test-rest's crates> <file>...
+packages() {
+  local event=$1 want="clippy_packages=$2 test_rest_packages=$3" got; shift 3
+  run "$event" "$@"
+  got=$(grep -E '^(clippy|test_rest)_packages=' "$tmp/output" | xargs)
+  if [[ "$got" == "$want" ]]; then
+    echo "ok   $event $* builds its crates"
+  else
+    echo "FAIL $event $* builds its crates"; echo "     want: $want"; echo "     got:  $got"; failed=1
+  fi
+}
 
-case_ pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
-case_ pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
-case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
+# workflow_case <name> <got> <want>
+workflow_case() {
+  local name=$1 got=$2 want=$3
+  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
+}
+
+each pull_request "" research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
+# Every Markdown page runs the prose check, which lists any page that carries its marker.
+each pull_request "prose" agents/AGENTS.md research/zkvm-replay/results/report.md
+each pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
+each pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
   crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
-case_ pull_request "rust prose" ops/runbooks/alerts.md ops/runbooks/README.md
+each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
+case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py
 case_ pull_request "prose" scripts/check-prose-test.sh
-case_ pull_request "rust $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
+case_ pull_request "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
-  case_ pull_request "rust scenario_tests" "$hybrid_tls"
+  case_ pull_request "$node_code scenario_tests" "$hybrid_tls"
 done
-case_ pull_request "rust" crates/core/src/volume_tier/tests.rs crates/core/tests/toxicity.rs
-case_ pull_request "rust" crates/node/src/stats/tests/closeout_cost.rs crates/node/src/sequencer/resting_bench.rs
-for foundation in crates/core/src/engine/mod.rs crates/wire/src/lib.rs crates/node/src/sequencer/pipeline.rs \
-  crates/node/src/config/mod.rs crates/node/src/node/mod.rs crates/node/src/tee/keys.rs \
-  crates/node/src/trusted_time/mod.rs crates/node/src/log/mod.rs crates/node/src/sequencer/quotes.rs Cargo.lock; do
-  case_ pull_request "rust image $node wasm_verifier" "$foundation"
+# A test module in engine-core's source builds into nothing engine-node runs, but runs engine-node's tests, since
+# the paths alone do not show it is one; its integration tests do not.
+case_ pull_request "$core_code" crates/core/src/volume_tier/tests.rs
+each pull_request "$core_tests" crates/core/tests/toxicity.rs crates/core/examples/verify_proof.rs
+packages pull_request "engine-core" "" crates/core/tests/toxicity.rs
+case_ pull_request "$node_code" crates/node/src/stats/tests/closeout_cost.rs
+# A test-only helper an ignored scenario test reaches runs that scenario.
+case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/resting_bench.rs
+case_ pull_request "$node_code daily_rotation scenario_tests vault_deposits attestation_verifier recovery_scale" \
+  crates/node/src/api/serve_tests.rs
+case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/node/recovery/history_tests.rs
+# A test file that a scenario script or a CI step runs by name runs that job.
+each pull_request "$node_code scenario_tests" crates/node/src/storage/tests/scenario.rs \
+  crates/node/src/daily_snapshots/upload/tests.rs
+case_ pull_request "$core_code scenario_tests" crates/core/src/levels/tests.rs
+case_ pull_request "$node_code scenario_tests watch engine_build" crates/node/src/watch/tests/late.rs
+case_ pull_request "$node_code vault_deposits" crates/node/src/sequencer/tests/operator/size_caps.rs
+case_ pull_request "$node_code short_turns" crates/node/src/liveness/chain/tests.rs
+case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/src/sequencer/recovery_scale/daily.rs
+# The node's shared code runs every scenario and the image.
+for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
+  crates/node/src/tee/keys.rs crates/node/src/trusted_time/mod.rs crates/node/src/log/mod.rs \
+  crates/node/src/sequencer/quotes.rs; do
+  case_ pull_request "$node_code image $node wasm_verifier" "$foundation"
 done
-case_ pull_request "rust ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
-case_ pull_request "rust scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
-  crates/node/src/archive/uploader/tests.rs scripts/dev-log-archive.sh crates/node/src/archive/read/scenario.rs \
-  crates/node/src/archive/read/segments/tests.rs scripts/dev-archive-read.sh \
-  crates/node/src/sequencer/recovery_scale/snapshot_archive.rs scripts/dev-snapshot-archive.sh \
-  crates/node/src/archive/uploader/tails.rs crates/node/src/archive/read/tail.rs \
-  crates/node/src/archive/read/tail/scenario.rs scripts/dev-log-tail.sh crates/node/src/archive/window/mod.rs \
-  crates/node/src/archive/window/scenario.rs crates/node/src/archive/window/tests/restore.rs scripts/dev-log-window.sh
+packages pull_request "engine-node" "engine-node" crates/node/src/sequencer/pipeline.rs
+# engine-wire, which every other crate but engine-core builds, does too.
+case_ pull_request "$node_code image $node wasm_verifier" crates/wire/src/lib.rs
+packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire" \
+  "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
+# The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
+# scenario drives end to end runs that scenario too.
+each pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
+packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
+each pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
+  crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" \
+  crates/core/src/governance/rotation.rs
+each pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
+  crates/core/src/carry/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" crates/core/src/turns/length.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image toxicity" crates/core/src/toxicity/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image loss_trigger" crates/core/src/house_loss/mod.rs
+each pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
+  crates/core/src/execution/quote.rs
+each pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
+  crates/core/src/execution/cancel.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image $feeds" crates/core/src/price.rs
+each pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
+  crates/core/src/futures.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
+# The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
+case_ pull_request "$core_code scenario_tests recovery_scale image short_turns cargo_deny ci_changes" crates/core/Cargo.toml
+case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
+# The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
+case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
+each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
+case_ pull_request "cargo_deny" deny.toml
+case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
+case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
+case_ pull_request "$node_code reference_logs_frozen" crates/node/tests/reference/v999.jsonl
+case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" crates/wire/tests/vectors.json
+packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \
+  crates/wire/tests/vectors.json
+case_ pull_request "$node_code ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
+each pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
+  crates/node/src/archive/uploader/tests.rs crates/node/src/archive/read/scenario.rs \
+  crates/node/src/archive/read/segments/tests.rs crates/node/src/archive/uploader/tails.rs \
+  crates/node/src/archive/read/tail.rs crates/node/src/archive/read/tail/scenario.rs crates/node/src/archive/window/mod.rs \
+  crates/node/src/archive/window/scenario.rs crates/node/src/archive/window/tests/restore.rs
+case_ pull_request "$node_code scenario_tests recovery_scale" crates/node/src/sequencer/recovery_scale/snapshot_archive.rs
+each pull_request "scenario_tests" scripts/dev-log-archive.sh scripts/dev-archive-read.sh scripts/dev-snapshot-archive.sh \
+  scripts/dev-log-tail.sh scripts/dev-log-window.sh
 for feed in crates/node/src/feeds/coinbase.rs crates/node/src/feeds/mod.rs crates/node/src/node/price_feeds.rs; do
-  case_ pull_request "rust $feeds scenario_tests metrics_alerts production_secrets engine_build" "$feed"
+  case_ pull_request "$node_code $feeds scenario_tests metrics_alerts production_secrets engine_build" "$feed"
 done
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale node_load soak engine_build" \
+  crates/node/src/handover/stand_in.rs
 for rotation in crates/node/src/handover/tail.rs crates/node/src/node/member/turn.rs crates/node/src/seed_relay/mod.rs \
-  crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/operator.rs \
-  crates/node/src/api/awards.rs; do
-  case_ pull_request "rust $anvil log_heads watch scenario_tests recovery_scale engine_build" "$rotation"
+  crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/awards.rs; do
+  case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale engine_build" "$rotation"
 done
 for reader in crates/node/src/archive/read/segments.rs crates/node/src/archive/read/source.rs \
   crates/node/src/archive/window/restore.rs crates/node/src/archive/window/bounds.rs; do
-  case_ pull_request "rust $anvil log_heads watch scenario_tests recovery_scale soak engine_build" "$reader"
+  case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale soak engine_build" "$reader"
 done
-for custody in crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs crates/node/src/exit.rs \
-  crates/node/src/withdrawals.rs crates/node/src/sequencer/payouts.rs; do
-  case_ pull_request \
-    "rust vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale engine_build" \
-    "$custody"
-done
-case_ pull_request "rust vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
-for example in crates/node/examples/access_source.rs crates/core/examples/sign_request.rs; do
-  case_ pull_request \
-    "rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
-    "$example"
-done
-case_ pull_request "rust log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
-case_ pull_request "rust vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
-case_ pull_request "rust $api" crates/node/src/api/account.rs crates/node/src/tls/mod.rs
-case_ pull_request "rust attestation_verifier $api" crates/node/src/api/attestation.rs
-case_ pull_request "rust recovery_scale $api" crates/node/src/api/stream/mod.rs crates/node/src/api/stream/backfill.rs
-case_ pull_request "rust snapshot_restart recovery_scale soak engine_build" crates/node/src/snapshot/mod.rs
-case_ pull_request "rust production_secrets engine_build" crates/node/src/secrets/mod.rs
-case_ pull_request "rust attestation_verifier wasm_verifier signed_api dashboard_data ct_watch engine_build" \
+case_ pull_request \
+  "$node_code vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale short_turns engine_build" \
+  crates/node/src/checkpoints/rpc/schedule.rs
+custody="vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale"
+each pull_request "$node_code $custody engine_build" crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs \
+  crates/node/src/sequencer/payouts.rs
+# Family code an ignored scenario test calls from its own file runs that scenario too.
+each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
+case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
+case_ pull_request "$node_code $custody short_turns engine_build" crates/node/src/checkpoints/store.rs
+# A route a scenario requests, from its scripts or its ignored tests, runs that scenario.
+case_ pull_request "$node_code $api daily_rotation loss_trigger production_secrets short_turns snapshot_restart toxicity \
+  vault_deposits venue_load watch engine_build" crates/node/src/api/account.rs
+case_ pull_request "$node_code $api alert_outbox attestation_verifier daily_rotation log_heads production_secrets \
+  short_turns snapshot_restart vault_deposits watch recovery_scale engine_build" crates/node/src/api/mod.rs
+each pull_request "$node_code $api daily_rotation production_secrets short_turns snapshot_restart vault_deposits watch \
+  recovery_scale engine_build" crates/node/src/api/actions.rs crates/node/src/api/reads.rs
+case_ pull_request "$node_code $api production_secrets snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/access.rs
+case_ pull_request "$node_code $api attestation_verifier daily_rotation snapshot_restart vault_deposits" \
+  crates/node/src/api/history.rs
+case_ pull_request "$node_code $api snapshot_restart vault_deposits engine_build" crates/node/src/api/stats.rs
+case_ pull_request "$node_code $api daily_rotation snapshot_restart vault_deposits engine_build" \
+  crates/node/src/api/house_state.rs
+each pull_request "$node_code $api daily_rotation short_turns vault_deposits" crates/node/src/api/admin.rs \
+  crates/node/src/api/notes.rs crates/node/src/api/operating.rs
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale alert_outbox attestation_verifier \
+  engine_build" crates/node/src/api/archive.rs
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale signed_api engine_build" \
+  crates/node/src/api/operator.rs
+case_ pull_request "$node_code production_secrets share_feeds engine_build" crates/node/src/node/secrets.rs
+each pull_request "$node_code vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
+case_ pull_request \
+  "$node_code vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" \
+  crates/node/examples/access_source.rs
+case_ pull_request \
+  "$core_tests vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" \
+  crates/core/examples/sign_request.rs
+case_ pull_request "$core_tests scenario_tests engine_node test_rest" crates/core/tests/fixtures/binary_params.json
+case_ pull_request "$node_code log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
+case_ pull_request "$node_code vault_deposits $api" crates/node/src/limits/mod.rs
+case_ pull_request "$node_code $api" crates/node/src/tls/mod.rs
+case_ pull_request "$node_code attestation_verifier $api ct_watch snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/attestation.rs
+case_ pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
+  crates/node/src/api/stream/mod.rs
+# The stream's modules run what its handler runs.
+each pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
+  crates/node/src/api/stream/backfill.rs crates/node/src/api/stream/start.rs crates/node/src/api/stream/quotes/mod.rs
+# The harness runs the short-turns job too, whose binary, run only under its feature, compiles and runs from it.
+each pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
+  crates/core/tests/common/mod.rs crates/core/tests/common/versions.rs crates/core/tests/common/launch_book/build.rs
+case_ pull_request "$node_code snapshot_restart recovery_scale soak engine_build" crates/node/src/snapshot/mod.rs
+case_ pull_request "$node_code production_secrets engine_build" crates/node/src/secrets/mod.rs
+case_ pull_request \
+  "$node_code attestation_verifier wasm_verifier signed_api dashboard_data ct_watch vault_deposits engine_build" \
   crates/node/src/verify/mod.rs
-case_ pull_request "rust image attestation_verifier wasm_verifier signed_api ct_watch engine_build" crates/verify/src/lib.rs
-case_ pull_request "rust scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale engine_build" \
-  crates/node/src/stats/mod.rs crates/node/src/monitor/mod.rs crates/node/src/metrics/latency.rs \
-  crates/node/src/storage/watch.rs
-case_ pull_request "rust metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
-case_ pull_request "rust scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api engine_build" \
+case_ pull_request "rust_sources clippy test_rest engine_node image attestation_verifier wasm_verifier signed_api ct_watch \
+  engine_build" crates/verify/src/lib.rs
+# Built alone, engine-verify keeps the feature engine-node's and engine-verify-wasm's tests turn on, so its example,
+# which requires it, is linted.
+case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify/examples/verifier_fixtures.rs
+packages pull_request "engine-verify" "engine-verify" crates/verify/examples/verifier_fixtures.rs
+run pull_request crates/verify/examples/verifier_fixtures.rs
+workflow_case "engine-verify alone builds with the feature other crates turn on in it" \
+  "$(grep -E '^(clippy|test_rest)_features=' "$tmp/output" | xargs)" \
+  "clippy_features=engine-verify/test-fixtures test_rest_features=engine-verify/test-fixtures"
+packages pull_request "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" \
+  crates/verify/src/lib.rs
+each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
+  engine_build" crates/node/src/stats/mod.rs crates/node/src/metrics/latency.rs crates/node/src/storage/watch.rs
+case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
+  venue_load engine_build" crates/node/src/monitor/mod.rs
+# A metric a scenario scrapes runs that scenario where it is registered and served.
+each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
+  venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build" crates/node/src/metrics/mod.rs \
+  crates/node/src/metrics/listener.rs
+case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
+case_ pull_request \
+  "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
   crates/node/src/admin/mod.rs
-case_ pull_request "rust $anvil $feeds scenario_tests attestation_verifier recovery_scale" crates/node/src/test_support/mod.rs
-case_ pull_request "rust $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
-case_ pull_request "rust scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/core/tests/hot_path_benchmark.rs
-case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark.rs
-case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark/cases.rs
-case_ pull_request "rust scenario_tests" crates/core/tests/binaries_benchmark.rs
-case_ pull_request "rust scenario_tests" crates/node/src/stats/launch_bench.rs
+case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale" crates/node/src/test_support/mod.rs
+each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
+each pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
+  crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
+each pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
+  crates/core/tests/launch_book_benchmark.rs crates/core/tests/launch_book_benchmark/cases.rs \
+  crates/core/tests/binaries_benchmark.rs crates/core/tests/mass_events_benchmark.rs \
+  crates/core/tests/mass_events_benchmark/closeouts.rs
 case_ pull_request "scenario_tests" scripts/dev-marks-backfill.sh
 case_ pull_request "scenario_tests" scripts/dev-activation-steps.sh
-case_ pull_request "rust scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
-  crates/node/src/api/access_tests/flow_report.rs scripts/dev-flow-report.sh
-case_ pull_request "rust scenario_tests" crates/core/tests/mass_events_benchmark.rs crates/core/tests/mass_events_benchmark/closeouts.rs
-case_ pull_request "rust scenario_tests" crates/node/src/sequencer/wait_bench/mass.rs
-case_ pull_request "rust scenario_tests" crates/node/src/stats/bench.rs
-case_ pull_request "rust scenario_tests node_load soak recovery_scale" config/production-genesis.toml
-case_ pull_request "rust scenario_tests node_load soak recovery_scale" research/cap-calibration/data/derived/market_mix.csv
-case_ pull_request "rust scenario_tests node_load soak recovery_scale" crates/core/tests/common/launch_book/build.rs
-case_ pull_request "rust node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
-  crates/node/src/load_scenario/generator/traders.rs
-case_ pull_request "rust scenario_tests node_load soak recovery_scale" crates/node/src/sequencer/seeded.rs
-case_ pull_request "rust recovery_scale soak" crates/node/src/sequencer/recovery_scale/mod.rs \
+each pull_request "$node_code scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
+  crates/node/src/api/access_tests/flow_report.rs
+case_ pull_request "scenario_tests" scripts/dev-flow-report.sh
+# The files outside the crates that both engine-core's and engine-node's tests read run both lanes.
+for launch_input in config/production-genesis.toml research/cap-calibration/data/derived/market_mix.csv; do
+  case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
+  packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
+done
+each pull_request "$node_code node_load soak recovery_scale scenario_tests" crates/node/src/load_scenario/mod.rs \
+  crates/node/src/load_scenario/generator/traders/mod.rs
+case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/sequencer/seeded.rs
+each pull_request "$node_code recovery_scale soak scenario_tests node_load" crates/node/src/sequencer/recovery_scale/mod.rs \
   crates/node/src/sequencer/recovery_scale/flow.rs
-case_ pull_request "rust node_load soak vault_deposits" ops/runbooks/production-node.toml
-case_ pull_request "rust vault_deposits scenario_tests node_load soak recovery_scale" ops/runbooks/production-deployment.toml
-case_ pull_request "rust" config/ct-watch.toml
-case_ pull_request "rust attestation_verifier" crates/node/src/verify/tests/mod.rs
-case_ pull_request "rust short_turns" crates/core/tests/short_turns.rs
-case_ pull_request "rust wasm_verifier" crates/verify-wasm/src/lib.rs
+case_ pull_request "$node_input node_load soak vault_deposits venue_load recovery_scale scenario_tests" \
+  ops/runbooks/production-node.toml
+case_ pull_request "$lanes vault_deposits scenario_tests node_load soak recovery_scale" ops/runbooks/production-deployment.toml
+each pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
+case_ pull_request "$node_code attestation_verifier" crates/node/src/verify/tests/mod.rs
+case_ pull_request "$core_tests short_turns" crates/core/tests/short_turns.rs
+# A test binary whose ignored case a scenario script runs runs that scenario, with the files it takes by `#[path]`.
+each pull_request "$core_tests scenario_tests" crates/core/tests/micro_steps.rs crates/core/tests/micro_steps/mass.rs \
+  crates/core/tests/withdrawals/setup.rs
+# The activation steps: the node test its scenario runs by name runs that scenario; engine-core's test binary of the
+# same name, which a `test-core` group runs, its lane alone; the migrations' benchmark the scenarios on deterministic time.
+case_ pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/micro_steps/activation_steps.rs
+case_ pull_request "$core_tests" crates/core/tests/activation_steps.rs
+case_ pull_request "$core_tests scenario_tests" crates/core/tests/mass_events_benchmark/migrations.rs
+case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify-wasm/src/lib.rs
+packages pull_request "engine-verify-wasm" "engine-verify-wasm" crates/verify-wasm/src/lib.rs
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol
-case_ pull_request "contracts" contracts/test/Vault.t.sol
-case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
-case_ pull_request "rust contracts log_heads engine_build" contracts/test/fixtures/hybrid.json
-case_ pull_request "rust contracts" contracts/test/fixtures/log-heads-hybrid.json
-case_ pull_request "rust contracts" contracts/test/fixtures/standby-vouch-hybrid.json
-case_ pull_request "rust contracts" contracts/test/fixtures/ml-dsa-65/keys.json
+case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build $node_input" \
+  contracts/src/pq/f1600/f1600_170.hex
+each pull_request "contracts" contracts/test/Vault.t.sol contracts/test/fixtures/seed-relay/mainnet.json
+case_ pull_request "contracts $node_input" contracts/test/fixtures/withdrawal.json
+case_ pull_request "$core_tests contracts engine_node test_rest" crates/core/tests/fixtures/input_records.json
+case_ pull_request "contracts log_heads watch engine_build $node_input" contracts/test/fixtures/hybrid.json
+case_ pull_request "contracts $node_input" contracts/test/fixtures/log-heads-hybrid.json
+case_ pull_request "contracts $node_input" contracts/test/fixtures/standby-vouch-hybrid.json
+case_ pull_request "contracts clippy test_rest" contracts/test/fixtures/ml-dsa-65/keys.json
+packages pull_request "engine-wire" "engine-wire" contracts/test/fixtures/ml-dsa-65/keys.json
 case_ pull_request "vault_deposits production_secrets log_heads watch engine_build" scripts/dev-pq-stack.sh
 case_ pull_request "vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" scripts/dev-access-fixture.sh
-case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json
-case_ pull_request "rust contracts release" contracts/test/fixtures/sub_account_code.json
-case_ pull_request "rust image $node" config/dev.toml
+case_ pull_request "$core_tests contracts engine_node test_rest" crates/core/tests/fixtures/sub_accounts.json
+case_ pull_request "contracts release $node_input" contracts/test/fixtures/sub_account_code.json
+case_ pull_request "image $node $node_input" config/dev.toml
 case_ pull_request "toxicity" scripts/dev-toxicity.sh
 case_ pull_request "sub_accounts" scripts/dev-sub-accounts.sh
 case_ pull_request "vault_deposits" scripts/dev-bond-escrow.sh
-case_ pull_request "rust sub_accounts" crates/node/src/api/access_tests/sub_accounts/standing.rs
+case_ pull_request "$node_code sub_accounts" crates/node/src/api/access_tests/sub_accounts/standing.rs
 case_ pull_request "signed_api engine_build" scripts/dev-status-notice.sh
 case_ pull_request "venue_load" scripts/dev-venue-load.sh
 case_ pull_request "node_load" scripts/dev-load.sh
@@ -168,52 +350,99 @@ case_ pull_request "recovery_scale" scripts/dev-recovery-scale.sh
 case_ pull_request "share_feeds" scripts/dev-share-feeds.sh
 case_ pull_request "scenario_tests" scripts/dev-holding-fee.sh
 case_ pull_request "scenario_tests" scripts/dev-hybrid-tls.sh
-case_ pull_request "rust watch scenario_tests engine_build" crates/node/src/watch/mod.rs
+case_ pull_request "$node_code watch scenario_tests engine_build" crates/node/src/watch/mod.rs
 case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
-case_ pull_request "rust" crates/node/src/watch/tests/check.rs
-case_ pull_request "rust watch engine_build" config/watch.toml
+case_ pull_request "$node_code" crates/node/src/watch/tests/check.rs
+case_ pull_request "$node_input watch engine_build" config/watch.toml
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
-case_ pull_request "ct_watch contracts $anvil production_secrets log_heads watch engine_build" \
-  scripts/dev-ct-log.py contracts/test/mocks/MockUSDC.sol
+case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
+case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release" image/retry
+case_ pull_request "image" image/Dockerfile
+case_ pull_request "image $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
-case_ pull_request "rust ci_changes" scripts/test-core.sh
+case_ pull_request "ci_changes clippy engine_core" scripts/test-core.sh
 for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-launch.sh scripts/snp-launch-test.sh; do
   case_ pull_request "snp_host" "$snp"
 done
-case_ pull_request "rust" scripts/snp-node-config.py
-case_ pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
-case_ pull_request "release" scripts/release-gate.sh scripts/release-test.sh
-case_ pull_request "rust release" scripts/release-files.py
-case_ pull_request "rust" config/release/production.toml config/release/staging.toml
+case_ pull_request "$node_input" scripts/snp-node-config.py
+each pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
+each pull_request "release" scripts/release-gate.sh scripts/release-test.sh
+case_ pull_request "release $node_input" scripts/release-files.py
+each pull_request "$node_input" config/release/production.toml config/release/staging.toml
 case_ pull_request "$every" .github/actions/build-image/action.yaml
 case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
-case_ pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
-case_ merge_group "rust contracts snp_host" scripts/snp-launch.sh
-case_ pull_request "$every" .github/workflows/ci.yaml
+each pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
+# The classifier, its table and its unit tests run every job, as the workflow does.
+for classifier in .github/workflows/ci.yaml .github/ci-areas.toml scripts/ci-areas.py scripts/ci-areas-test.py; do
+  case_ pull_request "$every" "$classifier"
+done
 case_ pull_request "$every" a-path-no-arm-names
 DIFF_FAILS=1 case_ pull_request "$every" README.md
-case_ merge_group "rust contracts prose" README.md
-case_ merge_group "rust contracts $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
-case_ merge_group "rust contracts scenario_tests" crates/node/src/standby/tls/archive_tests.rs
+# A merge group runs what its diff against main needs, as a pull request does: a docs-only group runs only the prose
+# check, an engine-node-only group no engine-core job, a lockfile change the lanes of the crates its packages reach,
+# and a workflow change every job.
+case_ merge_group "prose" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
+case_ merge_group "snp_host" scripts/snp-launch.sh
+case_ merge_group "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
+case_ merge_group "$node_code scenario_tests" crates/node/src/standby/tls/archive_tests.rs
+packages merge_group "engine-node" "engine-node" crates/node/src/feeds/tests/toxicity.rs
+case_ merge_group "$every" README.md .github/workflows/ci.yaml
 case_ push "$every" README.md
 case_ schedule "$every" README.md
 case_ workflow_dispatch "$every" README.md
+# Lockfiles: main's, and main's with one package's entry changed, `rsa`, which only engine-verify depends on, and
+# `axum`, which only engine-node does.
+mkdir "$tmp/locks"
+export BASE_LOCK="$tmp/locks/base" HEAD_LOCK="$tmp/locks/head"
+cp "$root/Cargo.lock" "$BASE_LOCK"
+changed_lock() {
+  python3 -I - "$BASE_LOCK" "$HEAD_LOCK" "$1" <<'EOF'
+import re, sys
+base, head, name = sys.argv[1:]
+text = open(base).read()
+entry = re.compile(r'(\[\[package\]\]\nname = "' + re.escape(name) + r'"\nversion = "[^"]*"\nsource = "[^"]*"\nchecksum = ")([0-9a-f]+)"')
+assert len(entry.findall(text)) == 1, name
+open(head, "w").write(entry.sub(lambda m: m.group(1) + "0" * len(m.group(2)) + '"', text))
+EOF
+}
+changed_lock rsa
+for event in pull_request merge_group; do
+  case_ "$event" "cargo_deny ci_changes clippy test_rest engine_node image attestation_verifier wasm_verifier signed_api \
+    ct_watch engine_build" Cargo.lock
+  packages "$event" "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" Cargo.lock
+done
+changed_lock axum
+case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $node wasm_verifier" Cargo.lock
+packages merge_group "engine-node" "engine-node" Cargo.lock
+cp "$BASE_LOCK" "$HEAD_LOCK"
+case_ pull_request "cargo_deny image ci_changes" Cargo.lock
+# With no lockfile at the base, every package counts as changed.
+cp "$BASE_LOCK" "$HEAD_LOCK"
+BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier" Cargo.lock
+# A classifier that fails, here on a lockfile whose dependency names no package, fails the step, so every job after
+# it skips and ci-passed fails at the classifier.
+printf '[[package]]\nname = "engine-core"\nversion = "0.1.0"\ndependencies = ["missing"]\n' > "$HEAD_LOCK"
+if (cd "$root" && FILES=Cargo.lock PATH="$tmp/bin:$PATH" EVENT=pull_request BASE=base HEAD=head SHA=group \
+  RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null 2>&1); then
+  echo "FAIL a classifier that fails passes the step"; failed=1
+else
+  echo "ok   a classifier that fails fails the step"
+fi
+unset BASE_LOCK HEAD_LOCK
 # Every page the prose check lists runs it when a pull request changes the page.
 pages=$(python3 -I "$root/scripts/check-prose.py" --list)
 [[ -n "$pages" ]] || { echo "FAIL the prose check lists no page"; failed=1; }
 while read -r page; do
-  : > "$tmp/output"
-  FILES="$page" PATH="$tmp/bin:$PATH" EVENT=pull_request BASE=base HEAD=head SHA=group \
-    GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null
+  run pull_request "$page"
   if grep -qx "prose=true" "$tmp/output"; then echo "ok   $page runs prose"; else echo "FAIL $page does not run prose"; failed=1; fi
 done <<< "$pages"
 # range <event> <expected range, or nothing for no diff>
 range() {
-  case_ "$1" "$every" a-path-no-arm-names > /dev/null
+  run "$1" a-path-no-arm-names
   if [[ "$(cat "$RANGE_FILE")" == "$2" ]]; then
     echo "ok   $1 diffs '$2'"
   else
@@ -223,26 +452,39 @@ range() {
 range pull_request base...head
 range merge_group origin/main...group
 range push ""
-# The wiring every job needs: a `cancel-` companion that watches it, a place in ci-passed's needs and an entry in its
-# area table (the test jobs run on the rust area).
+# The wiring every job needs: a `cancel-` companion that watches it, a place in ci-passed's needs, an entry in its
+# area table, and an `if` on an area the `changes` job outputs, which are those the classifier prints; and the classify
+# step runs under `bash`, which the runner starts with `pipefail`, as `run` does.
 wf="$root/.github/workflows/ci.yaml"
-workflow_case() {
-  local name=$1 got=$2 want=$3
-  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
-}
+workflow_case "clippy lints the short-turns build whenever engine-core's or engine-node's lane runs" \
+  "$(yq '.jobs.clippy.steps[] | select(.name == "Clippy the short-turns build") | .if' "$wf")" \
+  "needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'"
+workflow_case "the classify step runs under bash" "$(yq '.jobs.changes.steps[] | select(.id == "classify") | .shell' "$wf")" \
+  "bash"
+outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | sort | xargs)
+workflow_case "the changes job outputs what the classifier prints" "$outputs" \
+  "$(cd "$root" && python3 -I scripts/ci-areas.py all | cut -d= -f1 | sort | xargs)"
 passed_script="$(yq '.jobs."ci-passed".steps[0].run' "$wf")"
 while read -r job; do
   workflow_case "cancel-$job watches $job" "$(yq ".jobs.\"cancel-$job\".needs" "$wf")" "$job"
   workflow_case "$job is a need of ci-passed" "$(yq ".jobs.\"ci-passed\".needs | contains([\"$job\"])" "$wf")" "true"
   workflow_case "ci-passed maps $job to an area" "$(grep -cE "(^|[ {,])\"?$job\"?: " <<<"$passed_script")" "1"
+  area=$(grep -oE "(^|[ {,])\"?$job\"?: \"[a-z_]+\"" <<<"$passed_script" | sed -E 's/.*: "([a-z_]+)"/\1/')
+  workflow_case "ci-passed maps $job to an output of changes" "$(grep -cw -- "$area" <<<"${outputs// /$'\n'}")" "1"
+  workflow_case "$job runs on its area" "$(yq ".jobs.\"$job\".if" "$wf" | grep -c "needs.changes.outputs.$area == 'true'")" "1"
 done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
-for job in test-core test-rest; do
-  workflow_case "$job runs on the rust area" "$(yq ".jobs.\"$job\".if" "$wf")" "needs.changes.outputs.rust == 'true'"
+# shellcheck disable=SC2016 # the steps' own text, not the shell's.
+workflow_case "test-core runs engine-core's groups" "$(yq '.jobs."test-core".steps[-1].run' "$wf")" \
+  'scripts/test-core.sh "$GROUP"'
+# shellcheck disable=SC2016
+for job in clippy test-rest; do
+  workflow_case "$job builds the crates the classifier names" \
+    "$(yq ".jobs.\"$job\".steps[] | select(.env.PACKAGES) | .env.PACKAGES" "$wf")" \
+    "\${{ needs.changes.outputs.${job/-/_}_packages }}"
 done
-# shellcheck disable=SC2016 # the step's own text, not the shell's.
-workflow_case "the test jobs split engine-core's groups from the rest" \
-  "$(yq '[.jobs."test-core".steps[-1].run, .jobs."test-rest".steps[-1].run] | join(" | ")' "$wf")" \
-  'scripts/test-core.sh "$GROUP" | cargo test --workspace --exclude engine-core --locked'
+workflow_case "test-rest tests every crate but engine-core in a full run" \
+  "$(cd "$root" && python3 -I scripts/ci-areas.py all | grep -E '^(clippy|test_rest)_packages=' | xargs)" \
+  "clippy_packages=engine-core engine-node engine-verify engine-verify-wasm engine-wire test_rest_packages=engine-node engine-verify engine-verify-wasm engine-wire"
 workflow_case "the test-core matrix runs every group of scripts/test-core.sh" \
   "$(yq '.jobs."test-core".strategy.matrix.include[].group' "$wf" | xargs)" "$("$root/scripts/test-core.sh" groups)"
 # The groups' check, with cargo listing the test binaries named: one in each group passes, as does one two patterns of

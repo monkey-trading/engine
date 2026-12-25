@@ -52,15 +52,17 @@ Load on request before creating a branch, committing, pushing, or opening or upd
 
 Before a push that opens or updates a PR, check only what the change affects. On the PR, CI runs
 every job the changed paths can affect, and skips the rest; the PR's merge group in the merge queue
-does the same for its changes against `main`, and always runs the Rust and contracts checks; a push
+does the same for its changes against `main`; a push
 to `main` and the nightly run each run every job.
 
 - Take the validation commands of the `.github/workflows/` jobs the changed paths trigger — format
   check, build or lint, and the tests covering the change — and run them scoped to the affected
   crates, each exiting zero. Run formatters as checkers, never as writers. In
   [ci.yaml](../../.github/workflows/ci.yaml) those are `cargo fmt --all -- --check`,
-  `./scripts/check-file-loc.sh`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test -p <crate>` for each affected crate, `./scripts/check-reference-logs.sh` when
+  `./scripts/check-file-loc.sh`, `cargo clippy -p <crate> --all-targets -- -D warnings` and
+  `cargo test -p <crate>` for each affected crate and each crate that depends on it, with the features
+  `python3 -I scripts/ci-areas.py classify <file listing the changed paths>` prints for them
+  (`engine-verify/test-fixtures` whenever engine-verify is built), `./scripts/check-reference-logs.sh` when
   `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change.
 - A push to a draft PR may carry failing or skipped checks when the PR says which; `ci-passed`
   passes before the PR is marked ready. The first failed job cancels the rest of the PR's run, so

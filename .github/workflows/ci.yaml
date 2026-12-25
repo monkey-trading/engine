@@ -25,20 +25,20 @@ permissions:
   contents: read
 
 jobs:
-  # Sorts the changed files into areas; every other job runs only when its area is true. A pull
-  # request's files are its diff against its base. A merge group's are its diff against `main`: the
-  # queue merges every entry under a head group that passes, so the head's run covers each entry
-  # ahead of it; a merge group also always runs the Rust and contracts checks. A push to `main`, the
-  # nightly run, a manual run, a failed diff, a change to any workflow but the release's two, and any
-  # path not listed set every area true, so only the listed paths can skip a job. Each path lists the
-  # area of every job that reads it. Each scenario job has its own area, named after it.
+  # Sorts the changed files into areas with `scripts/ci-areas.py` and its table, `.github/ci-areas.toml`; every other
+  # job runs only when its area is true. A pull request's files are its diff against its base, and a merge group's its
+  # diff against `main`, which holds every entry ahead of it in the queue, so the queue's head group runs what its
+  # entries need together. The Rust jobs follow the workspace's crate graph: a change to a crate runs its lane and the
+  # lane of every crate that depends on it, and a `Cargo.lock` change the lanes whose dependency tree holds a package
+  # whose entry changed. A push to `main`, the nightly run, a manual run, a failed diff, a change to any workflow but the
+  # release's two or to the classifier, and any path the table does not place set every area true, so only the paths it
+  # places can skip a job.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      rust: ${{ steps.classify.outputs.rust }}
       contracts: ${{ steps.classify.outputs.contracts }}
       image: ${{ steps.classify.outputs.image }}
       agent_scripts: ${{ steps.classify.outputs.agent_scripts }}
@@ -46,7 +46,10 @@ jobs:
       ci_changes: ${{ steps.classify.outputs.ci_changes }}
       snp_host: ${{ steps.classify.outputs.snp_host }}
       prose: ${{ steps.classify.outputs.prose }}
-      engine_build: ${{ steps.classify.outputs.engine_build }}
+      release: ${{ steps.classify.outputs.release }}
+      rust_sources: ${{ steps.classify.outputs.rust_sources }}
+      reference_logs_frozen: ${{ steps.classify.outputs.reference_logs_frozen }}
+      cargo_deny: ${{ steps.classify.outputs.cargo_deny }}
       vault_deposits: ${{ steps.classify.outputs.vault_deposits }}
       sub_accounts: ${{ steps.classify.outputs.sub_accounts }}
       daily_rotation: ${{ steps.classify.outputs.daily_rotation }}
@@ -76,358 +79,59 @@ jobs:
       attestation_verifier: ${{ steps.classify.outputs.attestation_verifier }}
       acme: ${{ steps.classify.outputs.acme }}
       wasm_verifier: ${{ steps.classify.outputs.wasm_verifier }}
-      release: ${{ steps.classify.outputs.release }}
+      engine_build: ${{ steps.classify.outputs.engine_build }}
+      engine_core: ${{ steps.classify.outputs.engine_core }}
+      engine_node: ${{ steps.classify.outputs.engine_node }}
+      clippy: ${{ steps.classify.outputs.clippy }}
+      clippy_packages: ${{ steps.classify.outputs.clippy_packages }}
+      clippy_features: ${{ steps.classify.outputs.clippy_features }}
+      test_rest: ${{ steps.classify.outputs.test_rest }}
+      test_rest_packages: ${{ steps.classify.outputs.test_rest_packages }}
+      test_rest_features: ${{ steps.classify.outputs.test_rest_features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      # `cargo metadata` reads the workspace's crates and the dependencies between them.
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+      - name: Test the classifier
+        run: python3 -I scripts/ci-areas-test.py
+      # `bash` runs with `pipefail`, so a classifier that fails fails the job and every job after it skips.
       - name: Classify changed files
         id: classify
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           SHA: ${{ github.sha }}
         run: |
-          # The scenario jobs that run the node from `engine-build`'s artifact, those on Anvil that run
-          # engine-node's lib tests, and those against loopback venues.
-          prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch snapshot_restart signed_api production_secrets log_heads watch"
-          anvil="vault_deposits sub_accounts daily_rotation short_turns"
-          feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_load soak"
-          # Every scenario that runs engine-node's lib tests, every one that runs the node, and every one.
-          lib_tests="$anvil $feeds scenario_tests attestation_verifier recovery_scale"
-          # The scenarios that drive the API.
-          api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts"
-          node="$prebuilt $lib_tests acme"
-          scenarios="$node wasm_verifier"
-          all="rust contracts image agent_scripts merge_approval ci_changes snp_host prose release $scenarios"
-          areas=$all
           case "$EVENT" in
-            pull_request) range="$BASE...$HEAD" ;;
-            merge_group) range="origin/main...$SHA" ;;
-            *) range= ;;
+            pull_request) base=$BASE head=$HEAD ;;
+            merge_group) base=origin/main head=$SHA ;;
+            *) base="" head="" ;;
           esac
+          files="$RUNNER_TEMP/changed-files"
           # --no-renames lists both sides of a move.
-          if [[ -n "$range" ]] && files=$(git diff --name-only --no-renames "$range"); then
-            echo "$files"
-            areas=
-            if [[ "$EVENT" == merge_group ]]; then areas="rust contracts"; fi
-            while IFS= read -r file; do
-              case "$file" in
-                # The review-delta helper and its test.
-                agents/skills/agent-code-review/scripts/*) areas+=" agent_scripts" ;;
-                # The merge queue's approval gate and its test.
-                scripts/check-merge-approved.sh | scripts/check-merge-approved-test.sh) areas+=" merge_approval" ;;
-                # This classifier's test; a change to the classifier itself runs every job.
-                scripts/ci-changes-test.sh) areas+=" ci_changes" ;;
-                # engine-core's test groups, which the `test-core` jobs run and the classifier's test checks.
-                scripts/test-core.sh) areas+=" rust ci_changes" ;;
-                # The SEV-SNP host's preflight and launch scripts and their fixture tests.
-                scripts/snp-host-check.sh | scripts/snp-host-check-test.sh | scripts/snp-launch.sh \
-                  | scripts/snp-launch-test.sh)
-                  areas+=" snp_host" ;;
-                # The SEV-SNP guest's config writer, which an engine-node test runs.
-                scripts/snp-node-config.py) areas+=" rust" ;;
-                # The release's workflows, its gate and their test, and the writer of its configurations and
-                # manifest, which an engine-node test also runs. The shared build actions, like any unlisted
-                # path, run every job.
-                .github/workflows/release.yaml | .github/workflows/release-build.yaml | scripts/release-gate.sh \
-                  | scripts/release-test.sh)
-                  areas+=" release" ;;
-                scripts/release-files.py) areas+=" rust release" ;;
-                # The engine-core agreement tests read the research studies' shared vectors.
-                research/close-spread-calibration/fixtures/* | research/benchmark-cap/fixtures/* \
-                  | research/benchmark-cap/results/refused.csv)
-                  areas+=" rust" ;;
-                # The cap study's market mix deals out the launch book's holdings.
-                research/cap-calibration/data/derived/market_mix.csv)
-                  areas+=" rust scenario_tests node_load soak recovery_scale" ;;
-                # The prose check and its test; the check's list of pages is in the script, which the classifier's
-                # test reads to hold every listed page to the arms below.
-                scripts/check-prose.py) areas+=" prose ci_changes" ;;
-                scripts/check-prose-test.sh) areas+=" prose" ;;
-                # A README inside a crate's own directories may be a test's input, so it runs every job, as an
-                # unlisted path does; the arm below would take it as a public page.
-                crates/*/*/README.md) areas=$all ;;
-                # The public pages, any of which the prose check may list, and which nothing else reads.
-                README.md | SECURITY.md | docs/* | research/*/README.md | image/README.md | crates/*/README.md)
-                  areas+=" prose" ;;
-                # Read by no build, test, scenario, or image.
-                agents/* | AGENTS.md | CLAUDE.md | research/* | scripts/seed-relay-fixtures.sh \
-                  | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
-                # The contracts' tests read the engine's proof vectors, its released emission vectors, the
-                # sub-account derivation vectors, the withdrawal, log-head and standby vouch signature vectors and
-                # the ML-DSA-65 keys' blob code hashes, which the engine's, the node's and engine-wire's tests also
-                # read.
-                crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/emissions_released.json \
-                  | crates/core/tests/fixtures/exit.json | crates/core/tests/fixtures/sub_accounts.json \
-                  | contracts/test/fixtures/withdrawal.json | contracts/test/fixtures/log-heads-hybrid.json \
-                  | contracts/test/fixtures/standby-vouch-hybrid.json | contracts/test/fixtures/ml-dsa-65/keys.json)
-                  areas+=" rust contracts" ;;
-                # The hybrid signature vector too, whose ML-DSA key the log heads scenario's vault takes.
-                contracts/test/fixtures/hybrid.json) areas+=" rust contracts log_heads" ;;
-                # The sub-account contracts' code hashes, which the release's configurations pin and the writer
-                # of its configurations checks.
-                contracts/test/fixtures/sub_account_code.json) areas+=" rust contracts release" ;;
-                # Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`)
-                # compile under `cfg(test)` alone, into no binary a scenario or the image runs. A scenario
-                # that runs engine-node's lib tests takes each test module its tests reach.
-                crates/node/src/test_support/* | crates/node/src/test_tracing.rs | crates/node/tests/common/* \
-                  | crates/node/src/trusted_time/tests/*)
-                  areas+=" rust $lib_tests" ;;
-                crates/node/src/feeds/tests/*) areas+=" rust $feeds scenario_tests" ;;
-                # The hybrid TLS scenario's own test files, which the generic test-only arm below would give `rust`
-                # alone: `dev-hybrid-tls.sh` names their tests, so a renamed one fails on its pull request.
-                crates/node/src/standby/tls/archive_tests.rs | crates/node/src/tls/provider/tests.rs \
-                  | crates/node/src/tls/tests/key_exchange.rs | crates/node/src/feeds/venue/transport/tests.rs)
-                  areas+=" rust scenario_tests" ;;
-                # The archive's readers, which every standby, member and handover backfill reads through, and the
-                # window's restore and history start, which a start reads through.
-                crates/node/src/archive/read/mod.rs | crates/node/src/archive/read/segments.rs \
-                  | crates/node/src/archive/read/source.rs | crates/node/src/archive/window/restore.rs \
-                  | crates/node/src/archive/window/bounds.rs)
-                  areas+=" rust $anvil log_heads watch scenario_tests recovery_scale soak" ;;
-                # The log archive: its uploader, its bucket's stand-in, its readers' tests and its dev scenarios, which
-                # no other scenario turns on but the soak, whose node runs the archive beside its log.
-                crates/node/src/archive/*) areas+=" rust scenario_tests soak" ;;
-                # The flow report, read from a log on disk or an archive's URL, and its dev scenario.
-                crates/node/src/flow_report/*) areas+=" rust scenario_tests" ;;
-                crates/node/src/verify/tests/* | crates/node/src/api/tests.rs | crates/node/src/api/tests/* \
-                  | crates/node/src/log/authenticated_tests*)
-                  areas+=" rust attestation_verifier" ;;
-                # The owner's standing scenario, which the sub-accounts job runs beside its Anvil scenario.
-                crates/node/src/api/access_tests/sub_accounts/*) areas+=" rust sub_accounts" ;;
-                crates/node/src/api/access_tests* | crates/node/src/api/benchmark_tests* \
-                  | crates/node/src/sequencer/wait_bench.rs | crates/node/src/sequencer/wait_bench/* \
-                  | crates/node/src/stats/bench.rs \
-                  | crates/node/src/stats/launch_bench.rs)
-                  areas+=" rust scenario_tests" ;;
-                # The node load scenario drives the node it assembles from the sequencer, feeds and API;
-                # it and the mass-event benchmarks seed a sequencer with the launch book.
-                crates/node/src/load_scenario/*) areas+=" rust node_load soak recovery_scale" ;;
-                crates/node/src/sequencer/seeded.rs) areas+=" rust scenario_tests node_load soak recovery_scale" ;;
-                # The daily snapshot archive's dev scenario, which runs on the recovery scenario's node.
-                crates/node/src/sequencer/recovery_scale/snapshot_archive.rs) areas+=" rust scenario_tests" ;;
-                # The recovery scenario writes a long log on the launch book and recovers, replicates
-                # and hands it over.
-                crates/node/src/sequencer/recovery_scale/*) areas+=" rust recovery_scale soak" ;;
-                crates/node/src/api/admin_tests* | crates/node/src/sequencer/fixture_tests.rs)
-                  areas+=" rust scenario_tests vault_deposits attestation_verifier" ;;
-                crates/node/src/checkpoints/scenario* | crates/node/src/checkpoints/tests*)
-                  areas+=" rust scenario_tests $anvil" ;;
-                crates/node/src/custody/tests/* | crates/node/src/seed_relay/tests/* | crates/node/src/node/tests* \
-                  | crates/node/src/node/member/turn/tests/* | crates/node/src/secrets/tests* \
-                  | crates/node/src/log_check/tests* | crates/node/src/sequencer/withdrawal_scenario/* \
-                  | crates/node/src/checkpoints/*_scenario* | crates/node/src/checkpoints/accounting/tests* \
-                  | crates/node/src/sequencer/checkpoints/accounting_tests* \
-                  | crates/node/src/sequencer/replay/accounting_tests*)
-                  areas+=" rust $anvil" ;;
-                crates/*/src/tests.rs | crates/*/src/tests/* | crates/*/src/*/tests.rs | crates/*/src/*/tests/* \
-                  | crates/*/src/*_tests.rs | crates/*/src/*_tests/* | crates/*/src/*/scenario.rs \
-                  | crates/*/src/*/scenario/* | crates/*/src/*_scenario.rs | crates/*/src/*_scenario/* \
-                  | crates/*/src/*bench.rs)
-                  areas+=" rust" ;;
-                # The node's module families, each starting the scenarios that drive it directly. A
-                # scenario that only reaches a family through another is left to the full runs on
-                # `main` and nightly.
-                crates/node/src/ct_watch/*) areas+=" rust ct_watch scenario_tests" ;;
-                # The log watcher, which reads the vault, the standby's copy and the replica's checks.
-                crates/node/src/watch/*) areas+=" rust watch scenario_tests" ;;
-                # Feeds: the venue adapters and the mock feed. The sequencer's quote bound stamps every
-                # command, so it stays with the sequencer.
-                crates/node/src/feeds/* | crates/node/src/node/price_feeds.rs)
-                  areas+=" rust $feeds scenario_tests metrics_alerts production_secrets" ;;
-                # Rotation and liveness: handovers, members, standbys, log checks and heads, the seed
-                # relay, turns and votes, and the custody mirrors of the registry, schedule and staking.
-                crates/node/src/handover/* | crates/node/src/liveness/* | crates/node/src/standby/* \
-                  | crates/node/src/standby_key/* | crates/node/src/log_check/* | crates/node/src/log_heads/* \
-                  | crates/node/src/seed_relay/* | crates/node/src/node/member* | crates/node/src/node/handover.rs \
-                  | crates/node/src/node/liveness* | crates/node/src/node/log_check.rs | crates/node/src/node/ready* \
-                  | crates/node/src/node/turn_keys* | crates/node/src/node/keys* | crates/node/src/node/registration.rs \
-                  | crates/node/src/sequencer/turns* | crates/node/src/sequencer/liveness* \
-                  | crates/node/src/sequencer/log_check* | crates/node/src/sequencer/governance* \
-                  | crates/node/src/sequencer/prefixes* | crates/node/src/sequencer/replay/live* \
-                  | crates/node/src/sequencer/checkpoints/handover* \
-                  | crates/node/src/custody/registry* | crates/node/src/custody/staking* \
-                  | crates/node/src/custody/evm/staking* | crates/node/src/custody/standby_keys* \
-                  | crates/node/src/custody/operators/* | crates/node/src/api/operator* | crates/node/src/api/standby* \
-                  | crates/node/src/api/archive.rs | crates/node/src/api/awards.rs)
-                  areas+=" rust $anvil log_heads watch scenario_tests recovery_scale" ;;
-                # Custody: the vault's deposits, checkpoints, withdrawals and payouts, the exit, and
-                # screened access.
-                crates/node/src/custody/* | crates/node/src/checkpoints/* | crates/node/src/withdrawals.rs \
-                  | crates/node/src/sequencer/payout* | crates/node/src/exit.rs | crates/node/src/api/payouts.rs \
-                  | crates/node/src/api/reissue.rs | crates/node/src/api/withdrawal_queue.rs | crates/node/src/api/exit.rs)
-                  areas+=" rust vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale" ;;
-                crates/node/src/access* | crates/node/src/sequencer/access* | crates/node/src/api/access.rs \
-                  | crates/node/src/api/state*)
-                  areas+=" rust vault_deposits scenario_tests snapshot_restart $api" ;;
-                # The API: its routes, stream, TLS and limits.
-                crates/node/src/api/stream/quotes/* | crates/node/src/api/admin.rs \
-                  | crates/node/src/api/distributions.rs | crates/node/src/limits/*)
-                  areas+=" rust $api vault_deposits" ;;
-                crates/node/src/api/attestation.rs) areas+=" rust $api attestation_verifier" ;;
-                # The stream's feed, which the recovery scenario's history catch-up reads the log through.
-                crates/node/src/api/stream/mod.rs | crates/node/src/api/stream/backfill.rs)
-                  areas+=" rust $api recovery_scale" ;;
-                crates/node/src/api/* | crates/node/src/tls/*) areas+=" rust $api" ;;
-                # Checkpoint caches.
-                crates/node/src/snapshot/* | crates/node/src/sequencer/snapshots* \
-                  | crates/node/src/sequencer/replay/snapshot*)
-                  areas+=" rust snapshot_restart recovery_scale soak" ;;
-                # Delivered secrets.
-                crates/node/src/secrets/* | crates/node/src/node/secrets*) areas+=" rust production_secrets" ;;
-                # The verifier's CLI, the collateral it relays and the CT watcher's checks.
-                crates/node/src/verify/*)
-                  areas+=" rust attestation_verifier wasm_verifier signed_api dashboard_data ct_watch" ;;
-                # Stats, history and metrics, and the node watching itself.
-                crates/node/src/stats/* | crates/node/src/history/* | crates/node/src/metrics/* \
-                  | crates/node/src/monitor/* | crates/node/src/storage/* | crates/node/src/node/marks.rs)
-                  areas+=" rust scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale" ;;
-                # Alert routing.
-                crates/node/src/alerts/* | crates/node/src/throttle.rs | crates/node/src/episodes.rs)
-                  areas+=" rust metrics_alerts alert_outbox ct_watch production_secrets" ;;
-                # The operator's signing client and the benchmark publishers' worker and client.
-                crates/node/src/admin/* | crates/node/src/benchmarks/*)
-                  areas+=" rust scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api" ;;
-                # The browser verifier's package.
-                crates/verify-wasm/*) areas+=" rust wasm_verifier" ;;
-                # Attestation verification, which the node's CLI and the CT watcher run.
-                crates/verify/*) areas+=" rust image attestation_verifier wasm_verifier ct_watch signed_api" ;;
-                # The scenarios' signed access source and request signer.
-                crates/node/examples/access_source.rs | crates/core/examples/sign_request.rs)
-                  areas+=" rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart" ;;
-                # The log heads and log watcher scenarios' signer of the mock enclave's ML-DSA halves.
-                crates/node/examples/mock_pq_sign.rs) areas+=" rust log_heads watch" ;;
-                # The latency budget's engine-core benchmarks, and the harness they share.
-                crates/core/tests/hot_path_benchmark* | crates/core/tests/launch_book_benchmark* \
-                  | crates/core/tests/mass_events_benchmark* | crates/core/tests/binaries_benchmark*)
-                  areas+=" rust scenario_tests" ;;
-                # The harness, whose launch book the node load scenario also runs on.
-                crates/core/tests/common/*) areas+=" rust scenario_tests node_load soak recovery_scale" ;;
-                crates/core/tests/short_turns.rs) areas+=" rust short_turns" ;;
-                # The replay fixture the checkpoint scenario's accounting test reaches.
-                crates/node/tests/fixtures/*) areas+=" rust vault_deposits" ;;
-                # The other integration tests, examples and reference logs run in the Rust jobs alone.
-                crates/core/tests/* | crates/node/tests/* | crates/core/examples/* | crates/node/examples/*)
-                  areas+=" rust" ;;
-                # The shared foundations: the engine, engine-wire, the rest of the node (the sequencer,
-                # config, startup and recovery, the TEE, trusted time and the log) and the workspace's
-                # build. Every scenario, the browser verifier's included, and the image.
-                crates/* | Cargo.toml | Cargo.lock) areas+=" rust image $scenarios" ;;
-                # The image embeds config/test-keys.toml and boots on config/dev.toml; the node compiles
-                # the keys in, and the scenarios run on dev.toml and anvil.toml.
-                config/dev.toml | config/test-keys.toml | config/dev-operator-pq.json) areas+=" rust image $node" ;;
-                config/anvil.toml) areas+=" rust $lib_tests acme production_secrets log_heads watch" ;;
-                config/watch.toml) areas+=" rust watch" ;;
-                # Read by the node's tests; the launch book's benchmarks build on the production genesis.
-                config/production-genesis.toml) areas+=" rust scenario_tests node_load soak recovery_scale" ;;
-                config/benchmark-publishers.toml | config/ct-watch.toml | config/release/*) areas+=" rust" ;;
-                # The launch values scenario deploys from it, and the launch book's emissions and staking
-                # start from it; the node's tests read the rest of ops/.
-                ops/runbooks/production-deployment.toml)
-                  areas+=" rust vault_deposits scenario_tests node_load soak recovery_scale" ;;
-                # The node load scenario's connections, limits and screening slots are the template's, and
-                # the launch values scenario reads its ticker.
-                ops/runbooks/production-node.toml) areas+=" rust node_load soak vault_deposits" ;;
-                ops/runbooks/*.md) areas+=" rust prose" ;;
-                ops/*) areas+=" rust" ;;
-                rustfmt.toml | deny.toml | scripts/check-file-loc.sh | scripts/check-reference-logs.sh) areas+=" rust" ;;
-                # The scenarios on Anvil deploy the contracts and their mocks; the contracts' own tests
-                # stay with the contracts job.
-                contracts/test/mocks/*) areas+=" contracts $anvil production_secrets log_heads watch" ;;
-                contracts/README.md) areas+=" contracts prose" ;;
-                contracts/test/*) areas+=" contracts" ;;
-                contracts/*) areas+=" contracts $anvil production_secrets log_heads watch" ;;
-                # Each scenario's scripts, and the helpers they run.
-                scripts/dev-vault-deposits.sh | scripts/dev-checkpoints.sh | scripts/dev-monkey-emissions.sh \
-                  | scripts/dev-minter-released.sh | scripts/dev-monkey-staking.sh | scripts/dev-launch-values.sh \
-                  | scripts/dev-operator-election.sh \
-                  | scripts/dev-staking-reads.sh | scripts/dev-seed-relay.sh | scripts/dev-operator-share.sh \
-                  | scripts/dev-stake-slashing.sh | scripts/dev-bond-escrow.sh | scripts/dev-standby-operator.sh \
-                  | scripts/dev-operator-handover.sh \
-                  | scripts/dev-deposit-finality.sh | scripts/dev-withdrawals.sh | scripts/dev-key-lifecycle.sh \
-                  | scripts/dev-exit.sh | scripts/dev-access-enforcement.sh | scripts/dev-access-cases.sh \
-                  | scripts/dev-quotes.sh | scripts/dev-quotes-cases.sh | scripts/dev-quotes-client.py)
-                  areas+=" vault_deposits" ;;
-                scripts/dev-daily-rotation.sh | scripts/dev-parameter-votes.sh | scripts/dev-liveness.sh \
-                  | scripts/dev-operator-faults.sh | scripts/dev-bounty-awards.sh | scripts/dev-vault-move.sh)
-                  areas+=" daily_rotation" ;;
-                scripts/dev-short-turns.sh) areas+=" short_turns" ;;
-                scripts/dev-sub-accounts.sh) areas+=" sub_accounts" ;;
-                scripts/dev-rpc-proxy.py) areas+=" $anvil production_secrets log_heads watch" ;;
-                scripts/dev-pq-stack.sh) areas+=" vault_deposits production_secrets log_heads watch" ;;
-                scripts/dev-alert-audit.py) areas+=" vault_deposits log_heads" ;;
-                scripts/dev-access-fixture.sh)
-                  areas+=" vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch" ;;
-                scripts/dev-metrics-alerts.sh) areas+=" metrics_alerts" ;;
-                scripts/dev-alert-outbox.sh) areas+=" alert_outbox" ;;
-                scripts/dev-browser-origin.sh) areas+=" browser_origin" ;;
-                scripts/dev-dashboard-data.sh) areas+=" dashboard_data" ;;
-                scripts/dev-proxy-protocol.sh) areas+=" proxy_protocol" ;;
-                scripts/dev-batch-orders.sh) areas+=" batch_orders" ;;
-                scripts/dev-ct-watch.sh | scripts/dev-ct-log.py) areas+=" ct_watch" ;;
-                scripts/dev-snapshot-restart.sh) areas+=" snapshot_restart" ;;
-                scripts/dev-signed-api.sh | scripts/dev-status-notice.sh) areas+=" signed_api" ;;
-                scripts/dev-production-secrets.sh) areas+=" production_secrets" ;;
-                scripts/dev-log-heads.sh) areas+=" log_heads" ;;
-                scripts/dev-watch.sh | scripts/dev-watch-load.sh | scripts/dev-watch-load-test.sh) areas+=" watch" ;;
-                scripts/dev-watch-late.sh) areas+=" scenario_tests watch" ;;
-                scripts/dev-acme.sh) areas+=" acme" ;;
-                scripts/dev-corporate-actions.sh | scripts/dev-operator-bounds.sh | scripts/dev-params-notice.sh \
-                  | scripts/dev-holding-fee.sh | scripts/dev-volume-tiers.sh | scripts/dev-weekend-margin.sh \
-                  | scripts/dev-earned-leverage.sh | scripts/dev-margin-discount.sh | scripts/dev-tier-limits.sh \
-                  | scripts/dev-volume-benefits.sh \
-                  | scripts/dev-spreads.sh | scripts/dev-portfolio-margin.sh | scripts/dev-position-levels.sh \
-                  | scripts/dev-multi-leg-orders.sh \
-                  | scripts/dev-trailing-stops.sh \
-                  | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh | scripts/dev-knock-outs.sh \
-                  | scripts/dev-pre-open.sh | scripts/dev-market-cap.sh \
-                  | scripts/dev-option-marks.sh | scripts/dev-binary-options.sh | scripts/dev-marks-backfill.sh \
-                  | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
-                  | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
-                  | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
-                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh | scripts/dev-flow-report.sh \
-                  | scripts/dev-hybrid-tls.sh | scripts/dev-micro-steps.sh | scripts/dev-witness.sh \
-                  | scripts/dev-activation-steps.sh)
-                  areas+=" scenario_tests" ;;
-                scripts/dev-toxicity.sh) areas+=" toxicity" ;;
-                scripts/dev-venue-load.sh) areas+=" venue_load" ;;
-                scripts/dev-load.sh) areas+=" node_load" ;;
-                scripts/dev-soak.sh) areas+=" soak" ;;
-                scripts/dev-recovery-scale.sh) areas+=" recovery_scale" ;;
-                scripts/dev-loss-trigger.sh) areas+=" loss_trigger" ;;
-                scripts/dev-rwa-feeds.sh) areas+=" rwa_feeds" ;;
-                scripts/dev-cme-feeds.sh) areas+=" cme_feeds" ;;
-                scripts/dev-share-feeds.sh) areas+=" share_feeds" ;;
-                scripts/dev-attestation-verifier.sh) areas+=" attestation_verifier" ;;
-                scripts/dev-wasm-verifier.sh | scripts/dev-wasm-verifier.mjs | scripts/build-wasm-verifier.sh)
-                  areas+=" wasm_verifier" ;;
-                # A scenario file not listed above.
-                scripts/dev-*) areas+=" $scenarios" ;;
-                # The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
-                image/retry) areas+=" image acme release" ;;
-                image/* | scripts/build-image.sh | scripts/check-image.sh | scripts/check-image-retry.sh)
-                  areas+=" image" ;;
-                *) areas=$all ;;
-              esac
-            done <<< "$files"
+          if [[ -n "$base" ]] && git diff --name-only --no-renames "$base...$head" > "$files"; then
+            cat "$files"
+            locks=()
+            if grep -qx Cargo.lock "$files"; then
+              # The lockfile where the diff starts, or none, which counts every package as changed.
+              git show "$(git merge-base "$base" "$head"):Cargo.lock" > "$RUNNER_TEMP/base.lock" \
+                || : > "$RUNNER_TEMP/base.lock"
+              git show "$head:Cargo.lock" > "$RUNNER_TEMP/head.lock"
+              locks=("$RUNNER_TEMP/base.lock" "$RUNNER_TEMP/head.lock")
+            fi
+            python3 -I scripts/ci-areas.py classify "$files" "${locks[@]}" | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 -I scripts/ci-areas.py all | tee -a "$GITHUB_OUTPUT"
           fi
-          for area in $all; do
-            [[ " $areas " == *" $area "* ]] && value=true || value=false
-            echo "$area=$value" | tee -a "$GITHUB_OUTPUT"
-          done
-          # Builds the node once for the scenarios that only run it.
-          engine_build=false
-          for area in $prebuilt; do
-            if [[ " $areas " == *" $area "* ]]; then engine_build=true; fi
-          done
-          echo "engine_build=$engine_build" | tee -a "$GITHUB_OUTPUT"
 
   fmt:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust_sources == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -442,7 +146,7 @@ jobs:
 
   file-loc:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust_sources == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -452,9 +156,11 @@ jobs:
       - name: Check max file length
         run: ./scripts/check-file-loc.sh
 
+  # Lints every crate whose lane runs: each changed crate and every crate that depends on one, each with the features
+  # the other crates' dependencies turn on in it, as a lint of the whole workspace has.
   clippy:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.clippy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -469,27 +175,42 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        env:
+          PACKAGES: ${{ needs.changes.outputs.clippy_packages }}
+          FEATURES: ${{ needs.changes.outputs.clippy_features }}
+        run: |
+          args=()
+          for package in $PACKAGES; do args+=(-p "$package"); done
+          cargo clippy "${args[@]}" ${FEATURES:+--features "$FEATURES"} --all-targets --locked -- -D warnings
       # A build of engine-core's tests turns its test-only `closeout-oracle` feature on across the
       # workspace, so the library is linted again as the node's release build compiles it, without.
       - name: Clippy engine-core without its test-only feature
+        if: needs.changes.outputs.engine_core == 'true'
         run: cargo clippy -p engine-core --lib --locked -- -D warnings
       # `engine admin --ledger` builds hidapi, which links libudev on Linux; the enclave's image never builds it.
       - name: Install libudev for the Ledger transport
+        if: needs.changes.outputs.engine_node == 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libudev-dev
       - name: Clippy engine-node with its Ledger feature
+        if: needs.changes.outputs.engine_node == 'true'
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
+      # Code under the development-only `short-turns` feature, engine-core's and engine-node's, compiles nowhere else
+      # but `dev-short-turns`, which runs for the parts of the crates that drive turns.
+      - name: Clippy the short-turns build
+        if: needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'
+        run: cargo clippy -p engine-core -p engine-node --features engine-node/short-turns --all-targets --locked -- -D warnings
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
-  # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's. The groups
+  # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,
+  # a new crate's included, in `test-rest`. The groups
   # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
   # measured time, as a loaded runner has taken half as long again as a measured run.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.engine_core == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
@@ -515,7 +236,7 @@ jobs:
 
   test-rest:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.test_rest == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -528,12 +249,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Test
-        run: cargo test --workspace --exclude engine-core --locked
+        env:
+          PACKAGES: ${{ needs.changes.outputs.test_rest_packages }}
+          FEATURES: ${{ needs.changes.outputs.test_rest_features }}
+        run: |
+          args=()
+          for package in $PACKAGES; do args+=(-p "$package"); done
+          cargo test "${args[@]}" ${FEATURES:+--features "$FEATURES"} --locked
 
   # The production feature set compiles apart from the `test-core` and `test-rest` jobs', so it has its own job and cache.
   test-production:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.engine_node == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -547,13 +274,21 @@ jobs:
           cache-on-failure: true
       - name: Test the node's production build
         run: cargo test -p engine-node --features production --locked --lib production_build
+      # The image builds the node on the release's pinned toolchain, which lags stable, and runs only for the parts of
+      # the crates that need its boot; so every change engine-node's lane runs checks the production build on it.
+      - name: Check the production build on the image's pinned toolchain
+        run: |
+          set -euo pipefail
+          toolchain=$(scripts/pinned-rust.sh)
+          ./image/retry rustup toolchain install "$toolchain" --profile minimal
+          cargo +"$toolchain" check --locked -p engine-node --bin engine --features production
 
   # The reference sessions' example tests assert each session's end state without writing a
   # fixture; `cargo test --workspace` builds the examples but never runs these, so they need
   # their own run.
   reference-examples:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.engine_core == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -575,7 +310,7 @@ jobs:
   reference-logs:
     name: reference-logs (ubuntu-24.04-arm)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.engine_core == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -595,7 +330,7 @@ jobs:
 
   reference-logs-frozen:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.reference_logs_frozen == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -615,7 +350,7 @@ jobs:
 
   cargo-deny:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.cargo_deny == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1022,7 +757,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scenario_tests == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # About 1.5 times the job's measured time: 46.5 minutes before the migrations' mass-events case, and past 51 and
+    # unfinished once it took that step to 18 minutes (2026-12-25).
+    timeout-minutes: 90
     # Scales the 100k-account benchmarks' bars by this runner's measured speed (#1119); nowhere else is a bar scaled.
     env:
       ENGINE_BENCH_SCALE_TO_RUNNER: "1"
@@ -1645,6 +1382,10 @@ jobs:
       - name: Check the build's download retries
         if: matrix.run == 'first'
         run: ./scripts/check-image-retry.sh
+      # `test-production` checks the production build on the toolchain this script reads from the Dockerfile.
+      - name: Read the pinned toolchain as test-production does
+        if: matrix.run == 'first'
+        run: ./scripts/pinned-rust.sh
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
@@ -1766,6 +1507,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The classifier reads the workspace's crates with `cargo metadata`.
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       - name: Test the changes classifier
         run: ./scripts/ci-changes-test.sh
 
@@ -2692,8 +2435,9 @@ jobs:
           echo "$NEEDS"
           echo "$NEEDS" | jq -e '
             .changes.outputs as $run
-            | {fmt: "rust", "file-loc": "rust", clippy: "rust", "test-core": "rust", "test-rest": "rust", "test-production": "rust", "reference-examples": "rust",
-               "reference-logs": "rust", "reference-logs-frozen": "rust", "cargo-deny": "rust", contracts: "contracts",
+            | {fmt: "rust_sources", "file-loc": "rust_sources", clippy: "clippy", "test-core": "engine_core", "test-rest": "test_rest",
+               "test-production": "engine_node", "reference-examples": "engine_core", "reference-logs": "engine_core",
+               "reference-logs-frozen": "reference_logs_frozen", "cargo-deny": "cargo_deny", contracts: "contracts",
                "dev-vault-deposits": "vault_deposits", "dev-sub-accounts": "sub_accounts", "dev-daily-rotation": "daily_rotation",
                "dev-short-turns": "short_turns",
                "engine-build": "engine_build", "dev-metrics-alerts": "metrics_alerts", "dev-alert-outbox": "alert_outbox",
@@ -2756,7 +2500,7 @@ jobs:
             stage that hung;
           - a run cancelled by something else, such as a newer run of the same ref;
           - a job that fails here after its change's pull request and merge group skipped it, which reads a
-            path its area in \`changes\` does not list."
+            path \`.github/ci-areas.toml\` does not give its area."
           number=$(gh issue list --state open --label bug --limit 500 --json number,title \
             --jq "map(select(.title == \"$title\"))[0].number // empty")
           if [[ -n "$number" ]]; then
