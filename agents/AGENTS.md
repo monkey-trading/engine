@@ -2203,8 +2203,10 @@ an index: load only the rule whose hint matches the current action.
   engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name (or by a prefix
   or module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
   reaches (through `crate::` and `super::` paths and the modules beside it), the files outside the crates those read,
-  and the family code its own file calls; a test holds the table to every name they pass, which must each resolve to
-  a file, every crate file a contract's test reads to `contracts`, and every file with short-turns code, or code that
+  and the family code its own file calls; an example a scenario script builds runs that scenario, and a file an
+  integration test a CI step runs with `--ignored` compiles or reads runs that step's job; a test holds the table to
+  every name they pass, which must each resolve to a file (to a whole test under `--exact`), every crate file a
+  contract's test reads to `contracts`, and every file with short-turns code, or code that
   reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's
   areas, since the prose check lists any page that carries its marker. A change to the engine's code runs the scenarios on
   deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job that builds the node as

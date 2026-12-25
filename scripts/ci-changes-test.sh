@@ -216,11 +216,12 @@ case_ pull_request "$node_code $api vault_deposits attestation_verifier" crates/
 case_ pull_request "$node_code production_secrets share_feeds engine_build" crates/node/src/node/secrets.rs
 each pull_request "$node_code vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
 case_ pull_request \
-  "$node_code vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
+  "$node_code vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" \
   crates/node/examples/access_source.rs
 case_ pull_request \
-  "$core_tests vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
+  "$core_tests vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart watch engine_build" \
   crates/core/examples/sign_request.rs
+case_ pull_request "$core_tests scenario_tests engine_node test_rest" crates/core/tests/fixtures/binary_params.json
 case_ pull_request "$node_code log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
 each pull_request "$node_code vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
 case_ pull_request "$node_code $api" crates/node/src/tls/mod.rs

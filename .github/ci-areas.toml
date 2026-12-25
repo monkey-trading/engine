@@ -416,6 +416,11 @@ paths = [
 areas = ["scenario_tests"]
 
 [[rules]]
+# The binary options parameters the harness reads, which the latency benchmarks build their ladders from.
+paths = ["crates/core/tests/fixtures/binary_params.json"]
+areas = ["scenario_tests"]
+
+[[rules]]
 # The harness, whose launch book the node load scenario also runs on.
 paths = ["crates/core/tests/common/*"]
 areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
@@ -432,7 +437,10 @@ areas = ["vault_deposits"]
 [[rules]]
 # The scenarios' signed access source and request signer.
 paths = ["crates/node/examples/access_source.rs", "crates/core/examples/sign_request.rs"]
-areas = ["vault_deposits", "dashboard_data", "proxy_protocol", "batch_orders", "production_secrets", "snapshot_restart"]
+areas = [
+  "vault_deposits", "dashboard_data", "proxy_protocol", "batch_orders", "production_secrets", "snapshot_restart",
+  "watch",
+]
 
 [[rules]]
 # The log heads and log watcher scenarios' signer of the mock enclave's ML-DSA halves.

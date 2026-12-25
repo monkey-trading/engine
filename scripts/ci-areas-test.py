@@ -206,6 +206,11 @@ BARE_TEST = re.compile(r"(?<= )([a-z]+(?:_[a-z0-9]+){3,})(?= |$)")
 # A path from the crate's root or up from the current module, `crate::` or one `super::` a level, to an item, a group
 # of items in braces, or every item of a module.
 MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[a-z_][a-z0-9_]*)")
+# A scenario script another runs or sources, and an example a script builds or runs, with its crate.
+SCRIPT_NAME = re.compile(r"scripts/(dev-[a-z0-9-]+\.sh)")
+EXAMPLE = re.compile(r"-p (engine-[a-z-]+)[^\n]*?--example (\w+)")
+# Module paths a script names that are no test: an item a scenario test reads, named in a message.
+NOT_TESTS = {"engine_core::inputs::InputRecord"}
 # The flag that makes `cargo test` run ignored tests.
 IGNORED = re.compile(r"--(?:include-)?ignored\b")
 # A shell line that sets a variable whose name says test, as a script names the test it then runs.
@@ -226,6 +231,7 @@ def module_paths(text, module):
         if last == "*":
             found.append(prefix)
         elif last.startswith("{"):
+            found.append(prefix)
             for item in last[1:-1].split(","):
                 head = re.match(r"\s*([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*)", item)
                 if head:
@@ -233,6 +239,20 @@ def module_paths(text, module):
         else:
             found.append([*prefix, last])
     return [segments for segments in found if segments]
+
+
+def step_filters(line):
+    """The test names a CI step's `cargo test` line passes: each word but a flag and a flag's value that is a module
+    path or a snake-case name."""
+    words, names, skip = line.split(), [], False
+    for word in words[words.index("test") + 1:] if "test" in words else []:
+        if skip:
+            skip = False
+        elif word in ("-p", "--package", "--features", "--test", "--example", "--manifest-path", "--target"):
+            skip = True
+        elif re.fullmatch(r"[a-z][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*", word) and ("_" in word or "::" in word):
+            names.append(word)
+    return names
 
 
 def module_of(path):
@@ -434,6 +454,22 @@ class TableTest(unittest.TestCase):
         self.refused(TABLE.replace('built = ["@prebuilt"]', 'prose = ["@prebuilt"]'))
 
 
+class GuardHelperTest(unittest.TestCase):
+    """The parsers the repository's guards read source and CI steps with."""
+
+    def test_reads_every_shape_of_module_path(self):
+        text = ("use crate::liveness::caller::{Caller, Endpoint};\nuse super::super::fetch;\nuse super::*;\n"
+                "use crate::{api::tests, stats};\nlet x = crate::metrics::latency::record(1);\n")
+        self.assertEqual(module_paths(text, ["verify", "tests", "relay"]),
+                         [["liveness", "caller"], ["verify", "fetch"], ["verify", "tests"], ["api", "tests"], ["stats"],
+                          ["metrics", "latency", "record"]])
+
+    def test_takes_a_steps_filters_and_not_its_flags_values(self):
+        line = ("cargo test -p engine-core --features short-turns --test mass_events_benchmark --locked -- --ignored "
+                "--test-threads=1 mass_ levels::tests::the_level_path")
+        self.assertEqual(step_filters(line), ["mass_", "levels::tests::the_level_path"])
+
+
 class RepositoryTest(unittest.TestCase):
     """The repository's own table, against the workspace and the tracked files."""
 
@@ -539,10 +575,12 @@ class RepositoryTest(unittest.TestCase):
                     self.assertTrue(selection.every_job or "short_turns" in selection.areas)
 
     def named_tests(self):
-        """(source, areas, name, file, filter, ignored) for every test a scenario script or a CI step names, `file` the
-        one it resolves to or None: a script's areas are its rule's, a CI step's the area of the job it is in. `filter`
-        says the name is one `cargo test` takes: on a command's line, continued lines joined, or set to a variable whose
-        name says test; `ignored`, that the source runs ignored tests."""
+        """(source, areas, name, file, filter, ignored, exact) for every test a scenario script or a CI step names, one
+        for each file it resolves to or one with None: a script's areas are its rule's, a CI step's the area of the job
+        it is in. `filter` says `cargo test` takes the name: in a script that runs `cargo test`, any module path; on a
+        CI step's line, a bare name too. `ignored` says the source runs ignored tests, and `exact` that the name must be
+        a whole test's: on a `cargo test` line with `--exact`, or elsewhere in a script whose `cargo test` lines take a
+        variable with it."""
         named = []
         for script in self.tracked:
             if script.startswith("scripts/dev-") and script.endswith(".sh"):
@@ -550,10 +588,13 @@ class RepositoryTest(unittest.TestCase):
                 areas = self.table.expand(rule.areas, None) if rule else None
                 text = (ci_areas.ROOT / script).read_text().replace("\\\n", " ")
                 lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
-                ignored = any("cargo test" in line and IGNORED.search(line) for line in lines)
+                commands = [line for line in lines if "cargo test" in line]
+                ignored = any(IGNORED.search(line) for line in commands)
+                variables_exact = any("$" in line and "--exact" in line for line in commands)
                 for line in lines:
-                    is_filter = "cargo test" in line or bool(TEST_VARIABLE.match(line))
-                    named.append((script, areas, line, is_filter, ignored))
+                    exact = "--exact" in line if "cargo test" in line else variables_exact
+                    for name in TEST_NAME.findall(line):
+                        named.append((script, areas, name, bool(commands), ignored, exact))
         job, area = None, None
         for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
@@ -561,23 +602,31 @@ class RepositoryTest(unittest.TestCase):
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
                 area = area or found[1]
             elif "cargo test" in line and area is not None:
-                named.append((f"ci.yaml {job}", {area}, line, True, bool(IGNORED.search(line))))
+                # A job on a lane follows the crate graph, which runs it for every file of its crate.
+                areas = {area} if area in self.table.areas else set()
+                for name in step_filters(line):
+                    named.append((f"ci.yaml {job}", areas, name, True, bool(IGNORED.search(line)), "--exact" in line))
         found = {}
-        for source, areas, line, is_filter, ignored in named:
-            if areas is None:
+        for source, areas, name, is_filter, ignored, exact in named:
+            if areas is None or name in NOT_TESTS:
                 continue
-            for name in set(TEST_NAME.findall(line)) | (set(BARE_TEST.findall(line)) if is_filter else set()):
-                key = (source, name)
-                previous = found.get(key)
-                was_filter = bool(previous and previous[4])
-                found[key] = (source, areas, name, self.defining_file(name), is_filter or was_filter, ignored)
-        return [found[key] for key in sorted(found)]
+            key = (source, name)
+            if key in found:
+                _, _, _, was_filter, was_ignored, was_exact = found[key]
+                is_filter, ignored, exact = is_filter or was_filter, ignored or was_ignored, exact or was_exact
+            found[key] = (source, areas, name, is_filter, ignored, exact)
+        return [(source, areas, name, file, is_filter, ignored, exact)
+                for source, areas, name, is_filter, ignored, exact in (found[key] for key in sorted(found))
+                for file in (self.defining_files(name) or [None])]
 
     def test_every_test_a_job_names_resolves_to_a_file(self):
-        for source, _, name, file, is_filter, _ in self.named_tests():
+        for source, _, name, file, is_filter, _, exact in self.named_tests():
             if is_filter:
                 with self.subTest(source=source, name=name):
                     self.assertIsNotNone(file)
+                    if exact:
+                        last = name.split("::")[-1]
+                        self.assertRegex((ci_areas.ROOT / file).read_text(), rf"\bfn {last}\s*[(<]")
 
     def assert_runs(self, path, areas, **context):
         with self.subTest(**context, path=path):
@@ -585,7 +634,7 @@ class RepositoryTest(unittest.TestCase):
             self.assertTrue(selection.every_job or areas <= selection.areas, sorted(areas - selection.areas))
 
     def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
-        for source, areas, name, file, _, _ in self.named_tests():
+        for source, areas, name, file, _, _, _ in self.named_tests():
             if file is not None:
                 self.assert_runs(file, areas, source=source, name=name)
 
@@ -612,7 +661,7 @@ class RepositoryTest(unittest.TestCase):
         """(source, areas, name, file) for each file holding an ignored test that a job names: the file that defines
         the named test, or for a module the job names, each file in the module with an ignored test."""
         found = []
-        for source, areas, name, file, _, ignored in self.named_tests():
+        for source, areas, name, file, _, ignored, _ in self.named_tests():
             if file is None or not ignored:
                 continue
             last = name.split("::")[-1]
@@ -674,29 +723,73 @@ class RepositoryTest(unittest.TestCase):
         targets += [os.path.join(directory, found) for found in RELATIVE.findall(text)]
         return sorted({os.path.normpath(target) for target in targets} & set(self.tracked))
 
-    def defining_file(self, name):
+    def defining_files(self, name):
         """The tracked file of the module `name` names, or of the deepest module that defines a function its last part
-        names or begins, as cargo's filter matches; for a bare name, the one file that defines such a function."""
+        names or begins, as cargo's filter matches; for a bare name, every file of the node or the engine that defines
+        such a function."""
         segments = name.split("::")
+        if len(segments) == 1:
+            return [path for path in self.tracked if path.startswith(("crates/node/", "crates/core/"))
+                    and path.endswith(".rs")
+                    and re.search(rf"\bfn {name}\w*\s*[(<]", (ci_areas.ROOT / path).read_text())]
         for directory in ("crates/node/src", "crates/core/src"):
-            if len(segments) == 1:
-                crate = directory[:-len("/src")]
-                defining = [path for path in self.tracked if path.startswith(crate + "/") and path.endswith(".rs")
-                            and re.search(rf"\bfn {segments[0]}\w*\s*\(", (ci_areas.ROOT / path).read_text())]
-                if len(defining) == 1:
-                    return defining[0]
-                continue
             base = "/".join([directory, *segments])
             for module in (base + ".rs", base + "/mod.rs"):
                 if module in self.tracked:
-                    return module
+                    return [module]
             for depth in range(len(segments) - 1, 0, -1):
                 base = "/".join([directory, *segments[:depth]])
                 for module in (base + ".rs", base + "/mod.rs"):
                     if module in self.tracked and re.search(rf"\bfn {segments[-1]}\w*\s*[(<]",
                                                             (ci_areas.ROOT / module).read_text()):
-                        return module
-        return None
+                        return [module]
+        return []
+
+    def test_every_example_a_scenario_runs_runs_that_scenario(self):
+        # A script's `--example` builds, and those of the scripts it runs or sources.
+        scripts = {path: (ci_areas.ROOT / path).read_text() for path in self.tracked
+                   if path.startswith("scripts/dev-") and path.endswith(".sh")}
+        for script in scripts:
+            rule = self.table.rule_for(script)
+            areas = self.table.expand(rule.areas, None) if rule else None
+            if areas is None:
+                continue
+            seen, stack = set(), [script]
+            while stack:
+                path = stack.pop()
+                if path in seen or path not in scripts:
+                    continue
+                seen.add(path)
+                text = "\n".join(line for line in scripts[path].replace("\\\n", " ").splitlines()
+                                 if not line.lstrip().startswith("#"))
+                stack += [f"scripts/{found}" for found in SCRIPT_NAME.findall(text)]
+                for crate, example in EXAMPLE.findall(text):
+                    directory = self.workspace.dirs[crate]
+                    for file in (f"{directory}/examples/{example}.rs", f"{directory}/examples/{example}/main.rs"):
+                        if file in self.tracked:
+                            self.assert_runs(file, areas, source=script, via=path)
+
+    def test_every_file_an_ignored_integration_test_reads_runs_its_job(self):
+        # A CI step that runs an integration test binary's ignored tests compiles its file, the modules below it and
+        # the shared harness it declares, and reads what those include.
+        job, area = None, None
+        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
+            if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
+                job, area = found[1], None
+            elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
+                area = area or found[1]
+            elif "cargo test" in line and area is not None and IGNORED.search(line):
+                crate = re.search(r"-p (engine-[a-z-]+)", line)
+                for binary in re.findall(r"--test (\w+)", line):
+                    tests = f"{self.workspace.dirs[crate[1]]}/tests"
+                    files = [path for path in self.tracked
+                             if path == f"{tests}/{binary}.rs" or path.startswith(f"{tests}/{binary}/")]
+                    if any(re.search(r"^mod common;", (ci_areas.ROOT / path).read_text(), re.M) for path in files):
+                        files += [path for path in self.tracked if path.startswith(f"{tests}/common/")]
+                    for path in files:
+                        self.assert_runs(path, {area}, source=f"ci.yaml {job}", binary=binary)
+                        for read in self.reads(path):
+                            self.assert_runs(read, {area}, source=f"ci.yaml {job}", binary=binary, helper=path)
 
     def test_the_classifier_and_the_workflow_run_every_job(self):
         for path in [".github/workflows/ci.yaml", ".github/ci-areas.toml", "scripts/ci-areas.py",
