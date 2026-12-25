@@ -2181,8 +2181,10 @@ an index: load only the rule whose hint matches the current action.
   code runs its lane and the lane of every crate that depends on it, so an `engine-node`-only change runs no
   `engine-core` job, and a change to its `tests/`, `examples/` or `benches/` its own lane alone; the table names each
   crate's inputs outside its directory (`build-inputs` reach the lanes above it, `test-inputs` its own), which a test
-  holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path, and every string naming a
-  tracked file outside the crates, in each file a crate compiles, a module another crate's `#[path]` takes included.
+  holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path, every string naming a
+  tracked path below `config/`, `ops/`, `scripts/`, `contracts/`, `research/`, `docs/` or `image/`, and every string
+  naming one up from the crate's directory, in each file a crate compiles, a module another crate's `#[path]` takes
+  included.
   `clippy` lints every crate whose lane runs, and the short-turns build when `engine-core`'s or `engine-node`'s does,
   `test-core`, `reference-examples` and `reference-logs` run on
   `engine-core`'s lane, `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
@@ -2196,16 +2198,18 @@ an index: load only the rule whose hint matches the current action.
   `reference-logs-frozen` on the reference logs and its script, and `cargo-deny` on the manifests, the lockfile and
   `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
   `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
-  engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name runs that job,
-  which a test holds to every name they pass, as it holds every crate file a contract's test reads to `contracts` and
-  every file with short-turns code to `dev-short-turns`. A change to the engine's code runs the scenarios on
+  engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name runs that job, as
+  do the test-only helpers an ignored test among them reaches (through `crate::` and `super::` paths and the modules
+  beside it) and the files outside the crates those read; a test holds the table to every name they pass, every crate
+  file a contract's test reads to `contracts`, and every file with short-turns code, or code that reads the turn
+  length the feature shortens, to `dev-short-turns`. A change to the engine's code runs the scenarios on
   deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job on the release's pinned
-  toolchain, and a part of it that a scenario drives end to end runs that scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry
+  toolchain, and a part of it that a scenario drives end to end runs that scenario too: daily turns and the rotation sets' draw deadlines the rotation and short-turns scenarios; votes, faults, awards and the carry
   the daily rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's;
   deposits, withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts';
   the mirrored input records and executable quotes the vault's; cancel-all and close-all the batch orders scenario;
-  sub-accounts the sub-accounts'; the index the vendor feed scenarios (RWA, shares, CME), and sessions and futures rolls
-  the RWA and share feeds'; the toxicity score and markouts the toxicity scenario; and the house loss trigger its
+  sub-accounts the sub-accounts'; the index every scenario against loopback venues, and sessions and futures rolls the
+  RWA, share and CME feeds'; the toxicity score and markouts the toxicity scenario; and the house loss trigger its
   scenario.
   The node's other source is sorted into module families, each running the scenarios that drive it directly: feeds;
   rotation and liveness (handovers, members, standbys, log checks and heads, the seed relay, turns, votes and the

@@ -74,6 +74,11 @@ case_() {
     echo "FAIL $event $*"; echo "     want: $want"; echo "     got:  $got"; failed=1
   fi
 }
+# each <event> <expected areas> <file>...: case_ for each file on its own, so no file's areas stand in for another's.
+each() {
+  local event=$1 expected=$2 file; shift 2
+  for file in "$@"; do case_ "$event" "$expected" "$file"; done
+}
 # packages <event> <clippy's crates> <test-rest's crates> <file>...
 packages() {
   local event=$1 want="clippy_packages=$2 test_rest_packages=$3" got; shift 3
@@ -92,17 +97,17 @@ workflow_case() {
   if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
 }
 
-case_ pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
-case_ pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
-case_ pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
+each pull_request "" agents/AGENTS.md research/launch-caps/run.py research/zkvm-replay/results/cycles.csv
+each pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SECURITY.md
+each pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
   crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
-case_ pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
+each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
 case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py
 case_ pull_request "prose" scripts/check-prose-test.sh
-case_ pull_request "$node_code $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
+case_ pull_request "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
   case_ pull_request "$node_code scenario_tests" "$hybrid_tls"
@@ -110,12 +115,17 @@ done
 # A test module in engine-core's source builds into nothing engine-node runs, but runs engine-node's tests, since
 # the paths alone do not show it is one; its integration tests do not.
 case_ pull_request "$core_code" crates/core/src/volume_tier/tests.rs
-case_ pull_request "$core_tests" crates/core/tests/toxicity.rs crates/core/examples/verify_proof.rs
+each pull_request "$core_tests" crates/core/tests/toxicity.rs crates/core/examples/verify_proof.rs
 packages pull_request "engine-core" "" crates/core/tests/toxicity.rs
-case_ pull_request "$node_code" crates/node/src/stats/tests/closeout_cost.rs crates/node/src/sequencer/resting_bench.rs
+case_ pull_request "$node_code" crates/node/src/stats/tests/closeout_cost.rs
+# A test-only helper an ignored scenario test reaches runs that scenario.
+case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/resting_bench.rs
+case_ pull_request "$node_code daily_rotation scenario_tests vault_deposits attestation_verifier" \
+  crates/node/src/api/serve_tests.rs
+case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/node/recovery/history_tests.rs
 # A test file that a scenario script or a CI step runs by name runs that job.
-case_ pull_request "$node_code scenario_tests" crates/node/src/storage/tests/scenario.rs \
-  crates/node/src/daily_snapshots/upload/tests.rs crates/node/src/node/recovery/history_tests.rs
+each pull_request "$node_code scenario_tests" crates/node/src/storage/tests/scenario.rs \
+  crates/node/src/daily_snapshots/upload/tests.rs
 case_ pull_request "$core_code scenario_tests" crates/core/src/levels/tests.rs
 case_ pull_request "$node_code scenario_tests watch engine_build" crates/node/src/watch/tests/late.rs
 case_ pull_request "$node_code vault_deposits" crates/node/src/sequencer/tests/operator/size_caps.rs
@@ -134,23 +144,25 @@ packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire"
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
 # The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
 # scenario drives end to end runs that scenario too.
-case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
+each pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
+each pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
   crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" \
+  crates/core/src/governance/rotation.rs
+each pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
   crates/core/src/carry/mod.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" crates/core/src/turns/length.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image toxicity" crates/core/src/toxicity/mod.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image loss_trigger" crates/core/src/house_loss/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
+each pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
   crates/core/src/execution/quote.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
+each pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
   crates/core/src/execution/cancel.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/price.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds" crates/core/src/session/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image $feeds" crates/core/src/price.rs
+each pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
   crates/core/src/futures.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
@@ -158,7 +170,7 @@ case_ pull_request "$core_code scenario_tests recovery_scale image short_turns c
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
-case_ pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
+each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
 case_ pull_request "cargo_deny" deny.toml
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
 case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
@@ -167,13 +179,14 @@ case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" cra
 packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \
   crates/wire/tests/vectors.json
 case_ pull_request "$node_code ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
-case_ pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
-  crates/node/src/archive/uploader/tests.rs scripts/dev-log-archive.sh crates/node/src/archive/read/scenario.rs \
-  crates/node/src/archive/read/segments/tests.rs scripts/dev-archive-read.sh \
-  crates/node/src/sequencer/recovery_scale/snapshot_archive.rs scripts/dev-snapshot-archive.sh \
-  crates/node/src/archive/uploader/tails.rs crates/node/src/archive/read/tail.rs \
-  crates/node/src/archive/read/tail/scenario.rs scripts/dev-log-tail.sh crates/node/src/archive/window/mod.rs \
-  crates/node/src/archive/window/scenario.rs crates/node/src/archive/window/tests/restore.rs scripts/dev-log-window.sh
+each pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
+  crates/node/src/archive/uploader/tests.rs crates/node/src/archive/read/scenario.rs \
+  crates/node/src/archive/read/segments/tests.rs crates/node/src/archive/uploader/tails.rs \
+  crates/node/src/archive/read/tail.rs crates/node/src/archive/read/tail/scenario.rs crates/node/src/archive/window/mod.rs \
+  crates/node/src/archive/window/scenario.rs crates/node/src/archive/window/tests/restore.rs
+case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/recovery_scale/snapshot_archive.rs
+each pull_request "scenario_tests" scripts/dev-log-archive.sh scripts/dev-archive-read.sh scripts/dev-snapshot-archive.sh \
+  scripts/dev-log-tail.sh scripts/dev-log-window.sh
 for feed in crates/node/src/feeds/coinbase.rs crates/node/src/feeds/mod.rs crates/node/src/node/price_feeds.rs; do
   case_ pull_request "$node_code $feeds scenario_tests metrics_alerts production_secrets engine_build" "$feed"
 done
@@ -186,13 +199,16 @@ for reader in crates/node/src/archive/read/segments.rs crates/node/src/archive/r
   crates/node/src/archive/window/restore.rs crates/node/src/archive/window/bounds.rs; do
   case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale soak engine_build" "$reader"
 done
+case_ pull_request \
+  "$node_code vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale short_turns engine_build" \
+  crates/node/src/checkpoints/rpc/schedule.rs
 for custody in crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs crates/node/src/exit/mod.rs \
   crates/node/src/withdrawals.rs crates/node/src/sequencer/payouts.rs; do
   case_ pull_request \
     "$node_code vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale engine_build" \
     "$custody"
 done
-case_ pull_request "$node_code vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
+each pull_request "$node_code vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
 case_ pull_request \
   "$node_code vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
   crates/node/examples/access_source.rs
@@ -200,10 +216,10 @@ case_ pull_request \
   "$core_tests vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
   crates/core/examples/sign_request.rs
 case_ pull_request "$node_code log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
-case_ pull_request "$node_code vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
-case_ pull_request "$node_code $api" crates/node/src/api/account.rs crates/node/src/tls/mod.rs
+each pull_request "$node_code vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
+each pull_request "$node_code $api" crates/node/src/api/account.rs crates/node/src/tls/mod.rs
 case_ pull_request "$node_code attestation_verifier $api" crates/node/src/api/attestation.rs
-case_ pull_request "$node_code recovery_scale $api" crates/node/src/api/stream/mod.rs crates/node/src/api/stream/backfill.rs
+each pull_request "$node_code recovery_scale $api" crates/node/src/api/stream/mod.rs crates/node/src/api/stream/backfill.rs
 case_ pull_request "$node_code snapshot_restart recovery_scale soak engine_build" crates/node/src/snapshot/mod.rs
 case_ pull_request "$node_code production_secrets engine_build" crates/node/src/secrets/mod.rs
 case_ pull_request "$node_code attestation_verifier wasm_verifier signed_api dashboard_data ct_watch engine_build" \
@@ -220,24 +236,25 @@ workflow_case "engine-verify alone builds with the feature other crates turn on 
   "clippy_features=engine-verify/test-fixtures test_rest_features=engine-verify/test-fixtures"
 packages pull_request "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" \
   crates/verify/src/lib.rs
-case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
+each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
   engine_build" crates/node/src/stats/mod.rs crates/node/src/monitor/mod.rs crates/node/src/metrics/latency.rs \
   crates/node/src/storage/watch.rs
 case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
 case_ pull_request "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api engine_build" \
   crates/node/src/admin/mod.rs
 case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale" crates/node/src/test_support/mod.rs
-case_ pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
-case_ pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
+each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
+each pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
   crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
-case_ pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
+each pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
   crates/core/tests/launch_book_benchmark.rs crates/core/tests/launch_book_benchmark/cases.rs \
   crates/core/tests/binaries_benchmark.rs crates/core/tests/mass_events_benchmark.rs \
   crates/core/tests/mass_events_benchmark/closeouts.rs
 case_ pull_request "scenario_tests" scripts/dev-marks-backfill.sh
 case_ pull_request "scenario_tests" scripts/dev-activation-steps.sh
-case_ pull_request "$node_code scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
-  crates/node/src/api/access_tests/flow_report.rs scripts/dev-flow-report.sh
+each pull_request "$node_code scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
+  crates/node/src/api/access_tests/flow_report.rs
+case_ pull_request "scenario_tests" scripts/dev-flow-report.sh
 # The files outside the crates that both engine-core's and engine-node's tests read run both lanes.
 for launch_input in config/production-genesis.toml research/cap-calibration/data/derived/market_mix.csv; do
   case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
@@ -245,14 +262,14 @@ for launch_input in config/production-genesis.toml research/cap-calibration/data
 done
 case_ pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale" \
   crates/core/tests/common/launch_book/build.rs
-case_ pull_request "$node_code node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
+each pull_request "$node_code node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
   crates/node/src/load_scenario/generator/traders.rs
 case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/sequencer/seeded.rs
-case_ pull_request "$node_code recovery_scale soak" crates/node/src/sequencer/recovery_scale/mod.rs \
+each pull_request "$node_code recovery_scale soak" crates/node/src/sequencer/recovery_scale/mod.rs \
   crates/node/src/sequencer/recovery_scale/flow.rs
-case_ pull_request "$node_input node_load soak vault_deposits" ops/runbooks/production-node.toml
+case_ pull_request "$node_input node_load soak vault_deposits venue_load recovery_scale" ops/runbooks/production-node.toml
 case_ pull_request "$lanes vault_deposits scenario_tests node_load soak recovery_scale" ops/runbooks/production-deployment.toml
-case_ pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
+each pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
 case_ pull_request "$node_code attestation_verifier" crates/node/src/verify/tests/mod.rs
 case_ pull_request "$core_tests short_turns" crates/core/tests/short_turns.rs
 case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify-wasm/src/lib.rs
@@ -260,7 +277,7 @@ packages pull_request "engine-verify-wasm" "engine-verify-wasm" crates/verify-wa
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build $node_input" \
   contracts/src/pq/f1600/f1600_170.hex
-case_ pull_request "contracts" contracts/test/Vault.t.sol contracts/test/fixtures/seed-relay/mainnet.json
+each pull_request "contracts" contracts/test/Vault.t.sol contracts/test/fixtures/seed-relay/mainnet.json
 case_ pull_request "contracts $node_input" contracts/test/fixtures/withdrawal.json
 case_ pull_request "$core_tests contracts engine_node test_rest" crates/core/tests/fixtures/input_records.json
 case_ pull_request "contracts log_heads engine_build $node_input" contracts/test/fixtures/hybrid.json
@@ -292,8 +309,8 @@ case_ pull_request "$node_input watch engine_build" config/watch.toml
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
-case_ pull_request "ct_watch contracts $anvil production_secrets log_heads watch engine_build" \
-  scripts/dev-ct-log.py contracts/test/mocks/MockUSDC.sol
+case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
+case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release" image/retry
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
@@ -302,13 +319,13 @@ for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-
   case_ pull_request "snp_host" "$snp"
 done
 case_ pull_request "$node_input" scripts/snp-node-config.py
-case_ pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
-case_ pull_request "release" scripts/release-gate.sh scripts/release-test.sh
+each pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
+each pull_request "release" scripts/release-gate.sh scripts/release-test.sh
 case_ pull_request "release $node_input" scripts/release-files.py
-case_ pull_request "$node_input" config/release/production.toml config/release/staging.toml
+each pull_request "$node_input" config/release/production.toml config/release/staging.toml
 case_ pull_request "$every" .github/actions/build-image/action.yaml
 case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
-case_ pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
+each pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
 # The classifier, its table and its tests run every job, as the workflow does.
 for classifier in .github/workflows/ci.yaml .github/ci-areas.toml scripts/ci-areas.py scripts/ci-areas-test.py; do
   case_ pull_request "$every" "$classifier"
@@ -320,7 +337,7 @@ DIFF_FAILS=1 case_ pull_request "$every" README.md
 # and a workflow change every job.
 case_ merge_group "prose" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
 case_ merge_group "snp_host" scripts/snp-launch.sh
-case_ merge_group "$node_code $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
+case_ merge_group "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "$node_code scenario_tests" crates/node/src/standby/tls/archive_tests.rs
 packages merge_group "engine-node" "engine-node" crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "$every" README.md .github/workflows/ci.yaml

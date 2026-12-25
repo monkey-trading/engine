@@ -251,8 +251,26 @@ paths = [
 areas = ["@lib_tests"]
 
 [[rules]]
+# The feeds' tests and stand-ins, whose venues the recovery scenario's flow also prices from.
 paths = ["crates/node/src/feeds/tests/*"]
-areas = ["@feeds", "scenario_tests"]
+areas = ["@feeds", "scenario_tests", "recovery_scale"]
+
+[[rules]]
+# Test-only helpers that the ignored scenario tests reach, which `test-rest` compiles but does not run: the API's
+# serving and its tests' fixtures, the margin and paired-start harnesses the Anvil scenarios build on, and the
+# resting book the price wait budget places.
+paths = [
+  "crates/node/src/api/serve_tests.rs", "crates/node/src/api/tests.rs", "crates/node/src/sequencer/margin_tests.rs",
+]
+areas = ["daily_rotation", "scenario_tests", "vault_deposits", "attestation_verifier"]
+
+[[rules]]
+paths = ["crates/node/src/node/paired_tests/harness.rs"]
+areas = ["daily_rotation", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/sequencer/resting_bench.rs"]
+areas = ["scenario_tests"]
 
 [[rules]]
 # Test files that a scenario script or a CI step runs by name, which the generic test-only rule below would give no
@@ -262,7 +280,7 @@ paths = [
   "crates/node/src/sequencer/tests/market_cap.rs", "crates/node/src/sequencer/tests/options.rs",
   "crates/node/src/api/marks_tests/scenario.rs", "crates/node/src/api/archive_tests.rs",
   "crates/node/src/daily_snapshots/fetch/tests.rs", "crates/node/src/daily_snapshots/upload/tests.rs",
-  "crates/node/src/node/recovery/history_tests.rs", "crates/node/src/storage/tests/scenario.rs",
+  "crates/node/src/storage/tests/scenario.rs",
   "crates/core/src/levels/tests.rs",
 ]
 areas = ["scenario_tests"]
@@ -270,6 +288,12 @@ areas = ["scenario_tests"]
 [[rules]]
 paths = ["crates/node/src/watch/tests/late.rs"]
 areas = ["scenario_tests", "watch"]
+
+[[rules]]
+# A start from a daily snapshot, which the snapshot start scenario runs and the load, soak and recovery scenarios'
+# starts reach.
+paths = ["crates/node/src/node/recovery/history_tests.rs"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
 paths = ["crates/node/src/sequencer/tests/operator/size_caps.rs"]
@@ -312,8 +336,7 @@ areas = ["scenario_tests"]
 
 [[rules]]
 paths = [
-  "crates/node/src/verify/tests/*", "crates/node/src/api/tests.rs", "crates/node/src/api/tests/*",
-  "crates/node/src/log/authenticated_tests*",
+  "crates/node/src/verify/tests/*", "crates/node/src/api/tests/*", "crates/node/src/log/authenticated_tests*",
 ]
 areas = ["attestation_verifier"]
 
@@ -360,7 +383,7 @@ areas = ["recovery_scale", "soak"]
 
 [[rules]]
 paths = ["crates/node/src/api/admin_tests*", "crates/node/src/sequencer/fixture_tests.rs"]
-areas = ["scenario_tests", "vault_deposits", "attestation_verifier"]
+areas = ["scenario_tests", "vault_deposits", "attestation_verifier", "daily_rotation"]
 
 [[rules]]
 paths = ["crates/node/src/checkpoints/scenario*", "crates/node/src/checkpoints/tests*"]
@@ -441,6 +464,11 @@ paths = ["crates/core/src/turns*"]
 areas = ["@member", "short_turns", "daily_rotation"]
 
 [[rules]]
+# The rotation sets' draw deadlines, which read the turn length the short-turns build shortens.
+paths = ["crates/core/src/governance/rotation.rs"]
+areas = ["@member", "daily_rotation", "short_turns"]
+
+[[rules]]
 # Parameter votes, operator faults, bug bounty awards and the move to a new vault.
 paths = [
   "crates/core/src/governance*", "crates/core/src/operator_faults*", "crates/core/src/awards*",
@@ -482,14 +510,14 @@ paths = ["crates/core/src/sub_accounts*"]
 areas = ["@member", "sub_accounts"]
 
 [[rules]]
-# The index from the venues' quotes, which the vendor feed scenarios price their markets at.
+# The index from the venues' quotes, which every scenario against loopback venues prices its markets at.
 paths = ["crates/core/src/price*"]
-areas = ["@member", "rwa_feeds", "share_feeds", "cme_feeds"]
+areas = ["@member", "@feeds"]
 
 [[rules]]
 # Trading sessions and futures rolls, which the vendor feed scenarios cross a market's open and a roll with.
 paths = ["crates/core/src/session/*", "crates/core/src/futures*"]
-areas = ["@member", "rwa_feeds", "share_feeds"]
+areas = ["@member", "rwa_feeds", "share_feeds", "cme_feeds"]
 
 [[rules]]
 # The toxicity score and the markouts it reads, which the toxicity scenario scores through real feeds.
@@ -536,6 +564,14 @@ paths = [
   "crates/node/src/api/standby*", "crates/node/src/api/archive.rs", "crates/node/src/api/awards.rs",
 ]
 areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale"]
+
+[[rules]]
+# The checkpoint endpoint's turn ends, which read the turn length the short-turns build shortens.
+paths = ["crates/node/src/checkpoints/rpc/schedule.rs"]
+areas = [
+  "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
+  "recovery_scale", "short_turns",
+]
 
 [[rules]]
 # Custody: the vault's deposits, checkpoints, withdrawals and payouts, the exit, and screened access.
@@ -666,10 +702,10 @@ paths = ["ops/runbooks/production-deployment.toml"]
 areas = ["vault_deposits", "scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
-# The node load scenario's connections, limits and screening slots are the template's, and the launch values scenario
-# reads its ticker.
+# The node load scenario's connections, limits and screening slots are the template's, the venue load scenario runs
+# the feeds at its timings, the recovery scenario reads it, and the launch values scenario reads its ticker.
 paths = ["ops/runbooks/production-node.toml"]
-areas = ["node_load", "soak", "vault_deposits"]
+areas = ["node_load", "soak", "vault_deposits", "venue_load", "recovery_scale"]
 
 [[rules]]
 paths = ["ops/runbooks/*.md"]

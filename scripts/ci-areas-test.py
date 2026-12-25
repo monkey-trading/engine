@@ -202,6 +202,23 @@ TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
 BARE_TEST = re.compile(r"(?<= )([a-z]+(?:_[a-z0-9]+){3,})(?= |$)")
 
 
+# A module path from `crate::` or a sibling's from `super::`.
+CRATE_PATH = re.compile(r"\bcrate::((?:[a-z_][a-z0-9_]*::)*[a-z_][a-z0-9_]*)")
+SUPER = re.compile(r"\bsuper::([a-z_][a-z0-9_]*)")
+# The turn length and the times the short-turns build derives from it.
+TURN_LENGTH = re.compile(r"\b(TURN_MS|DRAW_LEAD_MS|SET_NOTICE_MS|BOUNDARY_OFFSET_MS)\b|turns::boundary")
+# A file that compiles under `cfg(test)` alone, by the repository's names for test-only modules.
+TEST_ONLY = re.compile(r"(^|/)(tests?|test_support|scenario)(/|\.rs$)|_tests?(/|\.rs$)|_scenario(/|\.rs$)|bench\.rs$")
+
+
+def module_of(path):
+    """The module path of a source file below `src/`."""
+    inside = path.split("/src/", 1)[1][:-len(".rs")].split("/")
+    if inside[-1] == "mod":
+        inside = inside[:-1]
+    return [] if inside in (["lib"], ["main"]) else inside
+
+
 def workspace():
     return ci_areas.Workspace.from_metadata(METADATA)
 
@@ -480,14 +497,23 @@ class RepositoryTest(unittest.TestCase):
                     self.assertIn("contracts", ci_areas.select([target], self.table, self.workspace).areas)
 
     def test_every_file_with_short_turns_code_runs_the_short_turns_build(self):
+        # A file that names the feature, and code that reads the turn length the feature shortens, which the
+        # short-turns tests and scenario run; a test elsewhere that reads it runs only in the default build.
         for path in self.tracked:
-            if path.endswith(".rs") and 'feature = "short-turns"' in (ci_areas.ROOT / path).read_text():
+            if not path.endswith(".rs"):
+                continue
+            text = (ci_areas.ROOT / path).read_text()
+            member = self.workspace.member_of(path)
+            inside = path[len(self.workspace.dirs[member]) + 1:] if member else ""
+            code = member is not None and not inside.startswith(ci_areas.TEST_DIRS) and not TEST_ONLY.search(path)
+            if 'feature = "short-turns"' in text or (code and TURN_LENGTH.search(text)):
                 with self.subTest(path=path):
                     selection = ci_areas.select([path], self.table, self.workspace)
                     self.assertTrue(selection.every_job or "short_turns" in selection.areas)
 
-    def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
-        # A scenario script's areas are its rule's; a CI step's, the area of the job it is in.
+    def named_tests(self):
+        """(source, areas, name, file) for every test a scenario script or a CI step names that resolves to a file: a
+        script's areas are its rule's, a CI step's the area of the job it is in."""
         named = []
         for script in self.tracked:
             if script.startswith("scripts/dev-") and script.endswith(".sh"):
@@ -503,14 +529,83 @@ class RepositoryTest(unittest.TestCase):
                 area = area or found[1]
             elif "cargo test" in line and area is not None:
                 named += [(f"ci.yaml {job}", {area}, line)]
+        found = []
         for source, areas, text in named:
-            for name in set(TEST_NAME.findall(text)) | set(BARE_TEST.findall(text)):
+            for name in sorted(set(TEST_NAME.findall(text)) | set(BARE_TEST.findall(text))):
                 file = self.defining_file(name)
-                if file is None or areas is None:
-                    continue
-                with self.subTest(source=source, name=name, file=file):
-                    selection = ci_areas.select([file], self.table, self.workspace)
-                    self.assertTrue(selection.every_job or areas <= selection.areas, sorted(areas - selection.areas))
+                if file is not None and areas is not None:
+                    found.append((source, areas, name, file))
+        return found
+
+    def assert_runs(self, path, areas, **context):
+        with self.subTest(**context, path=path):
+            selection = ci_areas.select([path], self.table, self.workspace)
+            self.assertTrue(selection.every_job or areas <= selection.areas, sorted(areas - selection.areas))
+
+    def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
+        for source, areas, name, file in self.named_tests():
+            self.assert_runs(file, areas, source=source, name=name)
+
+    def test_every_test_only_file_and_input_an_ignored_named_test_reaches_runs_its_job(self):
+        # An ignored test runs only in the job that names it, so a change to a test-only helper it reaches, through
+        # `crate::` and `super::` paths and the modules beside it, or to a file it reads from outside the crates, runs
+        # that job too. A helper that is code is the module families' to place.
+        for source, areas, name, file in self.named_tests():
+            if not self.ignored(file, name.split("::")[-1]):
+                continue
+            for helper in self.reach_test_only(file):
+                self.assert_runs(helper, areas, source=source, name=name)
+                for read in self.reads(helper):
+                    if self.workspace.member_of(read) is None:
+                        self.assert_runs(read, areas, source=source, name=name, helper=helper)
+
+    def ignored(self, file, function):
+        """Whether `file` marks a function named `function`, or one it names a prefix of, `#[ignore]`."""
+        text = (ci_areas.ROOT / file).read_text()
+        return bool(re.search(rf"#\[ignore[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn {function}", text))
+
+    def reach_test_only(self, file):
+        """`file`, the test-only modules beside it, and the test-only files those reach, as paths."""
+        beside = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
+        seen, stack = set(), [file]
+        stack += [other for other in self.tracked if other.startswith(beside) and other.endswith(".rs")
+                  and TEST_ONLY.search(other)]
+        while stack:
+            path = stack.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            text = (ci_areas.ROOT / path).read_text()
+            module = module_of(path)
+            crate = path.split("/src/")[0] + "/src"
+            targets = [[*module[:-1], first] for first in SUPER.findall(text)]
+            targets += [found.split("::") for found in CRATE_PATH.findall(text)]
+            for segments in targets:
+                resolved = self.module_file(crate, segments)
+                if resolved is not None and TEST_ONLY.search(resolved):
+                    stack.append(resolved)
+        return sorted(seen)
+
+    def module_file(self, crate, segments):
+        """The deepest tracked module file a path's leading segments name in `crate`."""
+        for depth in range(len(segments), 0, -1):
+            base = "/".join([crate, *segments[:depth]])
+            for module in (base + ".rs", base + "/mod.rs"):
+                if module in self.tracked:
+                    return module
+        return None
+
+    def reads(self, path):
+        """The tracked paths outside every member that `path` names as a file it reads."""
+        text = (ci_areas.ROOT / path).read_text()
+        member = self.workspace.member_of(path)
+        directory = self.workspace.dirs[member]
+        here = os.path.dirname(path)
+        targets = [os.path.join(here, first or second) for first, second in INCLUDE.findall(text)]
+        targets += [os.path.join(directory, found.lstrip("/")) for found in MANIFEST.findall(text)]
+        targets += LITERAL.findall(text)
+        targets += [os.path.join(directory, found) for found in RELATIVE.findall(text)]
+        return sorted({os.path.normpath(target) for target in targets} & set(self.tracked))
 
     def defining_file(self, name):
         """The tracked file of the module `name` names, or of the deepest module that defines its last part as a
