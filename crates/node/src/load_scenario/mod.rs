@@ -358,12 +358,15 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                     );
                     probe_off_said = true;
                 }
-                // The probe's longest block, its median and slow blocks, and what its disks did, and the log's
-                // holds.
+                // The probe's longest block, its median and slow blocks, and what its disks did, the window's
+                // pace and the log's holds.
                 let probe = storage::describe(reading);
+                let pace = storage::Pace::of(reading, &delta);
                 println!(
-                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} log={} excused={excused:?}",
+                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} pace={} log={} \
+                     excused={excused:?}",
                     window_figures(&delta),
+                    storage::describe_pace(&pace),
                     syncs::describe(&held)
                 );
                 window = now;

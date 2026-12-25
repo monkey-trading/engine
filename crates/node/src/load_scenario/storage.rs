@@ -31,7 +31,10 @@
 //! (`covered`). A price's stamp, which does not wait on the sync, and the busy share are never excused.
 //!
 //! The probe also reports, for each window, the median of its blocks and how many were `STALLED` or
-//! longer, which excuse nothing.
+//! longer, which excuse nothing, and so does the window's pace (`Pace`): how long the host waited on storage for
+//! each I/O the disks under the probe's file completed, and how many bytes the node wrote for each command it
+//! sequenced. A disk can serve every I/O slowly for a whole window without the probe's write blocking, since each
+//! sync of the log goes through the filesystem's journal and the probe's direct write does not.
 //!
 //! A stall that straddles a window's edge holds orders in the next window too, which the probe's block
 //! and the log's hold counted in it may not reach, so a window beside an excused one whose every breach
@@ -55,7 +58,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::load_scenario::Window;
 use crate::load_scenario::host::{Waited, Waits, backing_disks};
-use crate::load_scenario::report::Breach;
+use crate::load_scenario::report::{Breach, Delta};
 use crate::load_scenario::syncs::Held;
 
 /// How often the probe writes.
@@ -118,6 +121,15 @@ pub(super) struct Storage {
     pub stalls: Vec<Stall>,
     pub window: Waited,
     pub secs: f64,
+}
+
+/// What a window shows of the storage's pace: the host's storage wait for each I/O the disks under the probe's file
+/// completed, and the bytes the node wrote for each command it sequenced; each None where nothing was counted to take
+/// it from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Pace {
+    pub io_wait_per_io: Option<Duration>,
+    pub bytes_per_command: Option<f64>,
 }
 
 /// A block of the probe of `STALLED` or longer, and how many microseconds before the window's cut its
@@ -186,6 +198,19 @@ impl Probe {
     /// taken by `cut`.
     pub(super) fn take(&self, begun: Instant, cut: Instant) -> Storage {
         self.shared.take(begun, cut, Waits::now_on(&self.shared.disks))
+    }
+}
+
+impl Pace {
+    /// The pace of a window the probe read as `storage`, if it ran, over which the node did `node`: no wait for a
+    /// window whose disks completed no I/O, and no bytes for one whose node sequenced no command.
+    pub(super) fn of(storage: Option<&Storage>, node: &Delta) -> Self {
+        let window = storage.map(|storage| storage.window).unwrap_or_default();
+        let ops = window.disk_io.map(|io| io.ops).filter(|ops| *ops > 0);
+        let io_wait_per_io = window.io_ms.zip(ops).map(|(ms, ops)| Duration::from_secs_f64(ms / 1e3 / ops as f64));
+        let bytes_per_command =
+            node.written_bytes.filter(|_| node.commands >= 1.0).map(|written| written as f64 / node.commands);
+        Pace { io_wait_per_io, bytes_per_command }
     }
 }
 
@@ -299,6 +324,13 @@ pub(super) fn describe(reading: Option<&Storage>) -> String {
             )
         },
     )
+}
+
+/// The pace's part of a window's `LOAD` line: the storage wait for each I/O and the node's bytes for each command.
+pub(super) fn describe_pace(pace: &Pace) -> String {
+    let wait = pace.io_wait_per_io.map_or_else(|| "n/a".to_owned(), |wait| format!("{:.3}", wait.as_secs_f64() * 1e3));
+    let bytes = pace.bytes_per_command.map_or_else(|| "n/a".to_owned(), |bytes| format!("{bytes:.0}"));
+    format!("[io_wait_per_io_ms={wait} node_bytes_per_command={bytes}]")
 }
 
 /// When each of `storage`'s stalls held the storage on its own, on the clock of a window cut at `cut`:

@@ -1,6 +1,8 @@
 use super::*;
 use crate::load_scenario::host::{DiskIo, Disks};
+use crate::load_scenario::report::Snapshot;
 use crate::load_scenario::syncs::Held;
+use crate::metrics::Metrics;
 
 /// A window of 24 s whose disks completed 300 I/Os and 3 MB a second, as a runner's do at launch flow, and
 /// whose probe's longest block, `block`, ended a second before the cut.
@@ -33,7 +35,7 @@ fn breach(budget: &'static str, quantile: &'static str, figure: f64, bar: f64) -
 /// the window's time.
 fn held(longest_ms: u64, median_us: u64) -> Held {
     let (longest, median) = (Duration::from_millis(longest_ms), Duration::from_micros(median_us));
-    Held { longest, median, longest_any: longest, syncs: 2_000 }
+    Held { longest, median, longest_any: longest, median_any: median, syncs: 2_000 }
 }
 
 /// The log's syncs over a window the probe's 240 ms stall broke: as long a hold through it, and a healthy
@@ -152,6 +154,34 @@ fn the_same_tails_with_fast_syncs_are_not_excused() {
     // The log's syncs alone excuse nothing: the host must show the storage stalled on its own.
     let busy = launch_window_storage(block(201, 3_000, 12_288));
     assert_eq!(excuse(&breaches, &busy, &held(400, 900)), None, "disks working through a load over the block");
+}
+
+/// A window over which the node sequenced `commands` and wrote `written_bytes`.
+fn node(commands: f64, written_bytes: Option<u64>) -> Delta {
+    let idle = Snapshot::take(&Metrics::new());
+    Delta { commands, written_bytes, ..idle.since(&idle) }
+}
+
+/// A window's pace is the host's storage wait over the I/O its disks completed, as in launch window 1 of the rerun on
+/// main's nightly run 51291281458 (9,111 ms over 3,329 I/Os), and the node's bytes over its commands; a window whose
+/// disks completed no I/O, or whose node sequenced no command, has none of the figure.
+#[test]
+fn a_windows_pace_is_its_storage_wait_an_io_and_the_nodes_bytes_a_command() {
+    let io = DiskIo { ops: 3_329, bytes: 34 << 20, flushes: 0 };
+    let storage =
+        Storage { window: Waited { io_ms: Some(9_111.0), cpu_ms: None, disk_io: Some(io) }, ..Storage::default() };
+    let pace = Pace::of(Some(&storage), &node(5_000.0, Some(40_000_000)));
+    // A `Duration` holds whole nanoseconds.
+    let wait_ms = pace.io_wait_per_io.expect("a wait and I/Os").as_secs_f64() * 1e3;
+    assert!((wait_ms - 9_111.0 / 3_329.0).abs() < 1e-5 && pace.bytes_per_command == Some(8_000.0), "{pace:?}");
+    assert_eq!(describe_pace(&pace), "[io_wait_per_io_ms=2.737 node_bytes_per_command=8000]");
+    let idle = Storage { window: Waited { disk_io: Some(DiskIo { ops: 0, ..io }), ..storage.window }, ..storage };
+    let quiet = Pace::of(Some(&idle), &node(0.0, Some(40_000_000)));
+    assert_eq!(quiet, Pace::default(), "no I/O completed and no command sequenced");
+    assert_eq!(describe_pace(&quiet), "[io_wait_per_io_ms=n/a node_bytes_per_command=n/a]");
+    // A host with no probe still counts the node's bytes.
+    let unprobed = Pace::of(None, &node(5_000.0, Some(40_000_000)));
+    assert_eq!(unprobed, Pace { io_wait_per_io: None, bytes_per_command: Some(8_000.0) });
 }
 
 /// The node places each stall the probe saw on its own clock by when its write ended, and only those over

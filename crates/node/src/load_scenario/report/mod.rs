@@ -43,13 +43,15 @@ pub(super) struct Histogram {
     pub count: u64,
 }
 
-/// The node's metrics, the process's CPU time, the host's waits and the time they were read at.
+/// The node's metrics, the process's CPU time and the bytes it has written to storage, the host's waits and the
+/// time they were read at.
 #[derive(Clone, Debug)]
 pub(super) struct Snapshot {
     at: Instant,
     histograms: BTreeMap<String, Histogram>,
     counters: BTreeMap<String, f64>,
     cpu_s: f64,
+    written_bytes: Option<u64>,
     waits: Waits,
 }
 
@@ -64,6 +66,9 @@ pub(super) struct Delta {
     pub busy_share: f64,
     pub cpu_cores: f64,
     pub commands: f64,
+    /// The bytes the process wrote to storage, its log, history and caches included; None where the host does not
+    /// count them.
+    pub written_bytes: Option<u64>,
     pub host: Waited,
 }
 
@@ -119,10 +124,11 @@ impl Histogram {
 }
 
 impl Snapshot {
-    /// The node's metrics now, from their text, the process's CPU time and the host's waits.
+    /// The node's metrics now, from their text, the process's CPU time and bytes written, and the host's waits.
     pub(super) fn take(metrics: &Metrics) -> Self {
         let (histograms, counters) = parse(&metrics.encode());
-        Snapshot { at: Instant::now(), histograms, counters, cpu_s: process().0, waits: Waits::now() }
+        let written_bytes = std::fs::read_to_string("/proc/self/io").ok().as_deref().and_then(write_bytes);
+        Snapshot { at: Instant::now(), histograms, counters, cpu_s: process().0, written_bytes, waits: Waits::now() }
     }
 
     /// What the node did from `earlier` to this.
@@ -144,6 +150,7 @@ impl Snapshot {
             busy_share: counter(BUSY) / secs,
             cpu_cores: (self.cpu_s - earlier.cpu_s) / secs,
             commands: counter(COMMANDS),
+            written_bytes: self.written_bytes.zip(earlier.written_bytes).map(|(now, then)| now.saturating_sub(then)),
             host: self.waits.since(&earlier.waits),
         }
     }
@@ -195,16 +202,26 @@ pub(super) fn process() -> (f64, u64) {
     (cpu, rss_kib >> 10)
 }
 
+/// The `write_bytes` of a `/proc/self/io`: the bytes the process has caused to be written to storage.
+fn write_bytes(io: &str) -> Option<u64> {
+    io.lines().find_map(|line| line.strip_prefix("write_bytes:")).and_then(|bytes| bytes.trim().parse().ok())
+}
+
 /// What a window prints beside its breaches: the batch time, which the log's sync and the release
-/// behind it make up, at p99 and p999, the sequencer's busy share and the host's waits. A sync held for
-/// `t` holds every batch formed meanwhile, their times spread from `t` down to nothing, so in a window
-/// of `w` seconds, at any batch rate, it reaches p999 as about `t - w / 1000` (24 ms short in a 24 s
-/// window), and p99, about `t - w / 100`, only past 240 ms: p999 names one stall that breaks a tail
-/// bar, and p99 many. The busy share is the window's mean, which a hold of under a second barely moves.
+/// behind it make up, at p50, p99 and p999, the API's request time at p50, the sequencer's busy share and the
+/// host's waits. A sync held for `t` holds every batch formed meanwhile, their times spread from `t` down to
+/// nothing, so in a window of `w` seconds, at any batch rate, it reaches p999 as about `t - w / 1000` (24 ms short in
+/// a 24 s window), and p99, about `t - w / 100`, only past 240 ms: p999 names one stall that breaks a tail bar, and
+/// p99 many. The medians say whether the log's syncs or the API held a window's median order. The busy share is the
+/// window's mean, which a hold of under a second barely moves.
 pub(super) fn window_figures(node: &Delta) -> String {
     let at = |q: f64| node.batch.quantile(q) * 1e6;
-    let (p99, p999) = (at(0.99), at(0.999));
-    format!("batch_p99_us={p99:.0} batch_p999_us={p999:.0} busy_share={:.3} {}", node.busy_share, node.host)
+    let (p50, p99, p999, request) = (at(0.5), at(0.99), at(0.999), node.request.quantile(0.5) * 1e6);
+    format!(
+        "batch_p50_us={p50:.0} batch_p99_us={p99:.0} batch_p999_us={p999:.0} request_p50_us={request:.0} \
+         busy_share={:.3} {}",
+        node.busy_share, node.host
+    )
 }
 
 /// `[[dd-]hh:]mm:ss[.ss]` as seconds.
