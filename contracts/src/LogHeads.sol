@@ -376,7 +376,7 @@ contract LogHeads {
     /// turn's revisions. For an epoch a strike marked, every latch since the epoch began counts as none and no
     /// turn since then holds a promotion, so the walk starts at the turn it would end at, the latest drawn turn whose
     /// boundary is at or before the epoch's start (`_turnSince`), at a cost that does not grow with the turns the
-    /// epoch ran.
+    /// epoch ran unless it began in a turn nobody drew.
     function keyHolder() public view returns (address holder, uint64 epoch) {
         OperatorRegistry registry = vault.registry();
         OperatorSchedule schedule = registry.schedule();
@@ -401,9 +401,11 @@ contract LogHeads {
         return (named.candidate, epoch);
     }
 
-    /// @dev The latest drawn turn at or before `current` whose boundary is at or before `since`, by its number and then
-    /// one read for each turn not drawn below it, or `first` with its own turn when that turn is later: where
-    /// `keyHolder`'s walk from `current` ends for an epoch that began at `since`.
+    /// @dev The latest drawn turn whose boundary is at or before `since`, or `first` with its own turn when that turn is
+    /// later: where `keyHolder`'s walk from `current`, the turn in effect, ends for an epoch that began at `since`. The
+    /// turn numbered for `since` is that turn when it was drawn, as it is while every day's turn is, and `first` when it
+    /// is earlier; else the schedule walks its drawn turns back to it (`OperatorSchedule.turnAt`), one storage read for
+    /// each drawn after `since`.
     function _turnSince(OperatorSchedule schedule, uint64 since, uint64 current, uint64 first)
         private
         view
@@ -412,11 +414,9 @@ contract LogHeads {
         uint64 start = schedule.boundary(0);
         turn = since < start ? 0 : (since - start) / schedule.turnLength();
         if (turn > current) turn = current;
-        if (turn < first) turn = first;
-        named = schedule.turnOf(turn);
-        while (turn > first && named.candidate == address(0)) {
-            named = schedule.turnOf(--turn);
-        }
+        if (turn >= first) named = schedule.turnOf(turn);
+        if (turn >= first && named.candidate == address(0)) (turn, named) = schedule.turnAt(since);
+        if (turn < first) (turn, named) = (first, schedule.turnOf(first));
     }
 
     /// @dev Whether a head latched turn `turn`'s assignment at `position` under an epoch no strike marked: a struck

@@ -619,11 +619,7 @@ contract FaultProofStrikeTest is LivenessTest {
         for (uint256 k; k < 2; ++k) {
             setUp();
             for (uint256 i; i < runs[k]; ++i) {
-                _draw(turn + 1);
-                _relay(turn + 2, keccak256(abi.encode("a later turn's seed", turn + 2)));
-                vm.warp(schedule.boundary(turn + 1));
-                turn += 1;
-                _beat();
+                _runTurn();
             }
             LogHeads.HeadV2 memory head = _beat();
             CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
@@ -638,6 +634,45 @@ contract FaultProofStrikeTest is LivenessTest {
         }
         assertEq(holders[1], holders[0], "the member the epoch began with");
         assertEq(costs[1], costs[0], "the read does not grow with the turns");
+    }
+
+    /// @notice A struck epoch that a promotion began in a later turn names the member the promotion named, however many
+    /// turns it ran before and after: the walk starts at the turn the epoch began in.
+    function test_aStruckEpochThatAPromotionBeganNamesThePromotedMember() public {
+        for (uint256 i; i < 3; ++i) {
+            _runTurn();
+        }
+        _lapse();
+        schedule.promote();
+        address promoted = schedule.turnOf(turn).candidate;
+        _beat();
+        for (uint256 i; i < 3; ++i) {
+            _runTurn();
+        }
+        _strikeWithEveryKeyExcluded(promoted);
+        (address holder,, bool struck) = logHeads.promotionHolder();
+        assertTrue(struck);
+        assertEq(holder, promoted);
+    }
+
+    /// @notice A struck epoch that began in a turn nobody drew, while the turn before stood, names the member the
+    /// promotion named in that turn.
+    function test_aStruckEpochThatBeganInATurnNobodyDrewNamesThePromotedMember() public {
+        _relay(turn + 2, keccak256(abi.encode("a later turn's seed", turn + 2)));
+        vm.warp(schedule.boundary(turn + 1) + 600);
+        _lapse();
+        schedule.promote();
+        assertEq(schedule.turnOf(turn + 1).candidate, address(0), "turn + 1 was never drawn");
+        address promoted = schedule.turnOf(turn).candidate;
+        _beat();
+        _draw(turn + 2);
+        vm.warp(schedule.boundary(turn + 2));
+        turn += 2;
+        _beat();
+        _strikeWithEveryKeyExcluded(promoted);
+        (address holder,, bool struck) = logHeads.promotionHolder();
+        assertTrue(struck);
+        assertEq(holder, promoted);
     }
 
     /// @notice While the epoch in force is struck, its promotion reads as due at once: a strike whose promotion found no
@@ -885,6 +920,31 @@ contract FaultProofStrikeTest is LivenessTest {
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return FaultProof.Artefact(FaultProof.Kind.Seal, abi.encode(seq, epoch, link), abi.encodePacked(r, s, v), "");
+    }
+
+    /// @dev Draws the next turn, relays the seed of the one after it, and moves into the next turn, whose first head
+    /// latches it.
+    function _runTurn() internal {
+        _draw(turn + 1);
+        _relay(turn + 2, keccak256(abi.encode("a later turn's seed", turn + 2)));
+        vm.warp(schedule.boundary(turn + 1));
+        turn += 1;
+        _beat();
+    }
+
+    /// @dev Has the signer epoch in force vouch for a new standby key of every member but `promoted`, whose key a
+    /// promotion consumed, and strikes that epoch, whose promotion then finds no key it may install.
+    function _strikeWithEveryKeyExcluded(address promoted) internal {
+        address[4] memory members = [alice, bob, carol, dave];
+        for (uint256 i; i < 4; ++i) {
+            if (members[i] != promoted) _registerStandby(members[i]);
+        }
+        uint64 epoch = vault.signerEpoch();
+        LogHeads.HeadV2 memory head = _beat();
+        CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+        c.prefix = keccak256("another prefix");
+        faultProof.strike(_signed(c), _v2(head), address(0));
+        assertEq(vault.signerEpoch(), epoch, "no key qualified, so the struck epoch stays in force");
     }
 
     /// @dev Registers `candidate` as `_candidate` does, with the longest hostname and handover endpoint the registry
