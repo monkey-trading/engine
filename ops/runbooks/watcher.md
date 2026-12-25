@@ -217,8 +217,12 @@ a reward.
 A strike that claims nothing, while its commitment is on chain and the reward is unclaimed, is sent
 once more from a later block. If a reorganisation undoes a commitment while its strike waits, the
 watcher commits again and follows the strike it already sent, which can still land. It signs no
-second strike for the same pair unless the first one claimed nothing. If a nonce below that strike
-stays unused, the watcher fills it with a transfer of nothing to its own account.
+second strike for the same pair unless the first one claimed nothing.
+
+A strike can wait behind an unused nonce of the watcher's account, for example when another account
+sent the same commitment. The watcher then fills that nonce with a zero-value transfer from its
+account to itself. It signs that transfer only over a gas estimate that a majority of its custody
+providers agree on. The transfer costs only gas and moves no funds.
 
 The watcher keeps each transaction in `<data_dir>/proofs.json` before it sends it, so a restart
 finds the transaction on chain or sends the same signed bytes again. Each transaction's fee cap is
