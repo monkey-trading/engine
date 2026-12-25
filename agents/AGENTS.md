@@ -1792,7 +1792,10 @@ an index: load only the rule whose hint matches the current action.
   `check-reference-logs.sh`, which fails a branch that changes a committed reference log;
   `check-merge-approved.sh`, the merge queue's approval gate, with `check-merge-approved-test.sh`
   running it against a stubbed GitHub API;
-  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths and checks every job's wiring (its cancel companion, its place in `ci-passed` and its area entry);
+  `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths and checks every job's wiring (its cancel companion, its place in `ci-passed` and its area entry) and engine-core's test groups;
+  `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
+  runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
+  the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
   (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
@@ -2124,7 +2127,7 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, with a test that holds each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
   bond escrow deployments to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in two parallel jobs, `engine-core`'s (`test-core`) and every other crate's (`test-rest`), and the node's
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's measured time) and every other crate's (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
@@ -2187,8 +2190,8 @@ an index: load only the rule whose hint matches the current action.
   request or a merge group, and only if that job fails; it cancels the run with its own
   `actions: write` token (the only jobs that hold it; they run no repository code), so the first
   failed job stops the rest and `ci-passed` fails on the cancelled jobs, and the merge queue drops a
-  failed group's PR without waiting for the slowest job; a new job gets a companion. The image and
-  browser-verifier matrices' `fail-fast` is likewise on only for a pull request or a merge group,
+  failed group's PR without waiting for the slowest job; a new job gets a companion. The image,
+  browser-verifier and `test-core` matrices' `fail-fast` is likewise on only for a pull request or a merge group,
   so a push to `main`, the nightly run and a manual run cancel nothing: every job runs to the end.
   `cancel-in-progress` is on for a pull request and a merge group: a group's ref names its PR and
   base commit, so a new run cancels only the stale run of a group the queue rebuilt on the same
@@ -2246,7 +2249,8 @@ Run from the repo root:
 - Test one crate: `cargo test -p engine-core`, `cargo test -p engine-node`,
   `cargo test -p engine-wire`, `cargo test -p engine-verify`, or `cargo test -p engine-verify-wasm`;
   the node's
-  production build: `cargo test -p engine-node --features production --lib production_build`
+  production build: `cargo test -p engine-node --features production --lib production_build`; one of CI's groups of
+  engine-core's tests: `scripts/test-core.sh <state|trading|custody>` (needs `jq`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File line cap: `./scripts/check-file-loc.sh`
@@ -2881,7 +2885,7 @@ Run from the repo root:
   a scratch git repository; needs only `git`, `sed`, and `diff`)
 - Merge approval gate tests: `scripts/check-merge-approved-test.sh` (stubs the GitHub API; needs
   only `jq`)
-- CI area tests: `scripts/ci-changes-test.sh` (stubs `git diff`; needs `yq` and Python 3)
+- CI area tests: `scripts/ci-changes-test.sh` (stubs `git diff` and `cargo metadata`; needs `yq`, `jq` and Python 3)
 
 ## Repo facts
 

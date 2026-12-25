@@ -121,6 +121,8 @@ jobs:
                 scripts/check-merge-approved.sh | scripts/check-merge-approved-test.sh) areas+=" merge_approval" ;;
                 # This classifier's test; a change to the classifier itself runs every job.
                 scripts/ci-changes-test.sh) areas+=" ci_changes" ;;
+                # engine-core's test groups, which the `test-core` jobs run and the classifier's test checks.
+                scripts/test-core.sh) areas+=" rust ci_changes" ;;
                 # The SEV-SNP host's preflight and launch scripts and their fixture tests.
                 scripts/snp-host-check.sh | scripts/snp-host-check-test.sh | scripts/snp-launch.sh \
                   | scripts/snp-launch-test.sh)
@@ -479,13 +481,23 @@ jobs:
       - name: Clippy engine-node with its Ledger feature
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
 
-  # The workspace's tests run in two jobs side by side, so neither nears its timeout: `engine-core`'s, and every
-  # other crate's.
+  # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
+  # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's. The groups
+  # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
+  # measured time, as a loaded runner has taken half as long again as a measured run.
   test-core:
+    name: test-core (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+      matrix:
+        include:
+          - { group: state, timeout: 60 }
+          - { group: trading, timeout: 40 }
+          - { group: custody, timeout: 30 }
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -496,7 +508,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Test
-        run: cargo test -p engine-core --locked
+        env:
+          GROUP: ${{ matrix.group }}
+        run: scripts/test-core.sh "$GROUP"
 
   test-rest:
     needs: changes
@@ -554,9 +568,9 @@ jobs:
         run: cargo test -p engine-core --locked --example reference_log
 
   # Every committed reference log must replay to its roots, and the accounting invariants must hold,
-  # on x86_64 and aarch64. The `test-core` job runs both suites on x86_64 Linux, and this job on aarch64
-  # Linux. No job runs on macOS: engine-core uses only integer fixed-point maths, with no floats or
-  # OS calls, and macOS runs on the same two architectures.
+  # on x86_64 and aarch64. The `test-core` job's state group runs both suites on x86_64 Linux, and this
+  # job on aarch64 Linux. No job runs on macOS: engine-core uses only integer fixed-point maths, with no
+  # floats or OS calls, and macOS runs on the same two architectures.
   reference-logs:
     name: reference-logs (ubuntu-24.04-arm)
     needs: changes
@@ -1784,7 +1798,7 @@ jobs:
   # ancestor such as `changes`). It cancels the run, so the first failed job stops the rest from
   # spending runner minutes; `ci-passed` still runs and fails on the cancelled jobs, so the merge
   # queue drops a failed group's pull request without waiting for the slowest job. A push to `main`,
-  # the nightly run and a manual run skip the companions and the image matrix's `fail-fast`: every job
+  # the nightly run and a manual run skip the companions and the matrices' `fail-fast`: every job
   # runs to the end, so caches are saved whole and every failure shows. The companions run no repository code,
   # so `actions: write` is held by them alone. They are not in `ci-passed`'s `needs`. `changes` has
   # none, so its failure leaves the other jobs to skip as before. A job that times out is

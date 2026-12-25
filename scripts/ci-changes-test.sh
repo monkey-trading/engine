@@ -2,9 +2,10 @@
 # Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git diff` stubbed: the areas
 # each event and path sets, from test-only modules, scenario scripts, contracts, the node's module
 # families and the shared foundations to the workflow itself, a failed diff, and the events that run
-# every job, and the range each event diffs, and that every page the prose check lists runs it; and the
-# wiring of every job: its cancel companion, its place in ci-passed's needs and its area entry.
-# Prints one line per case and exits 1 if any case fails. Needs yq, Python 3 and git.
+# every job, and the range each event diffs, and that every page the prose check lists runs it; the
+# wiring of every job: its cancel companion, its place in ci-passed's needs and its area entry; and engine-core's test
+# groups: the `test-core` matrix runs each group `scripts/test-core.sh` names, whose check refuses a test binary in no
+# group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3 and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
@@ -178,6 +179,7 @@ case_ pull_request "ct_watch contracts $anvil production_secrets log_heads watch
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release" image/retry
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
+case_ pull_request "rust ci_changes" scripts/test-core.sh
 for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-launch.sh scripts/snp-launch-test.sh; do
   case_ pull_request "snp_host" "$snp"
 done
@@ -236,7 +238,52 @@ done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$'
 for job in test-core test-rest; do
   workflow_case "$job runs on the rust area" "$(yq ".jobs.\"$job\".if" "$wf")" "needs.changes.outputs.rust == 'true'"
 done
-workflow_case "the two test halves split engine-core from the rest" \
+# shellcheck disable=SC2016 # the step's own text, not the shell's.
+workflow_case "the test jobs split engine-core's groups from the rest" \
   "$(yq '[.jobs."test-core".steps[-1].run, .jobs."test-rest".steps[-1].run] | join(" | ")' "$wf")" \
-  "cargo test -p engine-core --locked | cargo test --workspace --exclude engine-core --locked"
+  'scripts/test-core.sh "$GROUP" | cargo test --workspace --exclude engine-core --locked'
+workflow_case "the test-core matrix runs every group of scripts/test-core.sh" \
+  "$(yq '.jobs."test-core".strategy.matrix.include[].group' "$wf" | xargs)" "$("$root/scripts/test-core.sh" groups)"
+# The groups' check, with cargo listing the test binaries named: one in each group passes, as does one two patterns of
+# one group name, and no binary, a binary no group's patterns name, a binary two groups' patterns name, or a group with
+# no binary fails, saying which.
+mkdir "$tmp/cargo"
+cat > "$tmp/cargo/cargo" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == test ]]; then echo "$*" >> "$CARGO_LOG"; exit 0; fi
+[[ "$1" == metadata ]] || exit 1
+jq -n --arg names "$BINARIES" \
+  '{packages: [{name: "engine-core", targets: ([{name: "engine_core", kind: ["lib"]}]
+    + ($names | split(" ") | map({name: ., kind: ["test"]})))}]}'
+EOF
+chmod +x "$tmp/cargo/cargo"
+# groups_case <name> <binaries> <expected exit> <expected message, or nothing>
+groups_case() {
+  local got=0 said
+  BINARIES=$2 PATH="$tmp/cargo:$PATH" "$root/scripts/test-core.sh" check 2> "$tmp/groups" || got=$?
+  said=$(cat "$tmp/groups")
+  workflow_case "$1" "$got${said:+ $said}" "$3${4:+ $4}"
+}
+groups_case "one binary in each group passes the groups' check" "launch_book_benchmark pricing access" 0
+groups_case "a binary in no group fails the groups' check" "reference_logs pricing access a_new_area" 1 \
+  "engine-core test binary a_new_area is in no group: name it in one of scripts/test-core.sh's"
+groups_case "a binary in two groups fails the groups' check" "reference_logs pricing access toxicity_benchmark" 1 \
+  "engine-core test binary toxicity_benchmark is in more than one group (state trading): keep it in one"
+groups_case "a group with no binary fails the groups' check" "reference_logs pricing" 1 \
+  "group custody names no engine-core test binary"
+groups_case "no binary fails the groups' check" "" 1 "cargo lists no engine-core test binary"
+# What each group runs: each binary once, under its group, and under state the library's unit and doc tests and the
+# examples.
+export CARGO_LOG="$tmp/cargo.log"
+: > "$CARGO_LOG"
+for group in $("$root/scripts/test-core.sh" groups); do
+  BINARIES="reference_logs root_deltas pricing toxicity_score access operator_share" PATH="$tmp/cargo:$PATH" \
+    "$root/scripts/test-core.sh" "$group" > /dev/null
+done
+workflow_case "the groups run every binary once, and state the library's unit and doc tests and the examples" \
+  "$(cat "$CARGO_LOG")" "$(printf '%s\n' \
+    "test -p engine-core --locked --test reference_logs --test root_deltas --lib --examples" \
+    "test -p engine-core --locked --doc" \
+    "test -p engine-core --locked --test pricing --test toxicity_score" \
+    "test -p engine-core --locked --test access --test operator_share")"
 exit "$failed"
