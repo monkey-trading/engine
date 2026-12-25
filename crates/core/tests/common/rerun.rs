@@ -131,6 +131,7 @@ fn reference_workload() -> u128 {
     (0..REPS)
         .map(|_| {
             let mut engine: Engine = serde_json::from_slice(&bytes).expect("reference fixture");
+            engine.recount_holders();
             let start = engine.now();
             apply(&mut engine, start, Command::Tick);
             let began = Instant::now();

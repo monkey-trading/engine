@@ -12,9 +12,21 @@ use crate::common::micro::step_through;
 use crate::common::rerun::{rerun_once, runner_permille, scaled_with};
 use crate::report::noted;
 
-/// The proposal's book size; `MASS_ACCOUNTS` runs a smaller one.
+thread_local! {
+    /// A book size this thread's cases take in place of the proposal's, for the check of their reads.
+    static SMALL_BOOK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The proposal's book size; `MASS_ACCOUNTS` runs a smaller one, and `small_book` one on this thread.
 pub fn accounts() -> usize {
-    std::env::var("MASS_ACCOUNTS").ok().map_or(100_000, |n| n.parse().expect("a count"))
+    SMALL_BOOK
+        .get()
+        .unwrap_or_else(|| std::env::var("MASS_ACCOUNTS").ok().map_or(100_000, |n| n.parse().expect("a count")))
+}
+
+/// Runs this thread's cases on a book of `accounts`.
+pub fn small_book(accounts: usize) {
+    SMALL_BOOK.set(Some(accounts));
 }
 
 /// #904's bar for any single command, the largest budget today (microseconds), and the guard CI holds a
@@ -69,7 +81,8 @@ pub fn report_held(name: &str, us: u128, events: &[Event], extra: &str) {
 fn report_limited(name: &str, us: u128, events: &[Event], extra: &str, limit_us: u128) {
     println!("MASS {name} us={us} events={} {} {extra}", events.len(), tally(events));
     noted(name, us, BAR_US);
-    if us > limit_us {
+    // A case whose units are being proved from their witnesses is timed with the proofs, so no limit holds it.
+    if us > limit_us && !crate::common::reads::proving() {
         OVER_GUARD.with_borrow_mut(|over| over.push(format!("{name} took {us}us against {limit_us}us")));
     }
 }

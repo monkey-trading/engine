@@ -219,6 +219,9 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("FuturesState", "next_quotes"), &[Entries { most: MAX_QUOTE_SOURCES, key: key(MAX_SOURCE_NAME_BYTES) }]),
     (("SourceQuote", "source"), &[Bound::Bytes(MAX_SOURCE_NAME_BYTES)]),
     (("SourceQuote", "contract"), &[Bound::Bytes(MAX_CONTRACT_CODE_BYTES)]),
+    // From `V116`, the remaining state's ids of the markets listed: those the ceiling registry holds, the binaries and
+    // the option series.
+    (("SetCounts", "market_ids"), &[Items(MAX_LISTED_MARKETS + MAX_LISTED + MAX_SERIES_LIMIT as usize)]),
     (("TrailPeaks", "highs"), &[Entries { most: MAX_PEAKS_PER_SIDE, key: KEY_U64 }]),
     (("TrailPeaks", "lows"), &[Entries { most: MAX_PEAKS_PER_SIDE, key: KEY_U64 }]),
     // The parameters.

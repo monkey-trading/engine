@@ -18,6 +18,7 @@ use crate::toxicity::MarkoutLegs;
 use crate::types::{AccountId, MarketId};
 
 mod levels;
+mod markouts;
 pub(crate) use levels::{AccountInputs, AccountLevels, LevelIndex, MarketInputs, MarketLevels};
 mod trails;
 mod triggers;
@@ -63,6 +64,8 @@ pub(crate) struct HotIndexes {
     pub(crate) retryable: BTreeSet<String>,
     /// From `V54`, the markouts a new fill may match (`toxicity::legs`).
     pub(crate) markout_legs: MarkoutLegs,
+    /// Each account's pending markouts, by queue index (`markouts`).
+    pub(crate) markouts_by_account: BTreeMap<AccountId, BTreeSet<u64>>,
     /// From `V94`, each owner's sub-accounts by index (`sub_accounts`), so reading an account's standing family
     /// derives no address.
     pub(crate) sub_accounts: BTreeMap<AccountId, Vec<(u8, AccountId)>>,
@@ -415,6 +418,7 @@ impl Engine {
         if self.protocol_version >= ProtocolVersion::V54 {
             indexes.markout_legs = MarkoutLegs::of_queue(&self.markouts, self.markout_base);
         }
+        indexes.markouts_by_account = markouts::markouts_by_account(&self.markouts, self.markout_base);
         for (sub, link) in self.sub_accounts.iter() {
             indexes.sub_accounts.entry(link.owner).or_default().push((link.index, *sub));
         }
@@ -456,10 +460,16 @@ impl Engine {
     pub(crate) fn index_position(&mut self, account: AccountId, market: MarketId) {
         let Some(indexes) = self.hot_indexes.as_mut() else { return };
         let holders = indexes.holders.entry(market).or_default();
-        if self.accounts.get(&account).is_some_and(|state| state.positions.contains_key(&market)) {
-            holders.insert(account);
+        let moved = if self.accounts.get(&account).is_some_and(|state| state.positions.contains_key(&market)) {
+            holders.insert(account).then_some(1i64)
         } else {
-            holders.remove(&account);
+            holders.remove(&account).then_some(-1)
+        };
+        // From `V116` the market's leaf counts its holders.
+        if let Some(moved) = moved.filter(|_| self.protocol_version >= ProtocolVersion::V116)
+            && let Some(state) = self.markets.get_mut(&market)
+        {
+            state.count_holders(moved);
         }
     }
 }

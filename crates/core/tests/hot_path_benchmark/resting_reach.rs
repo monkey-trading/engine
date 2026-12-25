@@ -72,6 +72,7 @@ fn out_of_reach(version: ProtocolVersion) -> Harness {
     }
     state["next_order_id"] = json!(next_order);
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     h.engine.restore_indexes();
     h
 }

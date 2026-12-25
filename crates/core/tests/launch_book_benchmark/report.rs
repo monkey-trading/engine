@@ -18,10 +18,11 @@ pub fn report(name: &str, times: &mut [u128], extra: &str) -> (u128, u128, u128)
     (p50, p99, p999)
 }
 
-/// Runs `work` and returns its result with the microseconds it took.
+/// Runs `work` and returns its result with the microseconds it took. While a test proves units from their witnesses,
+/// the commands `work` applies are those it proves (`common::reads::measured`).
 pub fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
     let began = Instant::now();
-    let out = work();
+    let out = crate::common::reads::measured(work);
     (out, began.elapsed().as_micros())
 }
 

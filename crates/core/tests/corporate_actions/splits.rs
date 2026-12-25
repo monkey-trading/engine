@@ -39,6 +39,7 @@ fn four_for_one_preserves_value_pnl_cash_aggregates_limits_markouts_and_stress_r
     let mut state = serde_json::to_value(&h.engine).unwrap();
     state["markets"][AAPL.to_string()]["stress"]["move_ref"] = serde_json::json!([legacy_at, "96"]);
     h.engine = serde_json::from_value(state).unwrap();
+    h.engine.recount_holders();
     let windows = h.engine.markets()[&AAPL].stress.move_window.clone();
     assert!(!windows.is_empty());
     h.engine.state_root();
@@ -276,6 +277,7 @@ fn a_split_failing_on_a_later_account_commits_nothing_for_earlier_ones_or_the_ma
     state["accounts"][acct(2).to_string()]["positions"][AAPL.to_string()] =
         serde_json::json!({ "qty": huge, "entry": "0.000000001" });
     h.engine = serde_json::from_value(state).unwrap();
+    h.engine.recount_holders();
     let books = |h: &Harness, account| {
         let state = &h.engine.accounts()[&account];
         (state.balance, state.positions.clone(), state.orders.clone())

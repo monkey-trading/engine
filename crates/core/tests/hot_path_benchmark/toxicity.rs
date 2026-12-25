@@ -55,6 +55,7 @@ fn toxicity_fill_latency_measured() {
         let mut state = serde_json::to_value(&h.engine).expect("fixture encoding");
         state["markouts"] = json!(markouts);
         h.engine = serde_json::from_value(state).expect("benchmark fixture");
+        h.engine.recount_holders();
         // The recovered engine's indexes and tree, outside the samples.
         h.engine.restore_indexes();
         h.engine.state_root();
@@ -186,6 +187,7 @@ pub(super) fn scored_fixture(
         }
     }
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     h.engine.restore_indexes();
     (h, client, keys)
 }

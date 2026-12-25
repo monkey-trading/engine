@@ -93,7 +93,7 @@ impl Engine {
         notes.next_ticket = ticket.checked_add(1).expect("redemption tickets cannot exhaust before seqs");
         // No earlier than the ticket before it, which is paid first: a notice a vote shortened never puts a later
         // ticket due while an earlier one waits.
-        let after = notes.queue.last_key_value().map_or(0, |(_, last)| last.due);
+        let after = notes.queued_before(ticket).map_or(0, |last| last.due);
         let due = now.saturating_add(notes.terms.redemption_notice_ms).min(MAX_STAMP_MS).max(after);
         let holding = notes.holdings.get_mut(&account).expect("checked above");
         // A whole redemption names the claim now, and takes whatever the claim is when it is paid.
@@ -136,7 +136,8 @@ impl Engine {
     /// it pays, none for an empty queue or a head not yet due.
     fn due_head(&self) -> Option<DueHead> {
         let notes = self.notes.as_ref()?;
-        let (&ticket, &queued) = notes.queue.first_key_value()?;
+        let ticket = notes.queue_head()?;
+        let queued = *notes.queue.get(&ticket)?;
         if queued.due > self.now {
             return None;
         }

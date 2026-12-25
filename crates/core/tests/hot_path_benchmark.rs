@@ -296,7 +296,9 @@ fn fixture(count: usize, concentrated: bool, resting: bool) -> Engine {
     if resting {
         state["markets"][BTC.to_string()]["resting"] = book.into();
     }
-    serde_json::from_value(state).expect("benchmark fixture")
+    let mut engine: Engine = serde_json::from_value(state).expect("benchmark fixture");
+    engine.recount_holders();
+    engine
 }
 
 /// `Harness::v33` with `HALTED` listed (US hours plus a special session open from 20 Oct 2026 to
@@ -410,6 +412,7 @@ fn batch_command_latency_measured() {
     state["next_order_id"] = json!(next_order);
     state["markouts"] = json!([]);
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
+    h.engine.recount_holders();
     for (id, market) in h.engine.markets() {
         let positions = h.engine.accounts().values().filter_map(|acct| acct.positions.get(id));
         let (qty, cost) =

@@ -23,6 +23,7 @@ use crate::merkle::state::is_zero;
 use crate::merkle::state::rest::{
     BinaryBookRest, ElectionRest, FaultsRest, GovernanceRest, OperatorBoundsRest, Part, StakingRest, TurnsRest,
 };
+use crate::merkle::{CountsWalk, SetCounts};
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
@@ -126,6 +127,12 @@ pub(super) struct Globals<'a> {
     /// From `V114`, while its activation moves entries into leaves of their own, the last it has moved.
     #[serde(skip_serializing_if = "Option::is_none")]
     relayout: Option<RelayoutCursor>,
+    /// From `V116`'s activation until its last unit; omitted otherwise, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts_walk: &'a Option<CountsWalk>,
+    /// From `V116`; omitted before it, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sets: Option<SetCounts>,
 }
 
 /// The shape of the remaining-state leaf, for the bounds test.
@@ -207,6 +214,7 @@ impl Engine {
             rollback,
             sessions_at,
             relayout,
+            counts_walk,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -276,6 +284,8 @@ impl Engine {
             rollback,
             sessions_at,
             relayout: *relayout,
+            counts_walk,
+            sets: (*protocol_version >= ProtocolVersion::V116).then(|| self.set_counts()),
         }
     }
 }

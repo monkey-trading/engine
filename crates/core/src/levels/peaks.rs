@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::tracked::{Missing, missing};
+use crate::types::MarketId;
 
 /// The entries a side holds at most, which bounds what a market's leaf commits and a new extreme merges.
 pub const MAX_PEAKS_PER_SIDE: usize = 10_000;
@@ -50,6 +52,10 @@ pub struct TrailPeaks {
     /// The trailing stops both sides count.
     #[serde(default, skip_serializing_if = "is_zero")]
     held: u32,
+    /// The market, while a micro-step's witness leaves its peaks out: a unit that reads them then ends the step with no
+    /// claim (`witness`). `None` but in a step.
+    #[serde(skip)]
+    elided: Option<MarketId>,
 }
 
 /// Whether `count` is zero, for the encoding to leave an empty count out.
@@ -70,11 +76,38 @@ impl TrailPeaks {
 
     /// The entries of the longs' side (`long`) or the shorts', by `seq`.
     pub fn side(&self, long: bool) -> &BTreeMap<u64, Peak> {
+        self.check_held();
         if long { &self.highs } else { &self.lows }
     }
 
     fn side_mut(&mut self, long: bool) -> &mut BTreeMap<u64, Peak> {
+        self.check_held();
         if long { &mut self.highs } else { &mut self.lows }
+    }
+
+    /// Both sides as held, for the state root, which writes only peaks a unit changed: empty while a witness left
+    /// them out.
+    pub(crate) fn sides(&self) -> (&BTreeMap<u64, Peak>, &BTreeMap<u64, Peak>) {
+        (&self.highs, &self.lows)
+    }
+
+    /// Whether a micro-step's witness left these peaks out.
+    pub(crate) fn is_elided(&self) -> bool {
+        self.elided.is_some()
+    }
+
+    /// Leaves `market`'s peaks out, keeping the count of stops they cover, as a micro-step's witness does.
+    pub(crate) fn elide(&mut self, market: MarketId) {
+        self.highs.clear();
+        self.lows.clear();
+        self.elided = Some(market);
+    }
+
+    /// Ends a step that reads peaks its witness left out.
+    fn check_held(&self) {
+        if let Some(market) = self.elided {
+            missing(Missing::Peaks(market));
+        }
     }
 
     /// Whether a stop can attach at `price`: the side has a place for another entry, or `price` takes the
@@ -143,6 +176,7 @@ impl TrailPeaks {
     /// Scales every price by `scale`, given its side. An entry whose price it cannot scale is removed
     /// with the stops it covers, which the caller removes too, and returned as its side and `seq`.
     pub(crate) fn scaled(&mut self, scale: impl Fn(bool, Fixed) -> Option<Fixed>) -> Vec<(bool, u64)> {
+        self.check_held();
         let mut failed = Vec::new();
         for long in [true, false] {
             let side = self.side_mut(long);
@@ -172,7 +206,7 @@ impl TrailPeaks {
         let highs = (0..entries)
             .map(|at| (u64::from(at) + 1, Peak { price: top - Fixed::from_raw(i128::from(at)), stops }))
             .collect();
-        TrailPeaks { highs, lows: BTreeMap::new(), held: entries * stops }
+        TrailPeaks { highs, lows: BTreeMap::new(), held: entries * stops, elided: None }
     }
 }
 

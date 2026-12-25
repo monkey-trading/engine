@@ -21,6 +21,7 @@ pub mod notes;
 pub mod oco;
 pub mod portfolio;
 pub mod pre_open;
+pub mod reads;
 pub mod reference;
 pub mod rerun;
 pub mod session_keys;
@@ -30,6 +31,7 @@ pub mod sub_accounts;
 pub mod toxicity;
 mod versions;
 pub mod weekend;
+pub mod witness;
 
 use std::collections::BTreeMap;
 
@@ -161,7 +163,7 @@ impl Harness {
         self.record_pq_key_for(&cmd);
         let cmd = self.sign(cmd);
         let sequenced = Sequenced { seq: self.log.len() as u64, ts: self.ts, cmd };
-        let events = self.engine.apply(&sequenced).expect("in sequence");
+        let events = reads::apply(&mut self.engine, &sequenced);
         if self.fresh_roots {
             self.assert_fresh_root(&format!("seq {}", sequenced.seq));
         }

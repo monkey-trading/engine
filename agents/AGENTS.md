@@ -323,8 +323,39 @@ an index: load only the rule whose hint matches the current action.
   whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`,
   `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`, and `tests/reference_logs.rs` replays every log unit
   by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
-  to every listed market and 64 entries of reads). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
-  with house NAV and exposure caps in `engine/house.rs`, per-market state in `engine/market.rs`, `marks.rs`, `execution/`,
+  to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
+  each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
+  standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
+  to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
+  open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
+  leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves, and the remaining
+  state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
+  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
+  two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
+  the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
+  for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
+  holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree
+  (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
+  checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
+  markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
+  whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
+  writes the changes into the part, refuses a custody change (#1870), a unit of an activation's walks
+  (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the owner's decision on
+  #1868, and `V114`'s relayout, which an activation from before it runs first) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
+  times with no position, levels whose leaf leaves out or confuses a field, from `V116` each carrying its sequence,
+  the activation giving older ones 0, waiting elections out of their epochs' order, and two entries at one leaf), and gives the claim after it with each side's
+  weight; `witness::Builder` builds and widens a witness from a whole engine, catching no panic, and `honest_lists`
+  the list an honest side posts from a unit's reads, with the peaks of each market read; the activation writes each
+  account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes
+  queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists,
+  omissions, forged witnesses refused by kind, the activation refused), `tests/read_classes.rs` and
+  `mass_events_benchmark`'s `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its
+  kind's classes) and `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts,
+  `common::reads::prove_units`), and
+  `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs`
+  for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
+  `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
   corners show them at or above their level; built at recovery and inside an activation, moving no root; its
@@ -1624,6 +1655,11 @@ an index: load only the rule whose hint matches the current action.
   a refused multi-order and a quote naming a 200 KiB source refused at its cap, `engine replay --micro-steps` running every command
   of the log unit by unit to its logged events, its entry's digest and each checkpoint's root, and claims inside the period
   close and the multi-order agreeing when computed twice;
+  `dev-witness.sh`, the V116 witness on a dev node on deterministic time: a family, a second wallet, a resting limit and
+  bets under V115, the activation writing each account's count leaf one a unit, trading on, every unit from V116 on run
+  again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
+  refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
+  withdrawal refused or reaching the same claim, and a replay and a restart;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -2267,6 +2303,12 @@ Run from the repo root:
 - Micro-steps dev scenario: `./scripts/dev-micro-steps.sh` (needs only Cargo; a dev node on deterministic time with 2,000
   accounts losing through a MONKEY period, a refused multi-order and a quote naming a 200 KiB source refused at its cap, then
   `engine replay --micro-steps`'s pass over its log, which every command meets unit by unit, and claims computed twice)
+- Witness dev scenario: `./scripts/dev-witness.sh` (needs only Cargo; a dev node on deterministic time whose log starts
+  under `V115` trades with a sub-account family, a resting limit, markouts and bets, activates `V116`, trades on, then
+  `engine replay --micro-steps --witness` runs every unit from `V116` on from a pruned, padded witness to the whole
+  replay's claim but the activation's walk, which it refuses, witnesses missing an owner, an order, a position, a
+  request nonce, a markout, a spread, a bet and a queued withdrawal are refused or reach the same claim, and the log
+  replays and a restart recovers its root)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a
