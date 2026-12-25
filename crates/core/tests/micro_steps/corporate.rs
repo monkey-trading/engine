@@ -99,8 +99,8 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
         ("an earliest boundary none of its due actions is at", &|value| {
             value["program"]["work"][0]["timeline"]["stage"]["discover"]["earliest"] = i64::MIN.into()
         }),
-        ("a due action not at its earliest boundary", &|value| {
-            value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!(["two-for-one"])
+        ("a first due action that is not pending", &|value| {
+            value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!(["aaa"])
         }),
         ("an earliest boundary with no action due", &|value| {
             value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!([])
@@ -244,8 +244,12 @@ fn no_unit_reads_more_than_two_pending_actions() {
         let widest = unit_reads(&mut h, Command::Tick)
             .iter()
             .map(|reads| {
-                let actions = reads.reads.iter().filter(|read| read.collection == "corporate_actions");
-                actions.filter_map(|read| read.key.clone()).collect::<std::collections::BTreeSet<_>>().len()
+                let actions: Vec<_> =
+                    reads.reads.iter().filter(|read| read.collection == "corporate_actions").collect();
+                let keyed = actions.iter().filter_map(|read| read.key.clone());
+                // A scan of every action reads them all under no key.
+                let scanned = actions.iter().filter(|read| read.key.is_none()).map(|read| read.entries).sum::<u64>();
+                keyed.collect::<std::collections::BTreeSet<_>>().len() as u64 + scanned
             })
             .max();
         assert_eq!(widest, Some(2), "at {at}");

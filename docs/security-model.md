@@ -1553,9 +1553,9 @@ that the claim commits.
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, pending corporate actions, the operator, vote and binary records in leaves of their own |
 | Keyed by an address | every leaf of each listed address and its family, given or proven absent | accounts and every entry keyed by an account |
 | Keyed by a market | every listed market's leaves | markets, markout spreads |
-| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks |
+| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
-| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, resting orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders, also looked up by key as they are written and removed |
+| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, resting orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders |
 | Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
 | Scan | every member | receipts and staking references, as the custody activations scan them |
@@ -1606,10 +1606,11 @@ touches. The argument differs by the kind of step.
   toxicity score takes one of the account's pending markouts a step, and the witness gives all of
   them. An order of several legs keeps what its legs change in the claim until every leg has filled,
   and then writes those changes to the state one part a step.
-- **The corporate timeline and the rollovers.** Each step of the timeline reads one pending
-  corporate action, in the order of their identifiers, to find the next date on which an action or a
-  rollover falls due. Every pending action is in every witness, so the next action is the same. At
-  that date, each step takes one action that falls due there.
+- **The corporate timeline and the rollovers.** The timeline looks for the next date on which a
+  corporate action or a rollover falls due. Each of its steps reads the next pending action, in the
+  order of their identifiers, and the first action that it has found due, to check that date.
+  Every pending action is in every witness, so the next action is the same. At that date, each step
+  takes one action that falls due there.
 
   A capture records one holder's quantity a step. It takes the holders from an index that the step
   rebuilds from the accounts the witness gives, as a close-out check does. It reads how many holders
@@ -1620,8 +1621,11 @@ touches. The argument differs by the kind of step.
   order and every pending markout, one a step, before it changes anything. It then scales them one a
   step. It reads each markout's account by address, so the witness gives the markout.
 
-  Each walk of an action's holders takes the next holder after a place that the claim commits. The
-  honest list names that holder, so the union yields the same one.
+  A dividend's checks take the next holder after a place that the claim commits. Its payments, and
+  the removal of an action's holders, take the first holder left, because each holder is removed as
+  it is taken. The honest list names that holder. Every holder that the witness gives is proven
+  present, so the union yields the same one. When no holder is left, the honest list names none, and
+  no genuine holder remains.
 
   The close-outs at the start of a weekend gap test one account a step, as a close-out check does.
   A rollover charges one account a step, and the claim keeps the root of its charges so far as the
