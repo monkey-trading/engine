@@ -118,7 +118,10 @@ an index: load only the rule whose hint matches the current action.
   request of two to ten market legs in distinct markets on one nonce, each priced and counted as an order of its own,
   with house capacity checked leg by leg and the account's margin once on what every leg leaves it, that fills
   every leg or none, a refusal restoring what the legs changed (`execution/undo.rs`) and naming its leg
-  (`MultiOrderRejected`), a fill naming its group (`MultiOrderAccepted`), a preview of it read-only
+  (`MultiOrderRejected`), a fill naming its group (`MultiOrderAccepted`), from `V117` the account's bad debt settled
+  once the order is accepted, after its margin check, in the live path and a micro-step's (`multi/legs.rs`), so a
+  refusal sells no bet back and writes nothing off (`tests/multi_orders/binaries.rs`, `debts.rs`, `filled.rs` and
+  `launch_values.rs`), a preview of it read-only
   (`Quoter::preview_multi`, `execution/quote.rs`), `tests/multi_orders.rs` and `tests/multi_orders/`), USD settlement of markets quoted in other currencies, admin commands signed
   by the operator key the log records and, from `V35`, bounded (`operator_bounds/`: profit fee and
   close-out level moves within ±50% after a seven-day notice, held markets kept priced by price-rule changes, and a

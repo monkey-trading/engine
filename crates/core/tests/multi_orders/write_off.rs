@@ -1,4 +1,5 @@
-//! A refused multi-leg order puts back the write-off a leg's fill counted against a reversed deposit. A leg can leave an
+//! A refused multi-leg order puts back the write-off a leg's fill counted against a reversed deposit, and from `V117`,
+//! when no leg writes anything off before the order is accepted, leaves the write-offs as they were. A leg can leave an
 //! account flat with negative cash only where its equity lies between its close-out level and what closing costs, so
 //! the close-out level is set to 0.01% of the requirement here; the client's deposit is reversed while a long it holds
 //! carries equity of a few cents, and its close then costs more than that.
@@ -16,8 +17,8 @@ use engine_core::params::ProtocolParams;
 use reorg::{credit, receipt, rejected, revision};
 use support::{DAY_MS, EXCESS, USDC};
 
-/// `support::harness(V101)` with the close-out level at 1 bp of the requirement.
-fn harness() -> Harness {
+/// `support::harness(version)` with the close-out level at 1 bp of the requirement.
+fn harness(version: ProtocolVersion) -> Harness {
     let floor = Fixed::from_int(HOUSE_CAPITAL) - Fixed::from_raw(EXCESS as i128 * USDC);
     let mut h = Harness::staking(floor, DAY_MS, 3 * DAY_MS);
     let params =
@@ -25,7 +26,7 @@ fn harness() -> Harness {
     h.operator_admin(AdminCommand::SetParams(params));
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 }));
-    h.admin(AdminCommand::ActivateProtocol { version: V101 });
+    h.admin(AdminCommand::ActivateProtocol { version });
     let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
     h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
     h
@@ -33,7 +34,19 @@ fn harness() -> Harness {
 
 #[test]
 fn a_refusal_puts_back_a_write_off_counted_against_a_reversed_deposit() {
-    let mut h = harness();
+    refused_after_a_reversal(V101);
+}
+
+#[test]
+fn from_v117_a_refused_order_leaves_the_write_offs_against_a_reversed_deposit_as_they_were() {
+    refused_after_a_reversal(super::binaries::V117);
+}
+
+/// At `version`, a reversal leaves the client's long a few cents of equity, and an order whose first leg closes it,
+/// which before `V117` writes the shortfall off, and whose second has no price, is refused as a command that spent
+/// only its nonce.
+fn refused_after_a_reversal(version: ProtocolVersion) {
+    let mut h = harness(version);
     h.price(BTC, "100000");
     h.cmd(Command::Tick);
     let client = Client::new(82);
@@ -63,7 +76,8 @@ fn a_refusal_puts_back_a_write_off_counted_against_a_reversed_deposit() {
     let at = engine_core::command::Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: closing };
     let written_off = probe.apply(&at).expect("in sequence");
     assert!(written_off.iter().any(|event| matches!(event, Event::BadDebt { .. })), "{written_off:?}");
-    // The order's BTC leg does the same, and its second leg, with no price, refuses the order.
+    // Before `V117` the order's BTC leg does the same, and from it the leg writes nothing off; its second leg, with no
+    // price, refuses the order.
     let specs = legs(&[(BTC, Side::Sell, "0.05", "100015"), (ETH, Side::Sell, "1", "4000")]);
     let n = h.engine.next_request_nonce(client.account);
     let cmd = multi_order_screened(&h, &client, (client.account, client.account), n, specs, true, None);

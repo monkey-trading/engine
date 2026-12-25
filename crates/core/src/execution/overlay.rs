@@ -45,6 +45,13 @@ impl Beneath {
     }
 }
 
+impl Overlay {
+    /// Whether nothing is left of it to apply: no part, matched markout or queued markout.
+    pub(crate) fn is_applied(&self) -> bool {
+        self.parts.is_none() && self.matched.is_empty() && self.queued.is_empty()
+    }
+}
+
 impl Engine {
     /// Puts `overlay` over the state for a unit of `account`'s legs in `markets`, keeping what it covers as it stands:
     /// the parts `undo` keeps and the markouts the legs queued. A markout already queued that the legs matched goes

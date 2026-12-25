@@ -8,13 +8,16 @@
 //! pays yes, every one above it no, and the cap bounds the worst such place of the sum. A USDC ceiling bounds a strike's
 //! larger side whatever the premiums.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::BinarySpec;
 use super::order::collateral;
 use crate::Fixed;
 use crate::account::Position;
 use crate::engine::{Engine, MarketState};
 use crate::fixed::Rounding;
-use crate::types::MarketId;
+use crate::protocol::ProtocolVersion;
+use crate::types::{AccountId, MarketId};
 
 /// One strike's holdings: the yes and no contracts, and the premiums each side's holders have paid in and not had back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,5 +126,45 @@ impl Engine {
             return Err("the expiry's share of the house's capital is reached".into());
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Whether every holding is of a listed binary market and each market's holders are the accounts holding it, as
+    /// `rebuild_resting` rebuilds them, and from `V116` as many as its leaf counts: a check for tests.
+    #[doc(hidden)]
+    pub fn binary_holders_match_holdings(&self) -> bool {
+        let mut held: BTreeMap<MarketId, BTreeSet<AccountId>> = BTreeMap::new();
+        for (account, acct) in self.accounts.iter() {
+            for market in acct.binaries.keys() {
+                held.entry(*market).or_default().insert(*account);
+            }
+        }
+        let listed = held.keys().all(|id| self.markets.get(id).is_some_and(|market| market.spec.binary.is_some()));
+        let counted = self.protocol_version >= ProtocolVersion::V116;
+        listed
+            && self.markets.iter().filter(|(_, market)| market.spec.binary.is_some()).all(|(id, market)| {
+                let accounts = held.get(id).cloned().unwrap_or_default();
+                accounts == market.binary_holders && (!counted || market.holders as usize == accounts.len())
+            })
+    }
+
+    /// Whether each binary market's book is the sum of its holdings: its yes and no contracts and the premiums behind
+    /// each side: a check for tests.
+    #[doc(hidden)]
+    pub fn strike_books_match_holdings(&self) -> bool {
+        let mut books: BTreeMap<MarketId, StrikeBook> = BTreeMap::new();
+        for (market, holding) in self.accounts.values().flat_map(|acct| acct.binaries.iter()) {
+            let book = books.entry(*market).or_default();
+            if holding.qty.is_positive() {
+                (book.yes, book.yes_paid) = (book.yes + holding.qty, book.yes_paid + collateral(holding));
+            } else {
+                (book.no, book.no_paid) = (book.no - holding.qty, book.no_paid + collateral(holding));
+            }
+        }
+        self.markets
+            .iter()
+            .filter(|(_, market)| market.spec.binary.is_some())
+            .all(|(id, market)| market.strike_book() == books.get(id).copied().unwrap_or_default())
     }
 }

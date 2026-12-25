@@ -169,6 +169,11 @@ fn a_multi_leg_order_is_all_or_nothing_and_each_leg_an_order_of_its_own() {
             other => return Err(TestCaseError::fail(format!("neither accepted nor rejected: {other:?}"))),
         }
         prop_assert!(h.engine.indexes_match_restore(), "the derived indexes equal what a rebuild gives");
+        prop_assert!(
+            h.engine.binary_holders_match_holdings(),
+            "each binary market's holders are the accounts holding it"
+        );
+        prop_assert!(h.engine.strike_books_match_holdings(), "each strike's book is its holdings' sum");
         h.assert_conserved(Fixed::ZERO);
         prop_assert_eq!(replayed(&h).state_root(), h.engine.state_root(), "the log replays to the same root");
         Ok(())

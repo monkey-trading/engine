@@ -688,4 +688,9 @@ pub enum ProtocolVersion {
     /// (kind 50). The activation gives levels set before `V112` sequence 0, so every levels' leaf hashes one form of
     /// them, and writes the count leaf of each account with orders, markouts or bets, one account a unit.
     V116,
+    /// A multi-leg order settles its account's bad debt once, after the order is accepted (`execution::multi`): a leg
+    /// that leaves the account with no position and negative cash no longer sells its bets back or writes the debt off
+    /// before the next leg, in the live path or a micro-step's. A refused order therefore changes no binary market and
+    /// writes nothing off, and an order whose later legs would need what that sale pays is refused for margin.
+    V117,
 }

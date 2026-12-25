@@ -1,22 +1,26 @@
 //! A multi-leg order's legs: filled at once in the live path, `undo` putting the state back on a refusal; in a
 //! micro-step one leg's pricing, or one markout its fill matches, a unit, each unit's writes kept in the
 //! continuation's overlay (`execution::overlay`) until the order is refused, which discards it, or accepted, which
-//! applies it a part a unit.
+//! applies it a part a unit. From `V117` the legs settle no bad debt: the order settles it once it is accepted, at once
+//! in the live path and, in a micro-step, once its overlay is applied, a bet sold back a unit.
 
 use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
 use crate::account::Account;
+use crate::closeout::BadDebt;
 use crate::command::{MultiLeg, MultiOrderRequest};
 use crate::engine::Engine;
-use crate::event::{Event, Events, Reject};
+use crate::event::{Event, Events, Fill, Reject};
 use crate::execution::multi::{check_shape, leg_index};
 use crate::execution::overlay::Overlay;
 use crate::execution::risk::{HouseTotals, LegFill};
 use crate::execution::{Booking, Exec, PriceGuard, Priced};
 use crate::levels::FillCause;
+use crate::machine::Progress;
 use crate::machine::work::{Outcome, Step, Task};
+use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, OrderId};
 
 /// A multi-leg order's legs under way, its request authorised, screened and checked.
@@ -38,6 +42,10 @@ pub(crate) struct MultiOrderWalk {
     pub(crate) begun: bool,
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) accepted: bool,
+    /// From `V117`, the settlement of the account's bad debt once the accepted order's overlay is applied, its bets
+    /// sold back one a unit (`Engine::settle_debt`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) debt: Option<BadDebt>,
 }
 
 /// What a unit of the legs came to.
@@ -57,6 +65,7 @@ impl MultiOrderWalk {
             overlay: Overlay::default(),
             begun: false,
             accepted: false,
+            debt: None,
         }))
     }
 
@@ -76,7 +85,8 @@ impl MultiOrderWalk {
 
 impl Engine {
     /// One step of a multi-leg order's legs: at once in the live path; in a micro-step a leg priced, a markout its
-    /// fill matches, the margin check once every leg has filled, or a part of an accepted order's overlay applied.
+    /// fill matches, the margin check once every leg has filled, a part of an accepted order's overlay applied, or,
+    /// from `V117`, once it is applied, one of the account's bets sold back or the rest of its debt written off.
     pub(crate) fn step_multi(&mut self, walk: &mut MultiOrderWalk, events: &mut Events, stepping: bool) -> Step {
         let account = walk.req.account;
         if !stepping {
@@ -84,7 +94,16 @@ impl Engine {
             return Step::Return(Outcome::Done);
         }
         if walk.accepted {
-            return if self.apply_overlay_part(&mut walk.overlay) { Step::Yield } else { Step::Return(Outcome::Done) };
+            if self.apply_overlay_part(&mut walk.overlay) {
+                return Step::Yield;
+            }
+            if self.protocol_version >= ProtocolVersion::V117 {
+                let debt = walk.debt.get_or_insert_with(|| BadDebt::of(account));
+                if let Progress::More = self.settle_debt(debt, events, true) {
+                    return Step::Yield;
+                }
+            }
+            return Step::Return(Outcome::Done);
         }
         if !walk.begun {
             events.begin_group();
@@ -126,7 +145,7 @@ impl Engine {
             match self.step_booking(booking) {
                 Step::Yield => return Legs::More,
                 Step::Return(outcome) => {
-                    self.after_fill(outcome.booked(), FillCause::Order, events);
+                    self.after_leg_fill(outcome.booked(), events);
                     walk.booking = None;
                     return Legs::More;
                 }
@@ -155,7 +174,8 @@ impl Engine {
         }
     }
 
-    /// Fills every leg of `req`, a request authorised, screened and checked, or none, at once.
+    /// Fills every leg of `req`, a request authorised, screened and checked, or none, at once, and from `V117` settles the
+    /// account's debt once the order is accepted.
     pub(crate) fn fill_legs(&mut self, req: &MultiOrderRequest, events: &mut Events) {
         let account = req.account;
         let reject = |leg, reason, events: &mut Events| {
@@ -168,7 +188,7 @@ impl Engine {
             match self.price_leg(req, leg, events) {
                 Ok((exec, priced, fill_at)) => {
                     let fill = self.book(&exec, priced);
-                    self.after_fill(fill, FillCause::Order, events);
+                    self.after_leg_fill(fill, events);
                     filled.push((exec.order_id, fill_at));
                 }
                 Err(reason) => {
@@ -188,6 +208,20 @@ impl Engine {
         let seq = self.last_seq.expect("a command being applied has a seq");
         let legs = filled.iter().enumerate().map(|(index, (order_id, _))| (leg_index(index), *order_id)).collect();
         events.accept_group(Event::MultiOrderAccepted { account, group: seq, legs });
+        if self.protocol_version >= ProtocolVersion::V117 {
+            self.settle_bad_debt(account, events);
+        }
+    }
+
+    /// A leg's fill once booked: `after_fill`, but from `V117` without the debt's settlement, which waits for the order
+    /// to be accepted.
+    fn after_leg_fill(&mut self, fill: Fill, events: &mut Events) {
+        if self.protocol_version < ProtocolVersion::V117 {
+            return self.after_fill(fill, FillCause::Order, events);
+        }
+        let account = fill.account;
+        self.record_fill(fill, FillCause::Order, events);
+        self.note_filled(account, FillCause::Order);
     }
 
     /// Prices and checks the house's caps for one leg as a market order of the account, as `execute` does but for

@@ -61,6 +61,8 @@ fn assert_same(engine: &mut Engine, control: &mut Engine) {
     assert!(engine.level_schedules_are_current(), "the levels index schedules what the restored books say");
     assert_eq!(engine.accounts(), control.accounts());
     assert!(engine.guaranteed_notional_matches(), "every market's guaranteed notional is its accounts' sum");
+    assert!(engine.binary_holders_match_holdings(), "each binary market's holders are the accounts holding it");
+    assert!(engine.strike_books_match_holdings(), "each strike's book is its holdings' sum");
     assert_eq!(engine.fill_times(), control.fill_times(), "the command booked no fill");
 }
 

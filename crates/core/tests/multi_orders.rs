@@ -1,6 +1,7 @@
 //! Multi-leg orders from `V101`: one signed request fills two to ten market orders in distinct markets, or none,
 //! as one sequenced command on one nonce, through `Engine::apply`. A refused order leaves the account, the
-//! markets and the house as a command that spent only its nonce would (`rollback`); its margin is the account's
+//! markets and the house as a command that spent only its nonce would (`rollback`), from `V117` the binary markets
+//! a leg's debt would sell bets back in included (`binaries`, `debts`, `launch_values`); its margin is the account's
 //! once, on what every leg leaves it (`margin`); its legs' shape, reduce-only closes and the preview are here.
 
 mod common;
@@ -216,10 +217,20 @@ fn a_session_key_signs_the_order_for_its_account() {
     assert_eq!(fills(&h.cmd(cmd)).len(), 2);
 }
 
+#[path = "multi_orders/binaries.rs"]
+mod binaries;
+#[path = "multi_orders/continuations.rs"]
+mod continuations;
+#[path = "multi_orders/debts.rs"]
+mod debts;
 #[path = "multi_orders/equivalence.rs"]
 mod equivalence;
+#[path = "multi_orders/filled.rs"]
+mod filled;
 #[path = "multi_orders/interactions.rs"]
 mod interactions;
+#[path = "multi_orders/launch_values.rs"]
+mod launch_values;
 #[path = "multi_orders/margin.rs"]
 mod margin;
 #[path = "multi_orders/preview.rs"]
