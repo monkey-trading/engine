@@ -113,7 +113,7 @@ fn a_continuation_naming_a_migration_no_unit_resumes_from_is_refused() {
         edit(&mut value);
         Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
     };
-    let cases: [Edit<'_>; 12] = [
+    let cases: [Edit<'_>; 13] = [
         ("a migration in a phase its command does not apply it in", &|value| {
             value["program"]["frames"][0]["phase"] = "early".into();
         }),
@@ -149,6 +149,10 @@ fn a_continuation_naming_a_migration_no_unit_resumes_from_is_refused() {
         }),
         ("a stake total carried by an activation that does not cross V90", &|value| {
             value["migration"]["carried"]["staked_total"] = 1.into();
+        }),
+        ("nested work under way beside a migration", &|value| {
+            value["program"]["work"] =
+                serde_json::json!([{ "admin": { "walks": [{ "sessions": [] }], "at": 1, "applied": true } }]);
         }),
     ];
     for (case, edit) in cases {
@@ -197,34 +201,29 @@ fn the_v115_activation_starts_the_sessions_refresh_where_none_has() {
 }
 
 /// A forged continuation of an activation from `V51` to `V76` that resumes at the end of `V60`'s walk of the markets,
-/// skipping `V52`'s, which writes the launch bands `V76`'s walk reads, is refused before it changes anything. It is the
-/// reference log's `V52` activation stopped inside its walk of the markets, given the commitment and the migration of
-/// the later activation and noting the overdue epoch close it runs, as it crosses `V75`, so only the launch bands
-/// refuse it.
+/// skipping `V52`'s, which writes the launch bands `V76`'s walk reads, is refused before it changes anything.
 #[test]
 fn a_continuation_that_skipped_the_launch_bands_walk_is_refused() {
-    let (mut engine, sequenced) = before_activation(ProtocolVersion::V52);
-    let input = CommandInput::new(sequenced.clone(), None);
-    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
-    while continuation.migration_step() != Some(MigrationStep::LaunchBands) {
-        assert!(continuation.halted().is_none(), "the activation reaches its walk of the markets");
-        continuation = engine.step(continuation, &input).expect("a unit").0;
-    }
-    let later = Sequenced {
-        cmd: Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V76 }),
-        ..sequenced.clone()
-    };
-    let later_input = CommandInput::new(later, None);
+    let (mut engine, (input, continuation), (later_input, mut forged)) = forged_from_launch_bands(ProtocolVersion::V76);
     let last = *engine.markets().keys().last().expect("the session lists markets");
-    let mut forged = serde_json::to_value(&continuation).unwrap();
-    forged["input"] = serde_json::to_value(later_input.commitment()).unwrap();
-    forged["read"] = later_input.chunks().into();
-    forged["program"]["locals"]["staking_activation"] = true.into();
     forged["migration"] =
         serde_json::json!({ "from": "v51", "to": "v76", "step": "weekend_closes", "member": { "market": last } });
-    let forged = Continuation::decode(&serde_json::to_vec(&forged).unwrap()).expect("it decodes");
     let root = engine.state_root();
-    assert_eq!(engine.step(forged, &later_input).map(|(_, report)| report), Err(StepError::Malformed));
+    assert_eq!(engine.step(decoded(&forged), &later_input).map(|(_, report)| report), Err(StepError::Malformed));
+    assert_eq!(engine.state_root(), root, "the refusal changes nothing");
+    engine.step(continuation, &input).expect("the walk's next unit");
+}
+
+/// A forged continuation of a staking activation, from `V51` to `V83`, that resumes `V52`'s walk of the markets with an
+/// epoch close under way beside it is refused before it changes anything: the close starts only once the migration has
+/// ended (`Continuation::migration_fits`).
+#[test]
+fn a_migration_resumed_beside_an_epoch_close_is_refused() {
+    let (mut engine, (input, continuation), (later_input, mut forged)) = forged_from_launch_bands(ProtocolVersion::V83);
+    forged["migration"]["to"] = "v83".into();
+    forged["program"]["locals"]["staking"] = serde_json::json!({});
+    let root = engine.state_root();
+    assert_eq!(engine.step(decoded(&forged), &later_input).map(|(_, report)| report), Err(StepError::Malformed));
     assert_eq!(engine.state_root(), root, "the refusal changes nothing");
     engine.step(continuation, &input).expect("the walk's next unit");
 }
@@ -257,6 +256,31 @@ fn a_stake_total_past_half_the_range_resumes_unit_by_unit() {
 }
 
 // ── Helpers ──
+
+/// The reference log's `V52` activation stopped inside its walk of the markets, with its input, and its continuation
+/// forged for an activation to `later` at the same seq and stamp, with the later one's input: its commitment, its read
+/// position and its note of the epoch close it runs, as it crosses `V75`, the migration kept.
+fn forged_from_launch_bands(later: ProtocolVersion) -> (Engine, (CommandInput, Continuation), (CommandInput, Value)) {
+    let (mut engine, sequenced) = before_activation(ProtocolVersion::V52);
+    let input = CommandInput::new(sequenced.clone(), None);
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    while continuation.migration_step() != Some(MigrationStep::LaunchBands) {
+        assert!(continuation.halted().is_none(), "the activation reaches its walk of the markets");
+        continuation = engine.step(continuation, &input).expect("a unit").0;
+    }
+    let cmd = Command::Admin(AdminCommand::ActivateProtocol { version: later });
+    let later_input = CommandInput::new(Sequenced { cmd, ..sequenced }, None);
+    let mut forged = serde_json::to_value(&continuation).unwrap();
+    forged["input"] = serde_json::to_value(later_input.commitment()).unwrap();
+    forged["read"] = later_input.chunks().into();
+    forged["program"]["locals"]["staking_activation"] = true.into();
+    (engine, (input, continuation), (later_input, forged))
+}
+
+/// The continuation `value` encodes.
+fn decoded(value: &Value) -> Continuation {
+    Continuation::decode(&serde_json::to_vec(value).unwrap()).expect("it decodes")
+}
 
 /// The engine the latest reference log leaves right before it activates `version`, and that activation.
 fn before_activation(version: ProtocolVersion) -> (Engine, Sequenced) {

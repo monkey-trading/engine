@@ -193,6 +193,18 @@ impl crate::machine::Continuation {
     pub fn migration_step(&self) -> Option<MigrationStep> {
         self.migration.as_ref().map(|migration| migration.step)
     }
+
+    /// Whether a unit can resume the activation under way, if any, at `phase` over `sequenced`: alone, with no nested
+    /// walk or epoch close under way, as its outcome starts the close and the walks its steps set off run inline, and
+    /// where its command applies it (`Migration::fits`).
+    pub(crate) fn migration_fits(&self, phase: Phase, sequenced: &Sequenced) -> bool {
+        let locals = &self.program.locals;
+        self.migration.as_ref().is_none_or(|migration| {
+            self.program.work.is_empty()
+                && locals.staking.is_none()
+                && migration.fits(phase, sequenced, locals.staking_activation)
+        })
+    }
 }
 
 impl Engine {
@@ -317,13 +329,12 @@ impl Engine {
             self.activate_relayout(migration.from);
         }
         let to = migration.to;
-        self.untracked(|engine| {
-            if to >= ProtocolVersion::V26 {
-                engine.hot_indexes = None;
-                engine.ensure_hot_indexes();
-            }
-            engine.rebuild_closeout_index();
-        });
+        // Each rebuild keeps its index untracked (`Engine::untracked`).
+        if to >= ProtocolVersion::V26 {
+            self.hot_indexes = None;
+            self.ensure_hot_indexes();
+        }
+        self.rebuild_closeout_index();
         // From `V116` the leaves a step's witness is complete against, the accounts' counts walked one a unit.
         if migration.crosses(ProtocolVersion::V116) {
             self.start_witness_leaves();
