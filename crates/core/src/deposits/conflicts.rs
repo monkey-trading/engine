@@ -64,35 +64,22 @@ impl Engine {
         Ok(())
     }
 
-    /// Activation-time resolution of duplicate live receipts surviving from before `V38`: at each
-    /// vault deposit id above the finalised frontier the earliest-recorded live receipt holds the
-    /// id, and the rest reverse.
+    /// Activation-time resolution of the duplicate live receipts surviving from before `V38` at one vault deposit id
+    /// above the finalised frontier, which `V38`'s activation walks one reversal a unit: the earliest-recorded live
+    /// receipt of `references`, two or more, holds the id, and the next reverses, leaving the index at that id.
     /// Error cases:
-    /// - a duplicate is finalised, or a duplicate's credited principal can no longer be removed
-    pub(crate) fn reverse_duplicate_live_receipts(&mut self, events: &mut Events) -> Result<(), String> {
-        self.ensure_hot_indexes();
-        let duplicates: Vec<Vec<String>> = self
-            .hot_indexes
-            .as_ref()
-            .expect("indexes initialised")
-            .above_frontier_by_id
-            .values()
-            .filter(|references| references.len() > 1)
-            .map(|references| references.iter().cloned().collect())
-            .collect();
-        for mut references in duplicates {
-            references.sort_by_key(|reference| {
-                (
-                    self.deposits.get(reference).expect("an indexed receipt is recorded").updated_at_seq,
-                    reference.clone(),
-                )
-            });
-            for reference in references.iter().skip(1) {
-                self.reverse_live_receipt(reference, events)
-                    .map_err(|reason| format!("live receipts duplicate a deposit id ({reference}: {reason:?})"))?;
-            }
-        }
-        Ok(())
+    /// - the duplicate is finalised, or its credited principal can no longer be removed
+    pub(crate) fn reverse_next_duplicate(
+        &mut self,
+        mut references: Vec<String>,
+        events: &mut Events,
+    ) -> Result<(), String> {
+        references.sort_by_key(|reference| {
+            (self.deposits.get(reference).expect("an indexed receipt is recorded").updated_at_seq, reference.clone())
+        });
+        let reference = &references[1];
+        self.reverse_live_receipt(reference, events)
+            .map_err(|reason| format!("live receipts duplicate a deposit id ({reference}: {reason:?})"))
     }
 
     /// Reverses the live recorded receipt at `reference`, unwinding its credit or hold.

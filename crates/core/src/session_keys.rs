@@ -261,16 +261,14 @@ impl Engine {
         keys.and_then(|keys| keys.budget).unwrap_or(IntroductionBudget::full(self.now)).at(self.now).available
     }
 
-    /// Starts every account's introduction budget at `V42` activation: the capacity less the
-    /// addresses it introduced under `V41`, counting up from the activation time. An account at
-    /// the old lifetime cap starts empty and earns its first address one interval later; none
-    /// starts above the capacity.
-    pub(crate) fn start_introduction_budgets(&mut self) {
+    /// Starts `account`'s introduction budget at `V42` activation, which walks every account with session keys: the
+    /// capacity less the addresses it introduced under `V41`, counting up from the activation time. An account at the
+    /// old lifetime cap starts empty and earns its first address one interval later; none starts above the capacity.
+    pub(crate) fn start_introduction_budget(&mut self, account: AccountId) {
         let now = self.now;
-        for keys in self.session_keys.iter_mut().map(|(_, keys)| keys) {
-            let available = MAX_SESSION_KEY_REGISTRATIONS.saturating_sub(keys.total);
-            keys.budget = Some(IntroductionBudget { available, refilled_at: now });
-        }
+        let keys = self.session_keys.get_mut(&account).expect("the walk takes an account with session keys");
+        let available = MAX_SESSION_KEY_REGISTRATIONS.saturating_sub(keys.total);
+        keys.budget = Some(IntroductionBudget { available, refilled_at: now });
     }
 
     /// Drops `account`'s expired and revoked session keys. Every key's nonce entry was seeded at

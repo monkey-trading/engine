@@ -400,6 +400,14 @@ impl<T: Ord + Serialize> TrackedSet<T> {
         self.set.range(range)
     }
 
+    /// The least value after `cursor`, or the first with none: a walk's next member, recorded as an iteration over
+    /// that value alone, with its key.
+    pub fn next_after(&self, cursor: Option<&T>) -> Option<&T> {
+        let next = self.set.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded)).next();
+        self.reads.record(ReadMode::Iteration, || next.and_then(key_of), usize::from(next.is_some()));
+        next
+    }
+
     /// The set's read log.
     pub(crate) fn read_log(&self) -> &ReadLog {
         &self.reads

@@ -375,17 +375,15 @@ impl Engine {
         Some(&tiers[tier_of(&window, tiers)])
     }
 
-    /// At `V59`'s activation, gives each held position an opening lot of the whole position that matures
-    /// `MIN_HOLD_MS` later and counts nothing: no fill before the activation counted, and a close in the
-    /// first minute takes it as pending, since no record says which units were held that long.
-    pub(super) fn hold_held_positions(&mut self) {
+    /// At `V59`'s activation over parameters set, which walks every account, gives each of `account`'s positions
+    /// an opening lot of the whole position that matures `MIN_HOLD_MS` later and counts nothing: no fill before the
+    /// activation counted, and a close in the first minute takes it as pending, since no record says which units
+    /// were held that long.
+    pub(crate) fn hold_held_positions(&mut self, account: AccountId) {
         let matures_at = self.hold_clock_time() + MIN_HOLD_MS;
-        self.ensure_hot_indexes();
-        let holders = &self.hot_indexes.as_ref().expect("initialized").holders;
-        let held: Vec<(MarketId, AccountId)> =
-            holders.iter().flat_map(|(market, accounts)| accounts.iter().map(|account| (*market, *account))).collect();
-        for (market, account) in held {
-            let qty = self.accounts[&account].position(market).qty.abs();
+        let held: Vec<(MarketId, Fixed)> =
+            self.accounts[&account].positions.iter().map(|(market, position)| (*market, position.qty.abs())).collect();
+        for (market, qty) in held {
             let lot = OpeningLot { matures_at, qty, notional: Fixed::ZERO };
             self.volumes.entry(account).or_default().push_opening(market, lot);
         }

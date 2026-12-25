@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::machine::{CommandInput, Continuation, EntryDigest, Phase, UnitReads};
+use engine_core::machine::{CommandInput, Continuation, EntryDigest, MigrationStep, Phase, UnitReads};
 use engine_core::types::Millis;
 use serde::Serialize;
 
@@ -33,6 +33,8 @@ pub struct Stepped {
     pub drains: u64,
     /// The most entries any one unit of each phase read, drain units left out.
     pub largest_read_in: BTreeMap<Phase, u64>,
+    /// The units but a drain unit that started at each step of an activation's migration.
+    pub migration_units: BTreeMap<MigrationStep, u64>,
 }
 
 impl Stepped {
@@ -65,6 +67,7 @@ pub fn step_through(
         reads: vec![],
         drains: 0,
         largest_read_in: BTreeMap::new(),
+        migration_units: BTreeMap::new(),
     };
     while continuation.halted().is_none() {
         let encoded = continuation.encode();
@@ -73,6 +76,7 @@ pub fn step_through(
         if rebuild {
             engine.rebuild_transients();
         }
+        let step = continuation.migration_step();
         let report;
         (continuation, report) =
             engine.step(continuation, &input).unwrap_or_else(|e| panic!("seq {}: {e}", sequenced.seq));
@@ -87,6 +91,7 @@ pub fn step_through(
             *largest = (*largest).max(report.reads.entries());
             stepped.phases.push(report.phase);
             stepped.reads.push(report.reads.entries());
+            step.into_iter().for_each(|step| *stepped.migration_units.entry(step).or_default() += 1);
         }
         stepped.events.extend(report.events);
     }

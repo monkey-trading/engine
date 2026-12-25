@@ -76,28 +76,22 @@ impl Engine {
         Ok(())
     }
 
-    /// On an activation carrying the log to `V103` from before it: gives each knock-out market listed before it its
-    /// underlying's futures state and quotes, as a knock-out listed after it starts with, since before it no quote
-    /// reached the knock-out market and its underlying may have rolled since it was listed.
-    pub(crate) fn start_knock_outs(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V103 || version < ProtocolVersion::V103 {
+    /// On an activation carrying the log to `V103` from before it, which walks every listed market: gives market `id`,
+    /// if it is a knock-out market listed before it, its underlying's futures state and quotes, as a knock-out listed
+    /// after it starts with, since before it no quote reached the knock-out market and its underlying may have rolled
+    /// since it was listed.
+    pub(crate) fn start_knock_out(&mut self, id: MarketId) {
+        let Some(underlying) = self.markets[&id].spec.knock_out.map(|knock_out| knock_out.underlying) else { return };
+        let Some((futures, quotes, mark, stress)) = (self.markets.get(&underlying))
+            .map(|market| (market.futures.clone(), market.quotes.clone(), market.mark, market.stress.clone()))
+        else {
             return;
-        }
-        let listed: Vec<(MarketId, MarketId)> = (self.markets.iter())
-            .filter_map(|(id, market)| market.spec.knock_out.map(|knock_out| (*id, knock_out.underlying)))
-            .collect();
-        for (id, underlying) in listed {
-            let Some((futures, quotes, mark, stress)) = (self.markets.get(&underlying))
-                .map(|market| (market.futures.clone(), market.quotes.clone(), market.mark, market.stress.clone()))
-            else {
-                continue;
-            };
-            let market = self.markets.get_mut(&id).expect("listed above");
-            // Its operator floor stays its own; the underlying's reaches it by `floor_held_for`.
-            let own = (market.stress.floor, market.stress.floor_set_at);
-            (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes, mark, stress);
-            (market.stress.floor, market.stress.floor_set_at) = own;
-        }
+        };
+        let market = self.markets.get_mut(&id).expect("the walk takes a listed market");
+        // Its operator floor stays its own; the underlying's reaches it by `floor_held_for`.
+        let own = (market.stress.floor, market.stress.floor_set_at);
+        (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes, mark, stress);
+        (market.stress.floor, market.stress.floor_set_at) = own;
     }
 
     /// The knock-out markets listed of `underlying`, from `V103`.

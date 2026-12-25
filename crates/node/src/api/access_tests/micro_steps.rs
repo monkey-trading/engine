@@ -4,6 +4,8 @@
 //! it, to the events, entry digests and checkpoint roots the log holds; claims inside the period close and the
 //! multi-order agree when computed twice.
 
+mod activation_steps;
+
 use std::collections::BTreeMap;
 
 use engine_core::bounds::MAX_SOURCE_NAME_BYTES;
@@ -145,7 +147,7 @@ fn claim(entries: &[CommandEntry], seq: u64, step: u64) -> Claim {
 
 /// `client`'s eligibility declaration, then its deposit of 100,000, each screened clear and sequenced as the API and
 /// the custody adapter sequence them, past the API's budget for new wallets, which one client's 2,000 would pass.
-async fn onboard(node: &Node, client: &SigningKey) {
+pub(super) async fn onboard(node: &Node, client: &SigningKey) {
     let key = client.clone();
     let declared = node.state.query(move |engine| declaration(engine, &key)).await.unwrap();
     let events = node.state.submit(declared).await.unwrap();
@@ -170,7 +172,7 @@ async fn onboard(node: &Node, client: &SigningKey) {
 }
 
 /// `client`'s screened market order of 0.001 BTC on `side`, quoted at `quoted`, which must fill.
-async fn trade(node: &Node, client: &SigningKey, side: Side, quoted: &str) {
+pub(super) async fn trade(node: &Node, client: &SigningKey, side: Side, quoted: &str) {
     let (key, quoted) = (client.clone(), quoted.parse().unwrap());
     let order = node
         .state
@@ -225,7 +227,7 @@ async fn last_seq(node: &Node) -> u64 {
 }
 
 /// The scenario's `index`th client key, distinct for each index.
-fn client_key(index: u32) -> SigningKey {
+pub(super) fn client_key(index: u32) -> SigningKey {
     let mut secret = [0x5a; 32];
     secret[28..].copy_from_slice(&(index + 1).to_be_bytes());
     SigningKey::from_bytes(&secret.into()).expect("a valid secret")

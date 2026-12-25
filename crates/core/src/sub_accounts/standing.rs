@@ -38,31 +38,25 @@ impl Engine {
             .any(|member| self.accounts.get(&member).is_some_and(|acct| acct.balance.is_negative()))
     }
 
-    /// When `version` activates `V98` over the log, joins each sub-account's toxicity score, open period result
-    /// and emission ledger to its owner's, in the sub-accounts' order. Entitlements stay where they were earned.
-    pub(crate) fn start_owner_standing(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V98 || version < ProtocolVersion::V98 {
-            return;
-        }
-        let links: Vec<(AccountId, AccountId)> =
-            self.sub_accounts.iter().map(|(sub, link)| (*sub, link.owner)).collect();
+    /// When an activation carries the log to `V98`, which walks the sub-accounts in their order, joins sub-account
+    /// `sub`'s toxicity score, open period result and emission ledger to its owner's. Entitlements stay where they
+    /// were earned.
+    pub(crate) fn start_owner_standing(&mut self, sub: AccountId, owner: AccountId) {
         let now = self.now;
-        for (sub, owner) in links {
-            if let Some(score) = self.toxicity_scores.remove(&sub) {
-                let joined = match self.toxicity_scores.get(&owner) {
-                    Some(held) => held.joined(&score, now),
-                    None => score.decayed_to(now),
-                };
-                self.toxicity_scores.insert(owner, joined);
-            }
-            if let Some(result) = self.period_results.remove(&sub) {
-                let held = self.period_results.entry(owner).or_default();
-                *held = joined_result(held, &result);
-            }
-            if let Some(ledger) = self.emission_ledgers.remove(&sub) {
-                let held = self.emission_ledgers.entry(owner).or_default();
-                *held = EmissionLedger { earned: held.earned + ledger.earned, debt: held.debt + ledger.debt };
-            }
+        if let Some(score) = self.toxicity_scores.remove(&sub) {
+            let joined = match self.toxicity_scores.get(&owner) {
+                Some(held) => held.joined(&score, now),
+                None => score.decayed_to(now),
+            };
+            self.toxicity_scores.insert(owner, joined);
+        }
+        if let Some(result) = self.period_results.remove(&sub) {
+            let held = self.period_results.entry(owner).or_default();
+            *held = joined_result(held, &result);
+        }
+        if let Some(ledger) = self.emission_ledgers.remove(&sub) {
+            let held = self.emission_ledgers.entry(owner).or_default();
+            *held = EmissionLedger { earned: held.earned + ledger.earned, debt: held.debt + ledger.debt };
         }
     }
 }

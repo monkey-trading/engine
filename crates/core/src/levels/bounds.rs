@@ -10,31 +10,32 @@ use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
 impl Engine {
-    /// On an activation carrying the log to `V79` from before it: gives each listed market listed
-    /// without a minimum level distance, and each listing a ceiling adoption binds, its close-spread
-    /// ceiling, and takes each listed market's distance as its launch value.
-    pub(crate) fn start_levels(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V79 || version < ProtocolVersion::V79 {
-            return;
+    /// On an activation carrying the log to `V79` from before it, which walks every listed market: gives market `id`,
+    /// if listed without a minimum level distance, its close-spread ceiling, and takes its distance as its launch
+    /// value.
+    pub(crate) fn start_level_distance(&mut self, id: MarketId) {
+        let ceiling = self.close_spread_ceiling(id);
+        let spec = &mut self.markets.get_mut(&id).expect("the walk takes a listed market").spec;
+        if spec.min_level_distance_bps.is_none() {
+            spec.min_level_distance_bps = ceiling;
         }
-        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
-        for id in ids {
-            let ceiling = self.close_spread_ceiling(id);
-            let spec = &mut self.markets.get_mut(&id).expect("listed").spec;
-            if spec.min_level_distance_bps.is_none() {
-                spec.min_level_distance_bps = ceiling;
-            }
-            let distance = spec.min_level_distance_bps;
-            if let Some(launch) = self.operator_bounds.launch_bands.get_mut(&id) {
-                launch.min_level_distance_bps = distance;
-            }
+        let distance = spec.min_level_distance_bps;
+        if let Some(launch) = self.operator_bounds.launch_bands.get_mut(&id) {
+            launch.min_level_distance_bps = distance;
         }
-        let bound: Vec<MarketId> = self.operator_bounds.proposed_listings.keys().copied().collect();
-        for id in bound {
-            let ceiling = self.close_spread_ceiling(id);
-            let spec = self.operator_bounds.proposed_listings.get_mut(&id).expect("selected above");
-            spec.min_level_distance_bps = spec.min_level_distance_bps.or(ceiling);
-        }
+    }
+
+    /// Then, walking the listings ceiling adoptions bind, gives the one bound for market `id`, if it names no
+    /// distance, its ceiling.
+    pub(crate) fn start_bound_level_distance(&mut self, id: MarketId) {
+        let ceiling = self.close_spread_ceiling(id);
+        let spec = self.operator_bounds.proposed_listings.get_mut(&id).expect("the walk takes a bound listing");
+        spec.min_level_distance_bps = spec.min_level_distance_bps.or(ceiling);
+    }
+
+    /// Last, gives the listing a pending adoption binds for a market not yet listed, if it names no distance, the
+    /// adoption's value.
+    pub(crate) fn start_pending_level_distance(&mut self) {
         let listed = |id: MarketId| self.markets.contains_key(&id);
         if let Some(pending) = self.pending_ceiling.as_mut().filter(|pending| !listed(pending.market))
             && let Some(listing) = pending.listing.as_mut()

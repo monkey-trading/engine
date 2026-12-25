@@ -389,7 +389,8 @@ jobs:
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
                   | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh | scripts/dev-flow-report.sh \
-                  | scripts/dev-hybrid-tls.sh | scripts/dev-micro-steps.sh | scripts/dev-witness.sh)
+                  | scripts/dev-hybrid-tls.sh | scripts/dev-micro-steps.sh | scripts/dev-witness.sh \
+                  | scripts/dev-activation-steps.sh)
                   areas+=" scenario_tests" ;;
                 scripts/dev-toxicity.sh) areas+=" toxicity" ;;
                 scripts/dev-venue-load.sh) areas+=" venue_load" ;;
@@ -1112,6 +1113,8 @@ jobs:
         run: ./scripts/dev-micro-steps.sh
       - name: Run the witness dev scenario
         run: ./scripts/dev-witness.sh
+      - name: Run the activation steps dev scenario
+        run: ./scripts/dev-activation-steps.sh
       - name: Check the wait from a price entering the sequencer's channel to its stamp at 100k accounts
         run: cargo test -p engine-node --lib --locked sequencer::wait_bench::price_wait_budget -- --ignored --nocapture
       - name: Check the same wait over 100k accounts each holding a hedged pair under portfolio margin

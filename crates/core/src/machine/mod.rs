@@ -22,6 +22,7 @@ mod reads;
 mod stream;
 mod walks;
 pub(crate) mod work;
+pub use crate::admin::activation::MigrationStep;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
@@ -35,6 +36,7 @@ use alloy_primitives::{B256, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::admin::activation::Migration;
 use crate::binary::BinarySettlement;
 use crate::command::{Command, Sequenced};
 use crate::emissions::EmissionClose;
@@ -298,6 +300,9 @@ pub struct Continuation {
     /// The accounts a fill touched, which the command checks once its fills are done.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) filled_accounts: BTreeSet<AccountId>,
+    /// The activation under way, whose steps the phase it applies in runs (`admin::activation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) migration: Option<Migration>,
     /// The units taken, the same in full and sparse execution.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) units: u64,
@@ -318,6 +323,7 @@ impl Continuation {
             stream: Stream::default(),
             program: Program::at(Phase::Input),
             filled_accounts: BTreeSet::new(),
+            migration: None,
             units: 0,
             halted: None,
         }
@@ -361,8 +367,9 @@ impl Continuation {
     /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
     /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
     /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
-    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk is under
-    /// way, a multi-order's events held only while its legs are under way, and every count far from overflow.
+    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk or an
+    /// activation's migration is under way, a multi-order's events held only while its legs are under way, an
+    /// activation's migration only where its command applies it (`Migration::fits`), and every count far from overflow.
     fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
@@ -399,7 +406,11 @@ impl Continuation {
         // A passed change's own walk runs before its action sets off any.
         let work_fits = work.fits(frame.phase, earlier.group.is_some())
             && work.runs_for(frame.phase, &input.sequenced().cmd)
-            && (self.program.locals.voted.is_none() || work.is_empty());
+            && (self.program.locals.voted.is_none() || work.is_empty())
+            && (self.migration.is_none() || work.is_empty());
+        let staking_activation = self.program.locals.staking_activation;
+        let migration_fits = (self.migration.as_ref())
+            .is_none_or(|migration| migration.fits(frame.phase, input.sequenced(), staking_activation));
         // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
         let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
             && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
@@ -412,6 +423,7 @@ impl Continuation {
             && fills_fit
             && walks_fit
             && work_fits
+            && migration_fits
             && (self.halted.is_none() || frame.phase == Phase::Finish)
     }
 }

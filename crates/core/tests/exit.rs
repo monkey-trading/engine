@@ -10,6 +10,8 @@ mod common;
 mod credits;
 #[path = "exit/custody.rs"]
 mod custody;
+#[path = "exit/duplicates.rs"]
+mod duplicates;
 #[path = "exit/fixture.rs"]
 mod fixture;
 #[path = "exit/id_zero.rs"]

@@ -98,6 +98,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         held_deposits: _,
         pending_deposits: _,
         filled_accounts: _,
+        migration: _,
         command_ms: _,
         changed: _,
         tree: _,
@@ -110,6 +111,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
     } = &Engine::default();
     vec![
         ("filled_accounts", Committed),
+        ("migration", Committed),
         ("command_ms", Committed),
         ("changed", Irrelevant),
         ("tree", Irrelevant),
@@ -205,6 +207,7 @@ impl Engine {
             pending_deposits: _,
             // Committed: between units they are the continuation's.
             filled_accounts,
+            migration,
             command_ms,
             // Irrelevant.
             changed,
@@ -218,6 +221,7 @@ impl Engine {
             closeout_index: _,
         } = self;
         assert!(filled_accounts.is_empty(), "the accounts a fill touched are the continuation's between units");
+        assert!(migration.is_none(), "an activation under way is the continuation's between units");
         *command_ms = 0;
         // A detached tree is its owner's; tests keep theirs inline.
         assert!(!matches!(tree, Tree::Detached(_)), "only an engine that computes its own roots drops its tree");
@@ -244,6 +248,7 @@ mod tests {
         let classes = classify_transients();
         let class = |field: &str| classes.iter().find(|(name, _)| *name == field).map(|(_, class)| *class);
         assert_eq!(class("filled_accounts"), Some(TransientClass::Committed));
+        assert_eq!(class("migration"), Some(TransientClass::Committed));
         assert_eq!(class("hot_indexes"), Some(TransientClass::Rebuilt));
         assert_eq!(class("closeout_index"), Some(TransientClass::Rebuilt));
         for irrelevant in ["changed", "fill_times", "markouts_seq", "admin_walks"] {

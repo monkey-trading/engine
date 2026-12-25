@@ -51,7 +51,7 @@ impl Engine {
         // set before `V59` is held to it too and not taken as its own baseline.
         let launch = if version >= ProtocolVersion::V61 { launch_volume_tiers() } else { table.clone() };
         // A market listed before `V52` has no launch bands until this activation converts its bands and
-        // takes them as such (`start_listing_bounds`), so from `V61` they are checked as it will.
+        // takes them as such (`start_launch_bands`), so from `V61` they are checked as it will.
         let crossing = version >= ProtocolVersion::V61 && self.protocol_version < ProtocolVersion::V52;
         self.markets.iter().try_for_each(|(id, market)| {
             if !crossing {
@@ -79,32 +79,31 @@ impl Engine {
         })
     }
 
-    /// Starts volume tiers when `version` activates `V59` over the log: parameters that name no table
-    /// take `launch_volume_tiers`, and the table in force becomes the launch table, or from `V61`
-    /// `launch_volume_tiers` itself, which the table in force is no more generous than. No account has
-    /// counted volume yet, so every account is at tier 0, and every held position is pending for its
-    /// first `MIN_HOLD_MS` (`Engine::hold_held_positions`). Their margin floors start when `version`
-    /// activates `V64` (`Engine::start_margin_floors`), and their request and order limits when it
-    /// activates `V66` (`Engine::start_tier_limits`), and their benefits when it activates `V68`
-    /// (`Engine::start_tier_benefits`).
-    pub(crate) fn start_volume_tiers(&mut self, version: ProtocolVersion) {
-        if self.protocol_version < ProtocolVersion::V59
-            && version >= ProtocolVersion::V59
-            && let Some(params) = self.params.as_mut()
-        {
+    /// Starts volume tiers when `version` activates `V59` over the log with parameters set: parameters that name no
+    /// table take `launch_volume_tiers`, and the table in force becomes the launch table, or from `V61`
+    /// `launch_volume_tiers` itself, which the table in force is no more generous than. No account has counted volume
+    /// yet, so every account is at tier 0, and the activation then walks every account, each held position pending for
+    /// its first `MIN_HOLD_MS` (`Engine::hold_held_positions`).
+    pub(crate) fn start_tier_table(&mut self, version: ProtocolVersion) {
+        if let Some(params) = self.params.as_mut() {
             params.convert_to_tiered();
             let launch =
                 if version >= ProtocolVersion::V61 { launch_volume_tiers() } else { params.volume_tiers.clone() };
             self.operator_bounds.launch_volume_tiers = Some(launch);
-            self.hold_held_positions();
         }
+    }
+
+    /// The tier rules an activation to `version` starts, each when it crosses its version: the margin floors from `V64`
+    /// (`Engine::start_margin_floors`), the request and order limits from `V66` (`Engine::start_tier_limits`) and the
+    /// benefits from `V68` (`Engine::start_tier_benefits`).
+    pub(crate) fn start_tier_rules(&mut self, version: ProtocolVersion) {
         self.start_margin_floors(version);
         self.start_tier_limits(version);
         self.start_tier_benefits(version);
     }
 
     /// From `V59`, records the table in force as the launch table with the first parameters set under
-    /// it; its activation over parameters already set records it there (`start_volume_tiers`).
+    /// it; its activation over parameters already set records it there (`start_tier_table`).
     pub(crate) fn record_launch_volume_tiers(&mut self) {
         if let (Some(params), None) = (&self.params, &self.operator_bounds.launch_volume_tiers)
             && self.protocol_version >= ProtocolVersion::V59

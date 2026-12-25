@@ -323,18 +323,24 @@ an index: load only the rule whose hint matches the current action.
   walk's next member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
   guaranteed stops, resting orders one a unit, `execution/trigger.rs`, level rounds whose candidates are taken one a
-  unit, `levels/trigger.rs`, a reopening's orders, levels and closes, `pre_open/reopen.rs`, then close-outs, one
-  account and within it one position or portfolio step a unit and the debt it leaves a bet a unit, `closeout/`), the
-  post-fill checks and the markout pass (`markouts.rs`: a waiting markout put behind the queue's back and the attempted
-  put back at the front one a unit), a fill's booking matching one markout a unit (`execution/book.rs`,
-  `toxicity/marking.rs`), orders, close-alls and pairs (`execution/place.rs`, `batch.rs`, `oco.rs`), a multi-order's
-  legs, written to the continuation's copy-on-write overlay and applied a part a unit once accepted
-  (`execution/multi/legs.rs`, `execution/overlay.rs` over `undo.rs`'s parts), and the price updates and close-out
-  checks new parameters, a listing and a vote's restriction set off, which the action names as it applies and its
-  command runs before its outcome (`admin/walks.rs`), a passed change's own walk first; the live path runs each to its
-  end, every other walk one unit, the corporate timeline's boundaries, a weekend gap's close-outs and a rollover's
-  close-out check included, among them until #1872 nests these tasks, new parameters' toxicity history clamp over
-  every account until #2005, and from `V11` to `V53` a markout queued behind later ones moves those in its unit;
+  unit, `levels/trigger.rs`, a reopening's orders, levels and closes, `pre_open/reopen.rs`, then close-outs, one account
+  and within it one position or portfolio step a unit and the debt it leaves a bet a unit, `closeout/`), the post-fill
+  checks and the markout pass (`markouts.rs`: a waiting markout put behind the queue's back and the attempted put back
+  at the front one a unit), a fill's booking matching one markout a unit (`execution/book.rs`, `toxicity/marking.rs`),
+  orders, close-alls and pairs (`execution/place.rs`, `batch.rs`, `oco.rs`), a multi-order's legs, written to the
+  continuation's copy-on-write overlay and applied a part a unit once accepted (`execution/multi/legs.rs`,
+  `execution/overlay.rs` over `undo.rs`'s parts), and the price updates and close-out checks new parameters, a listing
+  and a vote's restriction set off, which the action names as it applies and its command runs before its outcome
+  (`admin/walks.rs`), a passed change's own walk first; from #1877 every activation's migration (`admin/activation/`:
+  `ActivateProtocol` and `ActivateCustodyFinality` start a `Migration` whose `MigrationStep`s, the checks, the ledger
+  moves and each rule set in the order replay depends on, run in the phase the command applies in, in the dispatch
+  before its outcome, each walk over the accounts, markets, bound listings, session keys, sub-accounts, stakes, receipts
+  or markouts one member a unit from a cursor and sums the continuation holds; the checks over the listed markets, the
+  custody finality activation's lock of its legacy credits and the tail, whose index rebuild runs untracked, one unit
+  each; `tests/activation_steps.rs`, and at 100k accounts `tests/mass_events_benchmark/migrations.rs`); the live path
+  runs each to its end, every other walk one unit, the corporate timeline's boundaries, a weekend gap's close-outs and a
+  rollover's close-out check included, among them until #1872 nests these tasks, new parameters' toxicity history clamp
+  over every account until #2005, and from `V11` to `V53` a markout queued behind later ones moves those in its unit;
   derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
   and the trigger index against full scans; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
@@ -1702,6 +1708,9 @@ an index: load only the rule whose hint matches the current action.
   `dev-flow-report.sh`, the flow report on a dev node's log: BTC and ETH fills before and after a publication with the index
   set at each horizon, the report's markouts against the hand-worked ones from the log's directory and its archive URL,
   and no account in it;
+  `dev-activation-steps.sh`, the activation steps on a dev node on deterministic time: 400 traders holding BTC and 16
+  sub-accounts of 8 owners losing on BTC under `V97`, then the activation to the latest version, which `engine replay --micro-steps` runs unit
+  by unit to its logged events, digest and roots, joining each sub-account's standing to its owner's one a unit;
   `dev-micro-steps.sh`, the micro-steps on a dev node on deterministic time: 2,000 accounts losing through a MONKEY period,
   a refused multi-order and a quote naming a 200 KiB source refused at its cap, `engine replay --micro-steps` running every command
   of the log unit by unit to its logged events, its entry's digest and each checkpoint's root, and claims inside the period
@@ -2144,7 +2153,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report and micro-steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -2355,6 +2364,12 @@ Run from the repo root:
   BTC and ETH fills before and after a piece's publication with the index set at each horizon, and `engine flow-report`
   over its log directory and over its archive's URL gives the markouts worked out by hand at 5 s, 1 h and 1 d, the
   baseline from before publication and no account, and refuses to overwrite its output)
+- Activation steps dev scenario: `./scripts/dev-activation-steps.sh` (needs only Cargo; a dev node on deterministic time
+  under `V97` with 400 traders holding BTC and 16 sub-accounts that lost on BTC activates the latest version, and `engine replay --micro-steps`'s
+  pass over its log meets every command unit by unit, the activation's walks one member a unit); each activation that
+  walks a population, on the 100k-account launch book set back to the version before it, whole and unit by unit:
+  `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1
+  mass_activation_steps`
 - Micro-steps dev scenario: `./scripts/dev-micro-steps.sh` (needs only Cargo; a dev node on deterministic time with 2,000
   accounts losing through a MONKEY period, a refused multi-order and a quote naming a 200 KiB source refused at its cap, then
   `engine replay --micro-steps`'s pass over its log, which every command meets unit by unit, and claims computed twice)

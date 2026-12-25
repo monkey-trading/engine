@@ -151,41 +151,34 @@ impl ListingNotice {
 }
 
 impl Engine {
-    /// On an activation carrying `version` to `V52` or later from before it: raises each stress
-    /// level's size multiplier to at least 1x, writes every listed market's spread bands in tenths of
-    /// a bp, each raised to its class's floor, and takes the result, the margin bands and the launch
-    /// close charge as the market's launch bands, which `Engine::check_close_spread_activation` has
-    /// checked every ceiling covers.
-    pub(crate) fn start_listing_bounds(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V52 || version < ProtocolVersion::V52 {
-            return;
-        }
+    /// On an activation carrying the log to `V52` or later from before it, before it walks every listed market
+    /// (`Engine::start_launch_bands`): raises each stress level's size multiplier to at least 1x.
+    pub(crate) fn raise_launch_multipliers(&mut self) {
         if let Some(params) = self.params.as_mut() {
             params.raise_size_multipliers();
         }
-        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
-        for id in ids {
-            let spec = &mut self.markets.get_mut(&id).expect("listed").spec;
-            spec.convert_spread_tiers();
-            let launch = self.launch_of(&self.markets[&id].spec);
-            self.operator_bounds.launch_bands.insert(id, launch);
-        }
     }
 
-    /// On an activation carrying `version` to `V76` or later from before it, takes each listed market's
-    /// price rules as its launch rules.
-    pub(crate) fn start_price_rule_bounds(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V76 || version < ProtocolVersion::V76 {
-            return;
-        }
-        for (id, market) in self.markets.iter() {
-            let launch = self
-                .operator_bounds
-                .launch_bands
-                .get_mut(id)
-                .expect("V52's activation records every market listed then, and each first listing after it");
-            launch.price_rules = Some(market.spec.price_rules);
-        }
+    /// Then for listed market `id`: writes its spread bands in tenths of a bp, each raised to its class's floor, and
+    /// takes the result, the margin bands and the launch close charge as its launch bands, which
+    /// `Engine::check_close_spread_activation` has checked every ceiling covers.
+    pub(crate) fn start_launch_bands(&mut self, id: MarketId) {
+        let spec = &mut self.markets.get_mut(&id).expect("the walk takes a listed market").spec;
+        spec.convert_spread_tiers();
+        let launch = self.launch_of(&self.markets[&id].spec);
+        self.operator_bounds.launch_bands.insert(id, launch);
+    }
+
+    /// On an activation carrying the log to `V76` or later from before it, which walks every listed market: takes
+    /// market `id`'s price rules as its launch rules.
+    pub(crate) fn start_price_rule_bound(&mut self, id: MarketId) {
+        let rules = self.markets[&id].spec.price_rules;
+        let launch = self
+            .operator_bounds
+            .launch_bands
+            .get_mut(&id)
+            .expect("V52's activation records every market listed then, and each first listing after it");
+        launch.price_rules = Some(rules);
     }
 
     /// From `V52`, records a notice of `market`'s new listing values, replacing any pending one for

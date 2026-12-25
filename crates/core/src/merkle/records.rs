@@ -43,17 +43,4 @@ impl Engine {
             .map(|reference| (held_record_key(reference), self.held_deposits.get(reference).map(json_hash)));
         pending.chain(held).collect()
     }
-
-    /// Records every pending and held deposit as changed, so the root at `V91`'s activation commits each one's
-    /// record leaf.
-    pub(crate) fn touch_deposit_records(&mut self) {
-        let pending: Vec<String> = self.pending_deposits.keys().cloned().collect();
-        for reference in pending {
-            self.pending_deposits.get_mut(&reference);
-        }
-        let holds: Vec<String> = self.held_deposits.keys().cloned().collect();
-        for reference in holds {
-            self.held_deposits.get_mut(&reference);
-        }
-    }
 }

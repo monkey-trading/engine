@@ -166,6 +166,7 @@ impl Engine {
             hot_indexes: _,
             closeout_index: _,
             filled_accounts: _,
+            migration: _,
             tree: _,
             command_ms: _,
             derived: _,
