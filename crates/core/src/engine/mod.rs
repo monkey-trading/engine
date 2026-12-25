@@ -249,6 +249,10 @@ pub struct Engine {
     /// own it has moved (`merkle::relayout`); `None` once every one has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) relayout: Option<crate::merkle::RelayoutCursor>,
+    /// From `V116`'s activation until its last unit, how far it has written the accounts' count leaves
+    /// (`merkle::counts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) counts_walk: Option<crate::merkle::CountsWalk>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

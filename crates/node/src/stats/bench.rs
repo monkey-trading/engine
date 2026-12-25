@@ -42,7 +42,8 @@ fn engine_with_accounts() -> (Rig, Engine) {
         accounts.insert(key, account);
     }
     state["accounts"] = accounts.into();
-    let engine: Engine = serde_json::from_value(state).expect("benchmark fixture");
+    let mut engine: Engine = serde_json::from_value(state).expect("benchmark fixture");
+    engine.recount_holders();
     (rig, engine)
 }
 

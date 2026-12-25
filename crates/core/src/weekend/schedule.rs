@@ -145,8 +145,7 @@ impl Engine {
                 ));
             }
         }
-        let holders = &self.hot_indexes.as_ref().expect("apply builds derived indexes").holders;
-        if holders.get(&spec.id).is_none_or(|accounts| accounts.is_empty()) {
+        if !self.holds_positions(spec.id) {
             return Ok(());
         }
         for (start, _) in gaps_within(schedule, now, now + NOTICE_MS) {

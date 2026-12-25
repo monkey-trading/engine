@@ -17,7 +17,22 @@ use serde::{Deserialize, Serialize};
 use crate::machine::ReadMode;
 
 mod queue;
-pub use queue::TrackedQueue;
+pub use queue::{Slot, TrackedQueue};
+
+/// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
+/// no claim: an entry of a set it holds only part of, a market's trailing-stop peaks or a pending markout (`witness`).
+/// The live engine holds every entry, so it never panics with one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    Entries,
+    Peaks(crate::types::MarketId),
+    Markout,
+}
+
+/// Ends a step whose witness left out what a unit read.
+pub(crate) fn missing(what: Missing) -> ! {
+    std::panic::panic_any(what)
+}
 
 /// A `BTreeMap` that records the keys of entries handed out for change. It serializes as the map.
 #[derive(Debug, Serialize, Deserialize)]
@@ -31,6 +46,9 @@ pub struct TrackedMap<K: Ord, V> {
     watched: Option<BTreeSet<K>>,
     #[serde(skip)]
     reads: ReadLog,
+    /// The entries a micro-step's witness leaves out, which its length counts (`witness`): zero but in a step.
+    #[serde(skip)]
+    missing: usize,
 }
 
 /// A `BTreeSet` that records the values inserted into it. It serializes as the set.
@@ -42,6 +60,9 @@ pub struct TrackedSet<T: Ord> {
     touched: BTreeSet<T>,
     #[serde(skip)]
     reads: ReadLog,
+    /// The values a micro-step's witness leaves out, which its length counts (`witness`): zero but in a step.
+    #[serde(skip)]
+    missing: usize,
 }
 
 /// The reads of one collection, recorded only between `start` and `take`: each read's mode, the key it names,
@@ -55,7 +76,7 @@ pub(crate) struct ReadLog {
 impl<K: Ord, V> Default for TrackedMap<K, V> {
     /// An empty map.
     fn default() -> Self {
-        Self { map: BTreeMap::new(), touched: BTreeSet::new(), watched: None, reads: ReadLog::default() }
+        Self { map: BTreeMap::new(), touched: BTreeSet::new(), watched: None, reads: ReadLog::default(), missing: 0 }
     }
 }
 
@@ -71,7 +92,7 @@ impl<K: Ord, V> Deref for TrackedMap<K, V> {
 impl<T: Ord> Default for TrackedSet<T> {
     /// An empty set.
     fn default() -> Self {
-        Self { set: BTreeSet::new(), touched: BTreeSet::new(), reads: ReadLog::default() }
+        Self { set: BTreeSet::new(), touched: BTreeSet::new(), reads: ReadLog::default(), missing: 0 }
     }
 }
 
@@ -116,6 +137,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// Every entry for change, recording every key; for maps that stay small, such as markets.
     pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.require_whole();
         self.touched.extend(self.map.keys().cloned());
         if let Some(watched) = &mut self.watched {
             watched.extend(self.map.keys().cloned());
@@ -126,12 +148,30 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// Whether the map is empty, for `skip_serializing_if`.
     pub fn is_empty(&self) -> bool {
         self.reads.record(ReadMode::Len, || None, 0);
-        self.map.is_empty()
+        self.map.is_empty() && self.missing == 0
+    }
+
+    /// Sets how many entries a micro-step's witness leaves out of the map, so its length is the committed one.
+    pub(crate) fn set_missing(&mut self, missing: usize) {
+        self.missing = missing;
+    }
+
+    /// How many entries a micro-step's witness left out of the map.
+    pub(crate) fn missing(&self) -> usize {
+        self.missing
+    }
+
+    /// Ends a step that changes every entry of a map its witness holds only part of.
+    fn require_whole(&self) {
+        if self.missing > 0 {
+            missing(Missing::Entries);
+        }
     }
 
     /// Removes and returns every entry, recording every key.
     pub fn take_all(&mut self) -> BTreeMap<K, V> {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.require_whole();
         self.touched.extend(self.map.keys().cloned());
         if let Some(watched) = &mut self.watched {
             watched.extend(self.map.keys().cloned());
@@ -141,7 +181,8 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
 
     /// Removes and returns the first entry, recording its key.
     pub fn pop_first(&mut self) -> Option<(K, V)> {
-        self.reads.record(ReadMode::First, || None, 1);
+        let first = self.map.first_key_value().map(|(key, _)| key);
+        self.reads.record(ReadMode::First, || first.and_then(key_of), 1);
         let (key, value) = self.map.pop_first()?;
         self.touched.insert(key.clone());
         if let Some(watched) = &mut self.watched {
@@ -184,7 +225,18 @@ impl<T: Ord + Clone + Serialize> TrackedSet<T> {
     /// Whether the set is empty, for omitting inactive protocol state from serialization.
     pub fn is_empty(&self) -> bool {
         self.reads.record(ReadMode::Len, || None, 0);
-        self.set.is_empty()
+        self.set.is_empty() && self.missing == 0
+    }
+
+    /// How many values the set holds.
+    pub fn len(&self) -> usize {
+        self.reads.record(ReadMode::Len, || None, 0);
+        self.set.len() + self.missing
+    }
+
+    /// Sets how many values a micro-step's witness leaves out of the set, so its length is the committed one.
+    pub(crate) fn set_missing(&mut self, missing: usize) {
+        self.missing = missing;
     }
 
     /// Inserts `value`, recording it; returns whether it was new.
@@ -288,19 +340,14 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     /// How many entries the map holds.
     pub fn len(&self) -> usize {
         self.reads.record(ReadMode::Len, || None, 0);
-        self.map.len()
+        self.map.len() + self.missing
     }
 
-    /// The entry with the least key.
+    /// The entry with the least key, recorded with that key.
     pub fn first_key_value(&self) -> Option<(&K, &V)> {
-        self.reads.record(ReadMode::First, || None, 1);
-        self.map.first_key_value()
-    }
-
-    /// The entry with the greatest key.
-    pub fn last_key_value(&self) -> Option<(&K, &V)> {
-        self.reads.record(ReadMode::Last, || None, 1);
-        self.map.last_key_value()
+        let first = self.map.first_key_value();
+        self.reads.record(ReadMode::First, || first.and_then(|(key, _)| key_of(key)), 1);
+        first
     }
 
     /// The map's read log.

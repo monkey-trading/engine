@@ -312,8 +312,10 @@ impl Engine {
                             return Progress::More;
                         }
                     }
+                    // From `V116` the market's leaf counts the holders left, which a step reads in place of the accounts.
                     let state = &self.markets[&market];
-                    let remaining = state.binary_holders.len() as u64;
+                    let counted = self.protocol_version >= ProtocolVersion::V116;
+                    let remaining = if counted { u64::from(state.holders) } else { state.binary_holders.len() as u64 };
                     let spec = state.spec.binary.clone().expect("a due market is a binary");
                     if remaining == 0 {
                         self.markets.remove(&market);
@@ -373,9 +375,14 @@ impl Engine {
     /// Pays `account`, which the holders' index names a holder of `market`, its payout: `yes`'s side wins, or when
     /// `void` it is refunded what it paid. Its row, derived; none for an account that holds nothing there.
     fn pay_holder(&mut self, market: MarketId, account: AccountId, void: bool, yes: bool) -> Option<BinaryPayoutRow> {
+        // The holding is read first: the index may name an account whose holdings a witness left out.
+        let holding = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied();
+        let counted = self.protocol_version >= ProtocolVersion::V116;
         let state = self.markets.get_mut(&market).expect("a due market is listed");
-        state.binary_holders.remove(&account);
-        let holding = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied()?;
+        if state.binary_holders.remove(&account) && counted {
+            state.count_holders(-1);
+        }
+        let holding = holding?;
         // The market's book keeps the holders left, for the house's NAV and the exit.
         state.set_strike_book(state.strike_book().without(&holding));
         let payout = match (void, holding.qty.is_positive(), yes) {

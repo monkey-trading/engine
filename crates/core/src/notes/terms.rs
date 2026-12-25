@@ -117,7 +117,7 @@ impl Engine {
         };
         if notes.claims.is_positive() && worse_for_holders(&notes.terms, terms) {
             // No earlier than the last queued redemption is due, which a request made now waits behind.
-            let queued = notes.queue.last_key_value().map_or(0, |(_, last)| last.due);
+            let queued = notes.queued_before(notes.next_ticket).map_or(0, |last| last.due);
             let applies_at = now.saturating_add(notes.terms.cut_notice_ms).min(MAX_STAMP_MS).max(queued);
             notes.waiting = Some(WaitingTerms { terms: terms.clone(), applies_at });
             events.push(Event::NoteTermsSet(NoteTermsSet { terms: terms.clone(), applies_at: Some(applies_at) }));

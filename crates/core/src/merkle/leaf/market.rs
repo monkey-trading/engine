@@ -16,6 +16,7 @@ use crate::merkle::keccak;
 use crate::merkle::leaf::{json_hash, typed};
 use crate::pre_open::PreOpen;
 use crate::price::{Index, SourceQuote};
+use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
 use crate::weekend::WeekendGap;
 
@@ -34,7 +35,8 @@ pub struct MarketLeaf {
     pub client_cost: Fixed,
     /// keccak-256 of the JSON encoding of the market's spec, venue quotes, open and reduce-only
     /// flags, stress state, from `V12` the index it was last processed at, from `V21` any roll
-    /// state, from `V60` any weekend gap, and from `V112` any pre-open window.
+    /// state, from `V60` any weekend gap, from `V112` any pre-open window, and from `V116` the trailing stops its
+    /// peaks cover and the accounts holding a position in it, its peaks having a leaf of their own.
     pub state_hash: B256,
 }
 
@@ -60,9 +62,17 @@ struct MarketRest<'a> {
     /// Left out while `None`, as it is for every market before `V60`, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     weekend: &'a Option<WeekendGap>,
-    /// Left out while the market holds no trailing stop, as it does before `V96`, so earlier roots stand.
-    #[serde(skip_serializing_if = "TrailPeaks::is_empty")]
-    trail_peaks: &'a TrailPeaks,
+    /// Left out while the market holds no trailing stop, as it does before `V96`, so earlier roots stand, and from
+    /// `V116`, whose leaf of the market's peaks holds them (`merkle::peaks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trail_peaks: Option<&'a TrailPeaks>,
+    /// From `V116`, the trailing stops the market's peaks cover. Left out while zero.
+    #[serde(skip_serializing_if = "is_zero")]
+    trail_stops: u32,
+    /// From `V116`, the accounts holding a position in the market or, in a binary market, its contracts. Left out
+    /// while zero.
+    #[serde(skip_serializing_if = "is_zero")]
+    holders: u32,
     /// Left out while zero, as it is before `V97`, so earlier roots stand.
     #[serde(skip_serializing_if = "Fixed::is_zero")]
     guaranteed_notional: Fixed,
@@ -82,9 +92,15 @@ pub(crate) fn market_rest_schema() -> schemars::Schema {
     schemars::schema_for!(MarketRest<'static>)
 }
 
+/// Whether a count is zero, for the encoding to leave it out.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 impl MarketLeaf {
-    /// The leaf of `market`.
-    pub(crate) fn of(market: &MarketState) -> Self {
+    /// The leaf of `market` under `version`: from `V116` its trailing-stop peaks are in a leaf of their own and its
+    /// leaf counts its stops and holders.
+    pub(crate) fn of(market: &MarketState, version: ProtocolVersion) -> Self {
         // `resting` indexes orders the order leaves hold.
         let MarketState {
             spec,
@@ -109,7 +125,9 @@ impl MarketLeaf {
             // The accounts the account leaves hold it, as the resting orders the order leaves do.
             binary_holders: _,
             pre_open,
+            holders,
         } = market;
+        let own_peaks = version >= ProtocolVersion::V116;
         let rest = MarketRest {
             spec,
             quotes,
@@ -121,7 +139,9 @@ impl MarketLeaf {
             corporate_action_blocked: *corporate_action_blocked,
             last_split_at,
             weekend,
-            trail_peaks,
+            trail_peaks: (!own_peaks && !trail_peaks.is_empty()).then_some(trail_peaks),
+            trail_stops: if own_peaks { trail_peaks.held() } else { 0 },
+            holders: if own_peaks { *holders } else { 0 },
             guaranteed_notional: *guaranteed_notional,
             binary_yes_paid: *binary_yes_paid,
             binary_no_paid: *binary_no_paid,

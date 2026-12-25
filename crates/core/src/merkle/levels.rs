@@ -54,6 +54,19 @@ pub fn levels_hash(levels: &PositionLevels) -> B256 {
     }
 }
 
+/// Whether `levels_hash` binds every field `levels` holds, and no other levels hash the same: a trailing stop is never
+/// guaranteed and carries no premium rate, only a guaranteed stop carries one, and the levels carry their sequence, so
+/// that each form hashes a body of its own length. The engine keeps them so from `V116`, whose activation gives levels
+/// set before `V112` sequence 0. A micro-step's witness refuses any other levels (`witness`).
+pub(crate) fn levels_bound(levels: &PositionLevels) -> bool {
+    let unrated = levels.premium_tenth_bps.is_none();
+    let formed = match levels.trail {
+        Some(_) => !levels.guaranteed && unrated,
+        None => levels.guaranteed || unrated,
+    };
+    formed && levels.sequence.is_some()
+}
+
 impl Engine {
     /// From `V79`, the levels leaves of `positions`, the positions changed since the last root, by key,
     /// with each position's levels, `None` for one without: whatever changes levels records their

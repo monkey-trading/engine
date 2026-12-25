@@ -679,4 +679,13 @@ pub enum ProtocolVersion {
     /// reopening's triggered fill attaches take their turn among the reopening's closes. A market's stress move window
     /// holds at most 12 buckets, its oldest two merging past them, so a window lengthened by notice stays bounded.
     V115,
+    /// A micro-step's complete witness (`witness`): each account's resting orders, pending markouts and open bet
+    /// holdings are counted in a leaf of its own (kind 44), the remaining-state leaf names the listed markets, the
+    /// size of each set a command counts or tests for emptiness and the entries of the collections `V114` moved into
+    /// leaves of their own but the reversed deposits, a market's leaf counts the accounts
+    /// holding a position in it or, in a binary market, its contracts, which a test of the market for positions and a
+    /// settlement's count of the holders left read, and a market's trailing-stop peaks move to a leaf of their own
+    /// (kind 50). The activation gives levels set before `V112` sequence 0, so every levels' leaf hashes one form of
+    /// them, and writes the count leaf of each account with orders, markouts or bets, one account a unit.
+    V116,
 }

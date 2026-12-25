@@ -85,6 +85,10 @@ const MAX_BATCH: usize = 1024;
 const SHUTDOWN_CAPTURE_WAIT: Duration = Duration::from_secs(5);
 
 pub struct Sequencer {
+    /// Test-only: the newest version the node activates on its own, below its operator's (`required::latest_for`), so
+    /// a test holds a log before the latest and activates it on a populated book.
+    #[cfg(test)]
+    pub(crate) activates_up_to: Option<ProtocolVersion>,
     legacy_deposits: BTreeMap<String, LegacyDeposit>,
     legacy_approvals: legacy::Approvals,
     legacy_authorizations: legacy::Authorizations,

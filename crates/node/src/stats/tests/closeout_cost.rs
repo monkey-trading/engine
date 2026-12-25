@@ -51,7 +51,9 @@ fn engine_with_every_launch_market() -> Engine {
     let level = flat.params().expect("dev genesis sets parameters").closeout_level_bps;
     let balance = margin.mul_bps(level) + Fixed::from_int(30_000);
     state["accounts"][TRADER.to_string()]["balance"] = serde_json::json!(balance);
-    serde_json::from_value(state).expect("the fixture")
+    let mut engine: Engine = serde_json::from_value(state).expect("the fixture");
+    engine.recount_holders();
+    engine
 }
 
 #[test]

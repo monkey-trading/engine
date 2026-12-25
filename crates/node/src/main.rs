@@ -109,6 +109,8 @@ enum Cmd {
         /// holds and its entry's digest, each checkpoint to its root; print each command's units and largest read.
         #[arg(long)]
         micro_steps: bool,
+        #[arg(long, requires = "micro_steps", help = "With --micro-steps, each unit again from a pruned witness")]
+        witness: bool,
         /// Threads that check command seals ahead of the replay with `--every-seal`, each range's with `--snapshots`;
         /// one per core when unset.
         #[arg(long, requires = "every_seal")]
@@ -309,6 +311,7 @@ fn main() -> anyhow::Result<()> {
             root,
             every_seal,
             micro_steps,
+            witness,
             replay_workers,
             snapshots,
             jobs,
@@ -398,7 +401,7 @@ fn main() -> anyhow::Result<()> {
                 source.as_ref().map(|source| source.path()),
             )?;
             if micro_steps {
-                engine_node::micro_steps::run(log.path())?;
+                engine_node::micro_steps::run(log.path(), witness)?;
             }
             Ok(())
         }

@@ -9,7 +9,7 @@ use std::ops::{Deref, DerefMut, Index, IndexMut};
 use serde::{Deserialize, Serialize};
 
 use crate::machine::ReadMode;
-use crate::tracked::ReadLog;
+use crate::tracked::{Missing, ReadLog, missing};
 
 /// A `VecDeque` whose reads are recorded while a micro-step records them. It serializes as the queue.
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,29 +48,51 @@ impl<T> DerefMut for TrackedQueue<T> {
     }
 }
 
-impl<T> TrackedQueue<T> {
+/// An entry of a queue a micro-step's witness may leave out, keeping its place (`witness`).
+pub trait Slot {
+    /// Whether the witness left this place empty.
+    fn elided(&self) -> bool;
+}
+
+/// Ends a step that reads a place its witness left empty.
+fn held<T: Slot>(entry: Option<&T>) -> Option<&T> {
+    if entry.is_some_and(Slot::elided) {
+        missing(Missing::Markout);
+    }
+    entry
+}
+
+impl<T: Slot> TrackedQueue<T> {
     /// The entry at the front.
     pub fn front(&self) -> Option<&T> {
         self.record(ReadMode::First, (!self.queue.is_empty()).then_some(0));
-        self.queue.front()
+        held(self.queue.front())
     }
 
     /// The entry at the back.
     pub fn back(&self) -> Option<&T> {
         self.record(ReadMode::Last, self.queue.len().checked_sub(1));
-        self.queue.back()
+        held(self.queue.back())
     }
 
     /// The entry at `position`.
     pub fn get(&self, position: usize) -> Option<&T> {
         self.record(ReadMode::Key, Some(position));
-        self.queue.get(position)
+        held(self.queue.get(position))
     }
 
     /// The entry at `position`, for change.
     pub fn get_mut(&mut self, position: usize) -> Option<&mut T> {
         self.record(ReadMode::Key, Some(position));
+        held(self.queue.get(position));
         self.queue.get_mut(position)
+    }
+
+    /// Whether every place holds its entry, so a read of all of them reads no place a witness left empty.
+    fn require_whole(&self) {
+        if self.queue.iter().any(Slot::elided) {
+            missing(Missing::Markout);
+        }
     }
 
     /// How many entries the queue holds.
@@ -82,12 +104,14 @@ impl<T> TrackedQueue<T> {
     /// Every entry, front to back.
     pub fn iter(&self) -> Iter<'_, T> {
         self.reads.record(ReadMode::Iteration, || None, self.queue.len());
+        self.require_whole();
         self.queue.iter()
     }
 
     /// Takes the entry at the front.
     pub fn pop_front(&mut self) -> Option<T> {
         self.record(ReadMode::First, (!self.queue.is_empty()).then_some(0));
+        held(self.queue.front());
         let taken = self.queue.pop_front()?;
         self.front_place = self.front_place.wrapping_add(1);
         Some(taken)
@@ -96,20 +120,29 @@ impl<T> TrackedQueue<T> {
     /// Takes the entry at the back.
     pub fn pop_back(&mut self) -> Option<T> {
         self.record(ReadMode::Last, self.queue.len().checked_sub(1));
+        held(self.queue.back());
         self.queue.pop_back()
-    }
-
-    /// Puts `entry` back at the front, the place before the front's.
-    pub fn push_front(&mut self, entry: T) {
-        self.queue.push_front(entry);
-        self.front_place = self.front_place.wrapping_sub(1);
     }
 
     /// Where the first entry for which `pred` is false sits, the entries before it all true: a search that reads the
     /// queue.
     pub fn partition_point(&self, pred: impl FnMut(&T) -> bool) -> usize {
         self.reads.record(ReadMode::Iteration, || None, self.queue.len());
+        self.require_whole();
         self.queue.partition_point(pred)
+    }
+}
+
+impl<T> TrackedQueue<T> {
+    /// A queue of `queue`'s entries, as a micro-step's witness gives them, its front at place 0.
+    pub(crate) fn from_queue(queue: VecDeque<T>) -> Self {
+        Self { queue, reads: ReadLog::default(), front_place: 0 }
+    }
+
+    /// Puts `entry` back at the front, the place before the front's.
+    pub fn push_front(&mut self, entry: T) {
+        self.queue.push_front(entry);
+        self.front_place = self.front_place.wrapping_sub(1);
     }
 
     /// The queue's read log.
@@ -125,7 +158,7 @@ impl<T> TrackedQueue<T> {
     }
 }
 
-impl<T> Index<usize> for TrackedQueue<T> {
+impl<T: Slot> Index<usize> for TrackedQueue<T> {
     type Output = T;
 
     /// The entry at `position`, which the queue holds.
@@ -134,7 +167,7 @@ impl<T> Index<usize> for TrackedQueue<T> {
     }
 }
 
-impl<T> IndexMut<usize> for TrackedQueue<T> {
+impl<T: Slot> IndexMut<usize> for TrackedQueue<T> {
     /// The entry at `position`, which the queue holds, for change.
     fn index_mut(&mut self, position: usize) -> &mut T {
         self.get_mut(position).expect("a position in the queue")
@@ -144,6 +177,12 @@ impl<T> IndexMut<usize> for TrackedQueue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Slot for u32 {
+        fn elided(&self) -> bool {
+            false
+        }
+    }
 
     #[test]
     fn reads_are_recorded_by_mode_only_while_the_log_is_on() {

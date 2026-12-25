@@ -229,6 +229,7 @@ impl Engine {
     /// Attaches `account`'s trail of `bps` in `market` to the record prices at `mid`.
     fn attach_trail(&mut self, account: AccountId, market: MarketId, long: bool, bps: i64, mid: Fixed) -> Trail {
         let merged = self.markets.get_mut(&market).expect("a trail's market exists").trail_peaks.attach(long, mid);
+        self.record_peaks(market);
         let ceiling = self.close_spread_ceiling(market);
         if let Some(indexes) = self.hot_indexes.as_mut() {
             let best = self.markets[&market].trail_peaks.best(long, merged.seq).expect("attached above");
@@ -247,6 +248,7 @@ impl Engine {
             .expect("a trail's market exists")
             .trail_peaks
             .release(trail.long, trail.since);
+        self.record_peaks(market);
         if let (Some(seq), Some(indexes)) = (released, self.hot_indexes.as_mut()) {
             indexes.levels.trails.remove(market, trail.long, seq, (trail.bps, account));
         }
@@ -273,6 +275,9 @@ impl Engine {
         let ceiling = self.close_spread_ceiling(market);
         for long in sides {
             let moved = self.markets.get_mut(&market).expect("checked above").trail_peaks.observe(long, mid);
+            if moved.is_some() {
+                self.record_peaks(market);
+            }
             if let (Some(merged), Some(indexes)) = (moved, self.hot_indexes.as_mut()) {
                 indexes.levels.trails.merge(market, long, ceiling, &merged, mid);
             }

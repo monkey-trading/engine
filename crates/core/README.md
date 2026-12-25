@@ -40,6 +40,10 @@ The other entry points are on `Engine` too:
   committed machine state: the state the root commits and a `Continuation` holding everything else a later unit
   reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
   `apply` runs the same units, all in one call.
+- `witness::Witness::step` runs one unit from a witness instead of the whole state. A witness is the part of the
+  state that the unit reads for the addresses the two sides of a dispute list. It comes with the part of the state
+  tree that proves it against the claim's root. The step checks the witness, runs the unit and gives the claim
+  after it. `witness::Builder` builds a witness from a whole engine.
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under
@@ -74,7 +78,7 @@ server against a root without trusting the server.
 | Funds and access | `funds`, `financing/`, `deposits/`, `withdrawal`, `access/`, `auth`, `eip712`, `hybrid`, `session_keys`, `sub_accounts` | Deposits, overnight financing and the root over each account's charges, withdrawals and their queue, eligibility and screening, signed requests, the ML-DSA-65 half of the operator's signature, and session keys, and sub-accounts with the transfers between an owner's accounts and the volume tier, toxicity score and emissions they share with it |
 | Operator and governance | `admin/`, `operator_bounds/`, `listing_bounds/`, `notice/`, `governance/`, `election`, `turns/`, `operator_faults`, `protocol/` | Operator instructions and the bounds on them, notices, votes, the elected operator, daily turns, fault penalties and protocol versions |
 | MONKEY and house capital | `emissions`, `staking/`, `inputs`, `awards`, `carry/`, `notes/` | MONKEY emissions, the USDC distributions to stakers and the slashes that lower their stakes, the records of the events the staking contract and the registry count, the bug bounty awards each distribution pays first, the genesis that carries them from another log, and senior notes, outside capital lent to the house ahead of the stakers' equity |
-| State tree | `merkle/`, `tracked`, `fixed/`, `bounds/` | The state tree in versions that a node can feed in parts, its proofs, change tracking for the root, fixed-point arithmetic, with `exp`, `ln` and the normal distribution at a wider scale, and the caps on every collection and string a listing, the parameters, a vote or a command carries, which keep each leaf's encoding bounded |
+| State tree | `merkle/`, `tracked`, `witness/`, `fixed/`, `bounds/` | The state tree in versions that a node can feed in parts, its proofs, change tracking for the root, a step's witness with the class of each kind of leaf it reads, fixed-point arithmetic, with `exp`, `ln` and the normal distribution at a wider scale, and the caps on every collection and string a listing, the parameters, a vote or a command carries, which keep each leaf's encoding bounded |
 
 Each module's own documentation describes how it works. Protocol tests are in `tests/`, grouped
 by area, with the shared harness in `tests/common/`. `tests/reference/` holds one reference log per

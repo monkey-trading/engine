@@ -8,6 +8,7 @@
 //! the leaf writes the engine's changes make (`Engine::take_root_delta`, `Engine::commit_inputs`).
 
 mod arena;
+mod part;
 mod proofs;
 mod trie;
 pub(crate) mod value;

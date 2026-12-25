@@ -162,3 +162,4 @@ pub mod types;
 pub mod volume_tier;
 pub mod weekend;
 pub mod withdrawal;
+pub mod witness;

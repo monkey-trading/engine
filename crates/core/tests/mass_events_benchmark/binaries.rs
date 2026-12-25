@@ -72,7 +72,7 @@ fn priced_to_expiry(accounts: usize, holdings: usize) -> (Harness, Millis, usize
     (h, expiry, strikes)
 }
 
-fn mass_binary_settlement_measured() {
+pub(crate) fn mass_binary_settlement_measured() {
     let accounts = accounts();
     let holdings = holdings(accounts);
     let (mut h, expiry, strikes) = priced_to_expiry(accounts, holdings);

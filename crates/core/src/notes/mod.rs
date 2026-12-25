@@ -120,6 +120,23 @@ pub struct SeniorNotes {
     pub(crate) queue: TrackedMap<u64, NoteRedemption>,
 }
 
+impl SeniorNotes {
+    /// The redemption queued under the ticket before `ticket`: the queue's last while `ticket` is the next, since the
+    /// queue is paid from its head alone and so runs without a gap to the ticket before the next. Read by its ticket,
+    /// a step's witness gives only that redemption (`witness`).
+    pub(crate) fn queued_before(&self, ticket: u64) -> Option<&NoteRedemption> {
+        self.queue.get(&ticket.checked_sub(1)?)
+    }
+
+    /// The ticket at the queue's head, the next to pay, while it holds any: as many tickets before the next as the queue
+    /// holds, since it runs without a gap. Read by its ticket and the queue's size, a step's witness gives only it.
+    pub(crate) fn queue_head(&self) -> Option<u64> {
+        let held = self.queue.len() as u64;
+        // Each queued ticket is one before the next.
+        (held > 0).then(|| self.next_ticket.checked_sub(held).expect("a queue holds tickets before the next"))
+    }
+}
+
 /// One account's notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
