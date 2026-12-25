@@ -122,7 +122,7 @@ packages pull_request "engine-core" "" crates/core/tests/toxicity.rs
 case_ pull_request "$node_code" crates/node/src/stats/tests/closeout_cost.rs
 # A test-only helper an ignored scenario test reaches runs that scenario.
 case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/resting_bench.rs
-case_ pull_request "$node_code daily_rotation scenario_tests vault_deposits attestation_verifier" \
+case_ pull_request "$node_code daily_rotation scenario_tests vault_deposits attestation_verifier recovery_scale" \
   crates/node/src/api/serve_tests.rs
 case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/node/recovery/history_tests.rs
 # A test file that a scenario script or a CI step runs by name runs that job.
@@ -240,13 +240,15 @@ case_ pull_request \
   crates/core/examples/sign_request.rs
 case_ pull_request "$core_tests scenario_tests engine_node test_rest" crates/core/tests/fixtures/binary_params.json
 case_ pull_request "$node_code log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
-each pull_request "$node_code vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
+case_ pull_request "$node_code vault_deposits $api" crates/node/src/limits/mod.rs
 case_ pull_request "$node_code $api" crates/node/src/tls/mod.rs
 case_ pull_request "$node_code attestation_verifier $api ct_watch snapshot_restart vault_deposits watch engine_build" \
   crates/node/src/api/attestation.rs
 case_ pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
   crates/node/src/api/stream/mod.rs
-case_ pull_request "$node_code recovery_scale $api" crates/node/src/api/stream/backfill.rs
+# The stream's modules run what its handler runs.
+each pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
+  crates/node/src/api/stream/backfill.rs crates/node/src/api/stream/start.rs crates/node/src/api/stream/quotes/mod.rs
 # The harness runs the short-turns job too, whose binary, run only under its feature, compiles and runs from it.
 each pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
   crates/core/tests/common/mod.rs crates/core/tests/common/versions.rs crates/core/tests/common/launch_book/build.rs
@@ -271,8 +273,10 @@ each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snaps
   engine_build" crates/node/src/stats/mod.rs crates/node/src/metrics/latency.rs crates/node/src/storage/watch.rs
 case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
   venue_load engine_build" crates/node/src/monitor/mod.rs
-case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
-  venue_load vault_deposits engine_build" crates/node/src/metrics/mod.rs
+# A metric a scenario scrapes runs that scenario where it is registered and served.
+each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
+  venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build" crates/node/src/metrics/mod.rs \
+  crates/node/src/metrics/listener.rs
 case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
 case_ pull_request \
   "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
@@ -295,13 +299,13 @@ for launch_input in config/production-genesis.toml research/cap-calibration/data
   case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
   packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
 done
-
-each pull_request "$node_code node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
+each pull_request "$node_code node_load soak recovery_scale scenario_tests" crates/node/src/load_scenario/mod.rs \
   crates/node/src/load_scenario/generator/traders.rs
 case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/sequencer/seeded.rs
-each pull_request "$node_code recovery_scale soak scenario_tests" crates/node/src/sequencer/recovery_scale/mod.rs \
+each pull_request "$node_code recovery_scale soak scenario_tests node_load" crates/node/src/sequencer/recovery_scale/mod.rs \
   crates/node/src/sequencer/recovery_scale/flow.rs
-case_ pull_request "$node_input node_load soak vault_deposits venue_load recovery_scale" ops/runbooks/production-node.toml
+case_ pull_request "$node_input node_load soak vault_deposits venue_load recovery_scale scenario_tests" \
+  ops/runbooks/production-node.toml
 case_ pull_request "$lanes vault_deposits scenario_tests node_load soak recovery_scale" ops/runbooks/production-deployment.toml
 each pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
 case_ pull_request "$node_code attestation_verifier" crates/node/src/verify/tests/mod.rs

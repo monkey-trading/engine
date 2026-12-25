@@ -207,6 +207,9 @@ TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
 MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[A-Za-z_][A-Za-z0-9_]*)")
 # A scenario script another runs or sources, and an example a script builds or runs, with its crate.
 SCRIPT_NAME = re.compile(r"scripts/(dev-[a-z0-9-]+\.(?:sh|py))")
+# A metric name a script greps, after the registry's prefix, and the suffixes the registry adds to a name.
+METRIC = re.compile(r"(?<![\w])engine_([a-z][a-z0-9_]*)")
+METRIC_SUFFIXES = ("_total", "_bucket", "_sum", "_count", "_seconds")
 # An API route the node declares, with its handlers, and a request a script makes.
 ROUTE = re.compile(r'\.route\(\s*"(/v1/[^"]*)"\s*,\s*(.*?)\)\s*$', re.M)
 REQUEST = re.compile(r"/v1/[A-Za-z0-9_/{}.$()-]*")
@@ -740,7 +743,7 @@ class RepositoryTest(unittest.TestCase):
         # it reaches only through other code is left to the full runs, as the families say.
         for source, areas, name, start in self.ignored_tests():
             for called in self.called(start):
-                if not TEST_ONLY.search(called):
+                if not self.is_test_only(called):
                     self.assert_runs(called, areas, source=source, name=name, start=start)
 
     def ignored_tests(self):
@@ -793,14 +796,33 @@ class RepositoryTest(unittest.TestCase):
         seen, stack = set(), [file]
         if "/src/" in file:
             stack += [other for other in self.tracked if other.startswith(beside) and other.endswith(".rs")
-                      and TEST_ONLY.search(other)]
+                      and self.is_test_only(other)]
         while stack:
             path = stack.pop()
             if path in seen:
                 continue
             seen.add(path)
-            stack += [called for called in self.called(path) if TEST_ONLY.search(called)]
+            stack += [called for called in self.called(path) if self.is_test_only(called)]
         return sorted(seen)
+
+    def is_test_only(self, path):
+        """Whether `path` compiles under `cfg(test)` alone: by the repository's names for test-only modules, or by its
+        parent declaring it under `#[cfg(test)]`."""
+        if TEST_ONLY.search(path):
+            return True
+        if "/src/" not in path:
+            return False
+        module = module_of(path)
+        if not module:
+            return False
+        crate = path.split("/src/")[0] + "/src"
+        parent = self.module_file(crate, module[:-1]) if len(module) > 1 else next(
+            (f"{crate}/{root}" for root in ("lib.rs", "main.rs") if f"{crate}/{root}" in self.tracked), None)
+        if parent is None or parent == path:
+            return False
+        text = (ci_areas.ROOT / parent).read_text()
+        declared = rf"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod {module[-1]};"
+        return bool(re.search(declared, text))
 
     def module_file(self, crate, segments):
         """The deepest tracked module file a path's leading segments name in `crate`."""
@@ -817,7 +839,7 @@ class RepositoryTest(unittest.TestCase):
         return 0, None
 
     def reads(self, path):
-        """The tracked paths outside every member that `path` names as a file it reads."""
+        """Every tracked path `path` names as a file it reads."""
         text = (ci_areas.ROOT / path).read_text()
         member = self.workspace.member_of(path)
         directory = self.workspace.dirs[member]
@@ -901,9 +923,22 @@ class RepositoryTest(unittest.TestCase):
             found.append((script, areas, "\n".join(texts)))
         return found
 
+    def children(self, path):
+        """The modules a directory module's file declares below it, but those that compile under `cfg(test)` alone,
+        with theirs."""
+        if not path.endswith("/mod.rs"):
+            return set()
+        directory = path[:-len("mod.rs")]
+        found = set()
+        for name in re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);", (ci_areas.ROOT / path).read_text(), re.M):
+            for child in (f"{directory}{name}.rs", f"{directory}{name}/mod.rs"):
+                if child in self.tracked and not self.is_test_only(child):
+                    found |= {child} | self.children(child)
+        return found
+
     def routes(self):
-        """(pattern, route, handler files) for every `/v1` route the node declares, a handler named bare being the
-        route file's own or a child's it imports."""
+        """(pattern, route, handler files) for every `/v1` route the node declares: the module of each handler with
+        the modules it declares below it, a handler named bare being the route file's own or a child's it imports."""
         routes = []
         for path in sorted(self.tracked):
             if path.startswith("crates/node/src/api/") and path.endswith(".rs") and not TEST_ONLY.search(path):
@@ -913,9 +948,11 @@ class RepositoryTest(unittest.TestCase):
                                if first not in ("axum", "routing")]
                     for name in re.findall(r"\b(?:get|post|put|delete)\((\w+)\)", handler):
                         modules += re.findall(rf"\buse (?:self::)?(\w+)::(?:\{{[^}}]*\b{name}\b|{name}\b)", text)
-                    files = {file for module in modules for file in (f"crates/node/src/api/{module}.rs",
-                                                                     f"crates/node/src/api/{module}/mod.rs")
-                             if file in self.tracked} or {path}
+                    handlers = {file for module in modules for file in (f"crates/node/src/api/{module}.rs",
+                                                                        f"crates/node/src/api/{module}/mod.rs")
+                                if file in self.tracked}
+                    # A handler module's own children are its code too; the router's are other routes'.
+                    files = handlers | {child for file in handlers for child in self.children(file)} or {path}
                     routes.append((re.compile("^" + re.sub(r"\{[^}]+\}", "[^/]+", route) + "$"), route, files))
         return routes
 
@@ -926,7 +963,7 @@ class RepositoryTest(unittest.TestCase):
             request = re.sub(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w+|\{[^}]*\}", "X", raw.split("?")[0])
             for pattern, route, files in routes:
                 if pattern.match(request) or (request.endswith("/") and route.startswith(request)):
-                    for file in files:
+                    for file in sorted(files):
                         self.assert_runs(file, areas, route=route, **context)
 
     def test_every_route_a_scenario_requests_runs_that_scenario(self):
@@ -940,6 +977,28 @@ class RepositoryTest(unittest.TestCase):
             for helper in self.reach_test_only(start):
                 self.assert_requests_run((ci_areas.ROOT / helper).read_text(), areas, routes, source=source,
                                          helper=helper)
+
+    def test_every_metric_a_scenario_scrapes_runs_that_scenario(self):
+        # A script that scrapes `/metrics` reads each `engine_` name it greps from the file that registers it, and the
+        # metrics from the file that serves the route.
+        code = {path: (ci_areas.ROOT / path).read_text() for path in self.tracked
+                if path.startswith("crates/node/src/") and path.endswith(".rs") and not self.is_test_only(path)}
+        listeners = [path for path, text in code.items() if '.route("/metrics"' in text]
+        self.assertTrue(listeners)
+        crates = {name.replace("engine-", "").replace("-", "_") for name in self.workspace.dirs}
+        for script, areas, text in self.scenario_scripts():
+            if "/metrics" not in text:
+                continue
+            for path in listeners:
+                self.assert_runs(path, areas, source=script)
+            for name in sorted(set(METRIC.findall(text)) - crates):
+                stems = {name, *(name[:-len(suffix)] for suffix in METRIC_SUFFIXES if name.endswith(suffix))}
+                found = [path for path, body in code.items() for literal in re.findall(r'"([a-z0-9_]+)"', body)
+                         if literal in stems or (name.endswith("_") and literal.startswith(name))]
+                with self.subTest(source=script, metric=f"engine_{name}"):
+                    self.assertTrue(found)
+                for path in sorted(set(found)):
+                    self.assert_runs(path, areas, source=script, metric=f"engine_{name}")
 
     def test_every_example_a_scenario_runs_runs_that_scenario(self):
         # A script's `--example` builds, and those of the scripts it runs or sources.

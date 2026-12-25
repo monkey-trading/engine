@@ -2203,8 +2203,10 @@ an index: load only the rule whose hint matches the current action.
   engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name (or by a prefix
   or module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
   reaches (through `crate::` and `super::` paths and the modules beside it), the files outside the crates those read,
-  and the family code its own file calls; an example a scenario script builds, and the file of the handler of each API
-  route a scenario requests, from its scripts or from its ignored tests and their helpers, run that scenario; and a file
+  and the family code its own file calls (a test-only helper by its name or by a `#[cfg(test)]` declaration); an example
+  a scenario script builds, the file of the handler of each API route a scenario requests, from its scripts or from its
+  ignored tests and their helpers, with the modules the handler's module declares below it, and the files that register
+  and serve each `engine_` metric a scenario script scrapes, run that scenario; and a file
   an integration test a CI step runs with `--ignored` or under a feature compiles (its own files, its `#[path]` modules
   and the whole harness) or reads (from those and the harness modules it can run: the root, what it names or takes
   through re-exports, the modules implementing the root's types and the siblings those name) runs that step's job; a test holds the table to

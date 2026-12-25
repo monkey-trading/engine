@@ -268,7 +268,7 @@ areas = ["@feeds", "scenario_tests", "recovery_scale"]
 paths = [
   "crates/node/src/api/serve_tests.rs", "crates/node/src/api/tests.rs", "crates/node/src/sequencer/margin_tests.rs",
 ]
-areas = ["daily_rotation", "scenario_tests", "vault_deposits", "attestation_verifier"]
+areas = ["daily_rotation", "scenario_tests", "vault_deposits", "attestation_verifier", "recovery_scale"]
 
 [[rules]]
 paths = ["crates/node/src/node/paired_tests/harness.rs"]
@@ -320,6 +320,11 @@ paths = [
 areas = ["scenario_tests"]
 
 [[rules]]
+# The archive's bucket stand-in, which the load and recovery scenarios' nodes archive to.
+paths = ["crates/node/src/archive/stand_in.rs"]
+areas = ["scenario_tests", "soak", "node_load", "recovery_scale"]
+
+[[rules]]
 # The archive's readers, which every standby, member and handover backfill reads through, and the window's restore and
 # history start, which a start reads through.
 paths = [
@@ -361,9 +366,9 @@ areas = ["scenario_tests"]
 
 [[rules]]
 # The node load scenario drives the node it assembles from the sequencer, feeds and API; it and the mass-event
-# benchmarks seed a sequencer with the launch book.
+# benchmarks seed a sequencer with the launch book, and the snapshot scenarios start nodes on it.
 paths = ["crates/node/src/load_scenario/*"]
-areas = ["node_load", "soak", "recovery_scale"]
+areas = ["node_load", "soak", "recovery_scale", "scenario_tests"]
 
 [[rules]]
 paths = ["crates/node/src/sequencer/seeded.rs"]
@@ -386,11 +391,11 @@ areas = ["scenario_tests", "recovery_scale", "soak"]
 # The recovery scenario writes a long log on the launch book and recovers, replicates and hands it over; the snapshot
 # scenarios build on its flow, orders, restarts and handovers.
 paths = ["crates/node/src/sequencer/recovery_scale/*"]
-areas = ["recovery_scale", "soak", "scenario_tests"]
+areas = ["recovery_scale", "soak", "scenario_tests", "node_load"]
 
 [[rules]]
 paths = ["crates/node/src/api/admin_tests*", "crates/node/src/sequencer/fixture_tests.rs"]
-areas = ["scenario_tests", "vault_deposits", "attestation_verifier", "daily_rotation"]
+areas = ["scenario_tests", "vault_deposits", "attestation_verifier", "daily_rotation", "recovery_scale"]
 
 [[rules]]
 paths = ["crates/node/src/checkpoints/scenario*", "crates/node/src/checkpoints/tests*"]
@@ -604,7 +609,8 @@ paths = ["crates/node/src/api/sub_accounts.rs"]
 areas = ["@api", "vault_deposits"]
 
 [[rules]]
-paths = ["crates/node/src/api/stream/mod.rs"]
+# The stream, with the modules its handler takes a subscription's start, frames and quotes from.
+paths = ["crates/node/src/api/stream/*"]
 areas = ["@api", "attestation_verifier", "daily_rotation", "recovery_scale", "short_turns", "vault_deposits"]
 
 [[rules]]
@@ -636,10 +642,11 @@ areas = [
 ]
 
 [[rules]]
-paths = ["crates/node/src/metrics/mod.rs"]
+# The metrics and their listener, which the scenarios that scrape `/metrics` read.
+paths = ["crates/node/src/metrics/mod.rs", "crates/node/src/metrics/listener.rs"]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
-  "venue_load", "vault_deposits",
+  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets",
 ]
 
 [[rules]]
@@ -739,13 +746,8 @@ areas = ["vault_deposits", "scenario_tests", "snapshot_restart", "@api"]
 
 [[rules]]
 # The API: its routes, stream, TLS and limits.
-paths = ["crates/node/src/api/stream/quotes/*", "crates/node/src/limits/*"]
+paths = ["crates/node/src/limits/*"]
 areas = ["@api", "vault_deposits"]
-
-[[rules]]
-# The stream's backfill, which the recovery scenario's history catch-up reads the log through.
-paths = ["crates/node/src/api/stream/backfill.rs"]
-areas = ["@api", "recovery_scale"]
 
 [[rules]]
 paths = ["crates/node/src/api/*", "crates/node/src/tls/*"]
@@ -767,6 +769,22 @@ areas = ["production_secrets"]
 # The verifier's CLI, the collateral it relays and the CT watcher's checks.
 paths = ["crates/node/src/verify/*"]
 areas = ["attestation_verifier", "wasm_verifier", "signed_api", "dashboard_data", "ct_watch"]
+
+[[rules]]
+# The history index's test inspection, which the Anvil scenarios read the index through.
+paths = ["crates/node/src/history/runtime/inspect.rs"]
+areas = [
+  "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
+  "daily_rotation", "vault_deposits",
+]
+
+[[rules]]
+# The stores' layout, which the CT watcher's scenario lays its data out by.
+paths = ["crates/node/src/storage/layout.rs"]
+areas = [
+  "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
+  "ct_watch",
+]
 
 [[rules]]
 # Stats, history and metrics, and the node watching itself.
@@ -843,7 +861,7 @@ areas = ["vault_deposits", "scenario_tests", "node_load", "soak", "recovery_scal
 # The node load scenario's connections, limits and screening slots are the template's, the venue load scenario runs
 # the feeds at its timings, the recovery scenario reads it, and the launch values scenario reads its ticker.
 paths = ["ops/runbooks/production-node.toml"]
-areas = ["node_load", "soak", "vault_deposits", "venue_load", "recovery_scale"]
+areas = ["node_load", "soak", "vault_deposits", "venue_load", "recovery_scale", "scenario_tests"]
 
 [[rules]]
 paths = ["ops/runbooks/*.md"]
