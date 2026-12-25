@@ -272,7 +272,7 @@ for launch_input in config/production-genesis.toml research/cap-calibration/data
   case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
   packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
 done
-case_ pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale" \
+case_ pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
   crates/core/tests/common/launch_book/build.rs
 each pull_request "$node_code node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
   crates/node/src/load_scenario/generator/traders.rs

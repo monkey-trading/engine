@@ -200,21 +200,20 @@ UNCHECKED = {"contracts/out", "."}
 CONTRACT_READ = re.compile(r'"/?\.\./(crates/[A-Za-z0-9_./-]+)"')
 # A test's module path, and a bare test name a CI step passes to `cargo test` after `--`.
 TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
-BARE_TEST = re.compile(r"(?<= )([a-z]+(?:_[a-z0-9]+){3,})(?= |$)")
 
 
 # A path from the crate's root or up from the current module, `crate::` or one `super::` a level, to an item, a group
 # of items in braces, or every item of a module.
-MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[a-z_][a-z0-9_]*)")
+MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[A-Za-z_][A-Za-z0-9_]*)")
 # A scenario script another runs or sources, and an example a script builds or runs, with its crate.
 SCRIPT_NAME = re.compile(r"scripts/(dev-[a-z0-9-]+\.sh)")
 EXAMPLE = re.compile(r"-p (engine-[a-z-]+)[^\n]*?--example (\w+)")
 # Module paths a script names that are no test: an item a scenario test reads, named in a message.
 NOT_TESTS = {"engine_core::inputs::InputRecord"}
+# A test binary that compiles only under a feature.
+FEATURE_GATED = re.compile(r"^#!\[cfg\(feature", re.M)
 # The flag that makes `cargo test` run ignored tests.
 IGNORED = re.compile(r"--(?:include-)?ignored\b")
-# A shell line that sets a variable whose name says test, as a script names the test it then runs.
-TEST_VARIABLE = re.compile(r"\s*(?:local\s+)?\w*test\w*=")
 # The turn length and the times the short-turns build derives from it.
 TURN_LENGTH = re.compile(r"\b(TURN_MS|DRAW_LEAD_MS|SET_NOTICE_MS|BOUNDARY_OFFSET_MS)\b|turns::boundary")
 # A file that compiles under `cfg(test)` alone, by the repository's names for test-only modules.
@@ -233,12 +232,48 @@ def module_paths(text, module):
         elif last.startswith("{"):
             found.append(prefix)
             for item in last[1:-1].split(","):
-                head = re.match(r"\s*([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*)", item)
+                head = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)", item)
                 if head:
                     found.append(prefix + [part for part in head[1].split("::") if part != "self"])
         else:
             found.append([*prefix, last])
     return [segments for segments in found if segments]
+
+
+def rust_tests(text):
+    """(inline modules, name) for every function with a test attribute in Rust source, by its braces outside strings,
+    characters and comments."""
+    tests, stack, depth, pending, attribute = set(), [], 0, None, False
+    tokens = re.finditer(r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|'
+                         r'#\[[^\]]*test[^\]]*\]|\bmod\s+(\w+)\s*\{|\bfn\s+(\w+)|[{}]', text, re.S)
+    for token in tokens:
+        word = token[0]
+        if word.startswith(("//", "/*", '"', 'r"', "r#", 'b"', "'")):
+            continue
+        if word.startswith("#["):
+            attribute = True
+        elif token[2]:
+            stack.append((token[2], depth))
+            depth += 1
+        elif token[3]:
+            if attribute:
+                tests.add((tuple(name for name, _ in stack), token[3]))
+            attribute = False
+        elif word == "{":
+            depth += 1
+        elif word == "}":
+            depth -= 1
+            if stack and stack[-1][1] == depth:
+                stack.pop()
+    return tests
+
+
+def harness_modules(text):
+    """The modules of the integration tests' shared harness, `common`, that `text` names by a path or in a group."""
+    modules = set(re.findall(r"\bcommon::([a-z_]\w*)::", text))
+    for group in re.findall(r"\bcommon::\{([^}]*)\}", text):
+        modules |= {item.strip().split("::")[0] for item in group.split(",") if re.match(r"\s*[a-z_]", item)}
+    return modules
 
 
 def step_filters(line):
@@ -461,8 +496,27 @@ class GuardHelperTest(unittest.TestCase):
         text = ("use crate::liveness::caller::{Caller, Endpoint};\nuse super::super::fetch;\nuse super::*;\n"
                 "use crate::{api::tests, stats};\nlet x = crate::metrics::latency::record(1);\n")
         self.assertEqual(module_paths(text, ["verify", "tests", "relay"]),
-                         [["liveness", "caller"], ["verify", "fetch"], ["verify", "tests"], ["api", "tests"], ["stats"],
+                         [["liveness", "caller"], ["liveness", "caller", "Caller"], ["liveness", "caller", "Endpoint"],
+                          ["verify", "fetch"], ["verify", "tests"], ["api", "tests"], ["stats"],
                           ["metrics", "latency", "record"]])
+
+    def test_finds_each_test_function_in_its_inline_modules(self):
+        source = textwrap.dedent("""
+            fn helper() { let s = "}"; let raw = r#"{ "a": { } }"#; let c = '{'; }
+            #[test]
+            fn top() {}
+            mod tests {
+                // a } in a comment
+                #[tokio::test]
+                async fn inner() {}
+                fn not_a_test() {}
+                mod deeper { #[test] fn deepest() { if true { } } }
+            }
+            #[test]
+            fn after() {}
+        """)
+        self.assertEqual(rust_tests(source), {((), "top"), (("tests",), "inner"), (("tests", "deeper"), "deepest"),
+                                              ((), "after")})
 
     def test_takes_a_steps_filters_and_not_its_flags_values(self):
         line = ("cargo test -p engine-core --features short-turns --test mass_events_benchmark --locked -- --ignored "
@@ -593,7 +647,8 @@ class RepositoryTest(unittest.TestCase):
                 variables_exact = any("$" in line and "--exact" in line for line in commands)
                 for line in lines:
                     exact = "--exact" in line if "cargo test" in line else variables_exact
-                    for name in TEST_NAME.findall(line):
+                    names = set(TEST_NAME.findall(line)) | (set(step_filters(line)) if "cargo test" in line else set())
+                    for name in names:
                         named.append((script, areas, name, bool(commands), ignored, exact))
         job, area = None, None
         for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
@@ -625,8 +680,22 @@ class RepositoryTest(unittest.TestCase):
                 with self.subTest(source=source, name=name):
                     self.assertIsNotNone(file)
                     if exact:
-                        last = name.split("::")[-1]
-                        self.assertRegex((ci_areas.ROOT / file).read_text(), rf"\bfn {last}\s*[(<]")
+                        self.assertTrue(self.names_a_test(name, file))
+
+    def names_a_test(self, name, file):
+        """Whether `name` is the whole path of a test `file` defines: the modules of the path below the file are its
+        inline modules, around a function with a test attribute named as the path ends."""
+        segments = name.split("::")
+        text = (ci_areas.ROOT / file).read_text()
+        if "/src/" in file:
+            below = module_of(file)
+            directory = file.split("/src/")[0] + "/src"
+            start = len(below) if segments[:len(below)] == below else None
+            if start is None or self.module_file(directory, segments[:len(below)]) != file:
+                return False
+        else:
+            start = 0
+        return (tuple(segments[start:-1]), segments[-1]) in rust_tests(text)
 
     def assert_runs(self, path, areas, **context):
         with self.subTest(**context, path=path):
@@ -684,8 +753,21 @@ class RepositoryTest(unittest.TestCase):
             return []
         text = (ci_areas.ROOT / path).read_text()
         crate = path.split("/src/")[0] + "/src"
-        targets = module_paths(text, module_of(path))
-        return sorted({resolved for segments in targets if (resolved := self.module_file(crate, segments))})
+        called = set()
+        for segments in module_paths(text, module_of(path)):
+            depth, resolved = self.module_depth(crate, segments)
+            if resolved is None:
+                continue
+            called.add(resolved)
+            # An item a module re-exports from a child is the child's code.
+            if depth < len(segments):
+                item = re.escape(segments[depth])
+                body = (ci_areas.ROOT / resolved).read_text()
+                for child in re.findall(rf"pub(?:\([^)]*\))? use (\w+)::(?:\{{[^}}]*\b{item}\b|{item}\b)", body):
+                    _, file = self.module_depth(crate, [*segments[:depth], child])
+                    if file is not None:
+                        called.add(file)
+        return sorted(called)
 
     def reach_test_only(self, file):
         """`file`, the test-only modules beside it, and the test-only files those reach, as paths."""
@@ -704,12 +786,17 @@ class RepositoryTest(unittest.TestCase):
 
     def module_file(self, crate, segments):
         """The deepest tracked module file a path's leading segments name in `crate`."""
+        return self.module_depth(crate, segments)[1]
+
+    def module_depth(self, crate, segments):
+        """(depth, file): the deepest tracked module file a path's leading segments name in `crate`, and how many
+        segments name it."""
         for depth in range(len(segments), 0, -1):
             base = "/".join([crate, *segments[:depth]])
             for module in (base + ".rs", base + "/mod.rs"):
                 if module in self.tracked:
-                    return module
-        return None
+                    return depth, module
+        return 0, None
 
     def reads(self, path):
         """The tracked paths outside every member that `path` names as a file it reads."""
@@ -769,25 +856,37 @@ class RepositoryTest(unittest.TestCase):
                         if file in self.tracked:
                             self.assert_runs(file, areas, source=script, via=path)
 
-    def test_every_file_an_ignored_integration_test_reads_runs_its_job(self):
-        # A CI step that runs an integration test binary's ignored tests compiles its file, the modules below it and
-        # the shared harness it declares, and reads what those include.
+    def test_every_file_an_integration_test_a_job_alone_runs_reads_runs_that_job(self):
+        # A CI step that runs what the lanes do not, an integration test binary's ignored tests or its tests under a
+        # feature, compiles its file, the modules below it and the shared harness it declares, and reads what those
+        # include.
         job, area = None, None
         for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
                 job, area = found[1], None
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
                 area = area or found[1]
-            elif "cargo test" in line and area is not None and IGNORED.search(line):
+            elif "cargo test" in line and area is not None and area in self.table.areas:
                 crate = re.search(r"-p (engine-[a-z-]+)", line)
                 for binary in re.findall(r"--test (\w+)", line):
                     tests = f"{self.workspace.dirs[crate[1]]}/tests"
                     files = [path for path in self.tracked
                              if path == f"{tests}/{binary}.rs" or path.startswith(f"{tests}/{binary}/")]
-                    if any(re.search(r"^mod common;", (ci_areas.ROOT / path).read_text(), re.M) for path in files):
-                        files += [path for path in self.tracked if path.startswith(f"{tests}/common/")]
-                    for path in files:
+                    gated = any(FEATURE_GATED.search((ci_areas.ROOT / path).read_text()) for path in files)
+                    if not (IGNORED.search(line) or "--features" in line or gated):
+                        continue
+                    own = "\n".join((ci_areas.ROOT / path).read_text() for path in files)
+                    harness = [path for path in self.tracked if path.startswith(f"{tests}/common/")]
+                    if not re.search(r"^mod common;", own, re.M):
+                        harness = []
+                    # What the harness's modules read counts where the binary names the module; its root always.
+                    modules = harness_modules(own)
+                    named = {f"{tests}/common/mod.rs"} | {path for path in harness for module in modules
+                                                          if path.startswith((f"{tests}/common/{module}.rs",
+                                                                              f"{tests}/common/{module}/"))}
+                    for path in files + harness:
                         self.assert_runs(path, {area}, source=f"ci.yaml {job}", binary=binary)
+                    for path in files + sorted(named & set(harness)):
                         for read in self.reads(path):
                             self.assert_runs(read, {area}, source=f"ci.yaml {job}", binary=binary, helper=path)
 
