@@ -1,7 +1,8 @@
 //! A posted checkpoint's signed form is taken only from a direct call to the store, at its seq and root, whose ECDSA
 //! half recovers the epoch's signer and whose ML-DSA half the vault's verifier accepts under the epoch's key id; an
-//! unreadable posting pages once a pass and holds no proof back; and the keys a watcher refuses to submit from are the
-//! vault's signers and the operator's admin key.
+//! unreadable posting pages once a pass and holds no proof back; a form held is read again once its event names another
+//! block or its epoch's pair changes; and the keys a watcher refuses to submit from are the vault's signers and the
+//! operator's admin key.
 
 use crate::log::CheckpointDomain;
 use crate::tee::EnclaveKey;
@@ -78,6 +79,7 @@ async fn read(chain: &Fake) -> Option<Signed> {
     posted::checkpoint(chain, deployment(), (10, B256::repeat_byte(7)), place, (&observed(100, 0), &mut signers))
         .await
         .unwrap()
+        .map(|(form, _)| form)
 }
 
 #[tokio::test]
@@ -150,7 +152,7 @@ async fn an_epochs_signer_read_at_a_block_not_yet_final_is_read_again_and_one_re
     let (posting, place) = ((10, B256::repeat_byte(7)), Place::Block(B256::repeat_byte(1)));
     let mut signers = Signers::default();
     let read = async |at: &Observed, signers: &mut Signers| {
-        posted::checkpoint(&chain, deployment(), posting, place, (at, signers)).await.unwrap()
+        posted::checkpoint(&chain, deployment(), posting, place, (at, signers)).await.unwrap().map(|(form, _)| form)
     };
     let (unfinal, last_final) = (observed(100, 0), Observed { finalized: Some(block(100)), ..observed(100, 0) });
     assert!(read(&unfinal, &mut signers).await.is_some());
@@ -208,4 +210,37 @@ async fn a_posting_no_search_finds_pages_once_a_pass_holds_back_no_proof_and_res
     assert_eq!(read, Some(Signed::checkpoint(&honest, Source::Vault)));
     let ended = resolved.try_recv().expect("the page resolves once the form is read");
     assert_eq!((ended["alert_resolved"].as_str(), ended["epoch"].as_str()), ("watch_proof_failed", "2"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_form_a_search_found_is_read_again_from_the_block_its_event_names_once_the_walk_reads_it() {
+    let honest = call(&EnclaveKey::test_key());
+    let chain = chain(vec![(Some(store()), honest.abi_encode().into())]);
+    let mut prover = prover(&scratch_dir("watch-prove-searched"));
+    let posting = ((10, B256::repeat_byte(7)), 2);
+    let found = prover.posting(&chain, &chain.now(), &Scan::after(0), posting).await.unwrap();
+    assert_eq!(found, Some(Signed::checkpoint(&honest, Source::Vault)), "a search finds it");
+    // The walk reads its event in a block whose transactions carry no such call, as a reorganisation can leave it.
+    *chain.inputs.lock().unwrap() = Vec::new();
+    let (root, block_hash) = (B256::repeat_byte(7), B256::repeat_byte(5));
+    let event = PostedCheckpoint { seq: 10, root, block: 150, block_hash, log_index: 0 };
+    let read = prover.posting(&chain, &chain.now(), &Scan::holding(vec![event]), posting).await.unwrap();
+    assert_eq!(read, None, "read again from the event's block, the search's form is not taken");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_form_held_that_verified_under_a_pair_its_epoch_no_longer_has_is_let_go() {
+    let honest = call(&EnclaveKey::test_key());
+    let chain = chain(vec![(Some(store()), honest.abi_encode().into())]);
+    // Nothing is final, so epoch 2's pair can still change.
+    *chain.lag.lock().unwrap() = None;
+    let mut prover = prover(&scratch_dir("watch-prove-stale-pair"));
+    let posting = ((10, B256::repeat_byte(7)), 2);
+    assert!(prover.posting(&chain, &chain.now(), &Scan::after(0), posting).await.unwrap().is_some());
+    prover.evict_stale(&chain, &chain.now()).await;
+    assert_eq!(prover.posted.len(), 1, "held while its epoch's pair is the one it verified under");
+    // A reorganisation begins epoch 2 with another pair.
+    chain.set_view(VAULT, signerAtEpochCall { epoch: 2 }, OTHER.abi_encode());
+    prover.evict_stale(&chain, &chain.now()).await;
+    assert!(prover.posted.is_empty(), "let go, so the posting under the pair that stands is read");
 }

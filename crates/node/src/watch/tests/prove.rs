@@ -1,8 +1,10 @@
 //! A poll's proving against a real follower's copy: two kept heads that conflict proven before the copy reaches their
-//! seq, and a false checkpoint a page names whose posting no transaction carries paging once a search pass.
+//! seq, a pair set aside taken again after a restart that holds neither head, and a false checkpoint a page names whose
+//! posting no transaction carries paging once a search pass.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use alloy::consensus::TxEnvelope;
 use alloy::eips::Decodable2718;
@@ -26,7 +28,7 @@ use crate::watch::chain::{HeadVerdict, WatchChain};
 use crate::watch::check::Held;
 use crate::watch::config::ProveSection;
 use crate::watch::prove::Prover;
-use crate::watch::prove::artefact::commitCall;
+use crate::watch::prove::artefact::{commitCall, strikeCall};
 use crate::watch::prove::posted::{pqVerifierCall, signerAtEpochCall, signerPqAtEpochCall, verifyCall};
 
 const FAULT_PROOF: Address = address!("0x00000000000000000000000000000000000000f0");
@@ -40,6 +42,8 @@ struct Proving {
     /// The posting transactions' inputs, and whether the vault names the test key as the signer of every epoch.
     inputs: Vec<(Option<Address>, Bytes)>,
     signs: bool,
+    /// Whether every strike's simulation reverts.
+    reverts: AtomicBool,
 }
 
 impl WatchChain for Proving {
@@ -124,7 +128,7 @@ impl WatchChain for Proving {
     }
 
     async fn simulate(&self, _: (Address, Address), _: Bytes, _: u64) -> anyhow::Result<Result<Bytes, Bytes>> {
-        Ok(Ok(Bytes::new()))
+        Ok(if self.reverts.load(Ordering::Relaxed) { Err(Bytes::new()) } else { Ok(Bytes::new()) })
     }
 }
 
@@ -157,10 +161,15 @@ fn prover(cfg: &WatchConfig) -> Prover {
 
 /// A v2 head of signer epoch 1 at `seq` whose link is `link`.
 fn head(seq: u64, link: u8) -> SignedHead {
+    turn_head(seq, link, 7)
+}
+
+/// A v2 head of signer epoch 1 at `seq` whose link is `link`, signed in turn `turn`.
+fn turn_head(seq: u64, link: u8, turn: u64) -> SignedHead {
     let head = HeadV2 {
         head: Head { seq, link: B256::repeat_byte(link) },
         parent: None,
-        turn: 7,
+        turn,
         position: 1,
         release: B256::ZERO,
         generation: 1,
@@ -187,6 +196,7 @@ async fn two_kept_heads_that_conflict_past_the_copys_tip_are_proven_without_wait
         sent: Mutex::new(Vec::new()),
         inputs: Vec::new(),
         signs: false,
+        reverts: AtomicBool::new(false),
     };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
@@ -211,7 +221,14 @@ async fn a_false_checkpoint_whose_posting_no_transaction_carries_pages_once_a_se
     let events = vec![posted(false_seq, FALSE_ROOT, 10)];
     let cfg = config(&dir);
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
-    let chain = Proving { observed, events, sent: Mutex::new(Vec::new()), inputs: Vec::new(), signs: false };
+    let chain = Proving {
+        observed,
+        events,
+        sent: Mutex::new(Vec::new()),
+        inputs: Vec::new(),
+        signs: false,
+        reverts: AtomicBool::new(false),
+    };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
     for _ in 0..3 {
@@ -276,6 +293,7 @@ async fn a_posting_past_the_copys_tip_that_conflicts_with_a_kept_head_is_proven_
         sent: Mutex::new(Vec::new()),
         inputs: vec![(Some(store), forged.abi_encode().into())],
         signs: true,
+        reverts: AtomicBool::new(false),
     };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
@@ -288,4 +306,38 @@ async fn a_posting_past_the_copys_tip_that_conflicts_with_a_kept_head_is_proven_
     let sent = watcher.chain.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "the pair's commitment is sent: {sent:?}");
     assert!(commitCall::abi_decode(&sent[0]).is_ok());
+}
+
+#[tokio::test]
+async fn a_pair_set_aside_is_taken_again_after_a_restart_whose_evidence_holds_neither_artefact() {
+    let (operator, dir) = (scratch_dir("watch-prove-aside-operator"), scratch_dir("watch-prove-aside-data"));
+    ticks(&operator, 4).await;
+    let tip = open(&operator).last_seq().unwrap();
+    let cfg = config(&dir);
+    let chain = || Proving {
+        observed: observed(None),
+        events: Vec::new(),
+        sent: Mutex::new(Vec::new()),
+        inputs: Vec::new(),
+        signs: false,
+        reverts: AtomicBool::new(true),
+    };
+    tokio::time::pause();
+    let mut watcher = watcher(&cfg, &operator, chain(), 0);
+    watcher.prover = Some(prover(&cfg));
+    // Two heads that name no turn, so their strike pays nothing and goes at once, and would revert.
+    watcher.heads.keep(turn_head(tip + 10, 1, 0));
+    watcher.heads.keep(turn_head(tip + 10, 2, 0));
+    watcher.prove(&observed(None)).await.unwrap();
+    assert!(watcher.chain.sent.lock().unwrap().is_empty(), "a strike that would revert is not sent");
+    drop(watcher);
+
+    // Restarted with the heads gone from its evidence, the watcher takes the pair again from what it kept of it.
+    std::fs::remove_dir_all(cfg.data_dir.join("evidence")).unwrap();
+    let mut restarted = super::poll::watcher(&cfg, &operator, chain(), 0);
+    restarted.chain.reverts.store(false, Ordering::Relaxed);
+    restarted.prover = Some(prover(&cfg));
+    restarted.prove(&observed(None)).await.unwrap();
+    let sent = restarted.chain.sent.lock().unwrap().clone();
+    assert!(sent.iter().any(|input| strikeCall::abi_decode(input).is_ok()), "the pair is struck: {sent:?}");
 }

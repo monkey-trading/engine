@@ -51,6 +51,7 @@ impl<C: WatchChain> Watcher<'_, C> {
         let fresh = heads.take_fresh();
         let Some(prover) = prover.as_mut() else { return Ok(()) };
         prover.wait_for(fresh);
+        prover.evict_stale(chain, observed).await;
         prover.check_balance(chain, observed).await;
         if let Some(v2) = prover.keep_posted_head(chain, observed).await {
             heads.keep(v2);
@@ -71,7 +72,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                     let hint = stored.get(&(*seq, *root)).map_or(observed.epoch, |kept| kept.epoch);
                     prover.posting(chain, observed, scan, ((*seq, *root), hint)).await?
                 }
-                Open::Differs(Judged::Head(seq, link)) => prover.heads.get(&(observed.epoch, *seq, *link)).cloned(),
+                Open::Differs(Judged::Head(seq, link)) => {
+                    prover.heads.get(&(observed.epoch, *seq, *link)).map(|(form, _)| form.clone())
+                }
                 _ => None,
             };
             if let Some(form) = found {
@@ -97,10 +100,15 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
             }
         }
+        // A pair set aside is judged again from what was kept of it, whatever the caches still hold.
+        for key in prover.aside_seqs() {
+            at.entry(key).or_default();
+        }
         let copy_dir = cfg.data_dir.join("copy");
         for ((epoch, seq), mut artefacts) in at {
             artefacts.extend(heads.at(epoch, seq).iter().filter_map(|head| Signed::head_v2(head, Source::Kept).ok()));
             artefacts.extend(prover.held_at(epoch, seq));
+            artefacts.extend(prover.aside_at(epoch, seq));
             // A read of the copy that failed leaves the seq scheduled, as its records there are judged once read.
             let mut read = true;
             if let Some(follower) = follower.filter(|_| against_copy.contains(&(epoch, seq))) {
@@ -143,9 +151,10 @@ impl Prover {
     ) -> anyhow::Result<Option<Signed>> {
         let posting = (seq, root);
         let event = scan.events().iter().find(|event| (event.seq, event.root) == posting);
-        if let Some((form, read_in)) = self.posted.get(&posting) {
-            // A form read in a block a reorganisation has since replaced is read again from the posting's new block.
-            if read_in.is_none_or(|read_in| event.is_none_or(|event| event.block_hash == read_in)) {
+        if let Some((form, read_in, _)) = self.posted.get(&posting) {
+            // A form read in a block a reorganisation has since replaced, or found by a search before the walk read its
+            // event, is read again from the block the event names.
+            if event.is_none_or(|event| *read_in == Some(event.block_hash)) {
                 return Ok(Some(form.clone()));
             }
             self.posted.remove(&posting);
@@ -175,7 +184,7 @@ impl Prover {
         let mut failure = None;
         for place in places {
             match posted::checkpoint(chain, deployment, posting, place, (observed, &mut self.signers)).await {
-                Ok(Some(form)) => {
+                Ok(Some((form, pair))) => {
                     info!(seq, "a posted checkpoint's signed form is read from its transaction");
                     if self.unreadable.remove(&posting).is_some_and(|search| search.has_paged()) {
                         info!(
@@ -188,7 +197,7 @@ impl Prover {
                         Place::Block(hash) => Some(hash),
                         Place::Blocks(..) => None,
                     };
-                    self.posted.insert(posting, (form.clone(), read_in));
+                    self.posted.insert(posting, (form.clone(), read_in, pair));
                     while self.posted.len() > POSTED_HELD {
                         self.posted.pop_first();
                     }
@@ -244,7 +253,7 @@ impl Prover {
             match posted::head(chain, deployment, head, (from, to), (observed, &mut self.signers)).await {
                 Ok(Some(posted)) => {
                     self.head_search = None;
-                    self.heads.insert(head, posted.signed);
+                    self.heads.insert(head, (posted.signed, posted.pair));
                     while self.heads.len() > HEADS_HELD {
                         self.heads.pop_first();
                     }
@@ -266,9 +275,39 @@ impl Prover {
 
     /// The posted checkpoints and heads held of signer epoch `epoch` at `seq`, in their signed forms.
     fn held_at(&self, epoch: u64, seq: u64) -> Vec<Signed> {
-        let postings = self.posted.values().map(|(form, _)| form).filter(|form| form.epoch == epoch && form.seq == seq);
-        let heads = self.heads.iter().filter(|((e, s, _), _)| (*e, *s) == (epoch, seq)).map(|(_, form)| form);
+        let postings =
+            self.posted.values().map(|(form, ..)| form).filter(|form| form.epoch == epoch && form.seq == seq);
+        let heads = self.heads.iter().filter(|((e, s, _), _)| (*e, *s) == (epoch, seq)).map(|(_, (form, _))| form);
         postings.chain(heads).cloned().collect()
+    }
+
+    /// Lets go each posted form held that verified under another pair than its epoch's on the chain at the agreed block
+    /// `observed`'s, as a reorganisation can begin an epoch with another pair until its block is final, so the posting
+    /// under the pair that stands is read instead. A pair that cannot be read leaves the forms of its epoch held.
+    pub(super) async fn evict_stale(&mut self, chain: &impl WatchChain, observed: &Observed) {
+        let epochs: BTreeSet<u64> = self
+            .posted
+            .values()
+            .map(|(form, _, pair)| (form.epoch, *pair))
+            .chain(self.heads.iter().map(|((epoch, ..), (_, pair))| (*epoch, *pair)))
+            .filter(|(epoch, pair)| self.signers.final_pair(*epoch) != Some(*pair))
+            .map(|(epoch, _)| epoch)
+            .collect();
+        for epoch in epochs {
+            let pair = match self.signers.pair(chain, observed, self.deployment.vault, epoch).await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    debug!(epoch, "the pair of an epoch whose posted forms are held could not be read: {e:#}");
+                    continue;
+                }
+            };
+            let before = self.posted.len() + self.heads.len();
+            self.posted.retain(|_, (form, _, held)| form.epoch != epoch || *held == pair);
+            self.heads.retain(|(held_epoch, ..), (_, held)| *held_epoch != epoch || *held == pair);
+            if self.posted.len() + self.heads.len() != before {
+                info!(epoch, "posted forms that verified under another pair of their epoch are read again");
+            }
+        }
     }
 
     /// What the copy holds at `seq`, read from its segments once the copy has reached it, and kept once the copy has

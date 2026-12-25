@@ -272,6 +272,12 @@ impl Scan {
         Self { settled_through, walked: settled_through, target: settled_through, boundary: None, events: Vec::new() }
     }
 
+    /// A walk that has read `events`, for tests of what is made of them.
+    #[cfg(test)]
+    pub(super) fn holding(events: Vec<PostedCheckpoint>) -> Self {
+        Self { events, ..Self::after(0) }
+    }
+
     /// The last block before which every event matched.
     pub(super) fn settled_through(&self) -> u64 {
         self.settled_through

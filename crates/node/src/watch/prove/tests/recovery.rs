@@ -196,3 +196,29 @@ async fn another_key_is_refused_while_a_transaction_the_first_signed_is_kept_and
     let opened = Prover::open(&other, (31_337, VAULT, Address::ZERO), (100, 0), &dir, &[]).expect("nothing is kept");
     assert_ne!(opened.account.address, signed_by);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_start_pages_again_a_strike_an_earlier_run_paged_until_its_block_is_final() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let mut submitted =
+        move || std::iter::from_fn(|| alerts.try_recv().ok()).find(|page| page["alert"] == "watch_proof_submitted");
+    let dir = scratch_dir("watch-prove-repage");
+    let chain = Fake::default();
+    *chain.lag.lock().unwrap() = None;
+    let mut first = prover(&dir);
+    first.consider(&chain, &chain.now(), (2, 10), &[checkpoint(2, 10, 9), head(2, 10, 1)]).await.unwrap();
+    first.advance(&chain, &chain.now()).await.unwrap();
+    let transaction = submitted().expect("the strike pages")["transaction"].clone();
+    drop(first);
+
+    // The first page may have been lost with the process, so a start sends it again while the strike is not final.
+    let mut restarted = prover(&dir);
+    let again = submitted().expect("a start pages the strike again");
+    assert_eq!(again["transaction"], transaction, "{again:?}");
+    *chain.lag.lock().unwrap() = Some(0);
+    restarted.advance(&chain, &chain.now()).await.unwrap();
+    assert!(restarted.proofs.epochs[&2].proof.is_none(), "final, the proof is let go");
+    drop(restarted);
+    let _ = prover(&dir);
+    assert!(submitted().is_none(), "a start pages no strike that is final");
+}

@@ -30,7 +30,7 @@ sol! {
     );
     function paid(uint64 epoch) external view returns (bool);
     function settle(uint64 epoch) external returns (address recipient, uint256 amount);
-    function epochStruck(uint64 epoch) external view returns (bool);
+    function strikes(uint64 epoch) external view returns (uint256);
     function post(
         uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes signature, bytes pqSignature
     ) external;

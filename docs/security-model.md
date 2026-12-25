@@ -5567,7 +5567,8 @@ undoes the strike or its claim, the watcher strikes again. Once the reward is du
 final block shows it paid.
 
 Each transaction is kept on disk before it is sent. A restart finds each kept transaction on chain,
-or sends the same signed transaction again.
+or sends the same signed transaction again. A pair whose strike would revert is kept on disk too,
+and tried again after a restart.
 
 Known limits:
 

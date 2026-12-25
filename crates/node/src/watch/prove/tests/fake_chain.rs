@@ -42,9 +42,9 @@ impl WatchChain for Fake {
             let recorded = landed.commitments.get(&call.commitment).filter(|(_, block)| within(*block));
             return Ok(U256::from(recorded.map_or(0, |(recorded, _)| *recorded)).abi_encode().into());
         }
-        if let Ok(call) = epochStruckCall::abi_decode(&data) {
+        if let Ok(call) = strikesCall::abi_decode(&data) {
             let struck = landed.struck.get(&call.epoch).is_some_and(|block| within(*block));
-            return Ok(struck.abi_encode().into());
+            return Ok(U256::from(u8::from(struck)).abi_encode().into());
         }
         if rewardsCall::abi_decode(&data).is_ok() {
             let held = landed.rewards.iter().rev().find(|(block, _)| within(*block)).map(|(_, reward)| *reward);

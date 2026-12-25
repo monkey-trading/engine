@@ -36,8 +36,8 @@ use crate::watch::config::ProveSection;
 use crate::watch::prove::account::Account;
 use crate::watch::prove::artefact::{Signed, commitCall, pair_id, pays, revert_reason};
 use crate::watch::prove::outcome::Earlier;
-use crate::watch::prove::posted::{Deployment, Signers};
-use crate::watch::prove::state::{Epoch, Proof, Proofs, ProofsFile, Stage};
+use crate::watch::prove::posted::{Deployment, Pair, Signers};
+use crate::watch::prove::state::{Aside, Epoch, Proof, Proofs, ProofsFile, Stage};
 
 pub(crate) mod account;
 pub(crate) mod artefact;
@@ -74,6 +74,8 @@ const RESEND_AFTER: Duration = Duration::from_secs(30);
 const STUCK_AFTER: Duration = Duration::from_secs(300);
 /// How long a proof, or a pair, that failed waits before it is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// How many pairs set aside are kept for each signer epoch.
+const ASIDE_HELD: usize = 16;
 /// How often the submitting account's balance is read while it is not low, besides after each transaction.
 const BALANCE_EVERY: Duration = Duration::from_secs(300);
 
@@ -91,12 +93,13 @@ pub(crate) struct Prover {
     proofs: Proofs,
     signers: Signers,
     /// The signed forms of the postings read so far, by seq and root, each with the hash of the block a read of its
-    /// event named, none for one a search found; and the postings whose form could not be read, with when to try again
-    /// and how far back the search for their block has gone.
-    posted: BTreeMap<(u64, B256), (Signed, Option<B256>)>,
+    /// event named, none for one a search found, and the pair it verified under; and the postings whose form could not
+    /// be read, with when to try again and how far back the search for their block has gone.
+    posted: BTreeMap<(u64, B256), (Signed, Option<B256>, Pair)>,
     unreadable: BTreeMap<(u64, B256), search::Search>,
-    /// The signed forms of the posted heads read so far, by epoch, seq and link, and the search for the newest one.
-    heads: BTreeMap<(u64, u64, B256), Signed>,
+    /// The signed forms of the posted heads read so far, by epoch, seq and link, with the pair each verified under, and
+    /// the search for the newest one.
+    heads: BTreeMap<(u64, u64, B256), (Signed, Pair)>,
     head_search: Option<((u64, u64, B256), search::Search)>,
     /// What the copy holds at each seq read so far.
     copy: BTreeMap<u64, Vec<Signed>>,
@@ -297,6 +300,13 @@ impl Prover {
                     let Some(proof) = self.proofs.epochs.get(&epoch).and_then(|held| held.proof.clone()) else {
                         return Ok(());
                     };
+                    // A strike of this proof that a reorganisation left behind its commitment may land behind the new
+                    // one: it is followed, not signed again.
+                    if let Some(earlier) = self.orphaned_strike(&proof) {
+                        info!(epoch, transaction = %earlier.hash, "the proof's earlier strike is followed again");
+                        self.set_stage(epoch, Stage::Striking { sent: earlier })?;
+                        continue;
+                    }
                     return self.strike(chain, now, epoch, &proof).await;
                 }
                 Stage::Striking { sent } => {
@@ -422,6 +432,14 @@ impl Prover {
     fn set_aside(&mut self, epoch: u64, proof: &Proof) -> anyhow::Result<()> {
         let id = pair_id(&proof.a, &proof.b);
         self.failed_pairs.insert(id, Instant::now() + RETRY_AFTER);
+        let aside = self.proofs.aside.entry(epoch).or_default();
+        if !aside.iter().any(|kept| pair_id(&kept.a, &kept.b) == id) {
+            aside.push(Aside { seq: proof.seq, a: proof.a.clone(), b: proof.b.clone() });
+            // Past the bound, the oldest pair that pays nothing goes first, else the oldest.
+            if aside.len() > ASIDE_HELD {
+                aside.remove(aside.iter().position(|kept| !pays(&kept.a, &kept.b)).unwrap_or(0));
+            }
+        }
         if let Some(held) = self.proofs.epochs.get_mut(&epoch) {
             held.tried.remove(&id);
             held.proof = None;

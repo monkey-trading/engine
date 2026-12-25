@@ -153,6 +153,33 @@ async fn a_pair_whose_strike_would_revert_is_set_aside_not_forgotten_and_taken_a
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pair_set_aside_is_kept_with_its_artefacts_and_taken_again_after_a_restart_from_them_alone() {
+    let dir = scratch_dir("watch-prove-aside-kept");
+    let chain = Fake::default();
+    let (forged, head) = (checkpoint(2, 10, 9), head(2, 10, 1));
+    let reverting = Bytes::from(artefact::strike_call(&forged, &head, RECIPIENT));
+    let refusal = NotDisputeContract { account: FAULT_PROOF }.abi_encode();
+    *chain.reverts.lock().unwrap() = Some((reverting, refusal.into()));
+    let mut first = prover(&dir);
+    first.consider(&chain, &chain.now(), (2, 10), &[forged.clone(), head.clone()]).await.unwrap();
+    first.advance(&chain, &chain.now()).await.unwrap();
+    assert!(first.proofs.epochs[&2].proof.is_none(), "the pair is set aside");
+    drop(first);
+
+    // Restarted, with the caches that held the artefacts no longer holding them, the pair is taken again from what was
+    // kept of it.
+    *chain.reverts.lock().unwrap() = None;
+    let mut restarted = prover(&dir);
+    assert_eq!(restarted.aside_seqs(), BTreeSet::from([(2, 10)]));
+    let kept = restarted.aside_at(2, 10);
+    assert_eq!(kept, [forged.clone(), head.clone()]);
+    restarted.consider(&chain, &chain.now(), (2, 10), &kept).await.unwrap();
+    let retaken = restarted.proofs.epochs[&2].proof.as_ref().expect("the pair is taken again");
+    assert_eq!((&retaken.a, &retaken.b), (&forged, &head));
+    assert!(restarted.aside_seqs().is_empty(), "the proof keeps its artefacts now");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_seq_whose_pair_is_set_aside_stays_scheduled_once_every_other_pair_is_proven() {
     let (chain, artefacts) = reverting();
     let mut prover = prover(&scratch_dir("watch-prove-aside-scheduled"));
@@ -186,7 +213,7 @@ async fn a_pair_whose_commitment_is_on_the_chain_already_sends_only_its_strike()
 async fn an_epoch_an_earlier_proof_struck_is_proven_again_only_to_claim_a_reward_no_proof_has_claimed() {
     let (_guard, _, mut resolved) = capture_alerts_and_resolutions();
     let chain = Fake::default();
-    chain.set_view(store(), epochStruckCall { epoch: 2 }, true.abi_encode());
+    chain.set_view(FAULT_PROOF, strikesCall { epoch: 2 }, U256::from(1).abi_encode());
     let mut struck = prover(&scratch_dir("watch-prove-earlier"));
     assert!(struck.consider(&chain, &chain.now(), (2, 10), &[checkpoint(2, 10, 9), seal(2, 10, 1)]).await.unwrap());
     assert!(struck.proofs.epochs.get(&2).is_none_or(|held| held.proof.is_none()), "a seal adds nothing to it");
@@ -200,6 +227,24 @@ async fn an_epoch_an_earlier_proof_struck_is_proven_again_only_to_claim_a_reward
     chain.set_view(FAULT_PROOF, rewardsCall { epoch: 2 }, reward(OTHER, 50, 9_999).to_vec());
     assert!(claimed.consider(&chain, &chain.now(), (2, 10), &[checkpoint(2, 10, 9), head(2, 10, 1)]).await.unwrap());
     assert!(claimed.proofs.epochs.get(&2).is_none_or(|held| held.proof.is_none()), "a claimed reward is not");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_epoch_the_store_marks_struck_for_another_epochs_strike_is_still_struck_by_a_pair_that_pays_nothing() {
+    alloy::sol! {
+        function epochStruck(uint64 epoch) external view returns (bool);
+    }
+    let chain = Fake::default();
+    // A strike of an older epoch under the same address paused and marked epoch 2 struck in the store; no proof of
+    // epoch 2 itself has struck it.
+    chain.set_view(store(), epochStruckCall { epoch: 2 }, true.abi_encode());
+    let mut prover = prover(&scratch_dir("watch-prove-side-struck"));
+    let (forged, seal) = (checkpoint(2, 10, 9), seal(2, 10, 1));
+    prover.consider(&chain, &chain.now(), (2, 10), &[forged.clone(), seal.clone()]).await.unwrap();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    let sent = chain.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].input, Bytes::from(artefact::strike_call(&forged, &seal, RECIPIENT)), "the epoch is struck");
 }
 
 #[tokio::test(start_paused = true)]

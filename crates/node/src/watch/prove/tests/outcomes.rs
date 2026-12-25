@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use alloy::sol_types::SolError;
+
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
 
@@ -69,6 +71,35 @@ async fn a_transaction_above_a_nonce_no_kept_transaction_holds_is_kept_until_its
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_seq_stays_scheduled_while_its_strike_waits_to_be_final_so_a_pair_a_reorganisation_sets_aside_is_taken_again()
+{
+    let chain = Fake::default();
+    *chain.lag.lock().unwrap() = None;
+    let mut prover = prover(&scratch_dir("watch-prove-landed-seq"));
+    let artefacts = [checkpoint(2, 10, 9), head(2, 10, 1)];
+    prover.consider(&chain, &chain.now(), (2, 10), &artefacts).await.unwrap();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert!(prover.proofs.epochs[&2].reward.is_some(), "the strike landed and claimed");
+    let landed = prover.consider(&chain, &chain.now(), (2, 10), &artefacts).await.unwrap();
+    assert!(!landed, "the seq is not done with while the strike is not final");
+    // A reorganisation undoes the strike before its block is final, and the strike sent again would revert.
+    chain.reorg();
+    *chain.lag.lock().unwrap() = Some(0);
+    let strike = Bytes::from(artefact::strike_call(&artefacts[0], &artefacts[1], RECIPIENT));
+    let refusal = crate::watch::prove::artefact::NotDisputeContract { account: FAULT_PROOF }.abi_encode();
+    *chain.reverts.lock().unwrap() = Some((strike, refusal.into()));
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    prover.failing.clear();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert!(prover.proofs.epochs[&2].proof.is_none(), "the pair is set aside");
+    assert!(!prover.consider(&chain, &chain.now(), (2, 10), &artefacts).await.unwrap(), "and keeps its seq");
+    *chain.reverts.lock().unwrap() = None;
+    tokio::time::advance(RETRY_AFTER).await;
+    prover.consider(&chain, &chain.now(), (2, 10), &artefacts).await.unwrap();
+    assert!(prover.proofs.epochs[&2].proof.is_some(), "its time come, the pair is taken again");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_strike_a_reorganisation_undid_before_its_block_was_final_is_committed_and_struck_again() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let chain = Fake::default();
@@ -120,13 +151,55 @@ async fn a_strike_left_behind_a_commitment_a_reorganisation_undid_commits_again_
     assert!(paged["message"].contains("waited behind nonce 1"), "{paged:?}");
     assert!(prover.proofs.orphans.iter().any(|kept| kept.hash == strike.hash), "kept as an orphan, as it may land");
     assert!(matches!(prover.proofs.epochs[&2].proof.as_ref().unwrap().stage, Stage::Planned));
-    *chain.lands.lock().unwrap() = true;
     prover.failing.clear();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    // The new commitment and the strike left behind it land before the next poll, whose mined nonce passes both.
+    chain.land_all();
     prover.advance(&chain, &chain.now()).await.unwrap();
     let commits: Vec<u64> =
         chain.sent().iter().filter(|tx| commitCall::abi_decode(&tx.input).is_ok()).map(|tx| tx.nonce).collect();
     assert_eq!(commits, [0, 0], "the commitment is signed again at the nonce the reorganisation freed");
     assert!(prover.proofs.epochs[&2].reward.is_some(), "and the strike follows it");
+    assert_eq!(strike_nonces(&chain), BTreeSet::from([1]), "the strike left behind lands, and no other is signed");
+    let landed = chain.landed.lock().unwrap().receipts.keys().map(|hash| hash.to_string()).collect::<BTreeSet<_>>();
+    let paged = std::iter::from_fn(|| alerts.try_recv().ok()).find(|page| page["alert"] == "watch_proof_submitted");
+    let named = paged.expect("the strike pages")["transaction"].clone();
+    assert!(landed.contains(&named), "the page names the strike that landed: {named}");
+}
+
+/// The nonces of every strike the chain took.
+fn strike_nonces(chain: &Fake) -> BTreeSet<u64> {
+    chain.sent().iter().filter(|tx| strikeCall::abi_decode(&tx.input).is_ok()).map(|tx| tx.nonce).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_strike_left_behind_that_lands_at_its_new_commitments_block_number_is_struck_once_more_to_claim() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let chain = Fake::default();
+    *chain.lands.lock().unwrap() = false;
+    let mut prover = prover(&scratch_dir("watch-prove-reorg-gap-same-block"));
+    prover.consider(&chain, &chain.now(), (2, 10), &[checkpoint(2, 10, 9), head(2, 10, 1)]).await.unwrap();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    chain.land_all();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    chain.reorg();
+    tokio::time::advance(STUCK_AFTER + RESEND_AFTER).await;
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    // The new commitment and the strike left behind it land at one Ethereum block number, so the strike claims nothing.
+    *chain.contract_number.lock().unwrap() = Some(500);
+    *chain.lands.lock().unwrap() = true;
+    prover.failing.clear();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert!(prover.proofs.epochs[&2].reward.is_none(), "nothing is claimed yet");
+    let proof = prover.proofs.epochs[&2].proof.clone().expect("the proof is kept");
+    assert!(proof.restruck && matches!(proof.stage, Stage::Committed), "{proof:?}");
+    let pages: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert!(pages.iter().any(|page| page["alert"] == "watch_proof_submitted"), "the strike pages: {pages:?}");
+    // Once the block number passes the commitment's, the strike is sent once more and claims the reward.
+    *chain.contract_number.lock().unwrap() = Some(501);
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert_eq!(strike_nonces(&chain), BTreeSet::from([1, 2]), "the one left behind and one more");
+    assert!(prover.proofs.epochs[&2].reward.as_ref().is_some_and(|reward| reward.recipient == RECIPIENT));
 }
 
 #[tokio::test(start_paused = true)]
@@ -229,4 +302,30 @@ async fn an_orphaned_transaction_is_sent_again_until_the_mined_nonce_passes_it()
     *chain.used.lock().unwrap() = 1;
     prover.advance(&chain, &chain.now()).await.unwrap();
     assert!(prover.proofs.orphans.is_empty(), "let go once its nonce is used");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_orphan_that_waits_too_long_is_signed_again_at_its_nonce_only_at_fees_the_balance_pays() {
+    let chain = Fake::default();
+    *chain.lands.lock().unwrap() = false;
+    let mut prover = prover(&scratch_dir("watch-prove-orphan-reprice"));
+    let orphan = prover.account.sign(0, account::Gas::at(1, 0, 100_000), FAULT_PROOF, Bytes::from_static(b"\x01"));
+    prover.orphan(&orphan);
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    // Waiting too long with a balance that pays no higher fee, it is left as it is.
+    *chain.balance.lock().unwrap() = U256::ZERO;
+    tokio::time::advance(STUCK_AFTER).await;
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert_eq!(prover.proofs.orphans[0].hash, orphan.hash, "nothing the balance cannot pay is signed");
+    assert!(chain.sent().iter().all(|tx| tx.hash == orphan.hash));
+    // Funded, it is signed again at its nonce, above its own fees and the chain's.
+    *chain.balance.lock().unwrap() = U256::from(10u64).pow(U256::from(18u64));
+    tokio::time::advance(STUCK_AFTER).await;
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    let replaced = prover.proofs.orphans[0].clone();
+    assert!(replaced.hash != orphan.hash && replaced.nonce == 0, "{replaced:?}");
+    let sent = chain.sent();
+    let last = sent.last().unwrap();
+    assert_eq!(last.hash, replaced.hash, "and sent");
+    assert!(last.max_fee > sent[0].max_fee && last.max_fee >= 20_000_000, "{last:?}");
 }

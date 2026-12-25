@@ -18,8 +18,8 @@ use crate::custody::{BlockRef, PostedCheckpoint, Receipt};
 use crate::test_support::scratch_dir;
 use crate::watch::config::ProveSection;
 use crate::watch::prove::artefact::{
-    CheckpointsStruck, EquivocationProven, RewardPaid, Source, commitment, commitmentsCall, epochStruckCall, paidCall,
-    postCall, rewardsCall, settleCall, strikeCall,
+    CheckpointsStruck, EquivocationProven, RewardPaid, Source, commitment, commitmentsCall, paidCall, postCall,
+    rewardsCall, settleCall, strikeCall, strikesCall,
 };
 use crate::watch::prove::posted::verifyCall;
 

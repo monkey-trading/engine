@@ -16,7 +16,8 @@ use tracing::{debug, warn};
 use crate::custody::{BlockRef, Observed, Receipt};
 use crate::watch::chain::WatchChain;
 use crate::watch::prove::account::{Account, Gas, Sent};
-use crate::watch::prove::state::Stage;
+use crate::watch::prove::artefact;
+use crate::watch::prove::state::{Proof, Stage};
 use crate::watch::prove::{LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
 
 /// What became of a kept transaction.
@@ -210,6 +211,15 @@ impl Prover {
 }
 
 impl Prover {
+    /// Takes back from the orphans a strike of `proof`, one a reorganisation left behind the commitment it followed,
+    /// as it may still land, or has.
+    pub(super) fn orphaned_strike(&mut self, proof: &Proof) -> Option<Sent> {
+        let strike = (proof.fault_proof, Bytes::from(artefact::strike_call(&proof.a, &proof.b, proof.recipient)));
+        let at =
+            self.proofs.orphans.iter().position(|sent| Account::call_of(sent).is_some_and(|call| call == strike))?;
+        Some(self.proofs.orphans.remove(at))
+    }
+
     /// Keeps `sent`, whose work is done with or signed again, as an orphan: it holds its nonce, and is sent again,
     /// until the mined nonce passes it, as it may still land.
     pub(super) fn orphan(&mut self, sent: &Sent) {
@@ -235,7 +245,18 @@ impl Prover {
             }
         };
         let before = self.proofs.orphans.len();
-        self.proofs.orphans.retain(|sent| sent.nonce >= mined);
+        // A strike a proof under way will follow again stays until it does, whether or not it has landed.
+        let followed: Vec<(Address, Bytes)> = self
+            .proofs
+            .epochs
+            .values()
+            .filter_map(|held| held.proof.as_ref())
+            .filter(|proof| !matches!(proof.stage, Stage::Landed { .. }))
+            .map(|proof| (proof.fault_proof, Bytes::from(artefact::strike_call(&proof.a, &proof.b, proof.recipient))))
+            .collect();
+        self.proofs
+            .orphans
+            .retain(|sent| sent.nonce >= mined || Account::call_of(sent).is_some_and(|call| followed.contains(&call)));
         if self.proofs.orphans.len() != before {
             self.save()?;
         }

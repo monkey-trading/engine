@@ -18,7 +18,7 @@ use crate::watch::chain::WatchChain;
 use crate::watch::prove::Prover;
 use crate::watch::prove::account::Sent;
 use crate::watch::prove::artefact::{
-    self, CheckpointsStruck, EquivocationProven, commitmentsCall, epochStruckCall, rewardsCall,
+    self, CheckpointsStruck, EquivocationProven, commitmentsCall, rewardsCall, strikesCall,
 };
 use crate::watch::prove::state::{Proof, Reward, Stage};
 
@@ -50,7 +50,7 @@ impl Prover {
         (paying, fault_proof): (bool, Address),
     ) -> anyhow::Result<Earlier> {
         let done = async |at: BlockRef| -> anyhow::Result<Option<String>> {
-            if !self.struck(chain, at, epoch).await? {
+            if !self.struck(chain, at, fault_proof, epoch).await? {
                 return Ok(None);
             }
             if !paying {
@@ -70,13 +70,20 @@ impl Prover {
         }
     }
 
-    /// Whether signer epoch `epoch` is struck, voted at `at`.
+    /// Whether a proof of signer epoch `epoch` itself has struck it through `fault_proof`, voted at `at`: its strike
+    /// count, which only such a proof raises. The checkpoint store's `epochStruck` is no answer, as a strike of another
+    /// epoch that pauses also sets it for the epoch in force while that epoch's own checkpoints stand.
     /// Error cases:
     /// - no quorum, or the answer does not decode
-    pub(super) async fn struck(&self, chain: &impl WatchChain, at: BlockRef, epoch: u64) -> anyhow::Result<bool> {
-        let call = epochStruckCall { epoch }.abi_encode().into();
-        let out = chain.view(at, "watch_epoch_struck", self.deployment.store, call).await?;
-        epochStruckCall::abi_decode_returns(&out).context("decoding epochStruck")
+    pub(super) async fn struck(
+        &self,
+        chain: &impl WatchChain,
+        at: BlockRef,
+        fault_proof: Address,
+        epoch: u64,
+    ) -> anyhow::Result<bool> {
+        let out = chain.view(at, "watch_strikes", fault_proof, strikesCall { epoch }.abi_encode().into()).await?;
+        Ok(!strikesCall::abi_decode_returns(&out).context("decoding a strike count")?.is_zero())
     }
 
     /// Signer epoch `epoch`'s reward as `fault_proof` holds it, voted at `at`.
@@ -137,7 +144,7 @@ impl Prover {
         landed: Option<&(B256, Receipt)>,
     ) -> anyhow::Result<()> {
         let (hash, receipt) = landed.map_or((sent.hash, None), |(hash, receipt)| (*hash, Some(receipt)));
-        if !self.struck(chain, now.at, epoch).await? {
+        if !self.struck(chain, now.at, proof.fault_proof, epoch).await? {
             // A block that used its nonce shows the epoch not struck: the strike reverted, or another transaction took
             // the nonce. The pair is set aside and taken again after `RETRY_AFTER`.
             self.set_aside(epoch, proof)?;
@@ -175,6 +182,29 @@ impl Prover {
             .iter()
             .filter(|log| log.address() == self.deployment.store)
             .find_map(|log| CheckpointsStruck::decode_log(&log.inner).ok().map(|event| event.data));
+        // A paying strike that names a member and claimed nothing while the reward is unclaimed may have landed at its
+        // commitment's block number, as one a reorganisation left behind the commitment can: it is struck once more,
+        // from a later block, to claim the reward.
+        let retry = proof.commitment.is_some()
+            && !proof.restruck
+            && reward.recipient.is_zero()
+            && event.as_ref().is_some_and(|event| !event.member.is_zero());
+        if retry {
+            if let Some(kept) = self.epoch(epoch).proof.as_mut() {
+                (kept.restruck, kept.stage) = (true, Stage::Committed);
+            }
+            self.save()?;
+            error!(
+                alert = "watch_proof_submitted", epoch, seq = proof.seq, transaction = %hash,
+                "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {}: {}; it claimed \
+                 nothing though its commitment is on the chain, so it is sent once more from a later block to claim \
+                 the reward",
+                proof.seq,
+                struck_text(strike.as_ref())
+            );
+            self.resolve(epoch, "the proof landed");
+            return Ok(());
+        }
         // A member with no self-bond is slashed of nothing, and the claim it leaves pays nothing to settle.
         let collects = ours && !reward.amount.is_zero();
         let pays = if collects {
@@ -252,7 +282,7 @@ impl Prover {
         let Some(held) = self.proofs.epochs.get(&epoch) else { return Ok(()) };
         let Some(proof) = held.proof.clone() else { return Ok(()) };
         let claimed = held.reward.clone();
-        let struck = self.struck(chain, finalized, epoch).await?;
+        let struck = self.struck(chain, finalized, proof.fault_proof, epoch).await?;
         let kept = match &claimed {
             Some(reward) if struck => {
                 let held = self.reward_of(chain, finalized, reward.fault_proof, epoch).await?;

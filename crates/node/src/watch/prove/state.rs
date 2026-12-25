@@ -34,6 +34,19 @@ pub(crate) struct Proofs {
     /// again, until the mined nonce passes it.
     #[serde(default)]
     pub orphans: Vec<Sent>,
+    /// The pairs set aside after their strike would revert or reverted, by signer epoch, with their artefacts, so they
+    /// are taken again after a restart or once the caches they came from have let them go.
+    #[serde(default)]
+    pub aside: BTreeMap<u64, Vec<Aside>>,
+}
+
+/// A pair set aside: the seq its artefacts conflict at, and the artefacts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Aside {
+    pub seq: u64,
+    pub a: Signed,
+    pub b: Signed,
 }
 
 /// Where a posting was posted.
@@ -59,7 +72,8 @@ pub(crate) struct Epoch {
 }
 
 /// A proof under way: its pair and seq, the recipient and fault proof contract it was made for, the commitment a pair
-/// that pays is committed under and the block number `FaultProof` recorded for it, and how far it has gone.
+/// that pays is committed under and the block number `FaultProof` recorded for it, how far it has gone, and whether its
+/// strike was sent once more to claim the reward.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Proof {
@@ -71,6 +85,9 @@ pub(crate) struct Proof {
     pub commitment: Option<B256>,
     pub committed: Option<u64>,
     pub stage: Stage,
+    /// Whether its strike landed and claimed nothing while the reward was unclaimed, and was sent once more.
+    #[serde(default)]
+    pub restruck: bool,
 }
 
 /// How far a proof has gone.
