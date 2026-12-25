@@ -248,6 +248,16 @@ def script_lines(text):
     return lines
 
 
+def commands_of(line):
+    """The commands a shell line runs, split at `&&`, `||`, `;` and `|`."""
+    return re.split(r"&&|\|\||;|\|", line)
+
+
+def flag_values(command, flag):
+    """Each value `command` gives `flag`, as `--flag value` or `--flag=value`, its quotes dropped."""
+    return [value.strip("\"'") for value in re.findall(rf"{flag}(?:=|\s+)(\S+)", command)]
+
+
 def module_paths(text, module):
     """The module paths, as segments, that `crate::` and `super::` paths in `text` lead to from `module`; an item in a
     group counts as a path of its own, and `*` as its module."""
@@ -722,6 +732,16 @@ class GuardHelperTest(unittest.TestCase):
         self.assertEqual(script_lines(text), [
             'echo "$crash"', "crash=a_3000_case", 'run "mass::a_3000_case"    --exact', "echo a_3000_case $unset"])
 
+    def test_reads_each_commands_own_flags(self):
+        line = ('cargo build -p engine-node --example sign && cargo test --package=engine-core --test "steps" || '
+                "echo --tests; cargo run --example=fixtures | tee out")
+        commands = commands_of(line)
+        self.assertEqual([PACKAGE.search(command)[1] if PACKAGE.search(command) else None for command in commands],
+                         ["engine-node", "engine-core", None, None, None])
+        self.assertEqual([flag_values(command, "--example") for command in commands],
+                         [["sign"], [], [], ["fixtures"], []])
+        self.assertEqual([flag_values(command, "--test") for command in commands], [[], ["steps"], [], [], []])
+
     def test_matches_a_metric_by_its_name_a_suffix_the_registry_adds_or_a_prefix(self):
         self.assertTrue(names_metric("orders", "orders"))
         self.assertTrue(names_metric("orders_total", "orders"))
@@ -949,13 +969,15 @@ class RepositoryTest(unittest.TestCase):
                 for file, start in (self.resolve_test(name, binary) or [(None, None)])]
 
     def binary_of(self, line):
-        """The root file of the integration test binary a `cargo test` line names with `--test`, or None."""
-        crate, binary = PACKAGE.search(line), re.search(r"--test[ =](\w+)", line)
-        if "cargo test" not in line or crate is None or binary is None or crate[1] not in self.workspace.dirs:
-            return None
-        tests = f"{self.workspace.dirs[crate[1]]}/tests"
-        return next((root for root in (f"{tests}/{binary[1]}.rs", f"{tests}/{binary[1]}/main.rs")
-                     if root in self.tree.tracked), None)
+        """The root file of the integration test binary a `cargo test` command on `line` names with `--test`, or
+        None."""
+        for command in commands_of(line):
+            crate, binaries = PACKAGE.search(command), flag_values(command, "--test")
+            if "cargo test" in command and crate and binaries and crate[1] in self.workspace.dirs:
+                tests = f"{self.workspace.dirs[crate[1]]}/tests"
+                return next((root for root in (f"{tests}/{binaries[0]}.rs", f"{tests}/{binaries[0]}/main.rs")
+                             if root in self.tree.tracked), None)
+        return None
 
     def resolve_test(self, name, binary):
         """(file, start) for each file a test name resolves to: a module path on a line naming a test binary in that
@@ -1167,16 +1189,16 @@ class RepositoryTest(unittest.TestCase):
     def test_every_example_a_scenario_runs_runs_that_scenario(self):
         # A script's `--example` builds, and those of the scripts it runs or sources.
         for script, areas, text in self.scenario_scripts():
-            for line in text.splitlines():
-                crate = PACKAGE.search(line)
-                for example in re.findall(r"--example[ =](\w+)", line):
-                    with self.subTest(source=script, line=line):
-                        self.assertIsNotNone(crate)
-                    if crate is None:
+            for command in (command for line in text.splitlines() for command in commands_of(line)):
+                crate = PACKAGE.search(command)
+                for example in flag_values(command, "--example"):
+                    with self.subTest(source=script, command=command):
+                        self.assertTrue(crate and re.fullmatch(r"\w+", example))
+                    if not (crate and re.fullmatch(r"\w+", example)):
                         continue
-                    directory = self.workspace.dirs[crate[1]]
-                    files = [file for file in (f"{directory}/examples/{example}.rs",
-                                               f"{directory}/examples/{example}/main.rs") if file in self.tracked]
+                    examples = f"{self.workspace.dirs[crate[1]]}/examples"
+                    files = [file for file in self.tracked
+                             if file == f"{examples}/{example}.rs" or file.startswith(f"{examples}/{example}/")]
                     with self.subTest(source=script, example=example):
                         self.assertTrue(files)
                     for file in files:
@@ -1186,8 +1208,8 @@ class RepositoryTest(unittest.TestCase):
         # A CI step or a scenario script that runs what the lanes do not, an integration test binary's ignored tests
         # or its tests under a feature, compiles its file, the modules below it and the shared harness it declares, and
         # reads what those include.
-        commands = [(script, areas, line) for script, areas, text in self.scenario_scripts()
-                    for line in text.splitlines() if "cargo test" in line]
+        commands = [(script, areas, command) for script, areas, text in self.scenario_scripts()
+                    for line in text.splitlines() for command in commands_of(line) if "cargo test" in command]
         job, area = None, None
         for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
@@ -1195,13 +1217,14 @@ class RepositoryTest(unittest.TestCase):
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
                 area = area or found[1]
             elif "cargo test" in line and area is not None and area in self.table.areas:
-                commands.append((f"ci.yaml {job}", {area}, line))
+                commands += [(f"ci.yaml {job}", {area}, command) for command in commands_of(line)
+                             if "cargo test" in command]
         for source, areas, line in commands:
             crate = PACKAGE.search(line)
-            for binary in re.findall(r"--test[ =](\w+)", line):
-                with self.subTest(source=source, line=line):
-                    self.assertIsNotNone(crate)
-                if crate is None:
+            for binary in flag_values(line, "--test"):
+                with self.subTest(source=source, command=line):
+                    self.assertTrue(crate and re.fullmatch(r"\w+", binary))
+                if not (crate and re.fullmatch(r"\w+", binary)):
                     continue
                 tests = f"{self.workspace.dirs[crate[1]]}/tests"
                 files = [path for path in self.tracked
