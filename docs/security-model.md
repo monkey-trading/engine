@@ -1436,19 +1436,24 @@ Known limits:
 - The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
   every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
   minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
-- A proven equivocation strikes the signing key's checkpoints that are still inside their window. It pauses
-  withdrawals, distribution claims and claim roots, as [Fault proofs](#fault-proofs) describes.
-- Nothing holds payments against a false state root over the true log. No two signed artefacts contradict such a root,
-  so no fault proof can strike it.
-- Within the window, the guardian's pause and the guardian's retirement of the signing key stop such a checkpoint from
-  paying. The guardian's pause stops withdrawals and distribution claims only.
-- `MonkeyMinter` reads `claimRoot`, which the guardian's pause leaves open. Only retiring the signing key also stops
-  MONKEY claims against such a checkpoint.
-- A hold that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest
-  of that day. A hold that ends later releases everything the checkpoint proves at once.
-- The challenge bonds' holding cost assumes a dispute ends within about a day. One that ends 21.5 to 23.5 hours after
-  the posting leaves half an hour to two and a half hours of capped payments under a day of 24 hours. The day may be
-  set at deployment to up to 7 days to outlast a longer one.
+- A proof that one epoch's signing key signed two conflicting artefacts strikes that epoch's
+  checkpoints that are still inside their window, with every checkpoint posted after them. When the
+  strike retires the current signing key, it also pauses withdrawals, distribution claims and claim
+  roots, as [Fault proofs](#fault-proofs) describes.
+- No contract holds the payments of a checkpoint with a false state root over the true log. No two
+  signed artefacts contradict such a root, so no fault proof can strike it.
+- Within the window, only the guardian stops a checkpoint with a false state root from paying, by
+  its pause or by retiring the signing key. The guardian's pause stops withdrawals and distribution
+  claims only.
+- `MonkeyMinter` reads `claimRoot`, which the guardian's pause leaves open. Only retiring the
+  signing key also stops MONKEY claims against a checkpoint with a false state root.
+- No contract places a dispute's hold on a checkpoint today. A hold that ends in the checkpoint's
+  favour before the checkpoint is a day old would leave its payments capped for the rest of that
+  day. A hold that ends later would release everything the checkpoint proves at once.
+- The holding cost of the [challenge bonds](#challenge-bonds) assumes a dispute ends within about a
+  day. A dispute can end 21.5 to 23.5 hours after its checkpoint is posted. With a checkpoint young
+  for 24 hours, that leaves half an hour to two and a half hours of capped payments. The day may be
+  set at deployment to up to 7 days, to outlast a longer dispute.
 
 ## Replay disputes
 
