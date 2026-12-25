@@ -57,8 +57,10 @@ async fn dev_scenario_log_archive() {
     bucket.with(|b| b.down = true);
     ticks_until(&node, whole + 4).await;
     let past = finalize_all_after(&node, &dir, &vault, whole + 4).await;
+    // Whichever passes the lag first names the episode: the ranges, or the tail of the checkpoint that waits with them.
     let alert = expect(&mut alerts, "archive_upload_lagging").await;
-    assert!(alert["message"].contains("whole ranges"), "{alert:?}");
+    let message = &alert["message"];
+    assert!(message.contains("whole ranges") || message.contains("the tail of the checkpoint"), "{alert:?}");
     until("the outage's ranges counted", || metrics.archive.pending_ranges.get() >= 4).await;
     let pending = metrics.archive.pending_ranges.get();
     // The lag alert and the count of waiting ranges come from the backlog, not from an attempt: the uploader

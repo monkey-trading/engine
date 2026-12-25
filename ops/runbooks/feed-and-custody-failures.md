@@ -799,7 +799,7 @@ names, for example `cast call $VAULT 'currentRelease()(bytes32)' --block <block>
 An endpoint that answers wrongly is replaced in step 4.
 
 The checkpoint worker also reads the vault's strikes through this endpoint at each retry. A read the endpoint refuses
-is tried again over half as many blocks, down to 2,400. After 30 failed reads in a row,
+is tried again over half as many blocks, down to 100. After 30 failed reads in a row,
 `checkpoint_strikes_unread` fires. Until a read succeeds, a strike that retired this trading server's signer goes
 unread, and the trading server keeps taking client requests.
 
