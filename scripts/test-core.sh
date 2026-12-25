@@ -17,14 +17,15 @@ patterns() {
     state)
       echo "reference_logs root_* state_root invariants protocol micro_steps batch_equivalence batch_max_input
         size_caps input_records carried_genesis mass_event_due *_benchmark launch_book* bench_rerun" ;;
-    # Orders, pricing, spreads, margin, positions and their levels, and the markets they trade in.
+    # Orders, pricing, spreads, margin and close-outs, positions and their levels, and the markets they trade in.
     trading)
       echo "batch_orders binaries binary_maths close_spread_* earned_leverage fill_* financing_aggregate futures*
         guaranteed_stops holding_fee* hot_indexes knock_out* levels margin margin_discount market_cap multi_orders
         oco_orders option_knock_outs options portfolio_closeouts portfolio_grid portfolio_margin portfolio_new_risk
         pre_open pricing quote* resting* risk rounding sessions settlement* split_markout_legs tier_* toxicity*
         trailing_stops volume_tier* weekend_margin*" ;;
-    # Accounts and their access, custody, staking and emissions, the operator and governance, and the house's risk.
+    # Accounts and their access, custody, staking and emissions, the operator and governance, benchmark rates and
+    # corporate actions, and the house's loss, stress and solvency.
     custody)
       echo "access auth eip712* session_keys* screening_decisions sub_accounts deposit_* withdrawal_* exit staking*
         emissions* operator* rogue_operator election_order daily_turns short_turns parameter_votes *notice*
@@ -51,9 +52,9 @@ groups_of() {
   done
 }
 
-# Fails unless every binary is in exactly one group and every group has a binary.
+# Fails unless every binary is in exactly one group and every group has a binary, leaving the binaries in `all`.
 check() {
-  local all name found failed=0 group seen=" "
+  local name found failed=0 group seen=" "
   all=$(binaries)
   [[ -n "$all" ]] || { echo "cargo lists no engine-core test binary" >&2; exit 1; }
   for name in $all; do
@@ -74,7 +75,7 @@ run() {
   local group=$1 args=() name
   patterns "$group" > /dev/null
   check
-  for name in $(binaries); do
+  for name in $all; do
     if [[ "$(groups_of "$name")" == "$group" ]]; then args+=(--test "$name"); fi
   done
   if [[ "$group" == state ]]; then args+=(--lib --examples); fi

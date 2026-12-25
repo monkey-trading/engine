@@ -482,8 +482,9 @@ jobs:
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
-  # `scripts/test-core.sh` sorts its test binaries into by area, one job each with its own cache, and every other
-  # crate's. Each group's timeout is a third over its measured time.
+  # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's. The groups
+  # build the same dependencies, so they share one cache of them. Each group's timeout is a third over its measured
+  # time.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -504,7 +505,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: ${{ matrix.group }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Test

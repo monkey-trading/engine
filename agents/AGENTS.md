@@ -1778,7 +1778,7 @@ an index: load only the rule whose hint matches the current action.
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths and checks every job's wiring (its cancel companion, its place in `ci-passed` and its area entry) and engine-core's test groups;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
   runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
-  the area it tests, and refuses to run while a binary is in no group or in two;
+  the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
   (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
