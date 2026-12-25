@@ -2,7 +2,8 @@
 //! declared buffers: an admin command's last event, which the checks after its dispatch take back and re-append
 //! (`Events::take_last`), and a multi-order's group, dropped when the order is refused or headed by its acceptance
 //! (`Events::begin_group`). In a micro-step the sink holds only the unit's events, and what the command emitted
-//! before the unit that its code may still read or take back (`Earlier`); everything else has gone to the stream.
+//! before the unit that its code may still read or take back (`Earlier`), a multi-order's group held across its
+//! legs' units among them; everything else has gone to the stream.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +16,8 @@ pub(crate) struct Events {
     list: Vec<Event>,
     /// In a micro-step, the earlier events the unit may still read or take back.
     earlier: Option<Earlier>,
-    /// Multi-order groups begun and not yet discarded or accepted.
-    open_groups: usize,
+    /// Where the multi-order's group begun and not yet discarded or accepted begins in `list`.
+    group: Option<usize>,
 }
 
 /// What a micro-step's unit may still see of the events its command emitted before it.
@@ -32,16 +33,18 @@ pub(crate) struct Earlier {
     /// Whether the command's last event is held back: an admin command's, until the stress refresh takes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) hold_back: bool,
+    /// The events of a multi-order's group begun in an earlier unit, kept from the stream until the order is
+    /// refused, which drops them, or accepted, which heads them with its acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group: Option<Vec<Event>>,
 }
-
-/// Where a multi-order's group of events begins (`Events::begin_group`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Group(usize);
 
 impl Events {
     /// A micro-step's sink over `earlier`, holding none of the unit's events yet.
-    pub(crate) fn unit(earlier: Earlier) -> Self {
-        Self { list: Vec::new(), earlier: Some(earlier), open_groups: 0 }
+    pub(crate) fn unit(mut earlier: Earlier) -> Self {
+        let held = earlier.group.take();
+        let group = held.is_some().then_some(0);
+        Self { list: held.unwrap_or_default(), earlier: Some(earlier), group }
     }
 
     /// Appends `event`.
@@ -89,22 +92,23 @@ impl Events {
     }
 
     /// Begins a multi-order's group, a declared buffer: the events from here are dropped if the order is refused
-    /// (`discard_group`) or headed by its acceptance (`accept_group`). It never outlives the unit it began in.
-    pub(crate) fn begin_group(&mut self) -> Group {
-        self.open_groups += 1;
-        Group(self.list.len())
+    /// (`discard_group`) or headed by its acceptance (`accept_group`). In a micro-step it is held across the units
+    /// of the order's legs.
+    pub(crate) fn begin_group(&mut self) {
+        assert!(self.group.is_none(), "a multi-order's group is the command's only one");
+        self.group = Some(self.list.len());
     }
 
-    /// Drops the events of `group`.
-    pub(crate) fn discard_group(&mut self, group: Group) {
-        self.open_groups -= 1;
-        self.list.truncate(group.0);
+    /// Drops the events of the group.
+    pub(crate) fn discard_group(&mut self) {
+        let start = self.group.take().expect("a group is open");
+        self.list.truncate(start);
     }
 
-    /// Puts `head` before the events of `group`.
-    pub(crate) fn accept_group(&mut self, group: Group, head: Event) {
-        self.open_groups -= 1;
-        self.list.insert(group.0, head);
+    /// Puts `head` before the events of the group.
+    pub(crate) fn accept_group(&mut self, head: Event) {
+        let start = self.group.take().expect("a group is open");
+        self.list.insert(start, head);
     }
 
     /// The command's events so far that a unit may read back: in the live path all of them, in a micro-step those
@@ -120,15 +124,19 @@ impl Events {
     /// The events, for the live path's return.
     pub(crate) fn into_vec(self) -> Vec<Event> {
         assert!(self.earlier.is_none(), "a micro-step's events go to the stream");
+        assert!(self.group.is_none(), "a multi-order's group closes within its command");
         self.list
     }
 
     /// Ends a micro-step's unit: returns what streams now, in order, keeping back the command's last event while
     /// it is held, and the earlier state the next unit starts from.
-    pub(crate) fn end_unit(self) -> (Vec<Event>, Earlier) {
-        // A multi-order's group is a unit's own: its order dispatches in one unit.
-        assert_eq!(self.open_groups, 0, "a multi-order's group never outlives its unit");
+    pub(crate) fn end_unit(mut self) -> (Vec<Event>, Earlier) {
         let mut earlier = self.earlier.expect("only a micro-step's unit ends");
+        // A multi-order's group stays held until the order is refused or accepted; no admin command opens one.
+        if let Some(start) = self.group {
+            assert!(!earlier.hold_back, "no admin command opens a multi-order's group");
+            earlier.group = Some(self.list.split_off(start));
+        }
         let mut out: Vec<Event> = earlier.held.take().into_iter().chain(self.list).collect();
         if earlier.hold_back {
             earlier.held = out.pop();
@@ -221,13 +229,13 @@ mod tests {
     fn a_group_is_discarded_or_headed_by_its_acceptance() {
         let mut events = Events::default();
         events.push(Event::AdminApplied);
-        let group = events.begin_group();
+        events.begin_group();
         events.push(Event::TurnTakenRejected { reason: "leg".into() });
-        events.discard_group(group);
+        events.discard_group();
         assert_eq!(events, vec![Event::AdminApplied]);
-        let group = events.begin_group();
+        events.begin_group();
         events.push(Event::TurnTakenRejected { reason: "leg".into() });
-        events.accept_group(group, Event::AdminApplied);
+        events.accept_group(Event::AdminApplied);
         assert_eq!(
             events.into_vec(),
             vec![Event::AdminApplied, Event::AdminApplied, Event::TurnTakenRejected { reason: "leg".into() }]
@@ -235,10 +243,25 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "never outlives its unit")]
-    fn a_group_left_open_at_a_unit_boundary_is_refused() {
-        let mut events = Events::unit(Earlier::default());
-        let _group = events.begin_group();
-        events.end_unit();
+    fn a_group_is_held_across_units_until_it_is_accepted_or_discarded() {
+        let leg = |n: &str| Event::TurnTakenRejected { reason: n.into() };
+        let mut first = Events::unit(Earlier::default());
+        first.push(Event::AdminApplied);
+        first.begin_group();
+        first.push(leg("one"));
+        let (streamed, earlier) = first.end_unit();
+        assert_eq!(streamed, vec![Event::AdminApplied], "the group's events wait");
+        let mut second = Events::unit(earlier);
+        second.push(leg("two"));
+        let (streamed, earlier) = second.end_unit();
+        assert!(streamed.is_empty());
+        let mut accepted = Events::unit(earlier.clone());
+        accepted.accept_group(Event::AdminApplied);
+        assert_eq!(accepted.end_unit().0, vec![Event::AdminApplied, leg("one"), leg("two")]);
+        let mut refused = Events::unit(earlier);
+        refused.discard_group();
+        refused.push(leg("refused"));
+        let (streamed, earlier) = refused.end_unit();
+        assert_eq!((streamed, earlier.group), (vec![leg("refused")], None));
     }
 }

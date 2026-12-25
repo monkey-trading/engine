@@ -45,7 +45,7 @@ pub(crate) use decay::{STEP_MS, step_of};
 mod legs;
 pub(crate) use legs::MarkoutLegs;
 mod marking;
-pub(crate) use marking::FillMark;
+pub(crate) use marking::{FillMark, Marking, MarkoutUnit};
 mod spread;
 pub use spread::{GRID_MS, MarkoutSpread, WINDOW_MS};
 

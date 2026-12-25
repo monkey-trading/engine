@@ -1,14 +1,23 @@
 //! What a pre-open window takes and how a market reopens from it: a market order placed in the window waits, and
 //! the reopening fills the orders waiting and those its price triggers in their fixed order.
+//!
+//! A reopening is a task (`Reopening`) whose units are those of a price: the orders it fills are taken one a unit of
+//! a micro-step, as are the levels each round of its closes counts, and then each close and order fills a unit. Its
+//! lists are taken from the state at the point the live path takes them whole, so both take the same.
 
 use std::collections::BTreeSet;
+use std::ops::Not;
+
+use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::account::RestingOrder;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Events, Reject};
-use crate::execution::PriceGuard;
-use crate::levels::FillCause;
+use crate::execution::{OrderFill, OrderTrigger, PriceGuard};
+use crate::levels::{FillCause, LevelFire};
+use crate::machine::work::{Outcome, Step, Task};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -16,12 +25,113 @@ use crate::types::{AccountId, MarketId, OrderId};
 pub(crate) const GUARANTEED_STOP_WAITING: &str =
     "the market is in its pre-open window: a guaranteed stop is set once it trades";
 
-/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
-/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
-/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
-struct Closes {
-    orders: BTreeSet<(OrderId, AccountId)>,
-    fired: BTreeSet<(OrderId, AccountId)>,
+/// A market's reopening under way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reopening {
+    pub(crate) market: MarketId,
+    /// The reopening price, once it has begun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mid: Option<Fixed>,
+    /// The orders it fills in order id order, each with whether it is reduce-only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) orders: Vec<(OrderId, AccountId, bool)>,
+    #[serde(default)]
+    pub(crate) stage: ReopenStage,
+    /// The reduce-only orders it has yet to fill, and the levels it has fired, each once, by its place in sequence
+    /// (the order id its write took) and account: a level whose close a refusal leaves set waits for the next price,
+    /// as on any price, while levels the account writes later take their own turn.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) closes: BTreeSet<(OrderId, AccountId)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) fired: BTreeSet<(OrderId, AccountId)>,
+    /// The other orders it has filled, and the stress level before the one under way.
+    #[serde(default)]
+    pub(crate) rest_at: usize,
+    #[serde(default)]
+    pub(crate) rest_level: usize,
+    /// The round of closes under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) round: Option<CloseRound>,
+    /// What the task it called is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) awaiting: Option<Awaiting>,
+}
+
+/// Where a reopening is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReopenStage {
+    /// Taking the orders it fills, one a unit of a micro-step.
+    #[default]
+    Orders,
+    /// Filling its closes, then the next of the other orders, or then ending.
+    Closes { then_rest: bool },
+    /// Filling the next of the other orders.
+    Rest,
+}
+
+/// One round of a reopening's closes: the stress level it began at, its levels the price reaches, taken one a unit
+/// of a micro-step, and once they are, its closes in sequence order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseRound {
+    /// The index mid its levels are counted at, or `None` when no level can be reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mid: Option<Fixed>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reached: Vec<(OrderId, AccountId)>,
+    /// The last account a micro-step counted, and whether the count is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) counted: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) built: bool,
+    #[serde(default)]
+    pub(crate) level: usize,
+    /// Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) due: Vec<(OrderId, Option<OrderId>, AccountId)>,
+    #[serde(default)]
+    pub(crate) at: usize,
+}
+
+/// The task a reopening waits on, and what it needs of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Awaiting {
+    /// A close of the round: an order's or a level's.
+    Close,
+    /// One of the other orders.
+    Rest,
+    /// A waiting market order's fill, which a refusal cancels, or for a reversal its ceiling refuses, fills its
+    /// closing slice first; `close` says whether it is a close of the round.
+    MarketOrder { account: AccountId, order: RestingOrder, close: bool },
+}
+
+impl Reopening {
+    /// `market`'s reopening at the index it trades at now.
+    pub(crate) fn task(market: MarketId) -> Task {
+        Task::Reopen(Reopening {
+            market,
+            mid: None,
+            orders: Vec::new(),
+            stage: ReopenStage::Orders,
+            closes: BTreeSet::new(),
+            fired: BTreeSet::new(),
+            rest_at: 0,
+            rest_level: 0,
+            round: None,
+            awaiting: None,
+        })
+    }
+
+    /// The orders the reopening fills that are not reduce-only, in order id order.
+    fn rest(&self) -> impl Iterator<Item = (OrderId, AccountId)> + '_ {
+        self.orders
+            .iter()
+            .filter(|(_, _, reduce_only)| !reduce_only)
+            .map(|(order_id, account, _)| (*order_id, *account))
+    }
 }
 
 impl Engine {
@@ -47,73 +157,184 @@ impl Engine {
         self.markets[&market].pre_open.is_some()
     }
 
-    /// Reopens `market` at the index it trades at now, its one reopening price, ending its pre-open window: fills
-    /// its closes first, the waiting and triggered reduce-only orders and the levels the price reaches, together in
-    /// sequence order (an order's id, a level's `PositionLevels::sequence`), then every other waiting and triggered
-    /// order in order id order. The levels are counted again whenever a fill moves the stress level, so one it brings
-    /// within reach takes its place among the closes left before the next order, and once more after the last
-    /// order, as a price fires levels after its orders. From `V115` the levels a triggered fill attaches take their
-    /// turn among the closes left, not at once. Its guaranteed stops have fired before, as on every price,
-    /// and its close-outs run after, at the same price.
-    pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Events) {
-        let Some(mid) = self.trigger_mid(market) else { return };
-        self.markets.get_mut(&market).expect("listed").pre_open = None;
-        events.push(Event::MarketReopened { market, index: mid });
-        let (reducing, rest): (Vec<_>, Vec<_>) =
-            self.reopening_orders(market, mid).into_iter().partition(|(_, _, reduce_only)| *reduce_only);
-        let mut closes = Closes {
-            orders: reducing.into_iter().map(|(order_id, account, _)| (order_id, account)).collect(),
-            fired: BTreeSet::new(),
+    /// One step of `market`'s reopening at the index it trades at now, its one reopening price, ending its pre-open
+    /// window: it fills its closes first, the waiting and triggered reduce-only orders and the levels the price
+    /// reaches, together in sequence order (an order's id, a level's `PositionLevels::sequence`), then every other
+    /// waiting and triggered order in order id order. The levels are counted again whenever a fill moves the stress
+    /// level, so one it brings within reach takes its place among the closes left before the next order, and once
+    /// more after the last order, as a price fires levels after its orders. From `V115` the levels a triggered fill
+    /// attaches take their turn among the closes left, not at once. Its guaranteed stops have fired before, as on
+    /// every price, and its close-outs run after, at the same price.
+    pub(crate) fn step_reopening(
+        &mut self,
+        task: &mut Reopening,
+        outcome: Option<Outcome>,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Step {
+        let market = task.market;
+        if let Some(awaiting) = task.awaiting.take() {
+            return self.reopening_resumed(task, awaiting, outcome, events);
+        }
+        let Some(mid) = task.mid else {
+            let Some(mid) = self.trigger_mid(market) else { return Step::Return(Outcome::Done) };
+            self.markets.get_mut(&market).expect("listed").pre_open = None;
+            events.push(Event::MarketReopened { market, index: mid });
+            task.mid = Some(mid);
+            if !stepping {
+                task.orders = self.reopening_orders(market, mid, None, false);
+                self.close_first(task);
+            }
+            return Step::Yield;
         };
-        self.fill_closes(market, mid, &mut closes, events);
-        for (order_id, account, _) in rest {
-            let level = self.markets[&market].stress.level;
-            self.fill_at_reopening(order_id, account, mid, events);
-            if self.stress_moved(market, level, events) {
-                self.fill_closes(market, mid, &mut closes, events);
+        match task.stage {
+            ReopenStage::Orders => {
+                let after = task.orders.last().map(|(order_id, _, _)| *order_id);
+                match self.reopening_orders(market, mid, after, true).into_iter().next() {
+                    Some(order) => task.orders.push(order),
+                    None => self.close_first(task),
+                }
+                Step::Yield
+            }
+            ReopenStage::Closes { then_rest } => self.step_closes(task, mid, then_rest, events, stepping),
+            ReopenStage::Rest => {
+                let Some((order_id, account)) = task.rest().nth(task.rest_at) else {
+                    task.stage = ReopenStage::Closes { then_rest: false };
+                    return Step::Yield;
+                };
+                task.rest_level = self.markets[&market].stress.level;
+                match self.reopening_fill(order_id, account, mid, false) {
+                    Some((child, awaiting)) => {
+                        task.awaiting = Some(awaiting.unwrap_or(Awaiting::Rest));
+                        Step::Call(child)
+                    }
+                    None => self.reopening_resumed(task, Awaiting::Rest, None, events),
+                }
             }
         }
-        self.fill_closes(market, mid, &mut closes, events);
     }
 
-    /// Fills `closes` in sequence order: its reduce-only orders left and the levels the price reaches that it has not
-    /// fired, counted again whenever a fill moves the stress level.
-    fn fill_closes(&mut self, market: MarketId, mid: Fixed, closes: &mut Closes, events: &mut Events) {
-        'round: loop {
-            // Each close by its place in sequence: an order by its id, a level, with none, by the order id it took.
-            let mut due: Vec<(OrderId, Option<OrderId>, AccountId)> =
-                closes.orders.iter().map(|(order_id, account)| (*order_id, Some(*order_id), *account)).collect();
-            let reached = self.reached_levels(market, events);
-            due.extend(
-                reached
-                    .into_iter()
-                    .filter(|level| !closes.fired.contains(level))
-                    .map(|(at, account)| (at, None, account)),
-            );
-            due.sort_unstable();
-            let level = self.markets[&market].stress.level;
-            for (at, order, account) in due {
-                match order {
-                    Some(order_id) => {
-                        closes.orders.remove(&(order_id, account));
-                        self.fill_at_reopening(order_id, account, mid, events);
+    /// Once a reopening's orders are taken: its reduce-only orders close first, among the levels its price reaches.
+    fn close_first(&self, task: &mut Reopening) {
+        task.closes = task.orders.iter().filter(|(_, _, reduce)| *reduce).map(|(id, acct, _)| (*id, *acct)).collect();
+        task.stage = ReopenStage::Closes { then_rest: true };
+    }
+
+    /// A reopening's step once the task it called has handed back.
+    fn reopening_resumed(
+        &mut self,
+        task: &mut Reopening,
+        awaiting: Awaiting,
+        outcome: Option<Outcome>,
+        events: &mut Events,
+    ) -> Step {
+        let market = task.market;
+        let close = match awaiting {
+            Awaiting::Close => true,
+            Awaiting::Rest => false,
+            Awaiting::MarketOrder { account, order, close } => {
+                match outcome {
+                    Some(Outcome::Refused(Reject::CloseSpreadCeiling { .. })) => {
+                        task.awaiting = Some(if close { Awaiting::Close } else { Awaiting::Rest });
+                        return Step::Call(OrderTrigger::slice(account, order, PriceGuard::None));
                     }
-                    None => {
-                        // A level fires once its turn finds it reached: one the closes before it took out of reach
-                        // stays for a later round, should a later fill bring it back.
-                        let nav = self.house_nav();
-                        self.refresh_stress(market, nav, events);
-                        if self.reached_level(account, market).is_some() {
-                            closes.fired.insert((at, account));
-                            self.check_attached_levels(account, market, events);
-                        }
+                    Some(Outcome::Refused(_)) => {
+                        let order_id = order.order_id;
+                        events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable });
                     }
+                    _ => {}
                 }
-                if self.stress_moved(market, level, events) {
-                    continue 'round;
+                close
+            }
+        };
+        if close {
+            let round = task.round.as_mut().expect("a close belongs to a round");
+            if self.stress_moved(market, round.level, events) {
+                task.round = None;
+            } else {
+                round.at += 1;
+            }
+            return Step::Yield;
+        }
+        task.rest_at += 1;
+        if self.stress_moved(market, task.rest_level, events) {
+            task.stage = ReopenStage::Closes { then_rest: true };
+        }
+        Step::Yield
+    }
+
+    /// One step of a round of the reopening's closes: the round begun, its levels counted, or its next close filled;
+    /// a fill that moves the stress level begins the round again.
+    fn step_closes(
+        &mut self,
+        task: &mut Reopening,
+        mid: Fixed,
+        then_rest: bool,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Step {
+        let market = task.market;
+        let Some(round) = task.round.as_mut() else {
+            let counted_at = self.begin_reached_levels(market, events);
+            let reached = match (counted_at, stepping) {
+                (Some(at), false) => self.reached_levels(market, at),
+                _ => Vec::new(),
+            };
+            let built = !stepping || counted_at.is_none();
+            let level = self.markets[&market].stress.level;
+            let round = CloseRound { mid: counted_at, reached, counted: None, built, level, due: Vec::new(), at: 0 };
+            task.round = Some(round);
+            if built {
+                task.round.as_mut().expect("set above").due = due_closes(task);
+            }
+            return Step::Yield;
+        };
+        if !round.built {
+            let at = round.mid.expect("a round that counts levels has their mid");
+            match self.next_reached_level(market, at, round.counted) {
+                Some((account, reached)) => {
+                    round.counted = Some(account);
+                    round.reached.extend(reached.map(|sequence| (sequence, account)));
+                }
+                None => {
+                    round.built = true;
+                    let due = due_closes(task);
+                    task.round.as_mut().expect("the round under way").due = due;
                 }
             }
-            return;
+            return Step::Yield;
+        }
+        let Some((at, order, account)) = round.due.get(round.at).copied() else {
+            task.round = None;
+            if !then_rest {
+                return Step::Return(Outcome::Done);
+            }
+            task.stage = ReopenStage::Rest;
+            return Step::Yield;
+        };
+        match order {
+            Some(order_id) => {
+                task.closes.remove(&(order_id, account));
+                match self.reopening_fill(order_id, account, mid, true) {
+                    Some((child, awaiting)) => {
+                        task.awaiting = Some(awaiting.unwrap_or(Awaiting::Close));
+                        Step::Call(child)
+                    }
+                    None => self.reopening_resumed(task, Awaiting::Close, None, events),
+                }
+            }
+            None => {
+                // A level fires once its turn finds it reached: one the closes before it took out of reach stays for
+                // a later round, should a later fill bring it back.
+                let nav = self.house_nav();
+                self.refresh_stress(market, nav, events);
+                if self.reached_level(account, market).is_none() {
+                    return self.reopening_resumed(task, Awaiting::Close, None, events);
+                }
+                task.fired.insert((at, account));
+                task.awaiting = Some(Awaiting::Close);
+                Step::Call(LevelFire::attached(account, market))
+            }
         }
     }
 
@@ -125,39 +346,46 @@ impl Engine {
     }
 
     /// The orders a reopening of `market` at index `mid` fills, in order id order, each with whether it is
-    /// reduce-only: every waiting market order, and every limit and stop `mid` reaches.
-    fn reopening_orders(&mut self, market: MarketId, mid: Fixed) -> Vec<(OrderId, AccountId, bool)> {
+    /// reduce-only: every waiting market order, and every limit and stop `mid` reaches; from the first after
+    /// `after`, and with `one` only that one.
+    fn reopening_orders(
+        &mut self,
+        market: MarketId,
+        mid: Fixed,
+        after: Option<OrderId>,
+        one: bool,
+    ) -> Vec<(OrderId, AccountId, bool)> {
         self.ensure_hot_indexes();
         self.key_triggers(market);
-        let mut orders = self.hot_indexes.as_ref().expect("built above").triggered(market, mid);
-        let state = &self.markets[&market];
-        let waiting = state.resting.iter().filter(|(order_id, account)| {
-            matches!(self.accounts[*account].orders[*order_id].kind, OrderKind::Market { .. })
-        });
-        orders.extend(waiting.map(|(order_id, account)| (*order_id, *account)));
+        let indexes = self.hot_indexes.as_ref().expect("built above");
+        let mut orders = indexes.triggered(market, mid);
+        orders.extend(indexes.waiting(market));
         orders.sort_unstable();
         orders.dedup();
-        orders
-            .into_iter()
-            .map(|(order_id, account)| {
-                let reduce_only = self.accounts[&account].orders[&order_id].reduce_only;
-                (order_id, account, reduce_only)
-            })
-            .collect()
+        let later = orders.into_iter().filter(|(order_id, _)| after.is_none_or(|after| *order_id > after));
+        let reduce_only = |(order_id, account): (OrderId, AccountId)| {
+            (order_id, account, self.accounts[&account].orders[&order_id].reduce_only)
+        };
+        if one { later.take(1).map(reduce_only).collect() } else { later.map(reduce_only).collect() }
     }
 
-    /// Fills `account`'s order `order_id` at the reopening, if an earlier fill has left it: a waiting market
-    /// order at the reopening price whatever its quote, cancelled as unfillable if it cannot fill, and a limit or
-    /// stop as `mid` triggers it. A waiting reversal its close-spread ceiling refuses closes the position and cancels
-    /// the rest, as a triggered one does: no client is at hand at the reopening to send the close the refusal asks for.
-    fn fill_at_reopening(&mut self, order_id: OrderId, account: AccountId, mid: Fixed, events: &mut Events) {
-        let Some(order) = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned() else {
-            return;
-        };
+    /// The fill of `account`'s order `order_id` at the reopening, if an earlier fill has left it, with what the
+    /// reopening waits for of it when it is a waiting market order: such an order fills at the reopening price
+    /// whatever its quote, cancelled as unfillable if it cannot fill, and a limit or stop fills as `mid` triggers
+    /// it. A waiting reversal its close-spread ceiling refuses closes the position and cancels the rest, as a
+    /// triggered one does: no client is at hand at the reopening to send the close the refusal asks for.
+    fn reopening_fill(
+        &mut self,
+        order_id: OrderId,
+        account: AccountId,
+        mid: Fixed,
+        close: bool,
+    ) -> Option<(Task, Option<Awaiting>)> {
+        let order = self.accounts.get(&account).and_then(|acct| acct.orders.get(&order_id)).cloned()?;
         if !matches!(order.kind, OrderKind::Market { .. }) {
             // From `V115` the levels the fill attaches take their turn among the closes, not at once.
-            let fire_levels = self.protocol_version < ProtocolVersion::V115;
-            return self.trigger_order_firing(order_id, account, mid, fire_levels, events);
+            let leaves_levels = self.protocol_version >= ProtocolVersion::V115;
+            return Some((OrderTrigger::leaving_levels(order_id, account, mid, leaves_levels), None));
         }
         let req = OrderRequest {
             account,
@@ -175,12 +403,19 @@ impl Engine {
         };
         // Off the book first, as a market order never rests: its fill's levels need the slot it held.
         self.remove_order(account, order_id);
-        match self.fill_market_order(&req, order_id, FillCause::Order, true, events) {
-            Ok(()) => {}
-            Err(Reject::CloseSpreadCeiling { .. }) => {
-                self.fill_closing_slice(account, order_id, &order, PriceGuard::None, events);
-            }
-            Err(_) => events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable }),
-        }
+        let fill = OrderFill { req, order_id, cause: FillCause::Order, waited: true, filling: false };
+        Some((Task::OrderFill(fill), Some(Awaiting::MarketOrder { account, order, close })))
     }
+}
+
+/// A round's closes in sequence order: its reduce-only orders left and the levels it counted that it has not
+/// fired.
+fn due_closes(task: &Reopening) -> Vec<(OrderId, Option<OrderId>, AccountId)> {
+    let round = task.round.as_ref().expect("a round under way");
+    let mut due: Vec<(OrderId, Option<OrderId>, AccountId)> =
+        task.closes.iter().map(|(order_id, account)| (*order_id, Some(*order_id), *account)).collect();
+    let unfired = round.reached.iter().filter(|level| !task.fired.contains(level));
+    due.extend(unfired.map(|(at, account)| (*at, None, *account)));
+    due.sort_unstable();
+    due
 }

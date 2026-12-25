@@ -123,7 +123,7 @@ impl Engine {
         self.restrict();
         self.restress_all(events);
         if self.params.is_some() {
-            self.check_all_closeouts(events);
+            self.walk_all_closeouts(events);
         }
         Ok(())
     }

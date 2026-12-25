@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::machine::{CommandInput, Continuation, EntryDigest, Phase};
+use engine_core::machine::{CommandInput, Continuation, EntryDigest, Phase, UnitReads};
 use engine_core::types::Millis;
 use serde::Serialize;
 
@@ -20,12 +20,15 @@ pub struct Stepped {
     pub digest: [u8; 32],
     /// The units from INIT to HALT.
     pub units: u64,
-    /// The most entries any one unit read.
+    /// The most entries any one unit read, and that unit's phase and reads.
     pub largest_read: u64,
+    pub largest: Option<(Phase, UnitReads)>,
     /// The longest continuation encoding between two units, in bytes.
     pub largest_continuation: usize,
     /// The phase of each unit but a drain unit, in order.
     pub phases: Vec<Phase>,
+    /// The entries each unit but a drain unit read, in order.
+    pub reads: Vec<u64>,
     /// The units that only put pending event bytes into the digest.
     pub drains: u64,
     /// The most entries any one unit of each phase read, drain units left out.
@@ -56,8 +59,10 @@ pub fn step_through(
         digest: [0; 32],
         units: 0,
         largest_read: 0,
+        largest: None,
         largest_continuation: 0,
         phases: vec![],
+        reads: vec![],
         drains: 0,
         largest_read_in: BTreeMap::new(),
     };
@@ -71,19 +76,71 @@ pub fn step_through(
         let report;
         (continuation, report) =
             engine.step(continuation, &input).unwrap_or_else(|e| panic!("seq {}: {e}", sequenced.seq));
-        stepped.largest_read = stepped.largest_read.max(report.reads.entries());
+        if report.reads.entries() > stepped.largest_read {
+            stepped.largest_read = report.reads.entries();
+            stepped.largest = Some((report.phase, report.reads.clone()));
+        }
         if report.drain {
             stepped.drains += 1;
         } else {
             let largest = stepped.largest_read_in.entry(report.phase).or_default();
             *largest = (*largest).max(report.reads.entries());
             stepped.phases.push(report.phase);
+            stepped.reads.push(report.reads.entries());
         }
         stepped.events.extend(report.events);
     }
     stepped.units = continuation.units();
     stepped.digest = continuation.halted().expect("halted").0;
     stepped
+}
+
+/// The entries the largest unit of `stepped` read, collection by collection, and its phase: for a failure's message.
+pub fn largest_by_collection(stepped: &Stepped) -> String {
+    let Some((phase, reads)) = &stepped.largest else { return "no unit read anything".into() };
+    let mut collections: Vec<&str> = reads.reads.iter().map(|read| read.collection).collect();
+    collections.dedup();
+    collections.sort_unstable();
+    collections.dedup();
+    let parts: Vec<String> = collections
+        .into_iter()
+        .map(|collection| {
+            let of =
+                UnitReads { reads: reads.reads.iter().filter(|read| read.collection == collection).cloned().collect() };
+            format!("{collection} {}", of.entries())
+        })
+        .collect();
+    format!("{phase:?}: {}", parts.join(", "))
+}
+
+/// Replays `log` whole and unit by unit on fresh engines, each unit from the continuation's encoding on an engine
+/// whose transient fields were dropped and rebuilt, checking each command's events, root and entry digest agree.
+/// Returns each command's units.
+pub fn replay_both_ways(log: &[Sequenced]) -> Vec<Stepped> {
+    replay_both_ways_rebuilding(log, true)
+}
+
+/// `replay_both_ways`, the stepped engine's transient fields dropped and rebuilt between units with `rebuild`, or
+/// kept as the units leave them, as a node replaying a log unit by unit keeps them.
+pub fn replay_both_ways_rebuilding(log: &[Sequenced], rebuild: bool) -> Vec<Stepped> {
+    let (mut whole, mut stepped) = (Engine::new(), Engine::new());
+    log.iter()
+        .map(|sequenced| {
+            let events = whole.apply(sequenced).expect("in sequence");
+            let units = step_through(&mut stepped, sequenced, None, true, rebuild);
+            assert_eq!(units.events, events, "seq {}", sequenced.seq);
+            assert_eq!(stepped.state_root(), whole.state_root(), "seq {}", sequenced.seq);
+            assert_eq!(units.digest, entry_digest(sequenced, &events, None, true), "seq {}", sequenced.seq);
+            units
+        })
+        .collect()
+}
+
+/// A fresh engine with `log` applied.
+pub fn replayed(log: &[Sequenced]) -> Engine {
+    let mut engine = Engine::new();
+    log.iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("in sequence")));
+    engine
 }
 
 /// The entry digest of `sequenced` with `events` and `seal`'s encoding, computed whole over the entry's canonical
@@ -105,30 +162,6 @@ pub fn entry_digest(sequenced: &Sequenced, events: &[Event], seal: Option<&[u8]>
     let mut digest = EntryDigest::new(chunked);
     digest.absorb(&bytes);
     digest.finalize().0
-}
-
-/// Replays `log` whole and unit by unit on fresh engines, each unit from the continuation's encoding on an engine
-/// whose transient fields were dropped and rebuilt, checking each command's events, root and entry digest agree.
-/// Returns each command's units.
-pub fn replay_both_ways(log: &[Sequenced]) -> Vec<Stepped> {
-    let (mut whole, mut stepped) = (Engine::new(), Engine::new());
-    log.iter()
-        .map(|sequenced| {
-            let events = whole.apply(sequenced).expect("in sequence");
-            let units = step_through(&mut stepped, sequenced, None, true, true);
-            assert_eq!(units.events, events, "seq {}", sequenced.seq);
-            assert_eq!(stepped.state_root(), whole.state_root(), "seq {}", sequenced.seq);
-            assert_eq!(units.digest, entry_digest(sequenced, &events, None, true), "seq {}", sequenced.seq);
-            units
-        })
-        .collect()
-}
-
-/// A fresh engine with `log` applied.
-pub fn replayed(log: &[Sequenced]) -> Engine {
-    let mut engine = Engine::new();
-    log.iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("in sequence")));
-    engine
 }
 
 /// A copy of `engine` through its encoding, its derived indexes rebuilt.

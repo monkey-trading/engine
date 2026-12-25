@@ -267,6 +267,7 @@ async fn dev_scenario_levels_close_a_whole_position_at_its_closing_price_and_fol
     let ids: Vec<AccountId> = wallets.iter().map(id).collect();
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let accounts = ids.clone();
     let live =

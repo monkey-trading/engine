@@ -2,8 +2,9 @@
 //! (`program`), each one unit but a walk, which takes one member a unit: an account of the emission close's passes,
 //! a market of the stress refresh, a withdrawal approval, a note payment, a holding of the notes' accrual, an account,
 //! award or staker of a staking epoch close, an award an approval compares, and a holder, debtor's bet or strike of
-//! the binary settlement. The live path runs every unit of a command in one call and keeps nothing between them but
-//! the phase and `apply`'s locals, which hold the walks under way.
+//! the binary settlement. A phase's price walks, fills, close-outs, orders and admin commands' walks are tasks on a
+//! stack instead, each taking one member a unit (`work`). The live path runs every unit of a command in one call and
+//! keeps nothing between them but the phase, `apply`'s locals, which hold the walks under way, and the stack.
 //!
 //! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`,
 //! which holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq, ts, I) and reads its input in
@@ -14,11 +15,13 @@
 mod classes;
 mod digest;
 mod driver;
+mod early;
 mod input;
 mod program;
 mod reads;
 mod stream;
 mod walks;
+pub(crate) mod work;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
@@ -39,6 +42,7 @@ use crate::engine::SequenceError;
 use crate::event::{Event, Events};
 use crate::governance::VotedWalk;
 use crate::machine::stream::{Segment, Stream};
+use crate::machine::work::Work;
 use crate::notes::{MAX_PAYMENTS_PER_COMMAND, NotesSettle, TermsChange};
 use crate::staking::StakingClose;
 use crate::stress::StressRefresh;
@@ -206,19 +210,21 @@ pub(crate) enum Progress<T> {
     Done(T),
 }
 
-/// Where a command is in its phases, and `apply`'s locals.
+/// Where a command is in its phases, `apply`'s locals, and the walks its phase nests.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Program {
     pub(crate) frames: Vec<Frame>,
     #[serde(default)]
     pub(crate) locals: Locals,
+    #[serde(default, skip_serializing_if = "Work::is_empty")]
+    pub(crate) work: Work,
 }
 
 impl Program {
     /// A program at `phase`.
     fn at(phase: Phase) -> Self {
-        Self { frames: vec![Frame { phase, cursor: None, left: 0 }], locals: Locals::default() }
+        Self { frames: vec![Frame { phase, cursor: None, left: 0 }], locals: Locals::default(), work: Work::default() }
     }
 
     /// The phase the command is at.
@@ -249,6 +255,8 @@ impl Program {
 
     /// Makes `phase` the command's place, its walk not yet begun, reusing the frame's storage.
     fn enter(&mut self, phase: Phase) {
+        // A phase ends only once its walks are done.
+        assert!(self.work.is_empty(), "a phase ends with its walks");
         self.frames.truncate(1);
         self.frames[0] = Frame { phase, cursor: None, left: 0 };
     }
@@ -352,7 +360,9 @@ impl Continuation {
     /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
     /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
     /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
-    /// noted before the command begins, and every count far from overflow.
+    /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
+    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk is under
+    /// way, a multi-order's events held only while its legs are under way, and every count far from overflow.
     fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
@@ -383,6 +393,13 @@ impl Continuation {
         let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
         let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
         let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
+        // The phase's walks are ones it starts, each waiting on the next, the last one a unit ends at; only a
+        // multi-order's command runs its legs.
+        let work = &self.program.work;
+        // A passed change's own walk runs before its action sets off any.
+        let work_fits = work.fits(frame.phase, earlier.group.is_some())
+            && work.runs_for(frame.phase, &input.sequenced().cmd)
+            && (self.program.locals.voted.is_none() || work.is_empty());
         // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
         let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
             && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
@@ -394,6 +411,7 @@ impl Continuation {
             && hold_fits
             && fills_fit
             && walks_fit
+            && work_fits
             && (self.halted.is_none() || frame.phase == Phase::Finish)
     }
 }
@@ -444,11 +462,26 @@ pub(crate) fn far_from_overflow(amount: Fixed) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Engine;
 
     #[test]
     fn each_phase_sits_at_its_discriminant_and_the_halt_is_last() {
         Phase::ORDER.iter().enumerate().for_each(|(at, phase)| assert_eq!(*phase as usize, at));
         assert_eq!(Phase::Binaries.next(), Some(Phase::Finish));
         assert_eq!(Phase::Finish.next(), None);
+    }
+
+    #[test]
+    fn a_refused_step_leaves_the_clock_and_an_unindexed_engine_as_it_found_them() {
+        let mut engine = Engine::new();
+        let ts = 24 * 60 * 60 * 1000;
+        let input = CommandInput::new(Sequenced { seq: 0, ts, cmd: Command::Tick }, None);
+        let mut continuation = Continuation::init(0, ts, input.commitment(), true);
+        continuation.units = u64::MAX - 1;
+        let (clock, unindexed) = (engine.command_ms, engine.hot_indexes.is_none());
+        let refused = engine.step(continuation, &input).map(|(_, report)| report);
+        assert_eq!(refused, Err(StepError::Malformed));
+        assert_eq!((engine.command_ms, engine.hot_indexes.is_none()), (clock, unindexed));
+        assert!(unindexed, "a new engine builds its indexes at its first unit");
     }
 }

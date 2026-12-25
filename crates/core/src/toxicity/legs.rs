@@ -6,12 +6,15 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::engine::{Engine, Markout};
 use crate::types::{AccountId, MarketId, Side};
 
 /// Which of a markout's quantities left to match a new fill takes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Leg {
     /// What its fill opened, which a later fill's close matches.
     Open,
@@ -98,7 +101,20 @@ impl Engine {
     /// Rebuilds the index of the markouts that can still be matched from the queue, as after a rollback
     /// of a multi-leg order's legs.
     pub(crate) fn rebuild_markout_legs(&mut self) {
-        let legs = MarkoutLegs::of_queue(&self.markouts, self.markout_base);
+        self.rebuild_markout_legs_over(&BTreeMap::new());
+    }
+
+    /// Rebuilds the index of the markouts that can still be matched from the queue, with each markout `over` holds,
+    /// by its queue index, in place of the queue's: a micro-stepped multi-order's index, its overlay over the state.
+    pub(crate) fn rebuild_markout_legs_over(&mut self, over: &BTreeMap<u64, Markout>) {
+        let base = self.markout_base;
+        // The queue as it is, untracked: the index is derived, and a step rebuilds it from the markouts it lists.
+        let queue: &VecDeque<Markout> = &self.markouts;
+        let mut legs = MarkoutLegs::default();
+        for (position, markout) in queue.iter().enumerate() {
+            let at = base + position as u64;
+            legs.add(over.get(&at).unwrap_or(markout), at);
+        }
         if let Some(indexes) = self.hot_indexes.as_mut() {
             indexes.markout_legs = legs;
         }
@@ -120,54 +136,63 @@ impl Engine {
         }
     }
 
-    /// Takes `qty` of a new fill on `side` from the `leg` quantity of `account`'s markouts in
-    /// `market` on the other side, newest first, and returns the quantity of it taken from markouts
-    /// whose fill was at `index`, which each of them, and the new fill, count as matched. A close-out
-    /// passes no index and matches nothing. Only markouts within the horizon, not yet due, match.
-    pub(super) fn match_round_trips(
+    /// The queue index of the markout `match_one` would take from for a new fill of `account` in `market` on
+    /// `side`: the newest of the other side's that holds a `leg` quantity, while it is not yet due.
+    pub(super) fn match_target(&self, (account, market, side): (AccountId, MarketId, Side), leg: Leg) -> Option<u64> {
+        let legs = &self.hot_indexes.as_ref()?.markout_legs.0;
+        let at = *legs.get(&(account, market, side.opposite(), leg))?.back()?;
+        let markout = self.markouts.get(usize::try_from(at.checked_sub(self.markout_base)?).ok()?)?;
+        (markout.due > self.now).then_some(at)
+    }
+
+    /// Takes from the `leg` quantity of the newest of `account`'s markouts in `market` on the other side, as much
+    /// of `left`, a new fill on `side`'s quantity still to match, as it holds, and returns the quantity of it taken
+    /// from a markout whose fill was at `index`, which it, and the new fill, count as matched; `None` once nothing
+    /// is left to match or no markout within the horizon, not yet due, holds any. A close-out passes no index and
+    /// matches nothing. A fill takes from markouts newest first, one a call, the next the back of the lists' queue
+    /// for its key.
+    pub(super) fn match_one(
         &mut self,
         (account, market, side): (AccountId, MarketId, Side),
-        qty: Fixed,
+        left: &mut Fixed,
         index: Option<Fixed>,
         leg: Leg,
-    ) -> Fixed {
-        if qty.is_zero() {
-            return Fixed::ZERO;
+    ) -> Option<Fixed> {
+        if !left.is_positive() {
+            return None;
         }
         self.ensure_hot_indexes();
         let key = (account, market, side.opposite(), leg);
         let (now, base) = (self.now, self.markout_base);
-        let (mut left, mut matched) = (qty, Fixed::ZERO);
-        while left.is_positive() {
-            let legs = &mut self.hot_indexes.as_mut().expect("ensured above").markout_legs.0;
-            let Some(queue) = legs.get_mut(&key) else { break };
-            let position = queue.back().and_then(|at| usize::try_from(at.checked_sub(base)?).ok());
-            let Some(markout) = position.and_then(|position| self.markouts.get_mut(position)).filter(|m| m.due > now)
-            else {
-                // The newest has fallen due, so every older one has too.
+        let legs = &mut self.hot_indexes.as_mut().expect("ensured above").markout_legs.0;
+        let queue = legs.get_mut(&key)?;
+        let position = queue.back().and_then(|at| usize::try_from(at.checked_sub(base)?).ok());
+        let Some(markout) = position.and_then(|position| self.markouts.get_mut(position)).filter(|m| m.due > now)
+        else {
+            // The newest has fallen due, so every older one has too.
+            legs.remove(&key);
+            return None;
+        };
+        let price = markout.price;
+        let remaining = leg.of(markout);
+        let taken = (*remaining).min(*left);
+        *remaining -= taken;
+        let emptied = remaining.is_zero();
+        *left -= taken;
+        let mut matched = Fixed::ZERO;
+        if index == Some(price) {
+            markout.matched += taken;
+            matched = taken;
+        }
+        if emptied {
+            queue.pop_back();
+            if queue.is_empty() {
                 legs.remove(&key);
-                break;
-            };
-            let price = markout.price;
-            let remaining = leg.of(markout);
-            let taken = (*remaining).min(left);
-            *remaining -= taken;
-            let emptied = remaining.is_zero();
-            left -= taken;
-            if index == Some(price) {
-                markout.matched += taken;
-                matched += taken;
-            }
-            if emptied {
-                queue.pop_back();
-                if queue.is_empty() {
-                    legs.remove(&key);
-                }
-            }
-            if taken.is_positive() {
-                self.record_markout_change(position.expect("found above"));
             }
         }
-        matched
+        if taken.is_positive() {
+            self.record_markout_change(position.expect("found above"));
+        }
+        Some(matched)
     }
 }

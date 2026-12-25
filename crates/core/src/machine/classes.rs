@@ -104,6 +104,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         derived: _,
         fill_times: _,
         markouts_seq: _,
+        admin_walks: _,
         hot_indexes: _,
         closeout_index: _,
     } = &Engine::default();
@@ -115,6 +116,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         ("derived", Irrelevant),
         ("fill_times", Irrelevant),
         ("markouts_seq", Irrelevant),
+        // Held only while an admin command's action applies, within one unit.
+        ("admin_walks", Irrelevant),
         ("hot_indexes", Rebuilt),
         ("closeout_index", Rebuilt),
         ("markets.resting", Rebuilt),
@@ -209,6 +212,7 @@ impl Engine {
             derived,
             fill_times,
             markouts_seq,
+            admin_walks,
             // Rebuilt below.
             hot_indexes,
             closeout_index: _,
@@ -222,6 +226,7 @@ impl Engine {
         *derived = Default::default();
         fill_times.clear();
         *markouts_seq = None;
+        assert!(admin_walks.is_none(), "an admin command's walks are the continuation's between units");
         *hot_indexes = None;
         self.clear_touched();
         self.rebuild_resting();
@@ -241,7 +246,7 @@ mod tests {
         assert_eq!(class("filled_accounts"), Some(TransientClass::Committed));
         assert_eq!(class("hot_indexes"), Some(TransientClass::Rebuilt));
         assert_eq!(class("closeout_index"), Some(TransientClass::Rebuilt));
-        for irrelevant in ["changed", "fill_times", "markouts_seq"] {
+        for irrelevant in ["changed", "fill_times", "markouts_seq", "admin_walks"] {
             assert_eq!(class(irrelevant), Some(TransientClass::Irrelevant), "{irrelevant}");
         }
         let names: std::collections::BTreeSet<&str> = classes.iter().map(|(name, _)| *name).collect();

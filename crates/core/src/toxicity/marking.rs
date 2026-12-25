@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::execution::Exec;
@@ -22,7 +24,7 @@ use crate::markouts::{Markout, markout_bps};
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::HORIZON_MS;
 use crate::toxicity::legs::Leg;
-use crate::types::MarketId;
+use crate::types::{MarketId, Side};
 
 /// What booking a fill tells the score about it.
 #[derive(Clone, Copy)]
@@ -37,9 +39,29 @@ pub(crate) struct FillMark {
     pub(crate) fx: Option<Fixed>,
 }
 
+/// A fill's round-trip matching under way: the leg it is taking from, the quantity of the fill left to match there
+/// and what it has matched there, and once the closing part is matched, what that matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Marking {
+    leg: Leg,
+    left: Fixed,
+    matched: Fixed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed_matched: Option<Fixed>,
+}
+
+impl Marking {
+    /// Whether every quantity this matching holds is within a fill of `qty`.
+    pub(crate) fn within(&self, qty: Fixed) -> bool {
+        let fits = |value: Fixed| !value.is_negative() && value <= qty;
+        fits(self.left) && fits(self.matched) && self.closed_matched.is_none_or(fits)
+    }
+}
+
 /// What a market's markouts are scored against in one pass.
-#[derive(Clone, Copy)]
-enum Unit {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum MarkoutUnit {
     /// The market's listing names no floor, which none does from `V54`: its markouts score nothing.
     Unscored,
     /// No tradeable index yet: its due markouts wait.
@@ -49,39 +71,85 @@ enum Unit {
 }
 
 impl Engine {
-    /// Queues a markout for a booked fill. From `V54`, a fill first matches round trips with the
-    /// part that closes and then the part that opens (see the module docs); its markout is measured
-    /// from its index, carries its quantity, the quantity it matched and the quantities it opened and
-    /// closed that are left to match, and falls due `HORIZON_MS` later. A close-out is not marked,
-    /// though from `V54` the quantity it closes is no longer open. Returns the quantity the fill closes
-    /// that it matched as a round trip, so `closing` less it is the fill's closed leg; zero before `V54`
-    /// and for a close-out.
-    pub(crate) fn mark_fill(&mut self, exec: &Exec, mark: FillMark) -> Fixed {
+    /// Begins marking a booked fill (see the module docs), as booking it does (`execution::book`): from `V54`, a fill
+    /// first matches round trips with the part that closes and then the part that opens, one markout at a time
+    /// (`mark_next`); its markout is measured from its index, carries its quantity, the quantity it matched and the
+    /// quantities it opened and closed that are left to match, and falls due `HORIZON_MS` later (`end_marking`). A
+    /// close-out is not marked, though from `V54` the quantity it closes is no longer open. Before `V54` this queues
+    /// the fill's markout, which matches nothing.
+    pub(crate) fn begin_marking(&mut self, exec: &Exec, mark: FillMark) -> Marking {
+        let (account, market, side) = (exec.account, exec.market, exec.side);
+        if self.protocol_version >= ProtocolVersion::V54 {
+            let closing = closing_of(side, mark);
+            return Marking { leg: Leg::Open, left: closing, matched: Fixed::ZERO, closed_matched: None };
+        }
+        if !exec.liquidation {
+            let quote = self.markets[&market].spec.quote_currency;
+            let notional = quote.to_usd(mark.qty.mul(mark.price), mark.fx, Rounding::Down);
+            let horizon_ms = self.params.as_ref().expect("callers check params are set").toxicity.horizon_ms;
+            let (due, price, zero) = (self.now + horizon_ms, mark.price, Fixed::ZERO);
+            let (qty, matched, open, closed) = (zero, zero, zero, zero);
+            let elided = false;
+            let markout = Markout { due, account, market, side, price, notional, qty, matched, open, closed, elided };
+            self.record_markout(markout);
+        }
+        Marking { leg: Leg::Closed, left: Fixed::ZERO, matched: Fixed::ZERO, closed_matched: Some(Fixed::ZERO) }
+    }
+
+    /// Matches one more markout to the fill's round trips, newest first, the next taken from the lists' markout keys
+    /// (`toxicity::legs`): whether it took one, so the matching goes on; once a leg has none left to take, the part
+    /// that opens follows the part that closes, but for a close-out, which opens nothing and matches nothing.
+    pub(crate) fn mark_next(&mut self, exec: &Exec, mark: FillMark, marking: &mut Marking) -> bool {
+        loop {
+            let at = (!exec.liquidation).then_some(mark.index);
+            let key = (exec.account, exec.market, exec.side);
+            if let Some(matched) = self.match_one(key, &mut marking.left, at, marking.leg) {
+                marking.matched += matched;
+                return true;
+            }
+            if marking.closed_matched.is_some() {
+                return false;
+            }
+            // The closing part is matched: the fill's closed leg is what it did not match.
+            marking.closed_matched = Some(marking.matched);
+            if exec.liquidation {
+                return false;
+            }
+            let opening = mark.qty - closing_of(exec.side, mark);
+            (marking.leg, marking.left, marking.matched) = (Leg::Closed, opening, Fixed::ZERO);
+        }
+    }
+
+    /// The queue index of the markout `mark_next` takes from next, as it would decide now, or `None` when it takes
+    /// none.
+    pub(crate) fn next_match(&self, exec: &Exec, mark: FillMark, marking: &Marking) -> Option<u64> {
+        let key = (exec.account, exec.market, exec.side);
+        let (mut leg, mut left, mut closed) = (marking.leg, marking.left, marking.closed_matched);
+        loop {
+            if left.is_positive()
+                && let Some(at) = self.match_target(key, leg)
+            {
+                return Some(at);
+            }
+            if closed.is_some() || exec.liquidation {
+                return None;
+            }
+            (leg, left, closed) = (Leg::Closed, mark.qty - closing_of(exec.side, mark), Some(Fixed::ZERO));
+        }
+    }
+
+    /// Ends marking a fill whose round trips are matched: from `V54` queues its markout, but for a close-out's, and
+    /// returns the quantity it closes that it matched as a round trip.
+    pub(crate) fn end_marking(&mut self, exec: &Exec, mark: FillMark, marking: &Marking) -> Fixed {
+        let closed_matched = marking.closed_matched.expect("a fill's matching is done");
+        if self.protocol_version < ProtocolVersion::V54 || exec.liquidation {
+            return closed_matched;
+        }
         let (account, market, side) = (exec.account, exec.market, exec.side);
         let quote = self.markets[&market].spec.quote_currency;
         let notional = quote.to_usd(mark.qty.mul(mark.price), mark.fx, Rounding::Down);
-        if self.protocol_version < ProtocolVersion::V54 {
-            if !exec.liquidation {
-                let horizon_ms = self.params.as_ref().expect("callers check params are set").toxicity.horizon_ms;
-                let (due, price, zero) = (self.now + horizon_ms, mark.price, Fixed::ZERO);
-                let (qty, matched, open, closed) = (zero, zero, zero, zero);
-                let elided = false;
-                let markout =
-                    Markout { due, account, market, side, price, notional, qty, matched, open, closed, elided };
-                self.record_markout(markout);
-            }
-            return Fixed::ZERO;
-        }
-        let closes = !mark.held.is_zero() && mark.held.signum() != side.sign();
-        let closing = if closes { mark.qty.min(mark.held.abs()) } else { Fixed::ZERO };
-        let at = (!exec.liquidation).then_some(mark.index);
-        let closed_matched = self.match_round_trips((account, market, side), closing, at, Leg::Open);
-        if exec.liquidation {
-            return closed_matched;
-        }
-        // A close-out only reduces, so it opens nothing.
-        let opening = mark.qty - closing;
-        let opened_matched = self.match_round_trips((account, market, side), opening, at, Leg::Closed);
+        let closing = closing_of(side, mark);
+        let (opening, opened_matched) = (mark.qty - closing, marking.matched);
         let (due, price, qty) = (self.now + HORIZON_MS, mark.index, mark.qty);
         let (matched, open, closed) =
             (closed_matched + opened_matched, opening - opened_matched, closing - closed_matched);
@@ -104,56 +172,53 @@ impl Engine {
         closed_matched
     }
 
-    /// From `V54`, scores each markout that has fallen due: the share of its fill no round trip
-    /// matched, against its market's tradeable index now, in standard errors of the market's markout
-    /// spread (see `toxicity`), into its account's score, from `V98` its standing account's. A markout with
-    /// no tradeable index waits for one, and one still waiting a horizon after it fell due, or one fully
-    /// matched, is dropped unscored.
-    pub(crate) fn score_toxicity(&mut self) {
+    /// From `V54`, scores `markout`, taken from the front of the queue once it has fallen due: the share of its fill
+    /// no round trip matched, against its market's tradeable index now, in standard errors of the market's markout
+    /// spread (see `toxicity`), into its account's score, from `V98` its standing account's. A markout with no
+    /// tradeable index waits for one, and is handed back; one still waiting a horizon after it fell due, or one fully
+    /// matched, is dropped unscored. `units` holds each market's unit as the pass has worked it out.
+    pub(crate) fn score_toxicity_markout(
+        &mut self,
+        markout: Markout,
+        units: &mut BTreeMap<MarketId, MarkoutUnit>,
+    ) -> Option<Markout> {
         let now = self.now;
-        if self.markouts.front().is_none_or(|markout| markout.due > now) {
-            return;
+        self.retire_markout(&markout);
+        let unmatched = markout.qty - markout.matched;
+        if now - markout.due > HORIZON_MS || !unmatched.is_positive() {
+            return None;
         }
-        let mut waiting = Vec::new();
-        // Each market's unit, worked out once for the pass.
-        let mut units: BTreeMap<MarketId, Unit> = BTreeMap::new();
-        while self.markouts.front().is_some_and(|markout| markout.due <= now) {
-            let markout = self.pop_markout().expect("front exists");
-            self.retire_markout(&markout);
-            let unmatched = markout.qty - markout.matched;
-            if now - markout.due > HORIZON_MS || !unmatched.is_positive() {
-                continue;
-            }
-            let unit = *units.entry(markout.market).or_insert_with(|| self.markout_unit(markout.market));
-            let (index, spread) = match unit {
-                Unit::Unscored => continue,
-                Unit::Waiting => {
-                    waiting.push(markout);
-                    continue;
-                }
-                Unit::Ready(index, spread) => (index, spread),
-            };
-            let errors = markout_bps(&markout, index).div_rounded(spread, Rounding::Up);
-            let notional = markout.notional.mul_div(unmatched, markout.qty, Rounding::Down);
-            let share = unmatched.div_rounded(markout.qty, Rounding::Down);
-            // From `V98` a sub-account's markout scores its owner (`sub_accounts::standing`).
-            let scored = self.standing(markout.account);
-            let score = self.toxicity_scores.entry(scored).or_default();
-            *score = score.decayed_to(now);
-            score.fold(notional, share, errors);
-            // From `V79` the score may move the add-on of every account it prices, which their levels' keys read.
-            self.refresh_level_inputs(scored);
-        }
-        // Back at the front in due order, to try again at the next command.
-        waiting.into_iter().rev().for_each(|markout| self.requeue_markout(markout));
+        let unit = *units.entry(markout.market).or_insert_with(|| self.markout_unit(markout.market));
+        let (index, spread) = match unit {
+            MarkoutUnit::Unscored => return None,
+            MarkoutUnit::Waiting => return Some(markout),
+            MarkoutUnit::Ready(index, spread) => (index, spread),
+        };
+        let errors = markout_bps(&markout, index).div_rounded(spread, Rounding::Up);
+        let notional = markout.notional.mul_div(unmatched, markout.qty, Rounding::Down);
+        let share = unmatched.div_rounded(markout.qty, Rounding::Down);
+        // From `V98` a sub-account's markout scores its owner (`sub_accounts::standing`).
+        let scored = self.standing(markout.account);
+        let score = self.toxicity_scores.entry(scored).or_default();
+        *score = score.decayed_to(now);
+        score.fold(notional, share, errors);
+        // From `V79` the score may move the add-on of every account it prices, which their levels' keys read.
+        self.refresh_level_inputs(scored);
+        None
     }
 
     /// What `market`'s markouts score against now.
-    fn markout_unit(&self, market: MarketId) -> Unit {
-        let Some(spread) = self.markout_spread_bps(market) else { return Unit::Unscored };
+    fn markout_unit(&self, market: MarketId) -> MarkoutUnit {
+        let Some(spread) = self.markout_spread_bps(market) else { return MarkoutUnit::Unscored };
         match self.tradeable_index(market) {
-            Some((index, _)) => Unit::Ready(index, spread),
-            None => Unit::Waiting,
+            Some((index, _)) => MarkoutUnit::Ready(index, spread),
+            None => MarkoutUnit::Waiting,
         }
     }
+}
+
+/// The part of a fill on `side` that closes the position `mark` holds before it.
+fn closing_of(side: Side, mark: FillMark) -> Fixed {
+    let closes = !mark.held.is_zero() && mark.held.signum() != side.sign();
+    if closes { mark.qty.min(mark.held.abs()) } else { Fixed::ZERO }
 }

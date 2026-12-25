@@ -24,6 +24,7 @@ use common::close_spread::{reduce, rest, trade};
 use common::events::{fills, only_fill, rejection};
 use common::f;
 use common::levels::{levels, open_with, set};
+use common::micro::replay_both_ways;
 use common::pre_open::{accepted, genesis, genesis_naming, pre_open_until, reopened_at, tuesday};
 use common::weekend::{OIL, client, genesis_with, globex, period};
 use engine_core::command::{AdminCommand, Command, OrderKind};
@@ -115,6 +116,8 @@ fn a_reopening_fills_reduce_only_orders_and_triggered_closes_first_then_the_rest
     let cancelled = Event::OrderCancelled { account: a.account, order_id: a_close, reason: CancelReason::Unfillable };
     assert!(events.contains(&cancelled), "{events:?}");
     assert!(fills(&events).iter().all(|fill| fill.index == f("68")), "{events:?}");
+    // The reopening takes its orders, its levels and each close one a unit.
+    replay_both_ways(&h.log);
 }
 
 #[test]
@@ -134,6 +137,7 @@ fn margin_is_checked_fill_by_fill_in_sequence_order_at_the_reopening() {
     let cancelled = Event::OrderCancelled { account: d.account, order_id: second, reason: CancelReason::Unfillable };
     assert!(events.contains(&cancelled), "{events:?}");
     assert!(h.engine.accounts()[&d.account].orders.is_empty());
+    replay_both_ways(&h.log);
 }
 
 #[test]
@@ -234,6 +238,7 @@ fn a_reopening_fills_closes_in_sequence_order_whether_orders_or_levels() {
     let events = h.price(OIL, "68");
     let filled: Vec<_> = fills(&events).iter().map(|fill| fill.account).collect();
     assert_eq!(filled, [a.account, b.account, c.account], "{events:?}");
+    replay_both_ways(&h.log);
 }
 
 #[test]

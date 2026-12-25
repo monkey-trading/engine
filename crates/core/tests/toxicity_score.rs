@@ -147,6 +147,8 @@ fn a_markout_due_in_a_venue_gap_scores_at_the_first_index_within_a_horizon_after
     h.advance(2 * HORIZON_MS + 1);
     h.price(BTC, "100020");
     assert_eq!(standing(&h, client.account).fills, f("1"));
+    // The waiting markout goes behind the queue's back and comes back to its front, one a unit.
+    common::micro::replay_both_ways(&h.log);
 }
 
 #[test]

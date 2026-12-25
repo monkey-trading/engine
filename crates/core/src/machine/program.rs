@@ -5,15 +5,15 @@
 use std::ops::Bound;
 
 use crate::access::CreditScreening;
-use crate::admin::{admin_event, push_admin_event};
+use crate::closeout::{CloseoutWalk, Site};
 use crate::command::Command;
 use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::work::Task;
 use crate::machine::{Cursor, Flow, Phase, Progress, Run};
 use crate::notes::MAX_PAYMENTS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
-use crate::staking::StakingClose;
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 impl Engine {
@@ -143,95 +143,6 @@ impl Engine {
         if self.apply_alone(&run.cmd.cmd, &mut run.events) { Flow::Done } else { Flow::Next }
     }
 
-    /// From `V23`, installs authenticated dated history before catch-up, without letting today's incoming quote price
-    /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
-    /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
-    /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
-    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), once
-    /// an activation that changes the reserves has closed the epochs ended, as the live path does, and from `V116` they
-    /// write the accounts' count leaves (`count_walk`).
-    fn early(&mut self, run: &mut Run<'_>) -> Flow {
-        // The walks run once the epochs an activation closes are closed: the relayout first, then the count leaves.
-        if run.program.locals.staking.is_none() {
-            if self.relayout.is_some() {
-                return self.relayout(run);
-            }
-            if self.counts_walk.is_some() {
-                return self.count_walk(run);
-            }
-        }
-        if self.protocol_version < ProtocolVersion::V23 {
-            return Flow::Next;
-        }
-        let cmd = &run.cmd.cmd;
-        let staking_activation = run.program.locals.staking_activation;
-        let activation = cmd.is_activation() || staking_activation;
-        // An activation that changes the reserves applies, then closes the epochs ended under its rules, one account,
-        // award or staker a unit.
-        if let Some(close) = run.program.locals.staking.as_mut() {
-            let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
-            run.program.locals.staking = None;
-        } else if cmd.is_benchmark_batch() || activation {
-            let result = match cmd {
-                Command::Admin(cmd) => self.unsigned_admin(cmd, &mut run.events),
-                Command::SignedAdmin(req) => self.signed_admin(req, &mut run.events),
-                Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut run.events),
-                _ => unreachable!("benchmark batches and activations are admin commands"),
-            };
-            let applied = result.is_ok();
-            run.program.locals.early_outcome = Some(admin_event(result));
-            if staking_activation && applied {
-                let close = run.program.locals.staking.insert(StakingClose::default());
-                let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else {
-                    return Flow::More;
-                };
-                run.program.locals.staking = None;
-            }
-        }
-        let early_outcome = &mut run.program.locals.early_outcome;
-        if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
-            self.check_filled_accounts(None, &mut run.events);
-            run.events.extend(early_outcome.take());
-            // From `V114` its activation moves the collections that take leaves of their own next, one a unit, and from
-            // `V116` it then writes the accounts' count leaves, one a unit.
-            return if self.relayout.is_some() || self.counts_walk.is_some() { Flow::More } else { Flow::Done };
-        }
-        if run.program.locals.notes_behind {
-            self.defer_notes_catch_up(&mut run.events, early_outcome.take());
-            return Flow::Done;
-        }
-        Flow::Next
-    }
-
-    /// From `V114`'s activation, in the units of its phase after the one that activates it, moves each entry of the
-    /// collections that take leaves of their own into its leaf, one a unit, and ends the command once the last has
-    /// moved (`merkle::relayout`), unless `V116`'s count walk follows it. The last moved is the engine's, which the root
-    /// commits, so the frame holds no cursor.
-    fn relayout(&mut self, run: &mut Run<'_>) -> Flow {
-        while let Some(more) = self.relayout_next() {
-            if !more {
-                // An activation that also takes `V116` writes the accounts' count leaves in the units after.
-                return if self.counts_walk.is_some() { Flow::More } else { Flow::Done };
-            }
-            if run.stepping {
-                return Flow::More;
-            }
-        }
-        unreachable!("a relayout under way moves an entry")
-    }
-
-    /// From `V116`'s activation, in the units of its phase after the one that activates it, writes the count leaf of
-    /// the next account with orders, markouts or bets, one a unit, and ends the command once none is left
-    /// (`merkle::counts`). The walk's cursor is the engine's, which the root commits, so the frame holds none.
-    fn count_walk(&mut self, run: &mut Run<'_>) -> Flow {
-        while self.write_next_counts() {
-            if run.stepping {
-                return Flow::More;
-            }
-        }
-        Flow::Done
-    }
-
     /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of
     /// a benchmark batch already applied. The boundaries it walked may have filled triggered orders and levels, whose
     /// accounts it checks first.
@@ -251,27 +162,32 @@ impl Engine {
 
     /// From `V12`, a price command's quotes are stored first, then every market is brought to the sequenced time, so
     /// no fill or check, a rollover's included, acts on an index the market does not have at that time, or before it
-    /// is processed.
+    /// is processed. What the marks set off runs as a walk (`marks::Indices`).
     fn prices(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.protocol_version >= ProtocolVersion::V12 {
+        if self.protocol_version < ProtocolVersion::V12 {
+            return Flow::Next;
+        }
+        self.walk_phase(run, |engine, run| {
             let priced = match &run.cmd.cmd {
-                Command::Prices { market, quotes } => self.store_family_quotes(*market, quotes, &mut run.events),
+                Command::Prices { market, quotes } => engine.store_family_quotes(*market, quotes, &mut run.events),
                 _ => Vec::new(),
             };
-            self.advance_markets(&priced, &mut run.events);
-        }
-        Flow::Next
+            Some(Task::Indices(engine.begin_advance(&priced, &mut run.events)))
+        })
     }
 
     /// From `V23`, the close-outs a corporate boundary's margin calls for, then a rollover due at the sequenced time.
     fn corporate_tail(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.protocol_version >= ProtocolVersion::V23 {
-            if run.program.locals.corporate_margin {
-                self.check_all_closeouts(&mut run.events);
-            }
-            if self.next_rollover == Some(self.now) {
-                self.run_one_rollover(&mut run.events);
-            }
+        if self.protocol_version < ProtocolVersion::V23 {
+            return Flow::Next;
+        }
+        let margin = run.program.locals.corporate_margin;
+        let flow = self.walk_phase(run, |_, _| margin.then(|| Task::Closeouts(CloseoutWalk::new(Site::All))));
+        if matches!(flow, Flow::More) {
+            return flow;
+        }
+        if self.next_rollover == Some(self.now) {
+            self.run_one_rollover(&mut run.events);
         }
         Flow::Next
     }
@@ -286,8 +202,38 @@ impl Engine {
         Flow::Next
     }
 
-    /// The command's own action: a passed change's walk one member a unit (`Engine::apply_voted`).
+    /// The command's own action: at once, or for an order, a fill, an admin command or a price before `V12` as a
+    /// walk; a passed change's own walk one member a unit before its action's (`Engine::apply_voted`).
     fn dispatch(&mut self, run: &mut Run<'_>) -> Flow {
+        if let Some(flow) = self.voted_dispatch(run) {
+            return flow;
+        }
+        self.walk_phase(run, |engine, run| engine.dispatch_command(run))
+    }
+
+    /// A passed change's own walk, one member a unit (`Engine::apply_voted`), then the walks its action set off before
+    /// its outcome; `None` for any other command, for one answered or refused before it acts, and once its action's
+    /// walks are under way.
+    fn voted_dispatch(&mut self, run: &mut Run<'_>) -> Option<Flow> {
+        let Command::ApplyProposal(voted) = &run.cmd.cmd else { return None };
+        let refused = self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach().is_some();
+        if !run.program.work.is_empty() || run.program.locals.early_outcome.is_some() || refused {
+            return None;
+        }
+        let (walk, events, stepping) = (&mut run.program.locals.voted, &mut run.events, run.stepping);
+        let (progress, walks) = self.collecting_walks(|engine| engine.apply_voted(voted, walk, events, stepping));
+        let Progress::Done(result) = progress else {
+            assert!(walks.is_empty(), "a passed change's action applies once its walk is done");
+            return Some(Flow::More);
+        };
+        run.program.locals.voted = None;
+        let Some(task) = self.admin_outcome(result, walks, true, &mut run.events) else { return Some(Flow::Next) };
+        run.program.work.tasks.push(task);
+        Some(self.walk_phase(run, |_, _| None))
+    }
+
+    /// The command's own action, handing back the walk it sets off.
+    fn dispatch_command(&mut self, run: &mut Run<'_>) -> Option<Task> {
         let events = &mut run.events;
         let early_outcome = &mut run.program.locals.early_outcome;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
@@ -296,25 +242,19 @@ impl Engine {
             && let Some(reason) = run.cmd.cmd.input_breach()
         {
             events.push(Event::InputRefused { reason });
-            return Flow::Next;
+            return None;
         }
-        if self.access_dispatch(&run.cmd.cmd, events) {
+        if let Some(task) = self.access_dispatch(&run.cmd.cmd, events) {
             // The access-screened commands and the V24 raw-funding wraps are handled.
-            return Flow::Next;
+            return task;
         }
         match &run.cmd.cmd {
             _ if early_outcome.is_some() => events.extend(early_outcome.take()),
-            Command::ApplyProposal(voted) => {
-                let walk = &mut run.program.locals.voted;
-                let Progress::Done(result) = self.apply_voted(voted, walk, events, run.stepping) else {
-                    return Flow::More;
-                };
-                *walk = None;
-                push_admin_event(result, events);
-            }
+            // Its own walk runs first, from `dispatch` (`Engine::voted_dispatch`).
+            Command::ApplyProposal(_) => {}
             // From `V12` the quotes are stored and processed above.
             Command::Prices { .. } if v12 => {}
-            Command::Prices { market, quotes } => self.on_prices(*market, quotes, events),
+            Command::Prices { market, quotes } => return self.on_prices(*market, quotes, events),
             Command::Tick => self.refresh_all_sessions(events),
             Command::Deposit { account, amount, chain_ref } => self.deposit(*account, *amount, chain_ref, events),
             Command::CustodyFinalised(checkpoint) => self.advance_custody_checkpoint(*checkpoint, events),
@@ -324,14 +264,24 @@ impl Engine {
                 self.withdraw(*account, *amount, auth.as_ref(), None, events)
             }
             Command::HouseCapital { amount, chain_ref } => self.house_capital(*amount, chain_ref, events),
-            Command::PlaceOrder(req) => self.place_order(req, None, events),
+            Command::PlaceOrder(req) => return self.place_order(req, None, events),
             Command::CancelOrder { account, order_id, auth } => {
                 self.cancel_order(*account, *order_id, auth.as_ref(), events)
             }
             Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), events),
-            Command::Admin(cmd) => push_admin_event(self.unsigned_admin(cmd, events), events),
-            Command::SignedAdmin(req) => push_admin_event(self.signed_admin(req, events), events),
-            Command::PassProposal(passed) => self.pass_proposal(passed, events),
+            Command::Admin(cmd) => {
+                return self.admin_dispatch(|engine, events| engine.unsigned_admin(cmd, events), true, events);
+            }
+            Command::SignedAdmin(req) => {
+                return self.admin_dispatch(|engine, events| engine.signed_admin(req, events), true, events);
+            }
+            Command::PassProposal(passed) => {
+                let pass = |engine: &mut Self, events: &mut Events| {
+                    engine.pass_proposal(passed, events);
+                    Ok(())
+                };
+                return self.admin_dispatch(pass, false, events);
+            }
             Command::ProveFault(fault) => self.prove_fault(fault, events),
             Command::Stake { account, amount, block, chain_ref } => {
                 self.stake(*account, *amount, *block, chain_ref, events)
@@ -366,7 +316,7 @@ impl Engine {
             // The access variants always dispatch to `access_dispatch` first.
             _ => unreachable!("access command dispatched above"),
         }
-        Flow::Next
+        None
     }
 
     /// Before `V23`, an applied benchmark batch's rollovers, which wait for its rates.
@@ -381,10 +331,9 @@ impl Engine {
         Flow::Next
     }
 
-    /// The accounts the command's fills touched, checked for close-out once its fills are done.
+    /// The accounts the command's fills touched, checked for close-out once its fills are done, one a walk's unit.
     fn filled_check(&mut self, run: &mut Run<'_>) -> Flow {
-        self.check_filled_accounts(Some(&run.cmd.cmd), &mut run.events);
-        Flow::Next
+        self.walk_phase(run, |engine, run| engine.begin_filled_check(Some(&run.cmd.cmd), &mut run.events))
     }
 
     /// From `V13`, opens the refresh of every market's stress level at one house NAV, taking back an admin command's
@@ -427,10 +376,9 @@ impl Engine {
         Flow::Next
     }
 
-    /// After the command, so a price arriving at the horizon is the one marked against.
-    fn markouts(&mut self, _run: &mut Run<'_>) -> Flow {
-        self.process_markouts();
-        Flow::Next
+    /// After the command, so a price arriving at the horizon is the one marked against, one markout a unit.
+    fn markouts(&mut self, run: &mut Run<'_>) -> Flow {
+        self.walk_phase(run, |engine, _| engine.begin_markouts())
     }
 
     /// From `V22`, approves the FIFO queue's head withdrawals the physical cash can pay, one a unit, at most

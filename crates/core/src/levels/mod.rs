@@ -33,6 +33,7 @@ mod peaks;
 mod request;
 mod trail;
 mod trigger;
+pub(crate) use trigger::{LevelFire, LevelRound};
 
 pub use bounds::check_level_distance_range;
 pub(crate) use keys::LevelKey;
@@ -110,7 +111,8 @@ pub enum LevelsRemoved {
 }
 
 /// What a fill's booking is, which says why a full close removes the position's levels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum FillCause {
     Order,
     CloseAll,

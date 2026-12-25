@@ -1,7 +1,8 @@
 //! The trigger index: each market's resting orders by the index mid at which a price first reaches
 //! them. A stop is keyed at its price. From `V74` a limit is keyed where a fill paying its market's
 //! least fill rate (`Engine::least_fill_rate`) first reaches it, so no price it could fill at leaves it
-//! out, and each market's limits are re-keyed when that rate moves.
+//! out, and each market's limits are re-keyed when that rate moves. From `V112` each book also holds the market
+//! orders waiting for the market's reopening, which no price triggers.
 
 use std::collections::BTreeMap;
 
@@ -28,6 +29,8 @@ pub(super) struct Triggers {
     keys: BTreeMap<OrderId, (Fixed, bool)>,
     /// The least fill rate, in tenths of a bp, the limits are keyed at.
     rate: i64,
+    /// From `V112`, the market orders waiting for the market's reopening, which no price triggers.
+    waiting: BTreeMap<OrderId, AccountId>,
 }
 
 impl HotIndexes {
@@ -44,10 +47,16 @@ impl HotIndexes {
         orders
     }
 
+    /// The market orders waiting in `market` for its reopening, in order id order.
+    pub(crate) fn waiting(&self, market: MarketId) -> Vec<(OrderId, AccountId)> {
+        let Some(book) = self.triggers.get(&market) else { return Vec::new() };
+        book.waiting.iter().map(|(id, account)| (*id, *account)).collect()
+    }
+
     /// Each market's trigger book that holds an order, as text: a market no order ever rested in may or
     /// may not have an empty book.
     pub(super) fn keyed_triggers(&self) -> Vec<(MarketId, String)> {
-        let occupied = self.triggers.iter().filter(|(_, book)| !book.keys.is_empty());
+        let occupied = self.triggers.iter().filter(|(_, book)| !book.keys.is_empty() || !book.waiting.is_empty());
         occupied.map(|(market, book)| (*market, format!("{book:?}"))).collect()
     }
 
@@ -80,6 +89,15 @@ impl HotIndexes {
     /// stop trigger once the mid is at or above the key, a buy limit and a sell stop once it is at or
     /// below it.
     pub(super) fn order(&mut self, account: AccountId, order: &RestingOrder, insert: bool) {
+        if matches!(order.kind, OrderKind::Market { .. }) {
+            let waiting = &mut self.triggers.entry(order.market).or_default().waiting;
+            if insert {
+                waiting.insert(order.order_id, account);
+            } else {
+                waiting.remove(&order.order_id);
+            }
+            return;
+        }
         if !insert {
             let Some(book) = self.triggers.get_mut(&order.market) else { return };
             if let Some((key, below)) = book.keys.remove(&order.order_id) {
@@ -92,7 +110,7 @@ impl HotIndexes {
         let (key, below) = match (order.kind, order.side) {
             (OrderKind::Limit { price }, side) => (reach(price, side, book.rate), side == Side::Sell),
             (OrderKind::Stop { price }, side) => (price, side == Side::Buy),
-            (OrderKind::Market { .. }, _) => return,
+            (OrderKind::Market { .. }, _) => unreachable!("a waiting market order is indexed above"),
         };
         let index = if below { &mut book.below } else { &mut book.above };
         index.insert((key, order.order_id), account);
@@ -123,7 +141,14 @@ impl Engine {
         self.key_market_triggers(market, true);
     }
 
+    /// Keys `market`'s resting limits at the least fill rate in force, rebuilding its book from its resting orders when
+    /// `always` or when the rate moved.
     fn key_market_triggers(&mut self, market: MarketId, always: bool) {
+        self.untracked(|engine| engine.key_market_triggers_upkeep(market, always));
+    }
+
+    /// `key_market_triggers`'s work, which runs untracked.
+    fn key_market_triggers_upkeep(&mut self, market: MarketId, always: bool) {
         let rate = self.least_fill_rate(market);
         let Some(indexes) = self.hot_indexes.as_mut() else { return };
         let accounts = &self.accounts;

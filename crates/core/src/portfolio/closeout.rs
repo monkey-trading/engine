@@ -41,9 +41,7 @@ use alloy_primitives::I256;
 use crate::Fixed;
 use crate::account::{Account, Position};
 use crate::closeout_index::Valuation;
-use crate::command::Command;
 use crate::engine::{Engine, MarketState};
-use crate::event::{Event, Events};
 use crate::execution::{Exec, PriceGuard, profit_fee};
 use crate::fixed::Rounding;
 use crate::levels::FillCause;
@@ -135,54 +133,6 @@ impl CloseoutContext<'_> {
 }
 
 impl Engine {
-    /// Closes `account` out in `ctx`, step by step (`next_portfolio_step`), then settles any bad debt.
-    pub(crate) fn close_out_portfolio(&mut self, account: AccountId, ctx: CloseoutContext<'_>, events: &mut Events) {
-        let mut announced = false;
-        'steps: while let Some(step) = self.next_portfolio_step(account, ctx) {
-            if !announced {
-                events.push(Event::CloseOut { account, equity: step.equity, margin: step.requirement });
-                announced = true;
-            }
-            #[cfg(feature = "closeout-oracle")]
-            let (mut navs, mut levels) = (step.navs.0.into_iter(), step.navs.1.into_iter());
-            for (market, pos) in step.members {
-                #[cfg(feature = "closeout-oracle")]
-                {
-                    self.oracle_scored_nav(navs.next().expect("a NAV for each member"));
-                    let level = levels.next().expect("a level for each member");
-                    self.oracle_scored_level(market, level, matches!(ctx, CloseoutContext::Price { .. }));
-                }
-                let order_id = self.alloc_order_id();
-                let exec = Exec {
-                    account,
-                    order_id,
-                    market,
-                    side: if pos.qty.is_positive() { Side::Sell } else { Side::Buy },
-                    qty: pos.qty.abs(),
-                    reduce_only: true,
-                    guard: PriceGuard::None,
-                    liquidation: true,
-                    close_checked: false,
-                    named_stop: None,
-                };
-                let filled = match ctx {
-                    CloseoutContext::Price { .. } => self.execute(exec, events).map(|fill| (fill, FillCause::CloseOut)),
-                    CloseoutContext::Weekend { .. } => {
-                        let state = &self.markets[&market];
-                        let (mark, fx_mark) =
-                            (state.mark.expect("only a marked market closes at a gap"), state.fx_mark);
-                        self.execute_at(exec, mark, fx_mark).map(|fill| (fill, FillCause::WeekendCloseOut))
-                    }
-                };
-                match filled {
-                    Ok((fill, cause)) => self.after_fill(fill, cause, events),
-                    Err(_) => break 'steps,
-                }
-            }
-        }
-        self.settle_bad_debt(account, events);
-    }
-
     /// The positions `account` closes next in `ctx` under the grid close-outs read, with its equity and
     /// requirement, or `None` when it meets the threshold, its requirement is zero, nothing it holds may
     /// close, or no grid applies.
@@ -336,28 +286,6 @@ impl Engine {
         if !closing_out && self.portfolio_rules().is_some() {
             self.filled_accounts.insert(account);
         }
-    }
-
-    /// Checks each account noted since the last check (`note_filled`) for close-out, in account order, as
-    /// a price's check does, whatever markets it still holds: closing one leg can leave an account below
-    /// its level even when it lowers the requirement, through the spread and the profit fee on a winning
-    /// leg, and a price's check visits only the holders of its market. Runs once a command's own fills
-    /// are done, never between the members of a close-out group, and on every return of `Engine::apply`
-    /// that may follow a fill, so the set never outlives its command: a snapshot holds none. An admin
-    /// `cmd`'s outcome, its last event so far, stays its last event; with no `cmd`, the outcome is still
-    /// to come.
-    pub(crate) fn check_filled_accounts(&mut self, cmd: Option<&Command>, events: &mut Events) {
-        let accounts = std::mem::take(&mut self.filled_accounts);
-        let level_bps = self.params.as_ref().map(|params| params.closeout_level_bps);
-        let Some(level_bps) = level_bps.filter(|_| !accounts.is_empty() && self.portfolio_rules().is_some()) else {
-            return;
-        };
-        let admin = matches!(cmd, Some(Command::Admin(_) | Command::SignedAdmin(_) | Command::ApplyProposal(_)));
-        let outcome = if admin { events.take_last() } else { None };
-        for account in accounts {
-            self.close_out_portfolio(account, CloseoutContext::Price { level_bps }, events);
-        }
-        events.extend(outcome);
     }
 }
 

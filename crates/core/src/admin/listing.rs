@@ -6,6 +6,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::admin::walks::Walk;
+use crate::closeout::Site;
 use crate::engine::{Engine, MarketState};
 use crate::event::Events;
 use crate::futures::FuturesState;
@@ -234,15 +236,18 @@ impl Engine {
     }
 
     /// After the listings `applied` names, each market with whether its quote currency changed: each
-    /// market's weekend gap, then its session, then the markets' processing, as a price update for a
-    /// market others convert at or whose currency changed, and then, from `V6`, the close-out checks of
-    /// each market's holders.
+    /// market's weekend gap, then the walks the listings set off (`Engine::walks`): the close-out of the markets
+    /// that entered a gap, each market's session, then the markets' processing, as a price update for a market
+    /// others convert at or whose currency changed, and then, from `V6`, the close-out checks of each market's
+    /// holders.
     fn after_listings(&mut self, applied: &[(MarketId, bool)], events: &mut Events) {
         let ids: Vec<MarketId> = applied.iter().map(|(id, _)| *id).collect();
-        self.relist_weekends(&ids, events);
-        for (id, _) in applied {
-            self.refresh_session(*id, events);
+        let entered = self.relisted_gaps(&ids);
+        let mut walks = Vec::new();
+        if !entered.is_empty() {
+            walks.push(Walk::Closeouts(Site::Weekend { at: self.now, closing: entered }));
         }
+        walks.push(Walk::Sessions(ids.clone()));
         // A new listing for a market others convert at can change what its index converts at, so it is
         // their price update too, before any close-out runs.
         let reprices = |engine: &Self, id: MarketId| {
@@ -258,22 +263,15 @@ impl Engine {
             let forced: Vec<MarketId> =
                 applied.iter().filter(|(id, changed)| *changed || reprices(self, *id)).map(|(id, _)| *id).collect();
             if forced.is_empty() {
-                self.advance_markets(&[], events);
+                walks.push(Walk::Advance(Vec::new()));
             }
-            for id in forced {
-                self.advance_markets(&[id], events);
-            }
+            walks.extend(forced.into_iter().map(|id| Walk::Advance(vec![id])));
         } else {
-            for (id, _) in applied {
-                if reprices(self, *id) {
-                    self.reprice(*id, events);
-                }
-            }
+            walks.extend(ids.iter().filter(|id| reprices(self, **id)).map(|id| Walk::Reprice(*id)));
         }
         if self.protocol_version >= ProtocolVersion::V6 && self.params.is_some() {
-            for (id, _) in applied {
-                self.check_closeouts(*id, events);
-            }
+            walks.extend(ids.iter().map(|id| Walk::Closeouts(Site::Market(*id))));
         }
+        self.walks(walks, events);
     }
 }

@@ -20,15 +20,16 @@ use std::collections::BTreeSet;
 
 use crate::access::AccessEvidence;
 use crate::auth::RequestScope;
-use crate::command::{MAX_MULTI_LEGS, MIN_MULTI_LEGS, MultiLeg, MultiOrderRequest};
+use crate::command::{MAX_MULTI_LEGS, MIN_MULTI_LEGS, MultiOrderRequest};
 use crate::eip712::multi_order_hash;
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
-use crate::execution::risk::{HouseTotals, LegFill};
-use crate::execution::{Exec, PriceGuard};
-use crate::levels::FillCause;
+use crate::machine::work::Task;
 use crate::protocol::ProtocolVersion;
-use crate::types::{MarketId, OrderId};
+use crate::types::MarketId;
+
+mod legs;
+pub(crate) use legs::MultiOrderWalk;
 
 impl Engine {
     /// Authorises and screens the request once, checks its shape, then fills every leg, or none.
@@ -42,10 +43,16 @@ impl Engine {
     /// - a leg the market refuses as a single order is refused, but for its margin (see
     ///   `Engine::price`), or its house capacity
     /// - the account's equity after every leg below its initial requirement
-    pub(crate) fn multi_order(&mut self, req: &MultiOrderRequest, evidence: &AccessEvidence, events: &mut Events) {
+    pub(crate) fn multi_order(
+        &mut self,
+        req: &MultiOrderRequest,
+        evidence: &AccessEvidence,
+        events: &mut Events,
+    ) -> Option<Task> {
         let account = req.account;
         let reject = |leg, reason, events: &mut Events| {
             events.push(Event::MultiOrderRejected { account, leg, reason });
+            None
         };
         if self.protocol_version < ProtocolVersion::V101 {
             return reject(None, Reject::BatchUnsupported, events);
@@ -73,78 +80,13 @@ impl Engine {
                 return reject(Some(leg_index(index)), reason, events);
             }
         }
-
-        let group = events.begin_group();
-        let undo = self.begin_multi(account, req.legs.iter().map(|leg| leg.market));
-        let mut filled = Vec::with_capacity(req.legs.len());
-        for (index, leg) in req.legs.iter().enumerate() {
-            match self.fill_leg(req, leg, events) {
-                Ok(done) => filled.push(done),
-                Err(reason) => {
-                    self.rollback_multi(undo, events, group);
-                    return reject(Some(leg_index(index)), reason, events);
-                }
-            }
-        }
-        let tier_margin = self.tier_margin_of(self.tier_in_force(account));
-        let fills: Vec<LegFill> = filled.iter().map(|(_, fill)| *fill).collect();
-        if let Err(reason) =
-            self.check_multi_margin(&self.accounts[&account], undo.account_before(), &fills, tier_margin)
-        {
-            self.rollback_multi(undo, events, group);
-            return reject(None, reason, events);
-        }
-        let seq = self.last_seq.expect("a command being applied has a seq");
-        let legs = filled.iter().enumerate().map(|(index, (order_id, _))| (leg_index(index), *order_id)).collect();
-        events.accept_group(group, Event::MultiOrderAccepted { account, group: seq, legs });
-    }
-
-    /// Prices, checks the house's caps for and books one leg as a market order of the account, as
-    /// `execute` does but for the account's margin, which the order checks once after its last leg.
-    /// Returns the leg's order id and what its margin check needs of it.
-    /// Error cases:
-    /// - as `price`, for the leg's market and quoted price
-    /// - the leg would push the house's net exposure past the market cap or the total cap
-    fn fill_leg(
-        &mut self,
-        req: &MultiOrderRequest,
-        leg: &MultiLeg,
-        events: &mut Events,
-    ) -> Result<(OrderId, LegFill), Reject> {
-        self.refresh_session(leg.market, events);
-        let house_bound = self.markets[&leg.market].spec.max_slippage_bps;
-        // The client may tighten the house bound but not widen it.
-        let max_bps = req.max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound));
-        let order_id = self.alloc_order_id();
-        let exec = Exec {
-            account: req.account,
-            order_id,
-            market: leg.market,
-            side: leg.side,
-            qty: leg.qty,
-            reduce_only: req.reduce_only,
-            guard: PriceGuard::Quote { quoted: leg.quoted, max_bps },
-            liquidation: false,
-            close_checked: false,
-            named_stop: None,
-        };
-        let nav = self.house_nav();
-        self.refresh_stress(leg.market, nav, events);
-        let share = self.best_price_share(req.account);
-        let priced = self.price(&exec, share)?;
-        if priced.increases {
-            self.check_leg_caps(&exec, &priced, &HouseTotals::of(self))?;
-        }
-        let fill_at = LegFill { market: leg.market, mid: priced.mid, fx: priced.fx, increases: priced.increases };
-        let fill = self.book(&exec, priced);
-        self.after_fill(fill, FillCause::Order, events);
-        Ok((order_id, fill_at))
+        Some(MultiOrderWalk::task(req.clone()))
     }
 }
 
 /// The list index of a leg, which a `MultiOrderRejected` and a `MultiOrderAccepted` name it by; a request
 /// has at most `MAX_MULTI_LEGS` legs.
-fn leg_index(index: usize) -> u32 {
+pub(super) fn leg_index(index: usize) -> u32 {
     u32::try_from(index).expect("a request has at most MAX_MULTI_LEGS legs")
 }
 

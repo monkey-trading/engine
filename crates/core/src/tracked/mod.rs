@@ -276,6 +276,16 @@ impl ReadLog {
         self.on.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the log records reads.
+    pub(crate) fn recording(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    /// Stops or starts recording again, keeping what was recorded.
+    pub(crate) fn set_recording(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
     /// Stops recording and returns what was recorded.
     pub(crate) fn take(&self) -> Vec<(ReadMode, Option<String>, u64)> {
         self.on.store(false, Ordering::Relaxed);

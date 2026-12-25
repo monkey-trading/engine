@@ -24,6 +24,22 @@ const BTC: MarketId = 1;
 const ETH: MarketId = 2;
 const ACCOUNTS: u32 = 2_000;
 
+impl Node {
+    /// Runs the node's log again unit by unit, as `engine replay --micro-steps` does, to the events, entry digests
+    /// and checkpoint roots it holds, and prints its units and the most entries one unit read.
+    pub(super) fn replays_unit_by_unit(&self) {
+        let (mut units, mut largest) = (0, 0);
+        let commands = micro_steps::replay(&self.dir, |command| {
+            units += command.units;
+            largest = largest.max(command.largest_read);
+        })
+        .expect("the log replays unit by unit");
+        println!(
+            "    the log replays unit by unit: {commands} commands in {units} units, largest read {largest} entries"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_micro_steps_replay_every_command_unit_by_unit() {
     let genesis = dev_config().genesis;

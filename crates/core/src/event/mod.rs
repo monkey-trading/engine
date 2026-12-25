@@ -22,7 +22,7 @@ mod reject;
 mod sink;
 pub use fill::{CancelReason, Fill, GuaranteedStopFill};
 pub use reject::{GuaranteedStopCapScope, Reject};
-pub(crate) use sink::{Earlier, Events, Group};
+pub(crate) use sink::{Earlier, Events};
 
 /// Engine outputs. Clients and the custody layer act on events; they never read state directly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

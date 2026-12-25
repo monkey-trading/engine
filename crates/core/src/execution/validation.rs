@@ -6,6 +6,7 @@ use crate::command::{OrderKind, OrderRequest};
 use crate::engine::{Engine, MarketState};
 use crate::event::Reject;
 use crate::fixed::Rounding;
+use crate::levels::{MAX_TRAIL_BPS, PositionLevels};
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
@@ -24,6 +25,28 @@ impl Engine {
         let turned = self.knock_out_order(req)?;
         self.validate_order(turned.as_ref().unwrap_or(req))?;
         Ok(turned)
+    }
+
+    /// Whether an order of `account` in `market` for `qty` at `kind`'s price, naming `levels`, passes what the order
+    /// checks read of it alone, its market and its account: the bounds a walk's copy of an order it checked keeps.
+    pub(crate) fn order_fits(
+        &self,
+        (account, market): (AccountId, MarketId),
+        qty: Fixed,
+        kind: OrderKind,
+        levels: Option<PositionLevels>,
+    ) -> bool {
+        let price = match kind {
+            OrderKind::Market { quoted, .. } => quoted,
+            OrderKind::Limit { price } | OrderKind::Stop { price } => price,
+        };
+        let level = |level: Option<Fixed>| level.is_none_or(Fixed::is_valid_input);
+        let levels_fit = levels.is_none_or(|levels| {
+            level(levels.take_profit)
+                && level(levels.stop_loss)
+                && levels.trail.is_none_or(|trail| (1..=MAX_TRAIL_BPS).contains(&trail.bps))
+        });
+        self.orderable(account, market, qty, Some(price)).is_ok() && levels_fit
     }
 
     /// Checks an order can be considered at all.

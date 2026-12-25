@@ -2,14 +2,17 @@
 //! into its account's toxicity score; from `V54` as `toxicity` scores them.
 
 use std::collections::BTreeMap;
+use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::fixed::Rounding;
+use crate::machine::work::{Outcome, Step, Task};
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
+use crate::toxicity::MarkoutUnit;
 use crate::tracked::Slot;
 use crate::types::{AccountId, MarketId, Millis, Side};
 
@@ -77,6 +80,23 @@ impl Markout {
     }
 }
 
+/// The markout pass under way: how many markouts it has attempted and put behind the queue's back to wait for an
+/// index, and whether it is putting them back at the front.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MarkoutPass {
+    #[serde(default)]
+    pub(crate) attempted: u64,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) restoring: bool,
+    /// Each market's unit, from `V54`, or index, from `V11`, as the pass has worked it out: kept within one call,
+    /// as the state it reads does not move during the pass.
+    #[serde(skip)]
+    units: BTreeMap<MarketId, MarkoutUnit>,
+    #[serde(skip)]
+    indexes: BTreeMap<MarketId, Option<Fixed>>,
+}
+
 impl Engine {
     /// From `V16`, clamps every account's toxicity history to the memory `params` weighs markouts
     /// over. A lowered memory reweighs old history at once: without the clamp, the account's next
@@ -112,73 +132,103 @@ impl Engine {
         self.queue_markout(markout);
     }
 
-    /// Marks every fill whose horizon has passed and folds the markout into its account's score:
-    /// from `V54` as `Engine::score_toxicity` says, from `V11` as `score_markouts` says, and before
-    /// it at the market's last mark, in whole bps.
-    pub(crate) fn process_markouts(&mut self) {
+    /// Begins the pass that marks every fill whose horizon has passed and folds the markout into its account's
+    /// score: from `V54` as `Engine::score_toxicity_markout` says, from `V11` as `score_markout` says, and before
+    /// it at the market's last mark, in whole bps. `None` when no markout has fallen due.
+    pub(crate) fn begin_markouts(&mut self) -> Option<Task> {
         self.markouts_seq = self.last_seq;
-        let Some(params) = &self.params else { return };
-        if self.protocol_version >= ProtocolVersion::V54 {
-            return self.score_toxicity();
+        self.params.as_ref()?;
+        if self.markouts.front().is_none_or(|markout| markout.due > self.now) {
+            return None;
         }
-        if self.protocol_version >= ProtocolVersion::V11 {
-            return self.score_markouts();
-        }
-        let weight = params.toxicity.ewma_weight_bps;
-        while self.markouts.front().is_some_and(|markout| markout.due <= self.now) {
-            let markout = self.pop_markout().expect("front exists");
-            let mark = self.markets.get(&markout.market).and_then(|market| market.mark);
-            let (Some(mark), Some(acct)) = (mark, self.accounts.get_mut(&markout.account)) else {
-                continue;
-            };
-            let bps = (mark - markout.price)
-                .mul_int(markout.side.sign())
-                .bps_of(markout.price)
-                .clamp(-MAX_MARKOUT_BPS, MAX_MARKOUT_BPS);
-            acct.toxicity_bps += (bps - acct.toxicity_bps) * weight / 10_000;
-        }
+        Some(Task::Markouts(MarkoutPass::default()))
     }
 
-    /// From `V11`, scores each markout that has fallen due against the index a fill in its market
-    /// would take now (`tradeable_index`), and averages it into its account's score by the fill's
-    /// notional (`NotionalWeighting::averaged`). A markout with no such index waits for one, and one
-    /// still waiting a horizon after it fell due is dropped unscored.
-    fn score_markouts(&mut self) {
-        let now = self.now;
-        if self.markouts.front().is_none_or(|markout| markout.due > now) {
-            return;
+    /// One step of the markout pass, one markout a unit: the front of the queue, once it has fallen due, scored or
+    /// dropped, or, from `V11`, when its market has no index to score it at, attempted and put behind the queue's
+    /// back. The pass ends at the first markout not yet due, or once only those it attempted are left, and puts each
+    /// of those back at the front, one a unit, in due order, to try again at the next command; none holds back a
+    /// markout behind it whose market has a price.
+    pub(crate) fn step_markouts(&mut self, pass: &mut MarkoutPass) -> Step {
+        if pass.restoring {
+            let markout = self.pop_back_markout().expect("an attempted markout waits at the back");
+            self.requeue_markout(markout);
+            pass.attempted -= 1;
+            if pass.attempted > 0 {
+                return Step::Yield;
+            }
+            // The index of the markouts a fill may match names each by its place, and those put back moved: an index
+            // rebuilt while they waited behind the back, as a micro-step's is, names their old places.
+            self.untracked(Self::rebuild_markout_legs);
+            return Step::Return(Outcome::Done);
         }
-        let params = self.params.as_ref().expect("callers check params are set");
+        let now = self.now;
+        let due = self.markouts.front().is_some_and(|markout| markout.due <= now);
+        if !due || self.markouts.len() as u64 == pass.attempted {
+            if pass.attempted == 0 {
+                return Step::Return(Outcome::Done);
+            }
+            pass.restoring = true;
+            return Step::Yield;
+        }
+        let markout = self.pop_markout().expect("front exists");
+        let waiting = if self.protocol_version >= ProtocolVersion::V54 {
+            self.score_toxicity_markout(markout, &mut pass.units)
+        } else if self.protocol_version >= ProtocolVersion::V11 {
+            self.score_markout(markout, &mut pass.indexes)
+        } else {
+            self.score_by_mark(&markout);
+            None
+        };
+        if let Some(markout) = waiting {
+            self.queue_markout(markout);
+            pass.attempted += 1;
+        }
+        Step::Yield
+    }
+
+    /// Before `V11`, marks `markout` at its market's last mark, in whole bps, and averages it into its account's
+    /// score by the parameters' weight.
+    fn score_by_mark(&mut self, markout: &Markout) {
+        let weight = self.params.as_ref().expect("the pass has parameters").toxicity.ewma_weight_bps;
+        let mark = self.markets.get(&markout.market).and_then(|market| market.mark);
+        let (Some(mark), Some(acct)) = (mark, self.accounts.get_mut(&markout.account)) else {
+            return;
+        };
+        let bps = (mark - markout.price)
+            .mul_int(markout.side.sign())
+            .bps_of(markout.price)
+            .clamp(-MAX_MARKOUT_BPS, MAX_MARKOUT_BPS);
+        acct.toxicity_bps += (bps - acct.toxicity_bps) * weight / 10_000;
+    }
+
+    /// From `V11`, scores `markout`, which has fallen due, against the index a fill in its market would take now
+    /// (`tradeable_index`), and averages it into its account's score by the fill's notional
+    /// (`NotionalWeighting::averaged`). A markout with no such index waits for one, and is handed back; one still
+    /// waiting a horizon after it fell due is dropped unscored. `indexes` holds each market's index as the pass has
+    /// worked it out.
+    fn score_markout(&mut self, markout: Markout, indexes: &mut BTreeMap<MarketId, Option<Fixed>>) -> Option<Markout> {
+        let now = self.now;
+        let params = self.params.as_ref().expect("the pass has parameters");
         let horizon_ms = params.toxicity.horizon_ms;
         // `V11` activates, and takes parameters, only with notional weighting.
         let weighting = params.toxicity.notional.expect("V11 parameters weigh markouts by notional");
-        let mut waiting = Vec::new();
-        // Each market's index, worked out once for the pass.
-        let mut indexes: BTreeMap<MarketId, Option<Fixed>> = BTreeMap::new();
-        while self.markouts.front().is_some_and(|markout| markout.due <= now) {
-            let markout = self.pop_markout().expect("front exists");
-            // An index this long after the horizon no longer measures the fill's edge.
-            if now - markout.due > horizon_ms {
-                continue;
-            }
-            let index = *indexes
-                .entry(markout.market)
-                .or_insert_with(|| self.tradeable_index(markout.market).map(|(index, _)| index));
-            let Some(index) = index else {
-                waiting.push(markout);
-                continue;
-            };
-            if let Some(acct) = self.accounts.get_mut(&markout.account) {
-                let bps = markout_bps(&markout, index);
-                let history = acct.toxicity_history_under(&weighting);
-                let (score, history) = weighting.averaged(acct.toxicity_score(), history, bps, markout.notional);
-                acct.set_toxicity_score(score);
-                acct.toxicity_history = history;
-            }
+        // An index this long after the horizon no longer measures the fill's edge.
+        if now - markout.due > horizon_ms {
+            return None;
         }
-        // Back at the front in due order, to try again at the next command; none holds back a
-        // markout behind it whose market has a price.
-        waiting.into_iter().rev().for_each(|markout| self.requeue_markout(markout));
+        let index = *indexes
+            .entry(markout.market)
+            .or_insert_with(|| self.tradeable_index(markout.market).map(|(index, _)| index));
+        let Some(index) = index else { return Some(markout) };
+        if let Some(acct) = self.accounts.get_mut(&markout.account) {
+            let bps = markout_bps(&markout, index);
+            let history = acct.toxicity_history_under(&weighting);
+            let (score, history) = weighting.averaged(acct.toxicity_score(), history, bps, markout.notional);
+            acct.set_toxicity_score(score);
+            acct.toxicity_history = history;
+        }
+        None
     }
 }
 

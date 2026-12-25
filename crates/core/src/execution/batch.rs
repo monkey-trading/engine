@@ -12,6 +12,8 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Fixed;
 use crate::access::AccessEvidence;
 use crate::auth::RequestScope;
@@ -19,9 +21,20 @@ use crate::command::{CloseAllRequest, CloseEntry, OrderKind, OrderRequest};
 use crate::eip712::close_all_hash;
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
+use crate::execution::Placing;
 use crate::levels::FillCause;
+use crate::machine::work::{Outcome, Step, Task};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Side};
+
+/// A close-all's entries under way: the request and how many entries it has taken.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseAllWalk {
+    pub(crate) req: CloseAllRequest,
+    #[serde(default)]
+    pub(crate) at: usize,
+}
 
 impl Engine {
     /// Authorises and screens the request once, then closes the account's position in each named
@@ -33,10 +46,16 @@ impl Engine {
     /// - the signature, nonce, or request expiry fails (see `Engine::authorise`), or access
     ///   screening refuses the account
     /// - no entries, more entries than listed markets, or a market named twice
-    pub(crate) fn close_all(&mut self, req: &CloseAllRequest, evidence: &AccessEvidence, events: &mut Events) {
+    pub(crate) fn close_all(
+        &mut self,
+        req: &CloseAllRequest,
+        evidence: &AccessEvidence,
+        events: &mut Events,
+    ) -> Option<Task> {
         let account = req.account;
         let reject = |reason, events: &mut Events| {
             events.push(Event::OrderRejected { account, client_id: 0, reason });
+            None
         };
         if self.protocol_version < ProtocolVersion::V44 {
             return reject(Reject::BatchUnsupported, events);
@@ -58,11 +77,29 @@ impl Engine {
         {
             return reject(reason, events);
         }
-        for (index, entry) in req.closes.iter().enumerate() {
-            let order = self.closing_order(account, index, entry, req.max_slippage_bps);
-            match self.validate_order(&order) {
-                Ok(()) => self.place_validated(&order, FillCause::CloseAll, events),
-                Err(reason) => events.push(Event::OrderRejected { account, client_id: order.client_id, reason }),
+        Some(Task::CloseAll(CloseAllWalk { req: req.clone(), at: 0 }))
+    }
+
+    /// One step of a close-all's entries: the entry under way taken up, a unit's end; or the next entry's close
+    /// validated against the state the one before left and placed, or refused as a single order would be.
+    pub(crate) fn step_close_all(
+        &mut self,
+        walk: &mut CloseAllWalk,
+        outcome: Option<Outcome>,
+        events: &mut Events,
+    ) -> Step {
+        if outcome.is_some() {
+            return Step::Yield;
+        }
+        let (account, index) = (walk.req.account, walk.at);
+        let Some(entry) = walk.req.closes.get(index) else { return Step::Return(Outcome::Done) };
+        walk.at += 1;
+        let order = self.closing_order(account, index, entry, walk.req.max_slippage_bps);
+        match self.validate_order(&order) {
+            Ok(()) => Step::Call(Placing::task(order, FillCause::CloseAll)),
+            Err(reason) => {
+                events.push(Event::OrderRejected { account, client_id: order.client_id, reason });
+                Step::Yield
             }
         }
     }

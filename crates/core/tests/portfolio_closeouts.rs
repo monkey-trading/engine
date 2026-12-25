@@ -69,6 +69,8 @@ fn with_none_restoring_the_most_per_dollar_closes_first_and_a_group_closes_whole
     let announced = events.iter().filter(|e| matches!(e, Event::CloseOut { .. })).count();
     assert_eq!(announced, 1, "a close-out is announced once: {events:?}");
     assert!(h.engine.accounts()[&a.account].positions.is_empty());
+    // Each step, and each member's fill, is a unit of its own.
+    common::micro::replay_both_ways(&h.log);
 }
 
 #[test]
@@ -103,6 +105,7 @@ fn a_groups_later_member_is_scored_at_the_nav_its_earlier_fills_leave() {
     let events = h.price(ETH, &eth.to_string());
     assert_eq!(liquidations(&events), vec![BTC, ETH], "{events:?}");
     assert_eq!(h.engine.accounts()[&a.account].position(AAPL).qty, f("1000"));
+    common::micro::replay_both_ways(&h.log);
 }
 
 #[test]

@@ -1,57 +1,144 @@
 //! The two ends of a validated order: a market order filled at the live price, and an order rested on its
 //! market's book.
 
+use std::ops::Not;
+
+use serde::{Deserialize, Serialize};
+
 use crate::account::RestingOrder;
 use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
-use crate::event::{Event, Events, Reject};
-use crate::execution::{Exec, PriceGuard, Priced};
+use crate::event::{Event, Events};
+use crate::execution::{Booking, Exec, OrderTrigger, PriceGuard, Priced, RestingWalk};
 use crate::levels::FillCause;
+use crate::machine::work::{Outcome, Step, Task};
+use crate::protocol::ProtocolVersion;
 use crate::types::OrderId;
 
+/// A market order's fill under way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OrderFill {
+    pub(crate) req: OrderRequest,
+    pub(crate) order_id: OrderId,
+    pub(crate) cause: FillCause,
+    /// Whether it waited for its market's reopening.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) waited: bool,
+    /// Whether its fill is booking.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) filling: bool,
+}
+
+/// A validated order being filled or rested.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Placing {
+    pub(crate) req: OrderRequest,
+    pub(crate) cause: FillCause,
+    /// Whether it has been filled or rested, and waits for the task that fills it or checks it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) begun: bool,
+}
+
+impl Placing {
+    /// Validated order `req`, its fill to be booked as `cause`.
+    pub(crate) fn task(req: OrderRequest, cause: FillCause) -> Task {
+        Task::Place(Placing { req, cause, begun: false })
+    }
+}
+
 impl Engine {
-    /// Fills market order `req` as `order_id` at the live price, its fill booked as `cause`, checking the levels
-    /// it names against the priced fill first, and attaching them to the position it leaves on its side. A request
-    /// fills within its slippage bound of its quote and emits its acceptance between the fill's pricing and its
-    /// booking; an order that `waited` for its market's reopening, accepted when it was placed with no price to
-    /// quote, fills at the reopening price whatever its quote (`pre_open`).
-    /// Error cases:
-    /// - as `Engine::execute_checked`, the order's levels checked as `Engine::check_order_levels` checks them
-    pub(crate) fn fill_market_order(
+    /// One step of market order `req`'s fill as `order_id` at the live price, its fill booked as `cause`: priced,
+    /// checking the levels it names against the priced fill first, then once booked its acceptance, its fill, and
+    /// the levels it names attached to the position it leaves on its side. A request fills within its slippage bound
+    /// of its quote; an order that `waited` for its market's reopening, accepted when it was placed with no price to
+    /// quote, fills at the reopening price whatever its quote (`pre_open`). A refused fill hands back its reason.
+    pub(crate) fn step_order_fill(
         &mut self,
-        req: &OrderRequest,
-        order_id: OrderId,
-        cause: FillCause,
-        waited: bool,
+        task: &mut OrderFill,
+        outcome: Option<Outcome>,
         events: &mut Events,
-    ) -> Result<(), Reject> {
+    ) -> Step {
+        let req = &task.req;
+        if task.filling {
+            let fill = outcome.expect("an order's booking hands back its fill").booked();
+            if !task.waited {
+                events.push(Event::OrderAccepted {
+                    account: req.account,
+                    client_id: req.client_id,
+                    order_id: task.order_id,
+                });
+            }
+            self.after_fill(fill, task.cause, events);
+            self.attach_levels(req.account, req.market, req.side, req.levels(), events);
+            return Step::Return(Outcome::Done);
+        }
         let OrderKind::Market { quoted, max_slippage_bps } = req.kind else {
             unreachable!("only a market order fills at once")
         };
         let house_bound = self.markets[&req.market].spec.max_slippage_bps;
         // The client may tighten the house bound but not widen it.
         let max_bps = max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound));
-        let guard = if waited { PriceGuard::None } else { PriceGuard::Quote { quoted, max_bps } };
+        let guard = if task.waited { PriceGuard::None } else { PriceGuard::Quote { quoted, max_bps } };
         let exec = Exec {
             account: req.account,
-            order_id,
+            order_id: task.order_id,
             market: req.market,
             side: req.side,
             qty: req.qty,
             reduce_only: req.reduce_only,
             guard,
             liquidation: false,
-            close_checked: cause != FillCause::CloseAll,
+            close_checked: task.cause != FillCause::CloseAll,
             named_stop: req.named_stop(),
         };
         let checked = |engine: &Self, priced: &Priced, share| engine.check_order_levels(req, priced, share);
-        let fill = self.execute_checked(exec, events, checked)?;
-        if !waited {
-            events.push(Event::OrderAccepted { account: req.account, client_id: req.client_id, order_id });
+        match self.price_checked(&exec, events, checked) {
+            Ok(priced) => {
+                task.filling = true;
+                Step::Call(Task::Book(Booking::new(exec, priced)))
+            }
+            Err(reason) => Step::Return(Outcome::Refused(reason)),
         }
-        self.after_fill(fill, cause, events);
-        self.attach_levels(req.account, req.market, req.side, req.levels(), events);
-        Ok(())
+    }
+
+    /// One step of a validated order: filled now as a market order or rested as a limit or stop order, each
+    /// emitting acceptance or rejection. A resting order is checked against the live price at once: from `V14` only
+    /// that order, and before `V14` the market's whole book. From `V112` a market order in a pre-open window waits for
+    /// the reopening price, but for a close-all's, which closes now.
+    pub(crate) fn step_placing(&mut self, task: &mut Placing, outcome: Option<Outcome>, events: &mut Events) -> Step {
+        let req = &task.req;
+        if task.begun {
+            if let Some(Outcome::Refused(reason)) = outcome {
+                events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason });
+            }
+            return Step::Return(Outcome::Done);
+        }
+        task.begun = true;
+        self.refresh_session(req.market, events);
+        match req.kind {
+            OrderKind::Market { .. } if task.cause != FillCause::CloseAll && self.waits_for_reopening(req.market) => {
+                self.wait_for_reopening(req, events);
+                Step::Return(Outcome::Done)
+            }
+            OrderKind::Market { .. } => {
+                let order_id = self.alloc_order_id();
+                let fill = OrderFill { req: req.clone(), order_id, cause: task.cause, waited: false, filling: false };
+                Step::Call(Task::OrderFill(fill))
+            }
+            OrderKind::Limit { .. } | OrderKind::Stop { .. } => {
+                let order_id = self.alloc_order_id();
+                self.rest_order(req, order_id, None, events);
+                if self.protocol_version < ProtocolVersion::V14 {
+                    Step::Call(RestingWalk::task(req.market))
+                } else if let Some(mid) = self.trigger_mid(req.market) {
+                    Step::Call(OrderTrigger::task(order_id, req.account, mid))
+                } else {
+                    Step::Return(Outcome::Done)
+                }
+            }
+        }
     }
 
     /// Rests the limit or stop order `req` as `order_id`, paired with the order `link` from `V99`, and emits its

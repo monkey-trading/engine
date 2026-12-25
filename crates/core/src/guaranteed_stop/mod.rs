@@ -46,6 +46,7 @@ mod reserve;
 use serde::{Deserialize, Serialize};
 
 pub use bounds::check_spec_range;
+pub(crate) use fill::GuaranteedClose;
 pub(crate) use request::{NamedStop, check_no_guaranteed_trail, moves_further};
 
 /// The most a premium may be: 10% of notional, in tenths of a bp.

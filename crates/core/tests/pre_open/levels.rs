@@ -9,6 +9,7 @@ use engine_core::types::Side;
 use crate::common::close_spread::trade;
 use crate::common::events::{fills, only_fill};
 use crate::common::levels::{levels, order_with, set};
+use crate::common::micro::replay_both_ways;
 use crate::common::pre_open::{
     ROLLBACK_MS, accepted, genesis_from_version, genesis_naming_at, resume, rollback, tuesday, windows,
 };
@@ -33,6 +34,7 @@ fn fills_of_a_triggered_limit_naming_a_passed_stop(version: ProtocolVersion) -> 
     // (the fill is A's, the fill closes: A's stop loss is the one fill that reduces)
     let order: Vec<_> =
         fills(&events).iter().map(|fill| (fill.account == a.account, fill.position.is_zero())).collect();
+    replay_both_ways(&h.log);
     order
 }
 
@@ -74,6 +76,7 @@ fn fills_of_a_fill_that_moves_the_stress_level(version: ProtocolVersion) -> Vec<
     h.advance_to(now + ROLLBACK_MS);
     let events = h.price(BTC, "100000");
     assert!(events.contains(&Event::StressChanged { market: BTC, level: 1 }), "{events:?}");
+    replay_both_ways(&h.log);
     fills(&events).iter().map(|fill| (fill.account == z.account, fill.position.is_zero())).collect()
 }
 

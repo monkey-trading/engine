@@ -138,6 +138,15 @@ async fn dev_scenario_toxicity() {
     task.abort();
     let replayed = replay_path(&dir).expect("the log replays");
     assert!(replayed.commands > 0 && replayed.checkpoints > 0);
+    // `engine replay --micro-steps`: every command again unit by unit, to its events, digest and checkpoint roots.
+    let (mut units, mut largest) = (0, 0);
+    let stepped = crate::micro_steps::replay(&dir, |command| {
+        units += command.units;
+        largest = largest.max(command.largest_read);
+    })
+    .expect("the log replays unit by unit");
+    assert_eq!(stepped, replayed.commands);
+    println!("the log replays unit by unit: {stepped} commands in {units} units, largest read {largest} entries");
     let (tx, _task) = boot(&dir, &key, false);
     assert_eq!(standing(&tx, TOXIC).await, stopped);
     println!("replayed {} commands; the restart recovered {stopped:?}", replayed.commands);

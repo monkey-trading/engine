@@ -294,6 +294,7 @@ async fn dev_scenario_close_outs_read_the_portfolio_requirement() {
     // 9. The public log replays to the same state, and a restart recovers the root it replays to.
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let ids = [a_id, b_id, c_id, d_id, e_id];
     let live = node.state.query(move |engine| ids.map(|id| engine.accounts()[&id].clone())).await.unwrap();

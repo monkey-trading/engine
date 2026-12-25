@@ -295,4 +295,8 @@ pub struct Engine {
     pub(crate) fill_times: Vec<Millis>,
     #[serde(skip)]
     pub(crate) markouts_seq: Option<u64>,
+    /// While an admin command's action applies, the walks it has set off, which its command runs once the action is
+    /// done (`Engine::admin_dispatch`).
+    #[serde(skip)]
+    pub(crate) admin_walks: Option<Vec<crate::admin::walks::Walk>>,
 }

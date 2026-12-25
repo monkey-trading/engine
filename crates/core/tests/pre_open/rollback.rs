@@ -254,6 +254,8 @@ fn a_level_a_close_brings_within_reach_fills_in_sequence_order_among_the_closes_
     assert!(events.contains(&Event::StressChanged { market: BTC, level: 1 }), "{events:?}");
     let accounts: Vec<_> = fills(&events).iter().map(|fill| fill.account).collect();
     assert_eq!(accounts, [x.account, second.account, first.account], "{events:?}");
+    // X's buy moves the stress level, which begins the reopening's round of closes again: unit by unit too.
+    crate::common::micro::replay_both_ways(&h.log);
 }
 
 #[test]

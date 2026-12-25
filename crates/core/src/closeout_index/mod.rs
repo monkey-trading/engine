@@ -42,6 +42,8 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
 
 #[cfg(feature = "closeout-oracle")]
+pub(crate) use oracle::Snapshot;
+#[cfg(feature = "closeout-oracle")]
 pub use oracle::{CloseoutCoverage, CloseoutOracle};
 pub(crate) use valuation::Valuation;
 
@@ -323,6 +325,11 @@ impl Engine {
     /// Brings the index to the state now (`CloseoutIndex::refresh`), building it under a protocol
     /// version it was not built under. Parameters are set.
     fn refresh_closeout_index(&mut self) {
+        self.untracked(Self::refresh_closeout_index_upkeep);
+    }
+
+    /// `refresh_closeout_index`'s work, which runs untracked.
+    fn refresh_closeout_index_upkeep(&mut self) {
         let level_bps = self.params.as_ref().expect("callers check params are set").closeout_level_bps;
         let changed = self.accounts.take_watched();
         let mut index = std::mem::take(&mut self.closeout_index);

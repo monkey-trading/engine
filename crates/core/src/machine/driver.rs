@@ -10,6 +10,7 @@ use crate::machine::{
     Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Phase, Program, Run, StepError, UnitReads,
     UnitReport,
 };
+use crate::protocol::ProtocolVersion;
 use crate::types::MAX_STAMP_MS;
 
 impl Engine {
@@ -59,32 +60,62 @@ impl Engine {
         {
             return Err(StepError::InputMismatch);
         }
-        if !continuation.well_formed(input) || !self.admits(&continuation, &sequenced.cmd) {
+        // What deciding whether a unit can go on from the continuation reads is the unit's read too, so a witness built
+        // from the unit's reads gives it. A decoded engine rebuilds its derived indexes, at the command's stamp, first;
+        // a unit that runs no phase leaves the clock, and indexes it had none of, as it found them.
+        let clock = std::mem::replace(&mut self.command_ms, continuation.ts);
+        let unindexed = self.hot_indexes.is_none();
+        self.ensure_hot_indexes();
+        self.start_reads();
+        // A step from HALT is the identity: it counts no unit.
+        let identity = continuation.halted.is_some();
+        let mut report = self.unit(&mut continuation, input);
+        let reads = self.take_reads();
+        let ran = report
+            .as_ref()
+            .is_ok_and(|report| !identity && !report.drain && !matches!(report.phase, Phase::Input | Phase::Finish));
+        if !ran {
+            self.command_ms = clock;
+            if unindexed {
+                self.hot_indexes = None;
+            }
+        }
+        if let Ok(report) = report.as_mut() {
+            report.reads = reads;
+        }
+        let report = report?;
+        if !identity {
+            continuation.units += 1;
+        }
+        Ok((continuation, report))
+    }
+
+    /// `step`'s unit once its reads are being recorded: refused for a continuation no unit can go on from, the
+    /// identity from HALT, else its events' bytes put into the digest, an input chunk read, a unit of its phase or
+    /// the halt. The report's reads are `step`'s to fill.
+    fn unit(&mut self, continuation: &mut Continuation, input: &CommandInput) -> Result<UnitReport, StepError> {
+        let sequenced = input.sequenced();
+        if !continuation.well_formed(input) || !self.admits(continuation, &sequenced.cmd) {
             return Err(StepError::Malformed);
         }
+        let reads = UnitReads::default();
         if continuation.halted.is_some() {
-            let report =
-                UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads: UnitReads::default() };
-            return Ok((continuation, report));
+            return Ok(UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads });
         }
-        let report = if !continuation.stream.pending.is_empty() {
+        if !continuation.stream.pending.is_empty() {
             continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
-            let phase = continuation.program.phase();
-            UnitReport { phase, drain: true, events: Vec::new(), reads: UnitReads::default() }
-        } else {
-            match continuation.program.phase() {
-                Phase::Input => read_chunk(&mut continuation, input),
-                Phase::Finish => halt(&mut continuation, input),
-                phase => {
-                    if phase == Phase::Begin {
-                        self.check_sequence(sequenced)?;
-                    }
-                    self.compute(&mut continuation, input)
+            return Ok(UnitReport { phase: continuation.program.phase(), drain: true, events: Vec::new(), reads });
+        }
+        Ok(match continuation.program.phase() {
+            Phase::Input => read_chunk(continuation, input),
+            Phase::Finish => halt(continuation, input),
+            phase => {
+                if phase == Phase::Begin {
+                    self.check_sequence(sequenced)?;
                 }
+                self.compute(continuation, input)
             }
-        };
-        continuation.units += 1;
-        Ok((continuation, report))
+        })
     }
 
     /// The claim a dispute posts at `step` of the command `input` holds, from this engine's state before it: the
@@ -110,10 +141,21 @@ impl Engine {
     }
 
     /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an emission close under
-    /// way only of the engine's open period, at its budget, closing to the later period the command's stamp is in; and
+    /// way only of the engine's open period, at its budget, closing to the later period the command's stamp is in;
     /// each other walk under way one its next unit can take from here (`Engine::admits_notes_settle`,
-    /// `admits_staking_close`, `admits_voted_walk`, `admits_terms_change` and `admits_binary_settlement`).
+    /// `admits_staking_close`, `admits_voted_walk`, `admits_terms_change` and `admits_binary_settlement`); and nested
+    /// walks that name only what the state holds where they read it (`Engine::admits_work`).
     fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
+        // A phase runs its nested walks only from the version it runs them at.
+        let runs_walks = match continuation.program.phase() {
+            Phase::Prices => self.protocol_version >= ProtocolVersion::V12,
+            Phase::CorporateTail => self.protocol_version >= ProtocolVersion::V23,
+            _ => true,
+        };
+        let work = &continuation.program.work;
+        if !(work.is_empty() || runs_walks) || !self.admits_work(work) {
+            return false;
+        }
         let (locals, now) = (&continuation.program.locals, continuation.ts);
         let emission_fits = locals.emission.as_ref().is_none_or(|close| {
             self.emissions.as_ref().is_some_and(|emissions| {
@@ -159,11 +201,7 @@ impl Engine {
     /// state, runs the unit, streams the events it released and puts up to 64 KiB of them into the digest.
     fn compute(&mut self, continuation: &mut Continuation, input: &CommandInput) -> UnitReport {
         let phase = continuation.program.phase();
-        self.command_ms = continuation.ts;
         self.filled_accounts = std::mem::take(&mut continuation.filled_accounts);
-        // A decoded engine rebuilds its derived indexes before the unit's reads are recorded.
-        self.ensure_hot_indexes();
-        self.start_reads();
         let earlier = std::mem::take(&mut continuation.stream.earlier);
         let mut run = Run {
             cmd: input.sequenced(),
@@ -184,7 +222,7 @@ impl Engine {
         released.iter().for_each(|event| continuation.stream.queue(event, input.bytes()));
         continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
         continuation.filled_accounts = std::mem::take(&mut self.filled_accounts);
-        UnitReport { phase, drain: false, events: released, reads: self.take_reads() }
+        UnitReport { phase, drain: false, events: released, reads: UnitReads::default() }
     }
 }
 

@@ -286,6 +286,11 @@ impl Engine {
 
     /// Keys `market`'s trailing stops at its close-spread ceiling in force.
     pub(crate) fn sync_market_trails(&mut self, market: MarketId) {
+        self.untracked(|engine| engine.sync_market_trails_upkeep(market));
+    }
+
+    /// `sync_market_trails`'s work, which runs untracked.
+    fn sync_market_trails_upkeep(&mut self, market: MarketId) {
         let ceiling = self.close_spread_ceiling(market);
         if let Some(indexes) = self.hot_indexes.as_mut() {
             indexes.levels.trails.set_ceiling(market, ceiling);
@@ -311,6 +316,11 @@ impl Engine {
     /// Indexes `account`'s trailing stop in `market`, if it holds one, at the entry of the market's record prices
     /// that covers it, as a rebuild does; a stop already indexed there stays as it is.
     pub(crate) fn index_account_trail(&mut self, account: AccountId, market: MarketId) {
+        self.untracked(|engine| engine.index_account_trail_upkeep(account, market));
+    }
+
+    /// `index_account_trail`'s work, which runs untracked.
+    fn index_account_trail_upkeep(&mut self, account: AccountId, market: MarketId) {
         if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {
             return;
         }

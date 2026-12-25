@@ -10,7 +10,9 @@
 //! or closes a position in an open market with a price. From `V56`, while rotation is on, only a
 //! passed vote applies the governed commands (`governance`).
 
+use crate::admin::walks::Walk;
 use crate::auth::auth_failure;
+use crate::closeout::Site;
 use crate::command::{AdminCommand, AdminRequest};
 use crate::deposits::legacy_chain_reference;
 use crate::engine::Engine;
@@ -22,6 +24,7 @@ use crate::types::MarketId;
 mod activation;
 mod listing;
 mod quote_currency;
+pub(crate) mod walks;
 
 impl Engine {
     /// Applies an operator command. From `V6`, new parameters check every account for close-out, as
@@ -162,12 +165,9 @@ impl Engine {
                 }
                 self.clamp_toxicity_history(params);
                 self.restress_all(events);
-                if self.protocol_version >= ProtocolVersion::V12 {
-                    self.advance_markets(&[], events);
-                }
-                if self.protocol_version >= ProtocolVersion::V6 {
-                    self.check_all_closeouts(events);
-                }
+                let advance = (self.protocol_version >= ProtocolVersion::V12).then(|| Walk::Advance(Vec::new()));
+                let check = (self.protocol_version >= ProtocolVersion::V6).then_some(Walk::Closeouts(Site::All));
+                self.walks(advance.into_iter().chain(check).collect(), events);
             }
             AdminCommand::UpsertMarket(spec) => self.upsert_market(spec, voted, events)?,
             AdminCommand::RelistMarkets { specs } => self.relist_markets(specs, voted, events)?,
@@ -490,9 +490,4 @@ pub(crate) fn admin_event(result: Result<(), String>) -> Event {
         Ok(()) => Event::AdminApplied,
         Err(reason) => Event::AdminRejected { reason },
     }
-}
-
-/// Pushes the outcome of an admin command to `events`.
-pub(crate) fn push_admin_event(result: Result<(), String>, events: &mut Events) {
-    events.push(admin_event(result));
 }
