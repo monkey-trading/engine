@@ -8,7 +8,7 @@ use engine_core::machine::Phase;
 use engine_core::types::Millis;
 
 use crate::common::launch_book::{Book, benchmark_batch};
-use crate::common::micro::step_through;
+use crate::common::micro::{Stepped, step_through};
 use crate::common::rerun::{rerun_once, runner_permille, scaled_with};
 use crate::report::noted;
 
@@ -49,7 +49,12 @@ pub const UNIT_READS: u64 = 64;
 /// no unit of `phase` read more than every market listed before or after it and `UNIT_READS` entries. Prints the units
 /// and the largest read as `UNITS <name> ...`, and returns the events, which the caller holds to the command's whole
 /// run once its timed run is done, the copy dropped first so it does not weigh on the timing.
-pub fn unit_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), phase: Phase) -> Vec<Event> {
+pub fn unit_reads(name: &str, engine: Engine, at: (Millis, Command), phase: Phase) -> Vec<Event> {
+    stepped_reads(name, engine, at, phase).events
+}
+
+/// `unit_reads`, returning what the command did unit by unit.
+pub fn stepped_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), phase: Phase) -> Stepped {
     let before = engine.markets().len() as u64;
     let sequenced = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts, cmd };
     let stepped = step_through(&mut engine, &sequenced, None, true, false);
@@ -58,7 +63,7 @@ pub fn unit_reads(name: &str, mut engine: Engine, (ts, cmd): (Millis, Command), 
     let walked = stepped.units_in(phase);
     println!("UNITS {name} units={} {phase:?}={walked} largest_read={largest} bound={bound}", stepped.units);
     assert!(largest <= bound, "{name}: a unit of {phase:?} read {largest} entries, past {bound}");
-    stepped.events
+    stepped
 }
 
 /// Prints `name`'s time and what it emitted, its standing against the bar, and notes it if over the guard.

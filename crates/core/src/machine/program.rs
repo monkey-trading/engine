@@ -14,6 +14,7 @@ use crate::machine::work::Task;
 use crate::machine::{Cursor, Flow, Phase, Progress, Run};
 use crate::notes::MAX_PAYMENTS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
+use crate::types::{AccountId, MarketId};
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 impl Engine {
@@ -33,6 +34,7 @@ impl Engine {
             Phase::CorporateTail => self.corporate_tail(run),
             Phase::Rollovers => self.rollovers(run),
             Phase::Dispatch => self.dispatch(run),
+            Phase::ToxicityClamp => self.toxicity_clamp(run),
             Phase::LateRollovers => self.late_rollovers(run),
             Phase::FilledCheck => self.filled_check(run),
             Phase::StressBegin => self.stress_begin(run),
@@ -337,6 +339,18 @@ impl Engine {
         None
     }
 
+    /// From `V16`, once a `SetParams` applied, each account's toxicity history clamped to its memory, one account a
+    /// unit (`Engine::clamp_toxicity_history`), before the markouts, which alone read it, are scored.
+    fn toxicity_clamp(&mut self, run: &mut Run<'_>) -> Flow {
+        let applied = run.cmd.cmd.sets_params() && run.events.recalled().any(|event| *event == Event::AdminApplied);
+        let after = run.program.frame().cursor.map(Cursor::account);
+        let Some(account) = applied.then(|| self.clamp_toxicity_history(after, run.stepping)).flatten() else {
+            return Flow::Next;
+        };
+        run.program.frame_mut().cursor = Some(Cursor::Account(account));
+        Flow::More
+    }
+
     /// Before `V23`, an applied benchmark batch's rollovers, which wait for its rates.
     fn late_rollovers(&mut self, run: &mut Run<'_>) -> Flow {
         let benchmark_batch = self.protocol_version >= ProtocolVersion::V18 && run.cmd.cmd.is_benchmark_batch();
@@ -442,4 +456,24 @@ impl Engine {
 /// Whether `cmd` is an admin command, whose outcome stays its last event through the checks after its dispatch.
 pub(crate) fn is_admin(cmd: &Command) -> bool {
     matches!(cmd, Command::Admin(_) | Command::SignedAdmin(_) | Command::ApplyProposal(_))
+}
+
+impl Cursor {
+    /// The position a list walk has reached.
+    fn index(self) -> usize {
+        let Cursor::Index(at) = self else { panic!("a list walk's cursor is an index") };
+        usize::try_from(at).expect("a position in a list held in memory")
+    }
+
+    /// The account an account walk last took.
+    fn account(self) -> AccountId {
+        let Cursor::Account(account) = self else { panic!("an account walk's cursor is an account") };
+        account
+    }
+
+    /// The market a market walk last took.
+    fn market(self) -> MarketId {
+        let Cursor::Market(market) = self else { panic!("a market walk's cursor is a market") };
+        market
+    }
 }

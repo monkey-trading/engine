@@ -31,8 +31,9 @@ impl Engine {
     /// them as a price update does. Activating `V13` turns the absolute divergence triggers in force
     /// into shares of the widest listed bound; a market already listed with a zero bound reaches a
     /// share above zero only once relisted with a positive one. From `V16`, parameters that set a
-    /// smaller toxicity memory clamp every account's toxicity history to it, so the next markout
-    /// already weighs no more history than the memory.
+    /// smaller toxicity memory clamp every account's toxicity history to it in the phase after the
+    /// dispatch (`Engine::clamp_toxicity_history`), so the next markout already weighs no more history
+    /// than the memory.
     /// Error cases:
     /// - `SetParams` with parameters that fail `ProtocolParams::validate_for` the version in force,
     ///   from `V8` that fail `ProtocolParams::check_closing_spread`, from `V11` that fail
@@ -161,7 +162,6 @@ impl Engine {
                 if bounded {
                     self.settle_rate_changes(before.as_ref(), params);
                 }
-                self.clamp_toxicity_history(params);
                 self.restress_all(events);
                 let advance = (self.protocol_version >= ProtocolVersion::V12).then(|| Walk::Advance(Vec::new()));
                 let check = (self.protocol_version >= ProtocolVersion::V6).then_some(Walk::Closeouts(Site::All));

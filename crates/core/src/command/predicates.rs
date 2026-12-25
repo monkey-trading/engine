@@ -63,12 +63,7 @@ impl Command {
     /// closes run in turn and split the operator's share to each epoch's end. One that applies runs the
     /// close under its rules in the same command; a refused one leaves it pending.
     pub(crate) fn changes_staking_reserves(&self, current: ProtocolVersion) -> bool {
-        let admin = match self {
-            Self::Admin(admin) => admin,
-            Self::SignedAdmin(request) => &request.command,
-            Self::ApplyProposal(voted) => &voted.command,
-            _ => return false,
-        };
+        let Some(admin) = self.admin_command() else { return false };
         let target = match admin {
             AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
                 *version
@@ -88,6 +83,21 @@ impl Command {
         let activates = |admin: &AdminCommand| matches!(admin, AdminCommand::ActivateProtocol { .. });
         matches!(self, Self::Admin(admin) if activates(admin))
             || matches!(self, Self::ApplyProposal(voted) if activates(&voted.command))
+    }
+
+    /// Whether this sets the protocol parameters: the operator's, a signed request's or a passed vote's `SetParams`.
+    pub(crate) fn sets_params(&self) -> bool {
+        matches!(self.admin_command(), Some(AdminCommand::SetParams(_)))
+    }
+
+    /// The admin command this carries: the operator's, a signed request's or a passed vote's.
+    fn admin_command(&self) -> Option<&AdminCommand> {
+        match self {
+            Self::Admin(admin) => Some(admin),
+            Self::SignedAdmin(request) => Some(&request.command),
+            Self::ApplyProposal(voted) => Some(&voted.command),
+            _ => None,
+        }
     }
 
     /// Whether this node-only activation must precede dated benchmark catch-up.
