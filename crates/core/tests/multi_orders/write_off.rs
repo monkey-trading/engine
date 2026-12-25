@@ -1,5 +1,6 @@
 //! A refused multi-leg order puts back the write-off a leg's fill counted against a reversed deposit, and from `V117`,
-//! when no leg writes anything off before the order is accepted, leaves the write-offs as they were. A leg can leave an
+//! when no leg writes anything off before the order is accepted, leaves the write-offs as they were; an accepted one,
+//! stepped unit by unit, puts its write-off into a kept tree's root as the live path does. A leg can leave an
 //! account flat with negative cash only where its equity lies between its close-out level and what closing costs, so
 //! the close-out level is set to 0.01% of the requirement here; the client's deposit is reversed while a long it holds
 //! carries equity of a few cents, and its close then costs more than that.
@@ -8,11 +9,13 @@ use super::rollback::refused_command;
 use super::*;
 use common::batch::multi_order_screened;
 use common::close_spread::{attest, ceilings, install_expect, source_key};
+use common::micro::copy;
 use common::{HOUSE_CAPITAL, Harness};
 use engine_core::Fixed;
 use engine_core::access::AccessPolicy;
-use engine_core::command::{AdminCommand, Command};
+use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::deposits::DepositUpdate;
+use engine_core::machine::{CommandInput, Continuation};
 use engine_core::params::ProtocolParams;
 use reorg::{credit, receipt, rejected, revision};
 use support::{DAY_MS, EXCESS, USDC};
@@ -92,4 +95,66 @@ fn refused_after_a_reversal(version: ProtocolVersion) {
     let cmd = multi_order_screened(&h, &client, (client.account, client.account), n, specs, true, None);
     let ((leg, reason), _) = refused_command(&mut h, (&client, client.account), cmd);
     assert_eq!(leg, Some(1), "{reason:?}");
+}
+
+/// Before `V117` an accepted order's second leg writes its shortfall off into the order's overlay, and the later unit
+/// that applies the overlay puts it in the state (`Engine::restore_parts`).
+#[test]
+fn a_stepped_order_puts_its_overlay_write_off_into_the_kept_tree() {
+    stepped_write_off(ProtocolVersion::V116);
+}
+
+/// From `V117` no leg settles the debt: the accepted order does, once its overlay is applied.
+#[test]
+fn from_v117_a_stepped_order_puts_its_settled_write_off_into_the_kept_tree() {
+    stepped_write_off(super::binaries::V117);
+}
+
+/// At `version`, an accepted order whose last leg leaves its account flat below zero writes the shortfall off against
+/// the reversed deposit. Stepped unit by unit on a kept tree that takes a root after every unit, as a dispute's claims
+/// do, the root after the order is the live path's and a rebuild's.
+fn stepped_write_off(version: ProtocolVersion) {
+    let mut h = harness(version);
+    h.price(BTC, "100000");
+    h.price(ETH, "4000");
+    h.cmd(Command::Tick);
+    let client = Client::new(83);
+    attest(&mut h, &client);
+    let deposit = receipt(1, 9_002, 0xa2, 0xb2, client.account, "1000");
+    assert_eq!(rejected(&credit(&mut h, &deposit, client.account)), None);
+    assert_eq!(fills(&trade(&mut h, &client, BTC, Side::Buy, "0.05", "100000")).len(), 1);
+    h.price(ETH, "4000");
+    assert_eq!(fills(&trade(&mut h, &client, ETH, Side::Buy, "0.01", "4000")).len(), 1);
+    // The deposit is reversed with both longs at a few cents of equity, above their close-out level.
+    h.price(BTC, "100015");
+    h.price(ETH, "4000");
+    let observed_at_seq = revision(&h, &deposit);
+    let reverse = DepositUpdate::Reverse { receipt: deposit.clone(), observed_at_seq };
+    let events = h.cmd(Command::CustodyDeposit(Box::new(reverse)));
+    assert!(!events.iter().any(|e| matches!(e, Event::BadDebt { .. } | Event::CloseOut { .. })), "{events:?}");
+    // One order closes both longs; its second leg leaves the account flat below zero.
+    h.price(BTC, "100015");
+    h.price(ETH, "4000");
+    let specs = legs(&[(BTC, Side::Sell, "0.05", "100015"), (ETH, Side::Sell, "0.01", "4000")]);
+    let n = h.engine.next_request_nonce(client.account);
+    let cmd = multi_order_screened(&h, &client, (client.account, client.account), n, specs, true, None);
+    let sequenced = Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd };
+    let mut stepped = copy(&h.engine);
+    stepped.state_root();
+    let events = h.engine.apply(&sequenced).expect("in sequence");
+    let wrote_off = |event: &Event| matches!(event, Event::BadDebt { account, .. } if *account == client.account);
+    assert!(events.iter().any(wrote_off), "{events:?}");
+    let input = CommandInput::new(sequenced.clone(), None);
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    let mut released = Vec::new();
+    while continuation.halted().is_none() {
+        let report;
+        (continuation, report) = stepped.step(continuation, &input).expect("an honest unit");
+        released.extend(report.events);
+        stepped.state_root();
+    }
+    assert_eq!(released, events);
+    let root = h.engine.state_root();
+    assert_eq!(stepped.state_root(), root, "the kept tree's root after the order is the live path's");
+    assert_eq!(copy(&stepped).state_root(), root, "and a rebuild's");
 }
