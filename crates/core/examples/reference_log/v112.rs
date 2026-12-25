@@ -26,7 +26,7 @@ use crate::v109::settle;
 /// This part's proposal ids: the activation and the windows.
 const PROPOSAL: u64 = 1_120;
 /// The launch windows: 30 minutes after a rollback, 5 minutes ending at each open.
-const WINDOWS: PreOpenWindows = PreOpenWindows { rollback_ms: 30 * 60 * 1000, session_ms: 5 * 60 * 1000 };
+pub(crate) const WINDOWS: PreOpenWindows = PreOpenWindows { rollback_ms: 30 * 60 * 1000, session_ms: 5 * 60 * 1000 };
 
 /// Activates `V112` and names the windows by vote, then reopens AAPL at its open and BTC after a rollback.
 pub(crate) fn session(h: &mut Harness) {
@@ -122,7 +122,7 @@ pub(crate) fn resume(h: &mut Harness) -> Millis {
 
 /// The first open of `market`'s session more than ten minutes from now: the first minute it is open after one it
 /// is shut.
-fn next_open(h: &Harness, market: MarketId) -> Millis {
+pub(crate) fn next_open(h: &Harness, market: MarketId) -> Millis {
     let schedule = &h.engine.markets()[&market].spec.schedule;
     let minute = 60_000;
     let first = (h.ts / minute + 10) * minute;
@@ -138,7 +138,7 @@ pub(crate) fn client(h: &Harness) -> Client {
 }
 
 /// The one order id `events` accepted.
-fn accepted(events: &[Event]) -> u64 {
+pub(crate) fn accepted(events: &[Event]) -> u64 {
     let ids: Vec<_> = events
         .iter()
         .filter_map(|event| if let Event::OrderAccepted { order_id, .. } = event { Some(*order_id) } else { None })

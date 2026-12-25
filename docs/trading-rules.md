@@ -157,6 +157,9 @@ The executions can also bring other take profits and stop losses within reach wi
 stress level. These execute after the last order, as they do after the orders that any price
 triggers.
 
+At a reopening, a take profit or stop loss that an order names is set when that order executes.
+It then waits for its turn in step 2's order, after every take profit and stop loss already set.
+
 Exposure limits and margin are checked for each execution in that order, and an order that cannot be
 executed is cancelled. Accounts below their [close-out level](#margin-and-close-out) are then closed
 out at the same price.

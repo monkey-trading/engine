@@ -26,6 +26,9 @@ use crate::types::{MarketId, Millis};
 /// From `V13`, the move window keeps one low and high per tenth of `stress_move_window_ms`, so while
 /// the window is unchanged it holds at most a dozen buckets per market, however often prices arrive.
 const MOVE_BUCKETS: i64 = 10;
+/// From `V115`, the most buckets a move window holds, a window lengthened by notice included: past them its oldest two
+/// merge (`cap_move_window`).
+pub(crate) const MAX_MOVE_BUCKETS: usize = MOVE_BUCKETS as usize + 2;
 /// From `V46`, the highest stress floor the operator can set, in a market or in all of them.
 pub const MAX_OPERATOR_STRESS_FLOOR: usize = 1;
 /// From `V46`, how long an operator's stress floor lasts unless it is set again: 72 hours.
@@ -149,7 +152,8 @@ impl Engine {
         let params = self.params.as_ref().expect("a reading needs parameters");
         // Only a market with a reading is handed out for change, so the state root rehashes no other.
         let market = self.markets.get_mut(&market_id).expect("listed");
-        step_stress(&mut market.stress, reading.readings, reading.mid, params, self.now);
+        let capped = self.protocol_version >= ProtocolVersion::V115;
+        step_stress(&mut market.stress, reading.readings, reading.mid, (params, capped), self.now);
         let max_level = params.stress_levels.len() - 1;
         set_stress_level(market_id, market, reading.global_floor, max_level, events);
     }
@@ -170,7 +174,8 @@ impl Engine {
             self.stress_reading(market_id, nav, closed).filter(|_| self.protocol_version >= ProtocolVersion::V13);
         let (Some(reading), Some(params)) = (reading, self.params.as_ref()) else { return stress.level };
         let mut stress = stress.clone();
-        step_stress(&mut stress, reading.readings, reading.mid, params, self.now);
+        let capped = self.protocol_version >= ProtocolVersion::V115;
+        step_stress(&mut stress, reading.readings, reading.mid, (params, capped), self.now);
         stress.auto.max(stress.floor).max(reading.global_floor).min(params.stress_levels.len() - 1)
     }
 
@@ -340,12 +345,22 @@ fn utilisation_bps(market: &MarketState, qty: Fixed, mid: Fixed, fx: Option<Fixe
 }
 
 /// Steps `stress` on `readings` at `now`: the window takes over the move reference the rules before `V13`
-/// keep, `mid` joins it and sets the move reading, and the automatic level moves to the readings' target.
-fn step_stress(stress: &mut StressState, mut readings: Readings, mid: Fixed, params: &ProtocolParams, now: Millis) {
+/// keep, `mid` joins it and sets the move reading, and the automatic level moves to the readings' target. With
+/// `capped`, from `V115`, the window holds at most `MAX_MOVE_BUCKETS`.
+fn step_stress(
+    stress: &mut StressState,
+    mut readings: Readings,
+    mid: Fixed,
+    (params, capped): (&ProtocolParams, bool),
+    now: Millis,
+) {
     if let Some((from, mid)) = stress.move_ref.take() {
         stress.move_window.push_front(MoveBucket { from, to: from, low: mid, high: mid });
     }
     readings.move_bps = record_move(&mut stress.move_window, now, mid, params.stress_move_window_ms);
+    if capped {
+        cap_move_window(&mut stress.move_window);
+    }
     let target = auto_stress_target(&params.stress_levels, &readings);
     step_auto(stress, target, now, params.stress_cooldown_ms);
 }
@@ -378,6 +393,17 @@ fn record_move(window: &mut VecDeque<MoveBucket>, now: Millis, mid: Fixed, windo
     let low = window.iter().map(|bucket| bucket.low).min().expect("the window holds mid");
     let high = window.iter().map(|bucket| bucket.high).max().expect("the window holds mid");
     (mid - low).bps_of(low).max((high - mid).bps_of(high))
+}
+
+/// Merges `window`'s oldest two buckets while it holds more than `MAX_MOVE_BUCKETS`, keeping their lowest and highest
+/// mid, so the reading the window gave stands. A window lengthened by notice keeps its narrow buckets beside the new
+/// wide ones until they age out, and this bounds it meanwhile.
+fn cap_move_window(window: &mut VecDeque<MoveBucket>) {
+    while window.len() > MAX_MOVE_BUCKETS {
+        let oldest = window.pop_front().expect("more buckets than the cap");
+        let next = window.front_mut().expect("more buckets than the cap");
+        (next.from, next.low, next.high) = (oldest.from, next.low.min(oldest.low), next.high.max(oldest.high));
+    }
 }
 
 /// Sets a market's effective stress level to the highest of its automatic level, its own floor and

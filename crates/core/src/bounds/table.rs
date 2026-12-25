@@ -27,6 +27,7 @@ use crate::notes::MAX_BOOSTS;
 use crate::notice::MAX_NOTICE_CHARS;
 use crate::options::MAX_SERIES_LIMIT;
 use crate::session_keys::MAX_SESSION_KEYS_PER_ACCOUNT;
+use crate::stress::MAX_MOVE_BUCKETS;
 use crate::toxicity::{GRID_MS, WINDOW_MS as MARKOUT_WINDOW_MS};
 use crate::turns::MAX_SET_MEMBERS;
 use crate::volume_tier::{MAX_CLOSING_LOTS, MAX_OPENING_LOTS, MAX_VOLUME_TIERS, WINDOW_DAYS};
@@ -43,8 +44,6 @@ const KEY_HASH: usize = 68;
 const KEY_DATE: usize = 15;
 /// The proof siblings of a key: one a level of the tree.
 const SIBLINGS: usize = 256;
-/// A market's stress move window: its ten buckets and the one the window's start cuts.
-const MOVE_BUCKETS: usize = 11;
 /// The house loss's 15-minute slots over its trailing day, and the one it opens.
 const LOSS_SLOTS: usize = (LOSS_WINDOW_MS / SLOT_MS) as usize + 1;
 /// A market's markout spread history: a square each grid point over its window, and the window's start.
@@ -289,7 +288,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("Globals", "options"), OPTION_SURFACES),
     (("HouseLoss", "slots"), &[Items(LOSS_SLOTS)]),
     (("HouseLoss", "unpriced_dividends"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }]),
-    (("StressState", "move_window"), &[Items(MOVE_BUCKETS)]),
+    (("StressState", "move_window"), &[Items(MAX_MOVE_BUCKETS)]),
     (("MarkoutSpread", "squares"), &[Items(MARKOUT_SQUARES)]),
     (("VolLevel", "history"), &[Items(VOL_HISTORY)]),
     // From `V114` at most `MAX_UNDERLYINGS` underlyings hold binary state: those the parameters name and those of the
