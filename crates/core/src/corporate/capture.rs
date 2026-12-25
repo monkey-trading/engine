@@ -1,6 +1,6 @@
 //! A pending action's capture at its previous close, as a walk: the event naming how many hold its market, then from
-//! `V117` each holder's quantity into the holder's own leaf (`holdings`), one a unit in account order, the count in
-//! the action's leaf first. Before `V117` the snapshot is the action's own, written at once.
+//! `V118` each holder's quantity into the holder's own leaf (`holdings`), one a unit in account order, the count in
+//! the action's leaf first. Before `V118` the snapshot is the action's own, written at once.
 
 use std::collections::BTreeMap;
 use std::ops::Not;
@@ -37,9 +37,9 @@ impl CaptureWalk {
 }
 
 impl Engine {
-    /// One step of a capture: first its event, with how many hold the market, and from `V117` the count in the
+    /// One step of a capture: first its event, with how many hold the market, and from `V118` the count in the
     /// action's leaf; then the next holder's quantity into its leaf, a unit's end; once none is left, nothing more.
-    /// Before `V117` the first step writes the whole snapshot into the action.
+    /// Before `V118` the first step writes the whole snapshot into the action.
     pub(crate) fn step_capture(&mut self, task: &mut CaptureWalk, events: &mut Events, stepping: bool) -> Step {
         self.ensure_hot_indexes();
         if !task.begun {
@@ -52,7 +52,7 @@ impl Engine {
             };
             let (id, market, at) = (task.id.clone(), task.market, self.now);
             events.push(Event::CorporateEntitlementsCaptured { id, market, at, accounts });
-            let relaid = self.protocol_version >= ProtocolVersion::V117;
+            let relaid = self.protocol_version >= ProtocolVersion::V118;
             let snapshot: Option<BTreeMap<AccountId, _>> = (!relaid).then(|| {
                 let held = holders.into_iter().flatten();
                 held.filter_map(|account| Some((*account, self.held_quantity(*account, task.market)?))).collect()
