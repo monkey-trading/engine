@@ -12,6 +12,7 @@ use crate::benchmark::BenchmarkHistory;
 use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
+use crate::corporate::SnapshotSplit;
 use crate::deposits::CustodyCheckpoint;
 use crate::election::OperatorElection;
 use crate::emissions::Emissions;
@@ -133,6 +134,9 @@ pub(super) struct Globals<'a> {
     /// From `V116`; omitted before it, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     sets: Option<SetCounts>,
+    /// From `V118`'s activation until its walk ends; omitted otherwise, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_split: &'a Option<SnapshotSplit>,
 }
 
 /// The shape of the remaining-state leaf, for the bounds test.
@@ -187,6 +191,9 @@ impl Engine {
             withdrawal_approvals: _,
             corporate_actions: _,
             corporate_refs: _,
+            // Each captured holding has a leaf of its own (`merkle::corporate_holding_key`).
+            corporate_holdings: _,
+            snapshot_split,
             // The parts below hold these, from `V114` but for the collections in leaves of their own.
             staking: _,
             staking_refs: _,
@@ -288,6 +295,7 @@ impl Engine {
             relayout: *relayout,
             counts_walk,
             sets: (*protocol_version >= ProtocolVersion::V116).then(|| self.set_counts()),
+            snapshot_split,
         }
     }
 }

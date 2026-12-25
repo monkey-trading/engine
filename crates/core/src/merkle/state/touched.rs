@@ -63,6 +63,7 @@ pub(crate) struct Touched {
     pub(crate) withdrawal_approvals: BTreeSet<B256>,
     pub(crate) corporate_actions: BTreeSet<String>,
     pub(crate) corporate_refs: BTreeSet<String>,
+    pub(crate) corporate_holdings: BTreeSet<(String, AccountId)>,
     pub(crate) note_holdings: BTreeSet<AccountId>,
     pub(crate) note_queue: BTreeSet<u64>,
     pub(crate) changed: Changed,
@@ -113,6 +114,7 @@ impl crate::engine::Engine {
             withdrawal_approvals: self.withdrawal_approvals.take_touched(),
             corporate_actions: self.corporate_actions.take_touched(),
             corporate_refs: self.corporate_refs.take_touched(),
+            corporate_holdings: self.corporate_holdings.take_touched(),
             eligibility: self.eligibility.take_touched(),
             holds: self.held_deposits.take_touched(),
             pending: self.pending_deposits.take_touched(),
@@ -150,6 +152,7 @@ impl crate::engine::Engine {
             + self.withdrawal_approvals.touched_len()
             + self.corporate_actions.touched_len()
             + self.corporate_refs.touched_len()
+            + self.corporate_holdings.touched_len()
             + self.eligibility.touched_len()
             + self.held_deposits.touched_len()
             + self.pending_deposits.touched_len()
@@ -198,6 +201,7 @@ impl crate::engine::Engine {
             withdrawal_approvals: self.withdrawal_approvals.keys().copied().collect(),
             corporate_actions: self.corporate_actions.keys().cloned().collect(),
             corporate_refs: self.corporate_refs.iter().cloned().collect(),
+            corporate_holdings: self.corporate_holdings.keys().cloned().collect(),
             eligibility: self.eligibility.keys().copied().collect(),
             holds: self.held_deposits.keys().cloned().collect(),
             pending: self.pending_deposits.keys().cloned().collect(),
@@ -261,6 +265,7 @@ impl Touched {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            corporate_holdings,
             note_holdings,
             note_queue,
             changed: Changed { markouts, positions, orders, relaid, counts, peaks },
@@ -292,6 +297,7 @@ impl Touched {
         self.withdrawal_approvals.extend(withdrawal_approvals);
         self.corporate_actions.extend(corporate_actions);
         self.corporate_refs.extend(corporate_refs);
+        self.corporate_holdings.extend(corporate_holdings);
         self.note_holdings.extend(note_holdings);
         self.note_queue.extend(note_queue);
         self.changed.markouts.extend(markouts);
@@ -333,6 +339,7 @@ impl crate::engine::Engine {
         let withdrawal_approvals = take_first(self.withdrawal_approvals.touched_mut(), &mut left);
         let corporate_actions = take_first(self.corporate_actions.touched_mut(), &mut left);
         let corporate_refs = take_first(self.corporate_refs.touched_mut(), &mut left);
+        let corporate_holdings = take_first(self.corporate_holdings.touched_mut(), &mut left);
         let eligibility = take_first(self.eligibility.touched_mut(), &mut left);
         let holds = take_first(self.held_deposits.touched_mut(), &mut left);
         let pending = take_first(self.pending_deposits.touched_mut(), &mut left);
@@ -374,6 +381,7 @@ impl crate::engine::Engine {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            corporate_holdings,
             note_holdings,
             note_queue,
             markets: BTreeSet::new(),
@@ -412,6 +420,7 @@ impl crate::engine::Engine {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            corporate_holdings,
             note_holdings,
             note_queue,
             changed: Changed { markouts, positions, orders, relaid, counts, peaks },
@@ -443,6 +452,7 @@ impl crate::engine::Engine {
         self.withdrawal_approvals.touched_mut().extend(withdrawal_approvals);
         self.corporate_actions.touched_mut().extend(corporate_actions);
         self.corporate_refs.touched_mut().extend(corporate_refs);
+        self.corporate_holdings.touched_mut().extend(corporate_holdings);
         if let Some(notes) = &mut self.notes {
             notes.holdings.touched_mut().extend(note_holdings);
             notes.queue.touched_mut().extend(note_queue);

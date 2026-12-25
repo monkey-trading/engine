@@ -1,6 +1,7 @@
 //! The early phase: a benchmark batch's or an activation's action before catch-up, an activation's migration, the
 //! epochs an activation that changes the reserves closes, and an activation's later units, which move `V114`'s
-//! collections into leaves of their own and write `V116`'s count leaves.
+//! collections into leaves of their own, write `V116`'s count leaves and split the snapshots captured before `V118`
+//! into their holders' leaves.
 
 use crate::admin::admin_event;
 use crate::engine::Engine;
@@ -16,8 +17,9 @@ impl Engine {
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
     /// An activation's checks and migrations run as its migration's steps (`Engine::early_activation`). From `V114`
     /// its activation's later units move the collections that take leaves of their own (`relayout`), once an
-    /// activation that changes the reserves has closed the epochs ended, as the live path does, and from `V116` they
-    /// write the accounts' count leaves (`count_walk`).
+    /// activation that changes the reserves has closed the epochs ended, as the live path does, from `V116` they write
+    /// the accounts' count leaves (`count_walk`), and from `V118` they split the snapshots captured before it
+    /// (`snapshot_walk`).
     pub(super) fn early(&mut self, run: &mut Run<'_>) -> Flow {
         if self.migration.is_some() {
             return self.early_activation(run);
@@ -25,12 +27,16 @@ impl Engine {
         if run.program.locals.staking.is_some() {
             return self.closing_epochs(run);
         }
-        // The walks run once the epochs an activation closes are closed: the relayout first, then the count leaves.
+        // The walks run once the epochs an activation closes are closed: the relayout first, then the count leaves,
+        // then the snapshots.
         if self.relayout.is_some() {
             return self.relayout(run);
         }
         if self.counts_walk.is_some() {
             return self.count_walk(run);
+        }
+        if self.snapshot_split.is_some() {
+            return self.snapshot_walk(run);
         }
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
@@ -76,9 +82,10 @@ impl Engine {
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
             self.check_filled_accounts(None, &mut run.events);
             run.events.extend(early_outcome.take());
-            // From `V114` its activation moves the collections that take leaves of their own next, one a unit, and from
-            // `V116` it then writes the accounts' count leaves, one a unit.
-            return if self.relayout.is_some() || self.counts_walk.is_some() { Flow::More } else { Flow::Done };
+            // From `V114` its activation moves the collections that take leaves of their own next, one a unit, from
+            // `V116` it then writes the accounts' count leaves, one a unit, and from `V118` it splits the snapshots
+            // captured before it, one holder a unit.
+            return if self.activation_walks() { Flow::More } else { Flow::Done };
         }
         if run.program.locals.notes_behind {
             self.defer_notes_catch_up(&mut run.events, early_outcome.take());
@@ -89,13 +96,13 @@ impl Engine {
 
     /// From `V114`'s activation, in the units of its phase after the one that activates it, moves each entry of the
     /// collections that take leaves of their own into its leaf, one a unit, and ends the command once the last has
-    /// moved (`merkle::relayout`), unless `V116`'s count walk follows it. The last moved is the engine's, which the root
+    /// moved (`merkle::relayout`), unless a later walk follows it. The last moved is the engine's, which the root
     /// commits, so the frame holds no cursor.
     fn relayout(&mut self, run: &mut Run<'_>) -> Flow {
         while let Some(more) = self.relayout_next() {
             if !more {
-                // An activation that also takes `V116` writes the accounts' count leaves in the units after.
-                return if self.counts_walk.is_some() { Flow::More } else { Flow::Done };
+                // An activation that also takes `V116` or `V118` runs their walks in the units after.
+                return if self.activation_walks() { Flow::More } else { Flow::Done };
             }
             if run.stepping {
                 return Flow::More;
@@ -106,13 +113,32 @@ impl Engine {
 
     /// From `V116`'s activation, in the units of its phase after the one that activates it, writes the count leaf of
     /// the next account with orders, markouts or bets, one a unit, and ends the command once none is left
-    /// (`merkle::counts`). The walk's cursor is the engine's, which the root commits, so the frame holds none.
+    /// (`merkle::counts`), unless `V118`'s snapshot split follows it. The walk's cursor is the engine's, which the root
+    /// commits, so the frame holds none.
     fn count_walk(&mut self, run: &mut Run<'_>) -> Flow {
         while self.write_next_counts() {
             if run.stepping {
                 return Flow::More;
             }
         }
+        if self.activation_walks() { Flow::More } else { Flow::Done }
+    }
+
+    /// From `V118`'s activation, in the units of its phase after the one that activates it and the earlier versions'
+    /// walks, moves each holder of a snapshot captured before it into the holder's own leaf, one a unit, and ends the
+    /// command once the last has moved (`corporate::holdings`). The walk's place is the engine's, which the root
+    /// commits, so the frame holds none.
+    fn snapshot_walk(&mut self, run: &mut Run<'_>) -> Flow {
+        while self.split_next_holder() {
+            if run.stepping {
+                return Flow::More;
+            }
+        }
         Flow::Done
+    }
+
+    /// Whether an activation's walk is still to run.
+    fn activation_walks(&self) -> bool {
+        self.relayout.is_some() || self.counts_walk.is_some() || self.snapshot_split.is_some()
     }
 }

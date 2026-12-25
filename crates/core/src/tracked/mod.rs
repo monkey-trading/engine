@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::machine::ReadMode;
 
+mod counted;
 mod queue;
 pub use queue::{Slot, TrackedQueue};
 

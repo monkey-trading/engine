@@ -81,8 +81,8 @@ impl Engine {
         let v21 = self.protocol_version >= ProtocolVersion::V21;
         let v114 = self.protocol_version >= ProtocolVersion::V114;
         let pending_split = self
-            .corporate_actions
-            .values()
+            .pending_corporate()
+            .map(|(_, p)| p)
             .filter(|p| {
                 p.instruction.market == market_id
                     && p.failure.is_none()

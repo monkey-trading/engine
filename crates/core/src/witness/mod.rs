@@ -6,8 +6,10 @@
 //! sub-accounts derived from the factory, each with every leaf keyed by it given or proven absent, and its orders,
 //! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
 //! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
-//! (`merkle::SetCounts`); and each other entry the unit reads. Its part of the state tree (`Part`) proves all of it
-//! against the claim's root, and takes each subtree off its paths by its two children's hashes.
+//! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads, against the count the
+//! action's leaf holds (`corporate::holdings`); and each other entry the unit reads. Its part of the state tree
+//! (`Part`) proves all of it against the claim's root, and takes each subtree off its paths by its two children's
+//! hashes.
 //!
 //! The step checks the witness, runs the unit on it with every read recorded, checks each read against the classes of
 //! the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
@@ -45,7 +47,7 @@ use crate::merkle::SetCounts;
 use crate::types::{AccountId, MarketId};
 
 /// The engine's keyed collections, by their fields in its encoding, whose members `Witness::members` lists.
-const COLLECTIONS: [&str; 27] = [
+const COLLECTIONS: [&str; 28] = [
     "markets",
     "accounts",
     "credited_refs",
@@ -55,6 +57,7 @@ const COLLECTIONS: [&str; 27] = [
     "entitlements",
     "corporate_actions",
     "corporate_refs",
+    "corporate_holdings",
     "emission_ledgers",
     "deposits",
     "deposit_transactions",

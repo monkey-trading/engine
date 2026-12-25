@@ -29,6 +29,9 @@ pub enum Class {
     /// Scanned whole: the receipts by the scans `V26` and `V77` make and the staking references by `V27`'s, which the
     /// committed custody indexes are to replace, and until then members the lists name.
     Scan,
+    /// Read a group at a time: every member of the group a read names, given whole against the count the group's own
+    /// leaf holds, as a corporate action's holders against the action's leaf.
+    CountedGroup,
 }
 
 /// Each kind of leaf, by the kind byte its key starts with and the id it is keyed by.
@@ -88,11 +91,12 @@ pub enum LeafKind {
     MarketBounds,
     ReversedDeposit,
     LaunchTerms,
+    CorporateHolding,
 }
 
 impl LeafKind {
     /// Every kind, in the order of their kind bytes.
-    pub const ALL: [LeafKind; 54] = [
+    pub const ALL: [LeafKind; 55] = [
         LeafKind::Globals,
         LeafKind::Account,
         LeafKind::Market,
@@ -147,6 +151,7 @@ impl LeafKind {
         LeafKind::MarketBounds,
         LeafKind::ReversedDeposit,
         LeafKind::LaunchTerms,
+        LeafKind::CorporateHolding,
     ];
 
     /// The byte the kind's keys start with. Two pairs share one, told apart by their ids' lengths: the eligibility
@@ -206,6 +211,7 @@ impl LeafKind {
             MarketBounds => 55,
             ReversedDeposit => 56,
             LaunchTerms => 57,
+            CorporateHolding => 70,
         }
     }
 
@@ -254,6 +260,9 @@ impl LeafKind {
             | OfficeServed | OfficeStint | FrozenModel | MarketBounds | LaunchTerms => &[Whole],
             // An account's, complete against the count its reversed-deposit leaf holds.
             ReversedDeposit => &[AccountKeyed],
+            // From `V118`, a corporate action's holders, each written by key at its capture and removed with it, and
+            // read whole against the count the action's leaf holds by a payment and the action's removal.
+            CorporateHolding => &[PointLookup, CountedGroup],
         }
     }
 
@@ -277,7 +286,7 @@ impl Class {
             Class::CountedWalk => &[Iteration, First, Last],
             Class::ContiguousQueue => &[Key, Iteration, Len, First, Last],
             Class::EmptinessByCount => &[Len],
-            Class::Scan => &[Iteration],
+            Class::Scan | Class::CountedGroup => &[Iteration],
         }
     }
 }
@@ -303,6 +312,7 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "entitlements" => Entitlement,
         "corporate_actions" => CorporateAction,
         "corporate_refs" => CorporateRef,
+        "corporate_holdings" => CorporateHolding,
         "emission_ledgers" => EmissionLedger,
         "deposits" => Receipt,
         "deposit_transactions" => ReceiptIndex,

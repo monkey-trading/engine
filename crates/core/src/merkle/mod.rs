@@ -15,8 +15,8 @@
 //!   legacy principal awaiting canonical evidence (its historical custody reference's UTF-8 bytes),
 //!   and from `V22` 32 a withdrawal approval (`address` account, `uint64` nonce) and 33 a queued
 //!   withdrawal (`uint64` request seq). Approval value hashes bind the exact payable fields
-//!   ([`withdrawal_approval_hash`]). From `V23`, kind 21 holds a pending corporate instruction and
-//!   entitlement snapshot, and kind 22 a retained corporate identity (UTF-8 id bytes); their values
+//!   ([`withdrawal_approval_hash`]). From `V23`, kind 21 holds a pending corporate instruction and,
+//!   before `V118`, its entitlement snapshot, and kind 22 a retained corporate identity (UTF-8 id bytes); their values
 //!   hash the canonical JSON. From `V25`, kind 13 is an account's cumulative USDC distribution
 //!   (`address`), kind 14 its staked MONKEY balance, and from `V27` kind 15 a credited staking
 //!   mirror reference (its UTF-8 bytes). From `V38`, kind 24 holds the exit terms (no id), and the
@@ -36,6 +36,9 @@
 //!   an account's resting orders, pending markouts and open bet holdings (`address`) (`counts.rs`), kind 50 holds a
 //!   market's trailing-stop peaks (`uint32`) (`peaks.rs`), and the remaining state names the listed markets and the
 //!   size of each set a command counts or tests for emptiness (`sets.rs`).
+//!   From `V118`, kind 70 is a holder's quantity at a pending corporate action's capture (`address` account, the
+//!   action's UTF-8 id), and the action's leaf (21) keeps its instruction and how many holders it took
+//!   (`corporate.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -89,6 +92,9 @@ mod records;
 // From `V94`, each sub-account's owner.
 mod sub_accounts;
 pub use sub_accounts::sub_account_key;
+// From `V118`, each holder's quantity at a corporate action's capture.
+mod corporate;
+pub use corporate::{corporate_holding_hash, corporate_holding_key};
 // From `V95`, the senior notes.
 mod notes;
 // From `V114`, the collections that move out of the remaining-state leaf.

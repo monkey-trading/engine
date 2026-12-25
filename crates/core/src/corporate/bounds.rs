@@ -215,7 +215,7 @@ impl Engine {
                     return Err("a split needs a notice of at least seven days before its previous close".into());
                 }
                 // A pending dividend is per unit held at its capture, and its cap was measured so.
-                let pending = self.corporate_actions.values().map(|pending| &pending.instruction);
+                let pending = self.pending_corporate().map(|(_, pending)| &pending.instruction);
                 if pending.filter(|pending| pending.market == action.market).any(|pending| {
                     matches!(pending.adjustment, Adjustment::Dividend { .. })
                         && action.ex_open <= pending.previous_close
@@ -258,9 +258,8 @@ impl Engine {
         };
         // Each split as it goes ex, in turn, and a mark it would take past what `Fixed` holds caps nothing.
         let mut splits: Vec<(Millis, Fixed, Fixed)> = self
-            .corporate_actions
-            .values()
-            .filter_map(|pending| match pending.instruction.adjustment {
+            .pending_corporate()
+            .filter_map(|(_, pending)| match pending.instruction.adjustment {
                 Adjustment::Split { new_units, old_units }
                     if pending.instruction.market == action.market
                         && pending.instruction.ex_open <= action.previous_close =>

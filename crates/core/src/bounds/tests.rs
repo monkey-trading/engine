@@ -40,9 +40,6 @@ fn the_remaining_state_and_a_market_take_bounded_bytes() {
     for (path, bytes) in largest.iter().take(12) {
         println!("  {path}: at most {bytes} bytes");
     }
-    for (path, reason) in &walk.open {
-        println!("no cap yet, counted as empty: {path}: {reason}");
-    }
     assert!(walk.gaps.is_empty(), "{}", lines(&walk.gaps));
 }
 

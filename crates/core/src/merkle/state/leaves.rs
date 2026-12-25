@@ -58,6 +58,7 @@ impl Engine {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            corporate_holdings,
             eligibility,
             holds,
             pending,
@@ -79,6 +80,7 @@ impl Engine {
                 .map(|id| (corporate_reference_key(id), self.corporate_refs.contains(id).then(|| json_hash(id))))
                 .map(hashed),
         );
+        updates.extend(self.corporate_holding_leaves(corporate_holdings).into_iter().map(hashed));
         let holders: BTreeSet<AccountId> = accounts
             .iter()
             .copied()

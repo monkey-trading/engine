@@ -16,7 +16,7 @@ use crate::tracked::ReadLog;
 pub enum ReadMode {
     /// One key, present or not.
     Key,
-    /// The entries in order, all or a range of them.
+    /// The entries in order, all or a range of them, or a group of them the state counts elsewhere (`key`).
     Iteration,
     /// How many entries there are, or whether there are none.
     Len,
@@ -31,12 +31,13 @@ pub enum ReadMode {
 pub struct Read {
     pub collection: &'static str,
     pub mode: ReadMode,
-    /// The key a key read named, or a walk's next member reached (`TrackedMap::next_after`), as JSON, or for a queue
-    /// the place of the entry a read reached, which tells the unit's reads of the queue apart and is not the entry's
-    /// leaf index.
+    /// The key a key read named, a walk's next member reached (`TrackedMap::next_after`) or the group a counted
+    /// iteration covered (`TrackedMap::counted_range`), as JSON, or for a queue the place of the entry a read reached,
+    /// which tells the unit's reads of the queue apart and is not the entry's leaf index.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// The entries the read covered: one for a key, first or last, none for a length, every one for an iteration.
+    /// The entries the read covered: one for a key, first or last, none for a length, every one for an iteration, and
+    /// for a counted iteration the group's count.
     pub entries: u64,
 }
 
@@ -81,6 +82,7 @@ impl Engine {
             ("entitlements", self.entitlements.read_log()),
             ("corporate_actions", self.corporate_actions.read_log()),
             ("corporate_refs", self.corporate_refs.read_log()),
+            ("corporate_holdings", self.corporate_holdings.read_log()),
             ("emission_ledgers", self.emission_ledgers.read_log()),
             ("deposits", self.deposits.read_log()),
             ("deposit_transactions", self.deposit_transactions.read_log()),

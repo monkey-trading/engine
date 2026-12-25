@@ -8,7 +8,9 @@ use alloy_primitives::B256;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 
+use crate::Fixed;
 use crate::account::Account;
+use crate::corporate::holders_of;
 use crate::engine::{Engine, MarketState};
 use crate::notes::SeniorNotes;
 use crate::types::{AccountId, MarketId};
@@ -23,6 +25,10 @@ pub struct Keep {
     pub credited_refs: BTreeSet<String>,
     pub staking_refs: BTreeSet<String>,
     pub corporate_refs: BTreeSet<String>,
+    /// The corporate actions whose holders are given, each whole.
+    pub corporate_holdings: BTreeSet<String>,
+    /// The captured holdings a unit writes or removes by key, whose leaves the part reaches.
+    pub holding_keys: BTreeSet<(String, AccountId)>,
     pub deposits: BTreeSet<String>,
     pub deposit_transactions: BTreeSet<String>,
     pub legacy_deposits: BTreeSet<String>,
@@ -72,6 +78,26 @@ impl<T: Ord + Serialize> Serialize for PickedSet<'_, T> {
     }
 }
 
+/// The holders of the corporate actions `keep` names, every one of each, encoded nested by action as the engine encodes
+/// them (`corporate::holdings_encoding`).
+struct PickedHolders<'a> {
+    holdings: &'a BTreeMap<(String, AccountId), Fixed>,
+    keep: &'a BTreeSet<String>,
+}
+
+impl Serialize for PickedHolders<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        for id in self.keep {
+            let holders: BTreeMap<&AccountId, &Fixed> = holders_of(self.holdings, id).collect();
+            if !holders.is_empty() {
+                map.serialize_entry(id, &holders)?;
+            }
+        }
+        map.end()
+    }
+}
+
 /// The senior notes with the holdings of the accounts given and the redemptions given.
 #[derive(Serialize)]
 struct NotesView<'a> {
@@ -117,6 +143,8 @@ impl Engine {
             entitlements,
             corporate_actions,
             corporate_refs,
+            corporate_holdings,
+            snapshot_split,
             emission_ledgers,
             custody_checkpoint,
             deposits,
@@ -234,6 +262,11 @@ impl Engine {
         put("entitlements", serde_json::to_value(Picked { map: entitlements, keep: &keep.accounts }));
         put("corporate_actions", serde_json::to_value(Picked { map: corporate_actions, keep: &all_actions }));
         put("corporate_refs", serde_json::to_value(PickedSet { set: corporate_refs, keep: &keep.corporate_refs }));
+        put(
+            "corporate_holdings",
+            serde_json::to_value(PickedHolders { holdings: corporate_holdings, keep: &keep.corporate_holdings }),
+        );
+        put("snapshot_split", serde_json::to_value(snapshot_split));
         put("emission_ledgers", serde_json::to_value(Picked { map: emission_ledgers, keep: &keep.accounts }));
         put("custody_checkpoint", serde_json::to_value(custody_checkpoint));
         put("deposits", serde_json::to_value(Picked { map: deposits, keep: &keep.deposits }));

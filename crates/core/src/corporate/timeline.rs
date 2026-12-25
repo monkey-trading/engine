@@ -23,12 +23,9 @@ impl Engine {
             return true;
         }
         let mut boundaries: BTreeSet<Millis> = self
-            .corporate_actions
-            .values()
-            .filter(|p| p.failure.is_none())
-            .flat_map(|p| {
-                [(p.quantities.is_none()).then_some(p.instruction.previous_close), Some(p.instruction.ex_open)]
-            })
+            .pending_corporate()
+            .filter(|(_, p)| p.failure.is_none())
+            .flat_map(|(_, p)| [(!p.captured()).then_some(p.instruction.previous_close), Some(p.instruction.ex_open)])
             .flatten()
             .filter(|at| *at < ts)
             .collect();
@@ -68,10 +65,9 @@ impl Engine {
         let mut walked = 0;
         loop {
             let corporate = self
-                .corporate_actions
-                .values()
-                .filter(|p| p.failure.is_none())
-                .map(|p| if p.quantities.is_none() { p.instruction.previous_close } else { p.instruction.ex_open })
+                .pending_corporate()
+                .filter(|(_, p)| p.failure.is_none())
+                .map(|(_, p)| if p.captured() { p.instruction.ex_open } else { p.instruction.previous_close })
                 .min();
             let counted = corporate.into_iter().chain(self.next_rollover).filter(|at| *at <= target).min();
             // From `V60` a weekend gap's start and reopening are boundaries, though not ones the bound
@@ -94,9 +90,8 @@ impl Engine {
             // captures, session refresh and rollover at it; a gap's reopening moves it on.
             self.run_weekend_boundaries(at, events);
             let captures: Vec<_> = self
-                .corporate_actions
-                .iter()
-                .filter(|(_, p)| p.failure.is_none() && p.quantities.is_none() && p.instruction.previous_close == at)
+                .pending_corporate()
+                .filter(|(_, p)| p.failure.is_none() && !p.captured() && p.instruction.previous_close == at)
                 .map(|(id, p)| (id.clone(), p.instruction.market))
                 .collect();
             for (id, market) in captures {
@@ -116,15 +111,14 @@ impl Engine {
                     at,
                     accounts: quantities.len(),
                 });
-                self.corporate_actions.get_mut(&id).expect("selected above").quantities = Some(quantities);
+                self.capture_holdings(&id, quantities);
             }
             self.refresh_all_sessions(events);
             // Same-open dividends pay the holdings captured at the previous close, in those share
             // units, before any split. Stable market/id ordering resolves ties across markets.
             let mut openings: Vec<_> = self
-                .corporate_actions
-                .iter()
-                .filter(|(_, p)| p.failure.is_none() && p.quantities.is_some() && p.instruction.ex_open == at)
+                .pending_corporate()
+                .filter(|(_, p)| p.failure.is_none() && p.captured() && p.instruction.ex_open == at)
                 .map(|(id, p)| {
                     (matches!(p.instruction.adjustment, Adjustment::Split { .. }), p.instruction.market, id.clone())
                 })
@@ -145,7 +139,7 @@ impl Engine {
                 };
                 match result {
                     Ok(()) => {
-                        self.corporate_actions.remove(&id);
+                        self.forget_corporate_action(&id);
                         events.push(Event::CorporateActionApplied { id, market, at });
                     }
                     // A failed dividend pays nothing and leaves dealing open; a failed split leaves
@@ -158,7 +152,7 @@ impl Engine {
                         self.refresh_session(market, events);
                     }
                     Err(reason) => {
-                        self.corporate_actions.remove(&id);
+                        self.forget_corporate_action(&id);
                         events.push(Event::CorporateActionFailed { id, market, at, reason });
                     }
                 }

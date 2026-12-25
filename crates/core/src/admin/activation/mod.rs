@@ -283,7 +283,9 @@ impl Engine {
     /// activation from before `V23`, all in this one (`activate_relayout`); the derived indexes are rebuilt for the
     /// rules in force, reading nothing a step's witness gives, as a step rebuilds them; and from `V116` the leaves a
     /// witness is complete against start, the accounts' count leaves written one a unit after the relayout or, from
-    /// before `V23`, all in this one (`start_witness_leaves`). When `stepping`, a root taken between the migration's
+    /// before `V23`, all in this one (`start_witness_leaves`); and from `V118` the snapshots captured before it start
+    /// splitting into their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). When
+    /// `stepping`, a root taken between the migration's
     /// units hashed the changes made so far under the version before, which may encode them otherwise, so the tree is
     /// discarded and the next root hashes every leaf.
     fn activation_tail(&mut self, migration: &Migration, stepping: bool) {
@@ -316,6 +318,11 @@ impl Engine {
             self.start_witness_leaves();
             // One that applies in the dispatch has no later early units to walk in, so it walks them all now.
             while migration.from < ProtocolVersion::V23 && self.write_next_counts() {}
+        }
+        // From `V118` the snapshots captured before it move into their holders' leaves, one a unit after the earlier
+        // walks. Corporate actions need `V23`, so an activation that applies in the dispatch finds none to split.
+        if migration.crosses(ProtocolVersion::V118) {
+            self.start_snapshot_split();
         }
     }
 }
