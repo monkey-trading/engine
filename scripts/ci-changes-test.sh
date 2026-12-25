@@ -186,12 +186,14 @@ each pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploa
   crates/node/src/archive/read/segments/tests.rs crates/node/src/archive/uploader/tails.rs \
   crates/node/src/archive/read/tail.rs crates/node/src/archive/read/tail/scenario.rs crates/node/src/archive/window/mod.rs \
   crates/node/src/archive/window/scenario.rs crates/node/src/archive/window/tests/restore.rs
-case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/recovery_scale/snapshot_archive.rs
+case_ pull_request "$node_code scenario_tests recovery_scale" crates/node/src/sequencer/recovery_scale/snapshot_archive.rs
 each pull_request "scenario_tests" scripts/dev-log-archive.sh scripts/dev-archive-read.sh scripts/dev-snapshot-archive.sh \
   scripts/dev-log-tail.sh scripts/dev-log-window.sh
 for feed in crates/node/src/feeds/coinbase.rs crates/node/src/feeds/mod.rs crates/node/src/node/price_feeds.rs; do
   case_ pull_request "$node_code $feeds scenario_tests metrics_alerts production_secrets engine_build" "$feed"
 done
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale node_load soak engine_build" \
+  crates/node/src/handover/stand_in.rs
 for rotation in crates/node/src/handover/tail.rs crates/node/src/node/member/turn.rs crates/node/src/seed_relay/mod.rs \
   crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/awards.rs; do
   case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale engine_build" "$rotation"
@@ -214,9 +216,9 @@ case_ pull_request "$node_code $custody short_turns engine_build" crates/node/sr
 case_ pull_request "$node_code $api daily_rotation loss_trigger production_secrets short_turns snapshot_restart toxicity \
   vault_deposits venue_load watch engine_build" crates/node/src/api/account.rs
 case_ pull_request "$node_code $api alert_outbox attestation_verifier daily_rotation log_heads production_secrets \
-  short_turns snapshot_restart vault_deposits watch engine_build" crates/node/src/api/mod.rs
+  short_turns snapshot_restart vault_deposits watch recovery_scale engine_build" crates/node/src/api/mod.rs
 each pull_request "$node_code $api daily_rotation production_secrets short_turns snapshot_restart vault_deposits watch \
-  engine_build" crates/node/src/api/actions.rs crates/node/src/api/reads.rs
+  recovery_scale engine_build" crates/node/src/api/actions.rs crates/node/src/api/reads.rs
 case_ pull_request "$node_code $api production_secrets snapshot_restart vault_deposits watch engine_build" \
   crates/node/src/api/access.rs
 case_ pull_request "$node_code $api attestation_verifier daily_rotation snapshot_restart vault_deposits" \
@@ -300,7 +302,7 @@ for launch_input in config/production-genesis.toml research/cap-calibration/data
   packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
 done
 each pull_request "$node_code node_load soak recovery_scale scenario_tests" crates/node/src/load_scenario/mod.rs \
-  crates/node/src/load_scenario/generator/traders.rs
+  crates/node/src/load_scenario/generator/traders/mod.rs
 case_ pull_request "$node_code scenario_tests node_load soak recovery_scale" crates/node/src/sequencer/seeded.rs
 each pull_request "$node_code recovery_scale soak scenario_tests node_load" crates/node/src/sequencer/recovery_scale/mod.rs \
   crates/node/src/sequencer/recovery_scale/flow.rs
@@ -318,7 +320,7 @@ case_ pull_request "contracts $anvil production_secrets log_heads watch engine_b
 each pull_request "contracts" contracts/test/Vault.t.sol contracts/test/fixtures/seed-relay/mainnet.json
 case_ pull_request "contracts $node_input" contracts/test/fixtures/withdrawal.json
 case_ pull_request "$core_tests contracts engine_node test_rest" crates/core/tests/fixtures/input_records.json
-case_ pull_request "contracts log_heads engine_build $node_input" contracts/test/fixtures/hybrid.json
+case_ pull_request "contracts log_heads watch engine_build $node_input" contracts/test/fixtures/hybrid.json
 case_ pull_request "contracts $node_input" contracts/test/fixtures/log-heads-hybrid.json
 case_ pull_request "contracts $node_input" contracts/test/fixtures/standby-vouch-hybrid.json
 case_ pull_request "contracts clippy test_rest" contracts/test/fixtures/ml-dsa-65/keys.json

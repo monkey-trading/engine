@@ -223,6 +223,8 @@ IGNORED = re.compile(r"--(?:include-)?ignored\b")
 # The turn length and the times the short-turns build derives from it.
 TURN_LENGTH = re.compile(r"\b(TURN_MS|TURN_SECS|DRAW_LEAD(?:_MS)?|SET_NOTICE(?:_MS)?|BOUNDARY_OFFSET(?:_MS)?|"
                          r"TURN_HANDOVER_GRACE_MS)\b|turns::boundary")
+# A committed reference log, which `reference-logs-frozen` keeps unchanged.
+REFERENCE_LOG = re.compile(r"^crates/[^/]+/tests/reference/")
 # A file that compiles under `cfg(test)` alone, by the repository's names for test-only modules.
 TEST_ONLY = re.compile(r"(^|/)(tests?|test_support|scenario)(/|\.rs$)|_tests?(/|\.rs$)|_scenario(/|\.rs$)|bench\.rs$")
 
@@ -313,6 +315,155 @@ def module_of(path):
     if inside[-1] == "mod":
         inside = inside[:-1]
     return [] if inside in (["lib"], ["main"]) else inside
+
+
+def names_metric(name, literal):
+    """Whether the metric a script greps as `engine_<name>` is one a registry names by the string `literal`: the same
+    name, the name less a suffix the registry adds to it, or, for a name that ends in `_`, a name it begins."""
+    stems = {name, *(name[:-len(suffix)] for suffix in METRIC_SUFFIXES if name.endswith(suffix))}
+    return literal in stems or (name.endswith("_") and literal.startswith(name))
+
+
+class Tree:
+    """Tracked Rust files as modules: the file a module path names, the files that compile under `cfg(test)` alone,
+    and what a file reaches through `crate::` and `super::` paths."""
+
+    def __init__(self, tracked, read):
+        self.tracked = set(tracked)
+        self.read = read
+        self.texts, self.test_only = {}, {}
+
+    def text(self, path):
+        if path not in self.texts:
+            self.texts[path] = self.read(path)
+        return self.texts[path]
+
+    def root(self, crate):
+        """The root module file of the crate whose source directory is `crate`."""
+        return next((f"{crate}/{name}" for name in ("lib.rs", "main.rs") if f"{crate}/{name}" in self.tracked), None)
+
+    def module_depth(self, crate, segments):
+        """(depth, file): the deepest tracked module file a path's leading segments name in `crate`, and how many
+        segments name it. Each module is where its parent's `#[path]` puts it, or else beside its parent."""
+        file, directory, found = self.root(crate), crate, (0, None)
+        for depth, segment in enumerate(segments, 1):
+            moved = file and re.search(rf'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*'
+                                       rf"(?:pub(?:\([^)]*\))?\s+)?mod {segment};", self.text(file))
+            candidates = ([os.path.normpath(os.path.join(os.path.dirname(file), moved[1]))] if moved
+                          else [f"{directory}/{segment}.rs", f"{directory}/{segment}/mod.rs"])
+            file = next((candidate for candidate in candidates if candidate in self.tracked), None)
+            if file is None:
+                break
+            found = (depth, file)
+            directory = os.path.dirname(file) if file.endswith("/mod.rs") else file[:-len(".rs")]
+        return found
+
+    def module_file(self, crate, segments):
+        """The deepest tracked module file a path's leading segments name in `crate`."""
+        return self.module_depth(crate, segments)[1]
+
+    def is_test_only(self, path):
+        """Whether `path` compiles under `cfg(test)` alone: by the repository's names for test-only modules, or by
+        its own module, or a module above it, being declared under `#[cfg(test)]`."""
+        if TEST_ONLY.search(path):
+            return True
+        if "/src/" not in path:
+            return False
+        if path not in self.test_only:
+            crate, module = path.split("/src/")[0] + "/src", module_of(path)
+            self.test_only[path] = False
+            for depth in range(len(module), 0, -1):
+                above = module[:depth - 1]
+                named, parent = self.module_depth(crate, above) if above else (0, self.root(crate))
+                if parent is None or parent == path or named < len(above):
+                    continue
+                declared = rf"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod {module[depth - 1]};"
+                if re.search(declared, self.text(parent)):
+                    self.test_only[path] = True
+                    break
+        return self.test_only[path]
+
+    def called(self, path):
+        """The tracked module files that `crate::` and `super::` paths in `path` name; none for an integration test's
+        file, whose `crate` is the test itself."""
+        if "/src/" not in path:
+            return []
+        crate = path.split("/src/")[0] + "/src"
+        called = set()
+        for segments in module_paths(self.text(path), module_of(path)):
+            depth, resolved = self.module_depth(crate, segments)
+            if resolved is None:
+                continue
+            called.add(resolved)
+            # An item a module re-exports from a child is the child's code.
+            if depth < len(segments):
+                item = re.escape(segments[depth])
+                for child in re.findall(rf"pub(?:\([^)]*\))? use (?:self::)?(\w+)::(?:\{{[^}}]*\b{item}\b|{item}\b)",
+                                        self.text(resolved)):
+                    _, file = self.module_depth(crate, [*segments[:depth], child])
+                    if file is not None:
+                        called.add(file)
+        return sorted(called)
+
+    def reach_test_only(self, file):
+        """`file`, the test-only modules beside it, and the test-only files those reach, as paths, with the files of
+        the integration tests' shared harness that one taking it by `#[path]` may run."""
+        beside = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
+        seen, stack = set(), [file]
+        if "/src/" in file:
+            stack += [other for other in sorted(self.tracked) if other.startswith(beside) and other.endswith(".rs")
+                      and self.is_test_only(other)]
+        while stack:
+            path = stack.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            for called in self.called(path):
+                if self.is_test_only(called):
+                    stack.append(called)
+                harness = re.match(r"(.+/tests/common)/", called)
+                if harness and f"{harness[1]}/mod.rs" in self.tracked:
+                    stack += self.harness_reach(harness[1], self.text(path))
+        return sorted(seen)
+
+    def children(self, path):
+        """The modules a module's file declares below it, but those that compile under `cfg(test)` alone, with
+        theirs: beside a `mod.rs`, and in the directory named as any other module file."""
+        directory = path[:-len("mod.rs")] if path.endswith("/mod.rs") else path[:-len(".rs")] + "/"
+        found = set()
+        declared = r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);"
+        for name in re.findall(declared, self.text(path), re.M):
+            for child in (f"{directory}{name}.rs", f"{directory}{name}/mod.rs"):
+                if child in self.tracked and not self.is_test_only(child):
+                    found |= {child} | self.children(child)
+        return found
+
+    def harness_reach(self, common, own):
+        """The harness files a test binary, or a module that takes the harness by `#[path]`, whose text is `own` may
+        run: the root, the modules it names or takes through the root's re-exports, any module that implements a type
+        the root declares, and every sibling those name by path, to a fixed point."""
+        root = f"{common}/mod.rs"
+        root_text = self.text(root)
+        siblings = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);", root_text, re.M))
+        types = set(re.findall(r"\b(?:struct|enum|trait)\s+(\w+)", root_text))
+        files = [path for path in sorted(self.tracked) if path.startswith(f"{common}/")]
+        texts = {path: self.text(path) for path in files}
+
+        def module_files(module):
+            return [path for path in files if path.startswith((f"{common}/{module}.rs", f"{common}/{module}/"))]
+
+        reached = {root}
+        reached |= {path for module in harness_modules(own, root_text) for path in module_files(module)}
+        reached |= {path for module in re.findall(r"pub use (\w+)::\*", root_text) for path in module_files(module)}
+        reached |= {path for path, text in texts.items()
+                    if any(re.search(rf"\bimpl(?:<[^>]*>)?\s+{name}\b", text) for name in types)}
+        while True:
+            named = {module for path in reached for module in re.findall(r"\b(\w+)::", texts[path])
+                     if module in siblings}
+            grown = reached | {path for module in named for path in module_files(module)}
+            if grown == reached:
+                return sorted(reached)
+            reached = grown
 
 
 def workspace():
@@ -543,6 +694,72 @@ class GuardHelperTest(unittest.TestCase):
                 "--test-threads=1 mass_ levels::tests::the_level_path")
         self.assertEqual(step_filters(line), ["mass_", "levels::tests::the_level_path"])
 
+    def test_matches_a_metric_by_its_name_a_suffix_the_registry_adds_or_a_prefix(self):
+        self.assertTrue(names_metric("orders", "orders"))
+        self.assertTrue(names_metric("orders_total", "orders"))
+        self.assertTrue(names_metric("fill_seconds_bucket", "fill_seconds"))
+        self.assertTrue(names_metric("alert_", "alert_pages"))
+        self.assertFalse(names_metric("alert", "alert_pages"))
+        self.assertFalse(names_metric("orders", "orders_total"))
+
+
+class TreeTest(unittest.TestCase):
+    """The module tree the repository's guards walk, on files of its own."""
+
+    FILES = {
+        "crates/app/src/lib.rs": textwrap.dedent("""
+            mod code;
+            #[cfg(test)]
+            #[path = "../../base/tests/common/mod.rs"]
+            mod common;
+            #[cfg(test)]
+            #[allow(dead_code)]
+            pub(crate) mod load;
+        """),
+        "crates/app/src/code.rs": "mod other;\n#[cfg(test)] mod helper;\n",
+        "crates/app/src/code/other.rs": "",
+        "crates/app/src/code/helper.rs": "",
+        "crates/app/src/load/mod.rs": "mod node;\n",
+        "crates/app/src/load/node.rs": "use crate::common::book::build;\nuse crate::code::helper;\n",
+        "crates/app/src/api/mod.rs": "mod stream;\n",
+        "crates/app/src/api/stream/mod.rs": "mod signed;\n#[cfg(test)]\nmod fake;\n",
+        "crates/app/src/api/stream/signed.rs": "pub(crate) mod chain;\n#[cfg(test)]\nmod vectors;\n",
+        "crates/app/src/api/stream/signed/chain.rs": "",
+        "crates/app/src/api/stream/signed/vectors.rs": "",
+        "crates/app/src/api/stream/fake.rs": "",
+        "crates/base/tests/common/mod.rs": "pub mod book;\npub mod other;\n",
+        "crates/base/tests/common/book/mod.rs": "",
+        "crates/base/tests/common/other.rs": "",
+    }
+
+    def setUp(self):
+        self.tree = Tree(self.FILES, self.FILES.__getitem__)
+
+    def test_a_module_below_one_declared_under_cfg_test_is_test_only(self):
+        test_only = {path for path in self.FILES if self.tree.is_test_only(path)}
+        self.assertEqual(test_only, {
+            "crates/app/src/code/helper.rs", "crates/app/src/load/mod.rs", "crates/app/src/load/node.rs",
+            "crates/app/src/api/stream/signed/vectors.rs", "crates/app/src/api/stream/fake.rs",
+            "crates/base/tests/common/mod.rs", "crates/base/tests/common/book/mod.rs",
+            "crates/base/tests/common/other.rs"})
+
+    def test_a_module_is_where_its_parents_path_attribute_puts_it(self):
+        self.assertEqual(self.tree.module_depth("crates/app/src", ["common", "book", "build"]),
+                         (2, "crates/base/tests/common/book/mod.rs"))
+        self.assertEqual(self.tree.module_depth("crates/app/src", ["code", "other", "Item"]),
+                         (2, "crates/app/src/code/other.rs"))
+
+    def test_a_modules_children_are_below_a_mod_rs_or_a_file_named_as_it(self):
+        self.assertEqual(self.tree.children("crates/app/src/api/stream/mod.rs"),
+                         {"crates/app/src/api/stream/signed.rs", "crates/app/src/api/stream/signed/chain.rs"})
+        self.assertEqual(self.tree.children("crates/app/src/api/stream/signed.rs"),
+                         {"crates/app/src/api/stream/signed/chain.rs"})
+
+    def test_a_test_only_reach_follows_the_modules_below_and_the_harness_a_path_attribute_takes(self):
+        self.assertEqual(self.tree.reach_test_only("crates/app/src/load/mod.rs"), [
+            "crates/app/src/code/helper.rs", "crates/app/src/load/mod.rs", "crates/app/src/load/node.rs",
+            "crates/base/tests/common/book/mod.rs", "crates/base/tests/common/mod.rs"])
+
 
 class RepositoryTest(unittest.TestCase):
     """The repository's own table, against the workspace and the tracked files."""
@@ -554,6 +771,7 @@ class RepositoryTest(unittest.TestCase):
         root = ci_areas.ROOT
         cls.tracked = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True,
                                      text=True).stdout.splitlines()
+        cls.tree = Tree(cls.tracked, lambda path: (root / path).read_text())
 
     def test_every_rule_pattern_is_the_first_to_name_a_tracked_file(self):
         # A pattern an earlier rule shadows names none. These are the fallbacks for files a crate or a scenario may
@@ -711,7 +929,7 @@ class RepositoryTest(unittest.TestCase):
             below = module_of(file)
             directory = file.split("/src/")[0] + "/src"
             start = len(below) if segments[:len(below)] == below else None
-            if start is None or self.module_file(directory, segments[:len(below)]) != file:
+            if start is None or self.tree.module_file(directory, segments[:len(below)]) != file:
                 return False
         else:
             start = 0
@@ -729,21 +947,24 @@ class RepositoryTest(unittest.TestCase):
 
     def test_every_test_only_file_and_input_an_ignored_named_test_reaches_runs_its_job(self):
         # An ignored test runs only in the job that names it, so a change to a test-only helper it reaches, through
-        # `crate::` and `super::` paths and the modules beside it, or to a file it reads from outside the crates, runs
-        # that job too. A helper that is code is the module families' to place.
+        # `crate::` and `super::` paths and the modules beside it, or to a file it reads from outside the crates or
+        # from a crate's test directories, runs that job too. A helper that is code is the module families' to place,
+        # and a reference log never changes once committed, as `reference-logs-frozen` holds.
         for source, areas, name, start in self.ignored_tests():
-            for helper in self.reach_test_only(start):
+            for helper in self.tree.reach_test_only(start):
                 self.assert_runs(helper, areas, source=source, name=name)
                 for read in self.reads(helper):
-                    if self.workspace.member_of(read) is None:
+                    member = self.workspace.member_of(read)
+                    inside = read[len(self.workspace.dirs[member]) + 1:] if member else ""
+                    if member is None or (inside.startswith(ci_areas.TEST_DIRS) and not REFERENCE_LOG.search(read)):
                         self.assert_runs(read, areas, source=source, name=name, helper=helper)
 
     def test_every_module_an_ignored_named_test_calls_from_its_file_runs_its_job(self):
         # The family code an ignored test drives directly, through `crate::` and `super::` paths in its own file; code
         # it reaches only through other code is left to the full runs, as the families say.
         for source, areas, name, start in self.ignored_tests():
-            for called in self.called(start):
-                if not self.is_test_only(called):
+            for called in self.tree.called(start):
+                if not self.tree.is_test_only(called):
                     self.assert_runs(called, areas, source=source, name=name, start=start)
 
     def ignored_tests(self):
@@ -765,78 +986,6 @@ class RepositoryTest(unittest.TestCase):
                     if "#[ignore" in (ci_areas.ROOT / path).read_text() and (source, areas, name, path) not in found:
                         found.append((source, areas, name, path))
         return found
-
-    def called(self, path):
-        """The tracked module files that `crate::` and `super::` paths in `path` name; none for an integration test's
-        file, whose `crate` is the test itself."""
-        if "/src/" not in path:
-            return []
-        text = (ci_areas.ROOT / path).read_text()
-        crate = path.split("/src/")[0] + "/src"
-        called = set()
-        for segments in module_paths(text, module_of(path)):
-            depth, resolved = self.module_depth(crate, segments)
-            if resolved is None:
-                continue
-            called.add(resolved)
-            # An item a module re-exports from a child is the child's code.
-            if depth < len(segments):
-                item = re.escape(segments[depth])
-                body = (ci_areas.ROOT / resolved).read_text()
-                for child in re.findall(rf"pub(?:\([^)]*\))? use (?:self::)?(\w+)::(?:\{{[^}}]*\b{item}\b|{item}\b)",
-                                        body):
-                    _, file = self.module_depth(crate, [*segments[:depth], child])
-                    if file is not None:
-                        called.add(file)
-        return sorted(called)
-
-    def reach_test_only(self, file):
-        """`file`, the test-only modules beside it, and the test-only files those reach, as paths."""
-        beside = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
-        seen, stack = set(), [file]
-        if "/src/" in file:
-            stack += [other for other in self.tracked if other.startswith(beside) and other.endswith(".rs")
-                      and self.is_test_only(other)]
-        while stack:
-            path = stack.pop()
-            if path in seen:
-                continue
-            seen.add(path)
-            stack += [called for called in self.called(path) if self.is_test_only(called)]
-        return sorted(seen)
-
-    def is_test_only(self, path):
-        """Whether `path` compiles under `cfg(test)` alone: by the repository's names for test-only modules, or by its
-        parent declaring it under `#[cfg(test)]`."""
-        if TEST_ONLY.search(path):
-            return True
-        if "/src/" not in path:
-            return False
-        module = module_of(path)
-        if not module:
-            return False
-        crate = path.split("/src/")[0] + "/src"
-        parent = self.module_file(crate, module[:-1]) if len(module) > 1 else next(
-            (f"{crate}/{root}" for root in ("lib.rs", "main.rs") if f"{crate}/{root}" in self.tracked), None)
-        if parent is None or parent == path:
-            return False
-        text = (ci_areas.ROOT / parent).read_text()
-        declared = rf"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod {module[-1]};"
-        return bool(re.search(declared, text))
-
-    def module_file(self, crate, segments):
-        """The deepest tracked module file a path's leading segments name in `crate`."""
-        return self.module_depth(crate, segments)[1]
-
-    def module_depth(self, crate, segments):
-        """(depth, file): the deepest tracked module file a path's leading segments name in `crate`, and how many
-        segments name it."""
-        for depth in range(len(segments), 0, -1):
-            base = "/".join([crate, *segments[:depth]])
-            for module in (base + ".rs", base + "/mod.rs"):
-                if module in self.tracked:
-                    return depth, module
-        return 0, None
 
     def reads(self, path):
         """Every tracked path `path` names as a file it reads."""
@@ -872,33 +1021,6 @@ class RepositoryTest(unittest.TestCase):
                         return [module]
         return []
 
-    def harness_reach(self, common, own):
-        """The harness files a test binary whose text is `own` may run: the root, the modules it names or takes
-        through the root's re-exports, any module that implements a type the root declares, and every sibling those
-        name by path, to a fixed point."""
-        root = f"{common}/mod.rs"
-        root_text = (ci_areas.ROOT / root).read_text()
-        siblings = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);", root_text, re.M))
-        types = set(re.findall(r"\b(?:struct|enum|trait)\s+(\w+)", root_text))
-        files = [path for path in self.tracked if path.startswith(f"{common}/")]
-        texts = {path: (ci_areas.ROOT / path).read_text() for path in files}
-
-        def module_files(module):
-            return [path for path in files if path.startswith((f"{common}/{module}.rs", f"{common}/{module}/"))]
-
-        reached = {root}
-        reached |= {path for module in harness_modules(own, root_text) for path in module_files(module)}
-        reached |= {path for module in re.findall(r"pub use (\w+)::\*", root_text) for path in module_files(module)}
-        reached |= {path for path, text in texts.items()
-                    if any(re.search(rf"\bimpl(?:<[^>]*>)?\s+{name}\b", text) for name in types)}
-        while True:
-            named = {module for path in reached for module in re.findall(r"\b(\w+)::", texts[path])
-                     if module in siblings}
-            grown = reached | {path for module in named for path in module_files(module)}
-            if grown == reached:
-                return sorted(reached)
-            reached = grown
-
     def scenario_scripts(self):
         """(script, areas, text) for each scenario script, its text the non-comment lines of it and of every scenario
         script it runs or sources."""
@@ -923,19 +1045,6 @@ class RepositoryTest(unittest.TestCase):
             found.append((script, areas, "\n".join(texts)))
         return found
 
-    def children(self, path):
-        """The modules a directory module's file declares below it, but those that compile under `cfg(test)` alone,
-        with theirs."""
-        if not path.endswith("/mod.rs"):
-            return set()
-        directory = path[:-len("mod.rs")]
-        found = set()
-        for name in re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);", (ci_areas.ROOT / path).read_text(), re.M):
-            for child in (f"{directory}{name}.rs", f"{directory}{name}/mod.rs"):
-                if child in self.tracked and not self.is_test_only(child):
-                    found |= {child} | self.children(child)
-        return found
-
     def routes(self):
         """(pattern, route, handler files) for every `/v1` route the node declares: the module of each handler with
         the modules it declares below it, a handler named bare being the route file's own or a child's it imports."""
@@ -952,7 +1061,7 @@ class RepositoryTest(unittest.TestCase):
                                                                         f"crates/node/src/api/{module}/mod.rs")
                                 if file in self.tracked}
                     # A handler module's own children are its code too; the router's are other routes'.
-                    files = handlers | {child for file in handlers for child in self.children(file)} or {path}
+                    files = handlers | {child for file in handlers for child in self.tree.children(file)} or {path}
                     routes.append((re.compile("^" + re.sub(r"\{[^}]+\}", "[^/]+", route) + "$"), route, files))
         return routes
 
@@ -974,7 +1083,7 @@ class RepositoryTest(unittest.TestCase):
         for script, areas, text in self.scenario_scripts():
             self.assert_requests_run(text, areas, routes, source=script)
         for source, areas, name, start in self.ignored_tests():
-            for helper in self.reach_test_only(start):
+            for helper in self.tree.reach_test_only(start):
                 self.assert_requests_run((ci_areas.ROOT / helper).read_text(), areas, routes, source=source,
                                          helper=helper)
 
@@ -982,7 +1091,7 @@ class RepositoryTest(unittest.TestCase):
         # A script that scrapes `/metrics` reads each `engine_` name it greps from the file that registers it, and the
         # metrics from the file that serves the route.
         code = {path: (ci_areas.ROOT / path).read_text() for path in self.tracked
-                if path.startswith("crates/node/src/") and path.endswith(".rs") and not self.is_test_only(path)}
+                if path.startswith("crates/node/src/") and path.endswith(".rs") and not self.tree.is_test_only(path)}
         listeners = [path for path, text in code.items() if '.route("/metrics"' in text]
         self.assertTrue(listeners)
         crates = {name.replace("engine-", "").replace("-", "_") for name in self.workspace.dirs}
@@ -992,9 +1101,8 @@ class RepositoryTest(unittest.TestCase):
             for path in listeners:
                 self.assert_runs(path, areas, source=script)
             for name in sorted(set(METRIC.findall(text)) - crates):
-                stems = {name, *(name[:-len(suffix)] for suffix in METRIC_SUFFIXES if name.endswith(suffix))}
                 found = [path for path, body in code.items() for literal in re.findall(r'"([a-z0-9_]+)"', body)
-                         if literal in stems or (name.endswith("_") and literal.startswith(name))]
+                         if names_metric(name, literal)]
                 with self.subTest(source=script, metric=f"engine_{name}"):
                     self.assertTrue(found)
                 for path in sorted(set(found)):
@@ -1036,7 +1144,7 @@ class RepositoryTest(unittest.TestCase):
                     if re.search(r"^mod common;", own, re.M):
                         # The binary compiles the whole harness, and runs what it reaches of it.
                         harness = [path for path in self.tracked if path.startswith(f"{tests}/common/")]
-                        reached = self.harness_reach(f"{tests}/common", own)
+                        reached = self.tree.harness_reach(f"{tests}/common", own)
                     for path in sorted(set(files + harness)):
                         self.assert_runs(path, {area}, source=f"ci.yaml {job}", binary=binary)
                     for path in sorted(set(files + reached)):

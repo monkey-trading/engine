@@ -230,9 +230,9 @@ paths = [
 areas = ["contracts"]
 
 [[rules]]
-# The hybrid signature vector too, whose ML-DSA key the log heads scenario's vault takes.
+# The hybrid signature vector too, whose ML-DSA key the log heads and watch scenarios' vaults take.
 paths = ["contracts/test/fixtures/hybrid.json"]
-areas = ["contracts", "log_heads"]
+areas = ["contracts", "log_heads", "watch"]
 
 [[rules]]
 # The sub-account contracts' code hashes, which the release's configurations pin and the writer of its configurations
@@ -375,9 +375,9 @@ paths = ["crates/node/src/sequencer/seeded.rs"]
 areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
-# The daily snapshot archive's dev scenario, which runs on the recovery scenario's node.
+# The daily snapshot archive's dev scenario, which runs on the recovery scenario's node and is compiled beside it.
 paths = ["crates/node/src/sequencer/recovery_scale/snapshot_archive.rs"]
-areas = ["scenario_tests"]
+areas = ["scenario_tests", "recovery_scale"]
 
 [[rules]]
 # The daily snapshot, member snapshot start and snapshot start dev scenarios, beside the recovery scenario's code.
@@ -389,7 +389,8 @@ areas = ["scenario_tests", "recovery_scale", "soak"]
 
 [[rules]]
 # The recovery scenario writes a long log on the launch book and recovers, replicates and hands it over; the snapshot
-# scenarios build on its flow, orders, restarts and handovers.
+# scenarios build on its flow, orders, restarts and handovers, and the load and soak nodes take its flow's and paired
+# nodes' configuration.
 paths = ["crates/node/src/sequencer/recovery_scale/*"]
 areas = ["recovery_scale", "soak", "scenario_tests", "node_load"]
 
@@ -552,14 +553,15 @@ areas = ["@member", "loss_trigger"]
 
 # The API's routes that a scenario requests, from its scripts or from its ignored tests and their helpers: each
 # handler's file runs that scenario beside the API's own. `scripts/ci-areas-test.py` holds the table to every route a
-# scenario requests.
+# scenario requests, counting every request in a helper the scenario reaches: the recovery scenario takes the load
+# generator's order shapes, so the routes its traders request run it too.
 
 [[rules]]
 # The router, the health check and the reads it serves itself.
 paths = ["crates/node/src/api/mod.rs"]
 areas = [
   "@api", "alert_outbox", "attestation_verifier", "daily_rotation", "log_heads", "production_secrets", "short_turns",
-  "snapshot_restart", "vault_deposits", "watch",
+  "snapshot_restart", "vault_deposits", "watch", "recovery_scale",
 ]
 
 [[rules]]
@@ -574,6 +576,7 @@ areas = [
 paths = ["crates/node/src/api/actions.rs", "crates/node/src/api/reads.rs"]
 areas = [
   "@api", "daily_rotation", "production_secrets", "short_turns", "snapshot_restart", "vault_deposits", "watch",
+  "recovery_scale",
 ]
 
 [[rules]]
@@ -702,6 +705,12 @@ areas = ["watch", "scenario_tests"]
 # sequencer.
 paths = ["crates/node/src/feeds/*", "crates/node/src/node/price_feeds.rs"]
 areas = ["@feeds", "scenario_tests", "metrics_alerts", "production_secrets"]
+
+[[rules]]
+# The predecessor's stand-in, which serves the recovery scenario's tail handovers, whose flow the load and soak nodes
+# also take.
+paths = ["crates/node/src/handover/stand_in.rs"]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "node_load", "soak"]
 
 [[rules]]
 # Rotation and liveness: handovers, members, standbys, log checks and heads, the seed relay, turns and votes, and the
@@ -859,7 +868,8 @@ areas = ["vault_deposits", "scenario_tests", "node_load", "soak", "recovery_scal
 
 [[rules]]
 # The node load scenario's connections, limits and screening slots are the template's, the venue load scenario runs
-# the feeds at its timings, the recovery scenario reads it, and the launch values scenario reads its ticker.
+# the feeds at its timings, the recovery scenario reads it, the snapshot scenarios on the recovery node reach the load
+# scenario's venues, which read it, and the launch values scenario reads its ticker.
 paths = ["ops/runbooks/production-node.toml"]
 areas = ["node_load", "soak", "vault_deposits", "venue_load", "recovery_scale", "scenario_tests"]
 
