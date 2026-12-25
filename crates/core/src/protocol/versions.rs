@@ -673,4 +673,10 @@ pub enum ProtocolVersion {
     /// listing, each pending governance change and each reversed deposit move into leaves of their own, one a unit as
     /// the activation runs.
     V114,
+    /// Reopenings and stress windows (`pre_open`, `session`, `stress`). A market enters its pre-open window for any open within the lookahead, whether or
+    /// not its session still runs at the lookahead's end. An activation starts the sessions' refresh at its stamp where
+    /// no refresh has set it, so a closure between the activation and the first refresh is read as one. The levels a
+    /// reopening's triggered fill attaches take their turn among the reopening's closes. A market's stress move window
+    /// holds at most 12 buckets, its oldest two merging past them, so a window lengthened by notice stays bounded.
+    V115,
 }

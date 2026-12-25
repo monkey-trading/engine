@@ -16,6 +16,7 @@ use engine_core::Fixed;
 use engine_core::command::{AdminCommand, Command, OrderKind};
 use engine_core::event::Event;
 use engine_core::market::MarketSpec;
+use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice, StressSettings};
 use engine_core::params::{ProtocolParams, StressLevel, StressTrigger};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::session::Schedule;
@@ -415,4 +416,44 @@ fn the_move_window_stays_bounded_however_often_prices_arrive() {
     // A minute of prices every 250ms is 240 mids, kept as the range of each tenth of the window.
     let window = &h.engine.markets()[&BTC].stress.move_window;
     assert!(window.len() <= 12, "{}", window.len());
+}
+
+/// From `V115`, a move window that a notice lengthens holds at most 12 buckets: its oldest two merge, keeping their
+/// lowest and highest mid, so the range it reads stays. Before it, the narrow buckets stay beside the wide ones until
+/// they age out.
+#[test]
+fn from_v115_a_lengthened_move_window_holds_at_most_twelve_buckets_and_keeps_its_range() {
+    for (version, capped) in [(ProtocolVersion::V114, false), (ProtocolVersion::LATEST, true)] {
+        let mut h = Harness::v21();
+        common::close_spread::install_expect(&mut h, common::close_spread::ceilings());
+        h.admin(AdminCommand::ActivateProtocol { version });
+        let mut params = h.engine.params().expect("the fixture sets parameters").clone();
+        assert_eq!(params.stress_move_window_ms, WINDOW_MS);
+        params.stress_move_window_ms = 10 * WINDOW_MS;
+        let due = h.ts + NOTICE_MS;
+        let stress = Some(StressSettings::of(&params));
+        h.operator_admin(AdminCommand::AnnounceParams(ParamsNotice {
+            stress,
+            effective_at: due,
+            ..Default::default()
+        }));
+        // A minute of prices fills the window's 6 s buckets, from a low of 99,500 at its start.
+        h.advance_to(due - WINDOW_MS);
+        h.price(BTC, "99500");
+        for _ in 0..10 {
+            h.advance(BUCKET_MS);
+            h.price(BTC, "100000");
+        }
+        // The notice lengthens the window to ten minutes of 60 s buckets, beside the narrow ones.
+        assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+        for _ in 0..8 {
+            h.advance(WINDOW_MS);
+            h.price(BTC, "100100");
+        }
+        let window = &h.engine.markets()[&BTC].stress.move_window;
+        let low = window.iter().map(|bucket| bucket.low).min();
+        let high = window.iter().map(|bucket| bucket.high).max();
+        assert_eq!((low, high), (Some(f("99500")), Some(f("100100"))), "{version:?}: the range stays");
+        assert_eq!(window.len() <= 12, capped, "{version:?}: {} buckets", window.len());
+    }
 }

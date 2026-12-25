@@ -9,11 +9,20 @@ use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::PriceGuard;
 use crate::levels::FillCause;
+use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 
 /// Why a guaranteed stop is refused on an order that waits for its market's reopening.
 pub(crate) const GUARANTEED_STOP_WAITING: &str =
     "the market is in its pre-open window: a guaranteed stop is set once it trades";
+
+/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
+/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
+/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
+struct Closes {
+    orders: BTreeSet<(OrderId, AccountId)>,
+    fired: BTreeSet<(OrderId, AccountId)>,
+}
 
 impl Engine {
     /// Takes market order `req`, which has passed authorisation, screening and validation, to wait for its
@@ -43,7 +52,8 @@ impl Engine {
     /// sequence order (an order's id, a level's `PositionLevels::sequence`), then every other waiting and triggered
     /// order in order id order. The levels are counted again whenever a fill moves the stress level, so one it brings
     /// within reach takes its place among the closes left before the next order, and once more after the last
-    /// order, as a price fires levels after its orders. Its guaranteed stops have fired before, as on every price,
+    /// order, as a price fires levels after its orders. From `V115` the levels a triggered fill attaches take their
+    /// turn among the closes left, not at once. Its guaranteed stops have fired before, as on every price,
     /// and its close-outs run after, at the same price.
     pub(crate) fn reopen(&mut self, market: MarketId, events: &mut Events) {
         let Some(mid) = self.trigger_mid(market) else { return };
@@ -145,7 +155,9 @@ impl Engine {
             return;
         };
         if !matches!(order.kind, OrderKind::Market { .. }) {
-            return self.trigger_order(order_id, account, mid, events);
+            // From `V115` the levels the fill attaches take their turn among the closes, not at once.
+            let fire_levels = self.protocol_version < ProtocolVersion::V115;
+            return self.trigger_order_firing(order_id, account, mid, fire_levels, events);
         }
         let req = OrderRequest {
             account,
@@ -171,12 +183,4 @@ impl Engine {
             Err(_) => events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable }),
         }
     }
-}
-
-/// A reopening's closes: the reduce-only orders it has yet to fill, and the levels it has fired, each once, reached at
-/// its turn, by its place in sequence (the order id its write took) and account: a level whose close a refusal leaves
-/// set waits for the next price, as on any price, while levels the account writes later take their own turn.
-struct Closes {
-    orders: BTreeSet<(OrderId, AccountId)>,
-    fired: BTreeSet<(OrderId, AccountId)>,
 }
