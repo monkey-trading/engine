@@ -33,12 +33,14 @@ pub use ladder::{
 };
 pub use list::{MAX_LADDER_STRIKES, MAX_LISTED};
 pub use maths::{BinaryQuote, ExpiryPricing, QuoteRefusal, quote};
+pub(crate) use order::BetSale;
 pub use params::{
     BPS, BinaryExpiry, BinaryParams, BinaryUnderlying, DistanceTable, ExpiryKind, MAX_UNDERLYINGS, TailFloor,
 };
 pub use payouts::{BinaryPayoutProof, BinaryPayoutRow, PayoutsTree};
 pub use reads::{BinaryCapacity, BinaryStanding};
 pub use schedule::{EXPIRY_HOUR, is_expiry, next_expiry};
+pub(crate) use settle::BinarySettlement;
 pub use settle::MAX_BINARY_PAYOUTS_PER_COMMAND;
 pub use spec::{BINARY_ID_BASE, BinarySpec};
 pub use vol::VolChange;

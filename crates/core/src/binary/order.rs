@@ -6,6 +6,10 @@
 //! into a no one. The price paid is the most a holder can lose, and it leaves the account's cash when the fill books
 //! (`withdrawable`), with no margin, close-out or financing.
 
+use std::ops::Bound;
+
+use serde::{Deserialize, Serialize};
+
 use super::caps::StrikeBook;
 use super::{BinaryFilled, BinaryQuote};
 use crate::Fixed;
@@ -14,7 +18,16 @@ use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
+use crate::machine::Progress;
 use crate::types::{AccountId, MarketId, Side};
+
+/// The sale of an account's bets back at the quote, in market order: the last market it sold or tried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BetSale {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) after: Option<MarketId>,
+}
 
 fn unavailable(reason: impl Into<String>) -> Reject {
     Reject::BinaryUnavailable { reason: reason.into() }
@@ -201,14 +214,25 @@ impl Engine {
         })
     }
 
-    /// Sells back every holding of `account` at the quote, as a close-out does before it writes a debt off, and
-    /// emits the sales made: a holding in a market past its cut-off or with no quote is left to settle.
-    pub(crate) fn sell_back_binaries(&mut self, account: AccountId, events: &mut Events) {
-        let holdings: Vec<(MarketId, Position)> = self
-            .accounts
-            .get(&account)
-            .map(|acct| acct.binaries.iter().map(|(market, held)| (*market, *held)).collect())
-            .unwrap_or_default();
+    /// Sells back the holdings of `account` after `sale`'s last at the quote, in market order, as a close-out does
+    /// before it writes a debt off, the next alone when `stepping`, else every one, and emits the sales made: a holding
+    /// in a market past its cut-off or with no quote is left to settle. Done once none is left. A sale changes only
+    /// its own market's holding, so the walk takes the holdings the account held when it began.
+    pub(crate) fn sell_back_bets(
+        &mut self,
+        account: AccountId,
+        sale: &mut BetSale,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Progress<()> {
+        let holdings: Vec<(MarketId, Position)> = self.accounts.get(&account).map_or_else(Vec::new, |acct| {
+            let from = sale.after.map_or(Bound::Unbounded, Bound::Excluded);
+            let mut later = acct.binaries.range((from, Bound::Unbounded)).map(|(market, held)| (*market, *held));
+            if stepping { later.next().into_iter().collect() } else { later.collect() }
+        });
+        if holdings.is_empty() {
+            return Progress::Done(());
+        }
         for (market, held) in holdings {
             let side = if held.qty.is_positive() { Side::Sell } else { Side::Buy };
             let req = OrderRequest {
@@ -228,6 +252,8 @@ impl Engine {
             if let Ok(filled) = self.book_binary(&req, true) {
                 events.push(Event::BinaryFilled(filled));
             }
+            sale.after = Some(market);
         }
+        if stepping { Progress::More } else { Progress::Done(()) }
     }
 }

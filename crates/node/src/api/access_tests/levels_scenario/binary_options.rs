@@ -14,6 +14,7 @@
 //!    holder's payout reaching its balance, and the strikes leave the read. Each strike logs the root over its
 //!    holders' payouts: the history lists A's payouts, derived, and the payouts read proves each against its root.
 //! 6. The public log replays to the same accounts, and a restarted node recovers the same root.
+//! 7. `engine replay --micro-steps` replays it unit by unit to the same events, digests and roots.
 
 mod dropped;
 mod retired;
@@ -297,4 +298,8 @@ async fn dev_scenario_binary_options_list_trade_refuse_and_settle_through_the_si
     let live = node.state.query(move |engine| engine.accounts()[&account].clone()).await.unwrap();
     assert_eq!(live, replayed.accounts()[&account]);
     assert_eq!(restart(&mut node, &genesis).await, replayed.state_root());
+
+    // 7. `engine replay --micro-steps` runs every command again unit by unit, the settlement one holder a unit, to its
+    //    events, digest and roots.
+    crate::micro_steps::replay_scenario(&node.dir).expect("every command replays unit by unit");
 }

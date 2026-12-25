@@ -9,8 +9,8 @@ use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::notes::{
-    HeldRedemption, MAX_NOTE_EPOCHS_PER_COMMAND, MIN_NOTES, NoteHolding, NoteRedemption, NotesAccrued, NotesRedeemed,
-    NotesRedemptionQueued, NotesSubscribed, YEAR_MS, refused, worth,
+    HeldRedemption, MIN_NOTES, NoteHolding, NoteRedemption, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed,
+    YEAR_MS, refused, worth,
 };
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
@@ -103,7 +103,7 @@ impl Engine {
         events.push(Event::NotesRedemptionQueued(NotesRedemptionQueued { account, ticket, amount, due }));
     }
 
-    /// From `V95`, after every command and the change of terms whose time has come (`apply_waiting_terms`): pays the
+    /// From `V95`, after every command and the change of terms whose time has come (`change_waiting_terms`): pays the
     /// due redemption at the queue's head at a note's value then, unless it is not yet due or house cash does not
     /// cover it. A command pays at most `MAX_PAYMENTS_PER_COMMAND` in ticket order (`machine`). A payment takes the
     /// claim as last accrued, as every other claim stands in a note's value, and accrues nothing: so holders redeeming
@@ -168,57 +168,6 @@ impl Engine {
         })
     }
 
-    /// From `V95`, before every command acts: accrues every holding to each staking epoch's end the sequenced time has
-    /// passed (`accrue_note_epochs`), then puts in force a change of terms whose time has come (`apply_waiting_terms`).
-    /// From `V100` it accrues at most `MAX_NOTE_EPOCHS_PER_COMMAND` epochs, and returns whether more remain: the terms
-    /// then wait, as each remaining epoch accrues under those in force at its end, and `Engine::apply` closes nothing
-    /// and defers the command (`Event::CatchUpDeferred`), though a turn taken, an activation or a refused benchmark
-    /// batch still applies, as they do ahead of a rollover catch-up.
-    pub(crate) fn settle_notes(&mut self, events: &mut Events) -> bool {
-        let now = self.now;
-        let limit = if self.protocol_version >= ProtocolVersion::V100 { MAX_NOTE_EPOCHS_PER_COMMAND } else { u64::MAX };
-        let behind = self.accrue_note_epochs_within(now, limit, events);
-        if !behind {
-            self.apply_waiting_terms(now, events);
-        }
-        behind
-    }
-
-    /// From `V95`, before every epoch close (`by` the epoch's end): accrues every holding to the end of each staking
-    /// epoch that ended by `by` and that the notes have not accrued to, in turn, putting a waiting change of terms in
-    /// force at its time on the way, and emits `NotesAccrued` for each that gained anything. So the coupon compounds at
-    /// every epoch's end however late the staking mirror lets the epoch close, a close measures its excess after it,
-    /// and each accrual reads its tier before a later command can settle the holder's volume past it.
-    pub(crate) fn accrue_note_epochs(&mut self, by: Millis, events: &mut Events) {
-        self.accrue_note_epochs_within(by, u64::MAX, events);
-    }
-
-    /// `accrue_note_epochs` for at most `limit` epochs; whether epochs that ended by `by` remain unaccrued.
-    fn accrue_note_epochs_within(&mut self, by: Millis, limit: u64, events: &mut Events) -> bool {
-        if self.protocol_version < ProtocolVersion::V95 {
-            return false;
-        }
-        let Some(config) = self.staking.as_ref().map(|staking| staking.config) else { return false };
-        let mut walked = 0;
-        while let Some(epoch) = self.notes.as_ref().map(|notes| notes.accrued_epochs) {
-            let until = config.epoch_end(epoch);
-            if until > by {
-                break;
-            }
-            if walked == limit {
-                return true;
-            }
-            walked += 1;
-            let accrued = self.apply_waiting_terms(until, events) + self.accrue_every_holding(until);
-            let notes = self.notes.as_mut().expect("read above");
-            notes.accrued_epochs = epoch + 1;
-            if accrued.is_positive() {
-                events.push(Event::NotesAccrued(NotesAccrued { epoch, until, accrued, claims: notes.claims }));
-            }
-        }
-        false
-    }
-
     /// From `V100`, the events of a command deferred because the notes have epochs left to accrue to: those it made so
     /// far, `Event::CatchUpDeferred` naming the next epoch's end, and the outcome of a benchmark batch it had applied.
     pub(crate) fn defer_notes_catch_up(&self, events: &mut Events, early_outcome: Option<Event>) {
@@ -238,16 +187,9 @@ impl Engine {
         Some(self.staking.as_ref()?.config.epoch_end(self.notes.as_ref()?.accrued_epochs))
     }
 
-    /// Accrues every holding to `until`, returning what the claims gained.
-    pub(crate) fn accrue_every_holding(&mut self, until: Millis) -> Fixed {
-        let holders: Vec<AccountId> =
-            self.notes.as_ref().map(|notes| notes.holdings.keys().copied().collect()).unwrap_or_default();
-        holders.into_iter().map(|account| self.accrue_holding(account, until)).sum()
-    }
-
     /// Accrues `account`'s holding, if any, from where it was accrued to `until`, at the coupon and its volume tier's
     /// boost at `until`, rounded down; returns what its claim gained. A holding accrued past `until` gains nothing.
-    fn accrue_holding(&mut self, account: AccountId, until: Millis) -> Fixed {
+    pub(super) fn accrue_holding(&mut self, account: AccountId, until: Millis) -> Fixed {
         let Some(gained) = self.accrual(account, until) else { return Fixed::ZERO };
         let notes = self.notes.as_mut().expect("an accrual has notes");
         let holding = notes.holdings.get_mut(&account).expect("an accrual has a holding");

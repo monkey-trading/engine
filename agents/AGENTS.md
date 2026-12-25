@@ -310,11 +310,20 @@ an index: load only the rule whose hint matches the current action.
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
-  stress refresh's markets, withdrawal approvals and note payments, every other walk one unit; every field the root
+  stress refresh's markets, withdrawal approvals and note payments, and from #1871 the notes' accrual at an epoch's
+  end, a waiting change of terms and an immediate one (`notes/accrual.rs`), the staking epoch close's walk of every
+  account for its reserves, its stakes' sum and its stakers' credits (`staking/close.rs`, `staking/excess.rs`), an
+  award's search for its advisory and a close's payment of the awards by contiguous id (`awards.rs`,
+  `governance/voted.rs`), and the binary settlement's holders, then the debts of those paid that are flat and owe,
+  each bet sold back one a unit (`binary/settle.rs`, `closeout.rs`), each walk's state in `apply`'s locals and checked
+  before a unit resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a
+  walk's next member read by `TrackedMap::next_after`; every other walk one unit; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
-  whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`, and
-  `tests/reference_logs.rs` replays every log unit by unit). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
+  whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`,
+  `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`, and `tests/reference_logs.rs` replays every log unit
+  by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
+  to every listed market and 64 entries of reads). `impl Engine` is split by area (`engine/mod.rs` for state and dispatch
   with house NAV and exposure caps in `engine/house.rs`, per-market state in `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout.rs` with, from any version, the derived close-out index in `closeout_index/` (a check site
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
@@ -1655,8 +1664,9 @@ an index: load only the rule whose hint matches the current action.
   `dev-binary-options.sh`, the V107 binary options on a dev node: BTC-USD's level set lists a daily and a weekly ladder,
   `GET /v1/binaries` shows each strike's prices and capacity, a signed order buys yes and opens no, a sale across zero and
   an order past the capacity are refused, no preview, quote ladder or position map of a strike, a stale level and the
-  cut-off stop trading, the index priced each second through the window settles the strikes and pays, replay and restart, and
-  the volatility worker's pass against a loopback source clamped to the level's range;
+  cut-off stop trading, the index priced each second through the window settles the strikes and pays, replay, restart and
+  `engine replay --micro-steps`'s pass over its log, and the volatility worker's pass against a loopback source clamped to
+  the level's range;
   `option-vectors.py`, the known answers for the option maths from mpmath (a virtualenv outside the repo with mpmath
   1.3.0, `python -I scripts/option-vectors.py`);
   `dev-position-levels.sh`, the V79 take-profit and stop-loss levels on a dev node: a BTC long's levels set on
@@ -1693,7 +1703,7 @@ an index: load only the rule whose hint matches the current action.
   refused and a vote opening them at k = 3 applied seven days after it is logged, only donated capital counting below
   the floor until a donation takes the junior equity to it, a subscription and one past k refused, an epoch close accruing the
   coupon before the excess the stakers share, a trader's win writing the notes down, a redemption paid after its
-  28-day notice at a note's value then, and a replay;
+  28-day notice at a note's value then, a replay, and `engine replay --micro-steps`'s pass over its log;
   `dev-portfolio-margin.sh`, portfolio margin as a read on a dev node under `dev.toml`'s fixture group: a $1M BTC
   long and $1M ETH short taking its matched exposure's credit, above the group's floor share of its bands, a
   BTC long alone at its bands, both after a 2% move in BTC and after the pair's ETH leg closes, each account
@@ -1738,7 +1748,7 @@ an index: load only the rule whose hint matches the current action.
   MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
   pays, and the refused one pays once the periods that release it end;
   `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil, a distribution claim refused
-  inside its checkpoint's 10 s challenge window and paid after it;
+  inside its checkpoint's 10 s challenge window and paid after it, and `engine replay --micro-steps`'s pass over its log;
   `dev-launch-values.sh`, the launch values scenario on Anvil: the vault, token, timelock and staking
   contract deploy from `ops/runbooks/production-deployment.toml`, and the node's `InitEmissions` and
   `InitStaking` checks read them back and accept those values and no other budget, epoch or cooldown;
@@ -1826,7 +1836,8 @@ an index: load only the rule whose hint matches the current action.
   award passes and is refused when it applies, while the operator's
   own award, a fast-path award and one at another amount are refused, closes above the floor pay the High
   award 5% of each excess first while the Low waits, a close below the floor pays nothing, the next finishes
-  both, each researcher claims through the vault, `/v1/awards` lists the queue, and the log replays;
+  both, each researcher claims through the vault, `/v1/awards` lists the queue, and the log replays, whole and as
+  `engine replay --micro-steps` does, unit by unit;
   `dev-vault-move.sh`, the move to a new vault on the same stack, from `V90`: the alpha's trader claims part of its
   MONKEY from the minter, a voted award is paid in part, rotation turns off, `engine carry` builds the carry from the
   alpha's last accepted checkpoint and refuses one from while rotation was on, the guardian retires the alpha's
@@ -2513,7 +2524,7 @@ Run from the repo root:
   fee, financing and MONKEY emissions scenario at tiers 2 and 0 with deterministic time, restart and public replay)
 - Senior notes dev scenario: `./scripts/dev-senior-notes.sh` (runs the isolated access-screened subscription,
   vote, epoch close, write-down and redemption scenario through the signed notes routes and reads on deterministic
-  time, then a public replay); `./scripts/dev-exit.sh` pays a holding through the vault's exit
+  time, then a public replay, whole and unit by unit); `./scripts/dev-exit.sh` pays a holding through the vault's exit
 - Portfolio margin dev scenario: `./scripts/dev-portfolio-margin.sh` (runs the isolated access-screened BTC
   and ETH trading and signed account reads under `config/dev.toml`'s fixture group on deterministic time); the
   requirement's cost at 100k holders: `cargo test -p engine-core --test portfolio_margin_benchmark --locked --
@@ -2545,7 +2556,8 @@ Run from the repo root:
 - Option repricing cost, a launch chain's 140 series on one price: `cargo test -p engine-core --lib options::tests::repricing_cost -- --ignored --nocapture`, and through the engine, `cargo test -p engine-core --test options -- --ignored --nocapture`
 - Binary options dev scenario: `./scripts/dev-binary-options.sh` (runs the isolated access-screened BTC-USD binary
   scenario through the signed order route, `/v1/binaries`, the account read, a settlement window priced each second, the
-  public log's replay and a restart, on deterministic time, and the `binary_vol_stale` alert's test)
+  public log's replay, whole and unit by unit, and a restart, on deterministic time, and the `binary_vol_stale` alert's
+  test)
 - Marks backfill dev scenario: `./scripts/dev-marks-backfill.sh` (needs only Cargo; runs the `api::marks_tests` test that
   backfills four markets from loopback stand-ins and reads their marks through the signed route)
 - Option marks dev scenario: `./scripts/dev-option-marks.sh` (needs only Cargo; runs the sequencer test that lists a
@@ -2573,8 +2585,8 @@ Run from the repo root:
 - MONKEY staking dev scenario: `./scripts/dev-monkey-staking.sh` (starts Anvil, deploys the vault,
   the minter with its token, and the staking contract, and drives staking mirrored into the engine, an epoch above
   the liquidity floor paying pro-rata in USDC against posted checkpoint roots, an unstake through
-  the cooldown, and an epoch below the floor paying nothing; needs Anvil, Forge, and installed
-  Soldeer dependencies)
+  the cooldown, an epoch below the floor paying nothing, and the log replayed unit by unit; needs Anvil, Forge, and
+  installed Soldeer dependencies)
 - Launch values dev scenario: `./scripts/dev-launch-values.sh` (the same requirements; deploys the
   vault, the minter with its token, the timelock and the staking contract at the values in
   `ops/runbooks/production-deployment.toml`, and posts `InitEmissions` and `InitStaking` to a node whose

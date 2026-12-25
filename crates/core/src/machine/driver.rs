@@ -3,7 +3,7 @@
 
 use alloy_primitives::B256;
 
-use crate::command::Sequenced;
+use crate::command::{Command, Sequenced};
 use crate::engine::{Engine, SequenceError};
 use crate::event::{Event, Events};
 use crate::machine::{
@@ -59,7 +59,7 @@ impl Engine {
         {
             return Err(StepError::InputMismatch);
         }
-        if !continuation.well_formed(input) || !self.admits(&continuation) {
+        if !continuation.well_formed(input) || !self.admits(&continuation, &sequenced.cmd) {
             return Err(StepError::Malformed);
         }
         if continuation.halted.is_some() {
@@ -109,17 +109,31 @@ impl Engine {
         Ok((claim, continuation))
     }
 
-    /// Whether this engine's state is one `continuation`'s locals can belong to: an emission close under way only of
-    /// the engine's open period, at its budget, closing to the later period the command's stamp is in.
-    fn admits(&self, continuation: &Continuation) -> bool {
-        let Some(close) = continuation.program.locals.emission.as_ref() else { return true };
-        self.emissions.as_ref().is_some_and(|emissions| {
-            let schedule = emissions.schedule;
-            emissions.period == close.open
-                && close.current > close.open
-                && schedule.period_at(continuation.ts) == Some(close.current)
-                && close.budget.0 == schedule.budget(close.open)
-        })
+    /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an emission close under
+    /// way only of the engine's open period, at its budget, closing to the later period the command's stamp is in; and
+    /// each other walk under way one its next unit can take from here (`Engine::admits_notes_settle`,
+    /// `admits_staking_close`, `admits_voted_walk`, `admits_terms_change` and `admits_binary_settlement`).
+    fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
+        let (locals, now) = (&continuation.program.locals, continuation.ts);
+        let emission_fits = locals.emission.as_ref().is_none_or(|close| {
+            self.emissions.as_ref().is_some_and(|emissions| {
+                let schedule = emissions.schedule;
+                emissions.period == close.open
+                    && close.current > close.open
+                    && schedule.period_at(now) == Some(close.current)
+                    && close.budget.0 == schedule.budget(close.open)
+            })
+        });
+        let voted_fits = locals.voted.as_ref().is_none_or(|walk| match cmd {
+            Command::ApplyProposal(voted) => self.admits_voted_walk(voted, walk, now),
+            _ => false,
+        });
+        emission_fits
+            && voted_fits
+            && locals.notes.as_ref().is_none_or(|settle| self.admits_notes_settle(settle, now))
+            && locals.staking.as_ref().is_none_or(|close| self.admits_staking_close(close, now))
+            && locals.note_terms.as_ref().is_none_or(|change| self.admits_terms_change(change, now))
+            && locals.binaries.as_ref().is_none_or(|settlement| self.admits_binary_settlement(settlement, now))
     }
 
     /// Whether `sequenced` may follow the last command applied.

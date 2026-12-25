@@ -2,13 +2,16 @@
 //! 10k stakers, and the senior notes' accrual at an epoch's end with 100k holders, each at the latest rules.
 
 use alloy_primitives::B256;
+use engine_core::Fixed;
 use engine_core::command::Command;
 use engine_core::event::Event;
+use engine_core::machine::Phase;
 use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
-use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
+use crate::common::launch_book::{Book, Mix, NamedCounts, Origin, build};
+use crate::common::micro::copy;
 use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report};
+use crate::support::{accounts, count, finish, held, report, unit_reads};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const STAKERS: usize = 10_000;
@@ -53,6 +56,18 @@ fn mass_staking_epoch_close() {
 }
 
 fn mass_staking_epoch_close_measured() {
+    staking_epoch_close(false);
+}
+
+/// The same close unit by unit, each unit reading no more than every listed market and `UNIT_READS` entries.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_staking_epoch_close_units() {
+    staking_epoch_close(true);
+}
+
+/// The close of staking epoch 0: timed, or with `units` run unit by unit to the events it emits whole.
+fn staking_epoch_close(units: bool) {
     let stakers = STAKERS.min(accounts() / 10);
     let mix = Mix {
         origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
@@ -85,6 +100,12 @@ fn mass_staking_epoch_close_measured() {
     let events = book.apply(frontier);
     assert!(events.is_empty(), "{events:?}");
     book.h.advance_to(end);
+    if units {
+        let name = "mass_staking_epoch_close";
+        let stepped = unit_reads(name, copy(&book.h.engine), (end, Command::Tick), Phase::StakingClose);
+        assert_eq!(stepped, book.apply(Command::Tick), "its units release the events the whole command emits");
+        return;
+    }
     let (events, us) = timed(|| book.apply(Command::Tick));
     let paid = count(&events, |e| matches!(e, Event::DistributionAllocated { .. }));
     assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { .. })), "{}", events.len());
@@ -106,26 +127,23 @@ fn mass_note_epoch_accrual() {
     });
 }
 
+/// The accrual at one epoch's end unit by unit, each unit reading no more than every listed market and `UNIT_READS`
+/// entries.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_note_epoch_accrual_units() {
+    let (mut book, _, _) = accrual_book(1);
+    let at = (book.h.ts, Command::Tick);
+    let stepped = unit_reads("mass_note_epoch_accrual", copy(&book.h.engine), at, Phase::NotesSettle);
+    assert_eq!(stepped, book.apply(Command::Tick), "its units release the events the whole command emits");
+}
+
 /// Epochs a gap with no sequenced command spans.
 const GAP_EPOCHS: u64 = 10;
 
 /// The accrual after `epochs` epochs with no command, printed as `name`: its commands' slowest.
 fn accrual_after(name: &str, epochs: u64) {
-    let mix = Mix {
-        origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
-        note_holders: true,
-        ..Mix::proposal(accounts())
-    };
-    let mut book = build(&mix, NAMED);
-    let holders = accounts() - book.named_total();
-    let config = book.h.engine.staking().expect("staking is initialised").config;
-    assert_eq!(book.h.engine.notes().expect("notes are initialised").holdings().len(), holders);
-    let claims = book.h.engine.notes().unwrap().claims;
-    // The clock walks to the last epoch's end in two commands, none of them in the span: the command at the end finds
-    // all `epochs` of them.
-    book.h.advance_to(config.epoch_end(0) - 1);
-    book.apply(Command::Tick);
-    book.h.advance_to(config.epoch_end(epochs - 1));
+    let (mut book, holders, claims) = accrual_book(epochs);
     let (mut commands, mut slowest, mut emitted) = (0, 0, Vec::new());
     loop {
         let (events, us) = timed(|| book.apply(Command::Tick));
@@ -142,4 +160,23 @@ fn accrual_after(name: &str, epochs: u64) {
     assert_eq!(book.h.engine.notes().unwrap().accrued_epochs, epochs);
     assert!(book.h.engine.notes().unwrap().claims > claims, "the coupon is added to the claims");
     report(name, slowest, &emitted, &format!("holders={holders} epochs={epochs} commands={commands}"));
+}
+
+/// The book where every account holds notes, its clock at the end of the `epochs`th epoch by two commands, none in the
+/// span, so the command there finds all `epochs` of them: the book, its holders and their claims.
+fn accrual_book(epochs: u64) -> (Book, usize, Fixed) {
+    let mix = Mix {
+        origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
+        note_holders: true,
+        ..Mix::proposal(accounts())
+    };
+    let mut book = build(&mix, NAMED);
+    let holders = accounts() - book.named_total();
+    let config = book.h.engine.staking().expect("staking is initialised").config;
+    assert_eq!(book.h.engine.notes().expect("notes are initialised").holdings().len(), holders);
+    let claims = book.h.engine.notes().unwrap().claims;
+    book.h.advance_to(config.epoch_end(0) - 1);
+    book.apply(Command::Tick);
+    book.h.advance_to(config.epoch_end(epochs - 1));
+    (book, holders, claims)
 }

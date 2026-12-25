@@ -30,8 +30,9 @@ pub enum ReadMode {
 pub struct Read {
     pub collection: &'static str,
     pub mode: ReadMode,
-    /// The key a key read named, as JSON, or for a queue the place of the entry a read reached, which tells the unit's
-    /// reads of the queue apart and is not the entry's leaf index.
+    /// The key a key read named, or a walk's next member reached (`TrackedMap::next_after`), as JSON, or for a queue
+    /// the place of the entry a read reached, which tells the unit's reads of the queue apart and is not the entry's
+    /// leaf index.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The entries the read covered: one for a key, first or last, none for a length, every one for an iteration.

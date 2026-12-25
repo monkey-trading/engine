@@ -8,7 +8,7 @@
 use std::borrow::Borrow;
 use std::collections::btree_map::{Entry, IterMut};
 use std::collections::{BTreeMap, BTreeSet, btree_map, btree_set};
-use std::ops::{Deref, Index, RangeBounds};
+use std::ops::{Bound, Deref, Index, RangeBounds};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -303,6 +303,14 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         let found = self.map.range(range).next_back();
         self.reads.record(ReadMode::Iteration, || found.and_then(|(key, _)| key_of(key)), usize::from(found.is_some()));
         found
+    }
+
+    /// The entry with the least key after `cursor`, or the first with none: a walk's next member, recorded as an
+    /// iteration over that entry alone, with its key.
+    pub fn next_after(&self, cursor: Option<&K>) -> Option<(&K, &V)> {
+        let next = self.map.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded)).next();
+        self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
+        next
     }
 
     /// How many entries the map holds.

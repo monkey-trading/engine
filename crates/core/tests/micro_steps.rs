@@ -12,12 +12,11 @@ use std::path::Path;
 
 use common::batch::{legs, multi_order};
 use common::emissions::{funded, next_period, round_trip};
-use common::micro::{Stepped, entry_digest, step_through};
+use common::micro::{Stepped, replay_both_ways, replayed, step_through};
 use common::notes::{governed, holder, redeem, set_terms, subscribe, terms};
 use common::portfolio::{genesis_with_grid, pairs, params_with};
 use common::weekend::{client, genesis_listing, globex};
 use common::{BTC, ETH, Harness, acct, f};
-use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::machine::{CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Phase, ReadMode, StepError, UnitReads};
@@ -376,30 +375,6 @@ fn no_engine_code_rewrites_events_outside_a_declared_buffer() {
 
 /// A named change to a continuation's JSON encoding.
 type Edit<'a> = (&'a str, &'a dyn Fn(&mut serde_json::Value));
-
-/// Replays `log` whole and unit by unit on fresh engines, each unit from the continuation's encoding on an engine
-/// whose transient fields were dropped and rebuilt, checking each command's events, root and entry digest agree.
-/// Returns each command's units.
-fn replay_both_ways(log: &[Sequenced]) -> Vec<Stepped> {
-    let (mut whole, mut stepped) = (Engine::new(), Engine::new());
-    log.iter()
-        .map(|sequenced| {
-            let events = whole.apply(sequenced).expect("in sequence");
-            let units = step_through(&mut stepped, sequenced, None, true, true);
-            assert_eq!(units.events, events, "seq {}", sequenced.seq);
-            assert_eq!(stepped.state_root(), whole.state_root(), "seq {}", sequenced.seq);
-            assert_eq!(units.digest, entry_digest(sequenced, &events, None, true), "seq {}", sequenced.seq);
-            units
-        })
-        .collect()
-}
-
-/// A fresh engine with `log` applied.
-fn replayed(log: &[Sequenced]) -> Engine {
-    let mut engine = Engine::new();
-    log.iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("in sequence")));
-    engine
-}
 
 /// The latest version's book with ten crypto markets listed and priced at 100, eight of them as BTC is listed, and
 /// client 1 funded.

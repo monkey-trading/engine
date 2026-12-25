@@ -7,7 +7,10 @@
 //! `LAUNCH bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar, but for
 //! `mass_binary_settlement`, which the engine splits across commands and CI holds to the bar itself,
 //! scaled to the runner and run once more when it breaks it (`common::rerun`), except an activation and the
-//! first price after a relisting, which the owner accepted above it (#904) and which are only reported. Run in a quiet CPU window:
+//! first price after a relisting, which the owner accepted above it (#904) and which are only reported. The `_units`
+//! cases run the staking epoch close, the notes' accrual and the first binary settlement `Tick` unit by unit, as a
+//! replay dispute dissects them, holding each unit of their walks to every listed market and `UNIT_READS` entries of
+//! reads. Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement).

@@ -12,6 +12,7 @@
 //!    show.
 //! 5. A redemption queued through the API is paid after its 28-day notice at a note's value then.
 //! 6. The public log replays to the same notes and root.
+//! 7. `engine replay --micro-steps` replays it unit by unit to the same events, digests and roots.
 
 use engine_core::command::{AdminCommand, NotesRequest};
 use engine_core::eip712::{notes_redemption_hash, notes_subscription_hash};
@@ -184,6 +185,10 @@ async fn dev_scenario_senior_notes_open_by_vote_accrue_ahead_of_stakers_write_do
     };
     let live = node.state.query(state).await.unwrap();
     assert_eq!(state(&replayed.engine), live);
+
+    // 7. `engine replay --micro-steps` runs every command again unit by unit, each accrual one holding a unit, to its
+    //    events, digest and roots.
+    crate::micro_steps::replay_scenario(&node.dir).expect("every command replays unit by unit");
 }
 
 /// Has the staking mirror pass the end of the epoch now falls in, at that time, closing every epoch due in turn; the
