@@ -1,8 +1,10 @@
-//! Every scan of the pending corporate actions walks them all, a command that finds none due included: the timeline's
-//! discovery of the next boundary and of the actions due at it, scheduling's check against the actions pending and a
-//! price's check for a pending split, each an iteration over every action the remaining-state leaf counts; and none of
-//! them reads a holder's leaf, which only a capture, a payment and an action's removal touch, each reading only its
-//! own action's.
+//! Every scan of the pending corporate actions walks them all, a command that finds none due included: the timeline
+//! reads each in turn for the next boundary and the actions due at it, one a unit, and scheduling's check against the
+//! actions pending and a price's check for a pending split each iterate every action the remaining-state leaf counts;
+//! and none of them reads a holder's leaf, which only a capture, a payment and an action's removal touch, each reading
+//! only its own action's, one holder at a time.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
@@ -16,6 +18,9 @@ use crate::support::{
     DAY_MS, PRICE, capture_at, decoded, dividend, ex_open, friday_close, genesis, holders, next_ex_open,
     next_friday_close, schedule, split,
 };
+
+/// The three actions `three_pending` schedules.
+const ALL: [&str; 3] = ["monday", "next-cash", "next-split"];
 
 /// A log at the latest version with two AAPL holders and three actions pending, none of them due: a dividend going ex
 /// on Monday, and a dividend and a split together the week after.
@@ -34,7 +39,8 @@ fn a_command_that_finds_none_due_walks_all_three_pending_actions() {
     let mut h = three_pending();
     h.advance(60_000);
     let reads = reads_of(&mut h, Command::Tick);
-    assert!(walked(&reads, Phase::Timeline, 3), "the timeline's discovery walks every action: {reads:#?}");
+    assert!(read_in_turn(&reads, &ALL), "the timeline reads every action, one a unit: {reads:#?}");
+    assert!(!reads.iter().any(|(_, read)| read.collection == "corporate_holdings"), "{reads:#?}");
 
     // A price checks the actions for a split pending on its market, and finds none due.
     let quotes = (0..2)
@@ -87,7 +93,7 @@ fn the_boundary_that_captures_walks_every_action_and_writes_only_its_own_holders
     let mut h = three_pending();
     h.advance_to(friday_close());
     let reads = reads_of(&mut h, Command::Tick);
-    assert!(walked(&reads, Phase::Timeline, 3), "{reads:#?}");
+    assert!(read_in_turn(&reads, &ALL), "{reads:#?}");
     let written: Vec<_> = reads
         .iter()
         .filter(|(_, read)| read.collection == "corporate_holdings" && read.mode == ReadMode::Key)
@@ -117,25 +123,24 @@ fn the_boundary_that_captures_walks_every_action_and_writes_only_its_own_holders
         (scheduling, Phase::Dispatch),
     ] {
         let reads = reads_of(&mut h, command);
-        assert!(walked(&reads, phase, 3), "{phase:?}: {reads:#?}");
+        let covered = if phase == Phase::Timeline { read_in_turn(&reads, &ALL) } else { walked(&reads, phase, 3) };
+        assert!(covered, "{phase:?}: {reads:#?}");
         assert!(!reads.iter().any(|(_, read)| read.collection == "corporate_holdings"), "{reads:#?}");
     }
     assert_eq!(h.engine.captured_quantities("monday").len(), 2);
-    // The open pays the captured holders from their leaves, read as the action's range of them.
+    // The open pays the captured holders from their leaves, each read alone.
     h.advance_to(ex_open());
-    let ranges = holder_ranges(&reads_of(&mut h, Command::Tick));
-    assert!(!ranges.is_empty() && ranges.iter().all(|range| *range == ("\"monday\"".into(), 2)), "{ranges:?}");
+    let held = holder_reads(&reads_of(&mut h, Command::Tick));
+    assert!(held.keys().eq(["monday"]) && held["monday"].len() == 2, "{held:?}");
     assert_eq!(h.engine.corporate_actions().len(), 3);
 
     // The next close captures the dividend's and the split's holders together, and at the open each action's reads of
     // its holders cover its own two, the other's two in their leaves beside them.
     capture_at(&mut h, next_friday_close(), 2);
     h.advance_to(next_ex_open());
-    let ranges = holder_ranges(&reads_of(&mut h, Command::Tick));
-    for id in ["next-cash", "next-split"] {
-        assert!(ranges.contains(&(format!("\"{id}\""), 2)), "{id}: {ranges:?}");
-    }
-    assert!(ranges.iter().all(|(_, entries)| *entries == 2), "{ranges:?}");
+    let held = holder_reads(&reads_of(&mut h, Command::Tick));
+    assert!(held.keys().eq(["next-cash", "next-split"]), "{held:?}");
+    assert!(held.values().all(|accounts| accounts.len() == 2), "{held:?}");
     assert!(h.engine.corporate_actions().keys().eq(["later"]));
 }
 
@@ -161,11 +166,28 @@ fn reads_of(h: &mut Harness, command: Command) -> Vec<(Phase, Read)> {
     reads
 }
 
-/// Each iteration of the holders' leaves among `reads`: the group it covered and how many entries.
-fn holder_ranges(reads: &[(Phase, Read)]) -> Vec<(String, u64)> {
-    let ranges = reads.iter().filter(|(_, read)| read.collection == "corporate_holdings");
-    let ranges = ranges.filter(|(_, read)| read.mode == ReadMode::Iteration);
-    ranges.map(|(_, read)| (read.key.clone().expect("an action's group"), read.entries)).collect()
+/// The holders whose leaves `reads` iterate, by action: each iteration covers one leaf, which it names.
+fn holder_reads(reads: &[(Phase, Read)]) -> BTreeMap<String, BTreeSet<String>> {
+    let iterations = reads.iter().filter(|(_, read)| read.collection == "corporate_holdings");
+    let iterations = iterations.filter(|(_, read)| read.mode == ReadMode::Iteration);
+    let mut held: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (_, read) in iterations.filter(|(_, read)| read.entries > 0) {
+        assert_eq!(read.entries, 1, "a holder is read alone: {read:?}");
+        let key = read.key.as_deref().expect("the leaf it read");
+        let (id, account): (String, String) = serde_json::from_str(key).expect("an action and an account");
+        held.entry(id).or_default().insert(account);
+    }
+    held
+}
+
+/// Whether the timeline read each action of `ids`, each alone, and no wider walk of the actions.
+fn read_in_turn(reads: &[(Phase, Read)], ids: &[&str]) -> bool {
+    let timeline = reads.iter().filter(|(at, read)| {
+        *at == Phase::Timeline && read.collection == "corporate_actions" && read.mode == ReadMode::Iteration
+    });
+    let named: BTreeSet<&str> = timeline.clone().filter_map(|(_, read)| read.key.as_deref()).collect();
+    timeline.clone().all(|(_, read)| read.entries <= 1)
+        && ids.iter().all(|id| named.contains(format!("\"{id}\"").as_str()))
 }
 
 /// Whether a unit of `phase` walked every one of `pending` corporate actions.

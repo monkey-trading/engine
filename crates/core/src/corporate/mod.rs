@@ -4,15 +4,22 @@
 
 mod bounds;
 pub use bounds::*;
+mod boundary;
+pub(crate) use boundary::{Boundary, BoundaryStage};
 mod calendar;
 use crate::corporate::calendar::validate_boundaries;
+mod capture;
+pub(crate) use capture::CaptureWalk;
 mod cash;
+pub(crate) use cash::{DividendStage, DividendWalk};
 mod holdings;
 pub(crate) use holdings::SnapshotSplit;
 pub(crate) use holdings::encoding as holdings_encoding;
 pub(crate) use holdings::holders_of;
 mod split;
+pub(crate) use split::{SplitStage, SplitWalk};
 mod timeline;
+pub(crate) use timeline::{Timeline, TimelineStage};
 
 use std::collections::{BTreeMap, btree_map};
 

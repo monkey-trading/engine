@@ -32,11 +32,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::account::{Account, Position};
-use crate::closeout::{CloseoutWalk, Site};
 use crate::engine::{Engine, MarketState};
-use crate::event::Events;
 use crate::fixed::Rounding;
-use crate::machine::work::Task;
 use crate::portfolio::{Basis, CloseoutContext, at_mark};
 use crate::types::{AccountId, MarketId, Millis};
 use crate::volume_tier::TierMargin;
@@ -187,21 +184,25 @@ impl Engine {
         self.markets.values().filter_map(|market| market.weekend.map(|gap| gap.boundary())).min()
     }
 
-    /// At `at`: first the start of the weekend gap of each market whose gap starts then and has not
-    /// been closed out, where each account holding one of them whose equity at its marks is below its
-    /// margin requirement with the weekend margins that apply then is closed out on those markets,
-    /// largest loser first, at their marks, until it meets it; then the reopening of each market whose
-    /// closed-out gap ends then, which moves its gap on (`Engine::move_weekend_gap_on`).
-    pub(crate) fn run_weekend_boundaries(&mut self, at: Millis, events: &mut Events) {
-        let due = |closed_out: bool| -> BTreeSet<MarketId> {
-            self.markets
-                .iter()
-                .filter(|(_, market)| market.weekend.is_some_and(|g| g.closed_out == closed_out && g.boundary() == at))
-                .map(|(id, _)| *id)
-                .collect()
-        };
-        let (closing, reopening) = (due(false), due(true));
-        self.weekend_close_outs(&closing, at, events);
+    /// The markets whose weekend boundary is `at`: with `closed_out` false, those whose gap starts then and has not
+    /// been closed out, where each account holding one of them whose equity at its marks is below its margin
+    /// requirement with the weekend margins that apply then is closed out on those markets, largest loser first, at
+    /// their marks, until it meets it, then settles any bad debt, from `V81`, while a grid applies, step by step under
+    /// portfolio margin in its weekend context (`closeout::CloseOut`); with it true, those reopening from a
+    /// closed-out gap then.
+    pub(crate) fn weekend_boundaries_at(&self, at: Millis, closed_out: bool) -> BTreeSet<MarketId> {
+        self.markets
+            .iter()
+            .filter(|(_, market)| market.weekend.is_some_and(|g| g.closed_out == closed_out && g.boundary() == at))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Ends the weekend boundaries at `at` once its gaps' close-outs have run: marks each gap starting then closed out,
+    /// then moves each market reopening then from a closed-out gap on to its next (`Engine::move_weekend_gap_on`).
+    /// Close-outs move no gap, so both are the markets they were before them.
+    pub(crate) fn end_weekend_boundaries(&mut self, at: Millis) {
+        let (closing, reopening) = (self.weekend_boundaries_at(at, false), self.weekend_boundaries_at(at, true));
         for market in closing {
             let gap = self.markets.get_mut(&market).expect("listed").weekend.as_mut().expect("selected above");
             gap.closed_out = true;
@@ -209,16 +210,6 @@ impl Engine {
         for market in reopening {
             self.move_weekend_gap_on(market, at);
         }
-    }
-
-    /// Closes out, at `at`, each account holding a market in `closing` whose equity is below its requirement with the
-    /// weekend margins that apply then, largest loser first, at their marks, until it meets it, then settles any bad
-    /// debt; from `V81`, while a grid applies, step by step under portfolio margin in its weekend context
-    /// (`closeout::CloseOut`). The close-out index names them (`Engine::weekend_closeout_accounts`), so the holders
-    /// it shows meeting that requirement are not valued.
-    fn weekend_close_outs(&mut self, closing: &BTreeSet<MarketId>, at: Millis, events: &mut Events) {
-        let site = Site::Weekend { at, closing: closing.clone() };
-        self.run_task(Task::Closeouts(CloseoutWalk::new(site)), events);
     }
 
     /// Whether a weekend gap's close-out of `account` over `closing` at `at` would close anything,

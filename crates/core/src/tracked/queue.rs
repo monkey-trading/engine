@@ -3,7 +3,6 @@
 //! queue's owner records them for the root.
 
 use std::collections::VecDeque;
-use std::collections::vec_deque::Iter;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 
 use serde::{Deserialize, Serialize};
@@ -99,13 +98,6 @@ impl<T: Slot> TrackedQueue<T> {
     pub fn len(&self) -> usize {
         self.reads.record(ReadMode::Len, || None, 0);
         self.queue.len()
-    }
-
-    /// Every entry, front to back.
-    pub fn iter(&self) -> Iter<'_, T> {
-        self.reads.record(ReadMode::Iteration, || None, self.queue.len());
-        self.require_whole();
-        self.queue.iter()
     }
 
     /// Takes the entry at the front.

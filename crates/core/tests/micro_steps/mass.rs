@@ -110,7 +110,7 @@ fn stress_change_reads(accounts: usize) -> u64 {
 }
 
 /// Runs `cmd` on `book` unit by unit, from INIT to HALT, and returns the most entries one unit read and its events.
-fn largest_read(book: &mut Book, cmd: Command) -> (u64, Vec<Event>) {
+pub(crate) fn largest_read(book: &mut Book, cmd: Command) -> (u64, Vec<Event>) {
     let sequenced = Sequenced { seq: book.h.engine.last_seq().map_or(0, |seq| seq + 1), ts: book.h.ts, cmd };
     let input = CommandInput::new(sequenced.clone(), None);
     let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);

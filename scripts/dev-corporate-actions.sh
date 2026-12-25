@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Signed localhost TLS/API scenario with deterministic venue time and isolated temporary state, then the corporate
+# Signed localhost TLS/API scenario with deterministic venue time and isolated temporary state, whose log replays
+# unit by unit, as a replay dispute dissects each command, to its events, digests and roots, then the corporate
 # snapshots per holder on 2,000 holders, with the activation between a capture and its open replayed unit by unit.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

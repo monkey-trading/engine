@@ -153,7 +153,7 @@ impl Engine {
         // A phase runs its nested walks only from the version it runs them at.
         let runs_walks = match continuation.program.phase() {
             Phase::Prices => self.protocol_version >= ProtocolVersion::V12,
-            Phase::CorporateTail => self.protocol_version >= ProtocolVersion::V23,
+            Phase::Timeline | Phase::CorporateTail => self.protocol_version >= ProtocolVersion::V23,
             _ => true,
         };
         let work = &continuation.program.work;

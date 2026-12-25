@@ -10,8 +10,9 @@
 #   6. on the launch book of 3,000 accounts, a fifth of BTC-USD's holders below their close-out level, one price a
 #      tenth down replays whole and unit by unit, each unit from its continuation's encoding, to the same events,
 #      root and entry digest, its close-outs one position a unit, printing its units and largest read.
-# The levels, trailing-stop, guaranteed-stop, portfolio-margin, multi-leg and toxicity scenarios
-# (`scripts/dev-position-levels.sh` and the others) each replay their node's log unit by unit too.
+# The levels, trailing-stop, guaranteed-stop, portfolio-margin, multi-leg, toxicity, corporate-action, weekend
+# margin and volume benefits scenarios (`scripts/dev-position-levels.sh` and the others) each replay their node's log
+# unit by unit too.
 # Passes with `PASS: every command replays unit by unit to its events, digest and roots, and claims agree`, then
 # `CRASH accounts=3000 ...`.
 set -euo pipefail

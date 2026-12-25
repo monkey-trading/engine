@@ -159,6 +159,7 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
     // root it replays to.
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let live = node
         .state

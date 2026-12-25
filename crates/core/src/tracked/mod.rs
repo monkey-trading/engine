@@ -355,6 +355,17 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         next
     }
 
+    /// The first entry in `range`, a group of the map's keys: a walk's next member within the group, recorded as an
+    /// iteration over that entry alone, with its key.
+    pub(crate) fn first_in<T: Ord + ?Sized, R: RangeBounds<T>>(&self, range: R) -> Option<(&K, &V)>
+    where
+        K: Borrow<T>,
+    {
+        let next = self.map.range(range).next();
+        self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
+        next
+    }
+
     /// How many entries the map holds.
     pub fn len(&self) -> usize {
         self.reads.record(ReadMode::Len, || None, 0);

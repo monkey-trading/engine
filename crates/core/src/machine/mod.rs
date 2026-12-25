@@ -22,6 +22,7 @@ mod program;
 mod reads;
 mod stream;
 mod walks;
+mod timeline;
 pub(crate) mod work;
 pub use crate::admin::activation::MigrationStep;
 pub use classes::{TransientClass, classify_transients};

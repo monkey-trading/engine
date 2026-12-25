@@ -100,6 +100,20 @@ pub fn step_through(
     stepped
 }
 
+/// Applies `command` to `h` whole and, from a copy of the engine decoded from its encoding, unit by unit, each unit on
+/// an engine whose transient fields were dropped and rebuilt, and checks both give the same events and root: the
+/// events.
+pub fn cmd_both_ways(h: &mut crate::common::Harness, command: engine_core::command::Command) -> Vec<Event> {
+    let mut stepped: Engine =
+        serde_json::from_slice(&serde_json::to_vec(&h.engine).expect("encodes")).expect("decodes");
+    let events = h.cmd(command);
+    let sequenced = h.log.last().expect("applied").clone();
+    let units = step_through(&mut stepped, &sequenced, None, true, true);
+    assert_eq!(units.events, events, "seq {}", sequenced.seq);
+    assert_eq!(stepped.state_root(), h.engine.state_root(), "seq {}", sequenced.seq);
+    events
+}
+
 /// The entries the largest unit of `stepped` read, collection by collection, and its phase: for a failure's message.
 pub fn largest_by_collection(stepped: &Stepped) -> String {
     let Some((phase, reads)) = &stepped.largest else { return "no unit read anything".into() };

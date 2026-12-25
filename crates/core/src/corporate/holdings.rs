@@ -8,14 +8,13 @@
 //! action it has yet to finish keeps the rest of its snapshot in its own leaf.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Bound::{Excluded, Unbounded};
+use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::Engine;
-use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
 /// While `V118`'s activation splits the snapshots captured before it: the action whose snapshot it splits next.
@@ -61,31 +60,35 @@ impl Engine {
         (*self.corporate_actions).keys().filter(|id| !self.holders_given(id)).cloned().collect()
     }
 
-    /// Captures `holdings`, each holder's quantity, for action `id`: from `V118` each in a leaf of its own, with the
-    /// count in the action's leaf, and before it as the action's snapshot.
-    pub(super) fn capture_holdings(&mut self, id: &str, holdings: BTreeMap<AccountId, Fixed>) {
-        let per_holder = self.protocol_version >= ProtocolVersion::V118;
-        let pending = self.corporate_actions.get_mut(&id.to_owned()).expect("a capture is of a pending action");
-        if !per_holder {
-            pending.quantities = Some(holdings);
-            return;
-        }
-        pending.holders = Some(holdings.len() as u64);
-        for (account, quantity) in holdings {
-            self.corporate_holdings.insert((id.to_owned(), account), quantity);
-        }
+    /// The first holding of action `id` after `after`'s, or its first, under either layout: a walk's next holder,
+    /// recorded as one read.
+    pub(super) fn next_holding(&self, id: &str, after: Option<AccountId>) -> Option<(AccountId, Fixed)> {
+        let pending = self.corporate_actions.get(id)?;
+        let from = after.map_or(Unbounded, Excluded);
+        let snapshot = pending.quantities.as_ref().and_then(|held| held.range((from, Unbounded)).next());
+        let first = (id.to_owned(), AccountId([0; 20]));
+        let from = after.map_or(Included(first), |account| Excluded((id.to_owned(), account)));
+        let relaid = pending
+            .holders
+            .and_then(|_| self.corporate_holdings.first_in((from, Included((id.to_owned(), AccountId([0xff; 20]))))));
+        let snapshot = snapshot.map(|(account, quantity)| (*account, *quantity));
+        let relaid = relaid.map(|((_, account), quantity)| (*account, *quantity));
+        snapshot.into_iter().chain(relaid).min_by_key(|(account, _)| *account)
     }
 
-    /// Removes action `id`, once it has applied or a dividend has failed, with its holders' leaves.
-    pub(super) fn forget_corporate_action(&mut self, id: &str) {
-        let removed = self.corporate_actions.remove(&id.to_owned());
-        if let Some(holders) = removed.and_then(|pending| pending.holders) {
-            let in_leaves = self.corporate_holdings.counted_range(id, holders, holdings_of(id));
-            let keys: Vec<_> = in_leaves.map(|(key, _)| key.clone()).collect();
-            for key in keys {
-                self.corporate_holdings.remove(&key);
-            }
+    /// Removes action `id`'s first holding, under either layout, and returns it.
+    pub(super) fn take_holding(&mut self, id: &str) -> Option<(AccountId, Fixed)> {
+        let (account, quantity) = self.next_holding(id, None)?;
+        let id = id.to_owned();
+        let in_snapshot =
+            self.corporate_actions[&id].quantities.as_ref().is_some_and(|held| held.contains_key(&account));
+        if in_snapshot {
+            let pending = self.corporate_actions.get_mut(&id).expect("read above");
+            pending.quantities.as_mut().expect("read above").remove(&account);
+        } else {
+            self.corporate_holdings.remove(&(id, account));
         }
+        Some((account, quantity))
     }
 
     /// At `V118`'s activation: starts splitting the snapshots captured before it into per-holder leaves, one holder a
@@ -185,6 +188,7 @@ pub(crate) mod encoding {
 mod tests {
     use super::*;
     use crate::corporate::{Adjustment, CorporateAction, CorporateEntitlement};
+    use crate::protocol::ProtocolVersion;
 
     /// A snapshot as a test writes it: each holder's address byte and whole quantity, or none before a capture.
     type Snapshot<'a> = Option<&'a [(u8, i64)]>;

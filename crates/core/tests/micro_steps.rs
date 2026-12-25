@@ -6,12 +6,19 @@
 #[path = "micro_steps/admin.rs"]
 mod admin;
 mod common;
+#[path = "micro_steps/corporate.rs"]
+mod corporate;
 #[path = "micro_steps/mass.rs"]
 mod mass;
 #[path = "withdrawals/setup.rs"]
 mod setup;
+#[allow(dead_code)]
+#[path = "corporate_snapshots/support.rs"]
+mod snapshots;
 #[path = "micro_steps/tampered.rs"]
 mod tampered;
+#[path = "micro_steps/timeline_mass.rs"]
+mod timeline_mass;
 #[path = "micro_steps/walks.rs"]
 mod walks;
 
