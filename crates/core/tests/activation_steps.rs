@@ -199,7 +199,8 @@ fn the_v115_activation_starts_the_sessions_refresh_where_none_has() {
 /// A forged continuation of an activation from `V51` to `V76` that resumes at the end of `V60`'s walk of the markets,
 /// skipping `V52`'s, which writes the launch bands `V76`'s walk reads, is refused before it changes anything. It is the
 /// reference log's `V52` activation stopped inside its walk of the markets, given the commitment and the migration of
-/// the later activation.
+/// the later activation and noting the overdue epoch close it runs, as it crosses `V75`, so only the launch bands
+/// refuse it.
 #[test]
 fn a_continuation_that_skipped_the_launch_bands_walk_is_refused() {
     let (mut engine, sequenced) = before_activation(ProtocolVersion::V52);
@@ -218,6 +219,7 @@ fn a_continuation_that_skipped_the_launch_bands_walk_is_refused() {
     let mut forged = serde_json::to_value(&continuation).unwrap();
     forged["input"] = serde_json::to_value(later_input.commitment()).unwrap();
     forged["read"] = later_input.chunks().into();
+    forged["program"]["locals"]["staking_activation"] = true.into();
     forged["migration"] =
         serde_json::json!({ "from": "v51", "to": "v76", "step": "weekend_closes", "member": { "market": last } });
     let forged = Continuation::decode(&serde_json::to_vec(&forged).unwrap()).expect("it decodes");
