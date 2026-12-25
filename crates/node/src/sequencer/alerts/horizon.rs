@@ -3,7 +3,7 @@
 //! at it, and Critical `trace_horizon_stalled` for a catch-up no later command moves past, a first boundary that
 //! alone reached it or a `Tick` refused at it, at which sequencing halts until a release raises the horizon.
 
-use engine_core::command::Sequenced;
+use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
 use tracing::{error, warn};
 
@@ -35,7 +35,7 @@ impl Sequencer {
             return;
         };
         let kind = command_kind(sequenced);
-        let tick = matches!(sequenced.cmd, engine_core::command::Command::Tick);
+        let tick = matches!(sequenced.cmd, Command::Tick);
         if boundary.is_none() && !tick {
             error!(
                 alert = "trace_horizon_refused",

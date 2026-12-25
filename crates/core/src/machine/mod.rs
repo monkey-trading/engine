@@ -363,22 +363,27 @@ impl Continuation {
         let walk = self.program.locals.timeline.as_ref();
         let started = walk.map_or(0, |walk| walk.started);
         let walk_fits = walk.is_none_or(|walk| {
-            frame.phase >= Phase::Timeline && walk.started >= 1 && walk.walked <= walk.started && walk.first.is_some()
+            frame.phase >= Phase::Timeline
+                && walk.started >= 1
+                && walk.started < u64::MAX / 2
+                && walk.walked <= walk.started
+                && walk.first.is_some()
+                && (!walk.between || frame.phase == Phase::Timeline)
         });
         let guard = self.guard.as_ref();
         let fired = guard.is_some_and(|guard| guard.fired);
         let defer_fits = self.program.locals.defer_at.is_none_or(|at| {
-            (frame.phase == Phase::Timeline && fired && at == started + 1) || frame.phase == Phase::Finish
+            (frame.phase == Phase::Timeline && fired && started.checked_add(1) == Some(at))
+                || frame.phase == Phase::Finish
         });
         let guard_fits = guard.is_none_or(|guard| {
-            // The latest boundary's point is the start of the boundary the timeline last started, until it fires.
-            let boundary_fits = guard.boundary.as_ref().map_or(started < 2 || guard.fired, |point| {
+            // The latest boundary's point is the start of a boundary the timeline has reached, until it fires.
+            let boundary_fits = guard.boundary.as_ref().is_none_or(|point| {
                 point.well_formed(Phase::Timeline)
                     && digest_fits(&point.digest)
                     && point.program.locals.emission.is_none()
                     && point.program.locals.stress.is_none()
-                    && (guard.fired
-                        || point.program.locals.timeline.as_ref().map(|walk| walk.started + 1) == Some(started))
+                    && (guard.fired || point.started() <= started)
             });
             frame.phase > Phase::Begin
                 && guard.init.well_formed(Phase::Begin)
@@ -398,6 +403,14 @@ impl Continuation {
             && guard_fits
             && (self.halted.is_none() || frame.phase == Phase::Finish)
     }
+}
+
+/// What a unit did, or for `apply`'s count, where it stopped.
+pub(crate) enum Unit {
+    /// The unit ran, leaving the continuation after it.
+    Ran(Continuation, UnitReport),
+    /// The guard is due here: the count stops, with the verdict the return would take.
+    Due(Continuation, horizon::Verdict),
 }
 
 /// What a dispute posts at a step: the state root and the continuation's hash.
@@ -433,6 +446,10 @@ pub enum StepError {
     Malformed,
     #[error("the unit returns to a horizon restore point at which no state was kept")]
     Unrestorable,
+    #[error("the next unit returns to no horizon restore point")]
+    NoRestorePoint,
+    #[error("the state given for a horizon restore point is not the one its root commits")]
+    WitnessMismatch,
     #[error(transparent)]
     Sequence(#[from] SequenceError),
 }

@@ -1813,6 +1813,10 @@ an index: load only the rule whose hint matches the current action.
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
   and its log replayed across the change of signer;
+  `dev-trace-horizon.sh`, the dispute's horizon (#1876) on a node's sequencer built with `short-horizon` (2^9 units,
+  2^5 kept): clients hold BTC-USD and a quiet price there fits, the node stops for 400 days and the ticks that catch up
+  are deferred only where their counts reach the horizon less its reserve, a price at the end applies undeferred, and
+  a restart and the log's replay reach the same root (`sequencer/tests/trace_horizon.rs`);
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous
@@ -2044,7 +2048,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2639,6 +2643,9 @@ Run from the repo root:
   parts' callers, head poster, rule and member links with handovers modelled by moving the keys)
 - Minute-scale liveness dev scenario: `./scripts/dev-liveness.sh` (Anvil, Forge and installed Soldeer
   dependencies; about thirty minutes of wall time; CI runs it in the `dev-daily-rotation` job)
+- Trace horizon dev scenario, development builds only: `./scripts/dev-trace-horizon.sh` (needs only Cargo; runs
+  `cargo test -p engine-node --features short-horizon --lib sequencer::tests::trace_horizon`); the guard's tests under
+  small horizons a test sets: `cargo test -p engine-core --test trace_horizon`
 - Short turns, development builds only: `cargo test -p engine-core --features short-turns --test
   short_turns`, and the node's turn timings with `cargo test -p engine-node --features short-turns --lib
   -- seed_relay::schedule liveness::chain::tests custody::tests::staking the_handover_grace_windows

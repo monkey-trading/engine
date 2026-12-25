@@ -240,7 +240,7 @@ impl Sequencer {
     /// - the log cannot be written
     /// - the engine refuses the sequence, which means this sequencer is broken
     fn stamp_once(&mut self, ts: Millis, cmd: Command) -> anyhow::Result<Stamped> {
-        if self.stopped() {
+        if self.halted() {
             // The common per-command boundary: a rollback that froze sequencing, or a fence that
             // closed, while this request was admitted — mid catch-up, or before its own stamp —
             // refuses here, like an unadmitted stamp, with nothing logged.

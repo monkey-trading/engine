@@ -11,16 +11,18 @@
 //!
 //! The continuation holds the restore points, the root and the continuation's stream, digest, place and filled
 //! accounts at INIT and at the latest boundary's start (`Guard`), and the guard reads only them and the units, so
-//! full and sparse execution decide alike. A unit that would start at the horizon less its reserve is the return:
-//! it restores the point and runs the deferral or the refusal, and the drains and the halt after it fit the
-//! reserve.
+//! full and sparse execution decide alike. A deferral checks the accounts the boundaries before it filled, so a
+//! boundary's point keeps room for that check, `TAIL_UNITS_PER_FILLED_ACCOUNT` units a filled account: the point is
+//! kept only where the units so far leave that room below the horizon less its reserve, and the guard is due that
+//! much earlier while it is the latest. A unit at which the guard is due is the return: it restores the point and
+//! runs the deferral or the refusal, and the drains and the halt after it fit the reserve and the point's room.
 //!
 //! `Engine::apply` counts no unit. A bound from the engine's full state (`bound`) says when a command could take a
 //! sixteenth of the horizon, and only then is the command counted first, unit by unit on a copy of the engine,
-//! and run with the verdict the count gives. A bound short of the actual count by less than sixteen times
-//! changes no outcome, as no command short of a sixteenth of the horizon reaches it; the bound decides what
-//! `apply` spends, never what it does. `Engine::step` likewise keeps the engine's state at a restore point only
-//! where the bound says the room could run out.
+//! and run with the verdict the count gives, so the bound decides what `apply` spends, never what it does.
+//! `Engine::step` keeps the engine's state at a restore point only where the bound says the room could run out,
+//! and `catch_up_pending` asks for `Tick`s first only where it says a deferral could fall, so the bound must never
+//! fall below the actual count, which the tests hold it to.
 
 mod bound;
 
@@ -34,7 +36,7 @@ use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::machine::stream::Stream;
-use crate::machine::{CommandInput, Continuation, EntryDigest, Phase, Program};
+use crate::machine::{CommandInput, Continuation, EntryDigest, Phase, Program, StepError, Unit};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
@@ -44,6 +46,9 @@ pub const TRACE_HORIZON: u64 = if cfg!(feature = "short-horizon") { 1 << 9 } els
 /// The units kept back for a command's end, `R`: 2^12, past the rest of its input (256 chunks under the size cap),
 /// the refusal's event and the halt. A `short-horizon` build keeps 2^5.
 pub const TRACE_RESERVE: u64 = if cfg!(feature = "short-horizon") { 1 << 5 } else { 1 << 12 };
+/// The units a deferral's check of one account a fill touched may take: its close-out of at most 256 positions, a
+/// step each, and of its bets, with the drains of their events.
+pub const TAIL_UNITS_PER_FILLED_ACCOUNT: u64 = 4_096;
 
 /// The horizon an engine runs to: the release's, or one a test sets (`Engine::set_horizon`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +106,9 @@ pub(crate) struct Restore {
     pub(crate) program: Program,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) filled_accounts: BTreeSet<AccountId>,
+    /// The room a deferral from here keeps for checking the filled accounts (`TAIL_UNITS_PER_FILLED_ACCOUNT`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) tail: u64,
 }
 
 /// Where a command whose units reached the horizon less its reserve goes.
@@ -127,60 +135,87 @@ pub(crate) enum Mode {
     Count,
 }
 
+/// Which restore point a state is kept for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Init,
+    Boundary,
+}
+
 impl Restore {
     /// The restore point `continuation` stands at, with `root` the state's root there.
     fn at(continuation: &Continuation, root: B256) -> Self {
+        let filled = continuation.filled_accounts.len() as u64;
         Self {
             root,
             digest: continuation.digest.clone(),
             stream: continuation.stream.clone(),
             program: continuation.program.clone(),
             filled_accounts: continuation.filled_accounts.clone(),
+            tail: filled.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT),
         }
     }
 
-    /// Whether a unit may resume from this point: one frame at `phase`, nothing pending in the stream and, at a
-    /// boundary's start, a timeline past its first boundary and no deferral named yet.
+    /// The boundaries the timeline had started at this point.
+    pub(crate) fn started(&self) -> u64 {
+        self.program.locals.timeline.as_ref().map_or(0, |walk| walk.started)
+    }
+
+    /// Whether a unit may resume from this point: one frame at `phase`, nothing pending in the stream and no
+    /// deferral named yet, and at a boundary's start a timeline stopped before a boundary past its first.
     pub(crate) fn well_formed(&self, phase: Phase) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
-        let started = self.program.locals.timeline.as_ref().map_or(0, |walk| walk.started);
-        frame.phase == phase
+        let walk = self.program.locals.timeline.as_ref();
+        let between = walk.is_some_and(|walk| walk.between && walk.started >= 1);
+        let counted =
+            walk.is_none_or(|walk| walk.started < u64::MAX / 2 && walk.walked <= walk.started && walk.first.is_some());
+        counted
+            && frame.phase == phase
             && frame.cursor.is_none()
             && frame.left == 0
             && self.stream.pending.is_empty()
             && self.program.locals.defer_at.is_none()
-            && (phase != Phase::Timeline || started >= 1)
-            && (phase != Phase::Begin || (started == 0 && self.filled_accounts.is_empty()))
+            && (phase != Phase::Timeline || between)
+            && (phase != Phase::Begin || (walk.is_none() && self.filled_accounts.is_empty()))
+            && self.tail == (self.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT)
     }
 }
 
 impl Continuation {
-    /// Whether the next unit returns to a restore point: the guard is on and has not fired, and the units have
-    /// reached the horizon less its reserve.
-    pub(crate) fn guard_due(&self, horizon: Horizon) -> bool {
-        self.halted.is_none()
-            && self.guard.as_ref().is_some_and(|guard| !guard.fired)
-            && self.units >= horizon.guard_at()
+    /// Whether the command stands at the start of a catch-up boundary past its first: the timeline stopped before
+    /// the boundary it takes next, and nothing waits to be drained.
+    pub(crate) fn at_boundary_start(&self) -> bool {
+        self.program.phase() == Phase::Timeline
+            && self.program.locals.timeline.as_ref().is_some_and(|walk| walk.between)
+            && self.stream.pending.is_empty()
     }
 
-    /// Where the command goes from here, and whether it first returns to the latest boundary's restore point.
-    /// At the start of a boundary past the first, nothing of it has run, so the command defers there in place.
-    /// Inside the latest boundary are its unit and the drains of its events, which follow the unit that ended the
-    /// timeline too.
+    /// Whether the next unit returns to a restore point: the guard is on and has not fired, and the units have
+    /// reached the horizon less its reserve and the room the latest boundary's point keeps.
+    pub(crate) fn guard_due(&self, horizon: Horizon) -> bool {
+        let Some(guard) = self.guard.as_ref().filter(|guard| !guard.fired) else { return false };
+        let room = guard.boundary.as_ref().map_or(0, |point| point.tail);
+        self.halted.is_none() && self.units >= horizon.guard_at().saturating_sub(room)
+    }
+
+    /// Where the command goes from here, and whether it first returns to the latest boundary's restore point. With
+    /// a boundary's point it defers there, in place when it stands there now. With none, a catch-up that reached the
+    /// horizon inside its boundaries, whose units and the drains of their events follow the unit that ended the
+    /// timeline too, or past two or more, is refused naming its first boundary; any other command is refused.
     pub(crate) fn verdict(&self) -> (Verdict, bool) {
         let walk = self.program.locals.timeline.as_ref();
         let started = walk.map_or(0, |walk| walk.started);
-        let phase = self.program.phase();
-        let drained = self.stream.pending.is_empty();
-        if phase == Phase::Timeline && started >= 1 && drained {
-            return (Verdict::Defer { boundary: started + 1 }, false);
+        if let Some(point) = self.guard.as_ref().and_then(|guard| guard.boundary.as_ref()) {
+            let here = self.at_boundary_start() && point.started() == started;
+            return (Verdict::Defer { boundary: point.started() + 1 }, !here);
         }
-        let in_boundary = phase == Phase::Timeline || (Phase::Timeline.next() == Some(phase) && !drained);
+        let phase = self.program.phase();
+        let in_boundary =
+            phase == Phase::Timeline || (Phase::Timeline.next() == Some(phase) && !self.stream.pending.is_empty());
         match started {
             0 => (Verdict::Refuse { boundary: None }, false),
-            1 if in_boundary => (Verdict::Refuse { boundary: walk.and_then(|walk| walk.first) }, false),
-            1 => (Verdict::Refuse { boundary: None }, false),
-            boundary => (Verdict::Defer { boundary }, true),
+            1 if !in_boundary => (Verdict::Refuse { boundary: None }, false),
+            _ => (Verdict::Refuse { boundary: walk.and_then(|walk| walk.first) }, false),
         }
     }
 
@@ -190,6 +225,17 @@ impl Continuation {
         self.stream = point.stream;
         self.program = point.program;
         self.filled_accounts = point.filled_accounts;
+    }
+
+    /// The restore point the next return would take up and the slot its state is kept in: none when it would defer
+    /// where it stands.
+    fn return_point(&self) -> Option<(&Restore, Slot)> {
+        let guard = self.guard.as_ref().filter(|guard| !guard.fired)?;
+        match self.verdict() {
+            (Verdict::Refuse { .. }, _) => Some((&guard.init, Slot::Init)),
+            (Verdict::Defer { .. }, true) => guard.boundary.as_ref().map(|point| (point, Slot::Boundary)),
+            (Verdict::Defer { .. }, false) => None,
+        }
     }
 }
 
@@ -235,18 +281,15 @@ impl Engine {
         let mut copy = self.trace_copy();
         let input = CommandInput::new(sequenced.clone(), None);
         let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
-        loop {
-            if continuation.guard_due(copy.horizon) {
-                return (continuation.units, Some(continuation.verdict().0));
-            }
-            if continuation.halted.is_some() {
-                return (continuation.units, None);
-            }
+        while continuation.halted.is_none() {
             // The copy holds this engine's state, at which `apply` checked the command's seq and stamp: each unit it
             // takes, `apply` takes.
-            continuation =
-                copy.unit(continuation, &input, Mode::Count).expect("the copy takes every unit apply takes").0;
+            match copy.unit(continuation, &input, Mode::Count).expect("the copy takes every unit apply takes") {
+                Unit::Ran(next, _) => continuation = next,
+                Unit::Due(at, verdict) => return (at.units, Some(verdict)),
+            }
         }
+        (continuation.units, None)
     }
 
     /// The refusal of the command at `seq` from its INIT state: the command's seq taken and nothing else changed.
@@ -272,10 +315,16 @@ impl Engine {
         }
     }
 
-    /// At the start of a catch-up boundary past the first, moves the guard's boundary restore point here, keeping
-    /// the state where the bound from here says the room could run out.
+    /// At the start of a catch-up boundary past the first, moves the guard's boundary restore point here where the
+    /// units so far leave the room a deferral from here keeps below the horizon less its reserve, keeping the state
+    /// where the bound from here says the room could run out.
     pub(crate) fn keep_boundary(&mut self, continuation: &mut Continuation, mode: Mode, input: &CommandInput) {
-        if continuation.guard.is_none() {
+        if continuation.guard.as_ref().is_none_or(|guard| guard.fired) {
+            return;
+        }
+        let tail = (continuation.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
+        // Recorded at the guard's threshold or before it, the point's return, its room and the end fit the reserve.
+        if continuation.units.saturating_add(tail) > self.horizon.guard_at() {
             return;
         }
         let point = Restore::at(continuation, self.restore_root(mode));
@@ -287,6 +336,26 @@ impl Engine {
             (mode == Mode::Prove && bound >= self.horizon.guard_at()).then(|| self.encode_state());
     }
 
+    /// Keeps `state`, this engine's encoding at the restore point the next unit of `continuation` returns to, for a
+    /// step resumed on an engine rebuilt from the root alone, which keeps none: the witness of the root the
+    /// continuation holds for the point.
+    /// Error cases:
+    /// - the next return takes up no restore point
+    /// - `state` is not an engine's encoding whose root is the point's
+    pub fn witness_restore(&mut self, continuation: &Continuation, state: &[u8]) -> Result<(), StepError> {
+        let (point, slot) = continuation.return_point().ok_or(StepError::NoRestorePoint)?;
+        let mut witness: Engine = serde_json::from_slice(state).map_err(|_| StepError::WitnessMismatch)?;
+        if B256::from(witness.state_root()) != point.root {
+            return Err(StepError::WitnessMismatch);
+        }
+        let kept = Some(state.to_vec());
+        match slot {
+            Slot::Init => self.restore_states.init = kept,
+            Slot::Boundary => self.restore_states.boundary = kept,
+        }
+        Ok(())
+    }
+
     /// The unit that returns to a restore point: it restores the point the verdict names, then refuses the command,
     /// or names the boundary the timeline's next unit defers it at, after which the command only drains and halts.
     /// Returns how many events the command had released at the point it returned to, and the refusal.
@@ -296,21 +365,16 @@ impl Engine {
         &mut self,
         continuation: &mut Continuation,
         input: &CommandInput,
-    ) -> Result<(Option<u64>, Option<Event>), crate::machine::StepError> {
-        let (verdict, restore) = continuation.verdict();
-        let guard = continuation.guard.as_mut().expect("a guard due is on");
-        guard.fired = true;
-        let point = match verdict {
-            Verdict::Refuse { .. } => Some((guard.init.clone(), self.restore_states.init.take())),
-            Verdict::Defer { .. } if restore => {
-                let point = guard.boundary.clone().expect("a timeline past its first boundary keeps its latest");
-                Some((point, self.restore_states.boundary.take()))
-            }
-            Verdict::Defer { .. } => None,
-        };
+    ) -> Result<(Option<u64>, Option<Event>), StepError> {
+        let (verdict, _) = continuation.verdict();
+        let point = continuation.return_point().map(|(point, slot)| (point.clone(), slot));
         let restored = match point {
-            Some((point, state)) => {
-                let state = state.ok_or(crate::machine::StepError::Unrestorable)?;
+            Some((point, slot)) => {
+                let kept = match slot {
+                    Slot::Init => self.restore_states.init.take(),
+                    Slot::Boundary => self.restore_states.boundary.take(),
+                };
+                let state = kept.ok_or(StepError::Unrestorable)?;
                 self.restore_state(&state);
                 let released = point.stream.events;
                 continuation.resume_from(point);
@@ -318,6 +382,7 @@ impl Engine {
             }
             None => None,
         };
+        continuation.guard.as_mut().expect("a guard due is on").fired = true;
         let refusal = match verdict {
             Verdict::Refuse { boundary } => {
                 let event = self.refuse_trace(continuation.seq, boundary);
@@ -364,6 +429,11 @@ impl Engine {
         copy.horizon = self.horizon;
         copy
     }
+}
+
+/// Whether `n` is zero, for serde.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[cfg(test)]

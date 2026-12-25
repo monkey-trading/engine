@@ -13,10 +13,12 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
-use crate::log::Manifest;
+use crate::log::{LogEntry, Manifest};
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
-use crate::test_support::{Alert, capture_alerts, dev_config, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{
+    Alert, capture_alerts, dev_config, log_entries, sample_around, scratch_dir, sequencer_config,
+};
 
 const START: i64 = 1_792_530_000_000;
 
@@ -60,7 +62,7 @@ fn a_refused_price_pages_and_sequencing_goes_on_while_a_refused_tick_halts_it() 
     let raised = drain(&mut alerts);
     assert!(raised.iter().any(|alert| named(alert, "trace_horizon_near", "WARN")), "{raised:?}");
     assert!(raised.iter().any(|alert| named(alert, "trace_horizon_refused", "ERROR")), "{raised:?}");
-    assert!(!seq.stopped());
+    assert!(!seq.halted());
     assert_eq!(seq.metrics.trace_horizon_stalled.get(), 0);
 
     // A `Tick` refused at the horizon halts sequencing: nothing after it is stamped.
@@ -69,9 +71,18 @@ fn a_refused_price_pages_and_sequencing_goes_on_while_a_refused_tick_halts_it() 
     assert!(matches!(tick[..], [Event::TraceHorizonRefused { boundary: None, .. }]), "{tick:?}");
     let raised = drain(&mut alerts);
     assert!(raised.iter().any(|alert| named(alert, "trace_horizon_stalled", "ERROR")), "{raised:?}");
-    assert!(seq.stopped());
+    assert!(seq.halted() && !seq.stopped(), "the stall halts stamps and leaves the log sealable");
     assert_eq!(seq.metrics.trace_horizon_stalled.get(), 1);
     assert!(seq.sequence(Command::Tick).unwrap().is_none(), "a halted sequencer stamps nothing");
+    // The stall stamps nothing more, yet the log it wrote is still checkpointed, so a release can take it over.
+    let stalled = seq.engine.last_seq();
+    seq.checkpoint().unwrap();
+    seq.flush().unwrap();
+    let checkpointed = log_entries(&dir).iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint.seq),
+        _ => None,
+    });
+    assert_eq!(checkpointed, stalled);
 }
 
 /// The alerts raised so far.

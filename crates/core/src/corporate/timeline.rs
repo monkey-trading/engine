@@ -12,7 +12,7 @@ use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
 
 /// Where the corporate timeline is between a micro-step's units: the boundaries it has started and those the `V33`
-/// bound counts, and when the first was.
+/// bound counts, when the first was, and whether the next unit starts a boundary.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TimelineWalk {
@@ -21,6 +21,9 @@ pub(crate) struct TimelineWalk {
     pub(crate) walked: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) first: Option<Millis>,
+    /// Whether the walk stopped before a boundary it starts next, whose start is a horizon restore point.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) between: bool,
 }
 
 /// How a call of the corporate timeline left it.
@@ -119,11 +122,14 @@ impl Engine {
             if (counts && walk.walked == MAX_CATCH_UP_BOUNDARIES as u64) || defer_at == Some(walk.started + 1) {
                 events.push(Event::CatchUpDeferred { due: at });
                 self.now = target;
+                walk.between = false;
                 return TimelineStep::Deferred;
             }
             if stepping && taken {
+                walk.between = true;
                 return TimelineStep::More;
             }
+            walk.between = false;
             walk.walked += u64::from(counts);
             walk.started += 1;
             walk.first.get_or_insert(at);
@@ -218,6 +224,7 @@ impl Engine {
             }
         }
         self.now = target;
+        walk.between = false;
         self.lapse_stress_floors(events);
         self.lapse_restrictions(events);
         TimelineStep::Done(false)

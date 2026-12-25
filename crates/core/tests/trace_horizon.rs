@@ -9,12 +9,13 @@ mod stall;
 #[path = "trace_horizon/support.rs"]
 mod support;
 
+use common::micro::entry_digest;
 use common::weekend::{client, genesis_at, globex};
 use common::{BTC, Harness};
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::machine::Horizon;
+use engine_core::machine::{CommandInput, Continuation, Horizon, StepError};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{Millis, Side};
 use support::{guarded, horizon_at, price_command, replay, stepped_units, timeline_units};
@@ -44,6 +45,30 @@ fn a_catch_up_defers_at_the_boundary_its_count_reaches_the_horizon_in() {
     assert_eq!(units.events, events);
     assert_eq!(sparse.state_root(), engine.state_root());
     assert_eq!(units.restored, None, "deferred where it stood, with nothing to undo");
+}
+
+#[test]
+fn at_every_unit_full_and_sparse_execution_decide_alike_and_no_trace_passes_the_horizon() {
+    let mut h = traded();
+    h.advance(12 * DAY);
+    for cmd in [Command::Tick, price_command(&h, BTC, "100500").cmd] {
+        let sequenced = Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd };
+        let units = *stepped_units(&[h.log.clone(), vec![sequenced.clone()]].concat()).last().expect("the command");
+        let unguarded = replay(&h.log, Horizon::RELEASE).apply(&sequenced).expect("in sequence");
+        for at in 2..=units {
+            let horizon = horizon_at(at);
+            let mut live = replay(&h.log, horizon);
+            let events = live.apply(&sequenced).expect("in sequence");
+            let mut sparse = replay(&h.log, horizon);
+            let stepped = guarded(&mut sparse, &sequenced);
+            assert_eq!(stepped.events, events, "at {at}");
+            assert_eq!(sparse.state_root(), live.state_root(), "at {at}");
+            assert_eq!(stepped.digest, entry_digest(&sequenced, &events, None, true), "at {at}");
+            assert!(stepped.units <= horizon.units, "at {at}: {} units past {}", stepped.units, horizon.units);
+            // Only the trace that fits, at the horizon whose guard falls at its last unit, gives the unguarded result.
+            assert_eq!(events == unguarded, at == units, "at {at}: {events:?}");
+        }
+    }
 }
 
 #[test]
@@ -94,6 +119,41 @@ fn any_other_command_reaching_the_horizon_is_undone_and_refused() {
     // The next command runs as ever.
     let next = Sequenced { seq: price.seq + 1, ts: price.ts, cmd: Command::Tick };
     assert!(engine.apply(&next).is_ok());
+}
+
+#[test]
+fn a_step_resumed_on_a_rebuilt_engine_takes_the_restore_points_state_held_to_its_root() {
+    let mut h = traded();
+    h.advance(1_000);
+    let price = price_command(&h, BTC, "120000");
+    let units = stepped_units(&[h.log.clone(), vec![price.clone()]].concat());
+    let at = units.last().expect("the price") - 3;
+    let horizon = horizon_at(at);
+    let mut sparse = replay(&h.log, horizon);
+    let init = serde_json::to_vec(&sparse).expect("the engine encodes");
+    let input = CommandInput::new(price.clone(), None);
+    let mut continuation = Continuation::init(price.seq, price.ts, input.commitment(), false);
+    while continuation.units() < at {
+        continuation = sparse.step(continuation, &input).expect("a unit").0;
+    }
+    // An engine rebuilt from the state alone keeps no state at INIT, so the return needs it given.
+    let mut rebuilt: Engine = serde_json::from_slice(&serde_json::to_vec(&sparse).unwrap()).unwrap();
+    rebuilt.rebuild_resting();
+    rebuilt.restore_indexes();
+    rebuilt.set_horizon(horizon);
+    assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
+    let here = serde_json::to_vec(&rebuilt).unwrap();
+    assert_eq!(rebuilt.witness_restore(&continuation, &here), Err(StepError::WitnessMismatch));
+    rebuilt.witness_restore(&continuation, &init).expect("the state at INIT is the root's");
+    let (mut continuation, report) = rebuilt.step(continuation, &input).expect("the return");
+    assert_eq!(report.restored, Some(0));
+    assert_eq!(report.events, vec![Event::TraceHorizonRefused { horizon: horizon.units, boundary: None }]);
+    while continuation.halted().is_none() {
+        continuation = rebuilt.step(continuation, &input).expect("a unit").0;
+    }
+    let mut live = replay(&h.log, horizon);
+    live.apply(&price).expect("in sequence");
+    assert_eq!(rebuilt.state_root(), live.state_root());
 }
 
 #[test]

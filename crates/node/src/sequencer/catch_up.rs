@@ -33,7 +33,7 @@ impl Sequencer {
     /// - the engine defers a command although the catch-up was drained, which means the engine's
     ///   deferral and `Engine::catch_up_pending` disagree
     pub(super) fn stamp(&mut self, ts: Millis, cmd: Command) -> Result<Option<Stamped>> {
-        if self.stopped() {
+        if self.halted() {
             return Ok(None);
         }
         if let Err(reason) = check_command_bytes(&cmd) {
@@ -49,7 +49,7 @@ impl Sequencer {
         if !snapshot && !activation {
             self.drain_catch_up(ts)?;
         }
-        if self.stopped() {
+        if self.halted() {
             // The latch tripped, or the fence closed, while the catch-up drained (a blocked log
             // write, say): refuse the command itself, like an unadmitted stamp.
             return Ok(None);
@@ -57,7 +57,7 @@ impl Sequencer {
         let due = self.engine.mass_event_due(ts) || self.engine.handover_refusal_may_be_due(ts);
         if !snapshot && !activation && carries_reply(&cmd) && due {
             self.stamp_once(ts, Command::Tick)?;
-            if self.stopped() {
+            if self.halted() {
                 return Ok(None);
             }
         }
@@ -68,7 +68,7 @@ impl Sequencer {
             // logged, and answered with its refusal.
             return Ok(Some(events));
         }
-        if self.stopped() {
+        if self.halted() {
             // The latch tripped, or the fence closed, between the request's admission checks and the
             // stamp itself: `stamp_once` refused it, and a refused stamp is never acknowledged as
             // applied.
@@ -91,9 +91,9 @@ impl Sequencer {
     fn drain_catch_up(&mut self, ts: Millis) -> Result<()> {
         let tick_at = if self.last_ts < ts { ts - 1 } else { ts };
         let mut ticks = 0_u64;
-        while self.engine.catch_up_pending(ts) && !self.stopped() {
+        while self.engine.catch_up_pending(ts) && !self.halted() {
             let events = self.stamp_once(tick_at, Command::Tick)?;
-            if self.stopped() {
+            if self.halted() {
                 // The horizon guard stalled the catch-up at this `Tick` (`alerts::horizon`), or sequencing froze.
                 break;
             }

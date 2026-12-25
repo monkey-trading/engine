@@ -8,8 +8,8 @@ use crate::engine::{Engine, SequenceError};
 use crate::event::{Event, Events};
 use crate::machine::horizon::Verdict;
 use crate::machine::{
-    Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, UnitReads,
-    UnitReport,
+    Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, Unit,
+    UnitReads, UnitReport,
 };
 use crate::types::MAX_STAMP_MS;
 
@@ -47,9 +47,9 @@ impl Engine {
     /// root commits, and returns the continuation after it with what the unit did. A unit first puts pending event
     /// bytes into the entry's digest; otherwise it reads an input chunk, runs a unit of the command's phase, or halts.
     /// Every unit but a halted command's moves the continuation on (`units` counts them), so only a step from HALT is
-    /// the identity. From `V115` a unit that would start at the horizon less its reserve returns to a restore point
-    /// (`horizon`) and says so (`UnitReport::restored`). The input is the one the continuation's I commits, so each chunk a unit reads is proven against
-    /// it; a step given one chunk proves it with `verify_chunk`. The engine's derived indexes must be the ones its
+    /// the identity. From `V115` a unit at which the horizon guard is due returns to a restore point (`horizon`) and
+    /// says so (`UnitReport::restored`). The input is the one the continuation's I commits, so each chunk a unit
+    /// reads is proven against it; a step given one chunk proves it with `verify_chunk`. The engine's derived indexes must be the ones its
     /// state gives, as `apply` needs them: after a decode, those `Engine::rebuild_resting` and
     /// `Engine::restore_indexes` rebuild.
     /// Error cases:
@@ -62,10 +62,14 @@ impl Engine {
         continuation: Continuation,
         input: &CommandInput,
     ) -> Result<(Continuation, UnitReport), StepError> {
-        self.unit(continuation, input, Mode::Prove)
+        match self.unit(continuation, input, Mode::Prove)? {
+            Unit::Ran(continuation, report) => Ok((continuation, report)),
+            Unit::Due(..) => unreachable!("a proving unit takes the return itself"),
+        }
     }
 
-    /// Runs one unit as `step` does, proving or, for `apply`'s count, counting (`horizon::Mode`).
+    /// Runs one unit as `step` does, proving, or for `apply`'s count counting (`horizon::Mode`), which stops where
+    /// the guard is due and hands back the verdict there.
     /// Error cases:
     /// - as `step`
     pub(crate) fn unit(
@@ -73,7 +77,7 @@ impl Engine {
         mut continuation: Continuation,
         input: &CommandInput,
         mode: Mode,
-    ) -> Result<(Continuation, UnitReport), StepError> {
+    ) -> Result<Unit, StepError> {
         let sequenced = input.sequenced();
         if input.commitment() != continuation.input
             || (sequenced.seq, sequenced.ts) != (continuation.seq, continuation.ts)
@@ -91,11 +95,18 @@ impl Engine {
                 reads: UnitReads::default(),
                 restored: None,
             };
-            return Ok((continuation, report));
+            return Ok(Unit::Ran(continuation, report));
+        }
+        // At a catch-up boundary's start past the first, the guard's latest restore point moves here where there is
+        // room, before the guard is read.
+        if continuation.at_boundary_start() {
+            self.keep_boundary(&mut continuation, mode, input);
         }
         let report = if continuation.guard_due(self.horizon) {
-            // `apply`'s count stops before the return, so only a proving step takes it.
-            assert_eq!(mode, Mode::Prove, "a count stops where the guard is due");
+            if mode == Mode::Count {
+                let verdict = continuation.verdict().0;
+                return Ok(Unit::Due(continuation, verdict));
+            }
             let (restored, refusal) = self.return_to_restore_point(&mut continuation, input)?;
             let mut report = match refusal {
                 Some(event) => {
@@ -123,16 +134,12 @@ impl Engine {
                         self.check_sequence(sequenced)?;
                         self.open_guard(&mut continuation, mode, input);
                     }
-                    // A timeline resumed takes its next boundary: the guard's latest restore point is its start.
-                    if phase == Phase::Timeline && continuation.program.locals.timeline.is_some() {
-                        self.keep_boundary(&mut continuation, mode, input);
-                    }
                     self.compute(&mut continuation, input, mode)
                 }
             }
         };
         continuation.units += 1;
-        Ok((continuation, report))
+        Ok(Unit::Ran(continuation, report))
     }
 
     /// The claim a dispute posts at `step` of the command `input` holds, from this engine's state before it: the

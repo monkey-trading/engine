@@ -579,21 +579,38 @@ listed there as such. State a version before `V114` wrote within its own rules s
 the remaining-state leaf and every market's leaves; at every cap at once that is about 34 MB once a market's trail
 peaks leave its leaf, which the dispute's step budget has yet to be measured against.
 
-A dispute narrows a disagreement to one instruction, then to one micro-step of it, splitting each range 16 ways
-for eight levels. A micro-step is one bounded unit of the engine's work on an instruction, such as an account of a
-walk over every account. Every instruction's trace must therefore fit 2^32 micro-steps, the dispute's horizon. The
-engine keeps the last 4,096 of them for an instruction's end. An instruction whose micro-steps reach the rest
-returns to a restore point: the state root and the event stream as they stood at the instruction's start, or at
-the start of a catch-up boundary. A catch-up that reaches it after its first boundary is deferred at the start of
-the boundary it reached it in, or of its last boundary when it reached it after them all. The next tick goes on
-from there, as after any deferred catch-up. A catch-up that reaches it inside its first boundary is undone and
-rejected, and the trading server stops sequencing under Critical `trace_horizon_stalled`, since no later
-instruction can pass that boundary. Any other instruction is undone and rejected as `trace_horizon_refused`, taking
-only its sequence number. The trading server counts no micro-step of an instruction that a bound from its full
-state keeps below a sixteenth of the horizon. It counts the others on a copy of the engine before it applies them,
-so the bound decides only what an instruction costs to apply, never its outcome. The guard counts the micro-steps
-the engine's code divides an instruction into, so a change to that division moves where an instruction near the
-horizon stops. A log before protocol `V115` has no guard.
+A dispute narrows a disagreement to one instruction, and then to one micro-step of it. A micro-step is one bounded
+unit of the engine's work on an instruction, such as one account of a walk over every account. Each round of a
+dispute splits a range 16 ways, and eight rounds reach one micro-step. Every instruction's trace must therefore fit
+2^32 micro-steps, which is the dispute's horizon.
+
+The engine keeps the last 4,096 micro-steps of the horizon for an instruction's end. An instruction that reaches the
+rest returns to a restore point, which holds the state root and the event stream as they stood there. Every
+instruction has a restore point at its start. A catch-up processes the rollovers and other boundaries missed since
+the last instruction, and it also has a restore point at the start of each boundary after its first.
+
+A catch-up that reaches the limit after its first boundary returns to the start of the boundary in which it reached
+the limit. When it reached the limit after its last boundary, it returns to the start of that last boundary. The
+engine defers the instruction there, and the next tick continues from that boundary. A deferral checks for close-out
+the accounts whose orders filled in the earlier boundaries, so a boundary's restore point keeps room for that check:
+4,096 micro-steps for each such account.
+
+A catch-up that reaches the limit inside its first boundary is never deferred, because no later instruction could
+pass that boundary. The engine undoes and rejects it. A catch-up of one boundary that reaches the limit after that
+boundary is rejected in the same way. Any other instruction that reaches the limit is undone and rejected as
+`trace_horizon_refused`, and it takes only its sequence number.
+
+The trading server stops sequencing under Critical `trace_horizon_stalled` when it rejects a catch-up inside its
+first boundary, or rejects a tick for any reason, because every later instruction would meet the same work first. It
+still seals and checkpoints the log it wrote, so a release that raises the horizon can take it over. With rotation on,
+the stalled server's log heads stop advancing, so the liveness rule promotes the next member, which stops at the same
+boundary.
+
+The trading server counts an instruction's micro-steps only when a bound from its full state reaches a sixteenth of
+the horizon. It then counts the instruction on a copy of the engine before it applies it. The bound therefore decides
+what an instruction costs to apply, and never its outcome. The guard counts the micro-steps into which the engine's
+code divides an instruction, so a change to that division moves where an instruction near the horizon stops. A log
+before protocol `V115` has no guard.
 
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
