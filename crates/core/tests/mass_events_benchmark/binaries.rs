@@ -22,7 +22,7 @@ use crate::common::launch_book::{BOOK_TIME, Mix, NamedCounts, Origin, benchmark_
 use crate::common::session_keys::funded_at;
 use crate::common::{BTC, Client, Harness};
 use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report, report_held};
+use crate::support::{accounts, bounded_apply, count, finish, held, report, report_held};
 
 const INDEX: &str = "100000";
 const MINUTE_MS: i64 = 60_000;
@@ -159,14 +159,14 @@ fn at_a_period_close_and_rollover_measured() {
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     book.h.engine.state_root();
     book.h.advance_to(expiry);
-    let (first, first_us) = timed(|| book.apply(Command::Tick));
+    let (first, first_us) = bounded_apply(&mut book, Command::Tick);
     let paid = book.h.engine.take_derived().binary_payouts.len();
     assert_eq!(paid, MAX_BINARY_PAYOUTS_PER_COMMAND, "the first tick pays the bound");
     let allocated = count(&first, |e| matches!(e, Event::EmissionAllocated { .. }));
     assert!(allocated > 0, "the period closes in the same tick");
     assert!(count(&first, |e| matches!(e, Event::FinancingApplied { .. })) > 0, "the rollover runs in the same tick");
     book.h.advance_to(expiry + TICK_MS);
-    let (_, second_us) = timed(|| book.apply(Command::Tick));
+    let (_, second_us) = bounded_apply(&mut book, Command::Tick);
     let rest = book.h.engine.take_derived().binary_payouts.len();
     assert_eq!(rest, MAX_BINARY_PAYOUTS_PER_COMMAND, "the next tick pays the rest");
     let extra = format!("allocated={allocated} paid={paid} next_tick_us={second_us} next_paid={rest}");

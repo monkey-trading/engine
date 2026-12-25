@@ -23,6 +23,11 @@ pub struct Stepped {
     pub phases: Vec<Phase>,
     /// The units that only put pending event bytes into the digest.
     pub drains: u64,
+    /// Each unit's phase, as its report names it, and whether it only drained, in order.
+    pub trace: Vec<(Phase, bool)>,
+    /// For the unit that returned to a horizon restore point, its place in the trace and the events kept from before
+    /// the point.
+    pub restored: Option<(usize, u64)>,
 }
 
 /// Applies `sequenced`, sealed by `seal`'s encoding, to `engine` unit by unit from INIT to HALT. Each unit resumes
@@ -45,6 +50,8 @@ pub fn step_through(
         largest_continuation: 0,
         phases: vec![],
         drains: 0,
+        trace: vec![],
+        restored: None,
     };
     while continuation.halted().is_none() {
         let encoded = continuation.encode();
@@ -57,6 +64,12 @@ pub fn step_through(
         (continuation, report) =
             engine.step(continuation, &input).unwrap_or_else(|e| panic!("seq {}: {e}", sequenced.seq));
         stepped.largest_read = stepped.largest_read.max(report.reads.entries());
+        if let Some(kept) = report.restored {
+            // The events released after the restore point are undone.
+            stepped.events.truncate(kept as usize);
+            stepped.restored = Some((stepped.trace.len(), kept));
+        }
+        stepped.trace.push((report.phase, report.drain));
         if report.drain {
             stepped.drains += 1;
         } else {

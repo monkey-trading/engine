@@ -9,8 +9,7 @@ use engine_core::types::MarketId;
 use crate::common::BTC;
 use crate::common::f;
 use crate::common::launch_book::{Mix, NamedCounts, WEEKEND_MARGINS, Weak, WeakKind, build, price_command};
-use crate::report::timed;
-use crate::support::{accounts, assert_financed, count, finish, held, positions_held, report, roll_to};
+use crate::support::{accounts, assert_financed, bounded_apply, count, finish, held, positions_held, report, roll_to};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const WTI: MarketId = 32;
@@ -40,7 +39,7 @@ fn weekend(share: u64) {
     roll_to(&mut book, gap.close);
     assert_eq!(book.h.engine.next_rollover(), Some(gap.close), "the Friday rollover falls at the gap's start");
     let held = positions_held(&book);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let closed = close_outs(&events);
     let extra = format!("holders={holders} below_margin={} closed_out={closed}", book.weak_accounts);
     assert_financed(&events, held, count(&events, |e| matches!(e, Event::Fill(_))));
@@ -77,7 +76,7 @@ fn crash(share: u64) {
         assert_eq!(close_outs(&events), 0, "market {id}: {events:?}");
     }
     let cmd = price_command(&book.h, BTC, CRASH_MID, book.h.ts);
-    let (events, us) = timed(|| book.apply(cmd));
+    let (events, us) = bounded_apply(&mut book, cmd);
     let closed = close_outs(&events);
     let extra = format!("holders={holders} below_level={} closed_out={closed}", book.weak_accounts);
     assert_eq!(closed, book.weak_accounts, "the accounts below the close-out level, and no others, close");
@@ -127,7 +126,7 @@ fn mass_stress_level_change_measured() {
         book.apply(cmd);
     }
     let cmd = price_command(&book.h, market, mid, book.h.ts);
-    let (events, us) = timed(|| book.apply(cmd));
+    let (events, us) = bounded_apply(&mut book, cmd);
     let raised = count(&events, |e| matches!(e, Event::StressChanged { level: 2, .. }));
     let loss = events.iter().any(|e| matches!(e, Event::HouseLossChanged { level: 2, .. }));
     let extra =

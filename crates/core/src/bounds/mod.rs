@@ -76,8 +76,9 @@ pub const MAX_VOL_RATIOS: usize = 16;
 /// The hourly factors on a binary underlying's volatility level: one for each UTC hour, which its validation requires.
 pub const MAX_HOUR_FACTORS: usize = 24;
 /// The most bytes a command's canonical `Sequenced` encoding takes: 256 chunks of 64 KiB. The node refuses to
-/// sequence a larger one, and a log entry over it is malformed.
-pub const MAX_COMMAND_BYTES: usize = 16 * 1024 * 1024;
+/// sequence a larger one, and a log entry over it is malformed. A `short-horizon` build takes 64 chunks, so the
+/// largest command's input leaves room below its horizon (`machine::horizon`).
+pub const MAX_COMMAND_BYTES: usize = if cfg!(feature = "short-horizon") { 4 * 1024 * 1024 } else { 16 * 1024 * 1024 };
 /// The most bytes a custody or staking mirror's reference takes: a deposit receipt's, the longest, takes at most 175
 /// (`DepositReceipt::reference`).
 pub const MAX_REFERENCE_BYTES: usize = 256;

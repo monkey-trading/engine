@@ -106,6 +106,8 @@ pub fn prices(book: &mut Book, budget_p99_us: u128, single_us: u128) {
             let cmd = price_command(&book.h, market, mid, book.h.ts);
             let (events, us) = timed(|| book.apply(cmd));
             assert!(!is_trade(&events), "{name}: a price that only moves the mark trades: {events:?}");
+            // The bound keeps a launch-size price far enough from the horizon that `apply` never counts it.
+            assert_eq!(book.h.engine.trace_units(), None, "{name}: a launch-size price was counted");
             times.push(us);
         }
         let holders = book.holders.get(&market).copied().unwrap_or(0);

@@ -347,6 +347,7 @@ impl Sequencer {
                 gate
             }),
             accounting,
+            horizon_stalled: false,
             benchmark_sync: false,
             benchmark_sync_enabled: false,
             benchmark_sync_skipped: true,

@@ -8,6 +8,7 @@ use crate::corporate::calendar::validate_boundaries;
 mod cash;
 mod split;
 mod timeline;
+pub(crate) use timeline::{TimelineStep, TimelineWalk};
 
 use std::collections::BTreeMap;
 

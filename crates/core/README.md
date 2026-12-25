@@ -41,6 +41,11 @@ The other entry points are on `Engine` too:
   reads. `Engine::claim_at` gives the state root and continuation hash at a step, which a replay dispute posts.
   `apply` runs the same units, all in one call.
 
+Every command's units must fit the dispute's horizon of 2^32 units. The engine keeps the last 4,096 units for a
+command's end. A command that reaches 2^32 less 4,096 units returns to a restore point, a saved state root and event
+stream, and the engine defers or rejects it (`src/machine/horizon/`). `apply` counts a command's units, on a copy
+of the engine, only when `Engine::trace_bound` could reach that limit or a sixteenth of the horizon.
+
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under
 the rules that applied when it was written. [`src/protocol/versions.rs`](src/protocol/versions.rs)

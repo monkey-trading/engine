@@ -873,6 +873,7 @@ server first saw it, `since_ms`. The causes are as follows:
 | `trusted_time` | The server has no recent signed time reading, or its clock is further from the latest reading than the drift limit allows. |
 | `log_sync_held` | Writing a batch of commands to storage has taken more than 5 seconds. |
 | `log_rollback` | A log head posted on chain is ahead of, or differs from, the server's own log, so the server has stopped processing until it restarts. |
+| `trace_horizon_stalled` | The server stopped processing at an instruction it could not finish within the most work a dispute can check, 2^32 steps. Either the instruction was a tick, or it was catching up on missed scheduled events, such as daily rollovers or the start of a market's weekend closure, and could not stop after the first of them. A restart stops again at the next instruction until a release raises the limit. |
 
 A market that is reduce-only, closed or without a price rejects some orders, as `GET /v1/markets`
 shows. Those rejections affect only that market's orders. None of these is a hold.

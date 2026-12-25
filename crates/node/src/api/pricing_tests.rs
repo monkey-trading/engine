@@ -167,6 +167,19 @@ fn a_rollback_latch_set_by_the_poster_shows_as_a_hold_from_the_first_read_that_s
 }
 
 #[test]
+fn a_horizon_stall_shows_as_a_hold_until_the_gauge_clears() {
+    let engine = engine();
+    let gauge = prometheus_client::metrics::gauge::Gauge::default();
+    let status = Status { trace_horizon_stalled: Some(gauge.clone()), ..Default::default() };
+    assert!(status.view(&engine, TimeState::Starting, T0).takes_orders);
+    gauge.set(1);
+    let view = status.view(&engine, TimeState::Starting, T0);
+    assert_eq!(view.holds.iter().map(|h| h.cause).collect::<Vec<_>>(), [Cause::TraceHorizonStalled]);
+    assert_eq!(serde_json::to_value(&view).unwrap()["holds"][0]["cause"], "trace_horizon_stalled");
+    assert!(!view.takes_orders);
+}
+
+#[test]
 fn a_source_read_over_two_connections_is_named_once_and_down_only_when_both_are() {
     let mut engine = engine();
     quote(&mut engine, T0 + 100, &[("coinbase", "100000"), ("kraken", "100000")]);

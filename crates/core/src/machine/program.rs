@@ -7,6 +7,7 @@ use std::ops::Bound;
 use crate::access::CreditScreening;
 use crate::admin::{admin_event, push_admin_event};
 use crate::command::Command;
+use crate::corporate::TimelineStep;
 use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
@@ -215,21 +216,31 @@ impl Engine {
         unreachable!("a relayout under way moves an entry")
     }
 
-    /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of
-    /// a benchmark batch already applied. The boundaries it walked may have filled triggered orders and levels, whose
-    /// accounts it checks first.
+    /// From `V23` the corporate timeline's boundaries, one a unit. From `V33` a gap of more than
+    /// `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, and from `V115` so does the horizon guard at the boundary
+    /// its trace reached the horizon in, reporting the outcome of a benchmark batch already applied. The boundaries it
+    /// walked may have filled triggered orders and levels, whose accounts it checks first.
     fn timeline(&mut self, run: &mut Run<'_>) -> Flow {
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
-        let (last_now, ts) = (run.program.locals.last_now, run.cmd.ts);
-        let Some(margin) = self.run_corporate_timeline(last_now, ts, &mut run.events) else {
-            self.check_filled_accounts(None, &mut run.events);
-            run.events.extend(run.program.locals.early_outcome.take());
-            return Flow::Done;
-        };
-        run.program.locals.corporate_margin = margin;
-        Flow::Next
+        let locals = &mut run.program.locals;
+        let span = (locals.last_now, run.cmd.ts);
+        let mut walk = locals.timeline.take().unwrap_or_default();
+        let step = self.run_corporate_timeline(span, &mut walk, locals.defer_at, run.stepping, &mut run.events);
+        locals.timeline = (walk.started > 0).then_some(walk);
+        match step {
+            TimelineStep::More => Flow::More,
+            TimelineStep::Deferred => {
+                self.check_filled_accounts(None, &mut run.events);
+                run.events.extend(locals.early_outcome.take());
+                Flow::Done
+            }
+            TimelineStep::Done(margin) => {
+                locals.corporate_margin = margin;
+                Flow::Next
+            }
+        }
     }
 
     /// From `V12`, a price command's quotes are stored first, then every market is brought to the sequenced time, so

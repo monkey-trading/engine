@@ -1,13 +1,13 @@
 //! What the mass cases share: the book's size, the bar and its guard, the clock's walk to an event, and
 //! the tally of what it emitted.
 
-use engine_core::command::Command;
+use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::types::Millis;
 
 use crate::common::launch_book::{Book, benchmark_batch};
 use crate::common::rerun::{rerun_once, runner_permille, scaled_with};
-use crate::report::noted;
+use crate::report::{noted, timed};
 
 /// The proposal's book size; `MASS_ACCOUNTS` runs a smaller one.
 pub fn accounts() -> usize {
@@ -141,6 +141,17 @@ pub fn financed(events: &[Event]) -> usize {
 /// The positions the book holds now.
 pub fn positions_held(book: &crate::common::launch_book::Book) -> usize {
     book.h.engine.accounts().values().map(|account| account.positions.len()).sum()
+}
+
+/// Applies `cmd` to the book and times it, after holding its units, counted on a copy of the engine, to the bound
+/// from which the live path decides to count (`Engine::trace_bound`), which a mass event reaches first.
+pub fn bounded_apply(book: &mut Book, cmd: Command) -> (Vec<Event>, u128) {
+    let seq = book.h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let sequenced = Sequenced { seq, ts: book.h.ts, cmd };
+    let (bound, units) = (book.h.engine.trace_bound(&sequenced), book.h.engine.count_units(&sequenced));
+    println!("MASS trace units={units} bound={bound}");
+    assert!(units <= bound, "{units} units past the bound of {bound}");
+    timed(|| book.apply(sequenced.cmd))
 }
 
 /// A runner's scale moves the guard, and a case over it gets one more run: 3.3 s is over the unscaled 3 s

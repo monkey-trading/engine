@@ -14,7 +14,7 @@ use engine_core::types::MarketId;
 use crate::common::BTC;
 use crate::common::launch_book::{Book, Mix, NamedCounts, build, price_command};
 use crate::report::timed;
-use crate::support::{accounts, finish, held, report, report_accepted, roll_to};
+use crate::support::{accounts, bounded_apply, finish, held, report, report_accepted, roll_to};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// Tier 0's resting-order limit, and every tier's (#614 D11), which the one-market books fill.
@@ -29,15 +29,15 @@ const ORDERS: usize = 2_500_000;
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
-    let before = ProtocolVersion::V113;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V114, "move `before` to the version one back");
+    let before = ProtocolVersion::V114;
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V115, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);
     // A book from `V108` on records the operator's ML-DSA-65 key id, which its activation needed.
     assert!(book.h.engine.operator().is_some_and(|operator| operator.pq_key_id.is_some()));
     let (events, us) =
-        timed(|| book.apply(Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST })));
+        bounded_apply(&mut book, Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST }));
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(book.h.engine.protocol_version(), ProtocolVersion::LATEST);
     report_accepted("mass_activation_to_latest", us, &events, &format!("accounts={}", accounts()));
@@ -107,7 +107,7 @@ fn rekey(book: &mut Book, market: MarketId, case: &str) {
     for (first, name, mid) in [(true, "first_price", "100.0001"), (false, "second_price", "100")] {
         book.h.advance(1);
         let cmd = price_command(&book.h, market, mid, book.h.ts);
-        let (events, us) = timed(|| book.apply(cmd));
+        let (events, us) = bounded_apply(book, cmd);
         let fills = events.iter().filter(|e| matches!(e, Event::Fill(_))).count();
         assert_eq!(fills, 0, "no order is reached: {fills}");
         assert_eq!(held(book), resting, "the price leaves the resting book as it was");

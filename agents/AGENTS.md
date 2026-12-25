@@ -310,7 +310,21 @@ an index: load only the rule whose hint matches the current action.
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
-  stress refresh's markets, withdrawal approvals and note payments, every other walk one unit; every field the root
+  stress refresh's markets, withdrawal approvals and note payments, the corporate timeline's catch-up boundaries,
+  every other walk one unit; from `V115` the horizon guard (`machine/horizon/`, #1876): every trace fits
+  `TRACE_HORIZON` (2^32) units, `TRACE_RESERVE` (2^12) kept for a command's end, the continuation's `Guard` holding
+  the restore points (root, digest, stream, place, filled accounts) at INIT and the latest boundary's start, and a
+  unit at the horizon less its reserve returning there: a catch-up past its first boundary deferred at that
+  boundary's start (`CatchUpDeferred`), one inside its first refused naming it, any other command undone and refused
+  (`TraceHorizonRefused`); a boundary's point keeps `TAIL_UNITS_PER_FILLED_ACCOUNT` (4,096) units of room for each
+  account its deferral checks, kept only where that room is left; `apply` counts a command only when
+  `Engine::trace_bound` (`machine/horizon/bound.rs`) reaches a sixteenth of the horizon or the fewest units the guard
+  can be due at (`guard_floor`), on a copy, and runs the verdict, `Engine::step` keeps the state at a restore point
+  only where the bound says the room could run out, `Engine::witness_restore` takes it for a step on an engine
+  rebuilt from the root, held to the point's root, and `catch_up_pending` asks for `Tick`s first where a deferral
+  could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
+  node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
+  count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
   whose declared buffers are an admin command's last event and a multi-order's group (`tests/micro_steps.rs`, and
@@ -1803,6 +1817,10 @@ an index: load only the rule whose hint matches the current action.
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
   and its log replayed across the change of signer;
+  `dev-trace-horizon.sh`, the dispute's horizon (#1876) on a node's sequencer built with `short-horizon` (2^8 units,
+  2^4 kept): clients hold BTC-USD and a quiet price there fits, the node stops for 400 days and the ticks that catch up
+  are deferred only where their counts reach the horizon less its reserve, a price at the end applies undeferred, and
+  a restart and the log's replay reach the same root (`sequencer/tests/trace_horizon.rs`);
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous
@@ -2034,7 +2052,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2629,6 +2647,9 @@ Run from the repo root:
   parts' callers, head poster, rule and member links with handovers modelled by moving the keys)
 - Minute-scale liveness dev scenario: `./scripts/dev-liveness.sh` (Anvil, Forge and installed Soldeer
   dependencies; about thirty minutes of wall time; CI runs it in the `dev-daily-rotation` job)
+- Trace horizon dev scenario, development builds only: `./scripts/dev-trace-horizon.sh` (needs only Cargo; runs
+  `cargo test -p engine-node --features short-horizon --lib sequencer::tests::trace_horizon`); the guard's tests under
+  small horizons a test sets: `cargo test -p engine-core --test trace_horizon`
 - Short turns, development builds only: `cargo test -p engine-core --features short-turns --test
   short_turns`, and the node's turn timings with `cargo test -p engine-node --features short-turns --lib
   -- seed_relay::schedule liveness::chain::tests custody::tests::staking the_handover_grace_windows

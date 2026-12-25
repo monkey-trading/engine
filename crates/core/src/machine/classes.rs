@@ -19,13 +19,18 @@ pub enum TransientClass {
     Rebuilt,
     /// No unit's roots, events or continuation depend on it.
     Irrelevant,
+    /// A constant of the release, which a step's program holds: the horizon.
+    Release,
+    /// The state at a root the continuation commits, which a step returning there takes as its witness: the state
+    /// at a horizon restore point.
+    Witnessed,
 }
 
 /// Every engine field the root leaves out, with its class: the engine's own and the derived parts of its maps. It
 /// names every engine field in one pattern, as `Engine::rebuild_transients` does, so neither compiles with a field
 /// unclassed.
 pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
-    use TransientClass::{Committed, Irrelevant, Rebuilt};
+    use TransientClass::{Committed, Irrelevant, Rebuilt, Release, Witnessed};
     let Engine {
         // The state the root commits.
         params: _,
@@ -105,6 +110,9 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         markouts_seq: _,
         hot_indexes: _,
         closeout_index: _,
+        horizon: _,
+        restore_states: _,
+        trace_units: _,
     } = &Engine::default();
     vec![
         ("filled_accounts", Committed),
@@ -119,6 +127,9 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         ("markets.resting", Rebuilt),
         ("markets.binary_holders", Rebuilt),
         ("tracked records", Irrelevant),
+        ("horizon", Release),
+        ("restore_states", Witnessed),
+        ("trace_units", Irrelevant),
     ]
 }
 
@@ -210,6 +221,12 @@ impl Engine {
             // Rebuilt below.
             hot_indexes,
             closeout_index: _,
+            // The release's, or the test's that set it.
+            horizon: _,
+            // The witness of a restore point's root, which the continuation commits.
+            restore_states: _,
+            // Irrelevant: only `apply` sets it.
+            trace_units,
         } = self;
         assert!(filled_accounts.is_empty(), "the accounts a fill touched are the continuation's between units");
         *command_ms = 0;
@@ -220,6 +237,7 @@ impl Engine {
         *derived = Default::default();
         fill_times.clear();
         *markouts_seq = None;
+        *trace_units = None;
         *hot_indexes = None;
         self.clear_touched();
         self.rebuild_resting();

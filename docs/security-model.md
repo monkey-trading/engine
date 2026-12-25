@@ -579,6 +579,47 @@ listed there as such. State a version before `V114` wrote within its own rules s
 the remaining-state leaf and every market's leaves; at every cap at once that is about 34 MB once a market's trail
 peaks leave its leaf, which the dispute's step budget has yet to be measured against.
 
+A dispute narrows a disagreement to one instruction, and then to one micro-step of it. A micro-step is one bounded
+unit of the engine's work on an instruction, such as the work for one account when an instruction processes every
+account. Each round of a dispute splits a range 16 ways, and eight rounds reach one micro-step. Every instruction's
+trace must therefore fit 2^32 micro-steps, which is the dispute's horizon.
+
+The engine keeps the last 4,096 micro-steps of the horizon for an instruction's end. A check in the engine, called the
+guard, watches how many micro-steps an instruction has taken. When an instruction reaches 2^32 less 4,096
+micro-steps, the guard returns it to a restore point. A restore point holds the state root and the event stream as
+they stood at that point.
+
+Every instruction has a restore point at its start. A catch-up processes the rollovers, weekend closures and corporate
+actions that fell due since the last instruction, each of which is a boundary. A tick is the instruction the trading
+server sequences on its own to catch up. A catch-up can also keep a restore point at the start of each boundary
+after its first.
+
+A deferral checks for close-out the accounts whose orders filled in the earlier boundaries. A boundary's restore
+point therefore keeps 4,096 micro-steps of room for each such account. The engine keeps the point only where the
+micro-steps taken so far leave that room below the guard's limit. While the point is the latest, the guard returns
+the instruction that much earlier.
+
+A catch-up that reaches the limit after its first boundary returns to its latest boundary's restore point. The engine
+defers the instruction there, and the next tick continues from that boundary. A catch-up that kept no boundary's
+restore point is never deferred, because no later instruction could pass its first boundary. The engine undoes and
+rejects that catch-up, and the rejection names its first boundary.
+
+A catch-up of one boundary that reaches the limit after that boundary is undone and rejected without naming it. Any
+other instruction that reaches the limit is also undone and rejected as `trace_horizon_refused`. A rejected
+instruction changes nothing but the sequence number it takes.
+
+The trading server stops sequencing under Critical `trace_horizon_stalled` in two cases. The first is a rejection that
+names a catch-up's first boundary. The second is any rejected tick. In both cases every later instruction would meet
+the same work first. The trading server still seals and checkpoints the log it wrote, so a release that raises the
+horizon can take it over. With rotation on, a stall walks through the rotation set, as the known limits below
+describe.
+
+The trading server counts an instruction's micro-steps only when a bound from its full state could reach the guard's
+limit, or a sixteenth of the horizon. It then counts the instruction on a copy of the engine before it applies it.
+The bound therefore decides what an instruction costs to apply, and never its outcome. The guard counts the
+micro-steps into which the engine's code divides an instruction. A change to that division therefore moves where an
+instruction near the horizon stops. Only an instruction under protocol `V115` or later meets the guard.
+
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
 before it serves anything or opens its history for writing. Checkpoint signatures are verified
@@ -888,6 +929,10 @@ fails freezes nothing and raises `log_head_pq_invalid`.
 
 Known limits:
 
+- **A stall walks through the rotation set.** A stall is deterministic, so every member stops at the same
+  instruction. With rotation on, the stalled member's log heads stop advancing, and the liveness rule promotes the
+  next member, which stops at that instruction too. The rule therefore promotes through the whole set, and each
+  member logs one more rejected instruction, until a release raises the horizon.
 - `engine replay` checks the seals between a run's first and last only for their form, since the
   chained digest leaves seals out. A log whose signatures there were altered, their signer and
   deployment kept, replays to the same state, events and roots, but its running digest, which reads

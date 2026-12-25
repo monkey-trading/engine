@@ -673,4 +673,10 @@ pub enum ProtocolVersion {
     /// listing, each pending governance change and each reversed deposit move into leaves of their own, one a unit as
     /// the activation runs.
     V114,
+    /// The dispute's horizon (`machine::horizon`): a command whose trace reaches 2^32 micro-steps less 2^12 kept for
+    /// its end returns to a restore point. A catch-up past its first boundary is deferred at the start of the boundary
+    /// it reached the horizon in, or of its last when it reached it after them (`CatchUpDeferred`), and the next
+    /// command goes on from there; any other command is undone and refused (`TraceHorizonRefused`), naming the
+    /// catch-up's first boundary when that boundary alone reached it.
+    V115,
 }

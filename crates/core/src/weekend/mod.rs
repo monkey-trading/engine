@@ -87,7 +87,7 @@ pub struct WeekendRequirement {
 
 impl WeekendGap {
     /// The gap's next boundary: its close until its close-out runs, then its reopening.
-    fn boundary(&self) -> Millis {
+    pub(crate) fn boundary(&self) -> Millis {
         if self.closed_out { self.reopen } else { self.close }
     }
 

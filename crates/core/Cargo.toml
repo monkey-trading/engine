@@ -13,6 +13,9 @@ repository.workspace = true
 # Five-minute operator turns, for development stacks only (`turns::TURN_MS`). A log written under it
 # replays only under it, and a `production` node build refuses it.
 short-turns = []
+# A horizon of 2^8 units a command (`machine::horizon::TRACE_HORIZON`), for development stacks only. A log written
+# under it replays only under it, and a `production` node build refuses it.
+short-horizon = []
 # Test-only hooks on the close-out index (`closeout_index::oracle`): a full check in place of the
 # index, and checks of the index against it. This crate's own tests enable it below, which turns it on
 # across a workspace build of them, inert until a test sets an oracle; a build without this crate's

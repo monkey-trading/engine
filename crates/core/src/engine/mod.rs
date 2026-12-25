@@ -291,4 +291,13 @@ pub struct Engine {
     pub(crate) fill_times: Vec<Millis>,
     #[serde(skip)]
     pub(crate) markouts_seq: Option<u64>,
+    /// The horizon the engine runs commands to: the release's, or a test's (`machine::horizon`).
+    #[serde(skip)]
+    pub(crate) horizon: crate::machine::Horizon,
+    /// In a micro-stepped command under the horizon guard, the state at its restore points where the bound kept it.
+    #[serde(skip)]
+    pub(crate) restore_states: crate::machine::RestoreStates,
+    /// The units the last command `apply` ran took, when it counted them (`Engine::trace_units`).
+    #[serde(skip)]
+    pub(crate) trace_units: Option<u64>,
 }

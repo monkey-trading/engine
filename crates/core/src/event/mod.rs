@@ -325,6 +325,14 @@ pub enum Event {
     InputRefused {
         reason: String,
     },
+    /// From `V115`, a command undone and refused because its trace reached `horizon` micro-steps less those kept for
+    /// its end (`machine::horizon`). `boundary` names the first boundary of a catch-up it could not defer past that
+    /// boundary, which no later command passes either.
+    TraceHorizonRefused {
+        horizon: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boundary: Option<Millis>,
+    },
     /// From `V19`, an account's share of a finalised emission period: `weight` is its eligible
     /// realised loss in USD (from `V32` less any emission debt it pays, and from `V68` grown by its
     /// tier's emissions boost), and `amount` the base units added to its entitlement.

@@ -265,6 +265,8 @@ pub fn every_event() -> Vec<Event> {
         Event::AdminApplied,
         Event::AdminRejected { reason: "bad params".into() },
         Event::InputRefused { reason: "a custody reference is over 256 bytes".into() },
+        Event::TraceHorizonRefused { horizon: 1 << 32, boundary: None },
+        Event::TraceHorizonRefused { horizon: 1 << 32, boundary: Some(1_700_000_000_000) },
         Event::EmissionAllocated { account, period: 3, weight: amount, amount: TokenUnits(250_000) },
         Event::EmissionPeriodClosed {
             period: 3,

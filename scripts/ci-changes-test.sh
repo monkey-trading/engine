@@ -23,7 +23,7 @@ feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_loa
 anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
   snapshot_restart signed_api production_secrets log_heads watch"
-node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
+node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 every="rust contracts image agent_scripts merge_approval ci_changes snp_host prose release $node wasm_verifier"
 
@@ -115,7 +115,7 @@ case_ pull_request "rust scenario_tests dashboard_data metrics_alerts snapshot_r
 case_ pull_request "rust metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
 case_ pull_request "rust scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api engine_build" \
   crates/node/src/admin/mod.rs
-case_ pull_request "rust $anvil $feeds scenario_tests attestation_verifier recovery_scale" crates/node/src/test_support/mod.rs
+case_ pull_request "rust $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon" crates/node/src/test_support/mod.rs
 case_ pull_request "rust $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
 case_ pull_request "rust scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/core/tests/hot_path_benchmark.rs
 case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark.rs
@@ -141,6 +141,8 @@ case_ pull_request "rust vault_deposits scenario_tests node_load soak recovery_s
 case_ pull_request "rust" config/ct-watch.toml
 case_ pull_request "rust attestation_verifier" crates/node/src/verify/tests/mod.rs
 case_ pull_request "rust short_turns" crates/core/tests/short_turns.rs
+case_ pull_request "rust trace_horizon" crates/node/src/sequencer/tests/trace_horizon.rs
+case_ pull_request "trace_horizon" scripts/dev-trace-horizon.sh
 case_ pull_request "rust wasm_verifier" crates/verify-wasm/src/lib.rs
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol
 case_ pull_request "contracts" contracts/test/Vault.t.sol

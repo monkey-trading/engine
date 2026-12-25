@@ -51,6 +51,7 @@ jobs:
       sub_accounts: ${{ steps.classify.outputs.sub_accounts }}
       daily_rotation: ${{ steps.classify.outputs.daily_rotation }}
       short_turns: ${{ steps.classify.outputs.short_turns }}
+      trace_horizon: ${{ steps.classify.outputs.trace_horizon }}
       metrics_alerts: ${{ steps.classify.outputs.metrics_alerts }}
       alert_outbox: ${{ steps.classify.outputs.alert_outbox }}
       browser_origin: ${{ steps.classify.outputs.browser_origin }}
@@ -96,7 +97,7 @@ jobs:
           anvil="vault_deposits sub_accounts daily_rotation short_turns"
           feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_load soak"
           # Every scenario that runs engine-node's lib tests, every one that runs the node, and every one.
-          lib_tests="$anvil $feeds scenario_tests attestation_verifier recovery_scale"
+          lib_tests="$anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon"
           # The scenarios that drive the API.
           api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts"
           node="$prebuilt $lib_tests acme"
@@ -221,6 +222,8 @@ jobs:
                   | crates/node/src/sequencer/checkpoints/accounting_tests* \
                   | crates/node/src/sequencer/replay/accounting_tests*)
                   areas+=" rust $anvil" ;;
+                # The trace horizon scenario's test, on the short-horizon build.
+                crates/node/src/sequencer/tests/trace_horizon.rs) areas+=" rust trace_horizon" ;;
                 crates/*/src/tests.rs | crates/*/src/tests/* | crates/*/src/*/tests.rs | crates/*/src/*/tests/* \
                   | crates/*/src/*_tests.rs | crates/*/src/*_tests/* | crates/*/src/*/scenario.rs \
                   | crates/*/src/*/scenario/* | crates/*/src/*_scenario.rs | crates/*/src/*_scenario/* \
@@ -353,6 +356,7 @@ jobs:
                   | scripts/dev-operator-faults.sh | scripts/dev-bounty-awards.sh | scripts/dev-vault-move.sh)
                   areas+=" daily_rotation" ;;
                 scripts/dev-short-turns.sh) areas+=" short_turns" ;;
+                scripts/dev-trace-horizon.sh) areas+=" trace_horizon" ;;
                 scripts/dev-sub-accounts.sh) areas+=" sub_accounts" ;;
                 scripts/dev-rpc-proxy.py) areas+=" $anvil production_secrets log_heads watch" ;;
                 scripts/dev-pq-stack.sh) areas+=" vault_deposits production_secrets log_heads watch" ;;
@@ -858,6 +862,40 @@ jobs:
           cargo test -p engine-node --features short-turns --locked --lib -- seed_relay::schedule liveness::chain::tests custody::tests::staking the_handover_grace_windows a_turn_has_begun_from_its_boundary
       - name: Run the short turns dev scenario
         run: ./scripts/dev-short-turns.sh
+
+  # A development build with a horizon of 2^8 micro-steps a command (`short-horizon`), a feature set apart from
+  # every other job's: a production build's refusal of it, its clippy, and its scenario on a node's sequencer.
+  dev-trace-horizon:
+    needs: changes
+    if: needs.changes.outputs.trace_horizon == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          components: clippy
+      # The dependencies come from the shared cache the other jobs keep fresh; the engine's own crates
+      # compile under this job's features, so it saves nothing.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: engine-lib
+          save-if: false
+      - name: Refuse the short horizon in a production build
+        run: |
+          for features in production,short-horizon production,engine-core/short-horizon; do
+            if cargo check -p engine-node --features "$features" --locked 2> refused.log; then
+              echo "::error::a production build compiled with $features"
+              exit 1
+            fi
+            grep -q "a production build refuses the short-horizon feature" refused.log || { cat refused.log; exit 1; }
+          done
+      - name: Lint the short-horizon build
+        run: cargo clippy -p engine-core -p engine-node --features engine-node/short-horizon --all-targets --locked -- -D warnings
+      - name: Run the trace horizon dev scenario
+        run: ./scripts/dev-trace-horizon.sh
 
   # Builds the node and the scenario tools once, for the scenarios that only run them. Each of those
   # used to compile the same binary, about seven minutes apiece. It runs when any of them does.
@@ -2655,12 +2693,29 @@ jobs:
           gh run cancel ${{ github.run_id }} \
             || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
 
+  cancel-dev-trace-horizon:
+    needs: dev-trace-horizon
+    if: failure() && needs.dev-trace-horizon.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
   # The single check to require in branch rules. It runs even when a job it needs fails, is
   # cancelled, or is skipped, and passes only if every one of them succeeded or was skipped while
   # `changes` set its area false. Add every new job to `needs`, and a gated one to `$area` below.
   ci-passed:
     if: always()
-    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
+    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -2675,7 +2730,7 @@ jobs:
             | {fmt: "rust", "file-loc": "rust", clippy: "rust", "test-core": "rust", "test-rest": "rust", "test-production": "rust", "reference-examples": "rust",
                "reference-logs": "rust", "reference-logs-frozen": "rust", "cargo-deny": "rust", contracts: "contracts",
                "dev-vault-deposits": "vault_deposits", "dev-sub-accounts": "sub_accounts", "dev-daily-rotation": "daily_rotation",
-               "dev-short-turns": "short_turns",
+               "dev-short-turns": "short_turns", "dev-trace-horizon": "trace_horizon",
                "engine-build": "engine_build", "dev-metrics-alerts": "metrics_alerts", "dev-alert-outbox": "alert_outbox",
                "dev-ct-watch": "ct_watch", "dev-browser-origin": "browser_origin", "dev-dashboard-data": "dashboard_data",
                "dev-proxy-protocol": "proxy_protocol", "dev-scenario-tests": "scenario_tests", "dev-batch-orders": "batch_orders",

@@ -55,6 +55,13 @@ impl Sequencer {
         self.frozen() || self.log_heads.as_ref().is_some_and(|publisher| !publisher.gate.signs())
     }
 
+    /// Whether nothing more is stamped: sequencing stopped, or the horizon guard stalled a catch-up
+    /// (`alerts::horizon`). A stall stamps nothing, but the log it wrote is still sealed and checkpointed, so
+    /// a release that raises the horizon can take it over.
+    pub(super) fn halted(&self) -> bool {
+        self.stopped() || self.horizon_stalled
+    }
+
     /// Tells the head poster what holds the sequencer: a trusted-time halt, a benchmark-sync hold, or
     /// nothing. No other stop is a hold.
     pub(super) fn publish_hold(&self) {
