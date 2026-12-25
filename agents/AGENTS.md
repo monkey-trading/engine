@@ -339,7 +339,7 @@ an index: load only the rule whose hint matches the current action.
   or markouts one member a unit from a cursor and sums the continuation holds; the checks over the listed markets, the
   custody finality activation's lock of its legacy credits and the tail, whose index rebuild runs untracked, one unit
   each; `tests/activation_steps.rs`, and at 100k accounts `tests/mass_events_benchmark/migrations.rs`); and from #1872
-  the corporate timeline (`machine/timeline.rs` over `corporate/timeline.rs`: the pending actions read one a unit for
+  the corporate timeline (`machine/program.rs` over `corporate/timeline.rs`: the pending actions read one a unit for
   the next boundary, the `V33` bound counted in the walk, each boundary a task reading one action due at it a unit,
   `corporate/boundary.rs`, calling a weekend gap's close-outs one candidate a unit, each capture one holder a unit into
   its leaf, `corporate/capture.rs`, each dividend, which checks every transfer and running total one holder a unit

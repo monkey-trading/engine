@@ -21,7 +21,6 @@ mod input;
 mod program;
 mod reads;
 mod stream;
-mod timeline;
 mod walks;
 pub(crate) mod work;
 pub use crate::admin::activation::MigrationStep;
