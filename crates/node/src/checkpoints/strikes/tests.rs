@@ -180,3 +180,18 @@ fn strike(epoch: u64, signer: AccountId, retired: Option<AccountId>, transaction
 fn drain(alerts: &mut tokio::sync::mpsc::UnboundedReceiver<Alert>) -> Vec<Alert> {
     std::iter::from_fn(|| alerts.try_recv().ok()).collect()
 }
+
+/// A promoted node whose key a strike retires before its promotion is final freezes its API and ends its wait for the
+/// finality the vault will never show, though its finalized view never names the key.
+#[tokio::test]
+async fn a_strike_before_the_promotion_is_final_freezes_and_ends_the_wait() {
+    let ours = strike(5, SIGNER, Some(SIGNER), 0x0a, 100);
+    let poster = poster(
+        vec![Ok(Strikes { found: Vec::new(), next: 50 }), Ok(Strikes { found: vec![ours], next: 120 })],
+        Vec::new(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), poster.await_final_watching_strikes(SIGNER))
+        .await
+        .expect("the strike ends the wait");
+    assert!(poster.struck.is_set());
+}

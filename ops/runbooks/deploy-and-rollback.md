@@ -537,7 +537,9 @@ again before the registry records it.**
    `cast compute-address $VAULT --nonce 2` gives its address, and
    `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store holds the
    dispute contracts, which `cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC`
-   reads back through the vault as `true` once the fault proof has deployed. The store records every
+   reads back through the vault as `true` from the vault's deployment on, whatever is deployed at that address.
+   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault proof's address. The
+   store records every
    checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
    stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. A withdrawal,
    a distribution claim or a MONKEY claim proven against a checkpoint pays only once
@@ -1587,7 +1589,7 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    registry, the log heads, the operator schedule, the parameter vote, the fault proof, and the
    registry lens, whose only constructor argument is the registry. The new vault names the new fault
    proof's planned address as its dispute contract, as step 3 of [Deploy the contracts](#deploy-the-contracts)
-   describes, and the new fault proof is checked against it as step 6 of
+   describes. Check the deployed fault proof's address against it, as step 6 of
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) describes. Wire them in one timelock batch
    with the calls in step 6 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
    [Deploy the rotation contracts](#deploy-the-rotation-contracts). Name the new addresses in the

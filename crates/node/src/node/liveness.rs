@@ -161,7 +161,7 @@ pub(super) fn spawn_checkpoints(
 }
 
 /// The checkpoint poster's task: a promoted member's, whose signer `final_signer` names, waits for
-/// the promotion's finality before it posts, so its checkpoints and payouts do too.
+/// the promotion's finality before it posts, so its checkpoints and payouts do too, reading strikes meanwhile.
 async fn checkpoints(
     setup: crate::checkpoints::setup::Setup,
     sequencer: mpsc::Sender<Request>,
@@ -169,8 +169,8 @@ async fn checkpoints(
     final_signer: Option<AccountId>,
 ) -> TaskResult {
     if let Some(signer) = final_signer {
-        crate::checkpoints::setup::await_signer_final(&setup.poster.chain, signer, setup.poster.retry).await;
-        info!("the promotion is final: checkpoints resume");
+        setup.poster.await_final_watching_strikes(signer).await;
+        info!("the promotion is final, or a strike retired the key: checkpoints resume");
     }
     let run = setup.poster.run_with_approvals(setup.rx, sequencer, recovery, setup.approvals, setup.times);
     ("checkpoints", run.await)

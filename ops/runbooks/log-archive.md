@@ -182,7 +182,7 @@ succeeds once the cache's entry expires.
 ## When `archive_upload_lagging` fires
 
 **What is happening.** A whole range of the log, or the tail of a checkpoint past the vault's finalized one, has
-waited longer than `archive.lag_alert`, an hour by default, for its upload to be confirmed, or the
+waited longer than `archive.lag_alert`, three hours by default, for its upload to be confirmed, or the
 node has not reached the bucket for that long to find where to resume, or to read its own log for the
 checkpoints whose tails it uploads. While a tail waits, the bucket alone does not hold the log
 through the vault's latest checkpoint. A range's wait includes the time the vault takes to finalize a

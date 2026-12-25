@@ -79,6 +79,27 @@ pub(crate) struct StrikeWatch {
 }
 
 impl<R: CheckpointChain> Poster<R> {
+    /// Waits until the vault's finalized view names `signer`, as a promoted member's checkpoints wait for their
+    /// promotion's finality (`setup::await_signer_final`), reading the strikes meanwhile: one that retires `signer`
+    /// before its promotion is final pages and freezes the API as it would after, and ends the wait, since the vault
+    /// then never names the key again.
+    pub(crate) async fn await_final_watching_strikes(&self, signer: AccountId) {
+        let mut watch = StrikeWatch::default();
+        let watching = async {
+            loop {
+                self.watch_strikes(&mut watch).await;
+                if self.struck.is_set() {
+                    return;
+                }
+                tokio::time::sleep(self.retry).await;
+            }
+        };
+        tokio::select! {
+            () = crate::checkpoints::setup::await_signer_final(&self.chain, signer, self.retry) => {}
+            () = watching => info!("a strike retired this node's key before its promotion was final"),
+        }
+    }
+
     /// Reads the strikes recorded from `OVERLAP_BLOCKS` before where the last read ended, or from `LOOKBACK_BLOCKS`
     /// before the latest block on the first read, pages each not paged yet, and freezes the API on one that retired
     /// this node's key, or once the vault records that a strike did. A read that fails is tried at the next tick, from

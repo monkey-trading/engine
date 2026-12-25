@@ -1435,10 +1435,12 @@ Known limits:
 - The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
   every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
   minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
-- The vault names no dispute contract yet, so nothing holds payments against a challenged checkpoint: within the
-  window, the guardian's pause and its retirement of the signer are what stop a false checkpoint from paying. A pause
-  stops withdrawals and distribution claims only; `MonkeyMinter` reads `claimRoot`, which a pause leaves open, so
-  only retiring the signer also stops MONKEY claims against a false checkpoint. A hold
+- A proven equivocation strikes an epoch's checkpoints inside their window and pauses withdrawals, distribution claims
+  and claim roots, as [Fault proofs](#fault-proofs) describes. Nothing yet holds payments against a false root over
+  the true history, which conflicts with no signature. Within the window, the guardian's pause and its retirement of
+  the signer are what stop such a checkpoint from paying. A pause stops withdrawals and distribution claims only.
+  `MonkeyMinter` reads `claimRoot`, which a pause leaves open, so only retiring the signer also stops MONKEY claims
+  against such a checkpoint. A hold
   that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest of that
   day, and a hold that ends later releases everything the checkpoint proves at once. The challenge bonds' holding cost
   assumes a dispute ends within about a day; one that ends 21.5 to 23.5 hours after the posting leaves half an hour to

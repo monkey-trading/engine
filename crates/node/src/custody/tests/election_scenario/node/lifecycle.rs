@@ -57,7 +57,7 @@ impl Node {
         let (posting, dir, clock) = (self.posting, self.dir.clone(), self.clock.clone());
         let access = self.stop().await;
         finalize_latest(chain).await;
-        forget_cursors(&dir);
+        forget_cursors(&dir).await;
         Self::launch(chain, key, posting, Some((dir, clock, access)), None).await
     }
 
@@ -76,7 +76,7 @@ impl Node {
         let reader = super::setup::poster(chain, &dir, &key, chain.accounts[9]);
         let ours = engine_core::types::AccountId(key.address());
         let kept = crate::node::cut_against(&dir, ours, &reader.chain).await.expect("the takeover's cut");
-        forget_cursors(&dir);
+        forget_cursors(&dir).await;
         (Self::launch(chain, key, posting, Some((dir, clock, access)), None).await, kept)
     }
 }
@@ -88,11 +88,16 @@ async fn finalize_latest(chain: &Chain) {
 
 /// Removes the custody watcher's deposit and staking cursors beside the log in `dir` (`setup::custody_section`),
 /// which name seqs a cut drops, and the checkpoint worker's submission reservation, the predecessor's work.
-fn forget_cursors(dir: &std::path::Path) {
-    for cursor in ["custody.json", "staking.json", "checkpoint-submission.json"] {
-        match std::fs::remove_file(dir.join(cursor)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            removed => removed.expect("the cursor is removed"),
+async fn forget_cursors(dir: &std::path::Path) {
+    // The watcher stores its cursors on blocking threads, which outlive the task's abort: a write already started
+    // lands after the stop, so each is removed again until a second passes with none.
+    for _ in 0..10 {
+        for cursor in ["custody.json", "staking.json", "checkpoint-submission.json"] {
+            match std::fs::remove_file(dir.join(cursor)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                removed => removed.expect("the cursor is removed"),
+            }
         }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
