@@ -312,6 +312,9 @@ case_ pull_request "$lanes vault_deposits scenario_tests node_load soak recovery
 each pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
 case_ pull_request "$node_code attestation_verifier" crates/node/src/verify/tests/mod.rs
 case_ pull_request "$core_tests short_turns" crates/core/tests/short_turns.rs
+# A test binary whose ignored case a scenario script runs runs that scenario, with the files it takes by `#[path]`.
+each pull_request "$core_tests scenario_tests" crates/core/tests/micro_steps.rs crates/core/tests/micro_steps/mass.rs \
+  crates/core/tests/withdrawals/setup.rs
 case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify-wasm/src/lib.rs
 packages pull_request "engine-verify-wasm" "engine-verify-wasm" crates/verify-wasm/src/lib.rs
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol

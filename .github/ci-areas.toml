@@ -437,6 +437,14 @@ paths = ["crates/core/tests/short_turns.rs"]
 areas = ["short_turns"]
 
 [[rules]]
+# The micro-steps test binary, whose ignored crash case only the micro-steps scenario runs, with the withdrawal set-up
+# it takes by `#[path]`.
+paths = [
+  "crates/core/tests/micro_steps.rs", "crates/core/tests/micro_steps/*", "crates/core/tests/withdrawals/setup.rs",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
 # The replay fixture the checkpoint scenario's accounting test reaches.
 paths = ["crates/node/tests/fixtures/*"]
 areas = ["vault_deposits"]
@@ -553,8 +561,9 @@ areas = ["@member", "loss_trigger"]
 
 # The API's routes that a scenario requests, from its scripts or from its ignored tests and their helpers: each
 # handler's file runs that scenario beside the API's own. `scripts/ci-areas-test.py` holds the table to every route a
-# scenario requests, counting every request in a helper the scenario reaches: the recovery scenario takes the load
-# generator's order shapes, so the routes its traders request run it too.
+# scenario requests, counting every request in a helper file the scenario reaches, so a scenario that takes only
+# constants from such a file runs too: the recovery scenario sends no request, but takes the load generator's order
+# shapes from the file its traders' requests are in.
 
 [[rules]]
 # The router, the health check and the reads it serves itself.

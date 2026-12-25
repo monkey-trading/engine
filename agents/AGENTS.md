@@ -2201,16 +2201,18 @@ an index: load only the rule whose hint matches the current action.
   `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
   `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
   engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name (or by a prefix or
-  module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
-  reaches (a helper test-only by its name or by a `#[cfg(test)]` declaration of its module or one above it, reached
-  through `crate::` and `super::` paths, `#[path]` modules and the harness they take, and the modules beside it), the
-  files those read outside the crates or in a crate's test directories, and the family code its own file calls; an
-  example a scenario script builds, the file of the handler of each API route a scenario requests, from its scripts or
-  from its ignored tests and their helpers, with the modules the handler's module declares below it, and the files that
-  register and serve each `engine_` metric a scenario script scrapes, run that scenario; and a file an integration test
-  a CI step runs with `--ignored` or under a feature compiles (its own files, its `#[path]` modules and the whole
-  harness) or reads (from those and the harness modules it can run: the root, what it names or takes through re-exports,
-  the modules implementing the root's types and the siblings those name) runs that step's job; a test holds the table to
+  module, as cargo's filter matches, a variable the script sets read as its value and a module path on a line naming an
+  integration test binary found in that binary) runs that job, as do, for an ignored test among them, the test-only
+  helpers it reaches (a helper test-only by its name or by a `#[cfg(test)]` declaration of its module or one above it,
+  reached through `crate::` and `super::` paths, `#[path]` modules and the harness they take, and the modules beside
+  it), the files those read outside the crates or in a crate's test directories (but the committed reference logs, which
+  `reference-logs-frozen` keeps unchanged), and the family code its own file calls; an example a scenario script builds,
+  the file of the handler of each API route a scenario requests, from its scripts or from its ignored tests and their
+  helpers, with the modules the handler's module declares below it, and the files that register and serve each `engine_`
+  metric a scenario script scrapes, run that scenario; and a file an integration test a CI step or a scenario script
+  runs with `--ignored` or under a feature compiles (its own files, its `#[path]` modules and the whole harness) or
+  reads (from those and the harness modules it can run: the root, what it names or takes through re-exports, the modules
+  implementing the root's types and the siblings those name) runs that step's or script's job; a test holds the table to
   every name they pass, which must each resolve to a file (to a whole test under `--exact`), every crate file a
   contract's test reads to `contracts`, and every file with short-turns code, or code that
   reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's
