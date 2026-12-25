@@ -3443,6 +3443,10 @@ Known limits:
   sequence number. Anyone can then submit the strike.
 - A strike of the epoch that vouched for every standby key leaves no member promotable, so recovery waits for the
   timelock's delay, with withdrawals paused meanwhile.
+- A strike can leave the vault no checkpoint, when every checkpoint it held was inside its window, as in the first hour
+  after launch. No log can then be cut back to a checkpoint, so the next signing key's trading server refuses to start
+  on a log that holds commands. The operator starts it on a new log, which sequences the genesis again and credits
+  every deposit from the vault. The trades made before the strike are lost, and no payment was made against them.
 - A member that held the struck key in an earlier turn of the epoch, after the member the epoch began with, can still
   be promoted if an earlier epoch vouched for its standby key.
 - A standby key that another standby key vouched for stays promotable after a strike of the epoch in which that other

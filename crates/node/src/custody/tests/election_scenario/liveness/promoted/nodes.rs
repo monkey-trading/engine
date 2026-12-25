@@ -60,6 +60,8 @@ pub(super) struct Seat {
     pub standby: AccountId,
     /// The standby key's ML-DSA-65 key.
     pub standby_pq: engine_wire::PqPublicKey,
+    /// The standby key itself, for the strike leg to sign as the epoch a promotion makes it the signer of.
+    pub standby_signing: crate::tee::EnclaveKey,
     config: PathBuf,
     child: Option<ChildProcess>,
 }
@@ -86,6 +88,7 @@ impl Seat {
         let config_hash: [u8; 32] = sha2::Sha256::digest(std::fs::read(&config)?).into();
         let sealed = StandbyKeys::sealed_for_test(&dir.join("keys"), digest, config_hash);
         let (standby, standby_pq) = (sealed.address(), sealed.pq_public_key().clone());
+        let standby_signing = sealed.signing_for_test();
         Ok(Self {
             name,
             candidate,
@@ -97,6 +100,7 @@ impl Seat {
             config_hash,
             standby,
             standby_pq,
+            standby_signing,
             config,
             child: None,
         })

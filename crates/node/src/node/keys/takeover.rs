@@ -24,6 +24,8 @@ use crate::tee::EnclaveKey;
 /// Error cases:
 /// - a promotion's record names this key, the chain or log cannot be read, the cut cannot complete, or the rollback
 ///   record beside the log cannot be read (Critical `rollback_record_unreadable`)
+/// - a strike retired a signer and left the vault no checkpoint, while the log holds commands (Critical
+///   `takeover_without_checkpoint`)
 pub(in crate::node) async fn cut_to_finalized_anchor(
     cfg: &NodeConfig,
     key: &Arc<EnclaveKey>,
@@ -60,12 +62,38 @@ pub(crate) async fn cut_against(
     if state.signer != ours {
         return crate::standby::kept_rollback(dir);
     }
-    let Some(anchor) = state.checkpoint else { return crate::standby::kept_rollback(dir) };
+    let Some(anchor) = state.checkpoint else {
+        refuse_without_anchor(dir, chain).await?;
+        return crate::standby::kept_rollback(dir);
+    };
     let Some(to) = cut_due(dir, state.signer, anchor)? else { return crate::standby::kept_rollback(dir) };
     crate::standby::keep_rollback(dir, &to)?;
     // Behind the marker every open of a copy finishes from, published and removed for good.
     crate::standby::cut_marked(dir, &to)?;
     crate::standby::kept_rollback(dir)
+}
+
+/// Refuses the log in `dir` when it holds commands but a strike retired a signer (`Vault.struckEpoch`) and the vault
+/// holds no checkpoint, as after a strike of the first epoch inside its first challenge window: no checkpoint is left
+/// to cut the struck epoch's commands back to, and none of them was paid against. The operator sets the log aside, and
+/// the trading server starts a fresh one, sequencing the genesis again and crediting every deposit from the vault.
+/// Error cases:
+/// - the chain or the log's directory cannot be read, or the log is refused (Critical `takeover_without_checkpoint`)
+async fn refuse_without_anchor(dir: &Path, chain: &impl crate::checkpoints::CheckpointChain) -> anyhow::Result<()> {
+    let Some(struck) = chain.retired().await? else { return Ok(()) };
+    if crate::log::list_segments(dir)?.is_empty() {
+        return Ok(());
+    }
+    tracing::error!(
+        alert = "takeover_without_checkpoint",
+        epoch = struck.epoch,
+        "a strike retired signer epoch {}'s key and left the vault no checkpoint, so the log in {} holds commands no \
+         checkpoint is left to cut back to: set the log aside and start this trading server on an empty log directory, \
+         which sequences the genesis again and credits every deposit from the vault",
+        struck.epoch,
+        dir.display()
+    );
+    bail!("the vault holds no checkpoint after a strike of epoch {}, and the log holds commands", struck.epoch)
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
@@ -230,6 +258,56 @@ mod tests {
         cut_against(&dir, OURS, &vault).await.unwrap_err();
         assert_eq!(alerts.try_recv().expect("an alert")["alert"], "rollback_record_unreadable");
         assert!(dir.join("rollback.json").exists(), "the damaged record is left for the operator");
+    }
+
+    /// A vault that names `signer` and holds no checkpoint, after a strike that retired signer epoch `struck`'s key if
+    /// it names one.
+    struct Bare {
+        signer: AccountId,
+        struck: Option<u64>,
+    }
+
+    impl crate::checkpoints::CheckpointChain for Bare {
+        async fn state(&self, _view: crate::checkpoints::View) -> anyhow::Result<crate::checkpoints::VaultState> {
+            let zero = engine_core::Fixed::ZERO;
+            Ok(crate::checkpoints::VaultState {
+                height: 1,
+                signer: self.signer,
+                checkpoint: None,
+                balance: zero,
+                deposits: 0,
+                deposited: zero,
+                distributions_paid: zero,
+            })
+        }
+
+        async fn post(&self, _checkpoint: &Checkpoint) -> anyhow::Result<()> {
+            anyhow::bail!("this vault takes no checkpoints")
+        }
+
+        async fn retired(&self) -> anyhow::Result<Option<crate::checkpoints::strikes::Retired>> {
+            Ok(self.struck.map(|epoch| crate::checkpoints::strikes::Retired { epoch, signer: OUTGOING, current: OURS }))
+        }
+    }
+
+    /// A strike that retired a signer and left the vault no checkpoint refuses a log holding commands under Critical
+    /// `takeover_without_checkpoint`, cutting nothing; a vault with no checkpoint and no strike, as before its first,
+    /// keeps the log, and an empty log starts.
+    #[tokio::test]
+    async fn a_strike_that_left_no_checkpoint_refuses_a_log_with_commands() {
+        let (_guard, mut alerts) = crate::test_support::capture_alerts();
+        let dir = log("takeover-no-anchor", &[(1, OUTGOING, 1), (3, OUTGOING, 3)]);
+        let before = log_entries(&dir).len();
+        let struck = Bare { signer: OURS, struck: Some(1) };
+        let error = cut_against(&dir, OURS, &struck).await.unwrap_err();
+        assert!(format!("{error:#}").contains("holds no checkpoint after a strike of epoch 1"), "{error:#}");
+        let alert = alerts.try_recv().expect("an alert");
+        assert_eq!((alert["alert"].as_str(), alert["epoch"].as_str()), ("takeover_without_checkpoint", "1"));
+        assert_eq!(log_entries(&dir).len(), before, "nothing is cut");
+        assert_eq!(cut_against(&dir, OURS, &Bare { signer: OURS, struck: None }).await.unwrap(), None);
+        let empty = scratch_dir("takeover-no-anchor-empty");
+        assert_eq!(cut_against(&empty, OURS, &struck).await.unwrap(), None, "a fresh log starts");
+        assert!(alerts.try_recv().is_err(), "neither pages");
     }
 
     /// An ordinary restart, whose last checkpoint is its own key's, reads the log's newest segments

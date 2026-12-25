@@ -835,7 +835,7 @@ an index: load only the rule whose hint matches the current action.
   the latest checkpoint the vault accepted, drops the unsigned tail, and exits for a `--new-key`
   start, which serves only its attestation until the timelock installs the registered enclave; from `V112` a cut that
   drops commands, the standby's here or that start's to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`),
-  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`; a record that cannot be read stops a start under Critical `rollback_record_unreadable`), which that start
+  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`; a record that cannot be read stops a start under Critical `rollback_record_unreadable`, and a log holding commands after a strike that left the vault no checkpoint stops it under Critical `takeover_without_checkpoint`), which that start
   checks against the log and records before any other command, or on a log before `V112` right after the activation
   (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
   stand) and a later start removes; a record the log records, one a later rollback in the log replaces, and one that
@@ -1879,7 +1879,11 @@ an index: load only the rule whose hint matches the current action.
   start budget (printed), its first checkpoint once the promotion is final, under both halves of the standby pair
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
-  and its log replayed across the change of signer;
+  and its log replayed across the change of signer; then a strike leg on real nodes the same until the other member
+  follows, a proof that the promoted member's key signed two histories promoting the third member in the strike, the
+  struck member refusing orders, and the third member started from its copy cut back to the checkpoint the promotion
+  fixed, its notice naming that rollback, its first checkpoint over it and its log replayed
+  (`liveness/promoted/struck.rs`);
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous

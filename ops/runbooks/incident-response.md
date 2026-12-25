@@ -489,6 +489,14 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
    resumes in the same way. Withdrawals stay paused
    for that delay, so start it at once, and weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
+   A strike can leave the vault no checkpoint, when every checkpoint it held was inside its window, as in the first
+   hour after launch. `cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC` then prints `false`, and no copy goes
+   on: each promoted member refuses its start with `promotion_start_refused`, and the timelock installs the next
+   enclave. That enclave's start refuses a log that
+   holds commands, with `takeover_without_checkpoint`. Move its log directory aside and start it again on an empty
+   one. It sequences the genesis again and credits every deposit from the vault. Tell users that the trades made
+   before the strike are lost. No payment was made against them, because every checkpoint was inside its window.
+
 5. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints stay paused
    until a checkpoint of a later signer epoch has passed its challenge window, 60 minutes at launch. Nothing else
    lifts the pause. The trading server reissues the unpaid withdrawal authorisations under the new epoch, and a
