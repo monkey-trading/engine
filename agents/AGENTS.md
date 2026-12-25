@@ -1809,6 +1809,7 @@ an index: load only the rule whose hint matches the current action.
   with `lanes` the paths that run each crate's lane; `ci-areas-test.py`, its unit tests on small workspaces and tables
   and the repository's table against the workspace, the tracked files, the paths the crates read, the crate files the
   contracts read and the tests the scenario scripts and CI steps run by name, which the `changes` job runs first;
+  `pinned-rust.sh`, which prints the toolchain `image/Dockerfile` pins and fails unless it gives one plain version;
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` step, `git` stubbed, on a table of events, paths and
   lockfiles, a failing classifier included, and checks every job's wiring (its cancel companion, its place in
   `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups;
@@ -2188,7 +2189,7 @@ an index: load only the rule whose hint matches the current action.
   `clippy` lints every crate whose lane runs, and the short-turns build when `engine-core`'s or `engine-node`'s does,
   `test-core`, `reference-examples` and `reference-logs` run on
   `engine-core`'s lane, `test-production` (which also checks the production build on the image's pinned toolchain,
-  read from `image/Dockerfile`) and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
+  which `scripts/pinned-rust.sh` reads from `image/Dockerfile` and the image job checks it can) and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
   crate whose lane runs, a new crate's included; `clippy` and `test-rest` pass each crate they build the features other
   crates' dependencies turn on in it (`engine-verify`'s `test-fixtures`), as a build of the whole workspace has. A
   `Cargo.lock` change runs the lanes of the crates that reach a package whose entry changed against the diff's base,
@@ -2206,8 +2207,8 @@ an index: load only the rule whose hint matches the current action.
   a file, every crate file a contract's test reads to `contracts`, and every file with short-turns code, or code that
   reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's
   areas, since the prose check lists any page that carries its marker. A change to the engine's code runs the scenarios on
-  deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job on the release's pinned
-  toolchain, and a part of it that a scenario drives end to end runs that scenario too: daily turns and the rotation sets' draw deadlines the rotation and short-turns scenarios; votes, faults, awards and the carry
+  deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job that builds the node as
+  a release does, and a part of it that a scenario drives end to end runs that scenario too: daily turns and the rotation sets' draw deadlines the rotation and short-turns scenarios; votes, faults, awards and the carry
   the daily rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's;
   deposits, withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts';
   the mirrored input records and executable quotes the vault's; cancel-all and close-all the batch orders scenario;

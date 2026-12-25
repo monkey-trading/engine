@@ -324,6 +324,8 @@ case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release" image/retry
+case_ pull_request "image" image/Dockerfile
+case_ pull_request "image $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
 case_ pull_request "ci_changes clippy engine_core" scripts/test-core.sh
 for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-launch.sh scripts/snp-launch-test.sh; do

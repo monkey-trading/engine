@@ -110,6 +110,8 @@ test-inputs = [
   "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/withdrawal.json",
   "contracts/test/fixtures/sub_account_code.json", "contracts/src/pq/f1600/f1600_170.hex",
   "scripts/release-files.py", "scripts/snp-node-config.py", "scripts/dev-rpc-proxy.py",
+  # `test-production` takes the image's pinned toolchain from it.
+  "scripts/pinned-rust.sh",
   "research/cap-calibration/data/derived/market_mix.csv",
   # The node's tests take engine-core's shared harness with its fixtures, an EIP-712 vector and its reference logs.
   "crates/core/tests/common/*", "crates/core/tests/fixtures/*", "crates/core/tests/reference/*",
@@ -396,7 +398,8 @@ areas = ["scenario_tests", "@anvil"]
 
 [[rules]]
 paths = [
-  "crates/node/src/custody/tests/*", "crates/node/src/seed_relay/tests/*", "crates/node/src/node/tests*",
+  "crates/node/src/custody/tests/*", "crates/node/src/seed_relay/tests.rs", "crates/node/src/seed_relay/tests/*",
+  "crates/node/src/node/tests*",
   "crates/node/src/node/member/turn/tests/*", "crates/node/src/secrets/tests*", "crates/node/src/log_check/tests*",
   "crates/node/src/sequencer/withdrawal_scenario/*", "crates/node/src/checkpoints/*_scenario*",
   "crates/node/src/checkpoints/accounting/tests*", "crates/node/src/sequencer/checkpoints/accounting_tests*",
@@ -986,6 +989,11 @@ areas = ["@scenarios"]
 # The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
 paths = ["image/retry"]
 areas = ["image", "acme", "release"]
+
+[[rules]]
+# The reader of the image's pinned toolchain, which the image job runs and `test-production` takes its toolchain from.
+paths = ["scripts/pinned-rust.sh"]
+areas = ["image"]
 
 [[rules]]
 paths = ["image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh"]

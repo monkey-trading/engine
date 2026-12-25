@@ -203,13 +203,36 @@ TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
 BARE_TEST = re.compile(r"(?<= )([a-z]+(?:_[a-z0-9]+){3,})(?= |$)")
 
 
-# A module path from `crate::` or a sibling's from `super::`.
-CRATE_PATH = re.compile(r"\bcrate::((?:[a-z_][a-z0-9_]*::)*[a-z_][a-z0-9_]*)")
-SUPER = re.compile(r"\bsuper::([a-z_][a-z0-9_]*)")
+# A path from the crate's root or up from the current module, `crate::` or one `super::` a level, to an item, a group
+# of items in braces, or every item of a module.
+MODULE_PATH = re.compile(r"\b(crate::|(?:super::)+)((?:[a-z_][a-z0-9_]*::)*)(\{[^{}]*\}|\*|[a-z_][a-z0-9_]*)")
+# The flag that makes `cargo test` run ignored tests.
+IGNORED = re.compile(r"--(?:include-)?ignored\b")
+# A shell line that sets a variable whose name says test, as a script names the test it then runs.
+TEST_VARIABLE = re.compile(r"\s*(?:local\s+)?\w*test\w*=")
 # The turn length and the times the short-turns build derives from it.
 TURN_LENGTH = re.compile(r"\b(TURN_MS|DRAW_LEAD_MS|SET_NOTICE_MS|BOUNDARY_OFFSET_MS)\b|turns::boundary")
 # A file that compiles under `cfg(test)` alone, by the repository's names for test-only modules.
 TEST_ONLY = re.compile(r"(^|/)(tests?|test_support|scenario)(/|\.rs$)|_tests?(/|\.rs$)|_scenario(/|\.rs$)|bench\.rs$")
+
+
+def module_paths(text, module):
+    """The module paths, as segments, that `crate::` and `super::` paths in `text` lead to from `module`; an item in a
+    group counts as a path of its own, and `*` as its module."""
+    found = []
+    for root, middle, last in MODULE_PATH.findall(text):
+        base = [] if root == "crate::" else module[:len(module) - root.count("super::")]
+        prefix = [*base, *(segment for segment in middle.split("::") if segment)]
+        if last == "*":
+            found.append(prefix)
+        elif last.startswith("{"):
+            for item in last[1:-1].split(","):
+                head = re.match(r"\s*([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*)", item)
+                if head:
+                    found.append(prefix + [part for part in head[1].split("::") if part != "self"])
+        else:
+            found.append([*prefix, last])
+    return [segments for segments in found if segments]
 
 
 def module_of(path):
@@ -516,15 +539,21 @@ class RepositoryTest(unittest.TestCase):
                     self.assertTrue(selection.every_job or "short_turns" in selection.areas)
 
     def named_tests(self):
-        """(source, areas, name, file) for every test a scenario script or a CI step names that resolves to a file: a
-        script's areas are its rule's, a CI step's the area of the job it is in."""
+        """(source, areas, name, file, filter, ignored) for every test a scenario script or a CI step names, `file` the
+        one it resolves to or None: a script's areas are its rule's, a CI step's the area of the job it is in. `filter`
+        says the name is one `cargo test` takes: on a command's line, continued lines joined, or set to a variable whose
+        name says test; `ignored`, that the source runs ignored tests."""
         named = []
         for script in self.tracked:
             if script.startswith("scripts/dev-") and script.endswith(".sh"):
                 rule = self.table.rule_for(script)
                 areas = self.table.expand(rule.areas, None) if rule else None
-                lines = (ci_areas.ROOT / script).read_text().splitlines()
-                named += [(script, areas, "\n".join(line for line in lines if not line.lstrip().startswith("#")))]
+                text = (ci_areas.ROOT / script).read_text().replace("\\\n", " ")
+                lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+                ignored = any("cargo test" in line and IGNORED.search(line) for line in lines)
+                for line in lines:
+                    is_filter = "cargo test" in line or bool(TEST_VARIABLE.match(line))
+                    named.append((script, areas, line, is_filter, ignored))
         job, area = None, None
         for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
@@ -532,19 +561,21 @@ class RepositoryTest(unittest.TestCase):
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
                 area = area or found[1]
             elif "cargo test" in line and area is not None:
-                named += [(f"ci.yaml {job}", {area}, line)]
-        found = []
-        for source, areas, text in named:
-            for name in sorted(set(TEST_NAME.findall(text)) | set(BARE_TEST.findall(text))):
-                if areas is not None:
-                    found.append((source, areas, name, self.defining_file(name)))
-        return found
+                named.append((f"ci.yaml {job}", {area}, line, True, bool(IGNORED.search(line))))
+        found = {}
+        for source, areas, line, is_filter, ignored in named:
+            if areas is None:
+                continue
+            for name in set(TEST_NAME.findall(line)) | (set(BARE_TEST.findall(line)) if is_filter else set()):
+                key = (source, name)
+                previous = found.get(key)
+                was_filter = bool(previous and previous[4])
+                found[key] = (source, areas, name, self.defining_file(name), is_filter or was_filter, ignored)
+        return [found[key] for key in sorted(found)]
 
     def test_every_test_a_job_names_resolves_to_a_file(self):
-        # Words a script passes that name no test: a crate's name in a path, and an item a scenario reads.
-        not_tests = {"engine_core::inputs::InputRecord"}
-        for source, _, name, file in self.named_tests():
-            if name not in not_tests and (source.startswith("ci.yaml") or name.count("::") >= 2):
+        for source, _, name, file, is_filter, _ in self.named_tests():
+            if is_filter:
                 with self.subTest(source=source, name=name):
                     self.assertIsNotNone(file)
 
@@ -554,7 +585,7 @@ class RepositoryTest(unittest.TestCase):
             self.assertTrue(selection.every_job or areas <= selection.areas, sorted(areas - selection.areas))
 
     def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
-        for source, areas, name, file in self.named_tests():
+        for source, areas, name, file, _, _ in self.named_tests():
             if file is not None:
                 self.assert_runs(file, areas, source=source, name=name)
 
@@ -581,19 +612,20 @@ class RepositoryTest(unittest.TestCase):
         """(source, areas, name, file) for each file holding an ignored test that a job names: the file that defines
         the named test, or for a module the job names, each file in the module with an ignored test."""
         found = []
-        for source, areas, name, file in self.named_tests():
-            if file is None:
+        for source, areas, name, file, _, ignored in self.named_tests():
+            if file is None or not ignored:
                 continue
             last = name.split("::")[-1]
             text = (ci_areas.ROOT / file).read_text()
-            if re.search(rf"\bfn {last}\w*", text):
-                if re.search(rf"#\[ignore[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn {last}\w*", text):
-                    found.append((source, areas, name, file))
-                continue
-            module = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
-            for path in [file] + [path for path in self.tracked if path.startswith(module) and path.endswith(".rs")]:
-                if "#[ignore" in (ci_areas.ROOT / path).read_text():
-                    found.append((source, areas, name, path))
+            if re.search(rf"#\[ignore[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn {last}\w*", text):
+                found.append((source, areas, name, file))
+            # A filter naming a module also takes every test below it.
+            if file.endswith(f"/{last}.rs") or file.endswith(f"/{last}/mod.rs"):
+                module = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
+                inside = [path for path in self.tracked if path.startswith(module) and path.endswith(".rs")]
+                for path in [file, *inside]:
+                    if "#[ignore" in (ci_areas.ROOT / path).read_text() and (source, areas, name, path) not in found:
+                        found.append((source, areas, name, path))
         return found
 
     def called(self, path):
@@ -603,9 +635,7 @@ class RepositoryTest(unittest.TestCase):
             return []
         text = (ci_areas.ROOT / path).read_text()
         crate = path.split("/src/")[0] + "/src"
-        module = module_of(path)
-        targets = [[*module[:-1], first] for first in SUPER.findall(text)]
-        targets += [found.split("::") for found in CRATE_PATH.findall(text)]
+        targets = module_paths(text, module_of(path))
         return sorted({resolved for segments in targets if (resolved := self.module_file(crate, segments))})
 
     def reach_test_only(self, file):

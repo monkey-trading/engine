@@ -279,8 +279,7 @@ jobs:
       - name: Check the production build on the image's pinned toolchain
         run: |
           set -euo pipefail
-          toolchain=$(sed -n 's/^ARG RUST_VERSION=//p' image/Dockerfile)
-          [[ -n "$toolchain" ]] || { echo "::error::image/Dockerfile names no RUST_VERSION"; exit 1; }
+          toolchain=$(scripts/pinned-rust.sh)
           ./image/retry rustup toolchain install "$toolchain" --profile minimal
           cargo +"$toolchain" check --locked -p engine-node --bin engine --features production
 
@@ -1380,6 +1379,10 @@ jobs:
       - name: Check the build's download retries
         if: matrix.run == 'first'
         run: ./scripts/check-image-retry.sh
+      # `test-production` checks the production build on the toolchain this script reads from the Dockerfile.
+      - name: Read the pinned toolchain as test-production does
+        if: matrix.run == 'first'
+        run: ./scripts/pinned-rust.sh
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
