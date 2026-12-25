@@ -943,7 +943,7 @@ class RepositoryTest(unittest.TestCase):
                     for name in names:
                         named.append((script, areas, name, bool(commands), ignored, exact, self.binary_of(line)))
         job, area = None, None
-        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
+        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().replace("\\\n", " ").splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
                 job, area = found[1], None
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
@@ -1211,7 +1211,7 @@ class RepositoryTest(unittest.TestCase):
         commands = [(script, areas, command, line) for script, areas, text in self.scenario_scripts()
                     for line in text.splitlines() for command in commands_of(line) if "cargo test" in command]
         job, area = None, None
-        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
+        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().replace("\\\n", " ").splitlines():
             if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
                 job, area = found[1], None
             elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
@@ -1219,7 +1219,8 @@ class RepositoryTest(unittest.TestCase):
             elif "cargo test" in line and area is not None and area in self.table.areas:
                 commands += [(f"ci.yaml {job}", {area}, command, line) for command in commands_of(line)
                              if "cargo test" in command]
-        # A command's own crate, one alone; its flags anywhere on its line, which a quoted pipe may split.
+        # A command's own crate, one alone, and binary; its `--ignored` and `--features` anywhere on its line, which a
+        # quoted pipe may split.
         for source, areas, command, line in commands:
             crates = PACKAGE.findall(command)
             for binary in flag_values(command, "--test"):
