@@ -24,6 +24,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
+# The environment's decoy for what the config no longer reads from it.
+decoy=FAKE-environment-decoy
 mkdir -p "$work/operator" "$work/stand-ins"
 # Anvil's default test mnemonic: account 0 deploys, 1 trades, 2 funds the timelock's deployment.
 mnemonic="test test test test test test test test test test test junk"
@@ -109,7 +111,7 @@ wait_for_page() {
 # Starts the node, `$@` its extra flags, without waiting for its API.
 launch() {
   # Decoys: the config reads none of these, and a value from them must never be used.
-  MASSIVE_API_KEY="FAKE-environment-decoy" ENGINE_ALERTS_CRITICAL_URL="http://127.0.0.1:$hook_port/hooks/FAKE-environment-decoy" \
+  MASSIVE_API_KEY="$decoy" ENGINE_ALERTS_CRITICAL_URL="http://127.0.0.1:$hook_port/hooks/$decoy" \
     "$engine" run --config "$work/node.toml" --mock-launch-digest "$digest" "$@" >>"$work/node.log" 2>&1 &
   node_pid=$!
 }
@@ -155,8 +157,23 @@ refused() {
   tool_said "$why"
 }
 
-# Writes a bundle at version `$1`, with keys and webhook paths tagged `$2`.
+# The tags of the bundles the scenario delivers, each version it rotates through, and the names of each bundle's
+# values.
+tags=(v1 v2 v3)
+names=(rpc-a rpc-b rpc-c critical warning)
+# Every value the scenario delivers or plants, one a line: each bundle's keys and webhook paths, and the environment's
+# decoy. The checks search for these whole: the bare prefix `FAKE` turns up by chance in random data, the public log's
+# base64 ML-DSA seals and signatures and the work directory's random name, while a whole value cannot.
+values() {
+  local tag name
+  for tag in "${tags[@]}"; do for name in "${names[@]}"; do echo "FAKE-$name-$tag"; done; done
+  echo "$decoy"
+}
+
+# Writes a bundle at version `$1`, with keys and webhook paths tagged `$2`, and fails unless every value it holds is
+# one the checks search for (`values`).
 bundle() {
+  local unsearched
   cat >"$work/operator/$2.toml" <<TOML
 version = $1
 [secrets]
@@ -166,6 +183,8 @@ rpc_c_key = "FAKE-rpc-c-$2"
 alerts_critical_url = "http://127.0.0.1:$hook_port/hooks/FAKE-critical-$2"
 alerts_warning_url = "http://127.0.0.1:$hook_port/hooks/FAKE-warning-$2"
 TOML
+  unsearched="$(grep -ohE 'FAKE-[A-Za-z0-9-]+' "$work/operator/$2.toml" | grep -vxFf <(values) || true)"
+  [[ -z "$unsearched" ]] || fail "bundle $2 holds values the checks do not search for: $unsearched"
 }
 # Lists the keys tagged `$@` as valid at each keyed provider, as a rotation's overlap does.
 provider_keys() {
@@ -290,7 +309,7 @@ text = text.replace("# Trusted time. The sequencer", vendor + "# Trusted time. T
 print(text, end="")
 PY
 write_access_config "$work/node.toml"
-grep -q FAKE "$work/node.toml" && fail "the config holds a value"
+grep -qFf <(values) "$work/node.toml" && fail "the config holds a value"
 release_toml() {
   cat <<TOML
 format = 2
@@ -358,7 +377,7 @@ wait_for_page FAKE-critical-v1 "secret_missing firing"
 step "The vendor whose key no bundle holds stays off, and nothing fell back to the environment"
 grep -q 'ERROR.*alert="secret_missing".*secret=massive_api_key' "$work/node.log" || fail "no alert for the vendor key"
 grep -q "starting venue feed" "$work/node.log" && fail "the vendor connection started without its delivered key"
-grep -q "FAKE-environment-decoy" "$work/stand-ins/pages.jsonl" && fail "a page went to the environment's webhook"
+grep -q "$decoy" "$work/stand-ins/pages.jsonl" && fail "a page went to the environment's webhook"
 
 step "A restart opens the sealed bundle with no delivery, and both are in use again"
 stop_node
@@ -446,8 +465,9 @@ grep -q "sealed a delivered secrets bundle" "$work/node.log" || fail "the node l
 for path in "$work"/*; do
   # The operator's own files and the stand-ins, which hold the values by design, are all it leaves out.
   case "$(basename "$path")" in operator | stand-ins) continue ;; esac
-  if grep -rqa FAKE "$path"; then fail "a value appears in $path: $(grep -rla FAKE "$path" | head -n 3)"; fi
+  if grep -rqaFf <(values) "$path"; then fail "a value appears in $path: $(grep -rlaFf <(values) "$path" | head -n 3)"; fi
 done
-jq -e 'select(.body | tostring | contains("FAKE"))' "$work/stand-ins/pages.jsonl" >/dev/null && fail "a page's body holds a value"
+# `grep` reads every body, as `-q` would stop at a match and fail `jq`'s writes under pipefail.
+jq -r '.body | tostring' "$work/stand-ins/pages.jsonl" | grep -Ff <(values) >/dev/null && fail "a page's body holds a value"
 
 echo "PASS: delivered, sealed, restarted, rotated, restored, and repaired, with no value outside the enclave"
