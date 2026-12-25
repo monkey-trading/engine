@@ -25,7 +25,7 @@
 //! 8. two seals epoch 3's key signed at one seq strike epoch 3, retiring the key the node runs under with nothing
 //!    posted against it, and the node's checkpoint worker reads the strike and refuses client requests at once.
 
-mod artefacts;
+pub(in crate::custody::tests::election_scenario) mod artefacts;
 mod payout;
 mod stage;
 

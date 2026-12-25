@@ -1879,7 +1879,12 @@ an index: load only the rule whose hint matches the current action.
   start budget (printed), its first checkpoint once the promotion is final, under both halves of the standby pair
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
-  and its log replayed across the change of signer;
+  and its log replayed across the change of signer; then a strike leg on real nodes the same until the other member
+  follows, a proof that the promoted member's key signed two histories promoting the third member in the strike, the
+  struck member refusing orders, and the third member started from its copy cut back to the checkpoint the promotion
+  fixed, taking orders once the first operator, started again as a member, confirms its log, its notice naming that
+  rollback, its first checkpoint over it and its log replayed
+  (`liveness/promoted/struck.rs`);
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous
