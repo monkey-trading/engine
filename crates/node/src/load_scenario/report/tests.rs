@@ -79,17 +79,19 @@ fn a_leg_answered_429_now_and_then_is_measured_and_one_refused_otherwise_is_not(
 }
 
 #[test]
-fn a_window_prints_its_batch_tail_busy_share_and_host_waits() {
+fn a_window_prints_its_batch_and_request_medians_batch_tails_busy_share_and_host_waits() {
     let metrics = Metrics::new();
     let earlier = Snapshot::take(&metrics);
     metrics.batch_seconds.observe(0.25);
+    metrics.latency.request.observe(0.003);
     let window = Snapshot::take(&metrics).since(&earlier);
     let window = Delta { busy_share: 0.5, host: Waited { io_ms: Some(12.0), ..Waited::default() }, ..window };
-    // Each quantile is interpolated within the bucket from 0.2048 s to 0.4096 s, as Prometheus does.
+    // Each batch quantile is interpolated within the bucket from 0.2048 s to 0.4096 s, as Prometheus does, and the
+    // request median within the bucket from 2.5 ms to 5 ms.
     assert_eq!(
         window_figures(&window),
-        "batch_p99_us=407552 batch_p999_us=409395 busy_share=0.500 host_io_wait_ms=12 host_cpu_wait_ms=n/a \
-         host_disk_io=n/a"
+        "batch_p50_us=307200 batch_p99_us=407552 batch_p999_us=409395 request_p50_us=3750 busy_share=0.500 \
+         host_io_wait_ms=12 host_cpu_wait_ms=n/a host_disk_io=n/a"
     );
 }
 
@@ -126,6 +128,22 @@ fn a_snapshot_delta_carries_what_the_hosts_waits_grew_by() {
     };
     let disk_io = Some(DiskIo { ops: 5, bytes: 4_096, flushes: 1 });
     assert_eq!(later.since(&earlier).host, Waited { io_ms: Some(50.0), cpu_ms: Some(0.5), disk_io });
+    // And what the process wrote between them, where both counted it.
+    let (from, to) =
+        (Snapshot { written_bytes: Some(4_096), ..earlier }, Snapshot { written_bytes: Some(20_480), ..later });
+    assert_eq!(to.since(&from).written_bytes, Some(16_384));
+    assert_eq!(Snapshot { written_bytes: None, ..to }.since(&from).written_bytes, None, "a snapshot with no count");
+}
+
+/// The bytes a process wrote come from its `/proc/self/io`'s `write_bytes`, which every Linux runner reports.
+#[test]
+fn a_process_reports_the_bytes_it_wrote() {
+    let io = "rchar: 9500\nwchar: 4096\nsyscr: 12\nsyscw: 3\nread_bytes: 8192\nwrite_bytes: 12288\ncancelled_write_bytes: 0\n";
+    assert_eq!(write_bytes(io), Some(12_288));
+    assert_eq!(write_bytes("rchar: 9500\n"), None, "no write_bytes line");
+    if cfg!(target_os = "linux") {
+        assert!(Snapshot::take(&Metrics::new()).written_bytes.is_some(), "Linux reports a process's written bytes");
+    }
 }
 
 #[test]

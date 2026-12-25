@@ -12,7 +12,8 @@
 //! the window, is not. Over those, a window gives the longest hold, the sum of two syncs in a row, and the
 //! median hold over the window's time: what a command staged at a moment picked at random waited at least
 //! half the time, as the orders, which come at random moments, did, the time no such hold covers counting
-//! as none.
+//! as none. The longest and median hold over every sync, the storage's or not, are reported beside them and
+//! excuse nothing.
 //!
 //! A sync counts in a window as the probe's blocks do (`storage::MARGIN`): one that ended `MARGIN` or
 //! more before the generator began taking the window's samples released orders the window took, one
@@ -58,13 +59,14 @@ struct Span {
 }
 
 /// What the log's syncs did over a window: the longest hold and the median hold over the window's time of
-/// those that ran through the probe's stalls, the longest hold of any, reported only, and how many syncs
-/// the window counts.
+/// those that ran through the probe's stalls, the longest and median hold of any, reported only, and how many
+/// syncs the window counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Held {
     pub longest: Duration,
     pub median: Duration,
     pub longest_any: Duration,
+    pub median_any: Duration,
     pub syncs: usize,
 }
 
@@ -115,7 +117,9 @@ impl LogSyncs {
         let hold = |span: &Span| span.before + span.own;
         let longest = spans.iter().filter(|span| span.stalled).map(hold).max().unwrap_or_default();
         let longest_any = spans.iter().map(hold).max().unwrap_or_default();
-        Held { longest, median: median_hold(&spans, longest), longest_any, syncs: spans.len() }
+        let every: Vec<Span> = spans.iter().map(|span| Span { stalled: true, ..*span }).collect();
+        let (median, median_any) = (median_hold(&spans, longest), median_hold(&every, longest_any));
+        Held { longest, median, longest_any, median_any, syncs: spans.len() }
     }
 
     /// Moves the cut to `cut`, keeping the syncs that ended after it with the one before them, and returns
@@ -165,13 +169,14 @@ fn median_hold(spans: &[Span], longest: Duration) -> Duration {
 }
 
 /// The log's part of a window's `LOAD` line: the longest and median holds through the probe's stalls, the
-/// longest hold of any, and how many syncs the window counts.
+/// longest and median hold of any, and how many syncs the window counts.
 pub(super) fn describe(held: &Held) -> String {
     format!(
-        "[stalled_hold_ms={} median_stalled_hold_ms={:.1} any_hold_ms={} syncs={}]",
+        "[stalled_hold_ms={} median_stalled_hold_ms={:.1} any_hold_ms={} median_any_hold_ms={:.1} syncs={}]",
         held.longest.as_millis(),
         held.median.as_secs_f64() * 1e3,
         held.longest_any.as_millis(),
+        held.median_any.as_secs_f64() * 1e3,
         held.syncs
     )
 }
@@ -224,15 +229,18 @@ mod tests {
         slow.record(at(1_400), at(1_401));
         let held = slow.take(at(24_000), at(24_300), &stalled);
         let hold = Duration::from_millis(301);
-        assert_eq!(held, Held { longest: hold, median: Duration::from_millis(101), longest_any: hold, syncs: 3 });
-        let line = "[stalled_hold_ms=301 median_stalled_hold_ms=101.0 any_hold_ms=301 syncs=3]";
+        let median = Duration::from_millis(101);
+        assert_eq!(held, Held { longest: hold, median, longest_any: hold, median_any: median, syncs: 3 });
+        let line =
+            "[stalled_hold_ms=301 median_stalled_hold_ms=101.0 any_hold_ms=301 median_any_hold_ms=101.0 syncs=3]";
         assert_eq!(describe(&held), line);
     }
 
     /// A sync the node's own work drew out to 150 ms on a healthy disk, beside a stall the probe saw
     /// elsewhere in the window, holds nothing the storage answers for: only the 61 ms hold through the
     /// stall counts, and less than half the window's time is held through one, so its median is nothing.
-    /// The same back-to-back syncs that hold three quarters of a window at 101 ms hold nothing at the
+    /// Over every sync, the idle between them holds a command for the next, 1 ms sync, so the median hold of any is
+    /// 1 ms. The same back-to-back syncs that hold three quarters of a window at 101 ms hold nothing at the
     /// median when the probe saw a stall through only their last 100 ms.
     #[test]
     fn a_hold_counts_only_when_its_syncs_ran_through_a_stall_the_probe_saw() {
@@ -243,7 +251,8 @@ mod tests {
         syncs.record(at(10_060), at(10_061));
         let held = syncs.take(at(24_000), at(24_300), &[(at(10_010), at(10_050))]);
         let (stalled, longest_any) = (Duration::from_millis(61), Duration::from_millis(151));
-        assert_eq!(held, Held { longest: stalled, median: Duration::ZERO, longest_any, syncs: 6 });
+        let median_any = Duration::from_millis(1);
+        assert_eq!(held, Held { longest: stalled, median: Duration::ZERO, longest_any, median_any, syncs: 6 });
         let (slow, at, _) = timed();
         slow.record(at(1_000), at(1_300));
         slow.record(at(1_300), at(1_301));
