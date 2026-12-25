@@ -918,6 +918,12 @@ contract OperatorRegistry is InputRecords {
         return candidates[candidate];
     }
 
+    /// @notice `candidate`'s registered release, zero when it is not registered: one word of its registration, which
+    /// the schedule reads for each member a promotion scans, whatever the length of its hostname and endpoint.
+    function releaseOf(address candidate) external view returns (bytes32) {
+        return candidates[candidate].release;
+    }
+
     /// @notice How many approved candidates are registered.
     function candidateCount() external view returns (uint256) {
         return candidateList.length;
