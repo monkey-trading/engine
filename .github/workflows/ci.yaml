@@ -756,7 +756,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scenario_tests == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # About 1.5 times the job's measured time: 46.5 minutes before the migrations' mass-events case, and past 51 and
+    # unfinished once it took that step to 18 minutes (2026-12-25).
+    timeout-minutes: 90
     # Scales the 100k-account benchmarks' bars by this runner's measured speed (#1119); nowhere else is a bar scaled.
     env:
       ENGINE_BENCH_SCALE_TO_RUNNER: "1"
