@@ -1440,8 +1440,8 @@ Known limits:
   checkpoints that are still inside their window, with every checkpoint posted after them. When the
   strike retires the current signing key, it also pauses withdrawals, distribution claims and claim
   roots, as [Fault proofs](#fault-proofs) describes.
-- No contract holds the payments of a checkpoint with a false state root over the true log. No two
-  signed artefacts contradict such a root, so no fault proof can strike it.
+- No contract holds a checkpoint's payments by itself when its state root disagrees with a replay of
+  the true log. No two signed artefacts contradict such a root, so no fault proof can strike it.
 - Within the window, only the guardian stops a checkpoint with a false state root from paying, by
   its pause or by retiring the signing key. The guardian's pause stops withdrawals and distribution
   claims only.
@@ -1452,8 +1452,9 @@ Known limits:
   day. A hold that ends later would release everything the checkpoint proves at once.
 - The holding cost of the [challenge bonds](#challenge-bonds) assumes a dispute ends within about a
   day. A dispute can end 21.5 to 23.5 hours after its checkpoint is posted. With a checkpoint young
-  for 24 hours, that leaves half an hour to two and a half hours of capped payments. The day may be
-  set at deployment to up to 7 days, to outlast a longer dispute.
+  for 24 hours, that leaves half an hour to two and a half hours of capped payments.
+- The time a checkpoint stays young may be set at deployment to up to 7 days, to outlast a longer
+  dispute.
 
 ## Replay disputes
 
