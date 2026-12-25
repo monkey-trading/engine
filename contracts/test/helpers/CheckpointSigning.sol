@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
+
 import {CheckpointStore} from "../../src/CheckpointStore.sol";
+import {PqVerifier} from "../../src/PqVerifier.sol";
 import {Vault} from "../../src/Vault.sol";
 import {VM} from "../mocks/MockPqVerifier.sol";
 
@@ -17,6 +21,34 @@ uint64 constant YOUNG_FOR = 1 days;
 /// @notice The checkpoint store's terms the vault tests deploy with.
 function checkpointTerms() pure returns (CheckpointStore.Terms memory) {
     return CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR);
+}
+
+/// @notice A vault under the vault tests' terms and no dispute contract. A deployment that reverts ends its test, so a
+/// test of a refusal keeps this call as its last statement.
+function newVault(
+    IERC20 usdc,
+    address signer,
+    bytes32 signerPq,
+    PqVerifier verifier,
+    TimelockController governance,
+    address guardian,
+    uint64 exitPeriod,
+    uint64 claimWindow,
+    uint64 staleAfter
+) returns (Vault) {
+    return new Vault(
+        usdc,
+        signer,
+        signerPq,
+        verifier,
+        governance,
+        guardian,
+        exitPeriod,
+        claimWindow,
+        staleAfter,
+        checkpointTerms(),
+        new address[](0)
+    );
 }
 
 /// @notice Moves the block's time past the challenge window of a checkpoint posted now, so a withdrawal or claim

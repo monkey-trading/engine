@@ -6,55 +6,49 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
+import {PqVerifier} from "../src/PqVerifier.sol";
 
 /// The timelock's powers: access and delay, signer rotation, independent pauses and release approvals.
 contract GovernanceTestCases is WithdrawalTest {
-    function test_ConstructorRejectsMissingUndeployedOrZeroDelayTimelock() public {
+    function test_ConstructorRejectsAMissingTimelock() public {
+        PqVerifier verifier = acceptingPqVerifier();
         vm.expectRevert(Vault.InvalidGovernance.selector);
-        new Vault(
+        newVault(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
-            acceptingPqVerifier(),
+            verifier,
             TimelockController(payable(address(0))),
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER,
-            checkpointTerms(),
-            new address[](0)
+            STALE_AFTER
         );
+    }
+
+    function test_ConstructorRejectsAnUndeployedTimelock() public {
+        PqVerifier verifier = acceptingPqVerifier();
         vm.expectRevert(Vault.InvalidGovernance.selector);
-        new Vault(
+        newVault(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
-            acceptingPqVerifier(),
+            verifier,
             TimelockController(payable(multisig)),
             multisig,
             7 days,
             3 days,
-            1 days,
-            checkpointTerms(),
-            new address[](0)
+            1 days
         );
+    }
+
+    function test_ConstructorRejectsAZeroDelayTimelock() public {
+        PqVerifier verifier = acceptingPqVerifier();
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
         vm.expectRevert(Vault.InvalidGovernance.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            zeroDelay,
-            multisig,
-            7 days,
-            3 days,
-            1 days,
-            checkpointTerms(),
-            new address[](0)
-        );
+        newVault(usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, zeroDelay, multisig, 7 days, 3 days, 1 days);
     }
 
     function test_OnlyTimelockCanSetSignerOrPausesEvenForMultisigProposer() public {

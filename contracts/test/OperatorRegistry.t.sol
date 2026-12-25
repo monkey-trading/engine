@@ -33,66 +33,84 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(staking.cooldown(), COOLDOWN);
     }
 
-    function test_ConstructorRefusesAnInvalidSetup() public {
+    /// @dev A registry under the suite's staking terms. A deployment that reverts ends its test, so a test of a
+    /// refusal keeps this call as its last statement.
+    function _newRegistry(
+        TimelockController governance_,
+        OperatorRegistry.InitialOperator memory initial,
+        OperatorRegistry.Parameters memory parameters,
+        OperatorRegistry.Parameters memory minimums,
+        OperatorRegistry.Parameters memory maximums
+    ) internal returns (OperatorRegistry) {
+        return new OperatorRegistry(
+            monkey, COOLDOWN, DISTRIBUTION_EPOCH, governance_, initial, parameters, minimums, maximums
+        );
+    }
+
+    function test_ConstructorRefusesAMissingTimelock() public {
         OperatorRegistry.InitialOperator memory initial =
             OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         vm.expectRevert(OperatorRegistry.InvalidGovernance.selector);
-        new OperatorRegistry(
-            monkey,
-            COOLDOWN,
-            DISTRIBUTION_EPOCH,
-            TimelockController(payable(alice)),
-            initial,
-            _parameters(),
-            _minimums(),
-            _maximums()
-        );
+        _newRegistry(TimelockController(payable(alice)), initial, _parameters(), _minimums(), _maximums());
+    }
+
+    function test_ConstructorRefusesATimelockWithNoDelay() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
+        address[] memory roles = new address[](0);
+        TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
+        vm.expectRevert(OperatorRegistry.InvalidGovernance.selector);
+        _newRegistry(zeroDelay, initial, _parameters(), _minimums(), _maximums());
+    }
+
+    function test_ConstructorRefusesAZeroInitialOperator() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(address(0), _pqKeyId(address(0)), _digest(0), CONFIG);
         vm.expectRevert(OperatorRegistry.ZeroAddress.selector);
-        new OperatorRegistry(
-            monkey,
-            COOLDOWN,
-            DISTRIBUTION_EPOCH,
-            governance,
-            OperatorRegistry.InitialOperator(address(0), _pqKeyId(address(0)), _digest(0), CONFIG),
-            _parameters(),
-            _minimums(),
-            _maximums()
-        );
+        _newRegistry(governance, initial, _parameters(), _minimums(), _maximums());
+    }
+
+    function test_ConstructorRefusesAMalformedLaunchDigest() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), hex"01", CONFIG);
         vm.expectRevert(OperatorRegistry.InvalidLaunchDigest.selector);
-        new OperatorRegistry(
-            monkey,
-            COOLDOWN,
-            DISTRIBUTION_EPOCH,
-            governance,
-            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), hex"01", CONFIG),
-            _parameters(),
-            _minimums(),
-            _maximums()
-        );
+        _newRegistry(governance, initial, _parameters(), _minimums(), _maximums());
+    }
+
+    function test_ConstructorRefusesAZeroEpochLength() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         OperatorRegistry.Parameters memory zeroEpoch = _minimums();
         zeroEpoch.epochLength = 0;
         vm.expectRevert(OperatorRegistry.InvalidBounds.selector);
-        new OperatorRegistry(
-            monkey, COOLDOWN, DISTRIBUTION_EPOCH, governance, initial, _parameters(), zeroEpoch, _maximums()
-        );
+        _newRegistry(governance, initial, _parameters(), zeroEpoch, _maximums());
+    }
+
+    function test_ConstructorRefusesACandidateCapPastTheLimit() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         OperatorRegistry.Parameters memory wideCap = _maximums();
         wideCap.maxCandidates = uint16(registry.CANDIDATE_LIMIT() + 1);
         vm.expectRevert(OperatorRegistry.InvalidBounds.selector);
-        new OperatorRegistry(
-            monkey, COOLDOWN, DISTRIBUTION_EPOCH, governance, initial, _parameters(), _minimums(), wideCap
-        );
+        _newRegistry(governance, initial, _parameters(), _minimums(), wideCap);
+    }
+
+    function test_ConstructorRefusesAQuorumOverTheWholeVote() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         OperatorRegistry.Parameters memory overShare = _maximums();
         overShare.quorumBps = 10_001;
         vm.expectRevert(OperatorRegistry.InvalidBounds.selector);
-        new OperatorRegistry(
-            monkey, COOLDOWN, DISTRIBUTION_EPOCH, governance, initial, _parameters(), _minimums(), overShare
-        );
+        _newRegistry(governance, initial, _parameters(), _minimums(), overShare);
+    }
+
+    function test_ConstructorRefusesParametersOutsideTheirBounds() public {
+        OperatorRegistry.InitialOperator memory initial =
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         OperatorRegistry.Parameters memory outside = _parameters();
         outside.minSelfBond = _maximums().minSelfBond + 1;
         vm.expectRevert(OperatorRegistry.ParameterOutOfBounds.selector);
-        new OperatorRegistry(
-            monkey, COOLDOWN, DISTRIBUTION_EPOCH, governance, initial, outside, _minimums(), _maximums()
-        );
+        _newRegistry(governance, initial, outside, _minimums(), _maximums());
     }
 
     function test_RegistrationRecordsTheCandidateAndLocksItsBond() public {

@@ -87,19 +87,29 @@ contract MonkeyMinterTest is GovernanceTest {
         monkey.mint(address(this), 1);
     }
 
-    function testRefusesABudgetOutsideTheEngineRange() public {
+    function testRefusesAZeroBudget() public {
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.InvalidPeriodBudget.selector, 0));
         new MonkeyMinter(governance, 0, START);
+    }
+
+    function testRefusesABudgetPastTheEngineRange() public {
         uint256 max = minter.MAX_PERIOD_BUDGET();
         assertEq(max, type(uint128).max / (2 * 26_280));
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.InvalidPeriodBudget.selector, max + 1));
         new MonkeyMinter(governance, max + 1, START);
+    }
+
+    function testAcceptsTheLargestBudgetTheEngineRangeAllows() public {
+        uint256 max = minter.MAX_PERIOD_BUDGET();
         assertEq(new MonkeyMinter(governance, max, START).monkey().cap(), 2 * 26_280 * max);
     }
 
-    function testRefusesATimelockWithNoCodeOrNoDelay() public {
+    function testRefusesATimelockWithNoCode() public {
         vm.expectRevert(MonkeyMinter.InvalidGovernance.selector);
         new MonkeyMinter(TimelockController(payable(multisig)), BUDGET, START);
+    }
+
+    function testRefusesATimelockWithNoDelay() public {
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
         vm.expectRevert(MonkeyMinter.InvalidGovernance.selector);

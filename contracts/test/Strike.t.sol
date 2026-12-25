@@ -57,10 +57,13 @@ contract StrikeTest is WithdrawalTest {
         assertTrue(named.isDisputeContract(disputer) && named.isDisputeContract(trader));
     }
 
-    function test_theDeploymentRefusesAZeroOrRepeatedDisputeContract() public {
+    function test_theDeploymentRefusesAZeroDisputeContract() public {
         address[] memory zero = new address[](1);
         vm.expectRevert(CheckpointStore.ZeroAddress.selector);
         _deploy(zero);
+    }
+
+    function test_theDeploymentRefusesARepeatedDisputeContract() public {
         address[] memory twice = new address[](2);
         (twice[0], twice[1]) = (disputer, disputer);
         vm.expectRevert(abi.encodeWithSelector(CheckpointStore.AlreadyDisputeContract.selector, disputer));

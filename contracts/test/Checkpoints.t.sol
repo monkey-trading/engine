@@ -5,7 +5,8 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {checkpointTerms, nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
+import {PqVerifier} from "../src/PqVerifier.sol";
 
 contract CheckpointsTest is GovernanceTest {
     Vault private vault;
@@ -117,35 +118,21 @@ contract CheckpointsTest is GovernanceTest {
         store.postCheckpoint(signed, signature, "");
     }
 
-    function testRefusesZeroSignerAndUnsupportedChain() public {
+    // The vault's `UnsupportedChain` check has no test: `vm.chainId` takes no id at or above 2^64, so no test can
+    // reach it.
+    function testRefusesAZeroSigner() public {
+        PqVerifier verifier = acceptingPqVerifier();
         vm.expectRevert(Vault.ZeroAddress.selector);
-        new Vault(
+        newVault(
             IERC20(address(1)),
             address(0),
             TEST_PQ_KEY,
-            acceptingPqVerifier(),
+            verifier,
             governance,
             multisig,
             EXIT_PERIOD,
             CLAIM_WINDOW,
-            STALE_AFTER,
-            checkpointTerms(),
-            new address[](0)
-        );
-        vm.chainId(uint256(type(uint64).max) + 1);
-        vm.expectRevert(Vault.UnsupportedChain.selector);
-        new Vault(
-            IERC20(address(1)),
-            address(2),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            EXIT_PERIOD,
-            CLAIM_WINDOW,
-            STALE_AFTER,
-            checkpointTerms(),
-            new address[](0)
+            STALE_AFTER
         );
     }
 

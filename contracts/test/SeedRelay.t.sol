@@ -327,28 +327,45 @@ abstract contract SeedRelayTest is Test {
         relay.relay{value: value - 1}(turn, witness, fees);
     }
 
-    function test_RevertWhen_TheDeploymentNamesNothingToTrust() public {
+    function test_RevertWhen_TheInboxIsZero() public {
         (bytes4[] memory electra, bytes4[] memory gloas) = (electraForks(), gloasForks());
         vm.expectRevert(SeedRelay.ZeroAddress.selector);
         new SeedRelay(IInbox(address(0)), address(receiver), genesis, 1 days, electra, gloas);
-        vm.expectRevert(SeedRelay.ZeroAddress.selector);
-        new SeedRelay(inbox, address(0), genesis, 1 days, electra, gloas);
-        vm.expectRevert(SeedRelay.NoForks.selector);
-        new SeedRelay(inbox, address(receiver), genesis, 1 days, new bytes4[](0), new bytes4[](0));
-        bytes4[] memory zero = new bytes4[](1);
-        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
-        new SeedRelay(inbox, address(receiver), genesis, 1 days, electra, zero);
-        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
-        new SeedRelay(inbox, address(receiver), genesis, 1 days, zero, gloas);
     }
 
-    function test_RevertWhen_AForkIsListedTwice() public {
+    function test_RevertWhen_TheReceiverIsZero() public {
+        (bytes4[] memory electra, bytes4[] memory gloas) = (electraForks(), gloasForks());
+        vm.expectRevert(SeedRelay.ZeroAddress.selector);
+        new SeedRelay(inbox, address(0), genesis, 1 days, electra, gloas);
+    }
+
+    function test_RevertWhen_NoForkIsListed() public {
+        vm.expectRevert(SeedRelay.NoForks.selector);
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, new bytes4[](0), new bytes4[](0));
+    }
+
+    function test_RevertWhen_AGloasForkIsZero() public {
+        bytes4[] memory zero = new bytes4[](1);
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, electraForks(), zero);
+    }
+
+    function test_RevertWhen_AnElectraForkIsZero() public {
+        bytes4[] memory zero = new bytes4[](1);
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, zero, gloasForks());
+    }
+
+    function test_RevertWhen_AForkIsListedTwiceInOneList() public {
         bytes4[] memory electra = electraForks();
         bytes4[] memory twice = new bytes4[](2);
         (twice[0], twice[1]) = (electra[0], electra[0]);
         vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkListedTwice.selector, electra[0]));
         new SeedRelay(inbox, address(receiver), genesis, 1 days, twice, new bytes4[](0));
-        // In both layouts' lists.
+    }
+
+    function test_RevertWhen_AForkIsInBothLayoutsLists() public {
+        bytes4[] memory electra = electraForks();
         vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkListedTwice.selector, electra[0]));
         new SeedRelay(inbox, address(receiver), genesis, 1 days, electra, electra);
     }

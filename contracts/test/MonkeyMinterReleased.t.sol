@@ -170,6 +170,10 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         uint256 last = minter.MAX_EMISSIONS_START();
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.InvalidEmissionsStart.selector, last + 1));
         new MonkeyMinter(governance, BUDGET, last + 1);
+    }
+
+    function testAcceptsAStartAtTheEnginesLastStamp() public {
+        uint256 last = minter.MAX_EMISSIONS_START();
         MonkeyMinter latest = new MonkeyMinter(governance, BUDGET, last);
         assertEq(latest.released(last + PERIOD - 1), 0);
         assertEq(latest.released(last + PERIOD), BUDGET);

@@ -6,7 +6,8 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {newVault} from "./helpers/CheckpointSigning.sol";
+import {PqVerifier} from "../src/PqVerifier.sol";
 
 /// The guardian, the deployment's multisig acting without the timelock's delay, may pause
 /// withdrawals for a week and retire the signer, and nothing else.
@@ -14,22 +15,14 @@ contract GuardianTest is WithdrawalTest {
     uint8 private constant ENTITLEMENT_LEAF = 8;
     uint8 private constant DISTRIBUTION_LEAF = 13;
 
-    function test_ConstructorRecordsTheGuardianAndRefusesAZeroOne() public {
+    function test_ConstructorRecordsTheGuardian() public view {
         assertEq(vault.guardian(), multisig);
+    }
+
+    function test_ConstructorRefusesAZeroGuardian() public {
+        PqVerifier verifier = acceptingPqVerifier();
         vm.expectRevert(Vault.ZeroAddress.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            address(0),
-            7 days,
-            3 days,
-            1 days,
-            checkpointTerms(),
-            new address[](0)
-        );
+        newVault(usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, governance, address(0), 7 days, 3 days, 1 days);
     }
 
     function test_PauseRefusesClaimsAtOnceAndLeavesDepositsCheckpointsAndEmissions() public {

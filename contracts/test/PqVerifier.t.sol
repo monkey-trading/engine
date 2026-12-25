@@ -117,10 +117,14 @@ contract PqVerifierTest is MlDsa65Harness {
         }
     }
 
-    function test_theConstructorRefusesAVerifierOrStoreWithoutCode() public {
+    function test_theWrapperRefusesAVerifierWithoutCode() public {
         address nobody = makeAddr("nobody");
         vm.expectRevert(abi.encodeWithSelector(PqVerifier.NoCode.selector, nobody));
         new PqVerifier(nobody, IPqKeyStore(address(keyStore)));
+    }
+
+    function test_theWrapperRefusesAStoreWithoutCode() public {
+        address nobody = makeAddr("nobody");
         vm.expectRevert(abi.encodeWithSelector(PqVerifier.NoCode.selector, nobody));
         new PqVerifier(address(verifier), IPqKeyStore(nobody));
     }

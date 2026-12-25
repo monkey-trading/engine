@@ -191,12 +191,33 @@ contract SeedReceiverTest is Test {
         }
     }
 
-    function test_RevertWhen_TheTurnLengthIsUnderFiveMinutesOrNoDivisorOfADay() public {
-        uint64[5] memory refused = [uint64(0), 4 minutes, 299, 7 minutes, 2 days];
-        for (uint256 i = 0; i < refused.length; ++i) {
-            vm.expectRevert(abi.encodeWithSelector(SeedSchedule.InvalidTurnLength.selector, refused[i]));
-            new SeedReceiver(relay, GENESIS, refused[i]);
-        }
+    function _refuseTurnLength(uint64 length) internal {
+        vm.expectRevert(abi.encodeWithSelector(SeedSchedule.InvalidTurnLength.selector, length));
+        new SeedReceiver(relay, GENESIS, length);
+    }
+
+    function test_RevertWhen_TheTurnLengthIsZero() public {
+        _refuseTurnLength(0);
+    }
+
+    function test_RevertWhen_TheTurnLengthIsFourMinutes() public {
+        _refuseTurnLength(4 minutes);
+    }
+
+    function test_RevertWhen_TheTurnLengthIsADivisorOfADayUnderFiveMinutes() public {
+        // 288 s divides a day 300 times, so only the minimum refuses it.
+        _refuseTurnLength(288);
+    }
+
+    function test_RevertWhen_TheTurnLengthIsNoDivisorOfADay() public {
+        _refuseTurnLength(7 minutes);
+    }
+
+    function test_RevertWhen_TheTurnLengthIsLongerThanADay() public {
+        _refuseTurnLength(2 days);
+    }
+
+    function test_TheTurnLengthMayBeFiveMinutesOrADay() public {
         assertEq(new SeedReceiver(relay, GENESIS, 5 minutes).turnLength(), 5 minutes);
         assertEq(receiver.turnLength(), 1 days);
         assertEq(receiver.boundary(0), 22 hours + 30 minutes);
@@ -241,6 +262,9 @@ contract SeedReceiverTest is Test {
     function test_RevertWhen_TheRelayIsZero() public {
         vm.expectRevert(SeedReceiver.ZeroAddress.selector);
         new SeedReceiver(address(0), GENESIS, 1 days);
+    }
+
+    function test_RevertWhen_TheGenesisTimeIsZero() public {
         vm.expectRevert(SeedSchedule.ZeroGenesisTime.selector);
         new SeedReceiver(relay, 0, 1 days);
     }

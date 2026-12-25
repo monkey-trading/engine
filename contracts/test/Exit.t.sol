@@ -9,7 +9,8 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
+import {PqVerifier} from "../src/PqVerifier.sol";
 
 /// The exit against the last posted root: when it may start, what it stops, and how claims,
 /// refunds and the house remainder are paid. Roots are trees `test/helpers/TreeBuilder.sol` builds.
@@ -20,77 +21,38 @@ contract ExitTestCases is ExitTest {
     address internal carol = makeAddr("carol");
     MonkeyMinter internal minter;
 
-    function testRefusesAnExitScheduleThatCouldTripBeforeGovernanceOrNeverRefuseDeposits() public {
+    function testRefusesAnExitPeriodThatCouldTripBeforeGovernance() public {
+        PqVerifier verifier = acceptingPqVerifier();
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        newVault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, governance, multisig, uint64(GOVERNANCE_DELAY), WINDOW, STALE
+        );
+    }
+
+    function testRefusesAZeroClaimWindow() public {
+        PqVerifier verifier = acceptingPqVerifier();
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        newVault(usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, governance, multisig, PERIOD, 0, STALE);
+    }
+
+    function testRefusesAZeroStaleness() public {
+        PqVerifier verifier = acceptingPqVerifier();
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        newVault(usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, governance, multisig, PERIOD, WINDOW, 0);
+    }
+
+    function testRefusesAStalenessPastTheExitPeriod() public {
+        PqVerifier verifier = acceptingPqVerifier();
+        vm.expectRevert(Vault.InvalidExitSchedule.selector);
+        newVault(usdc, vm.addr(KEY), TEST_PQ_KEY, verifier, governance, multisig, PERIOD, WINDOW, PERIOD + 1);
+    }
+
+    function testAcceptsAnExitScheduleThatOutlastsGovernance() public {
         uint64 delay = uint64(GOVERNANCE_DELAY);
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            delay,
-            WINDOW,
-            STALE,
-            checkpointTerms(),
-            new address[](0)
+        Vault built = newVault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, delay + 1, WINDOW, delay + 1
         );
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            PERIOD,
-            0,
-            STALE,
-            checkpointTerms(),
-            new address[](0)
-        );
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            PERIOD,
-            WINDOW,
-            0,
-            checkpointTerms(),
-            new address[](0)
-        );
-        vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            PERIOD,
-            WINDOW,
-            PERIOD + 1,
-            checkpointTerms(),
-            new address[](0)
-        );
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            governance,
-            multisig,
-            delay + 1,
-            WINDOW,
-            delay + 1,
-            checkpointTerms(),
-            new address[](0)
-        );
+        assertEq(built.exitPeriod(), delay + 1);
     }
 
     function testTheExitStartsOnlyOnceNoCheckpointHasBeenPostedForTheExitPeriod() public {
