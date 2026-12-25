@@ -107,12 +107,19 @@ fn a_short_follows_the_lowest_mid() {
 }
 
 #[test]
-fn scaling_drops_an_entry_the_scale_cannot_price_with_its_stops() {
+fn scaling_keeps_an_entry_the_scale_cannot_price_until_it_is_removed_with_its_stops() {
     let mut peaks = TrailPeaks::default();
     let kept = peaks.attach(true, price(100));
     let lost = peaks.attach(true, price(50));
-    let failed = peaks.scaled(|_, value| (value > price(60)).then_some(value + price(1)));
+    let failed = peaks.scaled_keeping(|_, value| (value > price(60)).then_some(value + price(1)));
     assert_eq!(failed, vec![(true, lost.seq)]);
-    assert_eq!(peaks.held(), 1);
+    // Until it is removed, the entry stays at its price with its stop, so its stop still finds it.
+    assert_eq!(
+        (peaks.held(), peaks.covering(true, lost.seq)),
+        (2, Some((lost.seq, Peak { price: price(50), stops: 1 })))
+    );
+    assert_eq!(peaks.best(true, kept.seq), Some(price(101)));
+    peaks.remove_lost(&failed);
+    assert_eq!((peaks.held(), peaks.covering(true, lost.seq)), (1, None));
     assert_eq!(peaks.best(true, kept.seq), Some(price(101)));
 }

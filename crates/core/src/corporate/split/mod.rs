@@ -56,7 +56,8 @@ pub(crate) enum SplitStage {
         #[serde(default)]
         at: u64,
     },
-    /// Scaling each account: the last scaled, and the record-price entries the market's scaling lost.
+    /// Scaling each account: the last scaled, and the record-price entries the market's scaling lost, which it keeps
+    /// until every account is scaled.
     Scale {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<AccountId>,
@@ -168,6 +169,10 @@ impl Engine {
                 },
                 SplitStage::Scale { after, lost } => {
                     let Some(account) = self.next_split_account(market, *after, &mut task.affected, stepping) else {
+                        // Every stop a lost entry covered is dropped, so the entries go now.
+                        if let Some(state) = self.markets.get_mut(&market) {
+                            state.trail_peaks.remove_lost(lost);
+                        }
                         task.stage = SplitStage::ScaleMarkouts { at: 0 };
                         continue;
                     };
@@ -241,9 +246,7 @@ impl Engine {
             return accounts.get(from).copied();
         }
         let holder = self.next_market_holder(market, after);
-        let resting = self.markets.get(&market).and_then(|state| {
-            state.resting.values().filter(|account| after.is_none_or(|after| **account > after)).min().copied()
-        });
+        let resting = self.hot_indexes.as_ref().and_then(|indexes| indexes.next_resting_owner(market, after));
         holder.into_iter().chain(resting).min()
     }
 

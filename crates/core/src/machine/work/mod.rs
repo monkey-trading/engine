@@ -1,9 +1,11 @@
 //! The walks a phase nests: a command's price consequences, its close-outs and fills, the walks an admin command's
 //! action sets off, its post-fill checks and its markout pass, and the corporate timeline with its boundaries'
-//! captures, dividends, splits and rollovers. Each walk is a task holding its own locals; a task that calls another pushes it, and the one it
-//! called hands back what it did (`Outcome`). A unit ends where a task yields, after one member of a walk: a market,
-//! an order, a level round's candidate, an account's close-out step, a markout a fill matches or one the pass
-//! scores. `Engine::apply` runs every task to its end in one call, as the engine ran these walks before they were
+//! captures, dividends, splits and rollovers. Each walk is a task holding its own locals; a task that calls another
+//! pushes it, and the one it called hands back what it did (`Outcome`). A unit ends where a task yields, after one
+//! member of a walk: a market, an order, a level round's candidate, an account's close-out step, a markout a fill
+//! matches or one the pass scores, a pending action the timeline reads, a holder a capture takes, a dividend checks,
+//! pays or forgets, an account a split checks or scales or a rollover charges, and a markout a split checks or
+//! scales. `Engine::apply` runs every task to its end in one call, as the engine ran these walks before they were
 //! tasks, and a micro-step runs until the first task yields, its stack committed in the continuation.
 
 mod shape;

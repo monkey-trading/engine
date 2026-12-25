@@ -185,11 +185,8 @@ impl Engine {
     }
 
     /// The markets whose weekend boundary is `at`: with `closed_out` false, those whose gap starts then and has not
-    /// been closed out, where each account holding one of them whose equity at its marks is below its margin
-    /// requirement with the weekend margins that apply then is closed out on those markets, largest loser first, at
-    /// their marks, until it meets it, then settles any bad debt, from `V81`, while a grid applies, step by step under
-    /// portfolio margin in its weekend context (`closeout::CloseOut`); with it true, those reopening from a
-    /// closed-out gap then.
+    /// been closed out, whose holders the gap's close-out walk takes (`closeout::Site::Weekend`); with it true, those
+    /// reopening from a closed-out gap then.
     pub(crate) fn weekend_boundaries_at(&self, at: Millis, closed_out: bool) -> BTreeSet<MarketId> {
         self.markets
             .iter()
