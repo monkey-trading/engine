@@ -45,11 +45,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let conflicts = self
-            .hot_indexes
-            .as_ref()
-            .expect("indexes initialised")
-            .conflicts_at(receipt.deposit_id, &receipt.reference());
+        let conflicts = self.coverage_now().conflicts_at(receipt.deposit_id, &receipt.reference());
         for reference in conflicts {
             // A replacement's orphan yields to its replacement below, not to the sweep: reversing
             // it here would unwind its cash a second time.
@@ -70,12 +66,9 @@ impl Engine {
     /// Error cases:
     /// - a duplicate is finalised, or a duplicate's credited principal can no longer be removed
     pub(crate) fn reverse_duplicate_live_receipts(&mut self, events: &mut Events) -> Result<(), String> {
-        self.ensure_hot_indexes();
         let duplicates: Vec<Vec<String>> = self
-            .hot_indexes
-            .as_ref()
-            .expect("indexes initialised")
-            .above_frontier_by_id
+            .coverage_now()
+            .by_id
             .values()
             .filter(|references| references.len() > 1)
             .map(|references| references.iter().cloned().collect())

@@ -22,12 +22,12 @@ mod rest;
 mod touched;
 use crate::engine::{Engine, Markout};
 use crate::merkle::tree::{LeafUpdate, StateTree, TermsInput};
-use crate::merkle::{globals_key, json_hash};
+use crate::merkle::{custody_state_key, globals_key, json_hash};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
-pub(crate) use touched::Changed;
 pub use touched::RootWork;
 use touched::Touched;
+pub(crate) use touched::{Changed, take_first};
 
 /// What a detached tree's owner must do before the next leaf writes, after a protocol version change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +162,10 @@ impl Engine {
         });
         let mut updates = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
+        // From `V115` the custody state, which every root writes, as it does the remaining state.
+        if let Some(hash) = self.custody_state_hash() {
+            updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
+        }
         updates.extend(self.notes_market_update());
         // A seq has been applied: `V9` takes effect through a sequenced `ActivateProtocol`.
         let seq = self.last_seq.expect("a state root under V9 follows a command");

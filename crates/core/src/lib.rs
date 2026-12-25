@@ -104,6 +104,7 @@ mod closeout_index;
 pub use closeout_index::{CloseoutCoverage, CloseoutOracle};
 pub mod command;
 pub mod corporate;
+mod custody_indexes;
 mod derived;
 pub use derived::DerivedOutput;
 pub mod deposits;

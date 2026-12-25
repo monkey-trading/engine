@@ -194,6 +194,13 @@ impl<T: Ord + Clone + Serialize> TrackedSet<T> {
         self.set.insert(value)
     }
 
+    /// Removes `value`, recording it; returns whether it was present.
+    pub fn remove(&mut self, value: &T) -> bool {
+        self.reads.record(ReadMode::Key, || key_of(value), 1);
+        self.touched.insert(value.clone());
+        self.set.remove(value)
+    }
+
     /// The values recorded since the last call, clearing the record.
     pub(crate) fn take_touched(&mut self) -> BTreeSet<T> {
         std::mem::take(&mut self.touched)
@@ -277,6 +284,27 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         self.map.range(range)
     }
 
+    /// The entry with the least key in `range`: a seek, recorded as an iteration over the one entry it reads, named by
+    /// its key.
+    pub fn first_in<T: Ord + ?Sized, R: RangeBounds<T>>(&self, range: R) -> Option<(&K, &V)>
+    where
+        K: Borrow<T>,
+    {
+        let found = self.map.range(range).next();
+        self.reads.record(ReadMode::Iteration, || found.and_then(|(key, _)| key_of(key)), usize::from(found.is_some()));
+        found
+    }
+
+    /// The entry with the greatest key in `range`: a seek, recorded as `first_in` records one.
+    pub fn last_in<T: Ord + ?Sized, R: RangeBounds<T>>(&self, range: R) -> Option<(&K, &V)>
+    where
+        K: Borrow<T>,
+    {
+        let found = self.map.range(range).next_back();
+        self.reads.record(ReadMode::Iteration, || found.and_then(|(key, _)| key_of(key)), usize::from(found.is_some()));
+        found
+    }
+
     /// How many entries the map holds.
     pub fn len(&self) -> usize {
         self.reads.record(ReadMode::Len, || None, 0);
@@ -324,6 +352,12 @@ impl<T: Ord + Serialize> TrackedSet<T> {
     pub fn iter(&self) -> btree_set::Iter<'_, T> {
         self.reads.record(ReadMode::Iteration, || None, self.set.len());
         self.set.iter()
+    }
+
+    /// The least value.
+    pub fn first(&self) -> Option<&T> {
+        self.reads.record(ReadMode::First, || None, 1);
+        self.set.first()
     }
 
     /// The values in `range`, in order.

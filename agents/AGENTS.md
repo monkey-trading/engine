@@ -320,7 +320,7 @@ an index: load only the rule whose hint matches the current action.
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
   corners show them at or above their level; built at recovery and inside an activation, moving no root; its
   test-only `closeout-oracle` feature, which this crate's tests turn on and nothing sets outside a test, checks it
-  against the full check, `tests/invariants/closeout_index.rs`), `funds.rs`, `deposits.rs` with legacy migration and screened canonical replacements in `deposits/`, and from `V83` a reorganisation's receipt moves as one command, no receipt reversed for an id another claims (`deposits/reorganisation.rs`, `tests/deposit_reorganisation.rs`), and from `V88` a credit or move above the finalised frontier refused at an id below its deposit count (`deposits/conflicts.rs`, `tests/deposit_frontier_ids.rs`), and the write-offs against an account after a reversal took a deposit's principal repaid by that deposit's next credit (`deposits/write_offs.rs`, each account's record in its own leaf in `merkle/reversed.rs`, `tests/deposit_write_offs.rs`),
+  against the full check, `tests/invariants/closeout_index.rs`), `funds.rs`, `deposits.rs` with legacy migration and screened canonical replacements in `deposits/`, and from `V83` a reorganisation's receipt moves as one command, no receipt reversed for an id another claims (`deposits/reorganisation.rs`, `tests/deposit_reorganisation.rs`), and from `V88` a credit or move above the finalised frontier refused at an id below its deposit count (`deposits/conflicts.rs`, `tests/deposit_frontier_ids.rs`), and the write-offs against an account after a reversal took a deposit's principal repaid by that deposit's next credit (`deposits/write_offs.rs`, each account's record in its own leaf in `merkle/reversed.rs`, `tests/deposit_write_offs.rs`), and from `V115` the custody indexes a command reads committed in the state tree as point queries (`custody_indexes/`: the receipt coverage, the derived one before `V115` (`custody_indexes/coverage.rs`, kept in `hot_indexes`), each transaction's legacy credits counted and each queued withdrawal by ticket from a committed head, the exit terms refreshed by the commands that change a receipt or the frontier and carried forward by every other root, built by the activation one receipt, legacy credit or queued withdrawal a unit of its early phase (`custody_indexes/build.rs`); kinds 58 to 66 in `merkle/custody.rs`; `tests/custody_indexes.rs`, and the node's dev scenario `scripts/dev-custody-indexes.sh`),
   `corporate/` for dividend/split instructions, from `V76` within `corporate/bounds.rs`, captures and ex-date adjustments,
   `admin/`, `stress.rs`, `auth.rs`). `withdrawal.rs` reserves FIFO requests and creates
   whole-USDC partial approvals under the V22 rules; `merkle/withdrawal.rs` proves each approval
@@ -1615,6 +1615,12 @@ an index: load only the rule whose hint matches the current action.
   a refused multi-order and a quote naming a 200 KiB source refused at its cap, `engine replay --micro-steps` running every command
   of the log unit by unit to its logged events, its entry's digest and each checkpoint's root, and claims inside the period
   close and the multi-order agreeing when computed twice;
+  `dev-custody-indexes.sh`, the committed custody indexes from `V115` in two legs: a dev node on deterministic time holding
+  5,000 receipts above the finalised frontier under `V114` restarts onto the latest version, whose activation builds the
+  indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
+  record, a frontier advance and a reorganisation apply, `engine replay --micro-steps` and a whole replay reach the log's
+  roots; then on Anvil a node held at `V114` takes deposits, restarts onto the latest version over them, and its API's exit
+  proof verifies against the vault's `previewClaim`;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -2256,6 +2262,9 @@ Run from the repo root:
 - Micro-steps dev scenario: `./scripts/dev-micro-steps.sh` (needs only Cargo; a dev node on deterministic time with 2,000
   accounts losing through a MONKEY period, a refused multi-order and a quote naming a 200 KiB source refused at its cap, then
   `engine replay --micro-steps`'s pass over its log, which every command meets unit by unit, and claims computed twice)
+- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
+  Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
+  own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

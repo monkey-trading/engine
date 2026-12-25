@@ -147,43 +147,15 @@ impl AccountProof {
 }
 
 impl Engine {
-    /// The exit's deposit cursor, one past the highest vault deposit id the engine holds a live
-    /// receipt for, the gaps below it, the lowest [`MAX_EXIT_GAPS`], and the principal of the
-    /// unnamed ones. Every id below the finalised frontier's count has a settled receipt, since the
-    /// custody adapter reads deposits in id order with no gap (`custody::evm::check_complete`);
-    /// above it, a replacement sequenced before the deposit that took its old id can leave one, and
-    /// an id passed over on the way to a higher id was never observed. Without a gap this reads the
-    /// index's ends only; with one, it walks the missing runs, not the held receipts, and stops at
-    /// [`MAX_EXIT_GAPS`].
+    /// The exit's deposit cursor, the gaps below it, the principal of the unnamed ones and the held receipts'
+    /// (`ReceiptCoverage::frontier`): from `V115` as the last command that changed a receipt or the frontier left
+    /// them, so a root that changes neither carries them forward; before it from the derived coverage at every root.
     pub(super) fn exit_deposit_frontier(&mut self, version: ProtocolVersion) -> (u64, Vec<u64>, Fixed, Fixed) {
-        self.ensure_hot_indexes();
-        let indexes = self.hot_indexes.as_mut().expect("indexes initialised");
-        let base = self.custody_checkpoint.map_or(0, |checkpoint| checkpoint.deposit_count);
-        indexes.prune_below(base);
-        indexes.track_live_max();
-        let cursor =
-            indexes.above_frontier_by_id.last_key_value().map_or(base, |(id, _)| base.max(id.saturating_add(1)));
-        let mut gaps = Vec::new();
-        for (&start, &end) in indexes.missing.range(base..cursor) {
-            for id in start..=end {
-                if gaps.len() == MAX_EXIT_GAPS {
-                    break;
-                }
-                gaps.push(id);
-            }
-            if gaps.len() == MAX_EXIT_GAPS {
-                break;
-            }
+        if let Some(custody) = &self.custody_indexes {
+            return custody.terms.clone().into_parts();
         }
-        // The unheld principal covers the unnamed ids below the cursor only: at or past it every
-        // deposit is refunded by id, the named gaps reserve their canonical vault amounts, and
-        // below the base every deposit is settled. `V38` held a missing id 0 unexcluded while no
-        // live receipt existed, reserving it against the cursor rule's refund too; from `V39` the
-        // empty index excludes every missing id.
-        let named = gaps.iter().filter_map(|id| indexes.unheld_amounts.get(id)).copied().sum::<Fixed>();
-        let excluded =
-            if version >= ProtocolVersion::V39 { indexes.excluded_unheld() } else { indexes.legacy_excluded_unheld() };
-        (cursor, gaps, indexes.unheld_total - named - excluded, indexes.held_receipts)
+        let base = self.custody_checkpoint.map_or(0, |checkpoint| checkpoint.deposit_count);
+        self.coverage_mut().frontier(base, version).into_parts()
     }
 
     /// Every proof `account` exits with against the last root, or `None` before the first root

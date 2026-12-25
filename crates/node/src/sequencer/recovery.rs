@@ -349,6 +349,8 @@ impl Sequencer {
             accounting,
             benchmark_sync: false,
             benchmark_sync_enabled: false,
+            #[cfg(test)]
+            activates_up_to: crate::sequencer::withdrawal_scenario::held_version(),
             benchmark_sync_skipped: true,
             benchmark_time_refused: false,
             benchmark_schedule,

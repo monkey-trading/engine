@@ -163,10 +163,14 @@ impl Engine {
     /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
-    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`).
+    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), and from
+    /// `V115` they then build the committed custody indexes (`custody_indexes`).
     fn early(&mut self, run: &mut Run<'_>) -> Flow {
         if self.relayout.is_some() {
             return self.relayout(run);
+        }
+        if self.custody_build_pending() {
+            return self.custody_build(run);
         }
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
@@ -190,8 +194,9 @@ impl Engine {
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
             self.check_filled_accounts(None, &mut run.events);
             run.events.extend(early_outcome.take());
-            // From `V114` its activation moves the collections that take leaves of their own next, one a unit.
-            return if self.relayout.is_some() { Flow::More } else { Flow::Done };
+            // From `V114` its activation moves the collections that take leaves of their own next, one a unit, and from
+            // `V115` then builds the committed custody indexes, one item a unit.
+            return if self.relayout.is_some() || self.custody_build_pending() { Flow::More } else { Flow::Done };
         }
         if run.program.locals.notes_behind {
             self.defer_notes_catch_up(&mut run.events, early_outcome.take());
@@ -202,9 +207,26 @@ impl Engine {
 
     /// From `V114`'s activation, in the units of its phase after the one that activates it, moves each entry of the
     /// collections that take leaves of their own into its leaf, one a unit, and ends the command once the last has
-    /// moved (`merkle::relayout`). The last moved is the engine's, which the root commits, so the frame holds no cursor.
+    /// moved (`merkle::relayout`), unless the custody indexes are to be built next. The last moved is the engine's,
+    /// which the root commits, so the frame holds no cursor.
     fn relayout(&mut self, run: &mut Run<'_>) -> Flow {
         while let Some(more) = self.relayout_next() {
+            if !more {
+                return if self.custody_build_pending() { Flow::More } else { Flow::Done };
+            }
+            if run.stepping {
+                return Flow::More;
+            }
+        }
+        unreachable!("a relayout under way moves an entry")
+    }
+
+    /// From `V115`'s activation, in the units of its phase after the one that activates it and any relayout, builds the
+    /// committed custody indexes, one item a unit, and ends the command once the last is taken
+    /// (`custody_indexes::build`). The last item taken is the engine's, which the root commits, so the frame holds no
+    /// cursor.
+    fn custody_build(&mut self, run: &mut Run<'_>) -> Flow {
+        while let Some(more) = self.custody_build_next() {
             if !more {
                 return Flow::Done;
             }
@@ -212,7 +234,7 @@ impl Engine {
                 return Flow::More;
             }
         }
-        unreachable!("a relayout under way moves an entry")
+        unreachable!("a build under way takes an item")
     }
 
     /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of

@@ -188,7 +188,7 @@ async fn trade(node: &Node, client: &SigningKey, side: Side, quoted: &str) {
 }
 
 /// `client`'s signed eligibility declaration, screened clear.
-fn declaration(engine: &Engine, client: &SigningKey) -> Command {
+pub(super) fn declaration(engine: &Engine, client: &SigningKey) -> Command {
     let account = eip712::address(client.verifying_key());
     let nonce = engine.next_request_nonce(account);
     let expires_at = engine.now() + 60_000;

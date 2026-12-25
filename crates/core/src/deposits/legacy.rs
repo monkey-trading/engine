@@ -129,7 +129,8 @@ impl Engine {
         Ok(())
     }
 
-    /// Attaches a canonical receipt to already locked legacy principal, without cash or release.
+    /// Attaches a canonical receipt to already locked legacy principal, without cash or release. From `V115` the
+    /// transaction's other legacy credits are found by its committed count.
     /// Error cases:
     /// - changed economics, missing migration evidence or an ambiguous moved legacy transaction
     pub(super) fn adopt_legacy_deposit(&mut self, receipt: &DepositReceipt) -> Result<bool, DepositReject> {
@@ -140,10 +141,10 @@ impl Engine {
             }
             self.check_transaction_available(receipt)?;
             self.legacy_deposits.remove(&reference);
+            self.count_legacy(receipt.tx_hash, false);
             return Ok(true);
         }
-        let prefix = format!("{}:", receipt.tx_hash);
-        if self.legacy_deposits.range(prefix.clone()..).next().is_some_and(|(r, _)| r.starts_with(&prefix))
+        if self.has_legacy_in(receipt.tx_hash)
             || (self.is_credited(&reference)
                 && !self.deposit_transactions.contains_key(&receipt.transaction_reference()))
         {

@@ -111,9 +111,7 @@ impl Engine {
     /// commits the credit leaf of each credited one and the ABI leaf of each receipt-backed hold, as
     /// `V77`'s activation does.
     pub(crate) fn touch_exit_receipts(&mut self) {
-        self.ensure_hot_indexes();
-        let unfinalised = &self.hot_indexes.as_ref().expect("indexes initialised").pending_deposits;
-        let references: Vec<String> = unfinalised.iter().cloned().collect();
+        let references: Vec<String> = self.coverage_now().pending.iter().cloned().collect();
         for reference in references {
             self.deposits.get_mut(&reference);
         }

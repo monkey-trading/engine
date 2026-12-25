@@ -347,7 +347,8 @@ jobs:
                   | scripts/dev-operator-handover.sh \
                   | scripts/dev-deposit-finality.sh | scripts/dev-withdrawals.sh | scripts/dev-key-lifecycle.sh \
                   | scripts/dev-exit.sh | scripts/dev-access-enforcement.sh | scripts/dev-access-cases.sh \
-                  | scripts/dev-quotes.sh | scripts/dev-quotes-cases.sh | scripts/dev-quotes-client.py)
+                  | scripts/dev-quotes.sh | scripts/dev-quotes-cases.sh | scripts/dev-quotes-client.py \
+                  | scripts/dev-custody-indexes.sh)
                   areas+=" vault_deposits" ;;
                 scripts/dev-daily-rotation.sh | scripts/dev-parameter-votes.sh | scripts/dev-liveness.sh \
                   | scripts/dev-operator-faults.sh | scripts/dev-bounty-awards.sh | scripts/dev-vault-move.sh)
@@ -722,6 +723,8 @@ jobs:
         run: ./scripts/dev-key-lifecycle.sh
       - name: Run the exit against the last posted root on Anvil
         run: ./scripts/dev-exit.sh
+      - name: Run the committed custody indexes dev scenario
+        run: ./scripts/dev-custody-indexes.sh
       - name: Run the API and direct-vault access enforcement dev scenario
         run: ./scripts/dev-access-enforcement.sh
       - name: Run the executable quotes dev scenario

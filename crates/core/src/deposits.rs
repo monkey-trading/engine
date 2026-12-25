@@ -169,17 +169,15 @@ impl Engine {
     /// No value is available before a sequenced finalised frontier and rebuilt indexes exist.
     pub fn custody_deposit_coverage(&self) -> Option<u64> {
         let checkpoint = self.custody_checkpoint?;
-        let above = u64::try_from(self.hot_indexes.as_ref()?.receipts_above_frontier.len()).ok()?;
+        let above = u64::try_from(self.coverage()?.above.len()).ok()?;
         checkpoint.deposit_count.checked_add(above)
     }
 
     /// Records the finalised frontier after every receipt below it has settled.
     pub(crate) fn advance_custody_checkpoint(&mut self, checkpoint: CustodyCheckpoint, events: &mut Events) {
-        self.ensure_hot_indexes();
-        let pending_below =
-            self.hot_indexes.as_ref().expect("indexes initialised").pending_deposits.first().is_some_and(|reference| {
-                self.deposits.get(reference).expect("indexed receipt exists").receipt.block <= checkpoint.block
-            });
+        let pending_below = self.coverage_now().pending.first().cloned().is_some_and(|reference| {
+            self.deposits.get(&reference).expect("indexed receipt exists").receipt.block <= checkpoint.block
+        });
         let invalid = !self.deposit_finality_enabled()
             || checkpoint.block == u64::MAX
             || checkpoint.block_hash == B256::ZERO
@@ -193,8 +191,10 @@ impl Engine {
             events.push(Event::AdminRejected { reason: "invalid custody finalised frontier".into() });
             return;
         }
-        self.hot_indexes.as_mut().expect("indexes initialised").cover_deposits_through(checkpoint.block);
+        let seq = self.last_seq.expect("custody frontiers are sequenced");
+        self.coverage_mut().cover_deposits_through(checkpoint.block, seq);
         self.custody_checkpoint = Some(checkpoint);
+        self.refresh_exit_frontier();
     }
 
     /// The recorded exact receipt, including terminal dispositions.
@@ -212,9 +212,9 @@ impl Engine {
         if from > to {
             return Vec::new();
         }
-        if let Some(indexes) = &self.hot_indexes {
-            return indexes
-                .pending_deposits
+        if let Some(coverage) = self.coverage() {
+            return coverage
+                .pending
                 .range(format!("{from:020}:")..=format!("{to:020}:~"))
                 .map(|reference| self.deposits.get(reference).expect("indexed pending receipt exists").clone())
                 .collect();
@@ -400,29 +400,16 @@ impl Engine {
         uncredited: Option<UncreditedReceipt>,
         events: &mut Events,
     ) -> Result<(), DepositReject> {
-        self.ensure_hot_indexes();
         if status != DepositStatus::Reversed {
             self.reverse_conflicting_receipts(receipt, None, events)?;
         }
-        let indexes = self.hot_indexes.as_mut().expect("indexes initialised");
-        if self.protocol_version >= crate::protocol::ProtocolVersion::V26
-            && let Some(held) = uncredited.filter(|held| held.reason.holds_deposit())
-        {
-            indexes.terminal_deposit_holds.entry(receipt.transaction_reference()).or_insert(held);
-        }
-        let pending = &mut indexes.pending_deposits;
-        if status == DepositStatus::Unfinalised {
-            pending.insert(receipt.reference());
-        } else {
-            pending.remove(&receipt.reference());
-        }
-        if status != DepositStatus::Reversed
-            && self.custody_checkpoint.is_none_or(|checkpoint| receipt.block > checkpoint.block)
-        {
-            indexes.add_above_frontier(receipt.reference(), receipt.deposit_id, receipt.amount);
-        } else {
-            indexes.remove_above_frontier(&receipt.reference());
-        }
+        let terminal = (self.protocol_version >= crate::protocol::ProtocolVersion::V26)
+            .then(|| uncredited.filter(|held| held.reason.holds_deposit()))
+            .flatten();
+        let live_above = status != DepositStatus::Reversed
+            && self.custody_checkpoint.is_none_or(|checkpoint| receipt.block > checkpoint.block);
+        let seq = self.last_seq.expect("custody updates are sequenced");
+        self.coverage_mut().record(receipt, &status, live_above, terminal, seq);
         self.deposit_transactions.insert(receipt.transaction_reference(), receipt.reference());
         let payer = self.deposits.get(&receipt.reference()).and_then(|recorded| recorded.payer);
         self.deposits.insert(
@@ -441,6 +428,7 @@ impl Engine {
             principal_delta,
             uncredited: uncredited.map(|uncredited| uncredited.reason),
         });
+        self.refresh_exit_frontier();
         Ok(())
     }
 }
