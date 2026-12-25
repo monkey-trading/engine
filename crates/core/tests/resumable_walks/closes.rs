@@ -1,9 +1,10 @@
 //! The staking epoch close one member a unit: an account for the reserves, then each stake summed and each staker's
-//! share credited; and the awards one a unit, searched by id for an advisory a vote approves and paid from a close,
-//! oldest first.
+//! share credited, an activation's close before the state its version moves into leaves; and the awards one a unit,
+//! searched by id for an advisory a vote approves and paid from a close, oldest first.
 
 use engine_core::awards::{AwardApproval, Severity};
 use engine_core::command::{AdminCommand, Command};
+use engine_core::eip712::B256;
 use engine_core::emissions::TokenUnits;
 use engine_core::event::Event;
 use engine_core::machine::Phase;
@@ -11,9 +12,9 @@ use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 
-use crate::common::Harness;
-use crate::common::micro::{Stepped, replay_both_ways};
-use crate::common::notes::{apply, close_due, governed, holder, pass, voting};
+use crate::common::micro::{Stepped, apply_both_ways, replay_both_ways};
+use crate::common::notes::{apply, close_due, governed, holder, pass, switch_rotation, voting};
+use crate::common::{Harness, harness_pq_public};
 
 /// The researcher the awards are credited to.
 const RESEARCHER: AccountId = AccountId([0x7e; 20]);
@@ -107,4 +108,31 @@ fn a_close_pays_the_awards_one_a_unit_oldest_first() {
     };
     assert_eq!((paid(&three), paid(&one)), (vec![0, 1, 2], vec![0]), "oldest first");
     assert_eq!(three.units_in(Phase::StakingClose), one.units_in(Phase::StakingClose) + 2, "an award a unit");
+}
+
+#[test]
+fn an_activation_that_changes_the_reserves_closes_its_epochs_before_it_moves_state_into_leaves() {
+    // Under `V82` the activation crosses `V83`, which changes the reserves, and `V114`, which moves state into leaves,
+    // among it the rotation set, kept once rotation is off and the node's own activation applies.
+    let mut h = governed(ProtocolVersion::V82, "90000000");
+    switch_rotation(&mut h, false);
+    let address = h.engine.operator().expect("an operator").address;
+    h.admin(AdminCommand::SetOperatorPqKey { address, pq_key_id: harness_pq_public().key_id() });
+    holder(&mut h, 0x50, "1000");
+    let end = h.engine.staking().expect("staking is initialised").config.epoch_end(0);
+    h.advance_to(end);
+    let progress = Command::StakingProgress {
+        block: h.log.len() as u64,
+        block_hash: B256::repeat_byte(9),
+        block_time: Some(end),
+        named_turn: None,
+    };
+    h.cmd(progress);
+    let activation = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let ts = h.ts;
+    let (events, units) = apply_both_ways(&mut h.engine, ts, activation, true);
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Event::DistributionEpochClosed { epoch: 0, .. })), "{events:?}");
+    // The activation, the close one member a unit, then the entries moved one a unit.
+    assert!(units.units_in(Phase::Early) > 4, "{:?}", units.phases);
 }

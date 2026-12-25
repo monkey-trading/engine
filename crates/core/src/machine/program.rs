@@ -11,7 +11,7 @@ use crate::derived::DerivedOutput;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::machine::{Cursor, Flow, Phase, Progress, Run};
-use crate::notes::{MAX_PAYMENTS_PER_COMMAND, NotesSettle, TermsChange};
+use crate::notes::MAX_PAYMENTS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
 use crate::staking::StakingClose;
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
@@ -137,34 +137,6 @@ impl Engine {
         Flow::Next
     }
 
-    /// From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`), one
-    /// holding a unit; from `V100` a command past more epochs than the bound accrues its share and closes nothing, and
-    /// is deferred later.
-    fn notes_settle(&mut self, run: &mut Run<'_>) -> Flow {
-        let settle = run.program.locals.notes.get_or_insert_with(|| NotesSettle::before(self));
-        let Progress::Done(behind) = self.settle_notes(settle, &mut run.events, run.stepping) else {
-            return Flow::More;
-        };
-        let locals = &mut run.program.locals;
-        locals.notes = None;
-        locals.notes_behind = behind;
-        locals.staking_activation = run.cmd.cmd.changes_staking_reserves(self.protocol_version);
-        Flow::Next
-    }
-
-    /// Closes the staking epochs ended, unless the command changes the reserves or the notes are behind, one account,
-    /// award or staker a unit.
-    fn staking_close(&mut self, run: &mut Run<'_>) -> Flow {
-        let locals = &mut run.program.locals;
-        if locals.staking_activation || locals.notes_behind {
-            return Flow::Next;
-        }
-        let close = locals.staking.get_or_insert_with(StakingClose::default);
-        let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
-        run.program.locals.staking = None;
-        Flow::Next
-    }
-
     /// From `V51` a turn taken, and from `V112` a resumption after a rollback, apply alone (`alone`): no market,
     /// rollover or corporate catch-up runs in its command.
     fn turn_taken(&mut self, run: &mut Run<'_>) -> Flow {
@@ -175,9 +147,10 @@ impl Engine {
     /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
-    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`).
+    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), once
+    /// an activation that changes the reserves has closed the epochs ended, as the live path does.
     fn early(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.relayout.is_some() {
+        if self.relayout.is_some() && run.program.locals.staking.is_none() {
             return self.relayout(run);
         }
         if self.protocol_version < ProtocolVersion::V23 {
@@ -447,19 +420,6 @@ impl Engine {
         self.bounded_walk(run, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND, Engine::approve_withdrawal_head)
     }
 
-    /// From `V95`, the senior notes' terms whose wait has run, once every holding has accrued to their time, one a unit.
-    fn note_terms(&mut self, run: &mut Run<'_>) -> Flow {
-        if self.protocol_version < ProtocolVersion::V95 || self.notes.is_none() {
-            return Flow::Next;
-        }
-        let change = run.program.locals.note_terms.get_or_insert_with(|| TermsChange::by(self.now));
-        let Progress::Done(_) = self.change_waiting_terms(change, &mut run.events, run.stepping) else {
-            return Flow::More;
-        };
-        run.program.locals.note_terms = None;
-        Flow::Next
-    }
-
     /// From `V95`, pays the redemption queue's due head while house cash covers it, one a unit, at most
     /// `MAX_PAYMENTS_PER_COMMAND` a command.
     fn note_payments(&mut self, run: &mut Run<'_>) -> Flow {
@@ -467,23 +427,6 @@ impl Engine {
             return Flow::Next;
         }
         self.bounded_walk(run, MAX_PAYMENTS_PER_COMMAND, Engine::pay_note_head)
-    }
-
-    /// From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, one holder a unit, then the next
-    /// ladders list.
-    fn binaries(&mut self, run: &mut Run<'_>) -> Flow {
-        let locals = &mut run.program.locals;
-        if locals.binaries.is_none() {
-            locals.binaries = self.open_binary_settlement(&run.cmd.cmd);
-        }
-        if let Some(settlement) = locals.binaries.as_mut() {
-            let Progress::Done(()) = self.settle_binaries(settlement, &mut run.events, run.stepping) else {
-                return Flow::More;
-            };
-            run.program.locals.binaries = None;
-        }
-        self.list_binaries(&mut run.events);
-        Flow::Next
     }
 
     /// Runs `take`, which acts on a queue's head and says whether it took one, up to `bound` times a command, one a

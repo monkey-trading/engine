@@ -18,6 +18,7 @@ mod input;
 mod program;
 mod reads;
 mod stream;
+mod walks;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
