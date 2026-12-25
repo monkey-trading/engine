@@ -352,23 +352,24 @@ impl Engine {
         }
     }
 
-    /// Whether the timeline's search for the next boundary, when under way, found its earliest boundary at the
-    /// actions due there: each pending, not failed, and next at that boundary, and none due before any is found. A
-    /// boundary the search found is an action's own, which the instruction bounds, though after a deferral it may
-    /// precede the engine's time.
+    /// Whether the timeline's search for the next boundary, when under way, holds what it found: the actions due at
+    /// its earliest boundary in id order, none past the last it read, and the first of them pending, not failed and
+    /// next at that boundary, which is then an action's own, as the instruction bounds it, though after a deferral it
+    /// may precede the engine's time; none due before any is found. It reads that one action, among the unit's
+    /// reads: the boundary reads each of the others again as it takes it, passing over any not due there.
     fn admits_discovery(&self, stage: &TimelineStage) -> bool {
-        let TimelineStage::Discover { earliest, due, .. } = stage else { return true };
-        let due_at = |at: Millis| {
-            due.iter().all(|id| {
-                self.corporate_actions
-                    .get(id)
-                    .is_some_and(|pending| pending.failure.is_none() && pending.boundary() == at)
-            })
+        let TimelineStage::Discover { after, earliest, due } = stage else { return true };
+        let in_order = due.windows(2).all(|pair| pair[0] < pair[1])
+            && due.last().is_none_or(|last| after.as_ref().is_some_and(|after| last <= after));
+        let first_due = match (earliest, due.first()) {
+            (Some(at), Some(id)) => self
+                .corporate_actions
+                .get(id)
+                .is_some_and(|pending| pending.failure.is_none() && pending.boundary() == *at),
+            (None, None) => true,
+            _ => false,
         };
-        match earliest {
-            Some(at) => !due.is_empty() && due_at(*at),
-            None => due.is_empty(),
-        }
+        in_order && first_due
     }
 
     /// Whether the state holds what a close-out check at `site` reads: its market listed, the parameters set, and a

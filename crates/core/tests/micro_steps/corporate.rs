@@ -95,7 +95,7 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
     assert_eq!(discover(&mut taken.clone())["due"], serde_json::json!(["cash"]), "{taken}");
     let mut past = taken["program"]["work"][0].clone();
     past["timeline"]["walked"] = (MAX_CATCH_UP_BOUNDARIES as u64 + 1).into();
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         ("an earliest boundary none of its due actions is at", &|value| {
             value["program"]["work"][0]["timeline"]["stage"]["discover"]["earliest"] = i64::MIN.into()
         }),
@@ -104,6 +104,9 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
         }),
         ("an earliest boundary with no action due", &|value| {
             value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!([])
+        }),
+        ("a due action past the last read", &|value| {
+            value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!(["cash", "zzz"])
         }),
         ("a timeline past its bound", &|value| value["program"]["work"] = serde_json::json!([past.clone()])),
     ];
@@ -226,14 +229,16 @@ fn a_continuation_whose_boundary_walks_another_time_is_refused() {
     refused(&mut engine, &input, &taken, &cases);
 }
 
-/// A dividend and a split opening together on one market, with a dividend captured there too: no unit reads more
-/// than one pending action, the timeline reading each in turn and its boundary each it takes.
+/// A dividend and a split on AAPL captured and opening together, and a dividend a week later read after them: no unit
+/// reads more than two pending actions, the one it takes and, resuming the search for the next boundary, the first it
+/// found due there, so a unit's reads do not grow with the actions found due before it.
 #[test]
-fn no_unit_of_a_boundary_reads_two_actions_due_at_it() {
+fn no_unit_reads_more_than_two_pending_actions() {
     let mut h = genesis(ProtocolVersion::LATEST);
     holders(&mut h, 3);
     schedule(&mut h, dividend("same-open-cash", next_friday_close(), next_ex_open()));
     schedule(&mut h, split("same-open-split", 2, 1, next_friday_close(), next_ex_open()));
+    schedule(&mut h, dividend("week-later-cash", ny(2026, 11, 6, 16, 0), ny(2026, 11, 9, 9, 30)));
     for at in [next_friday_close(), next_ex_open()] {
         h.advance_to(at);
         let widest = unit_reads(&mut h, Command::Tick)
@@ -243,9 +248,10 @@ fn no_unit_of_a_boundary_reads_two_actions_due_at_it() {
                 actions.filter_map(|read| read.key.clone()).collect::<std::collections::BTreeSet<_>>().len()
             })
             .max();
-        assert_eq!(widest, Some(1), "at {at}");
+        assert_eq!(widest, Some(2), "at {at}");
     }
-    assert!(h.engine.corporate_actions().is_empty(), "both applied");
+    let left: Vec<&String> = h.engine.corporate_actions().keys().collect();
+    assert_eq!(left, ["week-later-cash"], "the two at one open applied");
 }
 
 // ── Helpers ──
