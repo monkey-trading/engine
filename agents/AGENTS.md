@@ -432,7 +432,7 @@ an index: load only the rule whose hint matches the current action.
   the log in fixed ranges of 10,000 seqs, each built from the copy's checked segments however they are cut
   (`archive/range.rs`), compressed with zstd and uploaded create-only to an S3-compatible bucket, Cloudflare R2 in
   production, with delivered keys, at `log/<chain id>/<vault>/<first seq>.jsonl.zst`, the bucket's client refusing before any
-  request a key that is not a plain file name directly under its caller's prefix (`archive/store.rs`), once the vault has finalized a checkpoint past it
+  request a key that is not a plain file name directly under its caller's prefix (`archive/store.rs`), once the vault has finalized a checkpoint past it whose challenge window has passed, which no strike refuses (`CheckpointRpc::read_past_window`)
   that the copy holds at the vault's root, read from its completed segments, a copy holding it otherwise uploading
   nothing past the last it held under Warning `archive_copy_superseded` (`archive/finality.rs`), and counted as archived only once a read from the bucket's public origin gives back the same
   entries, spelt as `standby::chain::spelt` reads them; a restart resumes at the first range the bucket lacks; a range that reads back otherwise stops that node's

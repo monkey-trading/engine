@@ -9,13 +9,13 @@ use alloy::sol_types::{SolCall, SolValue};
 use anyhow::{bail, ensure};
 use engine_core::types::Millis;
 
+use super::chain::strikes::{standbyExcludedCall, standbyOfCall as standbyRecordCall, standbyOfReturn};
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
     assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointEpochAtCall, checkpointSignerCall,
     checkpointSignerPqCall, excluded, in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall,
     revisionOfCall, revisionOfReturn, scheduleCall, signerAtEpochCall, signerEpochCall, signers_from,
-    standbyExcludedCall, standbyHolderCall, standbyOfCall, standbyOfReturn, struckEpochCall, turnAtCall, turnAtReturn,
-    turnOfCall,
+    standbyHolderCall, standbyOfCall, struckEpochCall, turnAtCall, turnAtReturn, turnOfCall,
 };
 use super::*;
 use crate::liveness::chain::{rotationStateCall, rotationStateReturn};
@@ -325,7 +325,7 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         standbyHolderCall::abi_encode_returns(&chain.holders.get(&key).copied().unwrap_or_default())
     } else if to == SCHEDULE && is::<standbyOfCall>(data) {
         let candidate = standbyOfCall::abi_decode(data)?.candidate;
-        standbyOfCall::abi_encode_returns(&standbyOfReturn {
+        standbyRecordCall::abi_encode_returns(&standbyOfReturn {
             key: chain.promotable.get(&candidate).copied().unwrap_or_default(),
             pqKeyId: chain.standby_pq.get(&candidate).copied().unwrap_or_default(),
             release: chain.releases.get(&candidate).copied().unwrap_or_default(),

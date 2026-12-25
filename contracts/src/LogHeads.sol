@@ -368,7 +368,8 @@ contract LogHeads {
     /// release its candidate moved off still names it; zero for a release the registry binds to none, which
     /// leaves the holder unknown. Otherwise no member has taken the keys in the epoch since then, so they are
     /// where it found them: walking back from the turn in effect over turns whose latest assignment no head
-    /// latched and no promotion made, the member of the first turn reached whose latest assignment one did; in
+    /// latched and no promotion made, a latch by a head of an epoch a strike marked counting as none, the member of
+    /// the first turn reached whose latest assignment one did; in
     /// a turn the epoch began in, the member the vault's timelock installed as the operator the registry named,
     /// which a skip that moved the turn on since recorded (`skippedHolder`); else the source of `registryTurn`,
     /// where the walk ends. One step per turn run with no head, each at a cost that does not grow with the
@@ -382,7 +383,8 @@ contract LogHeads {
         if (release != 0) return (registry.releaseOwner(release), epoch);
         uint64 since = vault.signerSince();
         (uint64 turn, OperatorSchedule.Turn memory named) = schedule.turnAt(uint64(block.timestamp));
-        while (named.reason != REASON_PROMOTED && latches[turn][named.position].at == 0) {
+        CheckpointStore store = vault.checkpointStore();
+        while (named.reason != REASON_PROMOTED && !_latched(store, turn, named.position)) {
             if (since >= schedule.boundary(turn)) {
                 holder = schedule.skippedHolder(epoch);
                 return (holder == address(0) ? named.candidate : holder, epoch);
@@ -393,6 +395,13 @@ contract LogHeads {
             named = schedule.turnOf(turn);
         }
         return (named.candidate, epoch);
+    }
+
+    /// @dev Whether a head latched turn `turn`'s assignment at `position` under an epoch no strike marked: a struck
+    /// epoch's heads may be another history's, so they name no key holder.
+    function _latched(CheckpointStore store, uint64 turn, uint16 position) private view returns (bool) {
+        Latch storage latch = latches[turn][position];
+        return latch.at != 0 && !store.epochStruck(latch.signerEpoch);
     }
 
     /// @notice The release of the vault's signer epoch's verified head while it is a v2 head its enclave signed

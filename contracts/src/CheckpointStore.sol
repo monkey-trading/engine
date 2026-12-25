@@ -33,8 +33,8 @@ import {Vault} from "./Vault.sol";
 /// from which nothing is removed (`isDisputeContract`), strike a signer epoch whose key they proved signed what the
 /// log does not support (`strike`). The epoch's checkpoints whose window has not passed are refused with every
 /// checkpoint after them, and the latest checkpoint moves back to the last one left. When the proven key is the
-/// vault's current signer, the vault retires it, and withdrawals and claims pause until a checkpoint of a later
-/// signer epoch has passed its window. A strike refuses only checkpoints inside their window, which nothing has
+/// vault's current signer, or the strike refused any checkpoint, the vault retires its current signer, and
+/// withdrawals and claims pause until a checkpoint of a later signer epoch has passed its window. A strike refuses only checkpoints inside their window, which nothing has
 /// paid against, so it never moves back past one a payment proved against.
 /// @dev The vault deploys it in its constructor, right after its `ExitVerifier`, so it sits at the vault's
 /// CREATE nonce 2. There is no admin and no upgrade: the vault reference and the terms are immutable, and the

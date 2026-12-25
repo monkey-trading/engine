@@ -16,50 +16,13 @@ pub(super) fn struck_resume(
 }
 
 /// Cuts the copy in `dir`, which no reader holds open, back to `to`, keeping the rollback that drops beside it first,
-/// so the promoted start records it before any other command, and removes each custody cursor at `cursors` that
-/// records the log past `to` (`forget_cursors_past`).
+/// so the promoted start records it before any other command, and the start drops the custody cursors past it
+/// (`custody::cursor::forget_past`).
 /// Error cases:
-/// - the rollback cannot be kept, the cut cannot complete, or a cursor cannot be read or removed
-pub(super) fn cut_back<'a>(
-    dir: &std::path::Path,
-    to: &crate::checkpoints::Takeover,
-    cursors: impl IntoIterator<Item = &'a std::path::Path>,
-) -> anyhow::Result<()> {
+/// - the rollback cannot be kept or the cut cannot complete
+pub(super) fn cut_back(dir: &std::path::Path, to: &crate::checkpoints::Takeover) -> anyhow::Result<()> {
     crate::standby::keep_rollback(dir, to)?;
-    crate::standby::cut_marked(dir, to)?;
-    forget_cursors_past(cursors, to.seq)
-}
-
-/// Removes each custody cursor at `paths` (`custody.evm.cursor_path`, and the staking one) that records the log past
-/// `seq`, where a cut ends it: the custody watcher refuses a cursor past the log, and one kept would skip the deposits
-/// and staking events whose commands the cut dropped. Without it the watcher scans again from what the engine's state
-/// records, as a start on a host that never held the cursor does.
-/// Error cases:
-/// - a cursor cannot be read, does not parse, or cannot be removed
-pub(super) fn forget_cursors_past<'a>(
-    paths: impl IntoIterator<Item = &'a std::path::Path>,
-    seq: u64,
-) -> anyhow::Result<()> {
-    for path in paths {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        let cursor: serde_json::Value =
-            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-        if cursor.get("log_seq").and_then(serde_json::Value::as_u64).is_some_and(|logged| logged > seq) {
-            std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-            tracing::warn!(cursor = %path.display(), to = seq, "removed a custody cursor past the cut: the watcher scans again");
-        }
-    }
-    Ok(())
-}
-
-/// The custody cursors a node configured with `cfg` keeps, the deposit watcher's and the staking mirror's.
-pub(super) fn cursor_paths(cfg: &crate::config::NodeConfig) -> Vec<&std::path::Path> {
-    let Some(evm) = cfg.custody.evm.as_ref() else { return Vec::new() };
-    std::iter::once(evm.cursor_path.as_path()).chain(evm.staking.as_ref().map(|s| s.cursor_path.as_path())).collect()
+    crate::standby::cut_marked(dir, to)
 }
 
 /// The checkpoint a promotion past a struck epoch cuts the copy back to: the one the promotion fixed, which the copy

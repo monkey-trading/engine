@@ -287,7 +287,9 @@ async fn connect_with(
         check_pq_key(&chain, &finalized, signer, own).await?;
     }
     chain.check_store(&finalized).await?;
-    chain.authenticate_reservation(&finalized, start == Start::Promoted).await?;
+    // A promoted start, or a start after a cut that kept its rollback, drops the outgoing key's work the vault refused.
+    let retire = start == Start::Promoted || crate::standby::kept_rollback(&cfg.node.log_dir)?.is_some();
+    chain.authenticate_reservation(&finalized, retire).await?;
     let registry_operator = chain.registry_operator_at(&finalized).await?;
     let parent = match &state.state.checkpoint {
         Some((seq, root)) => crate::log::CheckpointParent { has_checkpoint: true, seq: *seq, root: root.parse()? },

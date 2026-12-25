@@ -14,11 +14,11 @@ use engine_core::types::AccountId;
 
 use crate::liveness::chain::rotationStateCall;
 
-mod excluded;
 mod registration;
+pub(crate) mod strikes;
 mod vouching;
-pub(crate) use excluded::excluded;
 pub(crate) use registration::{registered_release, registration_at, release_approved, release_owner};
+pub(crate) use strikes::excluded;
 pub(crate) use vouching::vouch_view;
 
 /// The reason a promotion's assignment records, as `OperatorSchedule.PROMOTED` declares it.
@@ -54,11 +54,10 @@ sol! {
     function standbyHolder(address key) external view returns (address);
     function promotable(address candidate) external view returns (address);
     function standbyOf(address candidate)
-        external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder);
+        external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at);
     function heldTurn(uint64 turn, address candidate) external view returns (bool);
     function struckEpoch() external view returns (uint64);
     function checkpointEpochAt(uint64 seq) external view returns (uint64);
-    function standbyExcluded(address key, uint64 vouchedUnder) external view returns (bool);
     struct TurnReturn {
         address candidate;
         uint16 position;
@@ -199,11 +198,12 @@ pub(crate) struct Promotion {
     /// The turn in effect the promotion's generation is carried into at that block: `turn`, or the same
     /// member's drawn turn that continues it (`_carryNext`), which a start publishes the generation of.
     pub carried: u64,
-    /// Whether a strike retired the signer of the epoch that signed the checkpoint the promotion fixed, or of a later
-    /// epoch (`Vault.struckEpoch`, `CheckpointStore.checkpointEpochAt`): the copy past that checkpoint then holds the
-    /// retired key's commands, or a promoted member's that never posted a checkpoint, so the member goes on from the
-    /// checkpoint, dropping what its copy holds after it. Chain state read with the promotion, not part of it: a later
-    /// strike moves no promotion.
+    /// Whether the promotion fixed no head and a strike retired the signer of the epoch that signed the checkpoint it
+    /// fixed, or of a later epoch (`Vault.struckEpoch`, `CheckpointStore.checkpointEpochAt`): the copy past that
+    /// checkpoint then holds the retired key's commands, or those of a member an earlier strike promoted that posted no
+    /// head, so the member goes on from the checkpoint, dropping what its copy holds after it. A promotion that fixed a
+    /// head goes on as an ordinary one, as no struck epoch's head is fixed. Chain state read with the promotion, not
+    /// part of it: a later strike moves no promotion. False on a vault deployed before strikes, which has no record.
     pub struck: bool,
 }
 
@@ -334,18 +334,10 @@ pub(crate) async fn promotion_of(
     let index = U256::ZERO;
     let first = call(block, "standby_revision", domain.schedule, revisionOfCall { turn, position, index }).await?;
     let generation = first.revision.generation;
-    // The vault records the epoch whose signer a strike last retired: every command after the fixed checkpoint, the
-    // vault's latest the strike left, is that epoch's or a later one's when the checkpoint's own epoch is no later. A
-    // later epoch a strike promoted into posted no checkpoint then, so its commands are dropped too.
-    let retired = call(block, "standby_struck_epoch", domain.vault, struckEpochCall {}).await?;
-    let store = crate::checkpoints::store::address(AccountId(domain.vault.0.0));
-    let seq = assignment.checkpointSeq;
-    let signed = if seq == 0 {
-        0
-    } else {
-        call(block, "standby_checkpoint_epoch", store, checkpointEpochAtCall { seq }).await?
-    };
-    let struck = retired != 0 && retired >= signed;
+    // With no head fixed, every command after the fixed checkpoint, the vault's latest the strike left, is the retired
+    // epoch's or a later one's when the checkpoint's own epoch is no later, a member a strike promoted having posted no
+    // head.
+    let struck = assignment.headSeq == 0 && strikes::retired_through(block, domain, assignment.checkpointSeq).await?;
     Ok(Some(Promotion {
         turn,
         position,

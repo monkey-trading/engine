@@ -145,17 +145,19 @@ pub(super) fn start(
     Ok(Serving { shared: Some(shared), vouching })
 }
 
-/// Spawns the checkpoint poster `setup` names, if any (see `checkpoints`).
+/// Spawns the checkpoint poster `setup` names, if any (see `checkpoints`), and returns its strike latch, which the API's
+/// limits read (`limits::StrikeFreeze`), one never set without a poster.
 pub(super) fn spawn_checkpoints(
     tasks: &mut JoinSet<TaskResult>,
     setup: Option<crate::checkpoints::setup::Setup>,
     sequencer: &mpsc::Sender<Request>,
     recovery: Vec<crate::checkpoints::Work>,
     final_signer: Option<AccountId>,
-) {
-    if let Some(setup) = setup {
-        tasks.spawn(checkpoints(setup, sequencer.clone(), recovery, final_signer));
-    }
+) -> crate::limits::StrikeFreeze {
+    let Some(setup) = setup else { return Default::default() };
+    let struck = setup.poster.struck.clone();
+    tasks.spawn(checkpoints(setup, sequencer.clone(), recovery, final_signer));
+    struck
 }
 
 /// The checkpoint poster's task: a promoted member's, whose signer `final_signer` names, waits for

@@ -181,3 +181,20 @@ async fn a_cursor_stored_before_the_logs_first_command_resumes_on_restart() {
     assert_eq!(chain.reads()[2..], [(5, 9)]);
     assert_eq!(node.balance(TRADER).await, Some(usdc("1")));
 }
+
+/// While a cut keeps its rollback, the cursors that record the log past its last seq go, and the others stay: a
+/// cursor at the log's end, one that names no seq, and a missing one.
+#[test]
+fn a_cut_drops_only_the_custody_cursors_past_the_log() {
+    let dir = crate::test_support::scratch_dir("cursor-forget-past");
+    let paths = ["past", "at", "none", "missing"].map(|name| dir.join(format!("{name}.json")));
+    std::fs::write(&paths[0], r#"{"log_seq":41}"#).unwrap();
+    std::fs::write(&paths[1], r#"{"log_seq":40}"#).unwrap();
+    std::fs::write(&paths[2], r#"{"log_seq":null}"#).unwrap();
+    crate::custody::cursor::forget_past(paths.iter().map(PathBuf::as_path), Some(40)).unwrap();
+    let kept: Vec<_> = paths.iter().map(|path| path.exists()).collect();
+    assert_eq!(kept, [false, true, true, false], "only the cursor past the log goes");
+    // A log cut to nothing keeps no cursor that names a seq.
+    crate::custody::cursor::forget_past(paths.iter().map(PathBuf::as_path), None).unwrap();
+    assert!(!paths[1].exists() && paths[2].exists());
+}

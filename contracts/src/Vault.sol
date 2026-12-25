@@ -336,8 +336,8 @@ contract Vault is ReentrancyGuardTransient {
     /// @notice Raised by the checkpoint store through `withdraw` and `claimDistribution`: the cap on payments
     /// against young checkpoints is reached, and one against checkpoint `seq` pays from `uncappedFrom`.
     error YoungCheckpointCapReached(uint64 seq, uint256 uncappedFrom);
-    /// @notice Raised by the checkpoint store through `withdraw`, `claimDistribution` and `claimRoot`: a strike of
-    /// signer epoch `through` pauses payments until a checkpoint of a later epoch has passed its window.
+    /// @notice Raised by the checkpoint store through `withdraw` and `claimDistribution`: a strike of signer epoch
+    /// `through` pauses payments until a checkpoint of a later epoch has passed its window.
     error StrikePaused(uint64 through);
 
     /// @param checkpointSigner_ The first epoch's enclave address.

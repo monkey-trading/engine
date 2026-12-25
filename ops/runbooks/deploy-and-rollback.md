@@ -803,8 +803,8 @@ already names.
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
    ```
 
-   The command prints `true`. **If the fault proof is at another address, the vault does not name it:
-   deploy the vault, and every contract that names it, again.** The vault's list is fixed at deployment,
+   The command prints `true`. **If the fault proof is at another address, the vault does not name it.
+   Deploy the vault, and every contract that names it, again.** The vault's list is fixed at deployment,
    and a dispute contract can be added to it only through the timelock, as follows.
 
    To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the vault's

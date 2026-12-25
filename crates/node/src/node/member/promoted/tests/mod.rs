@@ -101,17 +101,9 @@ async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() 
     assert!(struck_resume(replica, &other).unwrap().unwrap_err().to_string().contains("lacks the checkpoint"));
     let none = Promotion { checkpoint_seq: 0, checkpoint_root: B256::ZERO, ..promotion };
     assert!(struck_resume(replica, &none).unwrap().unwrap_err().to_string().contains("no checkpoint"));
-    // The cut keeps the rollback first, then drops every command after the checkpoint and every custody cursor that
-    // records the log past it, keeping one that does not and one with no log seq.
+    // The cut keeps the rollback first, then drops every command after the checkpoint.
     drop(follower);
-    let cursor_dir = scratch_dir("promoted-struck-cursors");
-    let cursors = ["past", "at", "none"].map(|name| cursor_dir.join(format!("{name}.json")));
-    std::fs::write(&cursors[0], format!(r#"{{"log_seq":{}}}"#, checkpoint.seq + 1)).unwrap();
-    std::fs::write(&cursors[1], format!(r#"{{"log_seq":{}}}"#, checkpoint.seq)).unwrap();
-    std::fs::write(&cursors[2], r#"{"log_seq":null}"#).unwrap();
-    cut_back(&dir, &fixed, cursors.iter().map(|path| path.as_path())).unwrap();
-    let kept: Vec<_> = cursors.iter().map(|path| path.exists()).collect();
-    assert_eq!(kept, [false, true, true], "only the cursor past the cut goes");
+    cut_back(&dir, &fixed).unwrap();
     let rollback = crate::standby::kept_rollback(&dir).unwrap().expect("the cut drops commands");
     assert_eq!(rollback.checkpoint_seq, checkpoint.seq);
     let key = EnclaveKey::test_key().pq_public_key().clone();

@@ -240,6 +240,7 @@ pub(super) async fn serve_node(
             sub_account_factory: cfg.sub_account_factory(),
             governance_record: governance_record.as_ref().map(watch::Sender::subscribe),
         };
+        crate::custody::cursor::forget_cut(&cfg.custody, &cfg.node.log_dir, log.last_seq())?;
         let custody = Custody::connect(&cfg.custody, log.last_seq())
             .inspect_err(|e| error!(alert = "custody_connect_failed", "refusing to serve: {e:#}"))?
             .with_access(access.clone())
@@ -328,8 +329,7 @@ pub(super) async fn serve_node(
         let (samples, samples_rx) = watch::channel(sample);
         let trusted = || trusted_time::TrustedClock::new(clock.clone(), samples_rx.clone(), cfg.time.max_drift);
         let final_signer = promoted.map(|_| AccountId(key.address()));
-        let struck = checkpoint_setup.as_ref().map(|setup| setup.poster.struck.clone()).unwrap_or_default();
-        liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
+        let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

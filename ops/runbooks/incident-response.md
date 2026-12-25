@@ -402,8 +402,8 @@ for good.
 
 ### A checkpoint was struck
 
-Use this procedure when `checkpoint_struck` fires, or when a client reports that the trading server answers every
-request with status 503 and the message "the vault struck this node's checkpoints and retired its signer".
+Use this procedure when `checkpoint_struck` fires. Use it too when a client reports that the trading server answers
+every request with status 503 and the message "the vault struck this node's checkpoints and retired its signer".
 
 The alert means that someone proved to the vault that two artefacts signed under one signer epoch cannot both be
 true. The artefacts are checkpoints, log heads or command seals that name different roots, prefixes or seal links at
@@ -453,7 +453,7 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
 
 3. **Expect the trading server to be frozen.** When the strike retired this trading server's signer, it
    refuses every client request but the operator's admin route and the standby vouch with status 503. It
-   still answers reads and the stream, and it keeps stamping prices, but it signs no checkpoint. It does not
+   still answers reads and the stream, and it keeps stamping prices, but it posts no checkpoint. It does not
    lift the refusal in this process. A restart does not help: the next signer's enclave resumes trading.
 
 4. **Recover under the next signer.** The route depends on the rotation switch.
@@ -478,7 +478,7 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
    command after that checkpoint and every custody cursor past it. Its first command records `ResumeAfterRollback`,
    every market reopens through its pre-open window, and `GET /v1/notice` names the rollback.
 
-   Members whose standby key a struck epoch vouched for page `standby_key_excluded`. Restart each of them: the
+   Members whose standby key a struck epoch vouched for page `standby_key_excluded`. Restart each of them. The
    restart seals a new standby key, and the member asks for a vouch and writes a new registration for its candidate
    to send.
 

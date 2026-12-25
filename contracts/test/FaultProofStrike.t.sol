@@ -546,6 +546,28 @@ contract FaultProofStrikeTest is LivenessTest {
         assertEq(checkpointSeq, store.latestSeq());
     }
 
+    /// @notice A latch a struck epoch's head made names no key holder: the walk passes over it to where the epoch found
+    /// the keys, so a head the stolen key posted for another member's turn cannot steer which member a promotion skips.
+    function test_aStruckEpochsLatchNamesNoKeyHolder() public {
+        _deployLiveness();
+        store = vault.checkpointStore();
+        address[] memory order = new address[](1);
+        order[0] = alice;
+        _startTurn(order, bob);
+        _beat();
+        _draw(turn + 1);
+        vm.warp(schedule.boundary(turn + 1));
+        LogHeads.HeadV2 memory head = _beat();
+        (address before,) = logHeads.keyHolder();
+        assertEq(before, bob, "bob's fresh head names him");
+        CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+        c.prefix = keccak256("another prefix");
+        vm.mockCallRevert(address(schedule), abi.encodeWithSelector(OperatorSchedule.promote.selector), "held");
+        faultProof.strike(_signed(c), _v2(head), address(0));
+        (address holder,) = logHeads.keyHolder();
+        assertTrue(holder != bob && holder != alice, "no struck latch names a holder");
+    }
+
     /// @notice A strike that pauses the vault keeps gas for its promotion: with less left, it reverts, so no gas
     /// estimate lands it with the promotion starved; with enough, it lands.
     function test_aStrikeThatPausesKeepsGasForItsPromotion() public {

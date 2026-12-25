@@ -22,9 +22,9 @@ impl std::error::Error for NotAccepted {}
 impl CheckpointRpc {
     /// Authenticates the journal's work by any key but this start's own signer against the vault's
     /// record at `at`, a finalized observation, before startup consumes its nonce reservation. With
-    /// `retire`, a promoted start's, work by another key that `at` does not show accepted is retired:
-    /// the promotion moved the signer, so it can never be accepted, and the relayer's nonce is
-    /// checked free before the next reservation.
+    /// `retire`, a promoted start's or a start after a cut that kept its rollback, work by another key that `at` does
+    /// not show accepted is retired: the promotion or the takeover moved the signer, and a strike may have refused the
+    /// work, so it can never be accepted, and the relayer's nonce is checked free before the next reservation.
     /// Error cases:
     /// - retired work is unaccepted (without `retire`), or storage is malformed
     pub(crate) async fn authenticate_reservation(&self, at: &Observation, retire: bool) -> anyhow::Result<()> {

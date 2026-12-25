@@ -30,7 +30,7 @@ use crate::access::AccessClient;
 use crate::config::{CustodyProvider, CustodySection};
 mod chain;
 mod credit;
-mod cursor;
+pub(crate) mod cursor;
 mod evm;
 pub(crate) mod minter;
 mod mock_frontier;

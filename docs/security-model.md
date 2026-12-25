@@ -3125,27 +3125,28 @@ therefore holds until the timelock acts.
 
 `LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a struck epoch when it
 does. No standby key is promotable if a struck epoch's key vouched for it, directly or through the standby keys that
-it vouched for. The current epoch counts as struck once a strike retires its key, so the standby keys that the current
-key vouched for are not promotable either. When a struck epoch vouched for every member's standby key, no member is
-promotable. The launch's first epoch vouches for every member's standby key. Withdrawals then stay paused until the
-timelock's `setSigner` installs the next enclave, after the timelock's delay.
+it vouched for. The current epoch counts as struck once a strike retires its key, so the standby keys that the
+current key vouched for are not promotable either. When a struck epoch vouched for every member's standby key, no
+member is promotable. The launch's first epoch vouches for every member's standby key. Withdrawals then stay paused
+until the timelock's `setSigner` installs the next enclave, after the timelock's delay.
 
 A member whose standby key a strike made unpromotable pages `standby_key_excluded`. The schedule never registers the
 same key twice, so the member's operator restarts it, and the restart seals a new standby key to register.
 
 The trading server whose signing key was retired refuses every client request, as a server frozen for a move does.
-It signs no checkpoint and pages `checkpoint_struck`. It keeps answering reads and the stream, and it does not resume
-trading in that process. The server learns of the strike from the strike's log. It also reads the vault's record of
-the signing key that a strike last retired, every few seconds. A strike whose log the server never read therefore
-still freezes it.
+It posts no checkpoint, and the vault would refuse any checkpoint it signed. It pages `checkpoint_struck`, keeps
+answering reads and the stream, and does not resume trading in that process. The trading server learns of the strike
+from the strike's log. It also reads, every few seconds, the vault's record of the signing key that a strike last
+retired. A strike whose log the trading server never read therefore still freezes it.
 
-With rotation on, the promoted member starts from its copy of the log. Its copy is cut back to the checkpoint that the
-promotion fixed whenever a strike retired a signing key of the epoch that signed that checkpoint or of a later epoch.
-A member that an earlier strike promoted, and that failed before its first checkpoint, therefore loses what it
-sequenced too, and the struck commands never return. The promoted member's first command
-then records the rollback, and every market reopens through its pre-open window. With rotation off, the next
-enclave's `--new-key` start cuts its copy to the vault's finalized latest checkpoint in the same way. The server
-reissues unpaid approvals under the new epoch, and a nonce paid before the strike stays paid.
+With rotation on, the promoted member starts from its copy of the log. A promotion that follows a strike fixes no
+head of the struck epoch. A promotion may fix no head at all after a strike retired the signing key of the epoch
+that signed the fixed checkpoint, or of a later epoch. The member then cuts its copy back to that checkpoint. The
+cut also drops the commands of a member that an earlier strike promoted, if that member posted no head before it
+failed. The struck commands never return. The promoted member's first command then records the rollback, and every
+market reopens through its pre-open window. With rotation off, the next enclave's `--new-key` start cuts its copy to
+the vault's finalized latest checkpoint in the same way. The trading server reissues unpaid approvals under the new
+epoch, and a nonce paid before the strike stays paid.
 
 **What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then pays the whole
 self-bond of the member that the artefacts' turn assignments name. A checkpoint or a v2 head signs its turn and its
@@ -3200,10 +3201,11 @@ Known limits:
 
 - A forger that holds the ECDSA key alone can sign a seal. A seal strikes and pauses, as any artefact does, but
   it pays nothing. Whoever holds a signing key can therefore stop payments until the next signing key takes over.
-- Whoever holds an epoch's key can choose which member that held office under the epoch the proof names, so it
-  can direct a slash at that member. This needs a key outside an honest enclave, and that key can already sign
-  checkpoints and withdrawals. The same holder can void the slash by naming a second member that held office under
-  the epoch, which needs such a member to exist.
+- Whoever holds an epoch's key chooses the member a proof names, among the members that held office under the epoch.
+  It can therefore direct a slash at any of those members. By committing to its own proof first, it is also paid that
+  member's bond. This needs a key outside an honest enclave, and that key can already sign checkpoints and
+  withdrawals. The same holder can void the slash by naming a second member that held office under the epoch, which
+  needs such a member to exist.
 - A member that holds its own epoch's key can commit to a proof against itself before it forges anything. Its
   commitment is then the earliest, so the reward pays its own self-bond back to it, and the watcher who found the
   fault is paid nothing. The member still loses its qualification until it bonds again, but the slash itself costs
@@ -3213,8 +3215,8 @@ Known limits:
   of the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat
   intervals.
 - A forged checkpoint posted on chain under a trading server's signing key stops that server on
-  `checkpoint_conflict` before any strike, because the server holds a root that differs from the vault's. Anyone can
-  then submit the strike.
+  `checkpoint_conflict` before any strike. The trading server holds a root that differs from the vault's at that
+  sequence number. Anyone can then submit the strike.
 - A strike of the epoch that vouched for every standby key leaves no member promotable, so recovery waits for the
   timelock's delay, with withdrawals paused meanwhile.
 - A schedule that keeps no record, as one deployed before schedules made one does, or whose record

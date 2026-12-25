@@ -233,8 +233,10 @@ contract GuardianTest is WithdrawalTest {
         assertEq(vault.signerEpoch(), 1);
     }
 
+    /// @notice No one but the guardian pauses or retires, but for the checkpoint store, whose strikes retire the signer
+    /// (`test/Strike.t.sol`).
     function testFuzz_OnlyTheGuardianPausesOrRetires(address caller) public {
-        vm.assume(caller != multisig && caller != address(vm));
+        vm.assume(caller != multisig && caller != address(vm) && caller != address(vault.checkpointStore()));
         vm.startPrank(caller);
         vm.expectRevert(Vault.UnauthorizedGuardian.selector);
         vault.pauseWithdrawals();
