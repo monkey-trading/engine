@@ -45,7 +45,11 @@ impl Engine {
         if !task.begun {
             task.begun = true;
             let holders = self.hot_indexes.as_ref().expect("built above").holders.get(&task.market);
-            let accounts = holders.map_or(0, |holders| holders.len());
+            // From `V116` the market's leaf counts its holders, so a step counts them without reading their accounts.
+            let accounts = match self.markets.get(&task.market) {
+                Some(state) if self.protocol_version >= ProtocolVersion::V116 => state.holders as usize,
+                _ => holders.map_or(0, |holders| holders.len()),
+            };
             let (id, market, at) = (task.id.clone(), task.market, self.now);
             events.push(Event::CorporateEntitlementsCaptured { id, market, at, accounts });
             let relaid = self.protocol_version >= ProtocolVersion::V117;

@@ -22,6 +22,7 @@ use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Events};
 use crate::levels::{LevelsRemoved, PositionLevels};
 use crate::machine::work::{Outcome, Step};
+use crate::markouts::Markout;
 use crate::types::{AccountId, MarketId};
 
 /// Split `id` under way at its ex-date open.
@@ -141,7 +142,7 @@ impl Engine {
                         Err(reason) => return self.fail_split(&task.id, market, reason, events),
                     }
                 }
-                SplitStage::Markouts { at } => match self.markouts.get(usize::try_from(*at).unwrap_or(usize::MAX)) {
+                SplitStage::Markouts { at } => match self.split_markout(*at) {
                     Some(markout) => {
                         if markout.market == market
                             && let Err(reason) = scaled_markout_price(markout.price, old, new)
@@ -179,7 +180,7 @@ impl Engine {
                 }
                 SplitStage::ScaleMarkouts { at } => {
                     let place = usize::try_from(*at).unwrap_or(usize::MAX);
-                    let Some(markout) = self.markouts.get(place) else {
+                    let Some(markout) = self.split_markout(*at) else {
                         // Only the split market's derived indexes depend on what changed: its holders follow
                         // `record_position`, and its triggers and markout legs are rebuilt here.
                         self.untracked(|engine| {
@@ -212,6 +213,14 @@ impl Engine {
                 return Step::Yield;
             }
         }
+    }
+
+    /// The pending markout at `place` in the queue, read with its owner's account: a micro-step's witness gives the
+    /// markouts of each account it names, so it gives this one (`witness`).
+    fn split_markout(&self, place: u64) -> Option<&Markout> {
+        let markout = self.markouts.get(usize::try_from(place).unwrap_or(usize::MAX))?;
+        let _owner = self.accounts.contains_key(&markout.account);
+        Some(markout)
     }
 
     /// Fails split `id` of `market` for `reason`: a failed split leaves share units ambiguous, so it stays pending with
