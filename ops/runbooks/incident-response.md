@@ -407,11 +407,12 @@ request with status 503 and the message "the vault struck this node's checkpoint
 
 The alert means that someone proved to the vault that two artefacts signed under one signer epoch cannot both be
 true: checkpoints, log heads or command seals that name different roots, prefixes or seal links at one sequence
-number. The vault then refused that epoch's checkpoints whose challenge window had not
-passed, together with every checkpoint after them. It moved its latest checkpoint back to the last one left.
-When the epoch's key is the vault's current signer, the vault also retired the signer and paused withdrawals,
-distribution claims and MONKEY mints. A strike of an earlier epoch under another key neither retires the signer
-nor pauses anything. The strike is the vault's own act: no guardian call is needed to make it.
+number. The vault then refused that epoch's checkpoints whose challenge window had not passed, together with every
+checkpoint after them. It moved its latest checkpoint back to the last one left. When the epoch's key is the vault's
+current signer, or the strike refused any checkpoint, the vault also retired the current signer, marked the epoch in
+force as struck, and paused withdrawals, distribution claims and MONKEY mints. A strike of an earlier epoch under
+another key that refused no checkpoint neither retires the signer nor pauses anything. The strike is the vault's own
+act: no guardian call is needed to make it.
 
 1. **Confirm it on chain.** Read the strike from the vault and its checkpoint store:
 
@@ -426,8 +427,10 @@ nor pauses anything. The strike is the vault's own act: no guardian call is need
    ```
 
    `<epoch>` is the alert's `epoch` field. The first command prints `true`. When the strike retired the signer,
-   `strikePaused()` prints `true`, `checkpointSigner()` prints the zero address, and `struckEpoch()` prints
-   `<epoch>`. `latestSeq()` prints the last checkpoint that the strike left, which is the point from which the
+   `strikePaused()` prints `true` and `struckEpoch()` prints the epoch whose signer it retired. With rotation on,
+   the strike normally promoted the next member in the same transaction: `checkpointSigner()` then prints the new
+   member's standby key and `signerEpoch()` is one more than `struckEpoch()`. `checkpointSigner()` prints the zero
+   address only while no promotion has landed, as step 4 describes. `latestSeq()` prints the last checkpoint that the strike left, which is the point from which the
    log resumes.
 
 2. **Keep the evidence.** Save the strike's transaction, which the alert's `transaction` field names, with
@@ -453,8 +456,8 @@ nor pauses anything. The strike is the vault's own act: no guardian call is need
 
    The signer is a new address, and the epoch is higher than the struck epoch. If it is not, call
    `cast send $SCHEDULE 'promote()' --rpc-url $RPC --account <caller>`, which anyone may do, and read the
-   revert. A promotion refuses the struck epoch's key holder and every standby key that the struck epoch's key
-   vouched for, directly or through other standby keys. When the struck epoch vouched for every member's
+   revert. A promotion refuses the key holder of the epoch in force and every standby key that a struck epoch's
+   key vouched for, directly or through other standby keys. When the struck epoch vouched for every member's
    standby key, as the launch's first epoch did, no member is promotable and the call reverts with
    `NoQualifiedPosition`. Follow the timelock path below.
 

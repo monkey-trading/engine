@@ -54,7 +54,7 @@ sol! {
     function standbyOf(address candidate)
         external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder);
     function heldTurn(uint64 turn, address candidate) external view returns (bool);
-    function epochStruck(uint64 epoch) external view returns (bool);
+    function struckEpoch() external view returns (uint64);
     struct TurnReturn {
         address candidate;
         uint16 position;
@@ -195,8 +195,10 @@ pub(crate) struct Promotion {
     /// The turn in effect the promotion's generation is carried into at that block: `turn`, or the same
     /// member's drawn turn that continues it (`_carryNext`), which a start publishes the generation of.
     pub carried: u64,
-    /// Whether a strike struck the outgoing epoch (`CheckpointStore.epochStruck`): the promotion fixes none of its
-    /// heads, and the member goes on from the checkpoint it fixed, dropping what its copy holds after it.
+    /// Whether a strike retired the outgoing epoch's signer (`Vault.struckEpoch`), as the struck key or one whose
+    /// history ran through a refused checkpoint: the promotion fixes none of its heads, and the member goes on from the
+    /// checkpoint it fixed, dropping what its copy holds after it. Chain state read with the promotion, not part of
+    /// it: a later strike of an older epoch moves no promotion.
     pub struck: bool,
 }
 
@@ -208,10 +210,12 @@ impl Promotion {
     }
 
     /// Whether `other` is this promotion: the same assignment, signer epoch, generation and
-    /// commitments. The block time, the block read and the turn carried into are no part of it: a reorg
-    /// that includes the same promotion again at a later block fixes the same history.
+    /// commitments. The block time, the block read, the turn carried into and whether a strike retired the outgoing
+    /// signer are no part of it: a reorg that includes the same promotion again at a later block fixes the same
+    /// history, and a strike after the promotion changes nothing it fixed.
     pub(crate) fn same(&self, other: &Promotion) -> bool {
-        Self { at: 0, block: 0, carried: 0, ..*self } == Self { at: 0, block: 0, carried: 0, ..*other }
+        let identity = |p: &Promotion| Self { at: 0, block: 0, carried: 0, struck: false, ..*p };
+        identity(self) == identity(other)
     }
 }
 
@@ -325,10 +329,10 @@ pub(crate) async fn promotion_of(
     let index = U256::ZERO;
     let first = call(block, "standby_revision", domain.schedule, revisionOfCall { turn, position, index }).await?;
     let generation = first.revision.generation;
-    // A promotion starts the epoch after the one it struck past; the vault's store marks a struck epoch.
-    let store = crate::checkpoints::store::address(AccountId(domain.vault.0.0));
+    // A promotion starts the epoch after the one it passed; the vault records the epoch whose signer a strike retired.
     let outgoing = assignment.signerEpoch.saturating_sub(1);
-    let struck = call(block, "standby_epoch_struck", store, epochStruckCall { epoch: outgoing }).await?;
+    let retired = call(block, "standby_struck_epoch", domain.vault, struckEpochCall {}).await?;
+    let struck = outgoing != 0 && retired == outgoing;
     Ok(Some(Promotion {
         turn,
         position,

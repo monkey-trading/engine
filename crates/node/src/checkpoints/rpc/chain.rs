@@ -60,6 +60,10 @@ impl CheckpointChain for CheckpointRpc {
         self.read_strikes(from).await
     }
 
+    async fn retired(&self) -> anyhow::Result<Option<crate::checkpoints::strikes::Retired>> {
+        self.read_retired().await
+    }
+
     async fn exit_checkpoint(&self, at: &Observation) -> anyhow::Result<Option<u64>> {
         self.read_exit_checkpoint(at).await
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {CheckpointStore} from "./CheckpointStore.sol";
@@ -26,20 +28,22 @@ import {Vault} from "./Vault.sol";
 /// rollback's many conflicting seqs restart the haircut once, not once per seq.
 /// @notice `strike` takes two artefacts of one signer epoch that cannot both be true and strikes the epoch through
 /// the vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints inside their challenge window
-/// are refused with every later one, the latest moves back, and when the key is the vault's current signer the
-/// vault retires it, withdrawals and claims pause, and the schedule promotes the next member at once. The artefacts
-/// are a checkpoint the vault holds, a signed `engine.checkpoint.v3` checkpoint, an `engine.log-head.v1` or `v2`
-/// head, or an `engine.command-origin.seal.v2` command seal. Two of them at one seq conflict when they name a
+/// are refused with every later one, the latest moves back, and when the key is the vault's current signer, or the
+/// strike refused any checkpoint, the vault retires its signer, withdrawals and claims pause, and the schedule
+/// promotes the next member at once. The artefacts are a checkpoint posted to the vault, a signed
+/// `engine.checkpoint.v3` checkpoint, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2`
+/// command seal. Two of them at one seq conflict when they name a
 /// different state root, a different command prefix (a checkpoint's prefix and a head's link) or a different seal
 /// link; a seal is never compared with a prefix. Checkpoints and heads carry both halves of the epoch's signature,
 /// each checked; a seal carries ECDSA alone.
-/// @notice A strike whose artefacts all carry both halves pays: the first such proof of an epoch, from a recipient
-/// committed to it from an earlier block (`commit`), takes the whole self-bond of the member the artefacts' turn
-/// assignments name, through `Staking.slashBond`, for that recipient. Every assignment an artefact names must have
-/// held office under the epoch with the release and generation it binds, and all must name one member; otherwise,
-/// and for a member with no self-bond, the strike pays nothing. A proof that includes a seal strikes and pays
-/// nothing. A later proof of an epoch already paid strikes and is recorded, and pays nothing. A copy of another's
-/// proof pays only a recipient committed to it before the copier could have seen it.
+/// @notice A strike whose artefacts all carry both halves pays, once per epoch. The first such proof of an epoch from a
+/// recipient committed to it in an earlier block (`commit`) slashes the whole self-bond of the member the artefacts'
+/// turn assignments name into this contract, through `Staking.slashBond`, as the epoch's reward. The reward goes to the
+/// recipient of the earliest commitment among the epoch's paying proofs that name that member, submitted until the
+/// vault's challenge window has passed since the first, and `settle` pays it from then. An assignment counts only if
+/// it held office under the epoch with the release and generation it binds; one that does not names no one. Two
+/// assignments naming two members, a member with no self-bond, and a proof that includes a seal pay nothing. A copy of
+/// another's proof commits after the proof was shown, so a recipient committed before it takes the reward.
 /// @notice Artefacts under different signer epochs prove nothing: a promotion starts a new epoch and discards the
 /// outgoing epoch's unposted history by design. Neither do censorship and delay, which leave no two signed
 /// histories, nor a false root over the true history, which conflicts with no signature (a replay dispute's).
@@ -75,8 +79,8 @@ contract FaultProof {
         Seal
     }
 
-    /// @notice One artefact of a strike. `fields` is `abi.encode` of: for `Posted`, the seq of a checkpoint the vault
-    /// holds, whose both halves the store checked as it took it, with no signature here; for `Checkpoint`, a
+    /// @notice One artefact of a strike. `fields` is `abi.encode` of: for `Posted`, the seq of a checkpoint posted to
+    /// the vault, struck since or not, whose both halves the store checked as it took it, with no signature here; for `Checkpoint`, a
     /// `CheckpointStore.Checkpoint`; for `HeadV1`, `(uint64 epoch, uint64 seq, bytes32 link, uint64 parentSeq,
     /// bytes32 parentLink)`; for `HeadV2`, `(uint64 epoch, LogHeads.HeadV2 head)`; for `Seal`, `(uint64 seq, uint64
     /// epoch, bytes32 link)`. `signature` is the ECDSA half and `pqSignature` the ML-DSA-65 half, as the vault and
@@ -116,7 +120,22 @@ contract FaultProof {
 
     /// @notice The block each commitment was first made in (`commit`), zero for one never made.
     mapping(bytes32 commitment => uint256 blockNumber) public commitments;
-    /// @notice Whether a strike of signer epoch `epoch` has paid its prover.
+
+    /// @notice Signer epoch `epoch`'s reward: `amount` of `token`, the self-bond the epoch's first paying proof slashed
+    /// from `member`, which `settle` pays to `recipient` from `settlesAt`, in seconds. `recipient`'s commitment was
+    /// made in block `committedAt`, the earliest among the paying proofs naming `member` submitted so far.
+    struct Reward {
+        address recipient;
+        uint64 committedAt;
+        address member;
+        uint64 settlesAt;
+        IERC20 token;
+        uint256 amount;
+    }
+
+    /// @notice Each signer epoch's reward, all zero while no proof of the epoch has paid.
+    mapping(uint64 epoch => Reward) public rewards;
+    /// @notice Whether signer epoch `epoch`'s reward has been paid out (`settle`).
     mapping(uint64 epoch => bool) public paid;
     /// @notice The strikes of signer epoch `epoch` proven so far.
     mapping(uint64 epoch => uint256) public strikes;
@@ -126,8 +145,9 @@ contract FaultProof {
     event FaultProven(address indexed member, uint64 indexed turn, uint16 position, uint64 signerEpoch, uint64 seq);
     /// @notice `prover` proved that signer epoch `epoch`'s key signed two histories at `seq`, in artefacts of kinds
     /// `kindA` and `kindB`, which struck the epoch. `hybrid` when both carry both halves; `member` is the one member
-    /// their assignments name, zero for none; `recipient` was paid `taken` MONKEY of that member's self-bond, both zero
-    /// when this proof paid nothing.
+    /// their assignments name, zero for none; `recipient` is the recipient this proof made the epoch's reward go to,
+    /// zero when it did not; `taken` is the MONKEY of `member`'s self-bond this proof slashed into the reward, zero but
+    /// for the epoch's first paying proof.
     event EquivocationProven(
         uint64 indexed epoch,
         uint64 seq,
@@ -141,6 +161,8 @@ contract FaultProof {
     );
     /// @notice `commitment` was first made in block `blockNumber`.
     event ProofCommitted(bytes32 indexed commitment, uint256 blockNumber);
+    /// @notice Signer epoch `epoch`'s reward, `amount` MONKEY, was paid to `recipient`.
+    event RewardPaid(uint64 indexed epoch, address indexed recipient, uint256 amount);
 
     error NotConflicting();
     error DifferentAssignment();
@@ -151,10 +173,16 @@ contract FaultProof {
     error NoAssignment(uint64 turn, uint16 position);
     error ReleaseNotAssigned(bytes32 release, uint64 generation);
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
-    /// @notice The vault holds no checkpoint at `seq`.
+    /// @notice No checkpoint was posted to the vault at `seq`.
     error NotPosted(uint64 seq);
     /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
     error PromotionGasShort(uint256 left);
+    /// @notice No proof of signer epoch `epoch` has paid.
+    error NoReward(uint64 epoch);
+    /// @notice Signer epoch `epoch`'s reward has been paid out.
+    error AlreadyPaid(uint64 epoch);
+    /// @notice Signer epoch `epoch`'s reward pays from `settlesAt`.
+    error RewardOpen(uint64 epoch, uint256 settlesAt);
 
     constructor(Vault vault_) {
         vault = vault_;
@@ -194,7 +222,7 @@ contract FaultProof {
 
     /// @notice Commits to a strike's proof and the recipient its payment goes to: `commitment` is
     /// `commitmentOf(a, b, recipient)`, which names neither artefact, so the commit shows nothing a copier could
-    /// prove. Only a commitment's first block counts; a strike from a later block pays its recipient.
+    /// prove. Only a commitment's first block counts; a strike from a later block may make its recipient the epoch's.
     function commit(bytes32 commitment) external {
         if (commitments[commitment] != 0) return;
         commitments[commitment] = block.number;
@@ -207,21 +235,23 @@ contract FaultProof {
     }
 
     /// @notice Strikes the signer epoch whose key signed `a` and `b`, two artefacts at one seq that conflict, as the
-    /// contract's notice states, and pays `recipient` the self-bond of the member they name when both carry both
-    /// halves, the epoch has not paid yet, and `commitmentOf(a, b, recipient)` was committed in an earlier block.
-    /// Anyone may call; the payment goes only to the committed recipient. While the strike paused the vault, it then
-    /// asks the schedule to promote (`OperatorSchedule.promote`), which anyone may call again if it cannot yet.
+    /// contract's notice states. When both carry both halves, they name a member and `commitmentOf(a, b, recipient)`
+    /// was committed in an earlier block, the proof claims the epoch's reward for `recipient`: the first such proof
+    /// slashes the member's self-bond into it, and a later one naming that member takes it over while its commitment is
+    /// earlier and the reward has not reached `settlesAt`. Anyone may call; the reward goes only to a committed
+    /// recipient. While the strike paused the vault, it then asks the schedule to promote (`OperatorSchedule.promote`),
+    /// which anyone may call again if it cannot yet.
     /// @return epoch The signer epoch struck.
     /// @return member The member the artefacts name, zero for none.
-    /// @return taken The MONKEY this proof paid `recipient`.
-    /// @dev Reverts unless each artefact decodes as its kind, a `Posted` seq names a checkpoint the vault holds
+    /// @return taken The MONKEY this proof slashed into the epoch's reward.
+    /// @dev Reverts unless each artefact decodes as its kind, a `Posted` seq names a checkpoint posted to the vault
     /// (`NotPosted`), each signed artefact's ECDSA half recovers the vault's signer of its epoch (`InvalidSigner`), both
     /// name one epoch and seq and conflict there (`NotConflicting`), each checkpoint's and head's ML-DSA-65 half
     /// verifies under the epoch's PQ key (`InvalidPqSignature`), and the vault names this contract among its dispute
     /// contracts (`CheckpointStore.NotDisputeContract`). The ECDSA halves and the reads come before the ML-DSA
     /// verifications, about 1.6M gas each. A failed slash or promotion does not revert the strike: a slash that fails,
-    /// as once the registry follows another vault, pays nothing and leaves the epoch unpaid. A strike that paused the
-    /// vault reverts `PromotionGasShort` unless `PROMOTION_GAS` is left for its promotion.
+    /// as once the registry follows another vault, claims nothing and leaves the epoch's reward to a later proof. A
+    /// strike that paused the vault reverts `PromotionGasShort` unless `PROMOTION_GAS` is left for its promotion.
     function strike(Artefact calldata a, Artefact calldata b, address recipient)
         external
         returns (uint64 epoch, address member, uint256 taken)
@@ -238,10 +268,9 @@ contract FaultProof {
         (, bool paused) = vault.checkpointStore().strike(epoch);
         ++strikes[epoch];
         address payee;
-        if (member != address(0) && !paid[epoch] && recipient != address(0) && _committed(a, b, recipient)) {
-            bool slashed;
-            (slashed, taken) = _slash(member, recipient);
-            if (slashed) (paid[epoch], payee) = (true, recipient);
+        if (member != address(0) && recipient != address(0)) {
+            uint256 at = commitments[commitmentOf(a, b, recipient)];
+            if (at != 0 && at < block.number) (payee, taken) = _claimReward(epoch, member, recipient, at);
         }
         emit EquivocationProven(epoch, x.seq, msg.sender, a.kind, b.kind, hybrid, member, payee, taken);
         if (paused) {
@@ -288,12 +317,13 @@ contract FaultProof {
     }
 
     /// @dev What `artefact` says, once its ECDSA half, if it has one, recovers the vault's signer of its epoch. A
-    /// `Posted` artefact reads the checkpoint the vault holds at its seq, both of whose halves the store checked.
+    /// `Posted` artefact reads the last checkpoint posted at its seq, both of whose halves the store checked, whether
+    /// or not a strike refused it since (`CheckpointStore.postedAt`).
     function _claim(Artefact calldata artefact) private view returns (Claim memory claim) {
         Kind kind = artefact.kind;
         if (kind == Kind.Posted) {
             uint64 seq = abi.decode(artefact.fields, (uint64));
-            CheckpointStore.Stored memory stored = vault.checkpointStore().checkpointAt(seq);
+            CheckpointStore.Stored memory stored = vault.checkpointStore().postedAt(seq);
             if (stored.signer == address(0)) revert NotPosted(seq);
             (claim.epoch, claim.seq, claim.hybrid) = (stored.epoch, seq, true);
             _checkpointClaim(claim, stored.root, stored.prefix, stored.sealLink);
@@ -370,9 +400,10 @@ contract FaultProof {
             || (x.hasSealLink && y.hasSealLink && x.sealLink != y.sealLink);
     }
 
-    /// @dev The one member the turn assignments `x` and `y` name, each held office under `epoch` with the release and
-    /// generation of the revision it says binds it; zero when neither names one, when either is not such an
-    /// assignment, when they name two members, and with no schedule over this vault.
+    /// @dev The one member the turn assignments `x` and `y` name, counting only an assignment that held office under
+    /// `epoch` with the release and generation of the revision it says binds it: one that does not names no one, as
+    /// turn zero does, so whoever signs a forged artefact cannot void the slash by writing junk there. Zero when
+    /// neither names one, when they name two members, and with no schedule over this vault.
     function _named(uint64 epoch, Claim memory x, Claim memory y) private view returns (address member) {
         if (x.turn == 0 && y.turn == 0) return address(0);
         OperatorRegistry registry = vault.registry();
@@ -381,16 +412,10 @@ contract FaultProof {
         if (address(schedule) == address(0)) return address(0);
         LogHeads heads = schedule.logHeads();
         if (address(heads.vault()) != address(vault)) return address(0);
-        address other;
-        if (x.turn != 0) {
-            member = _assignee(schedule, heads, epoch, x);
-            if (member == address(0)) return address(0);
-        }
-        if (y.turn != 0) {
-            other = _assignee(schedule, heads, epoch, y);
-            if (other == address(0) || (member != address(0) && other != member)) return address(0);
-            member = other;
-        }
+        if (x.turn != 0) member = _assignee(schedule, heads, epoch, x);
+        address other = y.turn == 0 ? address(0) : _assignee(schedule, heads, epoch, y);
+        if (other == address(0)) return member;
+        return member == address(0) || member == other ? other : address(0);
     }
 
     /// @dev The member of `claim`'s assignment, once the revision it names binds its release and generation and the
@@ -409,21 +434,46 @@ contract FaultProof {
         return candidate;
     }
 
-    /// @dev Whether `commitmentOf(a, b, recipient)` was committed in a block before this one.
-    function _committed(Artefact calldata a, Artefact calldata b, address recipient) private view returns (bool) {
-        uint256 at = commitments[commitmentOf(a, b, recipient)];
-        return at != 0 && at < block.number;
+    /// @notice Pays signer epoch `epoch`'s reward to its recipient, once its `settlesAt` has passed. Anyone may call.
+    /// @dev Reverts `NoReward` while no proof of the epoch has paid, `AlreadyPaid` once it has been paid out and
+    /// `RewardOpen` before `settlesAt`.
+    function settle(uint64 epoch) external returns (address recipient, uint256 amount) {
+        Reward memory reward = rewards[epoch];
+        if (reward.recipient == address(0)) revert NoReward(epoch);
+        if (paid[epoch]) revert AlreadyPaid(epoch);
+        if (block.timestamp < reward.settlesAt) revert RewardOpen(epoch, reward.settlesAt);
+        paid[epoch] = true;
+        (recipient, amount) = (reward.recipient, reward.amount);
+        if (amount != 0) SafeERC20.safeTransfer(reward.token, recipient, amount);
+        emit RewardPaid(epoch, recipient, amount);
     }
 
-    /// @dev Slashes `member`'s whole self-bond to `recipient` through the staking contract the vault's registry names,
-    /// returning whether the call succeeded and what it took.
-    function _slash(address member, address recipient) private returns (bool slashed, uint256 taken) {
-        Staking staking = vault.registry().staking();
-        try staking.slashBond(member, type(uint256).max, recipient) returns (uint256 amount) {
-            return (true, amount);
-        } catch {
-            return (false, 0);
+    /// @dev Claims signer epoch `epoch`'s reward for `recipient`, whose commitment to this proof naming `member` was
+    /// made in block `at`. The first claim slashes `member`'s whole self-bond into this contract through the staking
+    /// contract the vault's registry names, and holds it until the vault's challenge window has passed; a slash that
+    /// fails claims nothing. A later claim naming the same member takes the reward over while its commitment is
+    /// earlier and that time has not come. Returns the recipient the claim made the reward's, zero for none, and what
+    /// it slashed.
+    function _claimReward(uint64 epoch, address member, address recipient, uint256 at)
+        private
+        returns (address, uint256)
+    {
+        Reward storage reward = rewards[epoch];
+        if (reward.recipient == address(0)) {
+            Staking staking = vault.registry().staking();
+            try staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 amount) {
+                uint64 settlesAt = uint64(block.timestamp) + vault.checkpointStore().challengeWindow();
+                rewards[epoch] = Reward(recipient, uint64(at), member, settlesAt, staking.monkey(), amount);
+                return (recipient, amount);
+            } catch {
+                return (address(0), 0);
+            }
         }
+        if (member != reward.member || at >= reward.committedAt || block.timestamp >= reward.settlesAt) {
+            return (address(0), 0);
+        }
+        (reward.recipient, reward.committedAt) = (recipient, uint64(at));
+        return (recipient, 0);
     }
 
     /// @dev Asks the schedule the vault's registry names to promote, as a strike that paused the vault lets it at once;

@@ -34,6 +34,7 @@ sol! {
     function usedNonces(address account, uint64 nonce) external view returns (bool);
     function lockedBond(address candidate) external view returns (uint256);
     function balanceOf(address account) external view returns (uint256);
+    function settle(uint64 epoch) external returns (address recipient, uint256 amount);
     struct Withdrawal {
         address account;
         uint256 amount;
@@ -47,7 +48,7 @@ sol! {
     function withdraw(Withdrawal withdrawal, uint64 checkpointSeq, bytes32[] siblings, bytes signature, bytes pqSignature) external;
     event CheckpointsStruck(
         uint64 indexed epoch, address indexed by, address signer, uint64 firstSeq, uint64 refused, bool hasCheckpoint,
-        uint64 latestSeq, bool paused
+        uint64 latestSeq, address retired
     );
     event EquivocationProven(
         uint64 indexed epoch, uint64 seq, address indexed prover, uint8 kindA, uint8 kindB, bool hybrid, address member,
@@ -246,6 +247,20 @@ pub(super) fn seal(sealed: &Sealed) -> Artefact {
         kind: SEAL,
         fields: (sealed.seq, epoch, sealed.link).abi_encode_params().into(),
         signature: sealed.seal.signature.parse().expect("a seal's ECDSA signature"),
+        pqSignature: Bytes::new(),
+        revision: U256::ZERO,
+    }
+}
+
+/// A v2 command seal `key` signs at `(seq, epoch)` over `link`, as an artefact: what a forger holding the key's ECDSA
+/// half can sign over any history.
+pub(super) fn forged_seal(chain: &Chain, key: &EnclaveKey, (seq, epoch): (u64, u64), link: B256) -> Artefact {
+    let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
+    let digest = crate::log::command_seal::seal_digest_v2(domain, seq, epoch, link);
+    Artefact {
+        kind: SEAL,
+        fields: (seq, epoch, link).abi_encode_params().into(),
+        signature: key.sign_digest(digest).parse().expect("an ECDSA signature"),
         pqSignature: Bytes::new(),
         revision: U256::ZERO,
     }

@@ -20,6 +20,8 @@ use crate::config::NodeConfig;
 use crate::metrics::Metrics;
 mod handover;
 mod keys;
+#[cfg(test)]
+pub(crate) use keys::cut_against;
 mod liveness;
 mod shutdown;
 #[cfg(test)]

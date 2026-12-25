@@ -57,8 +57,9 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
     assert_eq!(missing(replica, &none), None, "a first epoch with no head and no checkpoint fixes nothing");
 }
 
-/// A promotion past a struck epoch cuts the copy back to the checkpoint it fixed, which the copy must hold at its
-/// root, and refuses a strike that left the vault no checkpoint.
+/// A promotion past a strike that retired the outgoing signer cuts a copy running past the checkpoint it fixed back to
+/// that checkpoint, which the copy must hold at its root, keeping the rollback first, and refuses a strike that left the
+/// vault no checkpoint; a promotion with no such strike, or a copy that ends on that checkpoint, goes on as it stands.
 #[tokio::test]
 async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() {
     let dir = scratch_dir("promoted-struck");
@@ -88,17 +89,19 @@ async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() 
         carried: 20_400,
         struck: true,
     };
-    let fixed = struck_cut(replica, &promotion).unwrap();
+    assert!(struck_resume(replica, &Promotion { struck: false, ..promotion }).is_none(), "no strike: no cut");
+    let at_tip = Promotion { checkpoint_seq: last, ..promotion };
+    assert!(replica.checkpoint_at(last).is_some() && struck_resume(replica, &at_tip).is_none(), "ends on it");
+    let fixed = struck_resume(replica, &promotion).expect("a cut").unwrap();
     assert_eq!((fixed.seq, fixed.root.as_str()), (checkpoint.seq, checkpoint.root.as_str()));
     assert_eq!(fixed.signer, signer);
     let other = Promotion { checkpoint_root: B256::repeat_byte(0xee), ..promotion };
-    assert!(struck_cut(replica, &other).unwrap_err().to_string().contains("lacks the checkpoint"));
+    assert!(struck_resume(replica, &other).unwrap().unwrap_err().to_string().contains("lacks the checkpoint"));
     let none = Promotion { checkpoint_seq: 0, checkpoint_root: B256::ZERO, ..promotion };
-    assert!(struck_cut(replica, &none).unwrap_err().to_string().contains("no checkpoint"));
+    assert!(struck_resume(replica, &none).unwrap().unwrap_err().to_string().contains("no checkpoint"));
     // The cut keeps the rollback first, then drops every command after the checkpoint.
     drop(follower);
-    crate::standby::keep_rollback(&dir, &fixed).unwrap();
-    crate::standby::cut_marked(&dir, &fixed).unwrap();
+    cut_back(&dir, &fixed).unwrap();
     let rollback = crate::standby::kept_rollback(&dir).unwrap().expect("the cut drops commands");
     assert_eq!(rollback.checkpoint_seq, checkpoint.seq);
     let reopened = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();

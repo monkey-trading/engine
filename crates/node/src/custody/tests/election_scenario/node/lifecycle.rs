@@ -12,7 +12,6 @@ use serde_json::json;
 use super::super::chain::Chain;
 use super::Node;
 use crate::checkpoints::staking_scenario::access::Source;
-use crate::checkpoints::{CheckpointChain, Takeover, View};
 use crate::tee::EnclaveKey;
 
 impl Node {
@@ -62,26 +61,23 @@ impl Node {
         Self::launch(chain, key, posting, Some((dir, clock, access)), None).await
     }
 
-    /// Stops this node and starts it under `key`, the next signer, as its takeover start does
+    /// Stops this node and starts it under `key`, the next signer, through its takeover start's cut
     /// (`node::keys::cut_to_finalized_anchor`): the log cut back to the vault's finalized checkpoint, the rollback that
     /// drops kept beside it first, so the log records it before any other command and every market reopens through
-    /// its pre-open window.
+    /// its pre-open window. Returns the node and the rollback the cut kept.
     pub(in crate::custody::tests::election_scenario) async fn take_over(
         self,
         chain: &Chain,
         key: Arc<EnclaveKey>,
-    ) -> Self {
+    ) -> (Self, Option<engine_core::pre_open::Rollback>) {
         let (posting, dir, clock) = (self.posting, self.dir.clone(), self.clock.clone());
         let access = self.stop().await;
         finalize_latest(chain).await;
         let reader = super::setup::poster(chain, &dir, &key, chain.accounts[9]);
-        let state = reader.chain.state(View::Finalized).await.expect("the vault reads");
-        let (seq, root) = state.checkpoint.expect("the vault holds a checkpoint");
-        let to = Takeover { seq, root, signer: engine_core::types::AccountId(key.address()) };
-        crate::standby::keep_rollback(&dir, &to).expect("the rollback is kept");
-        crate::standby::cut_marked(&dir, &to).expect("the log is cut back to the vault's checkpoint");
+        let ours = engine_core::types::AccountId(key.address());
+        let kept = crate::node::cut_against(&dir, ours, &reader.chain).await.expect("the takeover's cut");
         forget_cursors(&dir);
-        Self::launch(chain, key, posting, Some((dir, clock, access)), None).await
+        (Self::launch(chain, key, posting, Some((dir, clock, access)), None).await, kept)
     }
 }
 

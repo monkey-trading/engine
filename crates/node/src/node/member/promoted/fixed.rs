@@ -6,6 +6,24 @@ use anyhow::Context;
 use crate::sequencer::replay::LiveReplay;
 use crate::standby_key::chain::Promotion;
 
+/// The checkpoint the copy is cut back to when `promotion` follows a strike that retired the outgoing signer and the
+/// copy runs past the checkpoint it fixed (`struck_cut`); none otherwise, when the copy goes on as it stands.
+pub(super) fn struck_resume(
+    replica: &LiveReplay,
+    promotion: &Promotion,
+) -> Option<anyhow::Result<crate::checkpoints::Takeover>> {
+    (promotion.struck && replica.last_seq() > Some(promotion.checkpoint_seq)).then(|| struck_cut(replica, promotion))
+}
+
+/// Cuts the copy in `dir`, which no reader holds open, back to `to`, keeping the rollback that drops beside it first,
+/// so the promoted start records it before any other command.
+/// Error cases:
+/// - the rollback cannot be kept or the cut cannot complete
+pub(super) fn cut_back(dir: &std::path::Path, to: &crate::checkpoints::Takeover) -> anyhow::Result<()> {
+    crate::standby::keep_rollback(dir, to)?;
+    crate::standby::cut_marked(dir, to)
+}
+
 /// The checkpoint a promotion past a struck epoch cuts the copy back to: the one the promotion fixed, which the copy
 /// holds at its root.
 /// Error cases:

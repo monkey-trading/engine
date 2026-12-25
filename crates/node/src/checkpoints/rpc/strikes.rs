@@ -1,13 +1,16 @@
-//! The checkpoint store's strikes (`CheckpointsStruck`), read through the transaction RPC up to its latest block.
+//! The checkpoint store's strikes (`CheckpointsStruck`), read through the transaction RPC up to its latest block, and
+//! the vault's record of the signer a strike last retired.
 
-use alloy::primitives::U64;
+use alloy::eips::BlockId;
+use alloy::primitives::{Address, U64};
 use alloy::rpc::types::{Filter, Log};
 use alloy::sol;
-use alloy::sol_types::SolEvent;
+use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{Context, ensure};
+use engine_core::types::AccountId;
 
 use crate::checkpoints::rpc::CheckpointRpc;
-use crate::checkpoints::strikes::{LOOKBACK_BLOCKS, SPAN_BLOCKS, Strike, Strikes};
+use crate::checkpoints::strikes::{LOOKBACK_BLOCKS, Retired, SPAN_BLOCKS, Strike, Strikes};
 
 // As `contracts/src/CheckpointStore.sol` declares it.
 sol! {
@@ -19,8 +22,11 @@ sol! {
         uint64 refused,
         bool hasCheckpoint,
         uint64 latestSeq,
-        bool paused
+        address retired
     );
+    function struckEpoch() external view returns (uint64);
+    function signerAtEpoch(uint64 epoch) external view returns (address);
+    function checkpointSigner() external view returns (address);
 }
 
 impl CheckpointRpc {
@@ -47,6 +53,27 @@ impl CheckpointRpc {
         found.sort_by_key(|(position, _)| *position);
         Ok(Strikes { found: found.into_iter().map(|(_, strike)| strike).collect(), next: to + 1 })
     }
+
+    /// The vault's `struckEpoch`, with that epoch's signer and its signer now, all read at one latest block; none
+    /// while no strike has retired a signer.
+    /// Error cases:
+    /// - a request fails or times out, or an answer does not decode
+    pub(super) async fn read_retired(&self) -> anyhow::Result<Option<Retired>> {
+        let latest = self.deadline(self.client.request::<_, U64>("eth_blockNumber", ())).await?.to::<u64>();
+        let (vault, block) = (Address::from(self.domain.vault.0), BlockId::number(latest));
+        let epoch =
+            struckEpochCall::abi_decode_returns(&self.call(vault, struckEpochCall {}.abi_encode(), block).await?)?;
+        if epoch == 0 {
+            return Ok(None);
+        }
+        let signer = self.call(vault, signerAtEpochCall { epoch }.abi_encode(), block).await?;
+        let current = self.call(vault, checkpointSignerCall {}.abi_encode(), block).await?;
+        Ok(Some(Retired {
+            epoch,
+            signer: AccountId(signerAtEpochCall::abi_decode_returns(&signer)?.0.0),
+            current: AccountId(checkpointSignerCall::abi_decode_returns(&current)?.0.0),
+        }))
+    }
 }
 
 /// One log as a strike, with its block and index for ordering.
@@ -60,12 +87,16 @@ fn decode(log: &Log) -> anyhow::Result<((u64, u64), Strike)> {
     let event = CheckpointsStruck::decode_log(&log.inner).context("decoding CheckpointsStruck")?.data;
     let strike = Strike {
         epoch: event.epoch,
-        signer: engine_core::types::AccountId(event.signer.0.0),
+        signer: AccountId(event.signer.0.0),
         first_seq: event.firstSeq,
         refused: event.refused,
         latest: event.hasCheckpoint.then_some(event.latestSeq),
-        paused: event.paused,
+        retired: (!event.retired.is_zero()).then_some(AccountId(event.retired.0.0)),
         transaction: engine_core::eip712::B256::from(transaction.0),
+        at: (block, index),
     };
     Ok(((block, index), strike))
 }
+
+#[cfg(test)]
+mod tests;

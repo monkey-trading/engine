@@ -118,7 +118,7 @@ contract StrikeTest is WithdrawalTest {
         vm.warp(block.timestamp + 10 minutes);
         postNextCheckpoint(vault, 40, keccak256("young 40"), KEY);
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 30, 2, true, 20, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 30, 2, true, 20, vm.addr(KEY));
         (uint64 refused, bool paused) = _strike(1);
         assertEq(refused, 2);
         assertTrue(paused);
@@ -175,7 +175,7 @@ contract StrikeTest is WithdrawalTest {
         postNextCheckpoint(vault, 5, keccak256("struck 5"), KEY);
         uint64 deployedAt = store.deployedAt();
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 2, false, 0, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 2, false, 0, vm.addr(KEY));
         _strike(1);
         assertFalse(store.hasCheckpoint());
         assertEq(store.latestSeq(), 0);
@@ -195,7 +195,7 @@ contract StrikeTest is WithdrawalTest {
     function test_anEpochWithNothingInsideTheWindowLosesNoCheckpointButStillPauses() public {
         _postPast(10, "past 10");
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 0, true, 10, true);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 0, true, 10, vm.addr(KEY));
         (uint64 refused, bool paused) = _strike(1);
         assertEq(refused, 0);
         assertTrue(paused);
@@ -204,23 +204,57 @@ contract StrikeTest is WithdrawalTest {
         assertEq(vault.checkpointSigner(), address(0));
     }
 
-    /// @notice An epoch that is no longer the vault's, under another key, loses its checkpoints still inside the
-    /// window and every later one, and neither retires the signer in force nor pauses.
-    function test_anEarlierEpochUnderAnotherKeyStrikesItsYoungCheckpointsAndNothingElse() public {
+    /// @notice An epoch that is no longer the vault's, under another key, with nothing inside the window loses no
+    /// checkpoint, and neither retires the signer in force nor pauses.
+    function test_anEarlierEpochUnderAnotherKeyWithNothingYoungLeavesTheSignerInForce() public {
         _postPast(10, "past 10");
-        postNextCheckpoint(vault, 20, keccak256("epoch 1, young"), KEY);
         _installNext();
-        _postWith(NEXT_KEY, 30, "epoch 2, after it");
+        _postWith(NEXT_KEY, 20, "epoch 2");
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 20, 2, true, 10, false);
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 0, 0, true, 20, address(0));
         (uint64 refused, bool paused) = _strike(1);
-        assertEq(refused, 2, "the earlier epoch's young checkpoint and the one after it");
+        assertEq(refused, 0);
         assertFalse(paused);
         assertTrue(store.epochStruck(1));
         assertFalse(store.epochStruck(2));
         assertEq(vault.checkpointSigner(), vm.addr(NEXT_KEY));
         assertEq(vault.struckEpoch(), 0);
         assertFalse(store.strikePaused());
+        assertEq(store.latestSeq(), 20);
+    }
+
+    /// @notice An epoch that is no longer the vault's, under another key, loses its checkpoints still inside the
+    /// window and every later one; the signer in force, whose history runs through them, is retired with its epoch
+    /// marked, and payments pause until a later epoch's checkpoint passes its window.
+    function test_anEarlierEpochsYoungCheckpointsRetireTheSignerInForce() public {
+        _postPast(10, "past 10");
+        postNextCheckpoint(vault, 20, keccak256("epoch 1, young"), KEY);
+        _installNext();
+        _postWith(NEXT_KEY, 30, "epoch 2, after it");
+        vm.expectEmit(address(store));
+        emit CheckpointStore.CheckpointsStruck(1, disputer, vm.addr(KEY), 20, 2, true, 10, vm.addr(NEXT_KEY));
+        (uint64 refused, bool paused) = _strike(1);
+        assertEq(refused, 2, "the earlier epoch's young checkpoint and the one after it");
+        assertTrue(paused);
+        assertTrue(store.epochStruck(1) && store.epochStruck(2));
+        assertEq(vault.checkpointSigner(), address(0));
+        assertEq(vault.struckEpoch(), 2);
+        assertEq(store.strikePausedThrough(), 2);
+        assertTrue(store.strikePaused());
+        assertEq(store.latestSeq(), 10);
+    }
+
+    /// @notice An earlier epoch's young checkpoint retires the signer in force though that signer posted nothing yet:
+    /// it went on from the refused checkpoint.
+    function test_anEarlierEpochsYoungCheckpointRetiresASignerThatPostedNothing() public {
+        _postPast(10, "past 10");
+        postNextCheckpoint(vault, 20, keccak256("epoch 1, young"), KEY);
+        _installNext();
+        (uint64 refused, bool paused) = _strike(1);
+        assertEq(refused, 1);
+        assertTrue(paused);
+        assertTrue(store.epochStruck(2));
+        assertEq(vault.checkpointSigner(), address(0));
         assertEq(store.latestSeq(), 10);
     }
 
@@ -241,15 +275,17 @@ contract StrikeTest is WithdrawalTest {
         assertEq(vault.checkpointSigner(), address(0));
     }
 
-    /// @notice The store's retirement marks the struck epoch whether or not the guardian retired it first, which only
-    /// the guardian's own retirement refuses to repeat.
-    function test_aStrikeAfterTheGuardiansRetirementMarksTheEpochWithoutRetiringAgain() public {
+    /// @notice A strike after the guardian's retirement neither retires again nor marks the epoch for the vault, so the
+    /// schedule's promotion stays closed until the timelock installs a signer; the store still marks it struck.
+    function test_aStrikeAfterTheGuardiansRetirementLeavesThePromotionClosed() public {
         vm.prank(multisig);
         vault.retireSigner();
         vm.recordLogs();
         _strike(1);
         assertEq(vm.getRecordedLogs().length, 1, "only the strike's event: the signer was retired already");
-        assertEq(vault.struckEpoch(), 1);
+        assertEq(vault.struckEpoch(), 0);
+        assertTrue(store.epochStruck(1));
+        assertTrue(store.strikePaused());
         vm.prank(multisig);
         vm.expectRevert(Vault.NoSigner.selector);
         vault.retireSigner();
@@ -370,7 +406,7 @@ contract StrikeTest is WithdrawalTest {
 
     /// @notice However the postings fall around the window and a signer change, a strike of the first epoch refuses
     /// its checkpoints inside the window with every later one, none past the window, and leaves the latest the last
-    /// checkpoint before them; and it retires and pauses only while the first epoch's key is in force.
+    /// checkpoint before them; and it retires and pauses while the first epoch's key is in force or it refused any.
     function testFuzz_aStrikeRefusesOnlyTheYoungSuffix(uint8 oldCount, uint8 youngCount, bool rotate, uint8 rotateAt)
         public
     {
@@ -403,8 +439,9 @@ contract StrikeTest is WithdrawalTest {
         uint64 keptThrough = firstYoungOfFirstEpoch == 0 ? lastPosted : firstYoungOfFirstEpoch - 1;
         assertEq(refused, lastPosted - keptThrough);
         assertGe(keptThrough, lastOld, "nothing past its window is refused");
-        assertEq(paused, !rotate);
-        assertEq(vault.checkpointSigner() == address(0), !rotate);
+        assertEq(paused, !rotate || refused != 0);
+        assertEq(vault.checkpointSigner() == address(0), paused);
+        assertEq(store.strikePaused(), paused);
         assertEq(store.hasCheckpoint(), keptThrough != 0);
         assertEq(store.latestSeq(), keptThrough);
         for (uint64 s = 1; s <= lastPosted; ++s) {

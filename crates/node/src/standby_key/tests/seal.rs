@@ -148,6 +148,12 @@ async fn a_promotion_is_known_by_its_immutable_assignment_and_commitments() {
     chain.set(|chain| (chain.turn, chain.named) = (PROMOTION.turn + 1, (Address::repeat_byte(0x77), 0, 0, 8)));
     let kept = found(&chain).is_some_and(|found| found.same(&PROMOTION));
     assert!(kept, "the turn moving on leaves the assignment as it was");
+    // A strike that retired the outgoing epoch's signer reads as struck, and a strike after the promotion that
+    // retired another epoch's moves no part of the promotion.
+    chain.set(|chain| chain.struck_epoch = PROMOTION.signer_epoch - 1);
+    assert!(found(&chain).is_some_and(|found| found.struck && found.same(&PROMOTION)), "struck past");
+    chain.set(|chain| chain.struck_epoch = PROMOTION.signer_epoch);
+    assert!(found(&chain).is_some_and(|found| !found.struck && found.same(&PROMOTION)), "a later strike");
     chain.set(|chain| chain.epoch += 1);
     assert!(!effect(&chain), "a later signer epoch ends the promotion's term");
     chain.set(|chain| {

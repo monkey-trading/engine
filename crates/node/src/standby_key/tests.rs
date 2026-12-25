@@ -12,9 +12,9 @@ use engine_core::types::Millis;
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
     assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointSignerCall, checkpointSignerPqCall,
-    epochStruckCall, in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall,
-    revisionOfReturn, scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall,
-    standbyOfReturn, turnAtCall, turnAtReturn, turnOfCall,
+    in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall, revisionOfReturn,
+    scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall, standbyOfReturn,
+    struckEpochCall, turnAtCall, turnAtReturn, turnOfCall,
 };
 use super::*;
 use crate::liveness::chain::{rotationStateCall, rotationStateReturn};
@@ -79,6 +79,8 @@ struct ChainState {
     final_lag: u64,
     /// The vault's signer by epoch.
     history: BTreeMap<u64, Address>,
+    /// The signer epoch whose signer a strike last retired, zero for none (`Vault.struckEpoch`).
+    struck_epoch: u64,
 }
 
 /// A chain whose latest block's answers a test sets.
@@ -156,6 +158,7 @@ impl FakeChain {
             unfinal: false,
             final_lag: 0,
             history: BTreeMap::new(),
+            struck_epoch: 0,
         }))
     }
 
@@ -366,9 +369,8 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
             .unwrap_or_else(|| (empty_assignment(), Vec::new()));
         let revision = revisions.get(usize::try_from(call.index)?).cloned().unwrap_or_else(no_revision);
         revisionOfCall::abi_encode_returns(&revisionOfReturn { candidate: assignment.candidate, revision })
-    } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<epochStruckCall>(data) {
-        // No strike struck an epoch in these tests.
-        epochStruckCall::abi_encode_returns(&false)
+    } else if to == VAULT && is::<struckEpochCall>(data) {
+        struckEpochCall::abi_encode_returns(&chain.struck_epoch)
     } else {
         bail!("the fake chain does not answer this call to {to}")
     })

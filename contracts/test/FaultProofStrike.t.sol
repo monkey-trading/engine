@@ -54,7 +54,7 @@ contract FaultProofStrikeTest is LivenessTest {
         (FaultProof.Artefact memory held, FaultProof.Artefact memory signed) = (_posted(40), _signed(other));
         address signer = vault.signerAtEpoch(1);
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, address(faultProof), signer, 40, 1, false, 0, true);
+        emit CheckpointStore.CheckpointsStruck(1, address(faultProof), signer, 40, 1, false, 0, signer);
         (, address member,) = faultProof.strike(held, signed, address(0));
         assertEq(member, alice);
         assertFalse(store.hasCheckpointAt(40), "the posted checkpoint is struck");
@@ -74,10 +74,10 @@ contract FaultProofStrikeTest is LivenessTest {
     function test_twoHeadsAtOneSeqWithDifferentLinksStrikeWhateverAssignmentTheyBind() public {
         LogHeads.HeadV2 memory a = _headAt(40, keccak256("one"));
         LogHeads.HeadV2 memory b = _headAt(40, keccak256("two"));
-        // Another turn's assignment: two members, so the proof names none, and strikes all the same.
+        // An assignment that never held office names no one, so the proof names alice's, and strikes all the same.
         (b.turn, b.position) = (turn + 7, 3);
         (, address member,) = faultProof.strike(_v2(a), _v2(b), address(0));
-        assertEq(member, address(0));
+        assertEq(member, alice);
         assertTrue(store.epochStruck(1));
         setUp();
         faultProof.strike(_v1(1, 40, keccak256("one")), _v2(_headAt(40, keccak256("two"))), address(0));
@@ -181,7 +181,7 @@ contract FaultProofStrikeTest is LivenessTest {
 
     // ── Who is paid ──
 
-    function test_theFirstCommittedProofTakesTheMembersWholeBond() public {
+    function test_theFirstCommittedProofSlashesTheMembersWholeBondForItsRecipient() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         _commit(a, b, payee);
         uint256 bond = staking.lockedBond(alice);
@@ -194,67 +194,119 @@ contract FaultProofStrikeTest is LivenessTest {
         (, address member, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(member, alice);
         assertEq(taken, bond);
-        assertEq(monkey.balanceOf(payee), bond);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertTrue(faultProof.paid(1));
-        assertEq(faultProof.strikes(1), 1);
         assertFalse(registry.isEligible(alice), "slashed below the minimum, she stops qualifying");
+        assertEq(monkey.balanceOf(address(faultProof)), bond, "held as the epoch's reward");
+        assertEq(monkey.balanceOf(payee), 0);
+        assertEq(faultProof.strikes(1), 1);
+        // The reward pays once the challenge window has passed since the first claim, to anyone's call, once.
+        (address recipient,,, uint64 settlesAt,,) = faultProof.rewards(1);
+        assertEq(recipient, payee);
+        assertEq(settlesAt, block.timestamp + store.challengeWindow());
+        vm.expectRevert(abi.encodeWithSelector(FaultProof.RewardOpen.selector, uint64(1), uint256(settlesAt)));
+        faultProof.settle(1);
+        vm.warp(settlesAt);
+        vm.expectEmit(address(faultProof));
+        emit FaultProof.RewardPaid(1, payee, bond);
+        vm.prank(copier);
+        faultProof.settle(1);
+        assertEq(monkey.balanceOf(payee), bond);
+        assertTrue(faultProof.paid(1));
+        vm.expectRevert(abi.encodeWithSelector(FaultProof.AlreadyPaid.selector, uint64(1)));
+        faultProof.settle(1);
+        vm.expectRevert(abi.encodeWithSelector(FaultProof.NoReward.selector, uint64(2)));
+        faultProof.settle(2);
     }
 
-    function test_aProofWithNoEarlierCommitmentStrikesAndLeavesThePaymentOpen() public {
+    function test_aProofWithNoEarlierCommitmentStrikesAndClaimsNothing() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
-        // No commitment, then one made in the same block: neither pays.
+        // No commitment, then one made in the same block: neither claims.
         (,, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(taken, 0);
         faultProof.commit(faultProof.commitmentOf(a, b, payee));
         (,, taken) = faultProof.strike(a, b, payee);
         assertEq(taken, 0);
-        assertFalse(faultProof.paid(1));
         assertEq(staking.lockedBond(alice), MIN_BOND);
         assertTrue(store.epochStruck(1), "the strike does not wait for a commitment");
-        // From a later block the commitment pays.
+        // From a later block the commitment claims.
         vm.roll(block.number + 1);
         (,, taken) = faultProof.strike(a, b, payee);
         assertEq(taken, MIN_BOND);
         assertEq(faultProof.strikes(1), 3);
+        assertEq(_settle(1), payee);
     }
 
-    /// @notice A copy of a committed proof, sent first by another account under its own recipient, pays nothing, and
-    /// a copy naming the committed recipient pays that recipient.
-    function test_aCopiedProofPaysOnlyTheEarlierCommitment() public {
-        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
+    /// @notice A copier who sees a committed proof, commits to it under its own recipient and lands it first, even
+    /// with recipient zero or as the posted checkpoint the proof names, takes nothing: the earlier commitment takes the
+    /// reward over, with the posted checkpoint still read once struck, and the copier's claim afterwards changes
+    /// nothing.
+    function test_theEarliestCommitmentTakesTheRewardHoweverACopyLandsFirst() public {
+        CheckpointStore.Checkpoint memory posted = _post(40, "forged 40");
+        CheckpointStore.Checkpoint memory real = _checkpoint(40, "the real 40");
+        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = (_posted(40), _signed(real));
         _commit(a, b, payee);
-        // The copier sees the proof and commits to it with its own recipient, too late to pay.
+        // The proof shows, as a reveal that reverts would show it; the copier strikes first with no recipient, then
+        // commits and claims under its own.
         vm.startPrank(copier);
+        faultProof.strike(a, b, address(0));
+        assertFalse(store.hasCheckpointAt(40), "struck");
         faultProof.commit(faultProof.commitmentOf(a, b, copier));
-        (,, uint256 taken) = faultProof.strike(a, b, copier);
-        assertEq(taken, 0);
-        assertEq(monkey.balanceOf(copier), 0);
-        // Relaying the committed recipient pays that recipient, whoever sends it.
-        (,, taken) = faultProof.strike(a, b, payee);
-        vm.stopPrank();
-        assertEq(taken, MIN_BOND);
-        assertEq(monkey.balanceOf(payee), MIN_BOND);
-        // The copier's own commitment, now from an earlier block, finds the epoch paid.
         vm.roll(block.number + 1);
+        (,, uint256 taken) = faultProof.strike(a, b, copier);
+        vm.stopPrank();
+        assertEq(taken, MIN_BOND, "the first claim slashes");
+        (address recipient,,,,,) = faultProof.rewards(1);
+        assertEq(recipient, copier);
+        // The prover's own proof, its posted checkpoint struck, still proves and takes the reward over.
+        vm.prank(prover);
+        (,, taken) = faultProof.strike(a, b, payee);
+        assertEq(taken, 0, "slashed once");
+        (recipient,,,,,) = faultProof.rewards(1);
+        assertEq(recipient, payee);
+        // The copier's claim again changes nothing: its commitment is the later.
         vm.prank(copier);
-        (,, taken) = faultProof.strike(a, b, copier);
-        assertEq(taken, 0);
+        faultProof.strike(a, b, copier);
+        assertEq(_settle(1), payee);
+        assertEq(monkey.balanceOf(payee), MIN_BOND);
         assertEq(monkey.balanceOf(copier), 0);
+        posted;
     }
 
-    function test_aLaterProofOfAPaidEpochIsRecordedAndPaysNothing() public {
+    /// @notice An earlier commitment arriving once the reward's time has come takes nothing: the reward is fixed then.
+    function test_noClaimTakesTheRewardOverOnceItsTimeHasCome() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
-        _commit(a, b, payee);
+        faultProof.commit(faultProof.commitmentOf(a, b, payee));
+        vm.roll(block.number + 1);
+        _commit(a, b, copier);
+        faultProof.strike(a, b, copier);
+        (,,, uint64 settlesAt,,) = faultProof.rewards(1);
+        vm.warp(settlesAt - 1);
+        uint256 snapshot = vm.snapshotState();
         faultProof.strike(a, b, payee);
+        (address before,,,,,) = faultProof.rewards(1);
+        assertEq(before, payee, "the earlier commitment takes it over until its time");
+        vm.revertToState(snapshot);
+        vm.warp(settlesAt);
+        faultProof.strike(a, b, payee);
+        assertEq(_settle(1), copier);
+    }
+
+    function test_aLaterProofNamingTheSameMemberClaimsOnlyAnEarlierCommitment() public {
+        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         CheckpointStore.Checkpoint memory c = _checkpoint(50, "root 50");
         CheckpointStore.Checkpoint memory d = _checkpoint(50, "another root 50");
         (FaultProof.Artefact memory x, FaultProof.Artefact memory y) = (_signed(c), _signed(d));
-        _commit(x, y, copier);
-        (,, uint256 taken) = faultProof.strike(x, y, copier);
+        // The second proof's commitment is the earlier; the first proof's claim is the first.
+        faultProof.commit(faultProof.commitmentOf(x, y, copier));
+        vm.roll(block.number + 1);
+        _commit(a, b, payee);
+        (,, uint256 taken) = faultProof.strike(a, b, payee);
+        assertEq(taken, MIN_BOND);
+        (,, taken) = faultProof.strike(x, y, copier);
         assertEq(taken, 0);
         assertEq(faultProof.strikes(1), 2, "recorded");
-        assertEq(monkey.balanceOf(copier), 0);
+        assertEq(_settle(1), copier, "the earlier commitment");
+        assertEq(monkey.balanceOf(payee), 0);
     }
 
     function test_aConflictWithASealStrikesAndPausesAndPaysNothing() public {
@@ -265,31 +317,61 @@ contract FaultProofStrikeTest is LivenessTest {
         (, address member, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(member, address(0));
         assertEq(taken, 0);
-        assertFalse(faultProof.paid(1));
+        (address recipient,,,,,) = faultProof.rewards(1);
+        assertEq(recipient, address(0));
         assertEq(staking.lockedBond(alice), MIN_BOND, "no slash");
         assertTrue(store.strikePaused());
         assertEq(vault.checkpointSigner(), address(0));
     }
 
     function test_aConflictNamingNoSingleMemberWhoHeldOfficePaysNothing() public {
-        // Two assignments of different members.
-        CheckpointStore.Checkpoint memory a = _checkpoint(40, "root");
+        // Two assignments of different members that each held office under the epoch: alice's turn, then bob's, whom
+        // the next turn draws and the keys pass to in the same epoch.
+        _deployLiveness();
+        store = vault.checkpointStore();
+        address[] memory order = new address[](1);
+        order[0] = alice;
+        _startTurn(order, bob);
+        _beat();
         CheckpointStore.Checkpoint memory b = _checkpoint(40, "another root");
-        (b.turn, b.position) = (turn + 1, 0);
+        _draw(turn + 1);
+        vm.warp(schedule.boundary(turn + 1));
+        _beat();
+        CheckpointStore.Checkpoint memory a = _checkpoint(40, "root");
+        assertEq(a.turn, turn + 1);
+        assertTrue(logHeads.boundUnder(a.turn, a.position, 1) && logHeads.boundUnder(b.turn, b.position, 1));
         _expectUnpaid(_signed(a), _signed(b));
-        // An assignment that never held office under the epoch, or a revision that does not bind its release.
+        // Two assignments that never held office under the epoch.
         setUp();
         (a, b) = (_checkpoint(40, "root"), _checkpoint(40, "another root"));
         (a.turn, b.turn) = (turn + 7, turn + 7);
         _expectUnpaid(_signed(a), _signed(b));
-        setUp();
-        (a, b) = (_checkpoint(40, "root"), _checkpoint(40, "another root"));
-        FaultProof.Artefact memory wrong = _signed(b);
-        wrong.revision = 5;
-        _expectUnpaid(_signed(a), wrong);
         // Two v1 heads name no assignment at all.
         setUp();
         _expectUnpaid(_v1(1, 40, keccak256("one")), _v1(1, 40, keccak256("two")));
+    }
+
+    /// @notice An artefact whose assignment does not resolve names no one, as turn zero does, so whoever signs a
+    /// forged artefact cannot void the slash by writing a junk release, generation, revision or assignment: the other
+    /// artefact's member is named.
+    function test_anAssignmentThatDoesNotResolveNamesNoOne() public {
+        CheckpointStore.Checkpoint memory a = _checkpoint(40, "root");
+        CheckpointStore.Checkpoint[4] memory forged;
+        for (uint256 i; i < 4; ++i) {
+            forged[i] = _checkpoint(40, "forged root");
+        }
+        forged[0].release = keccak256("junk release");
+        forged[1].generation = 99;
+        (forged[3].turn, forged[3].position) = (turn + 7, 3);
+        for (uint256 i; i < 4; ++i) {
+            if (i > 0) setUp();
+            FaultProof.Artefact memory junk = _signed(forged[i]);
+            if (i == 2) junk.revision = 5;
+            _commit(_signed(a), junk, payee);
+            (, address member, uint256 taken) = faultProof.strike(_signed(a), junk, payee);
+            assertEq(member, alice);
+            assertEq(taken, MIN_BOND);
+        }
     }
 
     /// @notice One member under two assignments, as a release move or two turns in a row make, is one member: the
@@ -310,7 +392,7 @@ contract FaultProofStrikeTest is LivenessTest {
         assertEq(taken, MIN_BOND);
     }
 
-    function test_aMemberWithNoBondLeftPaysNothingAndTheEpochIsPaid() public {
+    function test_aMemberWithNoBondLeftPaysNothing() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         // A dispute already took her bond.
         vm.prank(address(faultProof));
@@ -319,16 +401,18 @@ contract FaultProofStrikeTest is LivenessTest {
         (, address member, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(member, alice);
         assertEq(taken, 0);
-        assertTrue(faultProof.paid(1), "a key with no self-bond pays nothing, now or later");
+        assertEq(_settle(1), payee);
+        assertEq(monkey.balanceOf(payee), 0, "a key with no self-bond pays nothing");
     }
 
-    function test_aSlashTheStakingContractRefusesLeavesTheEpochUnpaid() public {
+    function test_aSlashTheStakingContractRefusesLeavesTheRewardToALaterProof() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         _commit(a, b, payee);
         vm.mockCallRevert(address(staking), abi.encodeWithSelector(Staking.slashBond.selector), "refused");
         (,, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(taken, 0);
-        assertFalse(faultProof.paid(1));
+        (address recipient,,,,,) = faultProof.rewards(1);
+        assertEq(recipient, address(0));
         assertTrue(store.epochStruck(1));
         vm.clearMockedCalls();
         (,, taken) = faultProof.strike(a, b, payee);
@@ -385,10 +469,59 @@ contract FaultProofStrikeTest is LivenessTest {
         assertTrue(store.strikePaused(), "until the new epoch's checkpoint passes its window");
     }
 
-    function test_theStruckEpochsHeadsNameNoKeyHolder() public {
-        // A fresh head of the epoch names its release's candidate; struck, the walk names where the epoch found the keys.
+    /// @notice A strike of an earlier epoch whose young checkpoint the epoch in force went on from retires the signer
+    /// in force too and promotes at once, past the key holder of the epoch in force, at the latest checkpoint left.
+    function test_aStrikeOfAnEarlierEpochTheEpochInForceWentOnFromPromotesAtOnce() public {
+        _post(30, "past 30");
+        vm.warp(block.timestamp + 1 hours);
         _lapse();
         schedule.promote();
+        _beat();
+        CheckpointStore.Checkpoint memory young = _post(40, "epoch 2's young 40");
+        // A liveness promotion before any proof: epoch 3 goes on from epoch 2's checkpoint at 40.
+        _lapse();
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 3);
+        address holder = schedule.turnOf(turn).candidate;
+        _beat();
+        young.root = keccak256("another 40");
+        faultProof.strike(_posted(40), _signed(young), address(0));
+        assertTrue(store.epochStruck(2) && store.epochStruck(3), "the struck epoch and the epoch in force");
+        assertEq(vault.struckEpoch(), 3);
+        assertEq(vault.signerEpoch(), 4, "promoted in the strike");
+        assertTrue(vault.checkpointSigner() != address(0));
+        assertTrue(schedule.turnOf(turn).candidate != holder, "past the key holder of the epoch in force");
+        (OperatorSchedule.Assignment memory promoted,,) =
+            schedule.assignmentHeadOf(turn, schedule.turnOf(turn).position);
+        assertEq(promoted.signerEpoch, 4);
+        assertEq(promoted.headSeq, 0, "no head of the retired epoch");
+        assertEq(promoted.checkpointSeq, 30, "the latest checkpoint left");
+        assertTrue(store.strikePaused());
+    }
+
+    /// @notice A strike after the guardian has retired the signer promotes no one: the guardian's halt holds until the
+    /// timelock installs the next signer.
+    function test_aStrikeAfterTheGuardiansRetirementPromotesNoOne() public {
+        _lapse();
+        schedule.promote();
+        _beat();
+        vm.prank(multisig);
+        vault.retireSigner();
+        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
+        faultProof.strike(a, b, address(0));
+        assertEq(vault.signerEpoch(), 2, "no promotion");
+        assertEq(vault.checkpointSigner(), address(0));
+        assertTrue(store.epochStruck(2));
+        vm.expectRevert();
+        schedule.promote();
+    }
+
+    /// @notice A struck epoch's heads count for no one: its fresh head no longer names the key holder, which the walk
+    /// names from where the epoch found the keys, the promoted member, and a promotion out of it fixes none of them.
+    function test_aStruckEpochsHeadsNameNoKeyHolderAndFixNoPromotion() public {
+        _lapse();
+        schedule.promote();
+        address promoted = schedule.turnOf(turn).candidate;
         LogHeads.HeadV2 memory head = _beat();
         assertTrue(logHeads.freshRelease() != 0);
         _registerStandby(alice);
@@ -396,13 +529,15 @@ contract FaultProofStrikeTest is LivenessTest {
         c.prefix = keccak256("another prefix");
         vm.mockCallRevert(address(schedule), abi.encodeWithSelector(OperatorSchedule.promote.selector), "held");
         faultProof.strike(_signed(c), _v2(head), address(0));
-        assertEq(logHeads.freshRelease(), bytes32(0));
-        (,, bool struck) = logHeads.promotionHolder();
+        assertEq(logHeads.freshRelease(), bytes32(0), "no head of the struck epoch is fresh");
+        (address holder, uint64 epoch, bool struck) = logHeads.promotionHolder();
+        assertEq(holder, promoted, "where the epoch found the keys");
+        assertEq(epoch, 2);
         assertTrue(struck);
-        (,, uint64 checkpointSeq,) = logHeads.promotionAnchors(2);
-        (uint64 headSeq,,,) = logHeads.promotionAnchors(2);
+        (uint64 headSeq, bytes32 headLink, uint64 checkpointSeq,) = logHeads.promotionAnchors(2);
         assertEq(headSeq, 0);
-        checkpointSeq;
+        assertEq(headLink, bytes32(0));
+        assertEq(checkpointSeq, store.latestSeq());
     }
 
     /// @notice A strike that pauses the vault keeps gas for its promotion: with less left, it reverts, so no gas
@@ -464,8 +599,16 @@ contract FaultProofStrikeTest is LivenessTest {
         (, address member, uint256 taken) = faultProof.strike(a, b, payee);
         assertEq(member, address(0));
         assertEq(taken, 0);
-        assertFalse(faultProof.paid(1));
-        assertEq(monkey.balanceOf(payee), 0);
+        (address recipient,,,,,) = faultProof.rewards(1);
+        assertEq(recipient, address(0));
+        assertEq(staking.lockedBond(alice), MIN_BOND);
+    }
+
+    /// @dev Pays epoch `epoch`'s reward once its time has come, returning its recipient.
+    function _settle(uint64 epoch) internal returns (address recipient) {
+        (,,, uint64 settlesAt,,) = faultProof.rewards(epoch);
+        vm.warp(settlesAt);
+        (recipient,) = faultProof.settle(epoch);
     }
 
     /// @dev A checkpoint at `seq` with root `keccak256(label)` under the epoch in force, naming the turn in effect's

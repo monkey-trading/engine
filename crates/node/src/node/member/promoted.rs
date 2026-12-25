@@ -131,15 +131,14 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // A struck outgoing epoch's key signed what the log does not support: the promotion goes on from the
         // checkpoint it fixed, the vault's latest the strike left, and drops every command after it, as a takeover
         // does, with the rollback the start records first.
-        if promotion.struck && follower.replica().last_seq() > Some(promotion.checkpoint_seq) {
-            let fixed = match struck_cut(follower.replica(), &promotion) {
+        if let Some(cut) = struck_resume(follower.replica(), &promotion) {
+            let fixed = match cut {
                 Ok(fixed) => fixed,
                 Err(e) => return Err(refuse_start(standby, &promotion, e).await),
             };
             warn!(to = fixed.seq, tip = ?follower.replica().last_seq(), "the outgoing epoch was struck: the promotion goes on from the checkpoint it fixed");
             drop((follower, stats, history, marks));
-            crate::standby::keep_rollback(&self.cfg.node.log_dir, &fixed)?;
-            crate::standby::cut_marked(&self.cfg.node.log_dir, &fixed)?;
+            cut_back(&self.cfg.node.log_dir, &fixed)?;
             (follower, stats, history, marks) =
                 match Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await {
                     Err(e) if refused_for_good(&e) => {
@@ -480,7 +479,7 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
 mod fixed;
 mod gap;
 pub(crate) use fixed::missing;
-use fixed::struck_cut;
+use fixed::{cut_back, struck_resume};
 mod outgoing;
 use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, restart_expects};
 mod record;

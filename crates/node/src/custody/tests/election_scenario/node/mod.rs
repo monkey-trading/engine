@@ -208,6 +208,8 @@ impl Node {
         };
         let relayer = seat.map_or(chain.accounts[9], |seat| seat.relayer);
         let poster = post_checkpoints.then(|| setup::poster(chain, &dir, &key, relayer));
+        // The API refuses client requests once the poster reads a strike that retired this key, as a node's does.
+        let struck = poster.as_ref().map(|poster| poster.struck.clone()).unwrap_or_default();
         let (due, asked) = watch::channel(None);
         // A posting node's poster reports each approval's claim to its sequencer, which releases payouts
         // on it, as a node's does (`checkpoints::setup`).
@@ -372,7 +374,9 @@ impl Node {
             daily_snapshots: None,
             manifest,
             backfills: Arc::new(Semaphore::new(MAX_BACKFILLS)),
-            limits: Arc::new(ApiLimits::with_quota(&dev_config().api, unlimited, DefaultClock::default())),
+            limits: Arc::new(
+                ApiLimits::with_quota(&dev_config().api, unlimited, DefaultClock::default()).struck(struck),
+            ),
             history: history_reader,
             marks: crate::test_support::marks_reader(),
             stats,

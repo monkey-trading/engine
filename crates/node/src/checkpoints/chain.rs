@@ -289,6 +289,14 @@ pub(crate) trait CheckpointChain: Send + Sync {
         Ok(crate::checkpoints::strikes::Strikes { found: Vec::new(), next: from.unwrap_or(0) })
     }
 
+    /// The signer a strike last retired, with its epoch and the vault's signer now, at the latest block
+    /// (`Vault.struckEpoch`); none while no strike has retired one, or on a chain with no store.
+    /// Error cases:
+    /// - the chain cannot be read
+    async fn retired(&self) -> anyhow::Result<Option<crate::checkpoints::strikes::Retired>> {
+        Ok(None)
+    }
+
     /// The relayer's balance in wei at a block the custody providers agree is final, or `None` when
     /// this chain does not watch it.
     /// Error cases:

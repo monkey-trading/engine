@@ -162,9 +162,9 @@ contract CheckpointStore {
     Bucket[CAP_BUCKETS] private buckets;
     /// @dev The vault's dispute contracts.
     mapping(address account => bool) private disputeContracts;
-    /// @notice Whether a dispute contract struck signer epoch `epoch`, or the strike of another epoch whose key it held:
-    /// its key is not trusted again. The vault's schedule promotes past a struck epoch at once, and installs no standby
-    /// key it vouched for.
+    /// @notice Whether a dispute contract struck signer epoch `epoch`, or the strike of another epoch retired it, as the
+    /// epoch in force: its key is not trusted again. The vault's schedule promotes past a struck epoch at once, and
+    /// installs no standby key it vouched for.
     mapping(uint64 epoch => bool) public epochStruck;
 
     /// @notice Checkpoint `seq` committed `root`; `signature` is its ECDSA half.
@@ -174,9 +174,10 @@ contract CheckpointStore {
     event DisputeContractAdded(address indexed disputeContract);
     /// @notice Dispute contract `by` struck signer epoch `epoch`, whose signer was `signer`: the vault refuses
     /// checkpoint `firstSeq` and every checkpoint after it, `refused` in all, none when zero, and its latest checkpoint
-    /// is `latestSeq` again, or none when `hasCheckpoint` is false. With `paused`, the epoch's key was the vault's
-    /// current signer: the vault retired it, and withdrawals and claims pause until a checkpoint of a later epoch passes
-    /// its window.
+    /// is `latestSeq` again, or none when `hasCheckpoint` is false. A nonzero `retired` is the signer of the epoch in
+    /// force, which the strike retired, as the struck key or as a key whose history runs through a refused checkpoint;
+    /// withdrawals and claims then pause until a checkpoint of a later epoch passes its window. Zero when the strike
+    /// left the signer in force.
     event CheckpointsStruck(
         uint64 indexed epoch,
         address indexed by,
@@ -185,7 +186,7 @@ contract CheckpointStore {
         uint64 refused,
         bool hasCheckpoint,
         uint64 latestSeq,
-        bool paused
+        address retired
     );
 
     error InvalidStampTolerance();
@@ -341,6 +342,13 @@ contract CheckpointStore {
         return _held(seq);
     }
 
+    /// @notice Everything the last checkpoint posted at `seq` kept, whether or not a strike refused it since: both of
+    /// its halves verified under its epoch's signer as it was posted, so it stands as evidence of what that key signed
+    /// (`FaultProof`). All zero if none was posted there; a later posting at a refused seq replaces it.
+    function postedAt(uint64 seq) external view returns (Stored memory) {
+        return records[seq];
+    }
+
     /// @notice Whether `account` is one of the vault's dispute contracts, which strike here, and which `Staking` lets
     /// slash and the bond escrow lets post bonds, through the vault's `isDisputeContract`.
     function isDisputeContract(address account) external view returns (bool) {
@@ -432,11 +440,14 @@ contract CheckpointStore {
     /// not support: the vault refuses the epoch's checkpoints whose challenge window has not passed with every
     /// checkpoint after them, its latest checkpoint moves back to the last one left, and the epoch is marked struck.
     /// When the epoch's key is the vault's current signer's, as for the epoch in force or one whose address the vault
-    /// installed again, the epoch in force is marked struck too, the vault retires its signer unless it is retired
-    /// already, and withdrawals and claims pause until a checkpoint of a later epoch has passed its window. Another
-    /// strike of an epoch already struck refuses what is left of it and changes nothing else.
+    /// installed again, or the strike refused any checkpoint, the epoch in force is marked struck too, the vault retires
+    /// its signer unless it is retired already, and withdrawals and claims pause until a checkpoint of a later epoch has
+    /// passed its window. A refused checkpoint holds the signer in force too: its history runs through the refused
+    /// checkpoints, the last of which it went on from or signed, and signing their seqs again over the latest left would
+    /// be an equivocation of its own. Another strike of an epoch already struck refuses what is left of it and changes
+    /// nothing else.
     /// @return refused The checkpoints the strike refused.
-    /// @return paused Whether the epoch's key was the vault's current signer's.
+    /// @return paused Whether the strike retired the signer in force and paused.
     /// @dev Reverts `NotDisputeContract` for any other caller and `UnknownEpoch` for an epoch the vault has not begun.
     /// Every refused checkpoint was posted inside the window, after any a payment proved against, so the latest moves
     /// back past none of those. Two binary searches over the postings, so its cost does not grow with them.
@@ -461,13 +472,16 @@ contract CheckpointStore {
             }
         }
         address signer = vault_.signerAtEpoch(epoch);
-        paused = vault_.signerAtEpoch(current) == signer;
+        address inForce = vault_.signerAtEpoch(current);
+        paused = inForce == signer || refused != 0;
         if (paused) {
             epochStruck[current] = true;
             if (current > strikePausedThrough) strikePausedThrough = current;
             vault_.retireSigner();
         }
-        emit CheckpointsStruck(epoch, msg.sender, signer, firstSeq, refused, hasCheckpoint, latestSeq, paused);
+        emit CheckpointsStruck(
+            epoch, msg.sender, signer, firstSeq, refused, hasCheckpoint, latestSeq, paused ? inForce : address(0)
+        );
     }
 
     /// @notice Adds `account`, a deployed contract, to the vault's dispute contracts: only the vault's timelock calls

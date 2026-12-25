@@ -33,6 +33,8 @@ use engine_core::types::Millis;
 mod platform;
 pub(super) use platform::{attestor_for, sealer};
 mod takeover;
+#[cfg(test)]
+pub(crate) use takeover::cut_against;
 pub(super) use takeover::cut_to_finalized_anchor;
 
 /// The operator's one-off choices for a start of a release that has no sealed keys.

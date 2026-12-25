@@ -135,8 +135,8 @@ contract Vault is ReentrancyGuardTransient {
     /// @notice Authorized enclave address, provisioned after verifying its attestation.
     address public checkpointSigner;
     uint64 public signerEpoch = 1;
-    /// @notice The signer epoch whose key a strike retired (`retireSigner`), zero while none has: while it is the epoch
-    /// in force, the schedule's promotion installs a signer though the signer is retired.
+    /// @notice The signer epoch whose signer a strike last retired (`retireSigner`), zero while none has: while it is the
+    /// epoch in force, the schedule's promotion installs a signer though the signer is retired.
     uint64 public struckEpoch;
     /// @notice Historical signer identity for replay; custody still requires the current signer.
     mapping(uint64 epoch => address signer) public signerAtEpoch;
@@ -587,12 +587,13 @@ contract Vault is ReentrancyGuardTransient {
     /// (`CheckpointStore.strike`), which marks the epoch as `struckEpoch`, so the schedule's promotion may install
     /// a signer too, as it may not after the guardian's.
     /// @dev The retirement never expires. It leaves `signerEpoch` and `signerAtEpoch` as they were.
-    /// The guardian's reverts `NoSigner` once retired; the store's marks the epoch whether or not it is.
+    /// The guardian's reverts `NoSigner` once retired; the store's then returns marking nothing, so a strike after the
+    /// guardian's retirement leaves the promotion closed.
     function retireSigner() external {
         address retired = checkpointSigner;
         if (msg.sender == address(checkpointStore)) {
-            struckEpoch = signerEpoch;
             if (retired == address(0)) return;
+            struckEpoch = signerEpoch;
         } else {
             if (msg.sender != guardian) revert UnauthorizedGuardian();
             if (retired == address(0)) revert NoSigner();

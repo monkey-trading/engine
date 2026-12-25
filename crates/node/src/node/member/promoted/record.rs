@@ -46,7 +46,8 @@ pub(crate) struct Record {
     /// What the promotion's history is being set aside: a start finishes that first.
     #[serde(default)]
     pub quarantining: bool,
-    /// Whether a strike struck the outgoing epoch, so the start went on from the checkpoint the promotion fixed.
+    /// Whether a strike retired the outgoing epoch's signer, so the start went on from the checkpoint the promotion
+    /// fixed.
     #[serde(default)]
     pub struck: bool,
 }

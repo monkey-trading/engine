@@ -880,8 +880,10 @@ an index: load only the rule whose hint matches the current action.
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
-  the latest block and paged Critical `checkpoint_struck`, one that retired this node's signer freezing its API and
-  leaving it posting nothing (`checkpoints/strikes.rs`, `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
+  the latest block, each read from `OVERLAP_BLOCKS` before the last one's end, and paged Critical `checkpoint_struck`
+  once an epoch and for any that refused or retired anything, one that retired this node's signer, or the vault's
+  `struckEpoch` naming it, freezing its API and leaving it posting nothing (`checkpoints/strikes.rs`,
+  `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
   `pq_signature` and the vault's `pqSignature` (#1600), the payouts read's `payable_from` and `uncapped_from` for each
   authorization and the claim answers' `payable_from`, from the store's times of the checkpoint each proves against,
@@ -1091,7 +1093,8 @@ an index: load only the rule whose hint matches the current action.
   `Staking` and `BondEscrow` ask, forwards to it) and takes a strike from one (`strike(epoch)`): the epoch's checkpoints
   inside their window are refused with every later one, the latest moves back to the last one left, a struck
   checkpoint reads as never posted (each posting's validity, `postingOf`), and when the epoch's key is the vault's
-  current signer's the store retires it (`Vault.retireSigner`, which records `struckEpoch`, so `promoteSigner` takes a
+  current signer's, or the strike refused any checkpoint, which the signer in force's history runs through, the store
+  retires that signer (`Vault.retireSigner`, which records `struckEpoch`, so `promoteSigner` takes a
   promotion though retired) and pauses withdrawals, claims and claim roots (`strikePaused`, `StrikePaused`) until a
   later epoch's checkpoint passes its window (`epochStruck`, `CheckpointsStruck`, `test/Strike.t.sol`); the vault
   builds its EIP-712 domain in place, as OpenZeppelin's `EIP712` does, for EIP-170;
@@ -1292,12 +1295,14 @@ an index: load only the rule whose hint matches the current action.
   (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601, a promoted epoch's standby pair included,
   `test/FaultProofPq.t.sol`), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names
-  the member. From #1691 its `strike` takes two artefacts of one epoch at one seq (a checkpoint the vault holds, a
-  signed v3 checkpoint, a v1 or v2 head, a v2 command seal) that name another root, prefix or seal link, a seal never
-  against a prefix, strikes the epoch through the store, asks the schedule to promote, and, when both carry both
-  halves, pays the first proof committed from an earlier block (`commit`, `commitmentOf`) the whole self-bond of the
-  one member their assignments name (`Staking.slashBond`); a seal's conflict pays nothing
-  (`test/FaultProofStrike.t.sol`).
+  the member. From #1691 its `strike` takes two artefacts of one epoch at one seq (a checkpoint posted at the seq,
+  struck or not, `CheckpointStore.postedAt`, a signed v3 checkpoint, a v1 or v2 head, a v2 command seal) that name
+  another root, prefix or seal link, a seal never against a prefix, strikes the epoch through the store, asks the
+  schedule to promote, and, when both carry both halves and name one member (an assignment that held no office names
+  no one), claims the epoch's reward for a recipient committed from an earlier block (`commit`, `commitmentOf`): the
+  first claim slashes the member's whole self-bond into the contract (`Staking.slashBond`), a later claim naming the
+  member with an earlier commitment takes it over for one challenge window, and `settle` pays it from then
+  (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`).
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)

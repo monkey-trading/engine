@@ -11,15 +11,19 @@
 //! 3. a watcher's proof of that checkpoint, as posted, against the node's own seal at the seq, an ECDSA half alone,
 //!    strikes epoch 2: the store refuses the epoch's checkpoints inside their window, the vault's latest moves back to
 //!    an epoch-1 checkpoint, the signer is retired, payments pause and the strike promotes the next member, whose key
-//!    rests on epoch 1, in epoch 3; it pays nothing, and a withdrawal against the forged checkpoint finds none;
+//!    rests on epoch 1, in epoch 3; it pays nothing, and a withdrawal against the forged checkpoint finds none (the
+//!    node stopped posting on `checkpoint_conflict` when the forged checkpoint landed, as a node does);
 //! 4. the signed checkpoint against a v2 head of the node's real prefix at the seq, both hybrid, names the member
 //!    epoch 2's assignment bound: a copier sending the proof in the block after its prover's commitment, committed in
-//!    that block, is paid nothing, the prover's recipient takes the member's whole self-bond, and a later proof of the
-//!    epoch pays nothing;
-//! 5. the node resumes under epoch 3's key from the vault's checkpoint, recording the rollback before any other
-//!    command, every market in its pre-open window and the notice naming the rollback;
+//!    that block, claims nothing, the prover's claim slashes the member's whole self-bond into the epoch's reward, and
+//!    a later proof of the epoch, or the copier's from a later block, takes nothing over;
+//! 5. the node resumes under epoch 3's key from the vault's checkpoint, cut back by its takeover start's cut, recording
+//!    the rollback before any other command, every market in its pre-open window and the notice naming the rollback;
 //! 6. the paid withdrawal is not paid again;
-//! 7. the pause lifts once epoch 3's first checkpoint has passed its window.
+//! 7. the pause lifts once epoch 3's first checkpoint has passed its window, and the epoch's reward, its time come,
+//!    pays the prover's recipient;
+//! 8. two seals epoch 3's key signed at one seq strike epoch 3, retiring the key the node runs under with nothing
+//!    posted against it, and the node's checkpoint worker reads the strike and refuses client requests at once.
 
 mod artefacts;
 mod payout;
@@ -52,7 +56,7 @@ use artefacts::{Artefact, ChallengeWindowOpen, CheckpointsStruck, EquivocationPr
 use artefacts::{UnknownCheckpoint, WithdrawalAlreadyPaid, balanceOfCall, boundUnderCall, checkpointEpochAtCall};
 use artefacts::{checkpoint, forge, posted, seal, sealed_at, send_pending, strike_call, withdrawal_against};
 use artefacts::{commitCall, epochStruckCall, hasCheckpointAtCall, latestRootCall, latestSeqCall, lockedBondCall};
-use artefacts::{payableFromCall, strikePausedCall, struckEpochCall, usedNoncesCall};
+use artefacts::{payableFromCall, settleCall, strikePausedCall, struckEpochCall, usedNoncesCall};
 use stage::BOND;
 
 /// The store's challenge window: an hour, so the forged checkpoint is still inside it when the epoch is struck.
@@ -164,8 +168,9 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     let (watcher, watcher_to) = (chain.impersonated("the watcher").await, recipient("the watcher's recipient"));
     let receipt = prove(&chain, watcher, (&posted(seq), &seal(&sealed)), watcher_to).await;
     let struck = event::<CheckpointsStruck>(&receipt);
-    assert!(struck.epoch == 2 && struck.paused && struck.hasCheckpoint, "the strike pauses the vault");
+    assert!(struck.epoch == 2 && struck.hasCheckpoint, "the strike leaves the vault a checkpoint");
     assert_eq!(struck.signer, Address::from(key2.address()), "the strike names the struck epoch's signer");
+    assert_eq!(struck.retired, Address::from(key2.address()), "the strike retires that signer and pauses the vault");
     let (first, refused, latest) = (struck.firstSeq, struck.refused, struck.latestSeq);
     assert!(refused >= 2 && first <= parent.0 && latest < first, "refused {refused} from {first}, latest {latest}");
     let retired = event::<SignerRetired>(&receipt);
@@ -222,20 +227,23 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
     let proven = event::<EquivocationProven>(&receipts[2]);
     assert_eq!((proven.member, proven.recipient, proven.taken), (members.accounts[x], prover_to, bond));
-    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: prover_to }).await, bond);
+    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await, bond, "held as the reward");
     assert!(chain.view(chain.staking, lockedBondCall { candidate: members.accounts[x] }).await.is_zero());
     let (late, late_to) = (chain.impersonated("a later prover").await, recipient("the later prover's recipient"));
     let receipt = prove(&chain, late, (&a, &b), late_to).await;
-    assert!(event::<EquivocationProven>(&receipt).taken.is_zero(), "epoch 2 has paid");
-    assert!(chain.view(chain.monkey, balanceOfCall { account: late_to }).await.is_zero());
+    let later = event::<EquivocationProven>(&receipt);
+    assert!(later.recipient.is_zero() && later.taken.is_zero(), "a later commitment takes nothing over");
+    let again = artefacts::send(&chain, copier, fault_proof, strike_call(&a, &b, copier_to)).await;
+    assert!(event::<EquivocationProven>(&again).recipient.is_zero(), "the copier's commitment is the later");
     println!(
-        "PASS: the hybrid proof named {}: the copier ahead of it got nothing, the prover's recipient took the \
-         whole {BOND} MONKEY self-bond, and a later proof of epoch 2 paid nothing",
+        "PASS: the hybrid proof named {}: the copier ahead of it claimed nothing, the prover's claim slashed the whole \
+         {BOND} MONKEY self-bond into epoch 2's reward, and neither a later proof nor the copier's took it over",
         NAMES[x]
     );
 
     // 5. The node resumes under epoch 3's key, cut back to the vault's checkpoint with the rollback kept first.
-    let mut node = node.take_over(&chain, members.standbys[y].clone()).await;
+    let (mut node, kept) = node.take_over(&chain, members.standbys[y].clone()).await;
+    assert_eq!(kept.map(|kept| kept.checkpoint_seq), Some(latest), "the takeover's cut kept the rollback");
     node.wait("the rollback to record", |e| e.rollback().is_some()).await;
     let rollback = node.query(|e| e.rollback().cloned()).await.expect("a rollback");
     assert_eq!(rollback.checkpoint_seq, latest, "the log resumes from the vault's checkpoint");
@@ -289,7 +297,37 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     let opens = chain.view(store, payableFromCall { seq: posted_at }).await;
     chain.mine_at(opens.to::<u64>() + 1).await;
     assert!(!chain.view(store, strikePausedCall {}).await, "past its window the pause lifts");
-    println!("PASS: payments stayed paused until epoch 3's first checkpoint, {posted_at}, passed its window");
+    let settled = artefacts::send(&chain, chain.accounts[6], fault_proof, settleCall { epoch: 2 }.abi_encode()).await;
+    assert!(settled.status());
+    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: prover_to }).await, bond);
+    assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
+    println!(
+        "PASS: payments stayed paused until epoch 3's first checkpoint, {posted_at}, passed its window, and epoch 2's \
+         reward paid the prover's recipient the {BOND} MONKEY"
+    );
+
+    // 8. Two seals epoch 3's key signs at one seq strike epoch 3, the epoch the node runs under, with no checkpoint
+    //    posted against it, so the node's worker still runs: it reads the strike and the API refuses client requests.
+    let key3 = members.standbys[y].clone();
+    let at = chain.view(chain.vault, latestSeqCall {}).await + 1;
+    let one = artefacts::forged_seal(&chain, &key3, (at, 3), keccak256(b"one history"));
+    let two = artefacts::forged_seal(&chain, &key3, (at, 3), keccak256(b"another history"));
+    let receipt = artefacts::send(&chain, chain.accounts[6], fault_proof, strike_call(&one, &two, Address::ZERO)).await;
+    let struck = event::<CheckpointsStruck>(&receipt);
+    assert_eq!((struck.epoch, struck.retired), (3, Address::from(key3.address())), "the node's key retired");
+    wait_for("the node to refuse client requests", async {
+        loop {
+            let (status, body) = node.post("/v1/orders", json!({})).await;
+            if status == StatusCode::SERVICE_UNAVAILABLE {
+                assert!(body.to_string().contains("struck this node's checkpoints"), "{body}");
+                break;
+            }
+            super::tick(&mut node, 1, 100).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    println!("PASS: a strike of epoch 3 retired the node's key, and the node refuses client requests");
 }
 
 /// Replays the stopped copy of the node's log in `dir` as a start under `key`, epoch 2's, replays it: the checkpoints

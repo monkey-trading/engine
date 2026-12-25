@@ -339,7 +339,7 @@ impl<R: CheckpointChain> Poster<R> {
         let mut timer = interval(self.retry);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut gas_read: Option<tokio::time::Instant> = None;
-        let mut strikes = None;
+        let mut strikes = strikes::StrikeWatch::default();
         loop {
             tokio::select! {
                 work = rx.recv(), if queued.len() < 64 => match work {
