@@ -8,7 +8,7 @@ use engine_core::corporate::MAX_CATCH_UP_BOUNDARIES;
 use engine_core::event::Event;
 use engine_core::machine::Phase;
 use engine_core::protocol::ProtocolVersion;
-use engine_core::types::{MAX_STAMP_MS, Millis, Side};
+use engine_core::types::{Millis, Side};
 
 use crate::common::close_spread::{rest, trade};
 use crate::common::micro::{Stepped, largest_by_collection, replay_both_ways};
@@ -23,6 +23,8 @@ use crate::tampered::{Case, refused};
 use crate::walks::mid_walk;
 
 const HOUR_MS: Millis = 3_600_000;
+/// An amount past the bound a walk's running total keeps to, an eighth of `Fixed`'s range: 3e28 units.
+const PAST_BOUND: &str = "30000000000000000000000000000";
 
 #[test]
 fn a_capture_a_dividend_and_a_split_take_one_holder_a_unit_whatever_the_holders() {
@@ -77,46 +79,59 @@ fn a_rollover_charges_one_account_a_unit_whatever_the_accounts() {
     assert!(charged(&large) >= 12, "{} units", charged(&large));
 }
 
-/// A timeline, boundary, capture, dividend, split or rollover that names a place or value no unit takes is refused
+/// A timeline, boundary, capture, dividend or split that names a place, time or value no unit takes is refused
 /// before it changes anything, and the continuation it was taken from resumes.
 #[test]
 fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
-    let log = corporate_log(3);
+    // The dividend's open caught up an hour late, so its boundary is not the command's stamp.
+    let log = corporate_log(3, [friday_close(), ex_open() + HOUR_MS, next_friday_close(), next_ex_open()]);
     let ticks: Vec<usize> = (0..log.len()).filter(|at| matches!(log[*at].cmd, Command::Tick)).collect();
     let through = |tick: usize| &log[..=ticks[ticks.len() - 4 + tick]];
 
+    // The search for the dividend's capture boundary, having read the dividend and not the split.
+    let (mut engine, input, taken) = mid_walk(through(0), "timeline");
+    let discover = |value: &mut serde_json::Value| value["program"]["work"][0]["timeline"]["stage"]["discover"].clone();
+    assert_eq!(discover(&mut taken.clone())["due"], serde_json::json!(["cash"]), "{taken}");
+    let mut past = taken["program"]["work"][0].clone();
+    past["timeline"]["walked"] = (MAX_CATCH_UP_BOUNDARIES as u64 + 1).into();
+    let cases: [Case; 4] = [
+        ("an earliest boundary none of its due actions is at", &|value| {
+            value["program"]["work"][0]["timeline"]["stage"]["discover"]["earliest"] = i64::MIN.into()
+        }),
+        ("a due action not at its earliest boundary", &|value| {
+            value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!(["two-for-one"])
+        }),
+        ("an earliest boundary with no action due", &|value| {
+            value["program"]["work"][0]["timeline"]["stage"]["discover"]["due"] = serde_json::json!([])
+        }),
+        ("a timeline past its bound", &|value| value["program"]["work"] = serde_json::json!([past.clone()])),
+    ];
+    refused(&mut engine, &input, &taken, &cases);
+
     // The dividend's check, under its boundary and the timeline.
     let (mut engine, input, taken) = mid_walk(through(1), "dividend");
-    let at = taken["program"]["work"][1]["boundary"]["at"].as_i64().expect("the boundary's time");
+    let boundary = taken["program"]["work"][1]["boundary"].clone();
+    assert_eq!(boundary["last"], serde_json::Value::Null, "{boundary}");
+    let at = boundary["at"].as_i64().expect("the boundary's time");
     let timeline = taken["program"]["work"][0].clone();
-    let cases: [Case; 7] = [
+    let cases: [Case; 6] = [
         ("a dividend's value past the bound", &|value| {
-            value["program"]["work"][2]["dividend"]["stage"]["check"]["gross"] = "1e28".into()
+            value["program"]["work"][2]["dividend"]["stage"]["check"]["gross"] = PAST_BOUND.into()
         }),
         ("a dividend walk of the split", &|value| value["program"]["work"][2]["dividend"]["id"] = "two-for-one".into()),
         ("a boundary waiting on another action's opening", &|value| {
             value["program"]["work"][1]["boundary"]["openings"][0] = "another".into()
         }),
-        ("a boundary before the engine's time", &|value| {
+        ("a boundary at another time than the engine's", &|value| {
             value["program"]["work"][1]["boundary"]["at"] = (at - 1).into()
-        }),
-        ("a boundary past the timeline's stamp", &|value| {
-            value["program"]["work"][0]["timeline"]["target"] = (at - 1).into()
         }),
         ("a timeline on top waiting for its boundary", &|value| {
             value["program"]["work"] = serde_json::json!([timeline])
         }),
-        ("a timeline past the last stamp", &|value| {
-            value["program"]["work"][0]["timeline"]["target"] = (MAX_STAMP_MS + 1).into()
+        ("a timeline to another stamp than the command's", &|value| {
+            value["program"]["work"][0]["timeline"]["target"] = (input.sequenced().ts + 1).into()
         }),
     ];
-    refused(&mut engine, &input, &taken, &cases);
-    // A timeline reading the pending actions past its bound.
-    let mut past = timeline.clone();
-    past["timeline"]["stage"] = serde_json::json!({ "discover": {} });
-    past["timeline"]["walked"] = (MAX_CATCH_UP_BOUNDARIES as u64 + 1).into();
-    let cases: [Case; 1] =
-        [("a timeline past its bound", &|value| value["program"]["work"] = serde_json::json!([past.clone()]))];
     refused(&mut engine, &input, &taken, &cases);
 
     // The dividend's capture, and the split's scaling.
@@ -160,7 +175,7 @@ fn a_continuation_whose_rollover_no_unit_resumes_from_is_refused() {
             value["program"]["work"][top]["rollover"]["at"] = (at + 1).into()
         }),
         ("a net past the bound", &|value| {
-            value["program"]["work"][top]["rollover"]["stage"]["charge"]["net"] = "1e28".into()
+            value["program"]["work"][top]["rollover"]["stage"]["charge"]["net"] = PAST_BOUND.into()
         }),
         ("a rollover in a phase that starts none", &|value| value["program"]["frames"][0]["phase"] = "dispatch".into()),
     ];
@@ -169,10 +184,10 @@ fn a_continuation_whose_rollover_no_unit_resumes_from_is_refused() {
 
 // ── Helpers ──
 
-/// `corporate`'s log, its four ticks last.
-fn corporate_log(n: u32) -> Vec<engine_core::command::Sequenced> {
+/// `corporate_book`'s log with ticks at `ticks` last.
+fn corporate_log(n: u32, ticks: [Millis; 4]) -> Vec<engine_core::command::Sequenced> {
     let mut h = corporate_book(n);
-    for at in [friday_close(), ex_open(), next_friday_close(), next_ex_open()] {
+    for at in ticks {
         h.advance_to(at);
         h.cmd(Command::Tick);
     }

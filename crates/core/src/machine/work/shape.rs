@@ -19,7 +19,7 @@ use crate::machine::Phase;
 use crate::machine::work::{Task, Work};
 use crate::pre_open::{Awaiting, ReopenStage};
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId};
+use crate::types::{AccountId, MAX_STAMP_MS, MarketId, Millis};
 
 impl Work {
     /// Whether these walks' first, at dispatch, is the walk `cmd` sets off, with what it keeps of the command: a
@@ -318,9 +318,9 @@ impl Engine {
                 Walk::Reprice(market) => listed(market),
                 Walk::Closeouts(site) => self.admits_site(site),
             }),
-            Task::Timeline(timeline) => timeline.target <= MAX_STAMP_MS,
-            // From its first step the boundary's time is the engine's.
-            Task::Boundary(boundary) => self.now <= boundary.at,
+            Task::Timeline(timeline) => timeline.target <= MAX_STAMP_MS && self.admits_discovery(&timeline.stage),
+            // From its first step, which runs in the unit that calls it, the boundary's time is the engine's.
+            Task::Boundary(boundary) => self.now == boundary.at,
             Task::Capture(capture) => self
                 .corporate_actions
                 .get(&capture.id)
@@ -346,6 +346,25 @@ impl Engine {
                 }
                 RolloverStage::Closeouts => self.params.is_some(),
             },
+        }
+    }
+
+    /// Whether the timeline's search for the next boundary, when under way, found its earliest boundary at the
+    /// actions due there: each pending, not failed, and next at that boundary, and none due before any is found. A
+    /// boundary the search found is an action's own, which the instruction bounds, though after a deferral it may
+    /// precede the engine's time.
+    fn admits_discovery(&self, stage: &TimelineStage) -> bool {
+        let TimelineStage::Discover { earliest, due, .. } = stage else { return true };
+        let due_at = |at: Millis| {
+            due.iter().all(|id| {
+                self.corporate_actions
+                    .get(id)
+                    .is_some_and(|pending| pending.failure.is_none() && pending.boundary() == at)
+            })
+        };
+        match earliest {
+            Some(at) => !due.is_empty() && due_at(*at),
+            None => due.is_empty(),
         }
     }
 

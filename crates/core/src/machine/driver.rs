@@ -6,6 +6,7 @@ use alloy_primitives::B256;
 use crate::command::{Command, Sequenced};
 use crate::engine::{Engine, SequenceError};
 use crate::event::{Event, Events};
+use crate::machine::work::Task;
 use crate::machine::{
     Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Phase, Program, Run, StepError, UnitReads,
     UnitReport,
@@ -143,9 +144,10 @@ impl Engine {
 
     /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an activation under way only
     /// as `Engine::admits_migration` admits it; an emission close under way only of the engine's open period, at its
-    /// budget, closing to the later period the command's stamp is in; each other walk under way one its next unit can take from here (`Engine::admits_notes_settle`,
-    /// `admits_staking_close`, `admits_voted_walk`, `admits_terms_change` and `admits_binary_settlement`); and nested
-    /// walks that name only what the state holds where they read it (`Engine::admits_work`).
+    /// budget, closing to the later period the command's stamp is in; each other walk under way one its next unit can
+    /// take from here (`Engine::admits_notes_settle`, `admits_staking_close`, `admits_voted_walk`, `admits_terms_change`
+    /// and `admits_binary_settlement`); nested walks that name only what the state holds where they read it
+    /// (`Engine::admits_work`); and a corporate timeline to the command's stamp.
     fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
         if continuation.migration.as_ref().is_some_and(|migration| !self.admits_migration(migration)) {
             return false;
@@ -158,6 +160,12 @@ impl Engine {
         };
         let work = &continuation.program.work;
         if !(work.is_empty() || runs_walks) || !self.admits_work(work) {
+            return false;
+        }
+        // The corporate timeline catches up to the command's own stamp.
+        if let Some(Task::Timeline(timeline)) = work.tasks.first()
+            && timeline.target != continuation.ts
+        {
             return false;
         }
         let (locals, now) = (&continuation.program.locals, continuation.ts);

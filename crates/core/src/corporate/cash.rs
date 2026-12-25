@@ -24,6 +24,9 @@ use crate::types::AccountId;
 pub(crate) struct DividendWalk {
     pub(crate) id: String,
     pub(crate) stage: DividendStage,
+    /// In the live path, the holdings it captured, taken once, and the next of them its stage takes.
+    #[serde(skip)]
+    held: Option<(Vec<(AccountId, Fixed)>, usize)>,
 }
 
 /// Where a dividend is.
@@ -57,7 +60,7 @@ struct Terms {
 impl DividendWalk {
     /// Dividend `id`, not begun.
     pub(crate) fn new(id: String) -> Self {
-        Self { id, stage: DividendStage::Begin }
+        Self { id, stage: DividendStage::Begin, held: None }
     }
 }
 
@@ -81,8 +84,19 @@ impl Engine {
                     continue;
                 }
                 (DividendStage::Check { after, house, gross }, Ok(terms)) => {
-                    let Some((account, quantity)) = self.next_holding(&task.id, *after) else {
+                    let next = match task.held.as_mut().filter(|_| !stepping) {
+                        Some((held, at)) => held.get(*at).copied().inspect(|_| *at += 1),
+                        None if stepping => self.next_holding(&task.id, *after),
+                        None => {
+                            task.held = Some((self.captured_quantities(&task.id), 0));
+                            continue;
+                        }
+                    };
+                    let Some((account, quantity)) = next else {
                         task.stage = DividendStage::Pay { gross: *gross };
+                        if let Some((_, at)) = task.held.as_mut() {
+                            *at = 0;
+                        }
                         continue;
                     };
                     match self.check_dividend_transfer(terms, account, quantity, *gross, *house) {
@@ -94,9 +108,13 @@ impl Engine {
                     }
                 }
                 (DividendStage::Pay { gross }, Ok(terms)) => {
-                    let Some((account, quantity)) = self.take_holding(&task.id) else {
+                    let next = match task.held.as_mut().filter(|_| !stepping) {
+                        Some((held, at)) => held.get(*at).copied().inspect(|_| *at += 1),
+                        None => self.take_holding(&task.id),
+                    };
+                    let Some((account, quantity)) = next else {
                         self.note_unpriced_dividend(market, *gross);
-                        self.corporate_actions.remove(&task.id);
+                        self.forget_dividend(&task.id, task.held.take());
                         events.push(Event::CorporateActionApplied { id: task.id.clone(), market, at: self.now });
                         return Step::Return(Outcome::Done);
                     };
@@ -111,17 +129,32 @@ impl Engine {
                     }
                 }
                 (DividendStage::Forget { reason }, _) => {
-                    if self.take_holding(&task.id).is_none() {
-                        let reason = std::mem::take(reason);
-                        self.corporate_actions.remove(&task.id);
-                        events.push(Event::CorporateActionFailed { id: task.id.clone(), market, at: self.now, reason });
-                        return Step::Return(Outcome::Done);
+                    if stepping && self.take_holding(&task.id).is_some() {
+                        return Step::Yield;
                     }
+                    let reason = std::mem::take(reason);
+                    let held = if stepping {
+                        None
+                    } else {
+                        task.held.take().or_else(|| Some((self.captured_quantities(&task.id), 0)))
+                    };
+                    self.forget_dividend(&task.id, held);
+                    events.push(Event::CorporateActionFailed { id: task.id.clone(), market, at: self.now, reason });
+                    return Step::Return(Outcome::Done);
                 }
             }
             if stepping {
                 return Step::Yield;
             }
+        }
+    }
+
+    /// Removes dividend `id` once it has paid or failed: in a micro-step its holders' leaves are gone already, and in
+    /// the live path `held`, the holdings it took once, go with it.
+    fn forget_dividend(&mut self, id: &str, held: Option<(Vec<(AccountId, Fixed)>, usize)>) {
+        let relaid = self.corporate_actions.remove(&id.to_owned()).is_some_and(|pending| pending.holders.is_some());
+        for (account, _) in held.filter(|_| relaid).map(|(held, _)| held).unwrap_or_default() {
+            self.corporate_holdings.remove(&(id.to_owned(), account));
         }
     }
 

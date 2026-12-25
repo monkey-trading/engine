@@ -10,7 +10,7 @@
 
 mod scale;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -252,7 +252,7 @@ impl Engine {
         self.ensure_hot_indexes();
         let holders = self.hot_indexes.as_ref().expect("built above").holders.get(&market).into_iter().flatten();
         let resting = self.markets.get(&market).into_iter().flat_map(|state| state.resting.values());
-        let accounts: std::collections::BTreeSet<AccountId> = holders.chain(resting).copied().collect();
+        let accounts: BTreeSet<AccountId> = holders.chain(resting).copied().collect();
         accounts.into_iter().collect()
     }
 

@@ -10,6 +10,7 @@ use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{Millis, Side};
 
+use crate::common::micro::cmd_both_ways;
 use crate::common::*;
 use crate::support::*;
 
@@ -113,7 +114,7 @@ fn before_v33_a_far_past_stamp_walks_every_missed_rollover() {
 fn economic_order(h: &mut Harness) -> Vec<&'static str> {
     let mut order = vec![];
     loop {
-        let events = h.cmd(Command::Tick);
+        let events = cmd_both_ways(h, Command::Tick);
         order.extend(events.iter().filter_map(|e| match e {
             Event::Financing { account, .. } if *account == acct(1) => Some("rollover"),
             Event::CorporateDividend { account, .. } if *account == acct(1) => Some("dividend"),
