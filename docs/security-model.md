@@ -1555,10 +1555,10 @@ touches. The argument differs by the kind of step.
 
 - **Reading the command, streaming its events and halting.** These steps read no state, so the
   witness only has to match the claim's root.
-- **A command's own work, run as one step.** This covers an order, a cancel, an operator instruction
-  and every other command that changes no custody state, apart from the walks that the bullets below
-  describe. It also covers the parts of every command that run as one step. These are the session
-  refresh, prices, rollovers, the close-out check after fills and the markout pass.
+- **A command's own work, run as one step.** This covers placing or cancelling an order, an operator
+  instruction and every other command that changes no custody state, apart from the walks that the
+  bullets below describe. It also covers the parts of every command that run as one step. These are
+  the session refresh, prices, rollovers, the close-out check after fills and the markout pass.
 
   The step selects the accounts it acts on from indexes that it rebuilds from the accounts the
   witness gives. For example, it selects the resting orders that a price triggers, the levels that
@@ -1594,21 +1594,28 @@ touches. The argument differs by the kind of step.
   queue runs without a gap up to the ticket before the next one, and the remaining-state leaf
   commits its size. The step therefore reads the head by its ticket and needs no list. It reads the
   holder's account by address.
-- **Closing a staking period and paying the senior notes' coupon.** Each step takes the next
-  account after a cursor that the claim commits, and reads that account by address. The honest list
-  names it. Closing a staking period walks every account, to add up the cash held back, and then the
-  stakers. Paying the coupon walks the holders of senior notes.
+- **Closing a staking period and accruing the senior notes' coupon.** Each of these walks takes the
+  next account after a cursor that the claim commits. The step reads that account by address. The
+  honest list names it.
 
-  Every member that the witness gives is proven present, so none of them lies between the cursor
-  and the true next member. The union therefore yields the same member. When no member is left, no
+  Closing a staking period first walks every account. The walk adds up what the house would bear if
+  every deposit that is not yet final were reversed, because the stakers do not share that amount.
+  The step then walks the stakers.
+
+  Accruing the coupon walks the holders of senior notes. It runs when a staking period ends, and
+  before a vote's change of the notes' terms takes effect.
+
+  Every member that the witness gives is proven present, so none of them lies between the cursor and
+  the true next member. The union therefore yields the same member. When no member is left, no
   genuine member lies after the cursor. The totals that a walk adds up are part of the claim.
 
-  Before it pays the stakers, a staking period's closing pays the awards. It reads each award by its
-  id. The award ids run from 0 without a gap, up to the number that the remaining-state leaf
-  commits.
-- **An award's approval.** A vote that approves an award first looks for an award with the same
-  advisory, one award a step. Each step reads one award by its id, from 0 upwards. The award ids run
-  without a gap, up to the number that the remaining-state leaf commits, so the step needs no list.
+  Closing a staking period pays the awards before the stakers. Each step reads one award by its id.
+  The award ids run from 0 without a gap, and the remaining-state leaf commits how many awards there
+  are. The step therefore needs no list.
+- **Approving an award.** Each award names a published security advisory, and an advisory can be
+  awarded only once. A vote that approves an award first compares it with each earlier award, one
+  award a step, and refuses the approval on a match. Each step reads one award by its id, which
+  needs no list, as for closing a staking period.
 - **Binary settlement.** Each step pays the next holder of a strike after a cursor that the claim
   commits, from an index that the step rebuilds from the accounts the witness gives. The argument
   for closing a staking period therefore applies.
@@ -1617,9 +1624,10 @@ touches. The argument differs by the kind of step.
   until none is left, from the count in the market's leaf. Later steps settle the debts of the
   holders paid, from a list that the claim commits.
 
-  A holder that owes and holds no position first sells back its other bets, one bet a step. Each bet
-  is the holder's own entry, which the witness gives in full. A last step writes off what the holder
-  still owes.
+  A holder that owes and holds no position then tries to sell back each of its other bets, one bet a
+  step. Each bet is the holder's own entry, which the witness gives in full. A last step writes off
+  what the holder still owes once it holds no bet. A bet that cannot be sold, such as one past its
+  cut-off, pays the debt when its strike settles.
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every unit of the latest reference log
