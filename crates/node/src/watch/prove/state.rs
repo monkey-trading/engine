@@ -40,13 +40,16 @@ pub(crate) struct Proofs {
     pub aside: BTreeMap<u64, Vec<Aside>>,
 }
 
-/// A pair set aside: the seq its artefacts conflict at, and the artefacts.
+/// A pair set aside: the seq its artefacts conflict at, the artefacts, and the strike of theirs that landed and claimed
+/// nothing, whose page a start sends again until the pair is taken again or a final block leaves it nothing to do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Aside {
     pub seq: u64,
     pub a: Signed,
     pub b: Signed,
+    #[serde(default)]
+    pub paged: Option<B256>,
 }
 
 /// Where a posting was posted.

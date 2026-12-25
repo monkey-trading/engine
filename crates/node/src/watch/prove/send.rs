@@ -10,6 +10,7 @@
 //! hint of its events.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
+use anyhow::Context;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
@@ -227,7 +228,8 @@ impl Prover {
     /// `now`'s leaves one, with a transfer of nothing to the account itself, kept as an orphan, so a transaction at
     /// `nonce` can land.
     /// Error cases:
-    /// - the nonce or the fees have no quorum, or the progress cannot be kept (`ProgressUnsaved`)
+    /// - the nonce, the fees or the transfer's gas estimate have no quorum, or the progress cannot be kept
+    ///   (`ProgressUnsaved`)
     pub(super) async fn fill_below(
         &mut self,
         chain: &impl WatchChain,
@@ -240,7 +242,10 @@ impl Prover {
             return Ok(());
         }
         let to = self.account.address;
-        let gas = gas_limit(chain, (to, to), Bytes::new(), FILL_GAS, 0).await;
+        // A floor alone could be too little where a chain charges for its data besides, and a transfer refused for it
+        // would hold the nonce: none is signed until the providers agree on an estimate.
+        let estimate = chain.estimate_gas((to, to), Bytes::new()).await.context("estimating a transfer's gas")?;
+        let gas = FILL_GAS.max(estimate.saturating_add(estimate / 4));
         let filler = self.sign(chain, now.at, to, Bytes::new(), gas).await?;
         self.orphan(&filler);
         self.save()?;

@@ -195,6 +195,17 @@ impl Prover {
                 );
             }
         }
+        for (epoch, aside) in proofs.aside.iter().flat_map(|(epoch, kept)| kept.iter().map(move |aside| (epoch, aside)))
+        {
+            if let Some(transaction) = aside.paged {
+                error!(
+                    alert = "watch_proof_submitted", epoch, seq = aside.seq, %transaction,
+                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {}; an earlier run \
+                     paged this strike, which claimed nothing and is to be sent once more",
+                    aside.seq
+                );
+            }
+        }
         Ok(Self {
             fault_proof: cfg.fault_proof,
             recipient: cfg.recipient,
@@ -442,10 +453,18 @@ impl Prover {
         self.failed_pairs.insert(id, Instant::now() + RETRY_AFTER);
         let aside = self.proofs.aside.entry(epoch).or_default();
         if !aside.iter().any(|kept| pair_id(&kept.a, &kept.b) == id) {
-            aside.push(Aside { seq: proof.seq, a: proof.a.clone(), b: proof.b.clone() });
-            // Past the bound, the oldest pair that pays nothing goes first, else the oldest.
-            if aside.len() > ASIDE_HELD {
-                aside.remove(aside.iter().position(|kept| !pays(&kept.a, &kept.b)).unwrap_or(0));
+            // At the bound a pair kept stays: a new one that pays takes the place of one that pays nothing, if there is
+            // one, and is otherwise left to the caches that gave it.
+            let full = aside.len() >= ASIDE_HELD;
+            let replaced = (full && pays(&proof.a, &proof.b))
+                .then(|| aside.iter().position(|kept| !pays(&kept.a, &kept.b)))
+                .flatten();
+            if let Some(at) = replaced {
+                aside.remove(at);
+            }
+            if !full || replaced.is_some() {
+                let paged = proof.restruck;
+                aside.push(Aside { seq: proof.seq, a: proof.a.clone(), b: proof.b.clone(), paged });
             }
         }
         if let Some(held) = self.proofs.epochs.get_mut(&epoch) {

@@ -211,7 +211,8 @@ proof has claimed yet.
 
 The watcher keeps a pair whose strike would revert in `<data_dir>/proofs.json`, with both its
 records. It tries the pair again after a restart. It does so even when its other stores no longer
-hold the records.
+hold the records. It keeps up to 16 such pairs for each signing key, and prefers pairs that can pay
+a reward.
 
 A strike that claims nothing, while its commitment is on chain and the reward is unclaimed, is sent
 once more from a later block. If a reorganisation undoes a commitment while its strike waits, the

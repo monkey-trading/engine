@@ -85,6 +85,10 @@ impl Prover {
             }
         };
         let commitment = paying.then(|| commitment(&a.artefact(), &b.artefact(), self.recipient));
+        // A pair set aside after its strike landed and claimed nothing is taken again as that strike's once more.
+        let restruck = self.proofs.aside.get(&epoch).into_iter().flatten().find_map(|aside| {
+            (pair_of(artefact_hash(&aside.a), artefact_hash(&aside.b)) == id).then_some(aside.paged).flatten()
+        });
         info!(
             epoch, seq, kind_a = ?a.kind, source_a = ?a.source, kind_b = ?b.kind, source_b = ?b.source, paying,
             "two artefacts of one signer epoch conflict: proving them"
@@ -98,7 +102,7 @@ impl Prover {
             commitment,
             committed: None,
             stage: Stage::Planned,
-            restruck: None,
+            restruck,
         };
         let held = self.proofs.epochs.entry(epoch).or_default();
         held.tried.insert(id);

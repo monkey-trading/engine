@@ -1187,7 +1187,9 @@ an index: load only the rule whose hint matches the current action.
   and struck once a voted read shows the commitment in an agreed block and a later transaction reads a later
   `block.number` than the commitment's (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay
   struck at once, its commitment read again before the pair is revealed, a pair whose strike would revert set aside and
-  taken again after 30 s, kept with its artefacts in `proofs.json` (`Aside`) so a restart takes it again, a struck
+  taken again after 30 s, kept with its artefacts in `proofs.json` (`Aside`, 16 an epoch, a kept pair never displaced but one that pays
+  nothing by a new one that pays, with the page of a strike that landed and claimed nothing) so a restart takes it
+  again, a struck
   epoch (`FaultProof.strikes`, not the store's `epochStruck`, which another epoch's pausing strike also sets) proven
   again only to claim an unclaimed reward and a pair passed over for good only once the earlier proof is final, which
   is then kept by epoch, a seq kept scheduled while its epoch's strike is not final (`consider.rs`); what each transaction did read from voted state once the voted mined nonce

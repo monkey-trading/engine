@@ -161,6 +161,8 @@ async fn a_strike_left_behind_a_commitment_a_reorganisation_undid_commits_again_
     assert_eq!(commits, [0, 0], "the commitment is signed again at the nonce the reorganisation freed");
     assert!(prover.proofs.epochs[&2].reward.is_some(), "and the strike follows it");
     assert_eq!(strike_nonces(&chain), BTreeSet::from([1]), "the strike left behind lands, and no other is signed");
+    let account = prover.account.address;
+    assert!(chain.sent().iter().all(|tx| tx.to != account), "the new commitment holds the nonce below: no transfer");
     let landed = chain.landed.lock().unwrap().receipts.keys().map(|hash| hash.to_string()).collect::<BTreeSet<_>>();
     let paged = std::iter::from_fn(|| alerts.try_recv().ok()).find(|page| page["alert"] == "watch_proof_submitted");
     let named = paged.expect("the strike pages")["transaction"].clone();
@@ -188,11 +190,18 @@ async fn a_strike_left_behind_a_commitment_another_account_sent_is_followed_once
     tokio::time::advance(STUCK_AFTER + RESEND_AFTER).await;
     prover.advance(&chain, &chain.now()).await.unwrap();
     *chain.lands.lock().unwrap() = true;
+    let account = prover.account.address;
+    // With no gas estimate the providers agree on, no transfer is signed, as a floor alone could leave it refused.
+    *chain.no_estimate.lock().unwrap() = true;
+    prover.failing.clear();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert!(chain.sent().iter().all(|tx| tx.to != account), "no transfer without an estimate");
+    assert!(prover.orphaned_strike(prover.proofs.epochs[&2].proof.as_ref().unwrap()).is_some(), "the strike waits");
+    *chain.no_estimate.lock().unwrap() = false;
     prover.failing.clear();
     prover.advance(&chain, &chain.now()).await.unwrap();
     // The next poll reads the strike's nonce used.
     prover.advance(&chain, &chain.now()).await.unwrap();
-    let account = prover.account.address;
     let fills: Vec<u64> = chain.sent().iter().filter(|tx| tx.to == account).map(|tx| tx.nonce).collect();
     assert_eq!(fills, [0], "a transfer of nothing fills the nonce below the strike");
     assert_eq!(strike_nonces(&chain), BTreeSet::from([1]), "and the strike left behind lands");
@@ -211,7 +220,8 @@ async fn a_strike_left_behind_that_lands_at_its_new_commitments_block_number_is_
     *chain.lands.lock().unwrap() = false;
     let dir = scratch_dir("watch-prove-reorg-gap-same-block");
     let mut prover = prover(&dir);
-    prover.consider(&chain, &chain.now(), (2, 10), &[checkpoint(2, 10, 9), head(2, 10, 1)]).await.unwrap();
+    let artefacts = [checkpoint(2, 10, 9), head(2, 10, 1)];
+    prover.consider(&chain, &chain.now(), (2, 10), &artefacts).await.unwrap();
     prover.advance(&chain, &chain.now()).await.unwrap();
     chain.land_all();
     prover.advance(&chain, &chain.now()).await.unwrap();
@@ -238,8 +248,22 @@ async fn a_strike_left_behind_that_lands_at_its_new_commitments_block_number_is_
     // A start before the next strike lands pages the first again, as its page may have been lost with the process.
     let _restarted = super::prover(&dir);
     assert!(submitted().any(|transaction| transaction == first), "a start pages it again");
-    // Once the block number passes the commitment's, the strike is sent once more and claims the reward.
+    // Once the block number passes the commitment's, the strike sent once more would revert, so the pair is set aside
+    // with the first strike's page, which a start sends again.
     *chain.contract_number.lock().unwrap() = Some(501);
+    let strike = Bytes::from(artefact::strike_call(&artefacts[0], &artefacts[1], RECIPIENT));
+    let refusal = crate::watch::prove::artefact::NotDisputeContract { account: FAULT_PROOF }.abi_encode();
+    *chain.reverts.lock().unwrap() = Some((strike, refusal.into()));
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    assert!(prover.proofs.epochs[&2].proof.is_none(), "set aside");
+    let _restarted = super::prover(&dir);
+    assert!(submitted().any(|transaction| transaction == first), "a start pages it again from the pair set aside");
+    // Taken again, the strike is sent once more and claims the reward.
+    *chain.reverts.lock().unwrap() = None;
+    tokio::time::advance(RETRY_AFTER).await;
+    prover.failing.clear();
+    prover.consider(&chain, &chain.now(), (2, 10), &prover.aside_at(2, 10)).await.unwrap();
+    assert_eq!(prover.proofs.epochs[&2].proof.as_ref().and_then(|proof| proof.restruck), first.parse().ok());
     prover.advance(&chain, &chain.now()).await.unwrap();
     assert_eq!(strike_nonces(&chain), BTreeSet::from([1, 2]), "the one left behind and one more");
     assert!(prover.proofs.epochs[&2].reward.as_ref().is_some_and(|reward| reward.recipient == RECIPIENT));

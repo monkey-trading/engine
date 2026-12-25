@@ -76,6 +76,12 @@ struct Landed {
 /// block of its own, and a commitment, a strike and a settlement change the state they change on the chain.
 struct Fake {
     views: Mutex<BTreeMap<(Address, Bytes), Bytes>>,
+    /// Views scripted at one block number, read before those scripted at every block.
+    views_at: Mutex<BTreeMap<(Address, Bytes, u64), Bytes>>,
+    /// Each view read, by its label and the block number it was read at.
+    reads: Mutex<Vec<(&'static str, u64)>>,
+    /// Whether the providers agree on no gas estimate.
+    no_estimate: Mutex<bool>,
     balance: Mutex<U256>,
     /// The strike input whose simulation reverts, with what it reverts with.
     reverts: Mutex<Option<(Bytes, Bytes)>>,
@@ -111,6 +117,9 @@ impl Default for Fake {
     fn default() -> Self {
         Self {
             views: Mutex::new(BTreeMap::new()),
+            views_at: Mutex::new(BTreeMap::new()),
+            reads: Mutex::new(Vec::new()),
+            no_estimate: Mutex::new(false),
             balance: Mutex::new(U256::from(10u64).pow(U256::from(18u64))),
             reverts: Mutex::new(None),
             inputs: Mutex::new(Vec::new()),
@@ -143,6 +152,10 @@ impl Landed {
 impl Fake {
     fn set_view<C: SolCall>(&self, to: Address, call: C, out: Vec<u8>) {
         self.views.lock().unwrap().insert((to, call.abi_encode().into()), out.into());
+    }
+
+    fn set_view_at<C: SolCall>(&self, to: Address, call: C, number: u64, out: Vec<u8>) {
+        self.views_at.lock().unwrap().insert((to, call.abi_encode().into(), number), out.into());
     }
 
     fn sent(&self) -> Vec<Taken> {

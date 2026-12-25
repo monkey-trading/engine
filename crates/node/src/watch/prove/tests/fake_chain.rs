@@ -32,7 +32,11 @@ impl WatchChain for Fake {
         unreachable!("the prover checks no head")
     }
 
-    async fn view(&self, at: BlockRef, _: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+    async fn view(&self, at: BlockRef, label: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+        self.reads.lock().unwrap().push((label, at.number));
+        if let Some(scripted) = self.views_at.lock().unwrap().get(&(to, data.clone(), at.number)) {
+            return Ok(scripted.clone());
+        }
         if let Some(scripted) = self.views.lock().unwrap().get(&(to, data.clone())) {
             return Ok(scripted.clone());
         }
@@ -83,6 +87,10 @@ impl WatchChain for Fake {
     }
 
     async fn estimate_gas(&self, _: (Address, Address), _: Bytes) -> anyhow::Result<u64> {
+        anyhow::ensure!(
+            !*self.no_estimate.lock().unwrap(),
+            "no strict majority of the providers agrees on an estimate"
+        );
         Ok(100_000)
     }
 

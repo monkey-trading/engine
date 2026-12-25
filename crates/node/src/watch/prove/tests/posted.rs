@@ -249,16 +249,32 @@ async fn a_form_held_that_verified_under_a_pair_its_epoch_no_longer_has_is_let_g
 async fn an_epochs_pair_is_read_at_the_finalized_block_and_kept_while_the_latest_block_runs_ahead() {
     let honest = call(&EnclaveKey::test_key());
     let chain = chain(vec![(Some(store()), honest.abi_encode().into())]);
-    // The finalized block trails the latest, as it does on a live chain.
+    // The finalized block, 95, trails the latest, 100, as it does on a live chain, and epoch 2 has not begun there.
     *chain.lag.lock().unwrap() = Some(5);
+    chain.set_view_at(VAULT, signerAtEpochCall { epoch: 2 }, 95, Address::ZERO.abi_encode());
     let mut prover = prover(&scratch_dir("watch-prove-final-pair"));
     let posting = ((10, B256::repeat_byte(7)), 2);
     assert!(prover.posting(&chain, &chain.now(), &Scan::after(0), posting).await.unwrap().is_some());
-    assert!(prover.signers.final_pair(2).is_none(), "read at the latest block, which is not final, it is not kept");
+    let signer_reads = |chain: &Fake| {
+        let reads = chain.reads.lock().unwrap();
+        reads.iter().filter(|(label, _)| label.starts_with("watch_proof_signer")).map(|(_, at)| *at).collect::<Vec<_>>()
+    };
+    chain.reads.lock().unwrap().clear();
     prover.evict_stale(&chain, &chain.now()).await;
     assert!(
-        prover.signers.final_pair(2).is_some(),
-        "read at the finalized block, it is kept, so no poll reads it again"
+        signer_reads(&chain).contains(&95) && signer_reads(&chain).contains(&100),
+        "the finalized, then the latest"
     );
+    assert!(prover.signers.final_pair(2).is_none(), "not begun at the finalized block, it is not kept");
+    assert_eq!(prover.posted.len(), 1, "the latest block's pair is the one it verified under");
+    // Once the epoch has begun at the finalized block, its pair is read there and kept, and no later poll reads it.
+    chain.views_at.lock().unwrap().clear();
+    chain.reads.lock().unwrap().clear();
+    prover.evict_stale(&chain, &chain.now()).await;
+    assert!(signer_reads(&chain).iter().all(|at| *at == 95), "{:?}", signer_reads(&chain));
+    assert!(prover.signers.final_pair(2).is_some());
+    chain.reads.lock().unwrap().clear();
+    prover.evict_stale(&chain, &chain.now()).await;
+    assert!(signer_reads(&chain).is_empty(), "kept, it is not read again");
     assert_eq!(prover.posted.len(), 1);
 }

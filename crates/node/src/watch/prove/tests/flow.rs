@@ -199,6 +199,36 @@ async fn a_pair_set_aside_that_a_final_strike_leaves_nothing_to_do_is_let_go_for
 }
 
 #[tokio::test(start_paused = true)]
+async fn at_its_bound_a_pair_set_aside_stays_and_a_new_pair_that_pays_takes_only_the_place_of_one_that_pays_nothing() {
+    let mut prover = prover(&scratch_dir("watch-prove-aside-bound"));
+    let proof = |a: Signed, b: Signed| Proof {
+        seq: a.seq,
+        a,
+        b,
+        recipient: RECIPIENT,
+        fault_proof: FAULT_PROOF,
+        commitment: None,
+        committed: None,
+        stage: Stage::Planned,
+        restruck: None,
+    };
+    // A pair that pays nothing, then pairs that pay, to the bound.
+    prover.set_aside(2, &proof(checkpoint(2, 1, 9), seal(2, 1, 1))).unwrap();
+    for seq in 2..=ASIDE_HELD as u64 {
+        prover.set_aside(2, &proof(checkpoint(2, seq, 9), head(2, seq, 1))).unwrap();
+    }
+    assert_eq!(prover.aside_seqs().len(), ASIDE_HELD);
+    // Past it, a pair that pays takes the place of the one that pays nothing.
+    prover.set_aside(2, &proof(checkpoint(2, 100, 9), head(2, 100, 1))).unwrap();
+    let seqs = prover.aside_seqs();
+    assert!(!seqs.contains(&(2, 1)) && seqs.contains(&(2, 100)), "{seqs:?}");
+    // Once every pair kept pays, a new one is left to the caches that gave it, and the oldest stays.
+    prover.set_aside(2, &proof(checkpoint(2, 101, 9), head(2, 101, 1))).unwrap();
+    let seqs = prover.aside_seqs();
+    assert!(seqs.contains(&(2, 2)) && !seqs.contains(&(2, 101)), "{seqs:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_seq_whose_pair_is_set_aside_stays_scheduled_once_every_other_pair_is_proven() {
     let (chain, artefacts) = reverting();
     let mut prover = prover(&scratch_dir("watch-prove-aside-scheduled"));
