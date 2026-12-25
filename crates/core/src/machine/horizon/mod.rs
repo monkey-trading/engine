@@ -41,11 +41,11 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
 /// The most units a command's trace may take, `M_max`: 2^32, eight 16-way levels of a dispute's dissection. A
-/// `short-horizon` build, for development stacks only, takes 2^9.
-pub const TRACE_HORIZON: u64 = if cfg!(feature = "short-horizon") { 1 << 9 } else { 1 << 32 };
+/// `short-horizon` build, for development stacks only, takes 2^8.
+pub const TRACE_HORIZON: u64 = if cfg!(feature = "short-horizon") { 1 << 8 } else { 1 << 32 };
 /// The units kept back for a command's end, `R`: 2^12, past the rest of its input (256 chunks under the size cap),
-/// the refusal's event and the halt. A `short-horizon` build keeps 2^5.
-pub const TRACE_RESERVE: u64 = if cfg!(feature = "short-horizon") { 1 << 5 } else { 1 << 12 };
+/// the refusal's event and the halt. A `short-horizon` build keeps 2^4.
+pub const TRACE_RESERVE: u64 = if cfg!(feature = "short-horizon") { 1 << 4 } else { 1 << 12 };
 /// The units a deferral's check of one account a fill touched may take: its close-out of at most 256 positions, a
 /// step each, and of its bets, with the drains of their events.
 pub const TAIL_UNITS_PER_FILLED_ACCOUNT: u64 = 4_096;

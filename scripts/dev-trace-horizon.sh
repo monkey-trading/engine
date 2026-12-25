@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The dispute's horizon (protocol V115) on a node's sequencer built with `short-horizon`, whose horizon is 2^9
-# micro-steps a command with 2^5 kept for its end, under config/dev.toml's genesis, on deterministic time with
+# The dispute's horizon (protocol V115) on a node's sequencer built with `short-horizon`, whose horizon is 2^8
+# micro-steps a command with 2^4 kept for its end, under config/dev.toml's genesis, on deterministic time with
 # isolated temporary state:
 #  1. twenty clients hold BTC-USD, and a quiet price there is counted and fits the horizon;
 #  2. the node stops for 400 days; a price stamped at the end waits while the sequencer sequences ticks, each

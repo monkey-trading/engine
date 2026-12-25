@@ -863,7 +863,7 @@ jobs:
       - name: Run the short turns dev scenario
         run: ./scripts/dev-short-turns.sh
 
-  # A development build with a horizon of 2^9 micro-steps a command (`short-horizon`), a feature set apart from
+  # A development build with a horizon of 2^8 micro-steps a command (`short-horizon`), a feature set apart from
   # every other job's: a production build's refusal of it, its clippy, and its scenario on a node's sequencer.
   dev-trace-horizon:
     needs: changes

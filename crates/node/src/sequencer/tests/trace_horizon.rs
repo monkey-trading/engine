@@ -1,4 +1,4 @@
-//! The dispute's horizon on a node's sequencer, built with `short-horizon`'s 2^9 units a command, under the dev
+//! The dispute's horizon on a node's sequencer, built with `short-horizon`'s 2^8 units a command, under the dev
 //! genesis on a test clock. Clients hold BTC-USD, and a quiet price there fits the horizon. The node then stops for
 //! 400 days: the commands that catch up are deferred where their counts reach the horizon, and the sequencer
 //! sequences more `Tick`s until a price stamped at the end applies undeferred. A restart replays the log to the same
@@ -94,7 +94,7 @@ fn holder(seq: &mut Sequencer, seed: u8) {
 fn dev_scenario_a_catch_up_defers_where_its_count_reaches_the_horizon_and_a_quiet_price_fits() {
     let horizon = Horizon::RELEASE;
     assert_eq!((horizon.units, horizon.reserve), (TRACE_HORIZON, TRACE_RESERVE));
-    assert_eq!(TRACE_HORIZON, 1 << 9, "the scenario runs on the short-horizon build");
+    assert_eq!(TRACE_HORIZON, 1 << 8, "the scenario runs on the short-horizon build");
     let dir = scratch_dir("trace-horizon");
     let clock = Arc::new(TestClock::at(START));
     let mut seq = start(&dir, &clock, true);

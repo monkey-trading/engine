@@ -318,7 +318,7 @@ an index: load only the rule whose hint matches the current action.
   boundary's start (`CatchUpDeferred`), one inside its first refused naming it, any other command undone and refused
   (`TraceHorizonRefused`); `apply` counts a command only when `Engine::trace_bound` (`machine/horizon/bound.rs`)
   reaches a sixteenth of the horizon, on a copy, and runs the verdict, and `catch_up_pending` asks for `Tick`s first
-  where a deferral could fall; the `short-horizon` feature takes 2^9 for development stacks, which a `production`
+  where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
   node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
   count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
@@ -1813,8 +1813,8 @@ an index: load only the rule whose hint matches the current action.
   the promotion installed, its replacement standby key pair vouched for by its own signer pair and its written
   registration sent from its candidate's account, storing the key's blob, A's authorization reissued and paid once,
   and its log replayed across the change of signer;
-  `dev-trace-horizon.sh`, the dispute's horizon (#1876) on a node's sequencer built with `short-horizon` (2^9 units,
-  2^5 kept): clients hold BTC-USD and a quiet price there fits, the node stops for 400 days and the ticks that catch up
+  `dev-trace-horizon.sh`, the dispute's horizon (#1876) on a node's sequencer built with `short-horizon` (2^8 units,
+  2^4 kept): clients hold BTC-USD and a quiet price there fits, the node stops for 400 days and the ticks that catch up
   are deferred only where their counts reach the horizon less its reserve, a price at the end applies undeferred, and
   a restart and the log's replay reach the same root (`sequencer/tests/trace_horizon.rs`);
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
