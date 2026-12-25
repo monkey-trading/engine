@@ -45,6 +45,15 @@ fn a_catch_up_defers_at_the_boundary_its_count_reaches_the_horizon_in() {
     assert_eq!(units.events, events);
     assert_eq!(sparse.state_root(), engine.state_root());
     assert_eq!(units.restored, None, "deferred where it stood, with nothing to undo");
+    // Deferring where it stands takes up no restore point, so there is no state to give for one.
+    let mut resumed = replay(&h.log, horizon_at(at));
+    let input = CommandInput::new(tick.clone(), None);
+    let mut continuation = Continuation::init(tick.seq, tick.ts, input.commitment(), false);
+    while continuation.units() < at {
+        continuation = resumed.step(continuation, &input).expect("a unit").0;
+    }
+    let state = serde_json::to_vec(&resumed).expect("the engine encodes");
+    assert_eq!(resumed.witness_restore(&continuation, &state), Err(StepError::NoRestorePoint));
 }
 
 #[test]

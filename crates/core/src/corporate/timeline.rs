@@ -17,7 +17,7 @@ use crate::types::Millis;
 #[serde(deny_unknown_fields)]
 pub(crate) struct TimelineWalk {
     pub(crate) started: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::machine::is_zero")]
     pub(crate) walked: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) first: Option<Millis>,
@@ -229,9 +229,4 @@ impl Engine {
         self.lapse_restrictions(events);
         TimelineStep::Done(false)
     }
-}
-
-/// Whether `n` is zero, for serde.
-fn is_zero(n: &u64) -> bool {
-    *n == 0
 }

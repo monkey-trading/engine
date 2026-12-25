@@ -47,8 +47,8 @@ pub const TRACE_HORIZON: u64 = if cfg!(feature = "short-horizon") { 1 << 8 } els
 /// the refusal's event and the halt. A `short-horizon` build keeps 2^4.
 pub const TRACE_RESERVE: u64 = if cfg!(feature = "short-horizon") { 1 << 4 } else { 1 << 12 };
 /// The units a deferral's check of one account a fill touched may take: its close-out of at most 256 positions, a
-/// step each, and of its bets, with the drains of their events.
-pub const TAIL_UNITS_PER_FILLED_ACCOUNT: u64 = 4_096;
+/// step each, and of its bets, with the drains of their events. A `short-horizon` build keeps 4.
+pub const TAIL_UNITS_PER_FILLED_ACCOUNT: u64 = if cfg!(feature = "short-horizon") { 4 } else { 4_096 };
 
 /// The horizon an engine runs to: the release's, or one a test sets (`Engine::set_horizon`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,28 +57,6 @@ pub struct Horizon {
     pub units: u64,
     /// The units kept back for a command's end.
     pub reserve: u64,
-}
-
-impl Horizon {
-    /// The release's horizon.
-    pub const RELEASE: Self = Self { units: TRACE_HORIZON, reserve: TRACE_RESERVE };
-
-    /// The units at which a command returns to a restore point: the horizon less its reserve.
-    pub const fn guard_at(self) -> u64 {
-        self.units - self.reserve
-    }
-
-    /// A sixteenth of the horizon: the units past which the node warns, and the bound from which `apply` counts.
-    pub const fn near(self) -> u64 {
-        self.units >> 4
-    }
-}
-
-impl Default for Horizon {
-    /// The release's horizon.
-    fn default() -> Self {
-        Self::RELEASE
-    }
 }
 
 /// What the continuation holds for the horizon guard, from the command's first phase under `V115`.
@@ -107,14 +85,14 @@ pub(crate) struct Restore {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) filled_accounts: BTreeSet<AccountId>,
     /// The room a deferral from here keeps for checking the filled accounts (`TAIL_UNITS_PER_FILLED_ACCOUNT`).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::machine::is_zero")]
     pub(crate) tail: u64,
 }
 
 /// Where a command whose units reached the horizon less its reserve goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// Back to INIT, refused; `boundary` names a catch-up's first boundary, which reached it alone.
+    /// Back to INIT, refused; `boundary` names the first boundary of a catch-up that cannot be deferred past it.
     Refuse { boundary: Option<Millis> },
     /// Deferred at the start of the catch-up's `boundary`-th boundary, counted from one.
     Defer { boundary: u64 },
@@ -140,6 +118,28 @@ pub(crate) enum Mode {
 enum Slot {
     Init,
     Boundary,
+}
+
+impl Default for Horizon {
+    /// The release's horizon.
+    fn default() -> Self {
+        Self::RELEASE
+    }
+}
+
+impl Horizon {
+    /// The release's horizon.
+    pub const RELEASE: Self = Self { units: TRACE_HORIZON, reserve: TRACE_RESERVE };
+
+    /// The units at which a command returns to a restore point: the horizon less its reserve.
+    pub const fn guard_at(self) -> u64 {
+        self.units - self.reserve
+    }
+
+    /// A sixteenth of the horizon: the units past which the node warns, and the bound from which `apply` counts.
+    pub const fn near(self) -> u64 {
+        self.units >> 4
+    }
 }
 
 impl Restore {
@@ -188,6 +188,13 @@ impl Continuation {
         self.program.phase() == Phase::Timeline
             && self.program.locals.timeline.as_ref().is_some_and(|walk| walk.between)
             && self.stream.pending.is_empty()
+    }
+
+    /// Whether a boundary's point kept here would leave the room its deferral keeps below the horizon less its
+    /// reserve: recorded at the guard's threshold or before it, the point's return, its room and the end fit.
+    pub(crate) fn point_fits_here(&self, horizon: Horizon) -> bool {
+        let tail = (self.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
+        self.units.saturating_add(tail) <= horizon.guard_at()
     }
 
     /// Whether the next unit returns to a restore point: the guard is on and has not fired, and the units have
@@ -257,11 +264,24 @@ impl Engine {
         self.trace_units
     }
 
+    /// The fewest units at which the guard can be due: the horizon less its reserve, less the room a boundary's point
+    /// keeps when every account is one a fill touched.
+    pub(crate) fn guard_floor(&self) -> u64 {
+        let room = (self.accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
+        self.horizon.guard_at().saturating_sub(room)
+    }
+
+    /// Whether `apply` counts a command whose bound is `bound`: one that could take a sixteenth of the horizon, or
+    /// reach the fewest units the guard can be due at.
+    pub(crate) fn counts(&self, bound: u64) -> bool {
+        bound >= self.horizon.near().min(self.guard_floor())
+    }
+
     /// From `V115`, the verdict on `sequenced` when the bound says its trace could take a sixteenth of the horizon:
     /// counted unit by unit on a copy of this engine. `None` when it is not counted, or fits.
     pub(crate) fn foresee(&mut self, sequenced: &Sequenced) -> Option<Verdict> {
         self.trace_units = None;
-        if self.protocol_version < ProtocolVersion::V115 || self.trace_bound(sequenced) < self.horizon.near() {
+        if self.protocol_version < ProtocolVersion::V115 || !self.counts(self.trace_bound(sequenced)) {
             return None;
         }
         let (units, verdict) = self.count(sequenced);
@@ -322,18 +342,18 @@ impl Engine {
         if continuation.guard.as_ref().is_none_or(|guard| guard.fired) {
             return;
         }
-        let tail = (continuation.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
-        // Recorded at the guard's threshold or before it, the point's return, its room and the end fit the reserve.
-        if continuation.units.saturating_add(tail) > self.horizon.guard_at() {
+        if !continuation.point_fits_here(self.horizon) {
             return;
         }
+        let tail = (continuation.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
         let point = Restore::at(continuation, self.restore_root(mode));
         if let Some(guard) = continuation.guard.as_mut() {
             guard.boundary = Some(point);
         }
+        // While this point is the latest, the guard is due at the horizon less its reserve, less the point's room.
         let bound = continuation.units.saturating_add(self.trace_bound(input.sequenced()));
-        self.restore_states.boundary =
-            (mode == Mode::Prove && bound >= self.horizon.guard_at()).then(|| self.encode_state());
+        let due_at = self.horizon.guard_at().saturating_sub(tail);
+        self.restore_states.boundary = (mode == Mode::Prove && bound >= due_at).then(|| self.encode_state());
     }
 
     /// Keeps `state`, this engine's encoding at the restore point the next unit of `continuation` returns to, for a
@@ -343,6 +363,10 @@ impl Engine {
     /// - the next return takes up no restore point
     /// - `state` is not an engine's encoding whose root is the point's
     pub fn witness_restore(&mut self, continuation: &Continuation, state: &[u8]) -> Result<(), StepError> {
+        // At a boundary's start the next unit first keeps its point here where there is room, and returns in place.
+        if continuation.at_boundary_start() && continuation.point_fits_here(self.horizon) {
+            return Err(StepError::NoRestorePoint);
+        }
         let (point, slot) = continuation.return_point().ok_or(StepError::NoRestorePoint)?;
         let mut witness: Engine = serde_json::from_slice(state).map_err(|_| StepError::WitnessMismatch)?;
         if B256::from(witness.state_root()) != point.root {
@@ -429,11 +453,6 @@ impl Engine {
         copy.horizon = self.horizon;
         copy
     }
-}
-
-/// Whether `n` is zero, for serde.
-fn is_zero(n: &u64) -> bool {
-    *n == 0
 }
 
 #[cfg(test)]

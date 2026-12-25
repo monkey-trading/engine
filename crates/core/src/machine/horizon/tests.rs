@@ -15,6 +15,32 @@ fn the_release_horizon_keeps_its_reserve_and_warns_at_a_sixteenth() {
 }
 
 #[test]
+fn the_largest_input_leaves_room_below_the_guard_for_the_return_and_the_halt() {
+    // Input chunks, the first phase, the return, the refusal's drain and the halt.
+    let chunks = (crate::bounds::MAX_COMMAND_BYTES as u64).div_ceil(crate::machine::INPUT_CHUNK as u64);
+    assert!(chunks + 4 <= Horizon::RELEASE.guard_at(), "{chunks} chunks against {}", Horizon::RELEASE.guard_at());
+}
+
+#[test]
+fn apply_counts_from_the_fewest_units_the_guard_can_be_due_at_when_that_is_under_a_sixteenth() {
+    let horizon = Horizon { units: 1 << 20, reserve: 1 << 8 };
+    let mut engine = Engine { horizon, ..Engine::default() };
+    assert_eq!(engine.guard_floor(), horizon.guard_at());
+    assert!(!engine.counts(horizon.near() - 1) && engine.counts(horizon.near()));
+    // Enough accounts that their room, were each filled, would bring the guard under a sixteenth of the horizon.
+    let accounts = (horizon.guard_at() - horizon.near()) / TAIL_UNITS_PER_FILLED_ACCOUNT + 2;
+    for n in 0..accounts {
+        let mut key = [0u8; 20];
+        key[..8].copy_from_slice(&n.to_be_bytes());
+        engine.accounts.insert(AccountId(key), crate::account::Account::default());
+    }
+    let floor = horizon.guard_at() - accounts * TAIL_UNITS_PER_FILLED_ACCOUNT;
+    assert_eq!(engine.guard_floor(), floor);
+    assert!(floor < horizon.near());
+    assert!(!engine.counts(floor - 1) && engine.counts(floor));
+}
+
+#[test]
 fn a_boundary_point_keeps_room_for_the_filled_accounts_a_deferral_checks() {
     let horizon = Horizon { units: 1 << 20, reserve: 1 << 8 };
     let mut engine = Engine { horizon, ..Engine::default() };

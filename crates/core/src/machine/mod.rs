@@ -455,7 +455,7 @@ pub enum StepError {
 }
 
 /// Whether `n` is zero, for serde.
-fn is_zero(n: &u64) -> bool {
+pub(crate) fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 

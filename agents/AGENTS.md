@@ -316,9 +316,13 @@ an index: load only the rule whose hint matches the current action.
   the restore points (root, digest, stream, place, filled accounts) at INIT and the latest boundary's start, and a
   unit at the horizon less its reserve returning there: a catch-up past its first boundary deferred at that
   boundary's start (`CatchUpDeferred`), one inside its first refused naming it, any other command undone and refused
-  (`TraceHorizonRefused`); `apply` counts a command only when `Engine::trace_bound` (`machine/horizon/bound.rs`)
-  reaches a sixteenth of the horizon, on a copy, and runs the verdict, and `catch_up_pending` asks for `Tick`s first
-  where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
+  (`TraceHorizonRefused`); a boundary's point keeps `TAIL_UNITS_PER_FILLED_ACCOUNT` (4,096) units of room for each
+  account its deferral checks, kept only where that room is left; `apply` counts a command only when
+  `Engine::trace_bound` (`machine/horizon/bound.rs`) reaches a sixteenth of the horizon or the fewest units the guard
+  can be due at (`guard_floor`), on a copy, and runs the verdict, `Engine::step` keeps the state at a restore point
+  only where the bound says the room could run out, `Engine::witness_restore` takes it for a step on an engine
+  rebuilt from the root, held to the point's root, and `catch_up_pending` asks for `Tick`s first where a deferral
+  could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
   node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
   count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's

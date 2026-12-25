@@ -107,7 +107,7 @@ fn rekey(book: &mut Book, market: MarketId, case: &str) {
     for (first, name, mid) in [(true, "first_price", "100.0001"), (false, "second_price", "100")] {
         book.h.advance(1);
         let cmd = price_command(&book.h, market, mid, book.h.ts);
-        let (events, us) = bounded_apply(&mut book, cmd);
+        let (events, us) = bounded_apply(book, cmd);
         let fills = events.iter().filter(|e| matches!(e, Event::Fill(_))).count();
         assert_eq!(fills, 0, "no order is reached: {fills}");
         assert_eq!(held(book), resting, "the price leaves the resting book as it was");

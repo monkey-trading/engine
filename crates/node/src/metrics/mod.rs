@@ -84,6 +84,7 @@ pub struct DeliveryLabels {
 pub struct Metrics {
     registry: Registry,
     pub commands: Counter,
+    pub trace_counted: Counter,
     pub full_replays: Counter,
     pub batch_seconds: Histogram,
     pub state_root: RootMetrics,
@@ -129,6 +130,7 @@ impl Metrics {
         let mut metrics = Self {
             registry: Registry::with_prefix("engine"),
             commands: Counter::default(),
+            trace_counted: Counter::default(),
             full_replays: Counter::default(),
             // 50µs to about 1.6s.
             batch_seconds: Histogram::new(exponential_buckets(0.000_05, 2.0, 16)),
@@ -173,6 +175,12 @@ impl Metrics {
             metrics.alert_outbox_overflows.clone(),
         );
         r.register("commands", "Commands sequenced", metrics.commands.clone());
+        r.register(
+            "trace_counted",
+            "Commands the engine counted unit by unit on a copy before applying them, as their bound could reach the \
+             dispute's horizon; ordinary commands counted show the bound loosening as the state grows",
+            metrics.trace_counted.clone(),
+        );
         r.register(
             "full_replays",
             "Replays of the whole log this process ran: a start's recovery, a follower's replica, or a handover's check",

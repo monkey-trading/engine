@@ -143,6 +143,17 @@ pub fn positions_held(book: &crate::common::launch_book::Book) -> usize {
     book.h.engine.accounts().values().map(|account| account.positions.len()).sum()
 }
 
+/// Applies `cmd` to the book and times it, after holding its units, counted on a copy of the engine, to the bound
+/// from which the live path decides to count (`Engine::trace_bound`), which a mass event reaches first.
+pub fn bounded_apply(book: &mut Book, cmd: Command) -> (Vec<Event>, u128) {
+    let seq = book.h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let sequenced = Sequenced { seq, ts: book.h.ts, cmd };
+    let (bound, units) = (book.h.engine.trace_bound(&sequenced), book.h.engine.count_units(&sequenced));
+    println!("MASS trace units={units} bound={bound}");
+    assert!(units <= bound, "{units} units past the bound of {bound}");
+    timed(|| book.apply(sequenced.cmd))
+}
+
 /// A runner's scale moves the guard, and a case over it gets one more run: 3.3 s is over the unscaled 3 s
 /// guard and within it at 1.8x; a case over on both runs fails, and one over on the first only passes.
 #[cfg(test)]
@@ -187,15 +198,4 @@ mod tests {
         }));
         assert!(failed.is_err() && runs.get() == 2, "both runs over the guard fail the test after one rerun");
     }
-}
-
-/// Applies `cmd` to the book and times it, after holding its units, counted on a copy of the engine, to the bound
-/// from which the live path decides to count (`Engine::trace_bound`), which a mass event reaches first.
-pub fn bounded_apply(book: &mut Book, cmd: Command) -> (Vec<Event>, u128) {
-    let seq = book.h.engine.last_seq().map_or(0, |seq| seq + 1);
-    let sequenced = Sequenced { seq, ts: book.h.ts, cmd };
-    let (bound, units) = (book.h.engine.trace_bound(&sequenced), book.h.engine.count_units(&sequenced));
-    println!("MASS trace units={units} bound={bound}");
-    assert!(units <= bound, "{units} units past the bound of {bound}");
-    timed(|| book.apply(sequenced.cmd))
 }

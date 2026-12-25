@@ -326,8 +326,8 @@ pub enum Event {
         reason: String,
     },
     /// From `V115`, a command undone and refused because its trace reached `horizon` micro-steps less those kept for
-    /// its end (`machine::horizon`). `boundary` names the catch-up boundary that, as the command's first, reached it
-    /// alone, which no deferral moves past.
+    /// its end (`machine::horizon`). `boundary` names the first boundary of a catch-up it could not defer past that
+    /// boundary, which no later command passes either.
     TraceHorizonRefused {
         horizon: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]

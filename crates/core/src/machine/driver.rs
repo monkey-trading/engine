@@ -49,9 +49,9 @@ impl Engine {
     /// Every unit but a halted command's moves the continuation on (`units` counts them), so only a step from HALT is
     /// the identity. From `V115` a unit at which the horizon guard is due returns to a restore point (`horizon`) and
     /// says so (`UnitReport::restored`). The input is the one the continuation's I commits, so each chunk a unit
-    /// reads is proven against it; a step given one chunk proves it with `verify_chunk`. The engine's derived indexes must be the ones its
-    /// state gives, as `apply` needs them: after a decode, those `Engine::rebuild_resting` and
-    /// `Engine::restore_indexes` rebuild.
+    /// reads is proven against it; a step given one chunk proves it with `verify_chunk`. The engine's derived
+    /// indexes must be the ones its state gives, as `apply` needs them: after a decode, those
+    /// `Engine::rebuild_resting` and `Engine::restore_indexes` rebuild.
     /// Error cases:
     /// - `input` is not the command the continuation's INIT names
     /// - the continuation names a place no unit resumes from, such as a chunk past the input's last

@@ -45,7 +45,7 @@ impl Engine {
     pub(crate) fn horizon_catch_up_pending(&self, ts: Millis) -> bool {
         self.protocol_version >= ProtocolVersion::V115
             && self.boundary_before(ts)
-            && self.trace_bound(&Sequenced { seq: 0, ts, cmd: Command::Tick }) >= self.horizon.guard_at()
+            && self.trace_bound(&Sequenced { seq: 0, ts, cmd: Command::Tick }) >= self.guard_floor()
     }
 
     /// Whether a catch-up boundary falls before `ts`: a rollover, a corporate action's capture or opening, or a
@@ -65,7 +65,8 @@ impl Engine {
     }
 
     /// The members of the state a pass may visit: the accounts and each one's positions, levels, resting orders and
-    /// bets, the markouts, the markets and every keyed collection a walk takes one entry of a unit.
+    /// bets, the markouts, the markets, and the entries of each keyed collection a walk takes one of a unit. Records
+    /// kept but walked by no unit, such as every deposit receipt, are left out.
     fn members(&self) -> u64 {
         let positions: usize = match self.hot_indexes.as_ref() {
             Some(indexes) => indexes.holders.values().map(|holders| holders.len()).sum(),
@@ -80,18 +81,10 @@ impl Engine {
             self.accounts.len(),
             self.markouts.len(),
             self.period_results.len(),
-            self.entitlements.len(),
-            self.emission_ledgers.len(),
             self.corporate_actions.len(),
-            self.withdrawal_queue.len(),
-            self.withdrawal_approvals.len(),
             self.staked.len(),
-            self.distributions.len(),
             self.awards.len(),
-            self.deposits.len(),
             self.pending_deposits.len(),
-            self.held_deposits.len(),
-            self.reversed_deposits.len(),
             notes,
         ];
         (held + markets + keyed.iter().sum::<usize>()) as u64
@@ -127,11 +120,10 @@ impl Engine {
         rollovers + corporate + weekend * 2 * (span_days as u64 + 2) + 1
     }
 
-    /// The staking epochs a command stamped `ts` may close, and the epochs the senior notes may accrue to.
+    /// The staking epochs a command stamped `ts` may close, and the epochs' ends the senior notes may accrue to.
     fn epochs_by(&self, ts: Millis) -> u64 {
         let staking =
             self.staking.as_ref().map_or(0, |staking| staking.config.epochs_elapsed(ts).saturating_sub(staking.epoch));
-        let notes = if self.notes.is_some() { MAX_NOTE_EPOCHS_PER_COMMAND } else { 0 };
-        staking + notes
+        staking + self.note_epochs_behind(ts).min(MAX_NOTE_EPOCHS_PER_COMMAND)
     }
 }

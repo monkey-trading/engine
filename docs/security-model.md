@@ -580,36 +580,45 @@ the remaining-state leaf and every market's leaves; at every cap at once that is
 peaks leave its leaf, which the dispute's step budget has yet to be measured against.
 
 A dispute narrows a disagreement to one instruction, and then to one micro-step of it. A micro-step is one bounded
-unit of the engine's work on an instruction, such as one account of a walk over every account. Each round of a
-dispute splits a range 16 ways, and eight rounds reach one micro-step. Every instruction's trace must therefore fit
-2^32 micro-steps, which is the dispute's horizon.
+unit of the engine's work on an instruction, such as the work for one account when an instruction processes every
+account. Each round of a dispute splits a range 16 ways, and eight rounds reach one micro-step. Every instruction's
+trace must therefore fit 2^32 micro-steps, which is the dispute's horizon.
 
-The engine keeps the last 4,096 micro-steps of the horizon for an instruction's end. An instruction that reaches the
-rest returns to a restore point, which holds the state root and the event stream as they stood there. Every
-instruction has a restore point at its start. A catch-up processes the rollovers and other boundaries missed since
-the last instruction, and it also has a restore point at the start of each boundary after its first.
+The engine keeps the last 4,096 micro-steps of the horizon for an instruction's end. A check in the engine, called the
+guard, watches how many micro-steps an instruction has taken. When an instruction reaches 2^32 less 4,096
+micro-steps, the guard returns it to a restore point. A restore point holds the state root and the event stream as
+they stood at that point.
 
-A catch-up that reaches the limit after its first boundary returns to the start of the boundary in which it reached
-the limit. When it reached the limit after its last boundary, it returns to the start of that last boundary. The
-engine defers the instruction there, and the next tick continues from that boundary. A deferral checks for close-out
-the accounts whose orders filled in the earlier boundaries, so a boundary's restore point keeps room for that check:
-4,096 micro-steps for each such account.
+Every instruction has a restore point at its start. A catch-up processes the rollovers, weekend closures and corporate
+actions that fell due since the last instruction, each of which is a boundary. A tick is the instruction the trading
+server sequences on its own to catch up. A catch-up can also keep a restore point at the start of each boundary
+after its first.
 
-A catch-up that reaches the limit inside its first boundary is never deferred, because no later instruction could
-pass that boundary. The engine undoes and rejects it. A catch-up of one boundary that reaches the limit after that
-boundary is rejected in the same way. Any other instruction that reaches the limit is undone and rejected as
-`trace_horizon_refused`, and it takes only its sequence number.
+A deferral checks for close-out the accounts whose orders filled in the earlier boundaries. A boundary's restore
+point therefore keeps 4,096 micro-steps of room for each such account. The engine keeps the point only where the
+micro-steps taken so far leave that room below the guard's limit. While the point is the latest, the guard returns
+the instruction that much earlier.
 
-The trading server stops sequencing under Critical `trace_horizon_stalled` when it rejects a catch-up inside its
-first boundary, or rejects a tick for any reason, because every later instruction would meet the same work first. It
-still seals and checkpoints the log it wrote, so a release that raises the horizon can take it over. With rotation on,
-a stall walks through the rotation set, as the known limits below describe.
+A catch-up that reaches the limit after its first boundary returns to its latest boundary's restore point. The engine
+defers the instruction there, and the next tick continues from that boundary. A catch-up that kept no boundary's
+restore point is never deferred, because no later instruction could pass its first boundary. The engine undoes and
+rejects that catch-up, and the rejection names its first boundary.
 
-The trading server counts an instruction's micro-steps only when a bound from its full state reaches a sixteenth of
-the horizon. It then counts the instruction on a copy of the engine before it applies it. The bound therefore decides
-what an instruction costs to apply, and never its outcome. The guard counts the micro-steps into which the engine's
-code divides an instruction, so a change to that division moves where an instruction near the horizon stops. A log
-before protocol `V115` has no guard.
+A catch-up of one boundary that reaches the limit after that boundary is undone and rejected without naming it. Any
+other instruction that reaches the limit is also undone and rejected as `trace_horizon_refused`. A rejected
+instruction changes nothing but the sequence number it takes.
+
+The trading server stops sequencing under Critical `trace_horizon_stalled` in two cases. The first is a rejection that
+names a catch-up's first boundary. The second is any rejected tick. In both cases every later instruction would meet
+the same work first. The trading server still seals and checkpoints the log it wrote, so a release that raises the
+horizon can take it over. With rotation on, a stall walks through the rotation set, as the known limits below
+describe.
+
+The trading server counts an instruction's micro-steps only when a bound from its full state could reach the guard's
+limit, or a sixteenth of the horizon. It then counts the instruction on a copy of the engine before it applies it.
+The bound therefore decides what an instruction costs to apply, and never its outcome. The guard counts the
+micro-steps into which the engine's code divides an instruction. A change to that division therefore moves where an
+instruction near the horizon stops. Only an instruction under protocol `V115` or later meets the guard.
 
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log

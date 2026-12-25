@@ -1,7 +1,8 @@
 //! The dispute's horizon on the sequencer (`engine_core::machine::horizon`): Warning `trace_horizon_near` for a
 //! command that took a sixteenth of it, Critical `trace_horizon_refused` for a command the engine undid and refused
-//! at it, and Critical `trace_horizon_stalled` for a catch-up no later command moves past, a first boundary that
-//! alone reached it or a `Tick` refused at it, at which sequencing halts until a release raises the horizon.
+//! at it, and Critical `trace_horizon_stalled` for a catch-up no later command moves past, one the guard could not
+//! defer past its first boundary or a `Tick` refused at it, at which sequencing halts until a release raises the
+//! horizon.
 
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
@@ -19,6 +20,9 @@ impl Sequencer {
     /// catch-up: the command is logged, and nothing after it is stamped before a restart.
     pub(in crate::sequencer) fn note_trace(&mut self, sequenced: &Sequenced, events: &[Event]) {
         let horizon = self.engine.horizon();
+        if self.engine.trace_units().is_some() {
+            self.metrics.trace_counted.inc();
+        }
         if let Some(units) = self.engine.trace_units().filter(|units| *units >= horizon.near()) {
             warn!(
                 alert = "trace_horizon_near",
@@ -55,8 +59,8 @@ impl Sequencer {
              raises the horizon",
             sequenced.seq,
             horizon.units,
-            boundary.map_or("before its catch-up could defer".to_owned(), |at| format!(
-                "in the catch-up boundary at {at} alone"
+            boundary.map_or("as a tick".to_owned(), |at| format!(
+                "in a catch-up it could not defer past its first boundary, at {at}"
             ))
         );
     }

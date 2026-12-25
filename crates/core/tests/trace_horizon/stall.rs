@@ -6,7 +6,7 @@
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::machine::Horizon;
+use engine_core::machine::{CommandInput, Continuation, Horizon, StepError};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{Millis, Side};
 
@@ -61,6 +61,9 @@ fn inside_a_later_boundary_the_catch_up_returns_to_its_start_and_the_rest_finish
     assert_eq!(stepped.events, events);
     assert!(stepped.restored.is_some(), "the sparse execution returned to the gap's start");
     assert_eq!(sparse.state_root(), engine.state_root());
+    // A step resumed on an engine rebuilt from the state alone takes the gap's start from outside.
+    let (start, _) = boundaries[index];
+    assert_eq!(resumed_from_witness(&h.log, &tick, horizon, start, at), sparse.state_root());
     // The next Tick, under a horizon it fits, takes the gap's start first and closes every client out, as the
     // unguarded walk does.
     let mut unguarded = replay(&h.log, Horizon::RELEASE);
@@ -97,6 +100,33 @@ fn inside_boundary(log: &[Sequenced], tick: &Sequenced, index: usize) -> u64 {
     let after = start as usize + 1;
     assert!(trace[after].1, "the boundary's events stream across units: {:?}", &trace[start as usize..after + 1]);
     after as u64
+}
+
+/// The root after `tick` on an engine at `horizon` stepped to `at` units, then rebuilt from its encoding, which keeps
+/// no restore state, and given the state it held at `start` units, the boundary's start it returns to.
+fn resumed_from_witness(log: &[Sequenced], tick: &Sequenced, horizon: Horizon, start: u64, at: u64) -> [u8; 32] {
+    let mut engine = replay(log, horizon);
+    let input = CommandInput::new(tick.clone(), None);
+    let mut continuation = Continuation::init(tick.seq, tick.ts, input.commitment(), false);
+    let mut witness = None;
+    while continuation.units() < at {
+        if continuation.units() == start {
+            witness = Some(serde_json::to_vec(&engine).expect("the engine encodes"));
+        }
+        continuation = engine.step(continuation, &input).expect("a unit").0;
+    }
+    let mut rebuilt: Engine = serde_json::from_slice(&serde_json::to_vec(&engine).unwrap()).unwrap();
+    rebuilt.rebuild_resting();
+    rebuilt.restore_indexes();
+    rebuilt.set_horizon(horizon);
+    assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
+    rebuilt.witness_restore(&continuation, &witness.expect("stepped past the start")).expect("the start's state");
+    let (mut continuation, report) = rebuilt.step(continuation, &input).expect("the return");
+    assert!(report.restored.is_some());
+    while continuation.halted().is_none() {
+        continuation = rebuilt.step(continuation, &input).expect("a unit").0;
+    }
+    rebuilt.state_root()
 }
 
 /// The boundary a deferral names.
