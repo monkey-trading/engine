@@ -1,7 +1,7 @@
 //! An activation as the steps of its migration (`MigrationStep`). The latest reference log activates every version in
 //! turn over its session's state; each activation replays unit by unit to the whole replay's events, roots and entry
 //! digests, and every step that walks a population takes one member a unit. A continuation naming a migration no unit
-//! resumes from is refused.
+//! resumes from is refused, and so is one whose walks still to run read launch bands a market lacks.
 
 mod common;
 
@@ -11,50 +11,13 @@ use std::path::Path;
 
 use common::micro::{entry_digest, step_through};
 use common::reference::ReferenceEntry;
+use common::walks::assert_walks;
 use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::machine::{CommandInput, Continuation, MigrationStep, StepError};
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
-
-/// Each step that walks a population, the version whose activation runs it and the collection it walks, by its place
-/// in the engine's encoding. The walks over the derived receipt indexes, `V38`'s and `V77`'s first, are left out, as
-/// nothing encodes them.
-const WALKS: [(MigrationStep, ProtocolVersion, &str); 28] = {
-    use MigrationStep as S;
-    use ProtocolVersion as V;
-    [
-        (S::TerminalHolds, V::V26, "/deposits"),
-        (S::TerminalConflicts, V::V26, "/deposits"),
-        (S::StakedTotal, V::V90, "/staked"),
-        (S::QueuedMarkouts, V::V11, "/markouts"),
-        (S::SessionQuotes, V::V21, "/markets"),
-        (S::DivergenceShares, V::V13, "/markets"),
-        (S::WithdrawalCash, V::V22, "/accounts"),
-        (S::IntroductionBudgets, V::V42, "/session_keys"),
-        (S::StressFloors, V::V46, "/markets"),
-        (S::StressLevels, V::V46, "/markets"),
-        (S::ExitHolds, V::V77, "/held_deposits"),
-        (S::PendingRecords, V::V91, "/pending_deposits"),
-        (S::HeldRecords, V::V91, "/held_deposits"),
-        (S::LaunchBands, V::V52, "/markets"),
-        (S::ScoreMarkouts, V::V54, "/markouts"),
-        (S::MarkoutFloors, V::V54, "/markets"),
-        (S::ToxicityScores, V::V54, "/accounts"),
-        (S::BoundListings, V::V58, "/operator_bounds/proposed_listings"),
-        (S::MarkoutIntervals, V::V63, "/markout_spreads"),
-        (S::HoldClocks, V::V55, "/accounts"),
-        (S::OpeningLots, V::V59, "/accounts"),
-        (S::WeekendCloses, V::V60, "/markets"),
-        (S::PriceRuleBounds, V::V76, "/markets"),
-        (S::LevelDistances, V::V79, "/markets"),
-        (S::LevelListings, V::V79, "/operator_bounds/proposed_listings"),
-        (S::GuaranteedStops, V::V97, "/markets"),
-        (S::OwnerStanding, V::V98, "/sub_accounts"),
-        (S::KnockOuts, V::V103, "/markets"),
-    ]
-};
 
 /// Every activation of the latest reference log replays unit by unit, each unit resumed from the continuation's
 /// encoding on an engine whose transient fields were dropped and rebuilt, to the whole replay's events, root and entry
@@ -82,16 +45,15 @@ fn every_activation_walks_its_populations_one_member_a_unit() {
         if !events.contains(&Event::AdminApplied) {
             continue;
         }
-        for (step, units) in by_step {
-            assert!(WALKS.iter().any(|(walk, _, _)| walk == step) || is_uncounted_walk(*step), "seq {seq}: {step:?}");
-            *walked.entry(*step).or_default() += units;
-        }
-        for (step, version, collection) in WALKS {
-            let crossed = from < version && to >= version;
-            let staking = step != MigrationStep::StakedTotal || !before["staking"].is_null();
-            let expected = if crossed && staking { entries(before.pointer(collection)) } else { 0 };
-            assert_eq!(by_step.get(&step).copied().unwrap_or(0), expected, "seq {seq}: {step:?} over {collection}");
-        }
+        let staking = !before["staking"].is_null();
+        assert_walks(
+            by_step,
+            (from, to),
+            staking,
+            |collection| entries(before.pointer(collection)),
+            &format!("seq {seq}"),
+        );
+        by_step.iter().for_each(|(step, units)| *walked.entry(*step).or_default() += units);
     }
     // The session populates the walks that matter most: the accounts, the markets and the session keys.
     for step in [MigrationStep::WithdrawalCash, MigrationStep::IntroductionBudgets, MigrationStep::LaunchBands] {
@@ -151,7 +113,7 @@ fn a_continuation_naming_a_migration_no_unit_resumes_from_is_refused() {
         edit(&mut value);
         Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
     };
-    let cases: [Edit<'_>; 9] = [
+    let cases: [Edit<'_>; 12] = [
         ("a migration in a phase its command does not apply it in", &|value| {
             value["program"]["frames"][0]["phase"] = "early".into();
         }),
@@ -178,6 +140,15 @@ fn a_continuation_naming_a_migration_no_unit_resumes_from_is_refused() {
         }),
         ("a walk the activation does not run", &|value| {
             value["migration"] = serde_json::json!({ "from": "v21", "to": "v22", "step": "hold_clocks" });
+        }),
+        ("an overdue epoch close noted for an activation that closes none", &|value| {
+            value["program"]["locals"]["staking_activation"] = true.into();
+        }),
+        ("held transactions carried outside the walks that read them", &|value| {
+            value["migration"]["carried"]["held"] = serde_json::json!(["0x01"]);
+        }),
+        ("a stake total carried by an activation that does not cross V90", &|value| {
+            value["migration"]["carried"]["staked_total"] = 1.into();
         }),
     ];
     for (case, edit) in cases {
@@ -225,6 +196,64 @@ fn the_v115_activation_starts_the_sessions_refresh_where_none_has() {
     }
 }
 
+/// A forged continuation of an activation from `V51` to `V76` that resumes at the end of `V60`'s walk of the markets,
+/// skipping `V52`'s, which writes the launch bands `V76`'s walk reads, is refused before it changes anything. It is the
+/// reference log's `V52` activation stopped inside its walk of the markets, given the commitment and the migration of
+/// the later activation.
+#[test]
+fn a_continuation_that_skipped_the_launch_bands_walk_is_refused() {
+    let (mut engine, sequenced) = before_activation(ProtocolVersion::V52);
+    let input = CommandInput::new(sequenced.clone(), None);
+    let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
+    while continuation.migration_step() != Some(MigrationStep::LaunchBands) {
+        assert!(continuation.halted().is_none(), "the activation reaches its walk of the markets");
+        continuation = engine.step(continuation, &input).expect("a unit").0;
+    }
+    let later = Sequenced {
+        cmd: Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V76 }),
+        ..sequenced.clone()
+    };
+    let later_input = CommandInput::new(later, None);
+    let last = *engine.markets().keys().last().expect("the session lists markets");
+    let mut forged = serde_json::to_value(&continuation).unwrap();
+    forged["input"] = serde_json::to_value(later_input.commitment()).unwrap();
+    forged["read"] = later_input.chunks().into();
+    forged["migration"] =
+        serde_json::json!({ "from": "v51", "to": "v76", "step": "weekend_closes", "member": { "market": last } });
+    let forged = Continuation::decode(&serde_json::to_vec(&forged).unwrap()).expect("it decodes");
+    let root = engine.state_root();
+    assert_eq!(engine.step(forged, &later_input).map(|(_, report)| report), Err(StepError::Malformed));
+    assert_eq!(engine.state_root(), root, "the refusal changes nothing");
+    engine.step(continuation, &input).expect("the walk's next unit");
+}
+
+/// `V90`'s activation over stakes whose total passes half the `u128` range replays unit by unit to the whole replay's
+/// events, root and entry digest, each unit of its walk carrying the total so far: the reference log's, with one stake
+/// raised to 2^127.
+#[test]
+fn a_stake_total_past_half_the_range_resumes_unit_by_unit() {
+    let (engine, sequenced) = before_activation(ProtocolVersion::V90);
+    let mut value = encoded(&engine);
+    assert!(!value["staking"].is_null(), "the session initialised staking");
+    let staked = value["staked"].as_object_mut().expect("the session mirrored stakes");
+    let first = staked.keys().next().expect("a stake").clone();
+    staked[&first] = (1u128 << 127).to_string().into();
+    let stakes = staked.len() as u64;
+    let decode = || {
+        let mut engine: Engine = serde_json::from_value(value.clone()).expect("an engine decodes");
+        engine.restore_indexes();
+        engine
+    };
+    let (mut whole, mut stepped) = (decode(), decode());
+    let events = whole.apply(&sequenced).expect("in sequence");
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    let units = step_through(&mut stepped, &sequenced, None, true, true);
+    assert_eq!(units.events, events);
+    assert_eq!(stepped.state_root(), whole.state_root());
+    assert_eq!(units.digest, entry_digest(&sequenced, &events, None, true));
+    assert_eq!(units.migration_units.get(&MigrationStep::StakedTotal).copied(), Some(stakes));
+}
+
 // ── Helpers ──
 
 /// The engine the latest reference log leaves right before it activates `version`, and that activation.
@@ -255,12 +284,6 @@ fn activation(cmd: &Command) -> Option<ProtocolVersion> {
         }
         _ => None,
     }
-}
-
-/// Whether `step` walks what `WALKS` leaves out: the credited references, which only an activation starting deposit
-/// finality outside the custody finality activation walks, and the derived receipt indexes.
-fn is_uncounted_walk(step: MigrationStep) -> bool {
-    matches!(step, MigrationStep::LegacyCredits | MigrationStep::DuplicateReceipts | MigrationStep::ExitCredits)
 }
 
 /// Whether `cmd` is an admin command, signed or not or as a vote applies it.

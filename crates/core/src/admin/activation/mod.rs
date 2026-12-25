@@ -14,7 +14,6 @@ mod steps;
 pub use steps::MigrationStep;
 
 use std::collections::BTreeSet;
-use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
@@ -129,11 +128,26 @@ impl Migration {
         }
     }
 
+    /// Whether the market walk at `step` is still to take `market`: a walk at a later step, or this one's past its
+    /// cursor.
+    fn takes(&self, step: MigrationStep, market: MarketId) -> bool {
+        self.step < step || (self.step == step && self.market().is_none_or(|last| market > *last))
+    }
+
+    /// Whether a walk still to run reads `market`'s launch bands, as `V76`'s price rule bounds and `V97`'s
+    /// guaranteed stops take them, and `V52`'s walk does not write them first.
+    fn needs_bands(&self, market: MarketId) -> bool {
+        let reads = |step, version| self.crosses(version) && self.takes(step, market);
+        let reads = reads(MigrationStep::PriceRuleBounds, ProtocolVersion::V76)
+            || reads(MigrationStep::GuaranteedStops, ProtocolVersion::V97);
+        reads && !(self.crosses(ProtocolVersion::V52) && self.takes(MigrationStep::LaunchBands, market))
+    }
+
     /// Whether a unit can resume this migration of `sequenced`, at `phase` with `staking_activation` noted: the
     /// activation the command names, to a later version, in the phase it applies in, noted as closing the overdue
     /// epoch after it exactly when it does, inside a walk the activation runs, as every unit but the last ends, with
-    /// the walk's cursor of its kind and each carried value only while a step that reads it is still to run and far
-    /// from overflow.
+    /// the walk's cursor of its kind and each carried value only from an activation that crosses its version, while a
+    /// step that reads it is still to run, and, for a sum a later step adds to, far from overflow.
     pub(crate) fn fits(&self, phase: Phase, sequenced: &Sequenced, staking_activation: bool) -> bool {
         use MigrationStep as S;
         let Some(admin) = activation_command(&sequenced.cmd) else { return false };
@@ -161,9 +175,8 @@ impl Migration {
             && carried.distribution_cash.is_none_or(|cash| {
                 self.crosses(ProtocolVersion::V31) && within(S::RatesAndTotals) && far_from_overflow(cash)
             })
-            && carried.staked_total.is_none_or(|total| {
-                (S::StakedTotal..=S::RatesAndTotals).contains(&self.step) && total <= u128::MAX / 2
-            })
+            && (carried.staked_total.is_none()
+                || self.crosses(ProtocolVersion::V90) && (S::StakedTotal..=S::RatesAndTotals).contains(&self.step))
             && (carried.widest.is_none() || self.step == S::DivergenceShares)
             && carried.withdrawal_cash.is_none_or(|sum| self.step == S::WithdrawalCash && far_from_overflow(sum));
         named == self.to
@@ -183,15 +196,14 @@ impl crate::machine::Continuation {
 }
 
 impl Engine {
-    /// Whether this engine's state is one `migration` can be under way over: from the version in force, and in a
-    /// walk that reads the launch bands `V52`'s activation writes, with the next market's written, as the unit reads
-    /// it, so a continuation that skipped that walk is refused before it reads a market with none.
+    /// Whether this engine's state is one `migration` can be under way over: from the version in force, with the
+    /// launch bands written of every listed market a walk still to run reads them of, unless `V52`'s walk still to run
+    /// writes them first, so a continuation that skipped that walk, or part of it, is refused before a unit reads a
+    /// market with none. The listed markets are in every unit's witness.
     pub(crate) fn admits_migration(&self, migration: &Migration) -> bool {
-        let reads_bands = matches!(migration.step, MigrationStep::PriceRuleBounds | MigrationStep::GuaranteedStops);
-        let after = migration.market().map_or(Bound::Unbounded, Bound::Excluded);
-        let next = (*self.markets).range((after, Bound::Unbounded)).next().map(|(id, _)| id);
+        let banded = |id: &MarketId| self.operator_bounds.launch_bands.contains_key(id);
         migration.from == self.protocol_version
-            && (!reads_bands || next.is_none_or(|id| self.operator_bounds.launch_bands.contains_key(id)))
+            && (*self.markets).keys().all(|id| !migration.needs_bands(*id) || banded(id))
     }
 
     /// Starts the activation to `to` from the version in force: its checks and migrations run as the steps of a

@@ -51,9 +51,13 @@ The rules are versioned. A log activates each protocol version at a recorded seq
 each command applies under the version in force at that point. An old log therefore replays under
 the rules that applied when it was written. [`src/protocol/versions.rs`](src/protocol/versions.rs)
 lists every version with a summary of its changes. Activating a version can also change state that
-already exists, such as every account or every market. `Engine::step` goes through each such
-collection one record per unit: one account, one market, or one entry of another collection. A
-replay dispute over an activation can therefore be narrowed to a single record.
+already exists, such as every account or every market. `Engine::step` runs an activation in units,
+and each pass over such a collection takes one record per unit: one account, one market, or one
+entry of another collection. Three steps run as one unit each: the checks before the change, which
+read every listed market; the lock of the legacy deposits a custody finality activation lists; and
+the final step, which puts the version in force and rebuilds the derived indexes. A replay dispute
+over an activation can therefore be narrowed to one unit, which is one record unless it is one of
+those three steps.
 
 Clients sign each request under an EIP-712 domain bound to the chain and the vault, with the
 account's next nonce and an expiry no more than five minutes ahead. The `sign_request` example signs
