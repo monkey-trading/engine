@@ -315,6 +315,11 @@ case_ pull_request "$core_tests short_turns" crates/core/tests/short_turns.rs
 # A test binary whose ignored case a scenario script runs runs that scenario, with the files it takes by `#[path]`.
 each pull_request "$core_tests scenario_tests" crates/core/tests/micro_steps.rs crates/core/tests/micro_steps/mass.rs \
   crates/core/tests/withdrawals/setup.rs
+# The activation steps: the node test its scenario runs by name runs that scenario; engine-core's test binary of the
+# same name, which a `test-core` group runs, its lane alone; the migrations' benchmark the scenarios on deterministic time.
+case_ pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/micro_steps/activation_steps.rs
+case_ pull_request "$core_tests" crates/core/tests/activation_steps.rs
+case_ pull_request "$core_tests scenario_tests" crates/core/tests/mass_events_benchmark/migrations.rs
 case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify-wasm/src/lib.rs
 packages pull_request "engine-verify-wasm" "engine-verify-wasm" crates/verify-wasm/src/lib.rs
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/src/Vault.sol

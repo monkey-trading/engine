@@ -1040,6 +1040,7 @@ paths = [
   "scripts/dev-snapshot-start.sh", "scripts/dev-archive-read.sh", "scripts/dev-snapshot-archive.sh",
   "scripts/dev-log-tail.sh", "scripts/dev-log-window.sh", "scripts/dev-senior-notes.sh", "scripts/dev-flow-report.sh",
   "scripts/dev-hybrid-tls.sh", "scripts/dev-micro-steps.sh", "scripts/dev-witness.sh",
+  "scripts/dev-activation-steps.sh",
 ]
 areas = ["scenario_tests"]
 
