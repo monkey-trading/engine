@@ -182,7 +182,9 @@ pub fn honest_lists(engine: &Engine, now: Millis, reads: &UnitReads) -> (Vec<Lis
                 } else {
                     point(&mut keep, read.collection, key);
                     let walked = matches!(mode, ReadMode::First | ReadMode::Last | ReadMode::Iteration);
-                    if walked && classes.contains(&Class::CountedWalk) {
+                    // A group's read names its group, no leaf, and lists nothing (`Class::CountedGroup`).
+                    let names_leaf = crate::witness::reads::leaf_key(read.collection, key).is_some();
+                    if walked && names_leaf && classes.contains(&Class::CountedWalk) {
                         keys.insert((read.collection.to_owned(), key.clone()));
                     }
                 }
@@ -251,8 +253,9 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "credited_refs" => keep.credited_refs.extend(text()),
         "staking_refs" => keep.staking_refs.extend(text()),
         "corporate_refs" => keep.corporate_refs.extend(text()),
-        // A group's read names the corporate action, whose holders are then given whole; a read by key names a holding
-        // that a capture or the activation's split writes, or a removal takes, whose leaf the part reaches.
+        // A group's read names the corporate action, whose holders are then given whole; a read by key, or a walk's
+        // step, names a holding that a capture or the activation's split writes, a walk reaches or a removal takes,
+        // whose leaf the part reaches and which the witness gives when it is held.
         "corporate_holdings" => match serde_json::from_str::<(String, AccountId)>(key) {
             Ok(holding) => {
                 keep.holding_keys.insert(holding);

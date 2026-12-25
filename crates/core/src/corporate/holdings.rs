@@ -49,7 +49,7 @@ impl Engine {
     }
 
     /// Whether the engine holds all of action `id`'s holders that have leaves of their own, as its leaf counts them,
-    /// for a step, whose unit may read only an action whose holders the witness gives whole (`witness`).
+    /// for a step's witness, which gives an action's holders whole for a read of them as a group (`witness`).
     fn holders_given(&self, id: &str) -> bool {
         (*self.corporate_holdings).range(holdings_of(id)).count() as u64 == self.holders_in_leaves(id)
     }

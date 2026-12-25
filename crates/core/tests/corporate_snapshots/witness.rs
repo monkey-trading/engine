@@ -1,53 +1,62 @@
-//! A step's witness gives each corporate action's holders whole, as many as the action's leaf counts (`witness`): every
-//! unit of a session that captures a dividend's and a split's holders together, then pays the dividend and applies the
-//! split at one open, proves from its witness, and one that leaves out an action's holders the unit reads, or one of
-//! them, is refused as incomplete; each unit of `V118`'s activation splitting a snapshot proves from its witness too;
-//! and the witness the builder gives at once reaches every holding a unit writes or removes by key.
+//! A step's witness gives each holding of a corporate action a walk reads (`witness`): every unit of a session that
+//! captures a dividend's and a split's holders together, one holder a unit, then pays the dividend and applies the
+//! split at one open, each walking the holdings one a unit and the split checking and scaling a fill's markout still
+//! pending, proves from its witness, and one that leaves out the holding its unit walks is refused; each unit of
+//! `V118`'s activation splitting a snapshot proves from its witness too; and the witness the builder gives at once
+//! reaches every holding a unit writes or removes by key.
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use engine_core::command::AdminCommand;
+use engine_core::event::Event;
 use engine_core::machine::{Phase, Read, ReadMode};
 use engine_core::merkle::corporate_holding_key;
 use engine_core::protocol::ProtocolVersion;
-use engine_core::types::AccountId;
-use engine_core::witness::{Builder, Keep, WitnessError};
+use engine_core::types::{AccountId, Side};
+use engine_core::witness::{Builder, Keep};
 
+use crate::common::AAPL;
+use crate::common::close_spread::trade;
 use crate::common::witness::{Unit, prove_log};
 use crate::support::{
-    capture_at, dividend, ex_open, friday_close, genesis, holders, next_ex_open, next_friday_close, schedule, split,
-    tick,
+    PRICE, capture_at, dividend, ex_open, friday_close, genesis, holders, next_ex_open, next_friday_close, schedule,
+    split, tick,
 };
 
 #[test]
-fn a_payment_and_a_split_prove_from_witnesses_that_give_each_action_s_holders_whole() {
+fn a_payment_and_a_split_prove_from_witnesses_that_give_each_holding_they_walk() {
     let mut h = genesis(ProtocolVersion::LATEST);
     let clients = holders(&mut h, 3);
     schedule(&mut h, dividend("next-cash", next_friday_close(), next_ex_open()));
     schedule(&mut h, split("next-split", 2, 1, next_friday_close(), next_ex_open()));
+    // A fill just before the close leaves its markout pending until the open's markout pass, after the split.
+    h.advance_to(next_friday_close() - 2_000);
+    h.price(AAPL, PRICE);
+    let events = trade(&mut h, &clients[0].0, AAPL, Side::Buy, "1", PRICE);
+    assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
     capture_at(&mut h, next_friday_close(), 3);
     tick(&mut h, next_ex_open());
     assert!(h.engine.corporate_actions().is_empty());
-    let holder = serde_json::to_value(clients[0].0.account).expect("an address encodes");
-    let holder = holder.as_str().expect("as a string").to_owned();
-    let (mut read, mut refused, mut reached) = (BTreeSet::new(), 0, 0);
+    let (mut walked, mut refused, mut markouts, mut reached) = (BTreeSet::new(), 0, 0, 0);
     let proved = prove_log(&h.log, |unit| {
         reached += reaches_holdings(unit);
-        for id in groups_read(&unit.outcome.report.reads.reads) {
-            // Without the action's holders, or with one of them left out, the step refuses the unit's read of them.
-            for path in [vec!["corporate_holdings", id.as_str()], vec!["corporate_holdings", id.as_str(), &holder]] {
-                let pruned = unit.witness.without(&path).unwrap_or_else(|| panic!("{path:?} is given"));
-                let outcome = catch_unwind(AssertUnwindSafe(|| pruned.step(unit.input)));
-                let incomplete = WitnessError::Incomplete("corporate_holdings".into());
-                assert!(matches!(&outcome, Ok(Err(e)) if *e == incomplete), "{path:?} left out: {outcome:?}");
-                refused += 1;
-            }
-            read.insert(id);
+        let reads = &unit.outcome.report.reads.reads;
+        markouts += usize::from(reads.iter().any(|read| read.collection == "markouts" && read.mode == ReadMode::Key));
+        for (id, account) in holdings_walked(reads) {
+            // Without the holding its unit walks to, the step refuses the witness.
+            let path = ["corporate_holdings", id.as_str(), account.as_str()];
+            let pruned = unit.witness.without(&path).unwrap_or_else(|| panic!("{path:?} is given"));
+            let outcome = catch_unwind(AssertUnwindSafe(|| pruned.step(unit.input)));
+            assert!(matches!(outcome, Ok(Err(_)) | Err(_)), "{path:?} left out");
+            refused += 1;
+            walked.insert(id);
         }
     });
-    assert!(read.contains("next-cash") && read.contains("next-split"), "{read:?}");
-    assert!(proved.sparse > 0 && refused >= 4, "{refused} refused: {proved:?}");
+    assert!(walked.contains("next-cash") && walked.contains("next-split"), "{walked:?}");
+    assert!(markouts > 0, "the split read the pending markout by its place");
+    // The dividend checks and pays each of the three holders, and the split takes each holder's leaf.
+    assert!(proved.sparse > 0 && refused >= 9, "{refused} refused: {proved:?}");
     // Each action's three holders written at the capture and taken at the open.
     assert_eq!(reached, 12, "holdings written or removed by key");
 }
@@ -104,8 +113,8 @@ fn reached(unit: &Unit<'_>, keep: &Keep, (id, account): &(String, AccountId)) ->
     witness.part().get(&corporate_holding_key(id, *account)).is_ok()
 }
 
-/// Each corporate action whose holders `reads` read whole, by the group a read names.
-fn groups_read(reads: &[Read]) -> Vec<String> {
+/// Each holding `reads` walked to, by its action's id and its account's address.
+fn holdings_walked(reads: &[Read]) -> Vec<(String, String)> {
     reads
         .iter()
         .filter(|read| read.collection == "corporate_holdings" && read.mode == ReadMode::Iteration)

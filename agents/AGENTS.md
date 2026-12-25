@@ -359,9 +359,9 @@ an index: load only the rule whose hint matches the current action.
   (`tests/micro_steps.rs` and `tests/micro_steps/`, whose `mass.rs` holds a crash and a stress change, and
   `timeline_mass.rs` a weekend gap's start, a cash dividend and a two-for-one split, on the launch book to unit reads
   that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
-  `corporate_actions/support.rs` runs each of its ticks whole and unit by unit, and `tests/reference_logs.rs` replays
-  every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
-  to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
+  `tests/corporate_actions/support.rs` runs each of its ticks whole and unit by unit, and `tests/reference_logs.rs`
+  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold
+  each unit of their walks to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
@@ -404,7 +404,8 @@ an index: load only the rule whose hint matches the current action.
   `merkle/corporate.rs`), the action's leaf keeping its instruction and holder count, every scan of the pending actions
   one walk of them all (`Engine::pending_corporate`), counted by `V116`'s set counts, a read of one action's holders
   counted by that action's count (`TrackedMap::counted_range`), which a step's witness gives whole against it
-  (`witness::Class::CountedGroup`), and the activation splitting each snapshot captured before it one holder a unit
+  (`witness::Class::CountedGroup`), while from #1872 a step walks them one holding a unit (`TrackedMap::first_in`),
+  which the witness gives alone as a counted walk's member (`witness::reads::group`), and the activation splitting each snapshot captured before it one holder a unit
   (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
   `admin/`, `stress.rs`, `auth.rs`). `withdrawal.rs` reserves FIFO requests and creates
   whole-USDC partial approvals under the V22 rules; `merkle/withdrawal.rs` proves each approval

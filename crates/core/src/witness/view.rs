@@ -27,7 +27,8 @@ pub struct Keep {
     pub corporate_refs: BTreeSet<String>,
     /// The corporate actions whose holders are given, each whole.
     pub corporate_holdings: BTreeSet<String>,
-    /// The captured holdings a unit writes or removes by key, whose leaves the part reaches.
+    /// The captured holdings a unit reads, writes or removes by key, or a walk of an action's holders reaches: the part
+    /// reaches each one's leaf, and the witness gives each one held.
     pub holding_keys: BTreeSet<(String, AccountId)>,
     pub deposits: BTreeSet<String>,
     pub deposit_transactions: BTreeSet<String>,
@@ -78,21 +79,28 @@ impl<T: Ord + Serialize> Serialize for PickedSet<'_, T> {
     }
 }
 
-/// The holders of the corporate actions `keep` names, every one of each, encoded nested by action as the engine encodes
-/// them (`corporate::holdings_encoding`).
+/// The holders of the corporate actions `keep` names, every one of each, and the holdings `singles` names, encoded
+/// nested by action as the engine encodes them (`corporate::holdings_encoding`).
 struct PickedHolders<'a> {
     holdings: &'a BTreeMap<(String, AccountId), Fixed>,
     keep: &'a BTreeSet<String>,
+    singles: &'a BTreeSet<(String, AccountId)>,
 }
 
 impl Serialize for PickedHolders<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
+        let mut nested: BTreeMap<&String, BTreeMap<&AccountId, &Fixed>> = BTreeMap::new();
         for id in self.keep {
-            let holders: BTreeMap<&AccountId, &Fixed> = holders_of(self.holdings, id).collect();
-            if !holders.is_empty() {
-                map.serialize_entry(id, &holders)?;
+            nested.entry(id).or_default().extend(holders_of(self.holdings, id));
+        }
+        for single in self.singles {
+            if let Some(((id, account), quantity)) = self.holdings.get_key_value(single) {
+                nested.entry(id).or_default().insert(account, quantity);
             }
+        }
+        let mut map = serializer.serialize_map(None)?;
+        for (id, holders) in nested.iter().filter(|(_, holders)| !holders.is_empty()) {
+            map.serialize_entry(id, holders)?;
         }
         map.end()
     }
@@ -264,7 +272,11 @@ impl Engine {
         put("corporate_refs", serde_json::to_value(PickedSet { set: corporate_refs, keep: &keep.corporate_refs }));
         put(
             "corporate_holdings",
-            serde_json::to_value(PickedHolders { holdings: corporate_holdings, keep: &keep.corporate_holdings }),
+            serde_json::to_value(PickedHolders {
+                holdings: corporate_holdings,
+                keep: &keep.corporate_holdings,
+                singles: &keep.holding_keys,
+            }),
         );
         put("snapshot_split", serde_json::to_value(snapshot_split));
         put("emission_ledgers", serde_json::to_value(Picked { map: emission_ledgers, keep: &keep.accounts }));

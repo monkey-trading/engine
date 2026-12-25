@@ -260,9 +260,10 @@ impl LeafKind {
             | OfficeServed | OfficeStint | FrozenModel | MarketBounds | LaunchTerms => &[Whole],
             // An account's, complete against the count its reversed-deposit leaf holds.
             ReversedDeposit => &[AccountKeyed],
-            // From `V118`, a corporate action's holders, each written by key at its capture and removed with it, and
-            // read whole against the count the action's leaf holds by a payment and the action's removal.
-            CorporateHolding => &[PointLookup, CountedGroup],
+            // From `V118`, a corporate action's holders, each written by key at its capture and removed with it, walked
+            // one a unit by a payment and the action's removal, and read whole against the count the action's leaf
+            // holds by the live path's payment.
+            CorporateHolding => &[PointLookup, CountedWalk, CountedGroup],
         }
     }
 
