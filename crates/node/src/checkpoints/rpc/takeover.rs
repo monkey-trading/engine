@@ -6,8 +6,8 @@ use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 
 use crate::checkpoints::rpc::{
-    checkpointSignerAtCall, hasCheckpointCall, lastCheckpointAtCall, latestRootCall, latestSeqCall,
-    operatorInEffectCall, parametersCall, pendingElectionCall, registryCall, rotationEnabledCall,
+    hasCheckpointCall, lastCheckpointAtCall, latestSeqCall, operatorInEffectCall, parametersCall, pendingElectionCall,
+    registryCall, rotationEnabledCall,
 };
 use crate::checkpoints::{CheckpointRpc, Takeover};
 
@@ -69,20 +69,12 @@ impl CheckpointRpc {
             hasCheckpointCall::abi_decode_returns(&self.call(vault, hasCheckpointCall {}.abi_encode(), at).await?)?;
         ensure!(has, "the vault holds no checkpoint; a takeover has nothing to resume from");
         let seq = latestSeqCall::abi_decode_returns(&self.call(vault, latestSeqCall {}.abi_encode(), at).await?)?;
-        let root = latestRootCall::abi_decode_returns(&self.call(vault, latestRootCall {}.abi_encode(), at).await?)?;
-        let signer = checkpointSignerAtCall::abi_decode_returns(
-            &self
-                .call(
-                    crate::checkpoints::store::address(self.domain.vault),
-                    checkpointSignerAtCall { seq }.abi_encode(),
-                    at,
-                )
-                .await?,
-        )?;
+        // Its root and signer from one read of the store's record (`latest_record`).
+        let record = self.latest_record(seq, at).await?;
         Ok(Some(Takeover {
             seq,
-            root: format!("0x{}", hex::encode(root.0)),
-            signer: engine_core::types::AccountId(signer.0.0),
+            root: format!("0x{}", hex::encode(record.root.0)),
+            signer: engine_core::types::AccountId(record.signer.0.0),
         }))
     }
 }

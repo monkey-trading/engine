@@ -66,7 +66,6 @@ sol! {
     function balanceOf(address owner) external view returns (uint256);
     function totalWithdrawn() external view returns (uint256);
     function latestSeq() external view returns (uint64);
-    function latestRoot() external view returns (bytes32);
     function hasCheckpointAt(uint64 seq) external view returns (bool);
     function usedNonces(address account, uint64 nonce) external view returns (bool);
     function withdrawalsPaused() external view returns (bool);

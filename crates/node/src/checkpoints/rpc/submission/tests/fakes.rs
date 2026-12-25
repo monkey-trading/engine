@@ -17,10 +17,12 @@ use tokio::task::JoinHandle;
 use crate::checkpoints::rpc::{
     balanceOfCall, checkpointEpochAtCall, checkpointRootsCall, checkpointSignerAtCall, checkpointSignerCall,
     depositCountCall, depositedThroughCall, distributionsPaidCall, hasCheckpointAtCall, hasCheckpointCall,
-    latestRootCall, latestSeqCall, signerAtEpochCall, signerEpochCall, totalDepositedCall, totalWithdrawnCall,
-    usdcCall, usedNoncesCall, withdrawalsPausedCall,
+    latestSeqCall, signerAtEpochCall, signerEpochCall, totalDepositedCall, totalWithdrawnCall, usdcCall,
+    usedNoncesCall, withdrawalsPausedCall,
 };
-use crate::checkpoints::store::{payableFromCall, stampToleranceCall, uncappedFromCall};
+use crate::checkpoints::store::{
+    StoredCheckpoint, checkpointAtCall, payableFromCall, stampToleranceCall, uncappedFromCall,
+};
 use crate::log::Checkpoint;
 use crate::tee::EnclaveKey;
 
@@ -64,6 +66,9 @@ pub struct RpcState {
     pub wrong_consuming_hash: bool,
     pub latest: Option<Checkpoint>,
     pub finalized: Option<Checkpoint>,
+    /// The latest seq the vault answers from a state other than the one the store's records are read in, as a read
+    /// made while a node mines its next block can.
+    pub seq_read: Option<u64>,
     pub hash: B256,
     /// Every block's time, in seconds: `CHAIN_TIME` until a test moves it.
     pub time: u64,
@@ -112,6 +117,7 @@ impl Server {
             wrong_consuming_hash: false,
             latest: None,
             finalized: None,
+            seq_read: None,
             hash: B256::repeat_byte(0x33),
             time: CHAIN_TIME,
             path: dir.join("checkpoint-submission.json"),
@@ -286,9 +292,22 @@ async fn answer(State(state): State<Arc<Mutex<RpcState>>>, Json(request): Json<V
             } else if selector == hex::encode(hasCheckpointCall::SELECTOR) {
                 hasCheckpointCall::abi_encode_returns(&checkpoint.is_some())
             } else if selector == hex::encode(latestSeqCall::SELECTOR) {
-                latestSeqCall::abi_encode_returns(&checkpoint.as_ref().unwrap().seq)
-            } else if selector == hex::encode(latestRootCall::SELECTOR) {
-                latestRootCall::abi_encode_returns(&checkpoint.as_ref().unwrap().root.parse().unwrap())
+                latestSeqCall::abi_encode_returns(&state.seq_read.unwrap_or(checkpoint.as_ref().unwrap().seq))
+            } else if selector == hex::encode(checkpointAtCall::SELECTOR) {
+                let seq = checkpointAtCall::abi_decode(&hex::decode(&input[2..]).unwrap()).unwrap().seq;
+                let held = checkpoint.as_ref().filter(|cp| cp.seq == seq).map(|cp| (cp, 1));
+                let held = state.accepted.get(&seq).map(|(cp, epoch)| (cp, *epoch)).or(held);
+                let (root, signer, epoch) =
+                    held.map_or((B256::ZERO, alloy::primitives::Address::ZERO, 0), |(cp, epoch)| {
+                        let signer = cp.signer.parse::<engine_core::types::AccountId>().unwrap();
+                        (cp.root.parse().unwrap(), alloy::primitives::Address::from(signer.0), epoch)
+                    });
+                checkpointAtCall::abi_encode_returns(&StoredCheckpoint {
+                    root,
+                    signer,
+                    epoch,
+                    ..StoredCheckpoint::absent()
+                })
             } else if selector == hex::encode(balanceOfCall::SELECTOR) {
                 balanceOfCall::abi_encode_returns(&state.balance)
             } else if selector == hex::encode(totalDepositedCall::SELECTOR) {

@@ -12,10 +12,11 @@ use crate::checkpoints::rpc::authority::NotAccepted;
 use crate::checkpoints::rpc::{
     CheckpointRpc, balanceOfCall, checkpointEpochAtCall, checkpointRootsCall, checkpointSignerAtCall,
     checkpointSignerCall, currentReleaseCall, depositCountCall, depositedThroughCall, distributionsPaidCall,
-    hasCheckpointAtCall, hasCheckpointCall, latestRootCall, latestSeqCall, releaseGenerationCall, signerAtEpochCall,
-    signerEpochCall, signerPqAtEpochCall, syncedReleaseCall, totalDepositedCall, totalWithdrawnCall, usdcCall,
-    usedNoncesCall, withdrawalsPausedCall,
+    hasCheckpointAtCall, hasCheckpointCall, latestSeqCall, releaseGenerationCall, signerAtEpochCall, signerEpochCall,
+    signerPqAtEpochCall, syncedReleaseCall, totalDepositedCall, totalWithdrawnCall, usdcCall, usedNoncesCall,
+    withdrawalsPausedCall,
 };
+use crate::checkpoints::store::{StoredCheckpoint, checkpointAtCall};
 use crate::checkpoints::{
     APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, CurrentRelease, LifecycleEvidence, Observation,
     VaultState, View,
@@ -45,9 +46,8 @@ impl CheckpointRpc {
             hasCheckpointCall::abi_decode_returns(&self.call(vault, hasCheckpointCall {}.abi_encode(), at).await?)?;
         let checkpoint = if has {
             let seq = latestSeqCall::abi_decode_returns(&self.call(vault, latestSeqCall {}.abi_encode(), at).await?)?;
-            let root =
-                latestRootCall::abi_decode_returns(&self.call(vault, latestRootCall {}.abi_encode(), at).await?)?;
-            Some((seq, format!("{root:#x}")))
+            let record = self.latest_record(seq, at).await?;
+            Some((seq, format!("{:#x}", record.root)))
         } else {
             None
         };
@@ -95,6 +95,26 @@ impl CheckpointRpc {
             },
             lifecycle: Some(lifecycle),
         })
+    }
+
+    /// The checkpoint store's record of `seq`, the vault's latest, read in one call at `at`: the latest root comes from
+    /// it, never from the vault's `latestRoot`, since a node answering its newest block from its live state can give two
+    /// reads at one block two states, and the vault's two getters would then name two checkpoints. A posted seq's record
+    /// never changes.
+    /// Error cases:
+    /// - the read fails, or the record names no signer: the read missed the posting the seq's read saw
+    pub(super) async fn latest_record(&self, seq: u64, at: BlockId) -> anyhow::Result<StoredCheckpoint> {
+        let store = crate::checkpoints::store::address(self.domain.vault);
+        let read = self.call(store, checkpointAtCall { seq }.abi_encode(), at).await?;
+        // A vault from before checkpoint v3 deploys no store at its CREATE nonce 2, which then answers nothing.
+        let record = checkpointAtCall::abi_decode_returns(&read).with_context(|| {
+            format!("decoding the checkpoint store's record of {seq}, at the vault's CREATE nonce 2")
+        })?;
+        ensure!(
+            !record.signer.is_zero(),
+            "the vault's latest checkpoint {seq} has no record in the same block's reads"
+        );
+        Ok(record)
     }
 
     /// The block `view` reads at: the latest, or the finality tag's block walked back `confirmations` parents.
@@ -217,7 +237,7 @@ impl CheckpointRpc {
         at: &Observation,
         seq: u64,
     ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
-        use crate::checkpoints::store::{self, checkpointAtCall};
+        use crate::checkpoints::store;
         ensure!(at.view == View::Finalized, "a stored checkpoint requires a finalized observation");
         let evidence = at.lifecycle.as_ref().context("a stored checkpoint requires a pinned canonical observation")?;
         let block = BlockId::hash_canonical(evidence.block_hash);

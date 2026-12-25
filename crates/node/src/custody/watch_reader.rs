@@ -9,7 +9,9 @@ use alloy::sol;
 use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
+use tracing::debug;
 
+use crate::checkpoints::store::checkpointAtCall;
 use crate::config::CustodySection;
 use crate::custody::evm::{BlockRef, PostedCheckpoint, VaultReader};
 use crate::custody::quorum::Quorum;
@@ -24,7 +26,6 @@ sol! {
     function checkpointSigner() external view returns (address);
     function hasCheckpoint() external view returns (bool);
     function latestSeq() external view returns (uint64);
-    function latestRoot() external view returns (bytes32);
     function signerAtEpoch(uint64 epoch) external view returns (address);
 }
 
@@ -38,7 +39,8 @@ pub(crate) struct Observed {
     /// The vault's checkpoint signer and its epoch.
     pub signer: AccountId,
     pub epoch: u64,
-    /// The vault's latest checkpoint, `(seq, root)`.
+    /// The vault's latest checkpoint, `(seq, root)`; `None` too where the block's reads straddle the posting of
+    /// `seq` (`WatchReader::observe`).
     pub latest: Option<(u64, B256)>,
     /// The newest head the LogHeads contract holds for the epoch, `(seq, link)`.
     pub head: Option<(u64, B256)>,
@@ -68,7 +70,10 @@ impl WatchReader<VaultRpc> {
 }
 
 impl<R: VaultReader + Send + Sync> WatchReader<R> {
-    /// The vault and log heads at the latest block a strict majority agrees on.
+    /// The vault and log heads at the latest block a strict majority agrees on. The latest root is the store's record
+    /// at the latest seq, which never changes once posted, so two reads that straddle a new block, as a node answering
+    /// its newest block from its live state gives, cannot pair one checkpoint's seq with another's root; a seq whose
+    /// record the second read does not hold yet shows no latest checkpoint.
     /// Error cases:
     /// - the providers serve another chain or hold no vault, or have no quorum on the block, the head or a
     ///   call
@@ -88,8 +93,12 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
         let latest = match has {
             true => {
                 let seq = call(&block, "watch_latest_seq", self.vault, latestSeqCall {}).await?;
-                let root = call(&block, "watch_latest_root", self.vault, latestRootCall {}).await?;
-                Some((seq, root))
+                let store = crate::checkpoints::store::address(AccountId(self.vault.0.0));
+                let record = call(&block, "watch_latest_root", store, checkpointAtCall { seq }).await?;
+                if record.signer.is_zero() {
+                    debug!(seq, "the vault's latest seq has no record in the same block's read yet");
+                }
+                (!record.signer.is_zero()).then_some((seq, record.root))
             }
             false => None,
         };
@@ -128,7 +137,7 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
         at: BlockRef,
         seq: u64,
     ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
-        use crate::checkpoints::store::{self, checkpointAtCall};
+        use crate::checkpoints::store;
         let block = QuorumBlock::at(&self.quorum, at).await?;
         let store = store::address(AccountId(self.vault.0.0));
         call(&block, "watch_stored_checkpoint", store, checkpointAtCall { seq }).await

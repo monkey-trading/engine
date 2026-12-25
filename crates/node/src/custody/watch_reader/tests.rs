@@ -23,6 +23,9 @@ struct Provider {
     /// The vault's latest checkpoint, `(seq, root)`.
     latest: Option<(u64, B256)>,
     posted: Vec<PostedCheckpoint>,
+    /// The latest seq a read gives from a state other than the one the store's records are read in, as one made
+    /// while a node mines its next block can.
+    seq_read: Option<u64>,
 }
 
 impl VaultReader for Provider {
@@ -76,16 +79,28 @@ impl VaultReader for Provider {
     }
 
     async fn contract_call(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
-        anyhow::ensure!(to == VAULT && at.hash == hash(at.number), "a call at a block off the chain");
+        anyhow::ensure!(at.hash == hash(at.number), "a call at a block off the chain");
         let selector = &data[..4];
+        if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) {
+            anyhow::ensure!(selector == checkpointAtCall::SELECTOR, "an unexpected call of the checkpoint store");
+            let seq = checkpointAtCall::abi_decode(&data)?.seq;
+            let mut stored = self.latest.into_iter().chain(self.posted.iter().map(|event| (event.seq, event.root)));
+            let record = stored.find(|(posted, _)| *posted == seq).map(|(_, root)| (root, SIGNER));
+            let (root, signer) = record.unwrap_or((B256::ZERO, Address::ZERO));
+            return Ok(checkpointAtCall::abi_encode_returns(&crate::checkpoints::store::StoredCheckpoint {
+                root,
+                signer,
+                ..crate::checkpoints::store::StoredCheckpoint::absent()
+            })
+            .into());
+        }
+        anyhow::ensure!(to == VAULT, "a call of another contract");
         let answer = if selector == checkpointSignerCall::SELECTOR {
             checkpointSignerCall::abi_encode_returns(&SIGNER)
         } else if selector == hasCheckpointCall::SELECTOR {
             hasCheckpointCall::abi_encode_returns(&self.latest.is_some())
         } else if selector == latestSeqCall::SELECTOR {
-            latestSeqCall::abi_encode_returns(&self.latest.map_or(0, |(seq, _)| seq))
-        } else if selector == latestRootCall::SELECTOR {
-            latestRootCall::abi_encode_returns(&self.latest.map_or(B256::ZERO, |(_, root)| root))
+            latestSeqCall::abi_encode_returns(&self.seq_read.or(self.latest.map(|(seq, _)| seq)).unwrap_or(0))
         } else if selector == signerAtEpochCall::SELECTOR {
             let call = signerAtEpochCall::abi_decode(&data)?;
             signerAtEpochCall::abi_encode_returns(&Address::repeat_byte(0x50 + u8::try_from(call.epoch)?))
@@ -112,7 +127,7 @@ fn reader(providers: [Provider; 3]) -> WatchReader<Provider> {
 }
 
 fn provider(latest: Option<(u64, B256)>) -> Provider {
-    Provider { tip: TIP, latest, posted: vec![posted(7, 480), posted(8, 495)] }
+    Provider { tip: TIP, latest, posted: vec![posted(7, 480), posted(8, 495)], seq_read: None }
 }
 
 #[tokio::test]
@@ -136,6 +151,23 @@ async fn a_vault_with_no_checkpoint_shows_none_and_a_lying_minority_changes_noth
     assert_eq!(outvoted.latest, latest, "one provider's false latest checkpoint cannot be read");
     let split = reader([provider(latest), liar, provider(Some((10, hash(1))))]);
     assert!(split.observe().await.is_err(), "a split vote answered");
+}
+
+/// Reads that straddle a block holding a new checkpoint never pair one checkpoint's seq with another's root: a seq
+/// from the state before the posting takes its own root, and one from the state after it shows no latest checkpoint
+/// while the records read do not hold it yet.
+#[tokio::test]
+async fn reads_straddling_a_posting_never_pair_one_checkpoints_seq_with_anothers_root() {
+    let older = Provider { seq_read: Some(8), ..provider(Some((9, hash(9_000)))) };
+    let observed = reader([older.clone(), older.clone(), older]).observe().await.unwrap();
+    assert_eq!(observed.latest, Some((8, hash(8_000))), "the older seq takes its own root, not the newer one's");
+    let newer = Provider { seq_read: Some(9), ..provider(Some((8, hash(8_000)))) };
+    let observed = reader([newer.clone(), newer.clone(), newer]).observe().await.unwrap();
+    assert_eq!(observed.latest, None, "a seq the records read do not hold shows no latest checkpoint");
+    // A checkpoint posted with a zero root is posted all the same, and judged.
+    let zero = provider(Some((9, B256::ZERO)));
+    let observed = reader([zero.clone(), zero.clone(), zero]).observe().await.unwrap();
+    assert_eq!(observed.latest, Some((9, B256::ZERO)), "a posted zero root");
 }
 
 #[tokio::test]
