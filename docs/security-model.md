@@ -603,8 +603,7 @@ boundary is rejected in the same way. Any other instruction that reaches the lim
 The trading server stops sequencing under Critical `trace_horizon_stalled` when it rejects a catch-up inside its
 first boundary, or rejects a tick for any reason, because every later instruction would meet the same work first. It
 still seals and checkpoints the log it wrote, so a release that raises the horizon can take it over. With rotation on,
-the stalled server's log heads stop advancing, so the liveness rule promotes the next member, which stops at the same
-boundary.
+a stall walks through the rotation set, as the known limits below describe.
 
 The trading server counts an instruction's micro-steps only when a bound from its full state reaches a sixteenth of
 the horizon. It then counts the instruction on a copy of the engine before it applies it. The bound therefore decides
@@ -921,6 +920,10 @@ fails freezes nothing and raises `log_head_pq_invalid`.
 
 Known limits:
 
+- **A stall walks through the rotation set.** A stall is deterministic, so every member stops at the same
+  instruction. With rotation on, the stalled member's log heads stop advancing, and the liveness rule promotes the
+  next member, which stops at that instruction too. The rule therefore promotes through the whole set, and each
+  member logs one more rejected instruction, until a release raises the horizon.
 - `engine replay` checks the seals between a run's first and last only for their form, since the
   chained digest leaves seals out. A log whose signatures there were altered, their signer and
   deployment kept, replays to the same state, events and roots, but its running digest, which reads
