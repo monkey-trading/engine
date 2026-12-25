@@ -49,7 +49,7 @@ use crate::tee::sealing::Release;
 
 mod heads;
 use heads::{abi, enclave_head, evidence, forged, heads_rpc, signed};
-pub(in crate::custody::tests::election_scenario) mod strike;
+mod strike;
 
 sol! {
     struct Turn { address candidate; uint16 position; uint8 reason; uint32 setId; uint64 generation; uint64 prior; bytes32 seed; address source; }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::bail;
 use engine_core::pre_open::Rollback;
 use engine_core::types::AccountId;
+use tracing::error;
 
 use crate::checkpoints::Takeover;
 use crate::config::NodeConfig;
@@ -24,8 +25,11 @@ use crate::tee::EnclaveKey;
 /// Error cases:
 /// - a promotion's record names this key, the chain or log cannot be read, the cut cannot complete, or the rollback
 ///   record beside the log cannot be read (Critical `rollback_record_unreadable`)
-/// - a strike retired a signer and left the vault no checkpoint, while the log holds commands (Critical
+/// - a strike retired a signer and left the vault no checkpoint, while the log's tip is another key's (Critical
 ///   `takeover_without_checkpoint`)
+///
+/// After such a strike, a start on an empty log drops the custody cursors the set-aside log left beside it
+/// (`fresh_after_strike`), so the watcher credits every deposit and staking event again from the vault.
 pub(in crate::node) async fn cut_to_finalized_anchor(
     cfg: &NodeConfig,
     key: &Arc<EnclaveKey>,
@@ -46,7 +50,29 @@ pub(in crate::node) async fn cut_to_finalized_anchor(
     // opens: the marker every open of a copy acts on never outlives its cut to cut a grown log again.
     crate::standby::finish_cut(dir)?;
     let Some(chain) = crate::handover::vault_reader(cfg)? else { return crate::standby::kept_rollback(dir) };
-    cut_against(dir, AccountId(key.address()), &chain).await
+    let kept = cut_against(dir, AccountId(key.address()), &chain).await?;
+    fresh_after_strike(dir, crate::custody::cursor::paths(&cfg.custody), &chain).await?;
+    Ok(kept)
+}
+
+/// Drops the custody cursors at `cursors` when the log in `dir` is empty, the vault holds no checkpoint and a strike
+/// retired a signer (`Vault.struckEpoch`): the operator set the struck log aside, so the cursors name its commands, and
+/// the fresh log credits every deposit and staking event again from the vault.
+/// Error cases:
+/// - the log's directory or the chain cannot be read, or a cursor cannot be read or removed
+async fn fresh_after_strike<'a>(
+    dir: &Path,
+    cursors: impl IntoIterator<Item = &'a Path>,
+    chain: &impl crate::checkpoints::CheckpointChain,
+) -> anyhow::Result<()> {
+    use crate::checkpoints::View;
+    if !crate::log::list_segments(dir)?.is_empty() || chain.state(View::Finalized).await?.checkpoint.is_some() {
+        return Ok(());
+    }
+    if chain.retired().await?.is_some() {
+        crate::custody::cursor::forget_past(cursors, None)?;
+    }
+    Ok(())
 }
 
 /// `cut_to_finalized_anchor` over the vault `chain` reads, for the log in `dir` that `ours` signs.
@@ -63,7 +89,7 @@ pub(crate) async fn cut_against(
         return crate::standby::kept_rollback(dir);
     }
     let Some(anchor) = state.checkpoint else {
-        refuse_without_anchor(dir, chain).await?;
+        refuse_without_anchor(dir, ours, chain).await?;
         return crate::standby::kept_rollback(dir);
     };
     let Some(to) = cut_due(dir, state.signer, anchor)? else { return crate::standby::kept_rollback(dir) };
@@ -73,27 +99,52 @@ pub(crate) async fn cut_against(
     crate::standby::kept_rollback(dir)
 }
 
-/// Refuses the log in `dir` when it holds commands but a strike retired a signer (`Vault.struckEpoch`) and the vault
-/// holds no checkpoint, as after a strike of the first epoch inside its first challenge window: no checkpoint is left
-/// to cut the struck epoch's commands back to, and none of them was paid against. The operator sets the log aside, and
-/// the trading server starts a fresh one, sequencing the genesis again and crediting every deposit from the vault.
+/// Refuses the log in `dir` when its tip is another key's than `ours`, a strike retired a signer (`Vault.struckEpoch`)
+/// and the vault holds no checkpoint, as after a strike of the first epoch inside its first challenge window: no
+/// checkpoint is left to cut the struck epoch's commands back to, and none of them was paid against. The operator sets
+/// the log aside and starts a fresh one. A log whose tip this key signed, as a restart of that fresh log finds before
+/// its first checkpoint is final, is kept.
 /// Error cases:
 /// - the chain or the log's directory cannot be read, or the log is refused (Critical `takeover_without_checkpoint`)
-async fn refuse_without_anchor(dir: &Path, chain: &impl crate::checkpoints::CheckpointChain) -> anyhow::Result<()> {
-    let Some(struck) = chain.retired().await? else { return Ok(()) };
-    if crate::log::list_segments(dir)?.is_empty() {
+async fn refuse_without_anchor(
+    dir: &Path,
+    ours: AccountId,
+    chain: &impl crate::checkpoints::CheckpointChain,
+) -> anyhow::Result<()> {
+    if crate::log::list_segments(dir)?.is_empty() || tip_signer(dir)? == Some(ours) {
         return Ok(());
     }
-    tracing::error!(
+    let Some(struck) = chain.retired().await? else { return Ok(()) };
+    error!(
         alert = "takeover_without_checkpoint",
         epoch = struck.epoch,
         "a strike retired signer epoch {}'s key and left the vault no checkpoint, so the log in {} holds commands no \
-         checkpoint is left to cut back to: set the log aside and start this trading server on an empty log directory, \
-         which sequences the genesis again and credits every deposit from the vault",
+         checkpoint is left to cut back to: set the log aside and start this trading server on an empty log directory \
+         under a release with new genesis times, which credits every deposit from the vault again",
         struck.epoch,
         dir.display()
     );
     bail!("the vault holds no checkpoint after a strike of epoch {}, and the log holds commands", struck.epoch)
+}
+
+/// The key that signed the tip of the log in `dir`: its last checkpoint's, as the newest segments give it, or with none,
+/// the seal of its newest segment's last command; none for a log with neither. The signer is not checked against the
+/// signature, but one forged to name this key keeps a log that recovery's replay then refuses.
+/// Error cases:
+/// - the log cannot be read, or a checkpoint's signer is not an address
+fn tip_signer(dir: &Path) -> anyhow::Result<Option<AccountId>> {
+    if let Some(checkpoint) = crate::log::last_checkpoint(dir)? {
+        return Ok(Some(checkpoint.signer.parse()?));
+    }
+    let Some((newest, _)) = crate::log::list_segments(dir)?.pop() else { return Ok(None) };
+    let mut sealer = None;
+    SegmentedLog::open_from(dir, Offset::start_of(newest), |entry| {
+        if let LogEntry::Command(command) = entry {
+            sealer = command.seal.as_ref().map(|seal| seal.signer);
+        }
+        Ok(())
+    })?;
+    Ok(sealer)
 }
 
 /// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
@@ -290,9 +341,9 @@ mod tests {
         }
     }
 
-    /// A strike that retired a signer and left the vault no checkpoint refuses a log holding commands under Critical
-    /// `takeover_without_checkpoint`, cutting nothing; a vault with no checkpoint and no strike, as before its first,
-    /// keeps the log, and an empty log starts.
+    /// A strike that retired a signer and left the vault no checkpoint refuses a log whose tip another key signed under
+    /// Critical `takeover_without_checkpoint`, cutting nothing; a vault with no checkpoint and no strike, as before its
+    /// first, keeps the log, an empty log starts, and so does a restart of a log this key signed the tip of.
     #[tokio::test]
     async fn a_strike_that_left_no_checkpoint_refuses_a_log_with_commands() {
         let (_guard, mut alerts) = crate::test_support::capture_alerts();
@@ -307,7 +358,28 @@ mod tests {
         assert_eq!(cut_against(&dir, OURS, &Bare { signer: OURS, struck: None }).await.unwrap(), None);
         let empty = scratch_dir("takeover-no-anchor-empty");
         assert_eq!(cut_against(&empty, OURS, &struck).await.unwrap(), None, "a fresh log starts");
-        assert!(alerts.try_recv().is_err(), "neither pages");
+        let restarted = log("takeover-no-anchor-ours", &[(1, OURS, 1)]);
+        assert_eq!(cut_against(&restarted, OURS, &struck).await.unwrap(), None, "a restart of this key's fresh log");
+        assert!(alerts.try_recv().is_err(), "none of them pages");
+    }
+
+    /// After a strike that left the vault no checkpoint, a start on an empty log drops the custody cursors the set-aside
+    /// log left, which name its commands; a start on a log that holds commands, or with no strike, keeps them.
+    #[tokio::test]
+    async fn a_fresh_log_after_such_a_strike_drops_the_set_aside_logs_cursors() {
+        let host = scratch_dir("takeover-fresh-cursors");
+        std::fs::create_dir_all(&host).unwrap();
+        let (cursor, empty) = (host.join("custody.json"), host.join("log"));
+        let write = || std::fs::write(&cursor, br#"{"log_seq": 12}"#).unwrap();
+        write();
+        fresh_after_strike(&empty, [cursor.as_path()], &Bare { signer: OURS, struck: None }).await.unwrap();
+        assert!(cursor.exists(), "no strike, no drop");
+        let struck = Bare { signer: OURS, struck: Some(1) };
+        let held = log("takeover-fresh-held", &[(1, OURS, 1)]);
+        fresh_after_strike(&held, [cursor.as_path()], &struck).await.unwrap();
+        assert!(cursor.exists(), "a log that holds commands keeps its cursors");
+        fresh_after_strike(&empty, [cursor.as_path()], &struck).await.unwrap();
+        assert!(!cursor.exists(), "the set-aside log's cursor goes");
     }
 
     /// An ordinary restart, whose last checkpoint is its own key's, reads the log's newest segments

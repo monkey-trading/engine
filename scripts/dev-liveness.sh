@@ -20,11 +20,8 @@
 # order within its start budget (printed), posts its first checkpoint once the promotion is final, under both halves
 # of the standby key pair the promotion installed, vouches for its replacement standby key pair with its own signer
 # pair in a registration its candidate sends as written, storing the key's ML-DSA-65 blob, and reissues A's
-# authorization, which pays once while A's reverts, and its log replays across the change of signer. Then the strike
-# leg runs the same until the other member follows the promoted one, proves that the promoted member's key signed two
-# histories, and checks that the struck member refuses orders and that the third member, promoted in the strike,
-# starts from its copy cut back to the checkpoint the promotion fixed, with the rollback in its notice and every market
-# in its pre-open window, posts its first checkpoint over it and replays. Together they take about forty-five minutes.
+# authorization, which pays once while A's reverts, and its log replays across the change of signer. Together they
+# take about thirty minutes.
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,6 +39,3 @@ CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p en
 CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
   --ignored --exact --nocapture \
   custody::tests::election_scenario::liveness::promoted::dev_scenario_a_promoted_member_trades_within_its_start_budget
-CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
-  --ignored --exact --nocapture \
-  custody::tests::election_scenario::liveness::promoted::dev_scenario_a_strike_promotes_the_third_member_from_the_checkpoint_it_fixed

@@ -489,13 +489,30 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
    resumes in the same way. Withdrawals stay paused
    for that delay, so start it at once, and weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
-   A strike can leave the vault no checkpoint, when every checkpoint it held was inside its window, as in the first
-   hour after launch. `cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC` then prints `false`, and no copy goes
-   on: each promoted member refuses its start with `promotion_start_refused`, and the timelock installs the next
-   enclave. That enclave's start refuses a log that
-   holds commands, with `takeover_without_checkpoint`. Move its log directory aside and start it again on an empty
-   one. It sequences the genesis again and credits every deposit from the vault. Tell users that the trades made
-   before the strike are lost. No payment was made against them, because every checkpoint was inside its window.
+   A strike can leave the vault no checkpoint. This happens when every checkpoint the vault held was
+   inside its challenge window, as in the first hour after launch. Check whether the vault holds
+   one:
+
+   ```shell
+   cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC
+   ```
+
+   The command prints `false` when the strike left none. No copy of the log can then be cut back to
+   a checkpoint. Each promoted member refuses its start with `promotion_start_refused`, and the next
+   enclave's start refuses the struck log with `takeover_without_checkpoint`.
+
+   Recovery takes a new log under a new release. A new log cannot run the genesis again once its
+   start times have passed. The carried genesis refuses a past `[genesis.staking]` start, and the
+   emission and staking setup refuse a start behind the sequenced time.
+
+   Build a release whose genesis names new start times. Have the timelock approve it and install the
+   next enclave, then start that enclave on an empty log directory. The start drops the custody
+   cursors the old log left, and the trading server credits every deposit again from the vault.
+
+   That takes the timelock's delay, three days at launch, while withdrawals stay paused and the exit
+   period runs. Weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume). Tell users
+   that the trades made before the strike are lost. No payment was made against them, because every
+   checkpoint was inside its window.
 
 5. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints stay paused
    until a checkpoint of a later signer epoch has passed its challenge window, 60 minutes at launch. Nothing else

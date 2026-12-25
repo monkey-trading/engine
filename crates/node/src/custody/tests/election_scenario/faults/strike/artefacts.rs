@@ -244,12 +244,7 @@ pub(super) fn seal(sealed: &Sealed) -> Artefact {
 
 /// A v2 command seal `key` signs at `(seq, epoch)` over `link`, as an artefact: what a forger holding the key's ECDSA
 /// half can sign over any history.
-pub(in crate::custody::tests::election_scenario) fn forged_seal(
-    chain: &Chain,
-    key: &EnclaveKey,
-    (seq, epoch): (u64, u64),
-    link: B256,
-) -> Artefact {
+pub(super) fn forged_seal(chain: &Chain, key: &EnclaveKey, (seq, epoch): (u64, u64), link: B256) -> Artefact {
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
     let digest = crate::log::command_seal::seal_digest_v2(domain, seq, epoch, link);
     Artefact {
@@ -267,21 +262,12 @@ pub(super) async fn commitment(chain: &Chain, a: &Artefact, b: &Artefact, recipi
 }
 
 /// `strike(a, b, recipient)` on the vault's fault proof.
-pub(in crate::custody::tests::election_scenario) fn strike_call(
-    a: &Artefact,
-    b: &Artefact,
-    recipient: Address,
-) -> Vec<u8> {
+pub(super) fn strike_call(a: &Artefact, b: &Artefact, recipient: Address) -> Vec<u8> {
     strikeCall { a: a.clone(), b: b.clone(), recipient }.abi_encode()
 }
 
 /// Sends a transaction from an unlocked account with `STRIKE_GAS`, asserting it succeeds.
-pub(in crate::custody::tests::election_scenario) async fn send(
-    chain: &Chain,
-    from: Address,
-    to: Address,
-    input: Vec<u8>,
-) -> TransactionReceipt {
+pub(super) async fn send(chain: &Chain, from: Address, to: Address, input: Vec<u8>) -> TransactionReceipt {
     let request = TransactionRequest::default().from(from).to(to).input(input.into()).gas_limit(STRIKE_GAS);
     let receipt = transact(&chain.provider, request).await;
     assert!(receipt.status(), "transaction to {to} reverted");
