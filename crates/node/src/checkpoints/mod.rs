@@ -353,6 +353,12 @@ impl<R: CheckpointChain> Poster<R> {
                         self.check_relayer_gas().await;
                     }
                     self.watch_strikes(&mut strikes).await;
+                    // A strike retired this node's key: none of its checkpoints can post, and the next signer resumes
+                    // from the vault's checkpoint, so the worker drops its work, and no conflict stops the frozen node.
+                    if self.struck.is_set() {
+                        (queued, latest) = (VecDeque::new(), None);
+                        continue;
+                    }
                     let work = queued.front().or(latest.as_ref());
                     let Some(work) = work else { continue };
                     let registered = self.registry.as_ref().map(|registry| registry.lock()

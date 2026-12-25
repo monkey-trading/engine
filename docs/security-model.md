@@ -3074,18 +3074,19 @@ Known limits:
 ## Fault proofs
 
 Anyone can submit to `FaultProof` two signed artefacts of one signer epoch, at one sequence number, that cannot
-both be true. A signer epoch is the span in which the vault accepts one signing key. An artefact is one of four
+both be true. A signer epoch is the span in which the vault accepts one signing key. An artefact is one of three
 kinds:
 
-- a checkpoint that the vault holds, as it was posted;
-- a signed `engine.checkpoint.v3` checkpoint;
+- a signed `engine.checkpoint.v3` checkpoint, whether or not it was posted to the vault;
 - an `engine.log-head.v1` or `v2` head;
 - an `engine.command-origin.seal.v2` command seal.
 
 Two artefacts conflict when they name different state roots, different command prefixes or different seal links. A
 checkpoint's prefix is compared with a head's link. A seal is never compared with a prefix. Checkpoints and heads
 carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both against the epoch's signing key. A seal carries
-an ECDSA signature alone, which is checked against the epoch's signing key.
+an ECDSA signature alone, which is checked against the epoch's signing key. A posted checkpoint is submitted in its
+signed form, taken from the transaction that posted it. Its evidence therefore stays the same after a strike refuses
+it, and after another checkpoint is posted at its sequence number.
 
 **How fast a strike lands.** A strike is one transaction from anyone, and it needs no commitment first. It acts on
 checkpoints that are still inside their challenge window and refuses no others. A withdrawal, a distribution claim
@@ -3105,42 +3106,53 @@ The vault also retires the current signing key in three cases:
 - The struck epoch's key belongs to an earlier epoch whose address the timelock installed again.
 - The strike refused at least one checkpoint.
 
-In the third case, the current signing key's history runs through the refused checkpoints. Its epoch either went on
-from the last of them or signed checkpoints after them. Signing their sequence numbers again would be an
-equivocation of its own. Once the vault retires the key, withdrawals, distribution claims and claim roots pause, and
-so do MONKEY mints. The pause lifts when a checkpoint of a later signer epoch has passed its challenge window, and
-nothing else lifts it. A strike that refuses no checkpoint, of an earlier epoch under another key, neither retires
-the key nor pauses payments.
+In the third case, the current signing key's history includes the refused checkpoints. The current epoch began from
+the last of them, or it signed checkpoints after them. If the current key signed those sequence numbers again, it
+would equivocate itself.
+
+Once the vault retires the key, withdrawals, distribution claims and claim roots pause, and so do MONKEY mints. The
+pause lifts when a checkpoint of a later signer epoch has passed its challenge window. Nothing else lifts it.
+
+A strike can also be of an earlier epoch under another key, when none of that epoch's checkpoints is still inside its
+window. Such a strike refuses no checkpoint. It neither retires the current key nor pauses payments.
 
 A strike that retires the key marks the current epoch as struck. While rotation is on, `OperatorSchedule.promote()`
 is then due at once, and it never names the current epoch's key holder. `FaultProof` calls it in the same
 transaction. Anyone can call it again if it could not run. The promotion fixes the vault's latest checkpoint left and
 no head of a struck epoch. The vault takes the promotion although its signing key is retired. After the guardian has
-retired the signing key, a strike retires nothing further and the vault takes no promotion, so the guardian's halt
-holds until the timelock acts.
+retired the signing key, a strike retires nothing further and the vault takes no promotion. The guardian's halt
+therefore holds until the timelock acts.
 
-`LogHeads.keyHolder` names a key holder from no head of a struck epoch. No standby key is promotable if a struck
-epoch's key vouched for it, directly or through the standby keys that it vouched for. The current epoch counts as
-struck once a strike retires its key, so the standby keys that the current key vouched for are not promotable
-either. When a struck epoch vouched for every member's standby key, no member is promotable. The launch's first
-epoch vouches for every member's standby key. Withdrawals then stay paused until the timelock's `setSigner`
-installs the next enclave, after the timelock's delay.
+`LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a struck epoch when it
+does. No standby key is promotable if a struck epoch's key vouched for it, directly or through the standby keys that
+it vouched for. The current epoch counts as struck once a strike retires its key, so the standby keys that the current
+key vouched for are not promotable either. When a struck epoch vouched for every member's standby key, no member is
+promotable. The launch's first epoch vouches for every member's standby key. Withdrawals then stay paused until the
+timelock's `setSigner` installs the next enclave, after the timelock's delay.
+
+A member whose standby key a strike made unpromotable pages `standby_key_excluded`. The schedule never registers the
+same key twice, so the member's operator restarts it, and the restart seals a new standby key to register.
 
 The trading server whose signing key was retired refuses every client request, as a server frozen for a move does.
-It signs no checkpoint, pages `checkpoint_struck` and does not resume in that process. The server learns of the
-strike from the strike's log. It also asks the vault on each pass which signing key a strike last retired, so a log
-that it missed still freezes it. With rotation on, the promoted member starts from its copy and cuts the copy back to
-the checkpoint that the promotion fixed. Its first command then records the rollback, and every market reopens
-through its pre-open window. With rotation off, the next enclave's `--new-key` start cuts its copy to the vault's
-finalized latest checkpoint in the same way. The server reissues unpaid approvals under the new epoch, and a nonce
-paid before the strike stays paid.
+It signs no checkpoint and pages `checkpoint_struck`. It keeps answering reads and the stream, and it does not resume
+trading in that process. The server learns of the strike from the strike's log. It also reads the vault's record of
+the signing key that a strike last retired, every few seconds. A strike whose log the server never read therefore
+still freezes it.
+
+With rotation on, the promoted member starts from its copy of the log. Its copy is cut back to the checkpoint that the
+promotion fixed whenever a strike retired a signing key of the epoch that signed that checkpoint or of a later epoch.
+A member that an earlier strike promoted, and that failed before its first checkpoint, therefore loses what it
+sequenced too, and the struck commands never return. The promoted member's first command
+then records the rollback, and every market reopens through its pre-open window. With rotation off, the next
+enclave's `--new-key` start cuts its copy to the vault's finalized latest checkpoint in the same way. The server
+reissues unpaid approvals under the new epoch, and a nonce paid before the strike stays paid.
 
 **What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then pays the whole
-self-bond of the member that the artefacts' turn assignments name. An assignment counts only if it held office under
-the epoch with the release and generation that it binds. That means `LogHeads` accepted a head of the epoch binding
-the assignment while it was the turn's current one. An assignment that does not count names no one, so whoever signs
-a forged artefact cannot void the slash by writing a release that no assignment holds. The two artefacts must not name
-two different members.
+self-bond of the member that the artefacts' turn assignments name. A checkpoint or a v2 head signs its turn and its
+position in that turn, and the schedule's assignment at that place names one member. An assignment counts only if it
+held office under the epoch. That means `LogHeads` accepted a head of the epoch binding the assignment while it was
+the turn's current one. An assignment that did not hold office names no one, so whoever signs a forged artefact
+cannot void the slash by naming one. The two artefacts must not name two different members.
 
 The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient, then calls `strike`
 from a later block. The first such proof of an epoch slashes the member's self-bond into `FaultProof` as the epoch's
@@ -3149,8 +3161,7 @@ over. The reward stays open to such proofs for one challenge window after the fi
 `FaultProof.settle`, which pays the reward to the recipient with the earliest commitment.
 
 A copier can commit only after it has seen a proof, so its commitment comes after the prover's. The copier therefore
-cannot take the reward, even if its strike lands first or the prover's first attempt fails. A checkpoint that the
-vault held when it was posted still counts as evidence after a strike refused it.
+cannot take the reward, even if its strike lands first or the prover's first attempt fails.
 
 These proofs strike and pay nothing:
 
@@ -3193,6 +3204,10 @@ Known limits:
   can direct a slash at that member. This needs a key outside an honest enclave, and that key can already sign
   checkpoints and withdrawals. The same holder can void the slash by naming a second member that held office under
   the epoch, which needs such a member to exist.
+- A member that holds its own epoch's key can commit to a proof against itself before it forges anything. Its
+  commitment is then the earliest, so the reward pays its own self-bond back to it, and the watcher who found the
+  fault is paid nothing. The member still loses its qualification until it bonds again, but the slash itself costs
+  it nothing.
 - An epoch under which no head binding the assignment reached `LogHeads` while the assignment was
   current names no member, even if the member signed two histories under that epoch. While none
   of the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat

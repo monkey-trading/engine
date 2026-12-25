@@ -358,17 +358,23 @@ contract StrikeTest is WithdrawalTest {
         assertEq(usdc.balanceOf(trader), 150e6);
     }
 
-    /// @notice A claim root, the minter's and the distributions', waits out the pause as payments do.
-    function test_theClaimRootWaitsOutThePause() public {
+    /// @notice No claim root, the minter's or the distributions', is given while a strike's pause holds: the struck
+    /// signer is retired, and a later epoch's checkpoint gives one only once its window, which lifts the pause, passes.
+    function test_noClaimRootWhileThePauseHolds() public {
         _postPast(10, "past 10");
         _strike(1);
+        vm.expectRevert(Vault.NoSigner.selector);
+        vault.claimRoot(10);
         _installNext();
         _postWith(NEXT_KEY, 20, "resumed 20");
         uint256 payableFrom = store.payableFrom(20);
         vm.warp(payableFrom - 1);
+        assertTrue(store.strikePaused());
         vm.expectRevert(abi.encodeWithSelector(Vault.ChallengeWindowOpen.selector, uint64(20), payableFrom));
         vault.claimRoot(20);
+        // The checkpoint whose window passes is the one that lifts the pause, so its claim root is the first.
         vm.warp(payableFrom);
+        assertFalse(store.strikePaused());
         assertEq(vault.claimRoot(20), keccak256("resumed 20"));
     }
 

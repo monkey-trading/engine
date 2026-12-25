@@ -30,9 +30,9 @@ import {Vault} from "./Vault.sol";
 /// the vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints inside their challenge window
 /// are refused with every later one, the latest moves back, and when the key is the vault's current signer, or the
 /// strike refused any checkpoint, the vault retires its signer, withdrawals and claims pause, and the schedule
-/// promotes the next member at once. The artefacts are a checkpoint posted to the vault, a signed
-/// `engine.checkpoint.v3` checkpoint, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2`
-/// command seal. Two of them at one seq conflict when they name a
+/// promotes the next member at once. The artefacts are a signed `engine.checkpoint.v3` checkpoint, posted to the
+/// vault or not, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2` command seal, every
+/// field a strike reads signed. Two of them at one seq conflict when they name a
 /// different state root, a different command prefix (a checkpoint's prefix and a head's link) or a different seal
 /// link; a seal is never compared with a prefix. Checkpoints and heads carry both halves of the epoch's signature,
 /// each checked; a seal carries ECDSA alone.
@@ -40,9 +40,10 @@ import {Vault} from "./Vault.sol";
 /// recipient committed to it in an earlier block (`commit`) slashes the whole self-bond of the member the artefacts'
 /// turn assignments name into this contract, through `Staking.slashBond`, as the epoch's reward. The reward goes to the
 /// recipient of the earliest commitment among the epoch's paying proofs that name that member, submitted until the
-/// vault's challenge window has passed since the first, and `settle` pays it from then. An assignment counts only if
-/// it held office under the epoch with the release and generation it binds; one that does not names no one. Two
-/// assignments naming two members, a member with no self-bond, and a proof that includes a seal pay nothing. A copy of
+/// vault's challenge window has passed since the first, and `settle` pays it from then. An artefact names the member
+/// of the assignment at the turn and position it signs, if that assignment held office under the epoch; one that did
+/// not names no one. Two assignments naming two members, a member with no self-bond, and a proof that includes a seal
+/// pay nothing. A copy of
 /// another's proof commits after the proof was shown, so a recipient committed before it takes the reward.
 /// @notice Artefacts under different signer epochs prove nothing: a promotion starts a new epoch and discards the
 /// outgoing epoch's unposted history by design. Neither do censorship and delay, which leave no two signed
@@ -72,31 +73,26 @@ contract FaultProof {
 
     /// @notice The kinds of artefact a strike takes, each with its `fields` as `Artefact` encodes them.
     enum Kind {
-        Posted,
         Checkpoint,
         HeadV1,
         HeadV2,
         Seal
     }
 
-    /// @notice One artefact of a strike. `fields` is `abi.encode` of: for `Posted`, the seq of a checkpoint posted to
-    /// the vault, struck since or not, whose both halves the store checked as it took it, with no signature here; for `Checkpoint`, a
-    /// `CheckpointStore.Checkpoint`; for `HeadV1`, `(uint64 epoch, uint64 seq, bytes32 link, uint64 parentSeq,
-    /// bytes32 parentLink)`; for `HeadV2`, `(uint64 epoch, LogHeads.HeadV2 head)`; for `Seal`, `(uint64 seq, uint64
-    /// epoch, bytes32 link)`. `signature` is the ECDSA half and `pqSignature` the ML-DSA-65 half, as the vault and
-    /// `LogHeads` take them; a seal has none. `revision` is, for an artefact naming a turn assignment, the index of the
-    /// assignment's revision whose release and generation it binds.
+    /// @notice One artefact of a strike. `fields` is `abi.encode` of: for `Checkpoint`, a `CheckpointStore.Checkpoint`,
+    /// posted to the vault or not; for `HeadV1`, `(uint64 epoch, uint64 seq, bytes32 link, uint64 parentSeq, bytes32
+    /// parentLink)`; for `HeadV2`, `(uint64 epoch, LogHeads.HeadV2 head)`; for `Seal`, `(uint64 seq, uint64 epoch,
+    /// bytes32 link)`. `signature` is the ECDSA half and `pqSignature` the ML-DSA-65 half, as the vault and `LogHeads`
+    /// take them; a seal has none. Every field a strike reads is signed.
     struct Artefact {
         Kind kind;
         bytes fields;
         bytes signature;
         bytes pqSignature;
-        uint256 revision;
     }
 
     /// @dev What an artefact says of its signer epoch's history at its seq, and the turn assignment it names, `turn`
-    /// zero for none. `hybrid` when it carries both halves; `digest` is what its ML-DSA half signs, zero when the
-    /// store checked it.
+    /// zero for none. `hybrid` when it carries both halves; `digest` is what its ML-DSA half signs, zero for a seal.
     struct Claim {
         uint64 epoch;
         uint64 seq;
@@ -109,9 +105,6 @@ contract FaultProof {
         bytes32 sealLink;
         uint64 turn;
         uint16 position;
-        bytes32 release;
-        uint64 generation;
-        uint256 revision;
         bytes32 digest;
     }
 
@@ -173,8 +166,6 @@ contract FaultProof {
     error NoAssignment(uint64 turn, uint16 position);
     error ReleaseNotAssigned(bytes32 release, uint64 generation);
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
-    /// @notice No checkpoint was posted to the vault at `seq`.
-    error NotPosted(uint64 seq);
     /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
     error PromotionGasShort(uint256 left);
     /// @notice No proof of signer epoch `epoch` has paid.
@@ -244,8 +235,7 @@ contract FaultProof {
     /// @return epoch The signer epoch struck.
     /// @return member The member the artefacts name, zero for none.
     /// @return taken The MONKEY this proof slashed into the epoch's reward.
-    /// @dev Reverts unless each artefact decodes as its kind, a `Posted` seq names a checkpoint posted to the vault
-    /// (`NotPosted`), each signed artefact's ECDSA half recovers the vault's signer of its epoch (`InvalidSigner`), both
+    /// @dev Reverts unless each artefact decodes as its kind, each artefact's ECDSA half recovers the vault's signer of its epoch (`InvalidSigner`), both
     /// name one epoch and seq and conflict there (`NotConflicting`), each checkpoint's and head's ML-DSA-65 half
     /// verifies under the epoch's PQ key (`InvalidPqSignature`), and the vault names this contract among its dispute
     /// contracts (`CheckpointStore.NotDisputeContract`). The ECDSA halves and the reads come before the ML-DSA
@@ -316,25 +306,17 @@ contract FaultProof {
         return candidate;
     }
 
-    /// @dev What `artefact` says, once its ECDSA half, if it has one, recovers the vault's signer of its epoch. A
-    /// `Posted` artefact reads the last checkpoint posted at its seq, both of whose halves the store checked, whether
-    /// or not a strike refused it since (`CheckpointStore.postedAt`).
+    /// @dev What `artefact` says, once its ECDSA half recovers the vault's signer of its epoch.
     function _claim(Artefact calldata artefact) private view returns (Claim memory claim) {
         Kind kind = artefact.kind;
-        if (kind == Kind.Posted) {
-            uint64 seq = abi.decode(artefact.fields, (uint64));
-            CheckpointStore.Stored memory stored = vault.checkpointStore().postedAt(seq);
-            if (stored.signer == address(0)) revert NotPosted(seq);
-            (claim.epoch, claim.seq, claim.hybrid) = (stored.epoch, seq, true);
-            _checkpointClaim(claim, stored.root, stored.prefix, stored.sealLink);
-            _assignment(claim, stored.turn, stored.position, stored.release, stored.generation, artefact.revision);
-        } else if (kind == Kind.Checkpoint) {
+        if (kind == Kind.Checkpoint) {
             CheckpointStore.Checkpoint memory c = abi.decode(artefact.fields, (CheckpointStore.Checkpoint));
             (claim.epoch, claim.seq, claim.hybrid) = (c.epoch, c.seq, true);
             claim.digest = vault.checkpointStore().checkpointDigest(c);
             _requireSigner(c.epoch, claim.digest, artefact.signature);
-            _checkpointClaim(claim, c.root, c.prefix, c.sealLink);
-            _assignment(claim, c.turn, c.position, c.release, c.generation, artefact.revision);
+            (claim.hasRoot, claim.hasPrefix, claim.hasSealLink) = (true, true, true);
+            (claim.root, claim.prefix, claim.sealLink, claim.turn, claim.position) =
+            (c.root, c.prefix, c.sealLink, c.turn, c.position);
         } else if (kind == Kind.HeadV1) {
             (uint64 epoch, uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink) =
                 abi.decode(artefact.fields, (uint64, uint64, bytes32, uint64, bytes32));
@@ -351,7 +333,7 @@ contract FaultProof {
             (epoch, head.seq, true, true, head.link);
             claim.digest = _digest(epoch, head);
             _requireSigner(epoch, hybridHeadDigest(claim.digest, keccak256(artefact.pqSignature)), artefact.signature);
-            _assignment(claim, head.turn, head.position, head.release, head.generation, artefact.revision);
+            (claim.turn, claim.position) = (head.turn, head.position);
         } else {
             (uint64 seq, uint64 epoch, bytes32 link) = abi.decode(artefact.fields, (uint64, uint64, bytes32));
             (claim.epoch, claim.seq, claim.hasSealLink, claim.sealLink) = (epoch, seq, true, link);
@@ -367,27 +349,6 @@ contract FaultProof {
         }
     }
 
-    /// @dev Sets `claim`'s root, prefix and seal link to a checkpoint's.
-    function _checkpointClaim(Claim memory claim, bytes32 root, bytes32 prefix, bytes32 sealLink) private pure {
-        (claim.hasRoot, claim.hasPrefix, claim.hasSealLink) = (true, true, true);
-        (claim.root, claim.prefix, claim.sealLink) = (root, prefix, sealLink);
-    }
-
-    /// @dev Sets the turn assignment `claim` names, none for turn zero, as a checkpoint signed while no turn runs
-    /// names, with the index of the revision the artefact says binds it.
-    function _assignment(
-        Claim memory claim,
-        uint64 turn,
-        uint16 position,
-        bytes32 release,
-        uint64 generation,
-        uint256 revision
-    ) private pure {
-        if (turn == 0) return;
-        (claim.turn, claim.position, claim.release, claim.generation, claim.revision) =
-        (turn, position, release, generation, revision);
-    }
-
     /// @dev Reverts `InvalidSigner` unless `signature` recovers the vault's signer of `epoch` over `digest`; none
     /// recovers for an epoch the vault has not begun, whose signer is zero.
     function _requireSigner(uint64 epoch, bytes32 digest, bytes calldata signature) private view {
@@ -400,10 +361,10 @@ contract FaultProof {
             || (x.hasSealLink && y.hasSealLink && x.sealLink != y.sealLink);
     }
 
-    /// @dev The one member the turn assignments `x` and `y` name, counting only an assignment that held office under
-    /// `epoch` with the release and generation of the revision it says binds it: one that does not names no one, as
-    /// turn zero does, so whoever signs a forged artefact cannot void the slash by writing junk there. Zero when
-    /// neither names one, when they name two members, and with no schedule over this vault.
+    /// @dev The one member the turn assignments `x` and `y` name, each by the turn and position it signs, counting
+    /// only an assignment that held office under `epoch`: one that did not names no one, as turn zero does, so whoever
+    /// signs a forged artefact cannot void the slash by naming one. Zero when neither names one, when they name two
+    /// members, and with no schedule over this vault.
     function _named(uint64 epoch, Claim memory x, Claim memory y) private view returns (address member) {
         if (x.turn == 0 && y.turn == 0) return address(0);
         OperatorRegistry registry = vault.registry();
@@ -418,19 +379,15 @@ contract FaultProof {
         return member == address(0) || member == other ? other : address(0);
     }
 
-    /// @dev The member of `claim`'s assignment, once the revision it names binds its release and generation and the
-    /// assignment held office under `epoch`; zero otherwise.
+    /// @dev The member of the assignment at `claim`'s turn and position, once it held office under `epoch`; zero
+    /// otherwise. Its first revision names the member, whatever release later revisions moved it to.
     function _assignee(OperatorSchedule schedule, LogHeads heads, uint64 epoch, Claim memory claim)
         private
         view
         returns (address)
     {
-        (address candidate, OperatorSchedule.Revision memory revision) =
-            schedule.revisionOf(claim.turn, claim.position, claim.revision);
-        if (
-            candidate == address(0) || revision.generation == 0 || revision.release != claim.release
-                || revision.generation != claim.generation || !heads.boundUnder(claim.turn, claim.position, epoch)
-        ) return address(0);
+        (address candidate,) = schedule.revisionOf(claim.turn, claim.position, 0);
+        if (candidate == address(0) || !heads.boundUnder(claim.turn, claim.position, epoch)) return address(0);
         return candidate;
     }
 

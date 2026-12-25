@@ -18,7 +18,7 @@ use crate::log::{CheckpointDomain, CheckpointParent, CheckpointV3, CommandSeal, 
 use crate::tee::EnclaveKey;
 
 sol! {
-    struct Artefact { uint8 kind; bytes fields; bytes signature; bytes pqSignature; uint256 revision; }
+    struct Artefact { uint8 kind; bytes fields; bytes signature; bytes pqSignature; }
     function commit(bytes32 commitment) external;
     function commitmentOf(Artefact a, Artefact b, address recipient) external view returns (bytes32);
     function strike(Artefact a, Artefact b, address recipient) external returns (uint64, address, uint256);
@@ -66,10 +66,9 @@ pub(super) fn store(chain: &Chain) -> Address {
 }
 
 /// `FaultProof.Kind`'s numbers, as the contract declares them.
-pub(super) const POSTED: u8 = 0;
-pub(super) const CHECKPOINT: u8 = 1;
-pub(super) const HEAD_V2: u8 = 3;
-pub(super) const SEAL: u8 = 4;
+pub(super) const CHECKPOINT: u8 = 0;
+pub(super) const HEAD_V2: u8 = 2;
+pub(super) const SEAL: u8 = 3;
 
 /// A transaction's gas: room for a strike's slash and the promotion it runs, which a gas estimate would leave out, as
 /// the promotion's failure inside its try does not revert the strike.
@@ -212,31 +211,23 @@ fn approval_root(account: Address, amount: U256, nonce: u64, approved_seq: u64) 
     keccak256([&[0u8][..], key.as_slice(), value.as_slice()].concat())
 }
 
-/// A checkpoint the vault holds at `seq`, as an artefact.
-pub(super) fn posted(seq: u64) -> Artefact {
-    let fields = seq.abi_encode().into();
-    Artefact { kind: POSTED, fields, signature: Bytes::new(), pqSignature: Bytes::new(), revision: U256::ZERO }
-}
-
-/// `forged`, signed, as an artefact naming its assignment's revision `revision`.
-pub(super) fn checkpoint(forged: &Forged, revision: u64) -> Artefact {
+/// `forged`, signed, as an artefact.
+pub(super) fn checkpoint(forged: &Forged) -> Artefact {
     Artefact {
         kind: CHECKPOINT,
         fields: forged.checkpoint.abi_encode().into(),
         signature: forged.signature.clone(),
         pqSignature: forged.pq.clone(),
-        revision: U256::from(revision),
     }
 }
 
-/// A v2 head signed under `epoch`, as an artefact naming its assignment's revision `revision`.
-pub(super) fn head((head, signature, pq): &super::super::heads::Signed, epoch: u64, revision: u64) -> Artefact {
+/// A v2 head signed under `epoch`, as an artefact.
+pub(super) fn head((head, signature, pq): &super::super::heads::Signed, epoch: u64) -> Artefact {
     Artefact {
         kind: HEAD_V2,
         fields: (epoch, super::super::heads::abi(head)).abi_encode_params().into(),
         signature: signature.clone(),
         pqSignature: pq.clone(),
-        revision: U256::from(revision),
     }
 }
 
@@ -248,7 +239,6 @@ pub(super) fn seal(sealed: &Sealed) -> Artefact {
         fields: (sealed.seq, epoch, sealed.link).abi_encode_params().into(),
         signature: sealed.seal.signature.parse().expect("a seal's ECDSA signature"),
         pqSignature: Bytes::new(),
-        revision: U256::ZERO,
     }
 }
 
@@ -262,7 +252,6 @@ pub(super) fn forged_seal(chain: &Chain, key: &EnclaveKey, (seq, epoch): (u64, u
         fields: (seq, epoch, link).abi_encode_params().into(),
         signature: key.sign_digest(digest).parse().expect("an ECDSA signature"),
         pqSignature: Bytes::new(),
-        revision: U256::ZERO,
     }
 }
 

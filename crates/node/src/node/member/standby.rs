@@ -63,8 +63,9 @@ pub(crate) struct Standby {
     /// The written registration's vouch expiry, in Unix seconds, and its voucher's pair: its address and its
     /// ML-DSA-65 key's PQ key id.
     written: Option<(u64, SignerPair)>,
-    /// Whether the `standby_unregistered` episode is open.
+    /// Whether the `standby_unregistered` episode is open, and whether `standby_key_excluded` has paged.
     unregistered: bool,
+    excluded: bool,
     /// The standby key's attestation the member link serves, quoted afresh by a task beside it.
     attesting: Arc<tokio::sync::Mutex<Attesting>>,
     /// The member's trusted time samples, which the member link's vouches check expiries against.
@@ -206,6 +207,7 @@ impl Standby {
             dir: sealing.dir.clone(),
             written: None,
             unregistered: false,
+            excluded: false,
             attesting: Arc::new(tokio::sync::Mutex::new(attesting)),
             samples: watch::channel(None).0,
             answering,
@@ -430,6 +432,7 @@ impl Standby {
                 // key's attestation, which the member link answers with from the task beside it.
                 return;
             }
+            Ok(_) if self.excluded().await => return,
             Ok(_) => {}
             Err(e) => return warn!("reading whether the standby key is registered failed: {e:#}"),
         }
@@ -487,6 +490,7 @@ impl Standby {
 
 pub(crate) mod attestation;
 pub(crate) mod certificate;
+mod excluded;
 mod keep;
 pub(super) use keep::Kept;
 pub(in crate::node::member) use keep::unauthenticated_tail;

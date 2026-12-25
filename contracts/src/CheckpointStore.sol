@@ -342,13 +342,6 @@ contract CheckpointStore {
         return _held(seq);
     }
 
-    /// @notice Everything the last checkpoint posted at `seq` kept, whether or not a strike refused it since: both of
-    /// its halves verified under its epoch's signer as it was posted, so it stands as evidence of what that key signed
-    /// (`FaultProof`). All zero if none was posted there; a later posting at a refused seq replaces it.
-    function postedAt(uint64 seq) external view returns (Stored memory) {
-        return records[seq];
-    }
-
     /// @notice Whether `account` is one of the vault's dispute contracts, which strike here, and which `Staking` lets
     /// slash and the bond escrow lets post bonds, through the vault's `isDisputeContract`.
     function isDisputeContract(address account) external view returns (bool) {
@@ -374,16 +367,16 @@ contract CheckpointStore {
     }
 
     /// @notice The root a claim proves against (`Vault.claimRoot`): checkpoint `seq`'s, once its challenge window
-    /// has passed, while the signer epoch it was signed under is still the vault's and its signer not retired, and
-    /// no strike's pause holds.
+    /// has passed, while the signer epoch it was signed under is still the vault's and its signer not retired. No
+    /// strike's pause holds then: a strike's pause names an epoch the vault has left, and a checkpoint of a later epoch
+    /// past its window lifts it.
     /// @dev Reverts, in this order, `UnknownCheckpoint` if the vault does not hold it, `InvalidSignerEpoch` once its
-    /// epoch has ended, `NoSigner` while the signer is retired, `ChallengeWindowOpen` inside its window and
-    /// `StrikePaused` while a strike's pause holds: a refusal no wait ends before one that waiting does.
+    /// epoch has ended, `NoSigner` while the signer is retired, and `ChallengeWindowOpen` inside its window: a refusal
+    /// no wait ends before one that waiting does.
     function claimRoot(uint64 seq) external view returns (bytes32) {
         Stored storage record = _known(seq);
         _requireClaimable(record);
         _requirePastWindow(seq, record);
-        if (_strikePaused()) revert StrikePaused(strikePausedThrough);
         return record.root;
     }
 

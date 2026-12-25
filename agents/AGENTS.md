@@ -881,7 +881,8 @@ an index: load only the rule whose hint matches the current action.
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
   the latest block, each read from `OVERLAP_BLOCKS` before the last one's end, and paged Critical `checkpoint_struck`
-  once an epoch and for any that refused or retired anything, one that retired this node's signer, or the vault's
+  once an epoch and for any that refused or retired anything, the worker posting nothing and stopping on no conflict
+  once frozen, one that retired this node's signer, or the vault's
   `struckEpoch` naming it, freezing its API and leaving it posting nothing (`checkpoints/strikes.rs`,
   `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
@@ -998,8 +999,11 @@ an index: load only the rule whose hint matches the current action.
   sealed past that epoch's last posted head and rebuilds it from the operator in effect
   (`node/member/standby/orphans.rs`), and once a promotion names it starts in process from its copy,
   fetching any gap of the promotion's prefixes from members, its checkpoints after the promotion's
-  finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`); a promotion past
-  a struck epoch cuts the copy back to the checkpoint it fixed, keeping the rollback first (`promoted/fixed.rs`).
+  finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`); a promotion
+  whose fixed checkpoint's epoch, or a later one, had its signer retired by a strike (`Vault.struckEpoch`,
+  `Promotion::struck`, no part of the promotion's identity) cuts the copy back to that checkpoint, keeping the
+  rollback first and removing the custody cursors past it (`promoted/fixed.rs`); a member whose standby key a struck
+  epoch vouched for pages Warning `standby_key_excluded` and asks no vouch for it (`standby/excluded.rs`).
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
   by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
@@ -1295,14 +1299,14 @@ an index: load only the rule whose hint matches the current action.
   (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601, a promoted epoch's standby pair included,
   `test/FaultProofPq.t.sol`), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names
-  the member. From #1691 its `strike` takes two artefacts of one epoch at one seq (a checkpoint posted at the seq,
-  struck or not, `CheckpointStore.postedAt`, a signed v3 checkpoint, a v1 or v2 head, a v2 command seal) that name
-  another root, prefix or seal link, a seal never against a prefix, strikes the epoch through the store, asks the
-  schedule to promote, and, when both carry both halves and name one member (an assignment that held no office names
-  no one), claims the epoch's reward for a recipient committed from an earlier block (`commit`, `commitmentOf`): the
-  first claim slashes the member's whole self-bond into the contract (`Staking.slashBond`), a later claim naming the
-  member with an earlier commitment takes it over for one challenge window, and `settle` pays it from then
-  (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`).
+  the member. From #1691 its `strike` takes two artefacts of one epoch at one seq (a signed v3 checkpoint, posted or
+  not, a v1 or v2 head, a v2 command seal, every field it reads signed) that name another root, prefix or seal link, a
+  seal never against a prefix, strikes the epoch through the store, asks the schedule to promote, and, when both carry
+  both halves and name one member (the candidate at the turn and position each signs, an assignment that held no
+  office naming no one), claims the epoch's reward for a recipient committed from an earlier block (`commit`,
+  `commitmentOf`): the first claim slashes the member's whole self-bond into the contract (`Staking.slashBond`), a
+  later claim naming the member with an earlier commitment takes it over for one challenge window, and `settle` pays
+  it from then (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`).
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)

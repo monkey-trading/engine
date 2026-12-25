@@ -60,10 +60,12 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
 /// A promotion past a strike that retired the outgoing signer cuts a copy running past the checkpoint it fixed back to
 /// that checkpoint, which the copy must hold at its root, keeping the rollback first, and refuses a strike that left the
 /// vault no checkpoint; a promotion with no such strike, or a copy that ends on that checkpoint, goes on as it stands.
+/// The copy cut back stands as the start then requires: covered by the outgoing signer's seals, ending on one, and
+/// holding the checkpoint the promotion fixed.
 #[tokio::test]
 async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() {
     let dir = scratch_dir("promoted-struck");
-    let node = TestSequencer::start(&dir, 1024);
+    let node = TestSequencer::start_sealing_every_batch(&dir, 1024);
     for _ in 0..12 {
         node.submit(Command::Tick).await;
     }
@@ -99,13 +101,24 @@ async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() 
     assert!(struck_resume(replica, &other).unwrap().unwrap_err().to_string().contains("lacks the checkpoint"));
     let none = Promotion { checkpoint_seq: 0, checkpoint_root: B256::ZERO, ..promotion };
     assert!(struck_resume(replica, &none).unwrap().unwrap_err().to_string().contains("no checkpoint"));
-    // The cut keeps the rollback first, then drops every command after the checkpoint.
+    // The cut keeps the rollback first, then drops every command after the checkpoint and every custody cursor that
+    // records the log past it, keeping one that does not and one with no log seq.
     drop(follower);
-    cut_back(&dir, &fixed).unwrap();
+    let cursor_dir = scratch_dir("promoted-struck-cursors");
+    let cursors = ["past", "at", "none"].map(|name| cursor_dir.join(format!("{name}.json")));
+    std::fs::write(&cursors[0], format!(r#"{{"log_seq":{}}}"#, checkpoint.seq + 1)).unwrap();
+    std::fs::write(&cursors[1], format!(r#"{{"log_seq":{}}}"#, checkpoint.seq)).unwrap();
+    std::fs::write(&cursors[2], r#"{"log_seq":null}"#).unwrap();
+    cut_back(&dir, &fixed, cursors.iter().map(|path| path.as_path())).unwrap();
+    let kept: Vec<_> = cursors.iter().map(|path| path.exists()).collect();
+    assert_eq!(kept, [false, true, true], "only the cursor past the cut goes");
     let rollback = crate::standby::kept_rollback(&dir).unwrap().expect("the cut drops commands");
     assert_eq!(rollback.checkpoint_seq, checkpoint.seq);
-    let reopened = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    let key = EnclaveKey::test_key().pq_public_key().clone();
+    let mut reopened = expecting(&dir, key.clone());
     assert_eq!(reopened.replica().last_seq(), Some(checkpoint.seq));
+    covered(&mut reopened, Some(&(signer, key)), true).expect("the cut copy is covered and ends on a seal");
+    assert_eq!(missing(reopened.replica(), &promotion), None, "it holds the checkpoint the promotion fixed");
 }
 
 /// Setting a removed promotion's history aside records its phase first and moves the record last, so

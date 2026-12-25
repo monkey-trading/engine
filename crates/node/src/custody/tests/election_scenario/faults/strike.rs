@@ -8,8 +8,8 @@
 //! 2. a thief holding epoch 2's key signs a checkpoint over another history at a seq the node's log seals otherwise,
 //!    extending the vault's latest, with a root whose one approval pays the thief, and posts it with both halves; a
 //!    withdrawal proven against it is refused while its window is open;
-//! 3. a watcher's proof of that checkpoint, as posted, against the node's own seal at the seq, an ECDSA half alone,
-//!    strikes epoch 2: the store refuses the epoch's checkpoints inside their window, the vault's latest moves back to
+//! 3. a watcher's proof of that checkpoint, signed as it was posted, against the node's own seal at the seq, an ECDSA
+//!    half alone, strikes epoch 2: the store refuses the epoch's checkpoints inside their window, the vault's latest moves back to
 //!    an epoch-1 checkpoint, the signer is retired, payments pause and the strike promotes the next member, whose key
 //!    rests on epoch 1, in epoch 3; it pays nothing, and a withdrawal against the forged checkpoint finds none (the
 //!    node stopped posting on `checkpoint_conflict` when the forged checkpoint landed, as a node does);
@@ -54,7 +54,7 @@ use crate::tee::EnclaveKey;
 use crate::test_support::wait_for;
 use artefacts::{Artefact, ChallengeWindowOpen, CheckpointsStruck, EquivocationProven, SignerRetired};
 use artefacts::{UnknownCheckpoint, WithdrawalAlreadyPaid, balanceOfCall, boundUnderCall, checkpointEpochAtCall};
-use artefacts::{checkpoint, forge, posted, seal, sealed_at, send_pending, strike_call, withdrawal_against};
+use artefacts::{checkpoint, forge, seal, sealed_at, send_pending, strike_call, withdrawal_against};
 use artefacts::{commitCall, epochStruckCall, hasCheckpointAtCall, latestRootCall, latestSeqCall, lockedBondCall};
 use artefacts::{payableFromCall, settleCall, strikePausedCall, struckEpochCall, usedNoncesCall};
 use stage::BOND;
@@ -166,7 +166,7 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     let bond = chain.view(chain.staking, lockedBondCall { candidate: members.accounts[x] }).await;
     assert_eq!(bond, monkey(BOND));
     let (watcher, watcher_to) = (chain.impersonated("the watcher").await, recipient("the watcher's recipient"));
-    let receipt = prove(&chain, watcher, (&posted(seq), &seal(&sealed)), watcher_to).await;
+    let receipt = prove(&chain, watcher, (&checkpoint(&forged), &seal(&sealed)), watcher_to).await;
     let struck = event::<CheckpointsStruck>(&receipt);
     assert!(struck.epoch == 2 && struck.hasCheckpoint, "the strike leaves the vault a checkpoint");
     assert_eq!(struck.signer, Address::from(key2.address()), "the strike names the struck epoch's signer");
@@ -201,7 +201,7 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
 
     // 4. The signed checkpoint against the head, both hybrid, names member x. A copier sends the prover's proof in the
     //    block after the prover's commitment, ahead of it, under a commitment of its own from that same block.
-    let (a, b) = (checkpoint(&forged, 0), artefacts::head(&signed_head, 2, 0));
+    let (a, b) = (checkpoint(&forged), artefacts::head(&signed_head, 2));
     let (prover, prover_to) = (chain.impersonated("the prover").await, recipient("the prover's recipient"));
     let (copier, copier_to) = (chain.impersonated("the copier").await, recipient("the copier's recipient"));
     let commitment = artefacts::commitment(&chain, &a, &b, prover_to).await;

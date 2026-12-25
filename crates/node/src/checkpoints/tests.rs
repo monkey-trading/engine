@@ -17,6 +17,7 @@ mod distributions;
 mod latest;
 mod receipts;
 mod relayer_gas;
+mod struck;
 
 mod collateral;
 mod orphaned;

@@ -406,13 +406,19 @@ Use this procedure when `checkpoint_struck` fires, or when a client reports that
 request with status 503 and the message "the vault struck this node's checkpoints and retired its signer".
 
 The alert means that someone proved to the vault that two artefacts signed under one signer epoch cannot both be
-true: checkpoints, log heads or command seals that name different roots, prefixes or seal links at one sequence
-number. The vault then refused that epoch's checkpoints whose challenge window had not passed, together with every
-checkpoint after them. It moved its latest checkpoint back to the last one left. When the epoch's key is the vault's
-current signer, or the strike refused any checkpoint, the vault also retired the current signer, marked the epoch in
-force as struck, and paused withdrawals, distribution claims and MONKEY mints. A strike of an earlier epoch under
-another key that refused no checkpoint neither retires the signer nor pauses anything. The strike is the vault's own
-act: no guardian call is needed to make it.
+true. The artefacts are checkpoints, log heads or command seals that name different roots, prefixes or seal links at
+one sequence number. The strike is the vault's own act, and no guardian call is needed to make it.
+
+The vault refused that epoch's checkpoints whose challenge window had not passed, together with every checkpoint after
+them. It moved its latest checkpoint back to the last one left.
+
+The vault also retired the current signer in either of two cases:
+
+- the struck epoch's key is the vault's current signer;
+- the strike refused at least one checkpoint.
+
+When it retired the signer, the vault marked the current epoch as struck and paused withdrawals, distribution claims
+and MONKEY mints. A strike that falls in neither case retires nothing and pauses nothing.
 
 1. **Confirm it on chain.** Read the strike from the vault and its checkpoint store:
 
@@ -426,18 +432,24 @@ act: no guardian call is needed to make it.
    cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC
    ```
 
-   `<epoch>` is the alert's `epoch` field. The first command prints `true`. When the strike retired the signer,
-   `strikePaused()` prints `true` and `struckEpoch()` prints the epoch whose signer it retired. With rotation on,
-   the strike normally promoted the next member in the same transaction: `checkpointSigner()` then prints the new
-   member's standby key and `signerEpoch()` is one more than `struckEpoch()`. `checkpointSigner()` prints the zero
-   address only while no promotion has landed, as step 4 describes. `latestSeq()` prints the last checkpoint that the strike left, which is the point from which the
-   log resumes.
+   `<epoch>` is the alert's `epoch` field. The first command prints `true`.
 
-2. **Keep the evidence.** Save the strike's transaction, which the alert's `transaction` field names, with
-   both artefacts it carries, and the trading server's log and its published log as they stand. Follow
-   [Keep the evidence](#keep-the-evidence). Work out which artefact is false. A forged checkpoint or head
-   means that the key or the enclave may be compromised, so follow [Key recovery](key-recovery.md) for the
-   key.
+   When the strike retired the signer, `strikePaused()` prints `true`, and `struckEpoch()` prints the epoch whose
+   signer it retired. With rotation on, the strike normally promoted the next member in the same transaction.
+   `checkpointSigner()` then prints the new member's standby key, and `signerEpoch()` is one more than
+   `struckEpoch()`. `checkpointSigner()` prints the zero address only while no promotion has landed, as step 4
+   describes. `latestSeq()` prints the last checkpoint that the strike left, from which the log resumes.
+
+2. **Keep the evidence.** Save the strike's transaction, which the alert's message names. A page raised from the
+   vault's record alone names no transaction, so find the strike in the store's events:
+
+   ```shell
+   cast logs --address $STORE 'CheckpointsStruck(uint64 indexed,address indexed,address,uint64,uint64,bool,uint64,address)' --from-block <a block before the strike> --rpc-url $RPC
+   ```
+
+   Save both artefacts the transaction carries, the trading server's log and its published log as they stand.
+   Follow [Keep the evidence](#keep-the-evidence). Work out which artefact is false. A forged checkpoint or head
+   means that the key or the enclave may be compromised, so follow [Key recovery](key-recovery.md) for the key.
 
 3. **Expect the trading server to be frozen.** When the strike retired this trading server's signer, it
    refuses every client request but the operator's admin route and the standby vouch with status 503. It
@@ -461,10 +473,14 @@ act: no guardian call is needed to make it.
    standby key, as the launch's first epoch did, no member is promotable and the call reverts with
    `NoQualifiedPosition`. Follow the timelock path below.
 
-   When a member is promoted, it starts in process from its copy. Because the outgoing epoch is struck, it cuts
-   the copy back to the checkpoint that the promotion fixed, which is the vault's latest checkpoint left, and
-   drops every command after it. Its first command records `ResumeAfterRollback`, every market reopens through its
-   pre-open window, and `GET /v1/notice` names the rollback.
+   When a member is promoted, it starts in process from its copy. Because a strike retired a signer, it cuts the
+   copy back to the checkpoint that the promotion fixed, which is the vault's latest checkpoint left. It drops every
+   command after that checkpoint and every custody cursor past it. Its first command records `ResumeAfterRollback`,
+   every market reopens through its pre-open window, and `GET /v1/notice` names the rollback.
+
+   Members whose standby key a struck epoch vouched for page `standby_key_excluded`. Restart each of them: the
+   restart seals a new standby key, and the member asks for a vouch and writes a new registration for its candidate
+   to send.
 
    With rotation off, or when no member can be promoted, the timelock installs the next enclave. Follow
    [New keys](key-recovery.md#new-keys), skipping its first step because the vault has retired the signer

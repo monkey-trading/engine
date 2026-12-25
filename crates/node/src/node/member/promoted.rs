@@ -138,7 +138,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             };
             warn!(to = fixed.seq, tip = ?follower.replica().last_seq(), "the outgoing epoch was struck: the promotion goes on from the checkpoint it fixed");
             drop((follower, stats, history, marks));
-            cut_back(&self.cfg.node.log_dir, &fixed)?;
+            cut_back(&self.cfg.node.log_dir, &fixed, cursor_paths(self.cfg))?;
             (follower, stats, history, marks) =
                 match Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await {
                     Err(e) if refused_for_good(&e) => {
@@ -479,7 +479,7 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
 mod fixed;
 mod gap;
 pub(crate) use fixed::missing;
-use fixed::{cut_back, struck_resume};
+use fixed::{cursor_paths, cut_back, struck_resume};
 mod outgoing;
 use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, restart_expects};
 mod record;

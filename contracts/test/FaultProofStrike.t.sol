@@ -48,16 +48,29 @@ contract FaultProofStrikeTest is LivenessTest {
         }
     }
 
-    function test_aCheckpointTheVaultHoldsConflictsWithASignedOneAtItsSeq() public {
-        _post(40, "posted");
+    /// @notice A posted checkpoint proves in its signed form, as its posting transaction carries it, and stays the same
+    /// evidence once a strike refused it and another checkpoint was posted at its seq.
+    function test_aPostedCheckpointProvesInItsSignedFormWhateverTheVaultHoldsSince() public {
+        // A liveness promotion first, so the members' keys rest on an epoch the strike leaves and it promotes.
+        _lapse();
+        schedule.promote();
+        _beat();
+        CheckpointStore.Checkpoint memory posted = _post(40, "posted");
         CheckpointStore.Checkpoint memory other = _checkpoint(40, "another history");
-        (FaultProof.Artefact memory held, FaultProof.Artefact memory signed) = (_posted(40), _signed(other));
-        address signer = vault.signerAtEpoch(1);
+        (FaultProof.Artefact memory held, FaultProof.Artefact memory signed) = (_signed(posted), _signed(other));
+        address signer = vault.signerAtEpoch(2);
         vm.expectEmit(address(store));
-        emit CheckpointStore.CheckpointsStruck(1, address(faultProof), signer, 40, 1, false, 0, signer);
-        (, address member,) = faultProof.strike(held, signed, address(0));
-        assertEq(member, alice);
+        emit CheckpointStore.CheckpointsStruck(2, address(faultProof), signer, 40, 1, false, 0, signer);
+        faultProof.strike(held, signed, address(0));
         assertFalse(store.hasCheckpointAt(40), "the posted checkpoint is struck");
+        assertEq(vault.signerEpoch(), 3, "promoted in the strike");
+        // The next epoch posts again at seq 40; the struck checkpoint's signed form proves as before.
+        _beat();
+        _post(40, "the next epoch's 40");
+        assertEq(store.checkpointEpochAt(40), 3);
+        (uint64 epoch,,) = faultProof.strike(held, signed, address(0));
+        assertEq(epoch, 2);
+        assertEq(faultProof.strikes(2), 2);
     }
 
     function test_aCheckpointAndAHeadAtOneSeqWithAnotherPrefixStrike() public {
@@ -143,10 +156,6 @@ contract FaultProofStrikeTest is LivenessTest {
         FaultProof.Artefact memory late = _seal(40, 2, keccak256("two"));
         vm.expectRevert(FaultProof.InvalidSigner.selector);
         faultProof.strike(early, late, address(0));
-        FaultProof.Artefact memory unposted = _posted(40);
-        FaultProof.Artefact memory other = _signed(b);
-        vm.expectRevert(abi.encodeWithSelector(FaultProof.NotPosted.selector, uint64(40)));
-        faultProof.strike(unposted, other, address(0));
     }
 
     function test_aCheckpointOrHeadWithABadMlDsaHalfProvesNothing() public {
@@ -237,13 +246,12 @@ contract FaultProofStrikeTest is LivenessTest {
     }
 
     /// @notice A copier who sees a committed proof, commits to it under its own recipient and lands it first, even
-    /// with recipient zero or as the posted checkpoint the proof names, takes nothing: the earlier commitment takes the
-    /// reward over, with the posted checkpoint still read once struck, and the copier's claim afterwards changes
-    /// nothing.
+    /// with recipient zero, takes nothing: the earlier commitment takes the reward over, and the copier's claim
+    /// afterwards changes nothing.
     function test_theEarliestCommitmentTakesTheRewardHoweverACopyLandsFirst() public {
         CheckpointStore.Checkpoint memory posted = _post(40, "forged 40");
         CheckpointStore.Checkpoint memory real = _checkpoint(40, "the real 40");
-        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = (_posted(40), _signed(real));
+        (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = (_signed(posted), _signed(real));
         _commit(a, b, payee);
         // The proof shows, as a reveal that reverts would show it; the copier strikes first with no recipient, then
         // commits and claims under its own.
@@ -257,7 +265,7 @@ contract FaultProofStrikeTest is LivenessTest {
         assertEq(taken, MIN_BOND, "the first claim slashes");
         (address recipient,,,,,) = faultProof.rewards(1);
         assertEq(recipient, copier);
-        // The prover's own proof, its posted checkpoint struck, still proves and takes the reward over.
+        // The prover's own proof, its posted checkpoint struck, proves as committed and takes the reward over.
         vm.prank(prover);
         (,, taken) = faultProof.strike(a, b, payee);
         assertEq(taken, 0, "slashed once");
@@ -269,7 +277,6 @@ contract FaultProofStrikeTest is LivenessTest {
         assertEq(_settle(1), payee);
         assertEq(monkey.balanceOf(payee), MIN_BOND);
         assertEq(monkey.balanceOf(copier), 0);
-        posted;
     }
 
     /// @notice An earlier commitment arriving once the reward's time has come takes nothing: the reward is fixed then.
@@ -351,22 +358,21 @@ contract FaultProofStrikeTest is LivenessTest {
         _expectUnpaid(_v1(1, 40, keccak256("one")), _v1(1, 40, keccak256("two")));
     }
 
-    /// @notice An artefact whose assignment does not resolve names no one, as turn zero does, so whoever signs a
-    /// forged artefact cannot void the slash by writing a junk release, generation, revision or assignment: the other
-    /// artefact's member is named.
-    function test_anAssignmentThatDoesNotResolveNamesNoOne() public {
+    /// @notice An artefact names the member of the assignment at the turn and position it signs, whatever release and
+    /// generation it writes, and an assignment that held no office names no one, as turn zero does: whoever signs a
+    /// forged artefact cannot void the slash with junk there, and nothing unsigned steers it.
+    function test_anArtefactNamesTheMemberAtTheTurnAndPositionItSigns() public {
         CheckpointStore.Checkpoint memory a = _checkpoint(40, "root");
-        CheckpointStore.Checkpoint[4] memory forged;
-        for (uint256 i; i < 4; ++i) {
+        CheckpointStore.Checkpoint[3] memory forged;
+        for (uint256 i; i < 3; ++i) {
             forged[i] = _checkpoint(40, "forged root");
         }
         forged[0].release = keccak256("junk release");
         forged[1].generation = 99;
-        (forged[3].turn, forged[3].position) = (turn + 7, 3);
-        for (uint256 i; i < 4; ++i) {
+        (forged[2].turn, forged[2].position) = (turn + 7, 3);
+        for (uint256 i; i < 3; ++i) {
             if (i > 0) setUp();
             FaultProof.Artefact memory junk = _signed(forged[i]);
-            if (i == 2) junk.revision = 5;
             _commit(_signed(a), junk, payee);
             (, address member, uint256 taken) = faultProof.strike(_signed(a), junk, payee);
             assertEq(member, alice);
@@ -385,7 +391,6 @@ contract FaultProofStrikeTest is LivenessTest {
         CheckpointStore.Checkpoint memory b = _checkpoint(40, "another root");
         assertTrue(a.release != b.release && a.generation != b.generation);
         FaultProof.Artefact memory moved = _signed(b);
-        moved.revision = 1;
         _commit(_signed(a), moved, payee);
         (, address member, uint256 taken) = faultProof.strike(_signed(a), moved, payee);
         assertEq(member, alice);
@@ -452,10 +457,10 @@ contract FaultProofStrikeTest is LivenessTest {
         _beat();
         (address named,) = logHeads.keyHolder();
         assertEq(named, holder);
-        _post(40, "forged 40");
+        CheckpointStore.Checkpoint memory forged = _post(40, "forged 40");
         CheckpointStore.Checkpoint memory other = _checkpoint(40, "the real 40");
         vm.recordLogs();
-        faultProof.strike(_posted(40), _signed(other), address(0));
+        faultProof.strike(_signed(forged), _signed(other), address(0));
         assertEq(vault.signerEpoch(), 3, "promoted in the strike");
         assertTrue(vault.checkpointSigner() != address(0));
         assertTrue(schedule.turnOf(turn).candidate != holder, "past the struck epoch's key holder");
@@ -477,7 +482,8 @@ contract FaultProofStrikeTest is LivenessTest {
         _lapse();
         schedule.promote();
         _beat();
-        CheckpointStore.Checkpoint memory young = _post(40, "epoch 2's young 40");
+        CheckpointStore.Checkpoint memory posted40 = _post(40, "epoch 2's young 40");
+        CheckpointStore.Checkpoint memory young = abi.decode(abi.encode(posted40), (CheckpointStore.Checkpoint));
         // A liveness promotion before any proof: epoch 3 goes on from epoch 2's checkpoint at 40.
         _lapse();
         schedule.promote();
@@ -485,7 +491,7 @@ contract FaultProofStrikeTest is LivenessTest {
         address holder = schedule.turnOf(turn).candidate;
         _beat();
         young.root = keccak256("another 40");
-        faultProof.strike(_posted(40), _signed(young), address(0));
+        faultProof.strike(_signed(posted40), _signed(young), address(0));
         assertTrue(store.epochStruck(2) && store.epochStruck(3), "the struck epoch and the epoch in force");
         assertEq(vault.struckEpoch(), 3);
         assertEq(vault.signerEpoch(), 4, "promoted in the strike");
@@ -638,16 +644,11 @@ contract FaultProofStrikeTest is LivenessTest {
         returns (FaultProof.Artefact memory)
     {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, checkpointDigestOf(address(vault), c));
-        return
-            FaultProof.Artefact(FaultProof.Kind.Checkpoint, abi.encode(c), abi.encodePacked(r, s, v), UNCHECKED_PQ, 0);
+        return FaultProof.Artefact(FaultProof.Kind.Checkpoint, abi.encode(c), abi.encodePacked(r, s, v), UNCHECKED_PQ);
     }
 
     function _pqOfCheckpoint(CheckpointStore.Checkpoint memory c) internal view returns (bytes memory) {
         return pqSignOf(c.epoch, checkpointDigestOf(address(vault), c));
-    }
-
-    function _posted(uint64 seq) internal pure returns (FaultProof.Artefact memory) {
-        return FaultProof.Artefact(FaultProof.Kind.Posted, abi.encode(seq), "", "", 0);
     }
 
     /// @dev The next head, at `seq` with `link`, binding alice's assignment.
@@ -660,9 +661,10 @@ contract FaultProofStrikeTest is LivenessTest {
         uint64 epoch = vault.signerEpoch();
         (uint8 v, bytes32 r, bytes32 s) =
             vm.sign(_keyOf(epoch), hybridHeadDigest(_digestAt(head, epoch), keccak256(UNCHECKED_PQ)));
-        return FaultProof.Artefact(
-            FaultProof.Kind.HeadV2, abi.encode(epoch, head), abi.encodePacked(r, s, v), UNCHECKED_PQ, 0
-        );
+        return
+            FaultProof.Artefact(
+                FaultProof.Kind.HeadV2, abi.encode(epoch, head), abi.encodePacked(r, s, v), UNCHECKED_PQ
+            );
     }
 
     function _v1(uint64 epoch, uint64 seq, bytes32 link) internal view returns (FaultProof.Artefact memory) {
@@ -676,8 +678,7 @@ contract FaultProofStrikeTest is LivenessTest {
             FaultProof.Kind.HeadV1,
             abi.encode(epoch, seq, link, uint64(0), bytes32(0)),
             abi.encodePacked(r, s, v),
-            UNCHECKED_PQ,
-            0
+            UNCHECKED_PQ
         );
     }
 
@@ -694,7 +695,7 @@ contract FaultProofStrikeTest is LivenessTest {
             abi.encodePacked("engine.command-origin.seal.v2", uint64(block.chainid), address(vault), seq, epoch, link)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        return FaultProof.Artefact(FaultProof.Kind.Seal, abi.encode(seq, epoch, link), abi.encodePacked(r, s, v), "", 0);
+        return FaultProof.Artefact(FaultProof.Kind.Seal, abi.encode(seq, epoch, link), abi.encodePacked(r, s, v), "");
     }
 
     /// @dev The private key of signer epoch `epoch`'s signer, or of the one in force for an epoch not begun.
