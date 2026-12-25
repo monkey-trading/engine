@@ -503,11 +503,16 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
 
    Recovery takes a new log under a new release. A new log cannot run the genesis again once its
    start times have passed. The carried genesis refuses a past `[genesis.staking]` start, and the
-   emission and staking setup refuse a start behind the sequenced time.
+   staking setup refuses a start behind the sequenced time.
 
    Build a release whose genesis names new start times. Have the timelock approve it and install the
    next enclave, then start that enclave on an empty log directory. The start drops the custody
    cursors the old log left, and the trading server credits every deposit again from the vault.
+
+   A carried genesis keeps the emission schedule it carries, so MONKEY emissions go on. A log with
+   no carried genesis cannot record its emission schedule again: the minter's start is fixed, and
+   the engine refuses a start behind the sequenced time. Its MONKEY emissions then stop until a new
+   minter is deployed, as [Deploy and rollback](deploy-and-rollback.md) describes for a new minter.
 
    That takes the timelock's delay, three days at launch, while withdrawals stay paused and the exit
    period runs. Weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume). Tell users

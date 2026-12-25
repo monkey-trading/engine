@@ -3447,6 +3447,9 @@ Known limits:
   hour after launch. The next signing key's trading server then refuses the struck log, and recovery needs a release
   with new genesis times and a new log, under the timelock's delay. The trades made before the strike are lost, and no
   payment was made against them.
+- A new log after such a strike keeps MONKEY emissions only if its genesis is carried, as the launch log's is. Without a
+  carried genesis, it cannot record the minter's fixed emission schedule again, and emissions stop until a new minter is
+  deployed.
 - A member that held the struck key in an earlier turn of the epoch, after the member the epoch began with, can still
   be promoted if an earlier epoch vouched for its standby key.
 - A standby key that another standby key vouched for stays promotable after a strike of the epoch in which that other
