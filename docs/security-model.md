@@ -2700,7 +2700,11 @@ pair holds while either half holds.
   and none of its seals is refused, since a host could strip them, and a `signer` entry is no seal; with no key confirmed, the
   copy is built again under the key a follower checked, which a member seals with its standby keys so a restart
   during the operator's outage, its own promotion's included, still holds it until the vault's signer epoch moves
-  past it to another epoch; and with no follower's key held either, the promotion is refused under Critical
+  past it to another epoch. A trading server that hands over its keys also seals their ML-DSA key with its standby
+  keys before it stops. It seals that key only while the vault still names the key's address as its signing key. It
+  tries for at most 20 seconds. A restart right after the handover then holds that key as if a follower had checked
+  it. A trading server whose seal failed holds no such key until it follows the successor. When the promoted trading
+  server holds neither a key a follower checked nor the key it handed over, the promotion is rejected under Critical
   `promotion_start_refused`. The copy
   must also stand as a whole replay of it would, each of the outgoing signer's runs covered by its seals and the copy
   ending on its clean seal, or the promotion is refused the same way.

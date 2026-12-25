@@ -129,9 +129,8 @@ pub(crate) async fn named_since(cfg: &NodeConfig, from: u64) -> anyhow::Result<V
     named_at_latest(cfg, from).await
 }
 
-/// Every key the vault names at the latest agreed block from signer epoch `from` on, up to
-/// `UNFINAL_EPOCHS` epochs past it (`signers_from`), read through the custody quorum `[log_heads]` sits
-/// beside.
+/// Every key the vault names at the latest agreed block from signer epoch `from` on, up to `UNFINAL_EPOCHS` epochs
+/// past it (`signers_from`), read through the custody quorum `[log_heads]` sits beside.
 /// Error cases:
 /// - there is no `[log_heads]`, or the custody quorum cannot be built or read
 pub(crate) async fn named_at_latest(cfg: &NodeConfig, from: u64) -> anyhow::Result<Vec<AccountId>> {
@@ -491,6 +490,7 @@ impl Standby {
 pub(crate) mod attestation;
 pub(crate) mod certificate;
 mod excluded;
+pub(in crate::node) mod handed;
 mod keep;
 pub(super) use keep::Kept;
 pub(in crate::node::member) use keep::unauthenticated_tail;

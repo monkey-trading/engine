@@ -496,5 +496,5 @@ pub(super) async fn serve_node(
     })
     .await?;
 
-    staged(move || wind_down(cfg, routing, *running)).await
+    staged(move || wind_down(cfg, start, routing, *running)).await
 }

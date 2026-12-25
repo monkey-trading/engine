@@ -126,6 +126,52 @@ async fn a_member_restarted_in_the_operators_outage_holds_the_key_it_sealed() {
     assert!(!restore(&crate::standby::HeldKeys::default(), &sealed, 3, true).unwrap(), "an epoch past that one");
 }
 
+/// The record a node seals of the key it handed over as its run ends is what its restart, reopening the standby seal
+/// before any follower of it reached the successor, holds again: a promotion past the successor confirms the copy's
+/// last signer with it, before the promotion and in the epoch the promotion opens. With no record, the restart holds
+/// nothing and the promotion is refused (#1986).
+#[tokio::test]
+async fn the_key_a_handover_seals_confirms_the_copys_last_signer_at_a_restarts_promotion() {
+    use crate::liveness::fake::{ChainState, FakeChain, VAULT};
+    use crate::node::member::standby::handed::seal_handed_key;
+    use crate::standby::HeldKeys;
+    use crate::standby::operator_key::restore;
+    let dir = scratch_dir("promoted-after-handover");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    // The node's own log, which its keys sealed, is its copy once it restarts.
+    let (signer, key) = sealed_copy(&log).await;
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let copy = || Follower::open(&log, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    let restarted = || StandbyKeys::reopened_for_test(&sealing, LAUNCH, CONFIG).held_operator_key();
+    // With no record, the restart holds nothing, and its promotion is refused.
+    assert_eq!(restarted(), None, "nothing sealed yet");
+    let refused = confirm_outgoing(copy().replica(), &HeldKeys::default()).unwrap_err();
+    assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
+    // As its run ends, the vault's signer is the handed keys' enclave in epoch 2: the node seals their ML-DSA key.
+    let chain = FakeChain::new(ChainState { signer: signer.0.into(), epoch: 2, ..ChainState::default() });
+    assert!(seal_handed_key(&chain, VAULT, &keys, (signer, key.clone())).await.unwrap(), "sealed");
+    drop(keys);
+    let sealed = restarted().expect("the handed key sealed with the standby keys");
+    // Restarted before the promotion, in the handover's epoch, it holds the key, and a promotion confirms the copy's
+    // last signer with it, or expects it from the start.
+    let held = HeldKeys::default();
+    assert!(restore(&held, &sealed, 2, false).unwrap(), "held in the handover's epoch");
+    assert_eq!(confirm_outgoing(copy().replica(), &held).unwrap(), Some((signer, key.clone())));
+    let expect = crate::standby::held_expect(&held).into_iter().collect();
+    assert_eq!(confirm_outgoing(opened(&log, expect).unwrap().replica(), &held).unwrap(), None, "expected at once");
+    // Restarted once its own promotion opened epoch 3, it holds the key too.
+    let promoting = HeldKeys::default();
+    assert!(restore(&promoting, &sealed, 3, true).unwrap(), "held in its own promotion's epoch");
+    assert_eq!(confirm_outgoing(copy().replica(), &promoting).unwrap(), Some((signer, key.clone())));
+    // A node whose vault already names another signer seals nothing, and one that cannot read the chain fails.
+    let elsewhere = StandbyKeys::sealed_for_test(&dir.join("elsewhere"), LAUNCH, CONFIG);
+    chain.set(|chain| chain.signer = alloy::primitives::Address::repeat_byte(0xee));
+    assert!(!seal_handed_key(&chain, VAULT, &elsewhere, (signer, key.clone())).await.unwrap(), "another signer");
+    assert_eq!(elsewhere.held_operator_key(), None);
+    chain.set(|chain| chain.down = true);
+    assert!(seal_handed_key(&chain, VAULT, &elsewhere, (signer, key)).await.is_err(), "the chain cannot be read");
+}
+
 /// A promoted member's restart, once the promoted key has written, holds the outgoing signer's runs to that signer's
 /// seals: a host that put a copy of its genuine `signer` entry in place of each of its `pq` seals, every entry keeping
 /// its offset and every link its value, passes the frontier, which the promoted key's MAC ends, the sealed end and the

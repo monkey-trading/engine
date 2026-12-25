@@ -9,7 +9,7 @@ use tokio::time::timeout;
 
 use super::member::{Ended, Handed};
 use super::shutdown::{Supervised, answer_then_finish_history, handed_over, sequencer_outcome, supervise};
-use super::{SHUTDOWN_GRACE, liveness};
+use super::{KeyStart, SHUTDOWN_GRACE, liveness};
 use crate::alerts::Routing;
 use crate::config::NodeConfig;
 use crate::handover::{DrainReply, Published};
@@ -31,10 +31,16 @@ pub(super) struct Running {
     pub published: Published,
 }
 
-/// Supervises `running` until it ends, then drains the sequencer and reports how the start ended.
+/// Supervises `running` until it ends, then drains the sequencer and reports how the start ended; a confirmed handover
+/// seals the ML-DSA key it gave away with the standby keys `start` opens (`member::standby::handed::seal_handed`).
 /// Error cases:
 /// - the sequencer does not drain in time or stopped with an error, or a handover's successor fails to confirm
-pub(super) async fn wind_down(cfg: &NodeConfig, routing: &mut Routing, running: Running) -> anyhow::Result<Ended> {
+pub(super) async fn wind_down(
+    cfg: &NodeConfig,
+    start: &KeyStart,
+    routing: &mut Routing,
+    running: Running,
+) -> anyhow::Result<Ended> {
     let Running {
         supervised,
         mut drain_rx,
@@ -63,6 +69,8 @@ pub(super) async fn wind_down(cfg: &NodeConfig, routing: &mut Routing, running: 
         true => {
             let gave = handed_over(supervised.handover, gave).await?;
             liveness::forget(cfg, store.as_deref());
+            // A restart, as of a node that exits now, holds the key again from this record alone.
+            crate::node::member::standby::handed::seal_handed(cfg, start, &gave).await;
             Ok(Ended::HandedOver(gave))
         }
         false if supervised.replaced => outcome.map(|()| Ended::Replaced(gave)),
