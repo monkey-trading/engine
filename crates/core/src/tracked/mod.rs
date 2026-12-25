@@ -8,7 +8,7 @@
 use std::borrow::Borrow;
 use std::collections::btree_map::{Entry, IterMut};
 use std::collections::{BTreeMap, BTreeSet, btree_map, btree_set};
-use std::ops::{Bound, Deref, Index, RangeBounds};
+use std::ops::{Deref, Index, RangeBounds};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,6 +18,7 @@ use crate::machine::ReadMode;
 
 mod counted;
 mod queue;
+mod walk;
 pub use queue::{Slot, TrackedQueue};
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
@@ -345,25 +346,6 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
         self.map.range(range)
-    }
-
-    /// The entry with the least key after `cursor`, or the first with none: a walk's next member, recorded as an
-    /// iteration over that entry alone, with its key.
-    pub fn next_after(&self, cursor: Option<&K>) -> Option<(&K, &V)> {
-        let next = self.map.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded)).next();
-        self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
-        next
-    }
-
-    /// The first entry in `range`, a group of the map's keys: a walk's next member within the group, recorded as an
-    /// iteration over that entry alone, with its key.
-    pub(crate) fn first_in<T: Ord + ?Sized, R: RangeBounds<T>>(&self, range: R) -> Option<(&K, &V)>
-    where
-        K: Borrow<T>,
-    {
-        let next = self.map.range(range).next();
-        self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
-        next
     }
 
     /// How many entries the map holds.

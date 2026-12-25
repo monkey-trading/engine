@@ -19,7 +19,7 @@ use crate::machine::Phase;
 use crate::machine::work::{Task, Work};
 use crate::pre_open::{Awaiting, ReopenStage};
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId, Millis};
+use crate::types::{AccountId, MAX_STAMP_MS, MarketId};
 
 impl Work {
     /// Whether these walks' first, at dispatch, is the walk `cmd` sets off, with what it keeps of the command: a
