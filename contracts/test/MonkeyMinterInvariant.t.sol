@@ -221,7 +221,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         Vault launch = new Vault(
             new MockUSDC(),
@@ -233,7 +234,8 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
         // wait for their periods to end.

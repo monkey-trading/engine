@@ -87,10 +87,11 @@ first release that names a production bucket.
    curl -s http://<metrics listener>/metrics | grep '^engine_archive_'
    ```
 
-   `engine_archive_confirmed_ranges` rises as the vault finalizes checkpoints past the log's ranges,
-   and `engine_archive_pending_ranges` stays at a few: a range waits for the vault to finalize a
-   checkpoint past its last sequence number, which takes about as long as checkpoints take to post
-   and finalize. `engine_archive_tail_seq` is the newest checkpoint whose tail the trading server
+   `engine_archive_confirmed_ranges` rises as checkpoints past the log's ranges finalize and pass
+   their challenge window, and `engine_archive_pending_ranges` stays at a few. A range waits for a
+   checkpoint past its last sequence number that the vault has finalized and whose challenge window
+   has passed. That takes about as long as checkpoints take to post and finalize, plus the window,
+   60 minutes at launch. `engine_archive_tail_seq` is the newest checkpoint whose tail the trading server
    confirmed since it started. The server uploads a tail once its log holds the checkpoint and no
    range is waiting to go up, so the gauge reaches the vault's `latestSeq` soon after each checkpoint
    is posted. A tail that cannot go up raises `archive_upload_lagging` once it has waited
@@ -181,11 +182,11 @@ succeeds once the cache's entry expires.
 ## When `archive_upload_lagging` fires
 
 **What is happening.** A whole range of the log, or the tail of a checkpoint past the vault's finalized one, has
-waited longer than `archive.lag_alert`, an hour by default, for its upload to be confirmed, or the
+waited longer than `archive.lag_alert`, three hours by default, for its upload to be confirmed, or the
 node has not reached the bucket for that long to find where to resume, or to read its own log for the
 checkpoints whose tails it uploads. While a tail waits, the bucket alone does not hold the log
 through the vault's latest checkpoint. A range's wait includes the time the vault takes to finalize a
-checkpoint past it. With the field `objects` set to `daily_snapshots`, a daily snapshot has waited that
+checkpoint past it, and that checkpoint's challenge window. With the field `objects` set to `daily_snapshots`, a daily snapshot has waited that
 long instead, with no vault to wait for. The host keeps the whole log and every snapshot not yet in the
 bucket, so nothing is lost, and the trading server keeps sequencing. Clients see no change.
 
@@ -234,8 +235,9 @@ past it, and its host keeps the log from there on. A restart
 stops there again, unless other nodes have since uploaded later ranges that match this node's copy.
 The trading server keeps sequencing, and for a range `archive_upload_lagging` follows within
 `archive.lag_alert`.
-Every node builds a range's bytes the same way from its own copy, and uploads it only once the vault
-has finalized a checkpoint past it, so a range never changes once it is uploaded. Two nodes that
+Every node builds a range's bytes the same way from its own copy. It uploads a range only once the
+vault has finalized a checkpoint past it whose challenge window has passed, which no strike can
+refuse, so a range never changes once it is uploaded. Two nodes that
 hold different bytes for one finalized range hold different logs, or one object was written by a
 holder of the bucket's keys or by Cloudflare. Treat it as an incident.
 

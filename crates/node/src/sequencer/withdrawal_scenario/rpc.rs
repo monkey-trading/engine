@@ -22,6 +22,7 @@ mod window;
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, free_port};
 use crate::tee::EnclaveKey;
 use crate::test_support::LOADED_WAIT;
+use crate::test_support::NO_DISPUTES;
 use crate::test_support::dev_config;
 use crate::test_support::pq_stack::{PqStack, deploy_pq_stack};
 pub(crate) use pq::pq_bytes;
@@ -229,7 +230,8 @@ impl Chain {
         let signer_pq = chain.store_key(key.pq_public_key()).await?;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
-        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2, terms);
+        // The exit timings, a static tuple, encode inline as the flat arguments do; the vault names no dispute contract.
+        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit, terms, NO_DISPUTES);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,

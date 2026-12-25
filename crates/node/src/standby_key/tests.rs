@@ -9,12 +9,13 @@ use alloy::sol_types::{SolCall, SolValue};
 use anyhow::{bail, ensure};
 use engine_core::types::Millis;
 
+use super::chain::strikes::{standbyExcludedCall, standbyOfCall as standbyRecordCall, standbyOfReturn};
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
-    assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointSignerCall, checkpointSignerPqCall,
-    in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall, revisionOfCall, revisionOfReturn,
-    scheduleCall, signerAtEpochCall, signerEpochCall, signers_from, standbyHolderCall, standbyOfCall, standbyOfReturn,
-    turnAtCall, turnAtReturn, turnOfCall,
+    assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointEpochAtCall, checkpointSignerCall,
+    checkpointSignerPqCall, excluded, in_effect, promotableCall, promotion_of, registryCall, releaseApprovedCall,
+    revisionOfCall, revisionOfReturn, scheduleCall, signerAtEpochCall, signerEpochCall, signers_from,
+    standbyHolderCall, standbyOfCall, struckEpochCall, turnAtCall, turnAtReturn, turnOfCall,
 };
 use super::*;
 use crate::liveness::chain::{rotationStateCall, rotationStateReturn};
@@ -23,6 +24,20 @@ use crate::test_support::scratch_dir;
 
 mod seal;
 mod standing;
+
+/// A standby key the schedule holds reads as excluded once a strike struck the epoch that vouched for it, and another
+/// key the candidate's record does not name never does.
+#[tokio::test]
+async fn a_standby_key_a_struck_epoch_vouched_for_is_excluded() {
+    let chain = FakeChain::new();
+    let key = AccountId([0x5e; 20]);
+    chain.set(|chain| _ = chain.promotable.insert(Address::from(CANDIDATE.0), Address::from(key.0)));
+    let read = |key| futures_util::FutureExt::now_or_never(excluded(&chain, &DOMAIN, CANDIDATE, key));
+    assert!(!read(key).unwrap().unwrap(), "no strike");
+    chain.set(|chain| _ = chain.struck.insert(1));
+    assert!(read(key).unwrap().unwrap(), "the record's epoch, 1, is struck");
+    assert!(!read(AccountId([0x77; 20])).unwrap().unwrap(), "a key the record does not name");
+}
 mod vector;
 mod vouch;
 
@@ -79,6 +94,12 @@ struct ChainState {
     final_lag: u64,
     /// The vault's signer by epoch.
     history: BTreeMap<u64, Address>,
+    /// The signer epoch whose signer a strike last retired, zero for none (`Vault.struckEpoch`).
+    struck_epoch: u64,
+    /// The signer epoch of the checkpoint every promotion fixed (`CheckpointStore.checkpointEpochAt`).
+    checkpoint_epoch: u64,
+    /// The signer epochs a strike struck, whose vouches the store excludes (`CheckpointStore.standbyExcluded`).
+    struck: BTreeSet<u64>,
 }
 
 /// A chain whose latest block's answers a test sets.
@@ -156,6 +177,9 @@ impl FakeChain {
             unfinal: false,
             final_lag: 0,
             history: BTreeMap::new(),
+            struck_epoch: 0,
+            checkpoint_epoch: 1,
+            struck: BTreeSet::new(),
         }))
     }
 
@@ -241,6 +265,7 @@ const PROMOTION: Promotion = Promotion {
     at: 0,
     block: 0,
     carried: 9,
+    struck: false,
 };
 
 // ── Helpers ──
@@ -300,11 +325,12 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         standbyHolderCall::abi_encode_returns(&chain.holders.get(&key).copied().unwrap_or_default())
     } else if to == SCHEDULE && is::<standbyOfCall>(data) {
         let candidate = standbyOfCall::abi_decode(data)?.candidate;
-        standbyOfCall::abi_encode_returns(&standbyOfReturn {
+        standbyRecordCall::abi_encode_returns(&standbyOfReturn {
             key: chain.promotable.get(&candidate).copied().unwrap_or_default(),
             pqKeyId: chain.standby_pq.get(&candidate).copied().unwrap_or_default(),
             release: chain.releases.get(&candidate).copied().unwrap_or_default(),
             at: 0,
+            vouchedUnder: 1,
         })
     } else if to == SCHEDULE && is::<promotableCall>(data) {
         let candidate = promotableCall::abi_decode(data)?.candidate;
@@ -364,6 +390,13 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
             .unwrap_or_else(|| (empty_assignment(), Vec::new()));
         let revision = revisions.get(usize::try_from(call.index)?).cloned().unwrap_or_else(no_revision);
         revisionOfCall::abi_encode_returns(&revisionOfReturn { candidate: assignment.candidate, revision })
+    } else if to == VAULT && is::<struckEpochCall>(data) {
+        struckEpochCall::abi_encode_returns(&chain.struck_epoch)
+    } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<standbyExcludedCall>(data) {
+        let call = standbyExcludedCall::abi_decode(data)?;
+        standbyExcludedCall::abi_encode_returns(&chain.struck.contains(&call.vouchedUnder))
+    } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<checkpointEpochAtCall>(data) {
+        checkpointEpochAtCall::abi_encode_returns(&chain.checkpoint_epoch)
     } else {
         bail!("the fake chain does not answer this call to {to}")
     })

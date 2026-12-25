@@ -14,6 +14,17 @@ import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 /// Signed withdrawals: replay, time and epoch boundaries, signature tampering, fee tokens, failure
 /// rollback and reentrancy.
 contract WithdrawalsTest is WithdrawalTest {
+    /// @notice The withdrawal digest is EIP-712's for `EngineWithdrawal` version 1 at this vault on the chain it is
+    /// computed on: the deployment's, cached, and a fork's, built afresh.
+    function test_theWithdrawalDigestIsEip712sOnTheChainItIsComputedOn() public {
+        Vault.Withdrawal memory withdrawal = _approval(0, 1e6);
+        bytes32 deployed = vault.withdrawalDigest(withdrawal);
+        assertEq(deployed, _digest(vault, withdrawal));
+        vm.chainId(block.chainid + 1);
+        assertEq(vault.withdrawalDigest(withdrawal), _digest(vault, withdrawal));
+        assertTrue(vault.withdrawalDigest(withdrawal) != deployed, "a fork's chain id separates its digests");
+    }
+
     function test_RelayerPaysOnlyTheApprovedAccountAndEmitsReconciliationFields() public {
         Vault.Withdrawal memory withdrawal = _approval(7, 123_456_789);
         _postApproval(withdrawal);
@@ -176,7 +187,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         bytes memory wrongVault = _sign(other, withdrawal, KEY);
@@ -219,7 +231,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);
@@ -247,7 +260,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);
@@ -277,7 +291,8 @@ contract WithdrawalsTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(address(target), 100e6);

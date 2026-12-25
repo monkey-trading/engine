@@ -92,7 +92,8 @@ contract GovernanceRecordTest is ScheduleTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         FaultProof elsewhere = new FaultProof(other);
         vm.expectRevert(GovernanceRecord.InvalidGovernanceContracts.selector);

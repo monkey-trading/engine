@@ -397,8 +397,32 @@ contract ChallengeWindowTest is WithdrawalTest {
         TimelockController quick = new TimelockController(1 hours, roles, roles, address(0));
         CheckpointStore.Terms memory terms = CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), quick, multisig, 2 hours, 1, 1, terms);
-        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), quick, multisig, 2 hours + 1, 1, 1, terms);
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            quick,
+            multisig,
+            2 hours,
+            1,
+            1,
+            terms,
+            new address[](0)
+        );
+        new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            quick,
+            multisig,
+            2 hours + 1,
+            1,
+            1,
+            terms,
+            new address[](0)
+        );
     }
 
     // ── The exit's checkpoint ──
@@ -481,7 +505,8 @@ contract ChallengeWindowTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            terms
+            terms,
+            new address[](0)
         );
     }
 

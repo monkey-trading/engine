@@ -117,3 +117,49 @@ pub(super) fn temp_path(path: &Path) -> PathBuf {
     name.push(".tmp");
     path.with_file_name(name)
 }
+
+/// Removes each custody cursor at `paths` that records the log past `seq`, its last seq once a cut kept a rollback
+/// beside it: such a cursor describes commands the cut dropped, so loading it fails, and keeping it would skip the
+/// deposits and staking events whose commands went. Without it the watcher scans again from what the engine's state
+/// records, as a start on a host that never held the cursor does. Called only while a rollback is kept, so a log the
+/// host cut without one is still refused under a newer cursor.
+/// Error cases:
+/// - a cursor cannot be read, does not parse, or cannot be removed
+pub(crate) fn forget_past<'a>(paths: impl IntoIterator<Item = &'a Path>, seq: Option<u64>) -> anyhow::Result<()> {
+    for path in paths {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let cursor: serde_json::Value =
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let logged = cursor.get("log_seq").and_then(serde_json::Value::as_u64);
+        if logged.is_some_and(|logged| Some(logged) > seq) {
+            fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+            tracing::warn!(cursor = %path.display(), ?seq, "removed a custody cursor past the cut log: the watcher scans again");
+        }
+    }
+    Ok(())
+}
+
+/// The custody cursors a node configured with `custody` keeps: the deposit watcher's and the staking mirror's.
+pub(crate) fn paths(custody: &crate::config::CustodySection) -> Vec<&Path> {
+    let Some(evm) = custody.evm.as_ref() else { return Vec::new() };
+    std::iter::once(evm.cursor_path.as_path()).chain(evm.staking.as_ref().map(|s| s.cursor_path.as_path())).collect()
+}
+
+/// Drops the custody cursors past `log_seq`, the recovered log's last seq, while a cut keeps its rollback beside the
+/// log in `log_dir` (`standby::kept_rollback`): the cut dropped the commands they describe (`forget_past`).
+/// Error cases:
+/// - the rollback record cannot be read, or a cursor cannot be read, parsed or removed
+pub(crate) fn forget_cut(
+    custody: &crate::config::CustodySection,
+    log_dir: &Path,
+    log_seq: Option<u64>,
+) -> anyhow::Result<()> {
+    if crate::standby::kept_rollback(log_dir)?.is_none() {
+        return Ok(());
+    }
+    forget_past(paths(custody), log_seq)
+}

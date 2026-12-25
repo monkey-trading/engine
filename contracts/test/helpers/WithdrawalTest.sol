@@ -27,7 +27,8 @@ abstract contract WithdrawalTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         usdc.mint(address(vault), 1_000_000e6);

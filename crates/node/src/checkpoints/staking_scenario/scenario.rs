@@ -130,7 +130,9 @@ impl Scenario {
         let (signer_pq, pq_verifier) =
             crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
         let signer = Address::from(key.address());
-        let args = (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit.0, exit.1, exit.2, terms);
+        let disputes: Vec<Address> = Vec::new();
+        let args =
+            (usdc, signer, signer_pq, pq_verifier, governance, accounts[0], exit.0, exit.1, exit.2, terms, disputes);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.
@@ -234,6 +236,7 @@ impl Scenario {
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         };
         let parent = match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
             Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },

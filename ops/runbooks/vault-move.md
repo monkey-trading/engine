@@ -177,7 +177,7 @@ activated V90, no build older than V90 can read it.
 First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
 account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier and its checkpoint store,
-with the checkpoint store's terms as its last argument; `LogHeads` for the launch vault; `OperatorSchedule`
+with the checkpoint store's terms and its dispute contracts as its last two arguments; `LogHeads` for the launch vault; `OperatorSchedule`
 over the kept registry, the kept `SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule;
 `FaultProof` for the launch vault; and `BondEscrow` for the launch vault on real USDC. Plan the addresses with
 `cast compute-address`, and use the constructor values that
@@ -190,11 +190,13 @@ in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
 
-The launch vault takes the checkpoint store's terms as its last constructor argument, the tuple
+The launch vault takes the checkpoint store's terms as its second-to-last constructor argument, the tuple
 `(900,3600,1000,86400)` from `[vault]` in [production-deployment.toml](production-deployment.toml): the stamp
 tolerance of 900 seconds, the challenge window of 3,600 seconds, the cap of 1,000 basis points of the vault's
-USDC on payments against young checkpoints, and the 86,400 seconds a checkpoint stays young. It deploys its
-checkpoint store at its CREATE nonce 2. Check that the store is where the node will look, which is the
+USDC on payments against young checkpoints, and the 86,400 seconds a checkpoint stays young. The last argument
+is the list of dispute contracts the vault names, which holds the launch `FaultProof` alone, written
+`"[$FAULT_PROOF]"`. The fault proof's address is planned with the others, so it is known before the vault
+deploys. The vault deploys its checkpoint store at its CREATE nonce 2. Check that the store is where the node will look, which is the
 address the vault names, and that it holds the terms:
 
 ```shell
@@ -240,7 +242,17 @@ cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC
 ```
 
 The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any prints another value,
-deploy the launch vault again. Check that the bond escrow names the launch vault and real USDC, with the checks that
+deploy the launch vault again. Check that the vault names the launch fault proof, which must have deployed at the
+planned address:
+
+```shell
+cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+cast call $FAULT_PROOF 'vault()(address)' --rpc-url $RPC
+```
+
+The first command prints `true`, and the second prints `$VAULT`. If the fault proof is at another address, deploy
+the launch vault and the contracts that name it again, since the vault's list is fixed at deployment and only the
+timelock can add to it later. Check that the bond escrow names the launch vault and real USDC, with the checks that
 [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) lists:
 
 ```shell

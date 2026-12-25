@@ -445,6 +445,9 @@ NONCE=$(cast nonce $DEPLOYER --rpc-url $RPC)
 for i in 0 1 2 3 4 5 6 7 8; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
 ```
 
+The vault names the fault proof as a dispute contract in its constructor, so the fault proof's address, the
+eighth in that order, is needed before the vault deploys. Set `FAULT_PROOF` to it now.
+
 The minter deploys the MONKEY token itself, at `cast compute-address <minter address> --nonce 1`, and
 the registry deploys its staking contract itself, at `cast compute-address <registry address> --nonce 1`. The seed relay is on Ethereum, at the address
 that [Deploy the relay and receiver](seed-relay.md#deploy-the-relay-and-receiver) computes. Write
@@ -514,10 +517,10 @@ again before the registry records it.**
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
    an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
    registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; the
-   `[vault]` values `exit_period`, `claim_window` and `stale_after`; and, as the last argument, the
-   checkpoint store's terms, the tuple of the `[vault]` values `stamp_tolerance`,
-   `challenge_window`, `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for
-   `forge create`. **The placeholders must be an address whose private key nobody holds and a key id that
+   `[vault]` values `exit_period`, `claim_window` and `stale_after`; the checkpoint store's terms, the
+   tuple of the `[vault]` values `stamp_tolerance`, `challenge_window`, `young_cap_bps` and `young_for`,
+   written `(900,3600,1000,86400)` for `forge create`; and, last, the vault's dispute contracts, the list
+   holding the planned fault proof, written `"[$FAULT_PROOF]"`. **The placeholders must be an address whose private key nobody holds and a key id that
    no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
    one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
    themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the
@@ -532,7 +535,11 @@ again before the registry records it.**
    Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault deploys its exit verifier
    and its checkpoint store itself, the store at the vault's CREATE nonce 2, so
    `cast compute-address $VAULT --nonce 2` gives its address, and
-   `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store records every
+   `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store holds the
+   dispute contracts, which `cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC`
+   reads back through the vault as `true` from the vault's deployment on, whatever is deployed at that address.
+   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault proof's address. The
+   store records every
    checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
    stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. A withdrawal,
    a distribution claim or a MONKEY claim proven against a checkpoint pays only once
@@ -637,8 +644,8 @@ again before the registry records it.**
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
 
    `Staking` takes reservations and slashes only from a contract that the vault the registry follows names in
-   `isDisputeContract(address)`. This vault has no such view, so nothing can slash stake while the registry
-   follows it.
+   `isDisputeContract(address)`. This vault names the fault proof alone, so the fault proof is the only
+   contract that can slash stake while the registry follows the vault.
 
 6. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as
@@ -791,7 +798,41 @@ already names.
    forge create src/FaultProof.sol:FaultProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT
    ```
 
-   Set `FAULT_PROOF` to the address that the command prints, which must be the planned one.
+   The address that the command prints must be the planned `FAULT_PROOF`, which the vault named as a
+   dispute contract when it deployed. Check that the vault answers for it:
+
+   ```shell
+   cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+   ```
+
+   The command prints `true`. **If the fault proof is at another address, the vault does not name it.
+   Deploy the vault, and every contract that names it, again.** The vault's list is fixed at deployment,
+   and a dispute contract can be added to it only through the timelock, as follows.
+
+   To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the vault's
+   checkpoint store. The address must have code, and nothing removes a dispute contract once it is named.
+   Use [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+   when the call must take effect together with others, and
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   for a call of its own, with these values:
+
+   ```shell
+   TARGET=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   DATA=$(cast calldata 'addDisputeContract(address)' $NEW_DISPUTE)
+   ```
+
+   The batch form takes the same call as one entry:
+
+   ```shell
+   TARGETS="[$TARGET]"
+   VALUES="[0]"
+   PAYLOADS="[$DATA]"
+   ```
+
+   **Changes the live system.** The owner must approve this call. It reverts with `NotGovernance` unless
+   the timelock makes it, with `NoCode` for an address with no code and with `AlreadyDisputeContract`
+   for one that the vault already names. Once it executes,
+   `cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC` prints `true`.
 
 7. **Record the parameter vote and the fault proof in the schedule's governance record,** through
    the timelock, as
@@ -1546,7 +1587,10 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    receiver, the sub-account factory, and the vault's ML-DSA-65 verifier and key store. Deploy the rest from a deployer key that has sent nothing,
    so that each address is known before its deployment, in this order: the vault, the minter, the
    registry, the log heads, the operator schedule, the parameter vote, the fault proof, and the
-   registry lens, whose only constructor argument is the registry. Wire them in one timelock batch
+   registry lens, whose only constructor argument is the registry. The new vault names the new fault
+   proof's planned address as its dispute contract, as step 3 of [Deploy the contracts](#deploy-the-contracts)
+   describes. Check the deployed fault proof's address against it, as step 6 of
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts) describes. Wire them in one timelock batch
    with the calls in step 6 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
    [Deploy the rotation contracts](#deploy-the-rotation-contracts). Name the new addresses in the
    three configurations, list the new vault, log heads, schedule and registry in the host's

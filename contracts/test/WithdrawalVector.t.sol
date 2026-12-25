@@ -52,7 +52,8 @@ contract WithdrawalVectorTest is WithdrawalTest {
                 EXIT_PERIOD,
                 CLAIM_WINDOW,
                 STALE_AFTER,
-                checkpointTerms()
+                checkpointTerms(),
+                new address[](0)
             ),
             verifier
         );

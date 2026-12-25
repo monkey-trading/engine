@@ -15,6 +15,16 @@
 # vault's signer to a standby key in a new signer epoch, a head the new key signs paired with B's
 # proves nothing under either epoch, and two heads the new key signs for B's assignment, which left
 # office before that epoch began, name no one.
+# Then the strike scenario, on a vault with an hour's challenge window: a withdrawal is paid before any
+# turn runs, a liveness promotion makes a member's standby key epoch 2's signer and the node runs under
+# it, and a thief holding that key posts a checkpoint at a seq the node's log seals otherwise. A
+# withdrawal against it is refused inside its window; an ECDSA-only proof strikes epoch 2, refusing its
+# checkpoints, moving the vault's latest back, retiring the signer, pausing payments and promoting the
+# next member in epoch 3, and pays nothing, and the node refuses client requests; a hybrid proof slashes
+# the epoch's member's whole self-bond into the epoch's reward for its committed prover while a copier in
+# the next block claims nothing; the node resumes under epoch 3's key through its takeover cut's recorded
+# rollback; the paid withdrawal is not paid again; and once epoch 3's first checkpoint passes its window
+# the pause lifts and the reward pays the prover.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,3 +32,6 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
   --ignored --exact --nocapture \
   custody::tests::election_scenario::faults::dev_scenario_a_member_that_signs_two_histories_has_its_share_cut
+CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
+  --ignored --exact --nocapture \
+  custody::tests::election_scenario::faults::strike::dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resumes

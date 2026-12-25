@@ -172,8 +172,10 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
         crate::checkpoints::scenario::deploy_pq(&chain.provider, guardian, launch.pq_public_key()).await;
     let pair = (signer, signer_pq, pq_verifier);
     let (usdc, governance, terms) = (chain.usdc, chain.governance, checkpoint_terms(WARPED_STAMP_TOLERANCE));
-    let args = (usdc, pair.0, pair.1, pair.2, governance, guardian, exit_period, claim_window, stale_after, terms)
-        .abi_encode_params();
+    let disputes: Vec<Address> = Vec::new();
+    let args =
+        (usdc, pair.0, pair.1, pair.2, governance, guardian, exit_period, claim_window, stale_after, terms, disputes)
+            .abi_encode_params();
     let vault = deploy(&chain.provider, guardian, "Vault.sol/Vault.json", &args).await;
     chain.vault = vault;
     let receiver_args = (chain.accounts[9], BEACON_GENESIS, DAY_SECS).abi_encode_params();

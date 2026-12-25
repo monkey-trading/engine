@@ -66,7 +66,7 @@ contract StandbyKeysTest is LivenessTest {
 
     function test_ACandidateRegistersAStandbyKeyTheSignerVouchesFor() public {
         _candidate(alice, 30_000e18, 1);
-        (address first,,,) = schedule.standbyOf(alice);
+        (address first,,,,) = schedule.standbyOf(alice);
         address key = _freshStandbyKey();
         Vouch memory vouch = _vouchFor(_signer(), alice, key);
         address signer = vault.checkpointSigner();
@@ -74,7 +74,7 @@ contract StandbyKeysTest is LivenessTest {
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.StandbyRegistered(alice, key, _release(1), signer, pqKeyId, _standbyPq(key));
         _register(alice, key, 7, _expiry(), vouch);
-        (address recorded, bytes32 recordedPq, bytes32 release, uint64 at) = schedule.standbyOf(alice);
+        (address recorded, bytes32 recordedPq, bytes32 release, uint64 at,) = schedule.standbyOf(alice);
         assertEq(recorded, key);
         assertEq(recordedPq, pqKeyId);
         assertTrue(standInKeyStore().stored(pqKeyId), "the registration stored the key's blob");
@@ -129,7 +129,7 @@ contract StandbyKeysTest is LivenessTest {
         vm.expectRevert(StandInKeyStore.BadPublicKeyLength.selector);
         _registerHashes(alice, key, long, longHashes, vouchedLong);
         _registerPair(alice, key, _standbyPq(key), vouch);
-        (, bytes32 recordedPq,,) = schedule.standbyOf(alice);
+        (, bytes32 recordedPq,,,) = schedule.standbyOf(alice);
         assertEq(recordedPq, keccak256(_standbyPq(key)));
     }
 
@@ -326,7 +326,7 @@ contract StandbyKeysTest is LivenessTest {
         vm.prank(address(governance));
         registry.setReleaseApproval(alice, _digest(1), CONFIG, true);
         assertEq(schedule.promotable(alice), address(0));
-        (address recorded,, bytes32 release,) = schedule.standbyOf(alice);
+        (address recorded,, bytes32 release,,) = schedule.standbyOf(alice);
         assertEq(recorded, key, "the record stays, void");
         assertEq(release, _release(1));
         address fresh = _registerStandby(alice);

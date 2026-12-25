@@ -22,7 +22,8 @@ contract GovernanceTestCases is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(Vault.InvalidGovernance.selector);
         new Vault(
@@ -35,7 +36,8 @@ contract GovernanceTestCases is WithdrawalTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
@@ -50,7 +52,8 @@ contract GovernanceTestCases is WithdrawalTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

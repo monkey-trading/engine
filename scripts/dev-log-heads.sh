@@ -148,7 +148,7 @@ mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deplo
 # this waits for. Unlike dev-vault-deposits.sh, the checkpoint signer is the published mock enclave
 # identity's pair, the key the node's mock TEE signs log heads and checkpoints with.
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
-  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000 "(900,1,10000,86400)")"
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000 "(900,1,10000,86400)" "[]")"
 # The node reads the emission period budget from the minter's cap. The MONKEY period budget, 1 MONKEY,
 # and the emission schedule's start, the chain's time now, are development values, not approved
 # production parameters.

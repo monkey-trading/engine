@@ -89,6 +89,7 @@ fn extending(reads: impl Fn(&VaultState, &Work) -> Vec<(View, VaultState)>, pers
             post_withheld,
             episodes,
             relayer_gas,
+            struck: Default::default(),
         },
         work,
     )

@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {stdStorage, StdStorage} from "forge-std/Test.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 
+import {FaultProof} from "../../src/FaultProof.sol";
 import {MonkeyMinter} from "../../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../../src/MonkeyToken.sol";
 import {OperatorRegistry} from "../../src/OperatorRegistry.sol";
@@ -25,7 +26,9 @@ function testPqKey(address adminKey) pure returns (bytes memory key) {
 }
 
 /// @notice A vault, MONKEY and its minter, and an operator registry with the staking contract it deploys,
-/// under test parameters that are not proposed production values (#360 decides those).
+/// under test parameters that are not proposed production values (#360 decides those). The vault names a
+/// `FaultProof` over it as its one dispute contract, deployed just before it at the address the vault's
+/// deployment takes, as the launch deployment names it.
 abstract contract RegistryTest is GovernanceTest {
     using stdStorage for StdStorage;
 
@@ -44,6 +47,7 @@ abstract contract RegistryTest is GovernanceTest {
     bytes32 internal constant CONFIG = keccak256("candidate config");
 
     Vault internal vault;
+    FaultProof internal faultProof;
     MonkeyMinter internal minter;
     MonkeyToken internal monkey;
     OperatorRegistry internal registry;
@@ -55,8 +59,13 @@ abstract contract RegistryTest is GovernanceTest {
 
     function _deployRegistry() internal {
         governance = _deployGovernance();
+        MockUSDC usdc_ = new MockUSDC();
+        // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
+        faultProof = new FaultProof(Vault(vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1)));
+        address[] memory disputes = new address[](1);
+        disputes[0] = address(faultProof);
         vault = new Vault(
-            new MockUSDC(),
+            usdc_,
             makeAddr("enclave"),
             TEST_PQ_KEY,
             acceptingPqVerifier(),
@@ -65,8 +74,10 @@ abstract contract RegistryTest is GovernanceTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            disputes
         );
+        require(address(faultProof.vault()) == address(vault), "the fault proof names the vault");
         minter = new MonkeyMinter(governance, 1e24, EMISSIONS_START);
         monkey = minter.monkey();
         registry = new OperatorRegistry(

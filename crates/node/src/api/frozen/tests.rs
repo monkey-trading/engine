@@ -12,7 +12,11 @@ use crate::test_support::dev_config;
 
 /// A router answering 200 on a read, a client request and the routes a frozen node keeps open, behind the gate.
 fn app(frozen: bool) -> Router {
-    let limits = Arc::new(ApiLimits::new(&dev_config().api).frozen(frozen));
+    app_with(Arc::new(ApiLimits::new(&dev_config().api).frozen(frozen)))
+}
+
+/// `app`'s routes behind the gate under `limits`.
+fn app_with(limits: Arc<ApiLimits>) -> Router {
     Router::new()
         .route("/v1/health", get(|| async { "ok" }))
         .route("/v1/orders", post(|| async { "ok" }))
@@ -60,4 +64,25 @@ async fn the_api_router_refuses_a_client_request_while_frozen() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = to_bytes(response.into_body(), 1 << 16).await.unwrap();
     assert!(String::from_utf8_lossy(&body).contains(FROZEN));
+}
+
+#[tokio::test]
+async fn a_struck_node_refuses_every_client_request_from_the_strike_on() {
+    let struck = crate::limits::StrikeFreeze::default();
+    let app = app_with(Arc::new(ApiLimits::new(&dev_config().api).struck(struck.clone())));
+    let send = |method: &str, path: &str| {
+        let request = HttpRequest::builder().method(method).uri(path).body(Body::empty()).unwrap();
+        app.clone().oneshot(request)
+    };
+    assert_eq!(send("POST", "/v1/orders").await.unwrap().status(), StatusCode::OK, "before the strike");
+    struck.freeze();
+    for (method, path) in [("POST", "/v1/orders"), ("POST", "/v1/session-keys"), ("DELETE", "/v1/session-keys")] {
+        let response = send(method, path).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{method} {path}");
+        let body = to_bytes(response.into_body(), 1 << 16).await.unwrap();
+        assert!(String::from_utf8(body.to_vec()).unwrap().contains(STRUCK), "{method} {path}");
+    }
+    for (method, path) in [("GET", "/v1/health"), ("POST", "/v1/admin"), ("POST", "/v1/standby/vouch")] {
+        assert_eq!(send(method, path).await.unwrap().status(), StatusCode::OK, "{method} {path}");
+    }
 }

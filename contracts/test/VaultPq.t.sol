@@ -168,7 +168,8 @@ contract VaultPqTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(Vault.ZeroAddress.selector);
         new Vault(
@@ -181,7 +182,8 @@ contract VaultPqTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         assertEq(vault.signerPqAtEpoch(1), TEST_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), TEST_PQ_KEY);

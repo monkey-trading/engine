@@ -31,7 +31,7 @@ min_delay = 259200 # 3 days
 exit_period = 1209600 # 14 days without a checkpoint before anyone may start the exit
 claim_window = 2592000 # 30 days for exit claims to register
 stale_after = 86400 # 1 day without a checkpoint before deposits are refused
-# The vault's last constructor argument, a tuple it passes to the `CheckpointStore` it deploys, in this order.
+# The vault's second to last constructor argument, a tuple it passes to the `CheckpointStore` it deploys, in this order.
 # `stamp_tolerance`: the seconds a checkpoint's stamp may lie from the block's time, either way; the store takes
 # 60 to 2,592,000 (30 days). Decided by the owner on 2026-12-16.
 stamp_tolerance = 900 # 15 minutes
@@ -44,6 +44,8 @@ stamp_tolerance = 900 # 15 minutes
 challenge_window = 3600 # 60 minutes
 young_cap_bps = 1000 # 10% of the vault's USDC per rolling 24 hours
 young_for = 86400 # 1 day
+# The vault's last constructor argument is the list of its dispute contracts, which names the launch `FaultProof` at its
+# planned address and has no value here.
 
 # The `MonkeyMinter` constructor, which deploys the MONKEY token: the timelock, `period_budget`, and
 # `start` in seconds since the Unix epoch. The minter never mints more, in total, than the schedule from

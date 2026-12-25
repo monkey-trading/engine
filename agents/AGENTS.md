@@ -472,7 +472,7 @@ an index: load only the rule whose hint matches the current action.
   the log in fixed ranges of 10,000 seqs, each built from the copy's checked segments however they are cut
   (`archive/range.rs`), compressed with zstd and uploaded create-only to an S3-compatible bucket, Cloudflare R2 in
   production, with delivered keys, at `log/<chain id>/<vault>/<first seq>.jsonl.zst`, the bucket's client refusing before any
-  request a key that is not a plain file name directly under its caller's prefix (`archive/store.rs`), once the vault has finalized a checkpoint past it
+  request a key that is not a plain file name directly under its caller's prefix (`archive/store.rs`), once the vault has finalized a checkpoint past it whose challenge window has passed, which no strike refuses (`CheckpointRpc::read_past_window`)
   that the copy holds at the vault's root, read from its completed segments, a copy holding it otherwise uploading
   nothing past the last it held under Warning `archive_copy_superseded` (`archive/finality.rs`), and counted as archived only once a read from the bucket's public origin gives back the same
   entries, spelt as `standby::chain::spelt` reads them; a restart resumes at the first range the bucket lacks; a range that reads back otherwise stops that node's
@@ -557,7 +557,8 @@ an index: load only the rule whose hint matches the current action.
   turn's keys or registers its standby key (over its open copy, or the operator's archived genesis while it holds none, `carry/archive.rs`), and a whole-log take before it confirms the handover), `engine replay --carry-source` (`carry/replay.rs`: the source log's signed
   checkpoint at the carried seq holds the carried root, and the carried values are its state there), `run --frozen`
   (`api/frozen.rs`: every client POST and DELETE refused with 503, for a source's last starts and the new log's
-  until its public opening; `image/init` passes it while `/data/frozen` exists),
+  until its public opening; `image/init` passes it while `/data/frozen` exists, and the same refusal from the moment a
+  strike retires the node's signer, `limits::StrikeFreeze`),
   `engine admin` (the operator's signing client: the ECDSA half from a key file or, built with the `ledger` feature,
   a Ledger's Ethereum app signing EIP-712 from its two hashes over `coins-ledger`'s USB transport (`admin/ledger.rs`,
   `ledger/hid.rs`), and once the config names `operator.pq_public_key` the ML-DSA-65 half from its passphrase-encrypted
@@ -918,7 +919,12 @@ an index: load only the rule whose hint matches the current action.
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
-  and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
+  and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
+  the latest block, each read from `OVERLAP_BLOCKS` before the last one's end, and paged Critical `checkpoint_struck`
+  once an epoch and for any that refused or retired anything, the worker posting nothing and stopping on no conflict
+  once frozen, one that retired this node's signer, or the vault's
+  `struckEpoch` naming it, freezing its API and leaving it posting nothing (`checkpoints/strikes.rs`,
+  `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
   `pq_signature` and the vault's `pqSignature` (#1600), the payouts read's `payable_from` and `uncapped_from` for each
   authorization and the claim answers' `payable_from`, from the store's times of the checkpoint each proves against,
@@ -1030,10 +1036,14 @@ an index: load only the rule whose hint matches the current action.
   `node/member/standby/registration.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
   TLS key, answering the CA's TLS-ALPN-01 validation on the API's listener while it follows, under an
   ACME account sealed with the standby keys (`node/member/standby/certificate.rs`), sets aside a copy whose tail an ended signer epoch's key
-  sealed past that epoch's last posted head and rebuilds it from the operator in effect
+  sealed past that epoch's last posted head, or in an epoch a strike marked, and rebuilds it from the operator in effect
   (`node/member/standby/orphans.rs`), and once a promotion names it starts in process from its copy,
   fetching any gap of the promotion's prefixes from members, its checkpoints after the promotion's
-  finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`).
+  finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`); a promotion
+  whose fixed checkpoint's epoch, or a later one, had its signer retired by a strike (`Vault.struckEpoch`,
+  `Promotion::struck`, no part of the promotion's identity) cuts the copy back to that checkpoint, keeping the
+  rollback first and removing the custody cursors past it (`promoted/fixed.rs`); a member whose standby key a struck
+  epoch vouched for pages Warning `standby_key_excluded` and asks no vouch for it (`standby/excluded.rs`).
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
   by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
@@ -1122,7 +1132,16 @@ an index: load only the rule whose hint matches the current action.
   check of a withdrawal or claim (`paymentRoot` gives the root its proof checks against first), holds withdrawals
   and distribution claims against young checkpoints together to the share of the vault's USDC now plus what they took
   in 25 hourly buckets, each payment counted 24 to 25 hours, `YoungCheckpointCapReached` past it naming when the
-  checkpoint is no longer young;
+  checkpoint is no longer young; from #1691 the store keeps the vault's dispute contracts (the vault's last
+  constructor argument, `addDisputeContract` by its timelock alone, none removed; `Vault.isDisputeContract`, which
+  `Staking` and `BondEscrow` ask, forwards to it) and takes a strike from one (`strike(epoch)`): the epoch's checkpoints
+  inside their window are refused with every later one, the latest moves back to the last one left, a struck
+  checkpoint reads as never posted (each posting's validity, `postingOf`), and when the epoch's key is the vault's
+  current signer's, or the strike refused any checkpoint, which the signer in force's history runs through, the store
+  retires that signer (`Vault.retireSigner`, which records `struckEpoch`, so `promoteSigner` takes a
+  promotion though retired) and pauses withdrawals, claims and claim roots (`strikePaused`, `StrikePaused`) until a
+  later epoch's checkpoint passes its window (`epochStruck`, `CheckpointsStruck`, `test/Strike.t.sol`); the vault
+  builds its EIP-712 domain in place, as OpenZeppelin's `EIP712` does, for EIP-170;
   `startExit` freezes `latestPastWindow()`, the latest checkpoint whose window has passed (`exitSeq`), its period
   counting from that posting, every registration and refund proving against it, and deposits stop once the exit has
   started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). Withdrawals require its current signer and
@@ -1307,6 +1326,11 @@ an index: load only the rule whose hint matches the current action.
   search runs through the whole scan past the current position, so every member stays in reach; only a
   member that held the keys under an assignment of the turn (`heldKeys`) is never named again in it
   (`test/KeyHolder.t.sol`, `test/FirstTurnHolder.t.sol`, `test/PromotionOrder.t.sol`).
+  From #1691 `promote` is due at once while the epoch in force is struck and names neither its key holder (both from
+  `LogHeads.promotionHolder`) nor any member that held an assignment of the turn (rank 0 alone), fixing no head of
+  it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, and no standby
+  key vouched for under a struck epoch, directly or through the keys vouched for under it, is promotable (`StandbyCheck.check` returns the vouching epoch, kept beside the key, `standbyOf`'s fifth value;
+  `CheckpointStore.standbyExcluded`).
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
   position and release that name different links at one seq, checks both heads' ECDSA halves, each over the
   head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
@@ -1315,7 +1339,14 @@ an index: load only the rule whose hint matches the current action.
   (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601, a promoted epoch's standby pair included,
   `test/FaultProofPq.t.sol`), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names
-  the member.
+  the member. From #1691 its `strike` takes two artefacts of one epoch at one seq (a signed v3 checkpoint, posted or
+  not, a v1 or v2 head, a v2 command seal, every field it reads signed) that name another root, prefix or seal link, a
+  seal never against a prefix, strikes the epoch through the store, asks the schedule to promote, and, when both carry
+  both halves and name one member (the candidate at the turn and position each signs, an assignment that held no
+  office naming no one), claims the epoch's reward for a recipient committed from an earlier block (`commit`,
+  `commitmentOf`): the first claim slashes the member's whole self-bond into the contract (`Staking.slashBond`), a
+  later claim naming the member with an earlier commitment takes it over for one challenge window, and `settle` pays
+  it from then (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`).
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)

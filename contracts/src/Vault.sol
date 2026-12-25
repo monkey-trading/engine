@@ -5,7 +5,7 @@ import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin-contracts/utils/ReentrancyGuardTransient.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
-import {EIP712} from "@openzeppelin-contracts/utils/cryptography/EIP712.sol";
+import {MessageHashUtils} from "@openzeppelin-contracts/utils/cryptography/MessageHashUtils.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
@@ -51,7 +51,7 @@ import {PqVerifier} from "./PqVerifier.sol";
 /// guardian may pause withdrawals for a week or retire the signer without the timelock's delay;
 /// the timelock also names the enclave release that holds the signer's key, and the `PqVerifier`.
 /// This contract is not upgradeable. Every entry point that moves tokens is non-reentrant.
-contract Vault is ReentrancyGuardTransient, EIP712 {
+contract Vault is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     struct Withdrawal {
@@ -67,6 +67,11 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     bytes32 public constant WITHDRAWAL_TYPEHASH = keccak256(
         "Withdrawal(address account,uint256 amount,uint64 nonce,uint64 approvedSeq,uint64 signerEpoch,uint64 issuedAt,uint64 expiresAt)"
     );
+    /// @dev The EIP-712 domain's type hash and its name and version, `EngineWithdrawal` and `1`.
+    bytes32 private constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant DOMAIN_NAME = keccak256("EngineWithdrawal");
+    bytes32 private constant DOMAIN_VERSION = keccak256("1");
     uint256 public constant WITHDRAWAL_LIFETIME = 86400;
 
     /// @notice How long a guardian pause holds withdrawals; the timelock renews it by pausing them
@@ -102,6 +107,10 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice The collateral token: USDC, 6 decimals.
     IERC20 public immutable usdc;
+    /// @dev The EIP-712 domain separator for the chain the vault was deployed on, and that chain's id: a fork's
+    /// chain separates its own (`_domainSeparator`).
+    bytes32 private immutable domainSeparator;
+    uint256 private immutable deployedChainId;
 
     /// @notice USDC base units paid to each account so far against its distribution.
     mapping(address account => uint256 claimed) public distributionsClaimed;
@@ -126,6 +135,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Authorized enclave address, provisioned after verifying its attestation.
     address public checkpointSigner;
     uint64 public signerEpoch = 1;
+    /// @notice The signer epoch whose signer a strike last retired (`retireSigner`), zero while none has: while it is the
+    /// epoch in force, the schedule's promotion installs a signer though the signer is retired.
+    uint64 public struckEpoch;
     /// @notice Historical signer identity for replay; custody still requires the current signer.
     mapping(uint64 epoch => address signer) public signerAtEpoch;
     /// @notice Each epoch's PQ key id, keccak256 of its signer's ML-DSA-65 public key.
@@ -324,6 +336,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Raised by the checkpoint store through `withdraw` and `claimDistribution`: the cap on payments
     /// against young checkpoints is reached, and one against checkpoint `seq` pays from `uncappedFrom`.
     error YoungCheckpointCapReached(uint64 seq, uint256 uncappedFrom);
+    /// @notice Raised by the checkpoint store through `withdraw` and `claimDistribution`: a strike of signer epoch
+    /// `through` pauses payments until a checkpoint of a later epoch has passed its window.
+    error StrikePaused(uint64 through);
 
     /// @param checkpointSigner_ The first epoch's enclave address.
     /// @param checkpointSignerPq_ The first epoch's PQ key id, whose blob the key store must hold before the
@@ -342,6 +357,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// `exitPeriod_`.
     /// @param checkpointTerms_ The store's terms (`CheckpointStore.Terms`): the stamp tolerance, the challenge
     /// window, which `exitPeriod_` must exceed, the cap's share and how long a checkpoint is young.
+    /// @param disputeContracts_ The dispute contracts named at deployment, which the store keeps
+    /// (`isDisputeContract`).
     constructor(
         IERC20 usdc_,
         address checkpointSigner_,
@@ -352,8 +369,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         uint64 exitPeriod_,
         uint64 claimWindow_,
         uint64 staleAfter_,
-        CheckpointStore.Terms memory checkpointTerms_
-    ) EIP712("EngineWithdrawal", "1") {
+        CheckpointStore.Terms memory checkpointTerms_,
+        address[] memory disputeContracts_
+    ) {
         if (address(usdc_) == address(0) || checkpointSigner_ == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
         }
@@ -366,6 +384,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
                 || claimWindow_ == 0 || staleAfter_ == 0 || staleAfter_ > exitPeriod_
         ) revert InvalidExitSchedule();
         usdc = usdc_;
+        (domainSeparator, deployedChainId) = (_buildDomainSeparator(), block.chainid);
         checkpointSigner = checkpointSigner_;
         signerAtEpoch[signerEpoch] = checkpointSigner_;
         signerPqAtEpoch[signerEpoch] = checkpointSignerPq_;
@@ -379,7 +398,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         staleAfter = staleAfter_;
         exitVerifier = new ExitVerifier();
         // Second, at CREATE nonce 2, where the node finds it.
-        checkpointStore = new CheckpointStore(usdc_, checkpointTerms_);
+        checkpointStore = new CheckpointStore(usdc_, checkpointTerms_, disputeContracts_);
     }
 
     modifier onlyGovernance() {
@@ -410,12 +429,13 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Installs the pair `signer` and `signerPq`, the standby key pair of the member the registry's
     /// schedule promotes, in a new signer epoch, as `setSigner` does but with no timelock: only the schedule
     /// calls it, and only for a vouched standby key pair, whose blob the schedule stored at its registration.
-    /// Refused once the exit has started and while the guardian has retired the signer.
+    /// Refused once the exit has started and while the guardian has retired the signer, but not once a strike has
+    /// retired it (`CheckpointStore.epochStruck`).
     /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on.
     function promoteSigner(address signer, bytes32 signerPq) external {
         if (msg.sender != address(registry.schedule())) revert UnauthorizedSchedule();
         if (exitStartedAt != 0) revert ExitActive();
-        if (checkpointSigner == address(0)) revert NoSigner();
+        if (checkpointSigner == address(0) && struckEpoch != signerEpoch) revert NoSigner();
         if (signer == address(0)) revert ZeroAddress();
         if (signerPq == 0) revert NoPqKey();
         _install(signer, signerPq);
@@ -563,12 +583,21 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice Clears the signer, so no withdrawal signed in the current epoch, checkpoint, or claim on
     /// a root of this epoch is accepted again; installing a signer through the timelock starts the
-    /// next epoch.
-    /// @dev The retirement never expires. It leaves `signerEpoch` and `signerAtEpoch` as they were,
-    /// and reverts `NoSigner` once retired.
-    function retireSigner() external onlyGuardian {
+    /// next epoch. The guardian calls it, and so does the checkpoint store for a strike of the signer's key
+    /// (`CheckpointStore.strike`), which marks the epoch as `struckEpoch`, so the schedule's promotion may install
+    /// a signer too, as it may not after the guardian's.
+    /// @dev The retirement never expires. It leaves `signerEpoch` and `signerAtEpoch` as they were.
+    /// The guardian's reverts `NoSigner` once retired; the store's then returns marking nothing, so a strike after the
+    /// guardian's retirement leaves the promotion closed.
+    function retireSigner() external {
         address retired = checkpointSigner;
-        if (retired == address(0)) revert NoSigner();
+        if (msg.sender == address(checkpointStore)) {
+            if (retired == address(0)) return;
+            struckEpoch = signerEpoch;
+        } else {
+            if (msg.sender != guardian) revert UnauthorizedGuardian();
+            if (retired == address(0)) revert NoSigner();
+        }
         checkpointSigner = address(0);
         emit SignerRetired(retired, signerEpoch);
     }
@@ -576,6 +605,12 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// @notice Whether withdrawal and distribution claims are paused, by the timelock or the guardian.
     function withdrawalsPaused() public view returns (bool) {
         return block.timestamp < withdrawalsPausedUntil;
+    }
+
+    /// @notice Whether `account` is one of the vault's dispute contracts (`CheckpointStore.isDisputeContract`), which
+    /// `Staking` asks before a slash and the bond escrow before a bond.
+    function isDisputeContract(address account) external view returns (bool) {
+        return checkpointStore.isDisputeContract(account);
     }
 
     /// @notice Whether a checkpoint has been posted (`CheckpointStore.hasCheckpoint`).
@@ -644,7 +679,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice The EIP-712 digest signed by the currently attested enclave.
     function withdrawalDigest(Withdrawal calldata withdrawal) public view returns (bytes32) {
-        return _hashTypedDataV4(
+        return MessageHashUtils.toTypedDataHash(
+            _domainSeparator(),
             keccak256(
                 abi.encode(
                     WITHDRAWAL_TYPEHASH,
@@ -658,6 +694,16 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
                 )
             )
         );
+    }
+
+    /// @dev The EIP-712 domain of `withdrawalDigest`, `EngineWithdrawal` version `1` on this chain at this vault, as
+    /// OpenZeppelin's `EIP712` builds it: cached for the chain the vault was deployed on, built afresh on another.
+    function _domainSeparator() private view returns (bytes32) {
+        return block.chainid == deployedChainId ? domainSeparator : _buildDomainSeparator();
+    }
+
+    function _buildDomainSeparator() private view returns (bytes32) {
+        return keccak256(abi.encode(DOMAIN_TYPEHASH, DOMAIN_NAME, DOMAIN_VERSION, block.chainid, address(this)));
     }
 
     /// @dev Reverts unless `pqSignature` is the key's of the epoch in force over `digest`.

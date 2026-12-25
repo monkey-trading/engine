@@ -50,7 +50,7 @@ pub(in crate::node) async fn cut_to_finalized_anchor(
 /// `cut_to_finalized_anchor` over the vault `chain` reads, for the log in `dir` that `ours` signs.
 /// Error cases:
 /// - as `cut_to_finalized_anchor`
-async fn cut_against(
+pub(crate) async fn cut_against(
     dir: &Path,
     ours: AccountId,
     chain: &impl crate::checkpoints::CheckpointChain,

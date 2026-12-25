@@ -333,6 +333,7 @@ async fn a_long_gap_leaves_the_promotions_fixed_head_in_the_replica() {
     let promotion = Promotion {
         turn: 1,
         carried: 1,
+        struck: false,
         position: 0,
         signer_epoch: 2,
         generation: 1,

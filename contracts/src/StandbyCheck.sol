@@ -45,14 +45,15 @@ interface IStandbySchedule {
     function standbyOf(address candidate)
         external
         view
-        returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at);
+        returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder);
 }
 
-/// @dev What the check reads of the registry's vault: its signer pair, the signers it ever installed and its ML-DSA-65
-/// verifier.
+/// @dev What the check reads of the registry's vault: its signer pair and epoch, the signers it ever installed and its
+/// ML-DSA-65 verifier.
 interface IStandbyVault {
     function checkpointSigner() external view returns (address);
     function checkpointSignerPq() external view returns (bytes32);
+    function signerEpoch() external view returns (uint64);
     function wasSigner(address signer) external view returns (bool);
     function pqVerifier() external view returns (PqVerifier);
 }
@@ -78,6 +79,10 @@ interface IStandbyKeyStore {
 /// timelock alone repoints. Only then does the check store the key's blob in the key store that verifier reads
 /// (`PqKeyStore.deploy`), so a promotion only installs the pair, and require the store's code hashes to be the
 /// vouched ones: a refused vouch spends nothing on the expansion.
+/// @notice A registration also names the signer epoch that vouched for the key, which the schedule keeps with it: the
+/// vault's signer's epoch, or, for a key a standby key vouched for, the epoch that vouched for that key. The schedule
+/// promotes no key whose epoch a strike struck (`CheckpointStore.epochStruck`), so a struck key's vouches, and the
+/// vouches of the keys it vouched for, install no signer.
 /// @dev The schedule deploys it and asks it alone. It keeps no state, and reads the schedule's registry, vault and
 /// standby records back from the schedule that deployed it. Not upgradeable.
 contract StandbyCheck {
@@ -113,7 +118,9 @@ contract StandbyCheck {
 
     /// @notice Checks `vouch`'s candidate's registration of the pair of `vouch`'s key and `pqPublicKey`, a 1,952-byte
     /// ML-DSA-65 public key, whose blob halves the registration names the code hashes of in `vouch`, and returns the
-    /// key's PQ key id, the candidate's release and the voucher. The candidate is registered with the schedule's
+    /// key's PQ key id, the candidate's release, the voucher and the signer epoch that vouched for the key: the
+    /// voucher's own while it is the vault's signer, else the epoch that vouched for the voucher's key. The candidate
+    /// is registered with the schedule's
     /// registry (`NotRegistered` otherwise), the key is not zero, was never registered and never the vault's signer
     /// (`InvalidStandbyKey`), the vouch's expiry has not passed (`VouchExpired`), and the timelock approved the
     /// candidate's release for it (`ReleaseNotApproved`). Both halves of a vouching pair sign the vouch digest naming
@@ -128,12 +135,12 @@ contract StandbyCheck {
         bytes calldata pqPublicKey,
         bytes calldata signature,
         bytes calldata pqSignature
-    ) external returns (bytes32 pqKeyId, bytes32 release, address voucher) {
+    ) external returns (bytes32 pqKeyId, bytes32 release, address voucher, uint64 epoch) {
         IStandbyVault vault;
         (release, vault) = _eligible(vouch);
         pqKeyId = keccak256(pqPublicKey);
         (vouch.release, vouch.pqKeyId) = (release, pqKeyId);
-        voucher = _voucher(vault, vouch, signature, pqSignature);
+        (voucher, epoch) = _voucher(vault, vouch, signature, pqSignature);
         _storeBlob(vault.pqVerifier(), pqPublicKey, vouch);
     }
 
@@ -144,12 +151,12 @@ contract StandbyCheck {
         StandbyVouch memory vouch,
         bytes calldata signature,
         bytes calldata pqSignature
-    ) private view returns (address voucher) {
+    ) private view returns (address voucher, uint64 epoch) {
         bytes32 digest = vouchDigest(vouch);
         (voucher,,) = ECDSA.tryRecover(digest, signature);
-        if (!PqCheck.accepts(vault.pqVerifier(), _voucherPq(vault, voucher), digest, pqSignature)) {
-            revert InvalidPqVouch(voucher);
-        }
+        bytes32 pqKeyId;
+        (pqKeyId, epoch) = _voucherPq(vault, voucher);
+        if (!PqCheck.accepts(vault.pqVerifier(), pqKeyId, digest, pqSignature)) revert InvalidPqVouch(voucher);
     }
 
     /// @dev Stores `pqPublicKey`'s blob in `verifier`'s key store, and reverts `BlobMismatch` unless the store records
@@ -182,11 +189,12 @@ contract StandbyCheck {
     /// @dev The PQ key id of `voucher`'s ML-DSA-65 key: the vault's current signer epoch's, or a promotable standby key
     /// pair's. Reverts `InvalidVouch` for any other voucher, zero, the address a malformed signature recovers,
     /// included.
-    function _voucherPq(IStandbyVault vault, address voucher) private view returns (bytes32) {
-        if (voucher != address(0) && voucher == vault.checkpointSigner()) return vault.checkpointSignerPq();
+    function _voucherPq(IStandbyVault vault, address voucher) private view returns (bytes32 pqKeyId, uint64 epoch) {
+        if (voucher != address(0) && voucher == vault.checkpointSigner()) {
+            return (vault.checkpointSignerPq(), vault.signerEpoch());
+        }
         address holder = schedule.standbyHolder(voucher);
         if (voucher == address(0) || schedule.promotable(holder) != voucher) revert InvalidVouch(voucher);
-        (, bytes32 pqKeyId,,) = schedule.standbyOf(holder);
-        return pqKeyId;
+        (, pqKeyId,,, epoch) = schedule.standbyOf(holder);
     }
 }

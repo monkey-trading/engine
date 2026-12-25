@@ -1,6 +1,6 @@
 //! Which copies hold a tail no log will extend: an orphaned promotion's, or a superseded epoch's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::Bytes;
 use alloy::sol_types::SolCall;
@@ -91,6 +91,7 @@ async fn a_returning_operators_tail_past_its_epochs_last_head_is_set_aside() {
         latest: 2,
         signers: [(1, outgoing), (2, PROMOTED)].into(),
         heads: [(1, (posted.seq, posted.link))].into(),
+        struck: BTreeSet::new(),
     };
     let tail = |block: FinalBlock| async move {
         let seen = read_final(&block, (VAULT, LOG_HEADS), outgoing).await.unwrap();
@@ -105,7 +106,14 @@ async fn a_returning_operators_tail_past_its_epochs_last_head_is_set_aside() {
     assert_eq!(tail(unfinal).await, None, "a promotion not final yet");
     let at_tip = replica.link_at(last).unwrap();
     let held = FinalBlock { heads: [(1, (at_tip.seq, at_tip.link))].into(), ..promoted_final.clone() };
-    assert_eq!(tail(held).await, None, "every command was in a posted head");
+    assert_eq!(tail(held.clone()).await, None, "every command was in a posted head");
+    let struck = FinalBlock { struck: [1].into(), ..held };
+    let after_strike = Some(Tail::Superseded { epoch: 1, head_seq: 0 });
+    assert_eq!(
+        tail(struck).await,
+        after_strike,
+        "a struck epoch's heads bind nothing: its successor resumed before them"
+    );
     let forked = FinalBlock { heads: [(1, (posted.seq, B256::repeat_byte(0xee)))].into(), ..promoted_final.clone() };
     assert_eq!(tail(forked).await, None, "a copy on another history than the epoch's head");
     let unposted = FinalBlock { heads: BTreeMap::new(), ..promoted_final.clone() };
@@ -135,6 +143,8 @@ struct FinalBlock {
     latest: u64,
     signers: BTreeMap<u64, AccountId>,
     heads: BTreeMap<u64, (u64, B256)>,
+    /// The signer epochs a strike marked.
+    struck: BTreeSet<u64>,
 }
 
 impl AgreedBlock for FinalBlock {
@@ -157,6 +167,8 @@ impl AgreedBlock for FinalBlock {
             let epoch = signerAtEpochCall::abi_decode(&data)?.epoch;
             let signer = self.signers.get(&epoch).map_or(Address::ZERO, |signer| Address::from(signer.0));
             signerAtEpochCall::abi_encode_returns(&signer)
+        } else if data.starts_with(&epochStruckCall::SELECTOR) {
+            epochStruckCall::abi_encode_returns(&self.struck.contains(&epochStruckCall::abi_decode(&data)?.epoch))
         } else if to == LOG_HEADS && data.starts_with(&headsCall::SELECTOR) {
             let epoch = headsCall::abi_decode(&data)?.epoch;
             let (seq, link) = self.heads.get(&epoch).copied().unwrap_or_default();

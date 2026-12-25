@@ -48,7 +48,17 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         deployCodeTo(
             "Vault.sol:Vault",
             abi.encode(
-                usdc, signer, keyId, pq, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER, checkpointTerms()
+                usdc,
+                signer,
+                keyId,
+                pq,
+                governance,
+                multisig,
+                EXIT_PERIOD,
+                CLAIM_WINDOW,
+                STALE_AFTER,
+                checkpointTerms(),
+                new address[](0)
             ),
             at
         );

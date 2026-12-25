@@ -65,7 +65,8 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         minter = new MonkeyMinter(governance, BUDGET, START);
         monkey = minter.monkey();
@@ -127,7 +128,8 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(MonkeyMinter.InvalidVault.selector);
         vm.prank(address(governance));
@@ -167,7 +169,8 @@ contract MonkeyMinterTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.SignerLive.selector, vm.addr(KEY)));
         vm.prank(address(governance));

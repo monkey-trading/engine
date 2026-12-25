@@ -111,6 +111,7 @@ impl Renewal {
             dir,
             written: None,
             unregistered: false,
+            excluded: false,
             attesting: Arc::new(tokio::sync::Mutex::new(attesting)),
             samples: watch::channel(None).0,
             answering: None,

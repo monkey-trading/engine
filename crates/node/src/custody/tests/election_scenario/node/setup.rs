@@ -28,6 +28,9 @@ use crate::trusted_time::TrustedClock;
 sol! {
     function cap() external view returns (uint256);
     function emissionsStart() external view returns (uint256);
+    function checkpointSigner() external view returns (address);
+    function signerEpoch() external view returns (uint64);
+    function signerAtEpoch(uint64 epoch) external view returns (address);
 }
 
 /// The checkpoint worker posting to the chain's vault at the latest block from `relayer`.
@@ -54,6 +57,7 @@ pub(super) fn poster(
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     }
 }
 
@@ -78,6 +82,41 @@ pub(super) fn asker(
     let quorum = Arc::new(crate::custody::ReleaseReader::connect_log_check(custody).unwrap());
     let platform = (domain, TeeProvider::Mock, Vec::new(), store.platform());
     Asker::new((vault, quorum), sequencer, due, platform, key, trusted)
+}
+
+/// The signer epoch the sequencer seals and signs under: the vault's while it names `key` as its signer, as a node's
+/// checkpoint setup reads it, and the first otherwise, as before the vault names a key a scenario starts under.
+pub(super) async fn signer_epoch(chain: &Chain, key: &EnclaveKey) -> u64 {
+    let signer = chain.view(chain.vault, checkpointSignerCall {}).await;
+    match signer.0.0 == key.address() {
+        true => chain.view(chain.vault, signerEpochCall {}).await,
+        false => 1,
+    }
+}
+
+/// What the vault records of the keys before the one in force, for a start under a later epoch's key over a log
+/// earlier keys signed, as a node's start reads it from the vault (`node::signer_history`): each epoch's signer, and
+/// every checkpoint in the log in `dir` that the vault holds as it is there.
+pub(crate) async fn earlier_signers(chain: &Chain, dir: &std::path::Path) -> crate::checkpoints::SignerHistory {
+    let current = chain.view(chain.vault, signerEpochCall {}).await;
+    let mut epochs = std::collections::BTreeMap::new();
+    for epoch in 1..=current {
+        epochs.insert(epoch, AccountId(chain.view(chain.vault, signerAtEpochCall { epoch }).await.0.0));
+    }
+    let store = crate::checkpoints::store::address(AccountId(chain.vault.into()));
+    let mut checkpoints = Vec::new();
+    for (_, path) in crate::log::list_segments(dir).expect("the log's segments list") {
+        for entry in crate::test_support::file_entries(&path) {
+            let crate::log::LogEntry::Checkpoint(checkpoint) = entry else { continue };
+            let held = chain.view(store, crate::checkpoints::store::checkpointAtCall { seq: checkpoint.seq }).await;
+            if !held.signer.is_zero() && format!("{:#x}", held.root) == checkpoint.root {
+                let (seq, root, signer, signer_epoch) =
+                    (checkpoint.seq, checkpoint.root, AccountId(held.signer.0.0), held.epoch);
+                checkpoints.push(crate::checkpoints::AcceptedCheckpoint { seq, root, signer, signer_epoch });
+            }
+        }
+    }
+    crate::checkpoints::SignerHistory { checkpoints, epochs, ..Default::default() }
 }
 
 /// The governance the chain's vote contract runs, when it has one.

@@ -14,6 +14,7 @@ works, and to keep the evidence.
   [Funds may be at risk](#funds-may-be-at-risk), [Prices look wrong](#prices-look-wrong),
   [The host misbehaves](#the-host-misbehaves),
   [Checkpoints cannot resume](#checkpoints-cannot-resume),
+  [A checkpoint was struck](#a-checkpoint-was-struck),
   [Pages stop arriving](#pages-stop-arriving)
 - [After the incident](#after-the-incident)
 
@@ -398,6 +399,116 @@ for good.
    account.
 
 6. Tell the people affected, plainly, what the owner decided, and when.
+
+### A checkpoint was struck
+
+Use this procedure when `checkpoint_struck` fires. Use it too when a client reports that the trading server answers
+every request with status 503 and the message "the vault struck this node's checkpoints and retired its signer".
+
+The alert means that someone proved to the vault that two artefacts signed under one signer epoch cannot both be
+true. The artefacts are checkpoints, log heads or command seals that name different roots, prefixes or seal links at
+one sequence number. The strike is the vault's own act, and no guardian call is needed to make it.
+
+The vault refused that epoch's checkpoints whose challenge window had not passed, together with every checkpoint after
+them. It moved its latest checkpoint back to the last one left.
+
+The vault also retired the current signer in either of two cases:
+
+- the struck epoch's key is the vault's current signer;
+- the strike refused at least one checkpoint.
+
+When it retired the signer, the vault marked the current epoch as struck and paused withdrawals, distribution claims
+and MONKEY mints. A strike that falls in neither case retires nothing and pauses nothing.
+
+1. **Confirm it on chain.** Read the strike from the vault and its checkpoint store:
+
+   ```shell
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   cast call $STORE 'epochStruck(uint64)(bool)' <epoch> --rpc-url $RPC
+   cast call $STORE 'strikePaused()(bool)' --rpc-url $RPC
+   cast call $VAULT 'struckEpoch()(uint64)' --rpc-url $RPC
+   cast call $VAULT 'signerEpoch()(uint64)' --rpc-url $RPC
+   cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
+   cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC
+   ```
+
+   `<epoch>` is the alert's `epoch` field. The first command prints `true`.
+
+   When the strike retired the signer, `strikePaused()` prints `true`, and `struckEpoch()` prints the epoch whose
+   signer it retired. With rotation on, the strike normally promoted the next member in the same transaction.
+   `checkpointSigner()` then prints the new member's standby key, and `signerEpoch()` is one more than
+   `struckEpoch()`. `checkpointSigner()` prints the zero address only while no promotion has landed, as step 4
+   describes. `latestSeq()` prints the last checkpoint that the strike left, from which the log resumes.
+
+2. **Keep the evidence.** Save the strike's transaction, which the alert's message names. A page raised from the
+   vault's record alone names no transaction, so find the strike in the store's events:
+
+   ```shell
+   cast logs --address $STORE 'CheckpointsStruck(uint64 indexed,address indexed,address,uint64,uint64,bool,uint64,address)' --from-block <a block before the strike> --rpc-url $RPC
+   ```
+
+   Save both artefacts the transaction carries, the trading server's log and its published log as they stand.
+   Follow [Keep the evidence](#keep-the-evidence). Work out which artefact is false. A forged checkpoint or head
+   means that the key or the enclave may be compromised, so follow [Key recovery](key-recovery.md) for the key.
+
+3. **Expect the trading server to be frozen.** When the strike retired this trading server's signer, it
+   refuses every client request but the operator's admin route and the standby vouch with status 503. It
+   still answers reads and the stream, and it keeps stamping prices, but it posts no checkpoint. It does not
+   lift the refusal in this process. A restart does not help: the next signer's enclave resumes trading.
+
+4. **Recover under the next signer.** The route depends on the rotation switch.
+
+   With rotation on, the strike has already asked the schedule to promote the next member, in the same
+   transaction. Check that the promotion landed:
+
+   ```shell
+   cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
+   cast call $VAULT 'signerEpoch()(uint64)' --rpc-url $RPC
+   ```
+
+   The signer is a new address, and the epoch is higher than the struck epoch. If it is not, call
+   `cast send $SCHEDULE 'promote()' --rpc-url $RPC --account <caller>`, which anyone may do, and read the
+   revert. A promotion refuses the member holding the struck key, every member that held an assignment of the
+   current turn, and every standby key vouched for under a struck epoch, directly or through other standby keys.
+   When the struck epoch vouched for every member's standby key, as the launch's first epoch did, no member is
+   promotable and the call reverts with `NoQualifiedPosition`. Follow the timelock path below.
+
+   When a member is promoted, it starts in process from its copy. Because a strike retired a signer, it cuts the
+   copy back to the checkpoint that the promotion fixed, which is the vault's latest checkpoint left. It drops every
+   command after that checkpoint and every custody cursor past it. Its first command records `ResumeAfterRollback`,
+   every market reopens through its pre-open window, and `GET /v1/notice` names the rollback.
+
+   Members whose standby key a struck epoch vouched for page `standby_key_excluded`. Restart each of them. The
+   restart seals a new standby key, and the member asks for a vouch and writes a new registration for its candidate
+   to send.
+
+   With rotation off, or when no member can be promoted, the timelock installs the next enclave. Follow
+   [New keys](key-recovery.md#new-keys), skipping its first step because the vault has retired the signer
+   already. The timelock's `setSigner` takes the timelock's delay, three days at launch. The new enclave starts
+   with `run --new-key`, cuts its copy to the vault's finalized latest checkpoint as a takeover does, and
+   resumes in the same way. Withdrawals stay paused
+   for that delay, so start it at once, and weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume).
+
+5. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints stay paused
+   until a checkpoint of a later signer epoch has passed its challenge window, 60 minutes at launch. Nothing else
+   lifts the pause. The trading server reissues the unpaid withdrawal authorisations under the new epoch, and a
+   nonce that was paid before the strike stays paid. A strike never moves the vault back past a checkpoint that a
+   payment has proved against, because payments prove only against checkpoints whose window has passed.
+
+   ```shell
+   cast call $STORE 'strikePaused()(bool)' --rpc-url $RPC
+   ```
+
+   The command prints `false` once payments have resumed.
+
+6. **Keep the guardian as the backstop.** The strike retires the signer by itself, so the guardian need not call
+   `retireSigner()` for the struck key. The guardian's pause and retirement stay available for a failure that
+   no artefact proves, as [The ladder of containment](#the-ladder-of-containment) describes.
+
+**How to tell it is resolved.** `strikePaused()` prints `false`, `checkpointSigner()` names the new signer, the
+new trading server posts checkpoints, and `checkpoint_struck` no longer pages. Tell users, as
+[Tell users](#tell-users) describes, that markets reopened from an earlier point of the log, and what the
+rollback notice says.
 
 ### Pages stop arriving
 

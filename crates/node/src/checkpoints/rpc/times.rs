@@ -65,6 +65,18 @@ impl CheckpointRpc {
         Ok(past.found.then_some(past.seq))
     }
 
+    /// The latest checkpoint past its challenge window at `at`'s pinned block, with its root (`latestPastWindow`): one no
+    /// strike can refuse, as a strike refuses only checkpoints inside their window; none before the first.
+    /// Error cases:
+    /// - the observation pins no block, or the RPC call or its decoding fails
+    pub(crate) async fn read_past_window(&self, at: &Observation) -> anyhow::Result<Option<(u64, String)>> {
+        let evidence = at.lifecycle.as_ref().context("the past-window read requires a pinned canonical observation")?;
+        let block = BlockId::hash_canonical(evidence.block_hash);
+        let past = self.call(store::address(self.domain.vault), latestPastWindowCall {}.abi_encode(), block).await?;
+        let past = latestPastWindowCall::abi_decode_returns(&past)?;
+        Ok(past.found.then(|| (past.seq, format!("{:#x}", past.root))))
+    }
+
     /// The store's `payableFrom(seq)` at `block`: zero for a seq it holds no checkpoint at.
     /// Error cases:
     /// - the RPC call or its decoding fails, or the time exceeds `u64`

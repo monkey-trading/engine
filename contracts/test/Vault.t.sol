@@ -36,7 +36,8 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         min = vault.MIN_DEPOSIT();
@@ -269,7 +270,8 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 
@@ -285,7 +287,8 @@ contract VaultTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
 
         token.mint(trader, 100 * ONE_USDC);
@@ -317,7 +320,8 @@ contract VaultTest is GovernanceTest {
                 EXIT_PERIOD,
                 CLAIM_WINDOW,
                 STALE_AFTER,
-                checkpointTerms()
+                checkpointTerms(),
+                new address[](0)
             );
 
             token.mint(trader, min);

@@ -1317,11 +1317,12 @@ asks for a new vouch 10 minutes before the expiry.
 
    ```shell
    cast call $SCHEDULE 'promotable(address)(address)' $CANDIDATE --rpc-url $RPC
-   cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' $CANDIDATE --rpc-url $RPC
+   cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64,uint64)' $CANDIDATE --rpc-url $RPC
    ```
 
    The first command prints the standby key's address. The second prints it again, then the
-   `pq_key_id` the file names, the release and the registration's time.
+   `pq_key_id` the file names, the release, the registration's time and the signer epoch that vouched for the
+   key. A strike of that epoch makes the key unpromotable, and the member then pages `standby_key_excluded`.
 
 **How to tell it is resolved.** `standby_unregistered` resolves once the key is promotable. A key
 that the schedule never took is kept across restarts, and sealing a new key removes the file.

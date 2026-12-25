@@ -99,6 +99,7 @@ async fn long_pending_survives_restart_without_another_send_or_finality_release(
         post_withheld: Default::default(),
         episodes: Default::default(),
         relayer_gas: None,
+        struck: Default::default(),
     };
     let work = Work {
         checkpoint: cp.clone(),

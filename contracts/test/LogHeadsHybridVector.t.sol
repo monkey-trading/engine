@@ -114,7 +114,8 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.etch(vm.parseJsonAddress(vector, ".vault"), address(template).code);
         target = Vault(vm.parseJsonAddress(vector, ".vault"));

@@ -1436,10 +1436,12 @@ Known limits:
 - The cap bounds only what leaves before a checkpoint is a day old. A false checkpoint that survives its window and
   every challenge pays everything it proves once it is a day old. The cap counts neither MONKEY minting, which the
   minter bounds by the emissions released, nor the exit's payouts, which ignore withdrawal pauses by design.
-- The vault names no dispute contract yet, so nothing holds payments against a challenged checkpoint: within the
-  window, the guardian's pause and its retirement of the signer are what stop a false checkpoint from paying. A pause
-  stops withdrawals and distribution claims only; `MonkeyMinter` reads `claimRoot`, which a pause leaves open, so
-  only retiring the signer also stops MONKEY claims against a false checkpoint. A hold
+- A proven equivocation strikes an epoch's checkpoints inside their window and pauses withdrawals, distribution claims
+  and claim roots, as [Fault proofs](#fault-proofs) describes. Nothing yet holds payments against a false root over
+  the true history, which conflicts with no signature. Within the window, the guardian's pause and its retirement of
+  the signer are what stop such a checkpoint from paying. A pause stops withdrawals and distribution claims only.
+  `MonkeyMinter` reads `claimRoot`, which a pause leaves open, so only retiring the signer also stops MONKEY claims
+  against such a checkpoint. A hold
   that ends in a checkpoint's favour before the checkpoint is a day old leaves its payments capped for the rest of that
   day, and a hold that ends later releases everything the checkpoint proves at once. The challenge bonds' holding cost
   assumes a dispute ends within about a day; one that ends 21.5 to 23.5 hours after the posting leaves half an hour to
@@ -3293,14 +3295,109 @@ Known limits:
 
 ## Fault proofs
 
-Anyone can submit to `FaultProof` two `engine.log-head.v2` heads, signed under one signer epoch and
-binding the same turn, position and release, that name different digests at one sequence number.
-`FaultProof` checks both heads' ECDSA and ML-DSA signatures against that epoch's signer and its ML-DSA
-key, and both against the schedule's assignment, once per assignment. It also requires that the assignment held office under that epoch: `LogHeads` must have
-accepted a head of the epoch binding the assignment while it was the turn's current one. A key of
-an epoch that ended before the assignment took office, or began after it left, therefore names no
-one. The engine then cuts the assigned member's operator share by a haircut that starts at the
-recorded penalty and falls linearly to nothing over its decay period. The withheld part goes to
+Anyone can submit to `FaultProof` two signed artefacts of one signer epoch, at one sequence number, that cannot
+both be true. A signer epoch is the span in which the vault accepts one signing key. An artefact is one of three
+kinds:
+
+- a signed `engine.checkpoint.v3` checkpoint, whether or not it was posted to the vault;
+- an `engine.log-head.v1` or `v2` head;
+- an `engine.command-origin.seal.v2` command seal.
+
+Two artefacts conflict when they name different state roots, different command prefixes or different seal links. A
+checkpoint's prefix is compared with a head's link. A seal is never compared with a prefix. Checkpoints and heads
+carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both against the epoch's signing key. A seal carries
+an ECDSA signature alone, which is checked against the epoch's signing key. A posted checkpoint is submitted in its
+signed form, taken from the transaction that posted it. Its evidence therefore stays the same after a strike refuses
+it, and after another checkpoint is posted at its sequence number.
+
+**How fast a strike lands.** A strike is one transaction from anyone, and it needs no commitment first. It acts on
+checkpoints that are still inside their challenge window and refuses no others. A withdrawal, a distribution claim
+and a MONKEY mint prove only against a checkpoint whose window has passed. A strike therefore acts before any
+payment against the checkpoints it refuses. The challenge window and the cap on payments against young checkpoints
+give watchers the time to submit a proof.
+
+**What a strike does.** The vault refuses the epoch's checkpoints whose window has not passed, together with every
+checkpoint after them. It moves its latest checkpoint back to the last one left. Every read of a refused checkpoint
+answers as if the checkpoint had never been posted, and the exit never takes one. A strike never moves the vault back
+past a checkpoint that a payment proved against, because payments prove only against checkpoints past their window.
+The vault's used nonces and claimed totals stop anything from paying twice.
+
+The vault also retires the current signing key in three cases:
+
+- The struck epoch's key is the current signing key.
+- The struck epoch's key belongs to an earlier epoch whose address the timelock installed again.
+- The strike refused at least one checkpoint.
+
+In the third case, the current signing key's history includes the refused checkpoints. The current epoch began from
+the last of them, or it signed checkpoints after them. If the current key signed those sequence numbers again, it
+would equivocate itself.
+
+Once the vault retires the key, withdrawals, distribution claims and claim roots pause, and so do MONKEY mints. The
+pause lifts when a checkpoint of a later signer epoch has passed its challenge window. Nothing else lifts it.
+
+A strike can also be of an earlier epoch under another key, when none of that epoch's checkpoints is still inside its
+window. Such a strike refuses no checkpoint. It neither retires the current key nor pauses payments.
+
+A strike that retires the key marks the current epoch as struck. While rotation is on, `OperatorSchedule.promote()`
+is then due at once. It never names the member that `LogHeads.keyHolder` finds holding the key, nor any member that
+held an assignment of the current turn, since such a member may have taken the struck key by handover. `FaultProof`
+calls it in the same transaction. Anyone can call it again if it could not run. The promotion fixes the vault's latest checkpoint left and
+no head of a struck epoch. The vault takes the promotion although its signing key is retired. After the guardian has
+retired the signing key, a strike retires nothing further and the vault takes no promotion. The guardian's halt
+therefore holds until the timelock acts.
+
+`LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a struck epoch when it
+does, so it names the member the epoch began with. No standby key is promotable if it was vouched for under a struck
+epoch, by that epoch's signing key or through standby keys vouched for under it. The current epoch counts as struck
+once a strike retires its key, so the standby keys vouched for under it are not promotable either. When a struck epoch
+vouched for every member's standby key, no member is promotable. The launch's first epoch vouches for every member's
+standby key. Withdrawals then stay paused until the timelock's `setSigner` installs the next enclave, after the
+timelock's delay.
+
+A member whose standby key a strike made unpromotable pages `standby_key_excluded`. The schedule never registers the
+same key twice, so the member's operator restarts it, and the restart seals a new standby key to register.
+
+The trading server whose signing key was retired refuses every client request, as a server frozen for a move does.
+It posts no checkpoint, and the vault would refuse any checkpoint it signed. It pages `checkpoint_struck`, keeps
+answering reads and the stream, and does not resume trading in that process. The trading server learns of the strike
+from the strike's log. It also reads, every few seconds, the vault's record of the signing key that a strike last
+retired. A strike whose log the trading server never read therefore still freezes it.
+
+With rotation on, the promoted member starts from its copy of the log. A promotion that follows a strike fixes no
+head of the struck epoch. A promotion may fix no head at all after a strike retired the signing key of the epoch
+that signed the fixed checkpoint, or of a later epoch. The member then cuts its copy back to that checkpoint. The
+cut also drops the commands of a member that an earlier strike promoted, if that member posted no head before it
+failed. The struck commands never return. The promoted member's first command then records the rollback, and every
+market reopens through its pre-open window. With rotation off, the next enclave's `--new-key` start cuts its copy to
+the vault's finalized latest checkpoint in the same way. The trading server reissues unpaid approvals under the new
+epoch, and a nonce paid before the strike stays paid.
+
+**What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then pays the whole
+self-bond of the member that the artefacts' turn assignments name. A checkpoint or a v2 head signs its turn and its
+position in that turn, and the schedule's assignment at that place names one member. An assignment counts only if it
+held office under the epoch. That means `LogHeads` accepted a head of the epoch binding the assignment while it was
+the turn's current one. An assignment that did not hold office names no one, so whoever signs a forged artefact
+cannot void the slash by naming one. The two artefacts must not name two different members.
+
+The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient, then calls `strike`
+from a later block. The first such proof of an epoch slashes the member's self-bond into `FaultProof` as the epoch's
+reward. Each later proof that names the same member, from a recipient whose commitment is earlier, takes the reward
+over. The reward stays open to such proofs for one challenge window after the first. Anyone can then call
+`FaultProof.settle`, which pays the reward to the recipient with the earliest commitment.
+
+A copier can commit only after it has seen a proof, so its commitment comes after the prover's. The copier therefore
+cannot take the reward, even if its strike lands first or the prover's first attempt fails.
+
+These proofs strike and pay nothing:
+
+- a proof that includes a seal;
+- a proof whose artefacts name two different members, or name no member, as two v1 heads do;
+- a proof that names a member with no self-bond.
+
+**The operator's haircut.** Two `engine.log-head.v2` heads of one assignment that name different digests at one
+sequence number can also be submitted to `FaultProof.prove`, which is separate from a strike. It records
+`FaultProven` once per assignment, and the engine then cuts the assigned member's operator share by a haircut that
+starts at the recorded penalty and falls linearly to nothing over its decay period. The withheld part goes to
 stakers.
 
 The trading server mirrors proven faults only from a contract whose `vault()` is the custody vault,
@@ -3313,30 +3410,51 @@ the trading server record such a contract in its log: it reads the record the sa
 and refuses to start, and it records the fault proof contract after a voted activation only while the
 record it last read names no other.
 
+**What it does not catch.** A strike needs two conflicting signatures. These cases give none:
+
+- A false root over the true history, signed once. No second artefact conflicts with it, so it is a matter for a
+  replay dispute.
+- A false answer that names the true history.
+- Censorship, delay, and an answered instruction left out of the published log.
+- A key used only to show clients another history in answers and frames, until answers and frames bind the
+  command prefix.
+- Artefacts under different signer epochs, such as the history that a promotion discards, and artefacts at no
+  shared sequence number.
+
 Known limits:
 
+- A forger that holds the ECDSA key alone can sign a seal. A seal strikes and pauses, as any artefact does, but
+  it pays nothing. Whoever holds a signing key can therefore stop payments until the next signing key takes over.
+- Whoever holds an epoch's key chooses the member a proof names, among the members that held office under the epoch.
+  It can therefore direct a slash at any of those members. By committing to its own proof first, it is also paid that
+  member's bond. This needs a key outside an honest enclave, and that key can already sign checkpoints and
+  withdrawals. The same holder can void the slash by naming a second member that held office under the epoch, which
+  needs such a member to exist.
+- A member that holds its own epoch's key can commit to a proof against itself before it forges anything. Its
+  commitment is then the earliest, so the reward pays its own self-bond back to it, and the watcher who found the
+  fault is paid nothing. The member still loses its qualification until it bonds again, but the slash itself costs
+  it nothing. The whole slashed bond goes to the earliest committed prover, whoever that prover is.
+- An epoch under which no head binding the assignment reached `LogHeads` while the assignment was
+  current names no member, even if the member signed two histories under that epoch. While none
+  of the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat
+  intervals.
+- A forged checkpoint posted on chain under a trading server's signing key stops that server on
+  `checkpoint_conflict` before any strike. The trading server holds a root that differs from the vault's at that
+  sequence number. Anyone can then submit the strike.
+- A strike of the epoch that vouched for every standby key leaves no member promotable, so recovery waits for the
+  timelock's delay, with withdrawals paused meanwhile.
+- A member that held the struck key in an earlier turn of the epoch, after the member the epoch began with, can still
+  be promoted if an earlier epoch vouched for its standby key.
+- A standby key that another standby key vouched for stays promotable after a strike of the epoch in which that other
+  key later became the signing key. The vouch was made under an earlier epoch, which the strike leaves. A strike does
+  not exclude a standby key that another standby key vouched for before its promotion.
 - A schedule that keeps no record, as one deployed before schedules made one does, or whose record
   the timelock has not filled, leaves the configured fault proof contract bound only by its own
   `vault()` answer. A configuration that names a contract answering with the vault then has its
   faults mirrored. Such a configuration must be one the timelock approved or a rotation member's own.
-
-- Every member that holds office within one signer epoch signs with that epoch's key, which
-  handovers pass from member to member. Whoever holds a copy of the key while its epoch is in force
-  can sign two histories for any assignment that held office under the epoch, and name its member.
-  This needs a key outside an honest enclave, and that key can already sign checkpoints and
-  withdrawals.
-- An epoch under which no head binding the assignment reached `LogHeads` while the assignment was
-  current proves nothing for it, even if the member signed two histories under that epoch. While none
-  of the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat
-  intervals.
-- Heads under different signer epochs, such as the history a promotion discards, prove nothing.
-  Neither do heads of different assignments, or a second history whose heads never share a sequence
-  number.
-- An answered instruction left out of the published log proves nothing, and neither do censorship
-  and delay.
-- `FaultProof` slashes no self-bond: it only records the fault. From `V110` a self-bond is slashed only by a dispute
-  contract of the vault the registry follows, which the launch vault names; the alpha's vault names none.
 - A fault proven before the log recorded the fault proof contract is credited and cuts nothing.
+- The guardian stays a backstop for a failure that no artefact proves, such as a soundness failure in the
+  zero-knowledge verifier, since a strike needs two conflicting signatures.
 
 ## Challenge bonds
 

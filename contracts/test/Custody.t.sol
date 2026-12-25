@@ -351,7 +351,8 @@ contract CustodyTest is ScheduleTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

@@ -143,7 +143,10 @@ no checkpoint at that seq.
    If the store's root differs from the root in the log's checkpoint entry at that seq, the signer
    posted a checkpoint the log does not support: the operator's key or enclave may be compromised.
 3. **Treat it as an attack until shown otherwise.** Follow [Incident response](incident-response.md):
-   the guardian can pause withdrawals (`pauseWithdrawals`) and retire the signer (`retireSigner`).
+   the guardian can pause withdrawals (`pauseWithdrawals`) and retire the signer (`retireSigner`). When a
+   checkpoint and another signed artefact of its epoch conflict, anyone can submit them to the fault proof,
+   which strikes the epoch and retires the signer without the guardian, as
+   [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes.
 
 **Changes the live system.** Only the guardian's calls do, and the owner approves them.
 

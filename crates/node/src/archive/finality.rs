@@ -1,23 +1,28 @@
-//! The vault's finalized checkpoint, below which the archive's ranges are fixed: a takeover's first start cuts the
-//! log back to it, a promotion sets aside a tail past the last posted head, and a start refuses a log it does not
-//! hold, so nothing at or below it is ever rewritten in the vault's history. A copy may still hold another history
-//! past an earlier checkpoint, as a returning operator's does until its follow sets its superseded tail aside, so a
-//! range goes up from a copy only below a finalized checkpoint the copy itself holds, at the vault's root.
+//! The vault's latest checkpoint past its challenge window at a finalized block, below which the archive's ranges
+//! are fixed: a takeover's first start cuts the log back to the vault's finalized checkpoint, a promotion sets aside a
+//! tail past the last posted head or cuts back to the checkpoint it fixed, a strike refuses only checkpoints inside
+//! their window, and a start refuses a log it does not hold, so nothing at or below it is ever rewritten in the
+//! vault's history. A checkpoint still inside its window is published only as its tail, under its own key. A copy may
+//! still hold another history past an earlier checkpoint, as a returning operator's does until its follow sets its
+//! superseded tail aside, so a range goes up from a copy only below such a checkpoint the copy itself holds, at the
+//! vault's root.
 
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, View};
 
 /// Where the uploader reads the vault's finalized checkpoint.
 pub(crate) trait Finality {
-    /// The seq and root of the vault's finalized checkpoint, `None` before its first.
+    /// The seq and root of the vault's latest checkpoint past its challenge window at a finalized block, `None` before
+    /// its first.
     /// Error cases:
     /// - the vault cannot be read
     async fn finalized(&self) -> anyhow::Result<Option<(u64, String)>>;
 }
 
 impl Finality for CheckpointRpc {
-    /// Reads the vault at finality through the checkpoint endpoint, as the checkpoint poster does.
+    /// Reads the store at the vault's finality through the checkpoint endpoint, as the checkpoint poster does.
     async fn finalized(&self) -> anyhow::Result<Option<(u64, String)>> {
-        Ok(self.observe(View::Finalized, &[]).await?.state.checkpoint)
+        let at = self.observe(View::Finalized, &[]).await?;
+        self.read_past_window(&at).await
     }
 }
 

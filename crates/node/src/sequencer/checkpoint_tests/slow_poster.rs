@@ -252,6 +252,7 @@ impl SlowNode {
             post_withheld: Default::default(),
             episodes: Default::default(),
             relayer_gas: None,
+            struck: Default::default(),
         };
         let (tx, rx) = mpsc::channel(64);
         Self {

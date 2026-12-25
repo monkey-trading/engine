@@ -86,7 +86,7 @@ contract PromotionTest is LivenessTest {
         assertEq(revisions[0].generation, generation);
 
         // The record is consumed; the key stays registered to the member, so it never registers again.
-        (address recorded,,,) = schedule.standbyOf(member);
+        (address recorded,,,,) = schedule.standbyOf(member);
         assertEq(recorded, address(0));
         assertEq(schedule.promotable(member), address(0));
         assertEq(schedule.standbyHolder(key), member);
@@ -300,7 +300,7 @@ contract PromotionTest is LivenessTest {
     function test_APromotedHolderCannotLeaveBeforeTheNextTurnsMemberTakesTheKeys() public {
         _promoteAfterTheNextDraw();
         vm.warp(schedule.boundary(turn + 1));
-        assertEq(schedule.sourceOf(turn + 1), alice, "the draw's source stays");
+        assertEq(schedule.turnOf(turn + 1).source, alice, "the draw's source stays");
         assertTrue(registry.holdsTurn(bob), "bob holds the keys carol takes");
         vm.expectRevert(OperatorRegistry.OperatorCannotLeave.selector);
         vm.prank(bob);
@@ -419,7 +419,7 @@ contract PromotionTest is LivenessTest {
         _lapse();
         schedule.promote();
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), bob);
+        assertEq(schedule.turnOf(turn + 1).source, bob);
         vm.warp(schedule.boundary(turn + 1));
         assertTrue(registry.holdsTurn(bob), "bob holds the keys carol takes");
         assertFalse(registry.holdsTurn(alice));
@@ -436,7 +436,7 @@ contract PromotionTest is LivenessTest {
         _startTurn(order, carol);
         _beat();
         _draw(turn + 1);
-        assertEq(schedule.sourceOf(turn + 1), alice);
+        assertEq(schedule.turnOf(turn + 1).source, alice);
         _lapse();
         schedule.promote();
         assertEq(schedule.turnOf(turn).candidate, bob);
@@ -467,7 +467,7 @@ contract PromotionTest is LivenessTest {
         uint64 later = _nextTurn() + 1;
         _relayPicking(later, setId, carol);
         _draw(later);
-        assertEq(schedule.sourceOf(later), alice);
+        assertEq(schedule.turnOf(later).source, alice);
         vm.warp(schedule.boundary(later));
         assertTrue(registry.holdsTurn(alice), "the installed operator hands carol the keys");
         assertFalse(registry.holdsTurn(bob));

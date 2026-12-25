@@ -11,9 +11,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
-use std::fmt::Display;
 use std::hash::Hash;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -32,12 +32,14 @@ use http_body_util::LengthLimitError;
 use prometheus_client::metrics::histogram::Histogram;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{interval, timeout};
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::api::ApiError;
 use crate::config::{ApiSection, Budget, RateLimit};
 use crate::metrics::{LATENCY_BUCKETS, LatencyMetrics};
 
+mod throttled;
+pub(crate) use throttled::ThrottledAlert;
 mod tier;
 use tier::TierBuckets;
 
@@ -96,7 +98,15 @@ pub struct ApiLimits<C: Clock = DefaultClock> {
     stream_seconds: Histogram,
     /// Whether the node admits no client request (`run --frozen`, `api::frozen`).
     pub(crate) frozen: bool,
+    /// Set once a strike has retired this node's signer, from when the node admits no client request either.
+    pub(crate) struck: StrikeFreeze,
 }
+
+/// Whether a strike retired this node's signer: set once by the checkpoint worker when the vault's checkpoint store
+/// records it, and never cleared, as nothing this process signs counts again. From then the API admits no client
+/// request, as `run --frozen` does (`api::frozen`). Shared by the worker and the API, which each hold a clone.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StrikeFreeze(Arc<AtomicBool>);
 
 /// Open connections, in total and per client.
 pub struct ConnectionCaps {
@@ -114,14 +124,6 @@ pub struct ConnectionSlot {
     client: IpAddr,
 }
 
-/// A Warning alert raised at most once per `ALERT_EVERY`, so a flood or a failure that repeats logs
-/// one line rather than one per occurrence.
-pub(crate) struct ThrottledAlert {
-    name: &'static str,
-    message: &'static str,
-    last: Mutex<Option<Instant>>,
-}
-
 impl Drop for ConnectionSlot {
     /// Gives the client's place back, forgetting a client with no connection left.
     fn drop(&mut self) {
@@ -132,6 +134,18 @@ impl Drop for ConnectionSlot {
                 per_client.remove(&self.client);
             }
         }
+    }
+}
+
+impl StrikeFreeze {
+    /// Stops the API admitting client requests, for good.
+    pub(crate) fn freeze(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a strike has retired this node's signer.
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -186,6 +200,7 @@ impl<C: Clock + Clone> ApiLimits<C> {
             allowed_origins: cfg.allowed_origins.iter().cloned().collect(),
             request_seconds: Histogram::new(LATENCY_BUCKETS),
             frozen: false,
+            struck: StrikeFreeze::default(),
             stream_seconds: Histogram::new(LATENCY_BUCKETS),
         }
     }
@@ -199,6 +214,11 @@ impl<C: Clock + Clone> ApiLimits<C> {
     /// These limits, admitting no client request while `frozen` (`run --frozen`).
     pub fn frozen(self, frozen: bool) -> Self {
         Self { frozen, ..self }
+    }
+
+    /// These limits, admitting no client request once `struck` is set.
+    pub(crate) fn struck(self, struck: StrikeFreeze) -> Self {
+        Self { struck, ..self }
     }
 
     /// The histogram each live message's time from its stamp to its send to a subscriber goes in.
@@ -373,30 +393,6 @@ impl ConnectionCaps {
         }
         *open += 1;
         Some(ConnectionSlot { _total: total, caps: self.clone(), client })
-    }
-}
-
-impl ThrottledAlert {
-    /// An alert named `name` that logs `message`, not yet raised.
-    pub(crate) fn new(name: &'static str, message: &'static str) -> Self {
-        Self { name, message, last: Mutex::new(None) }
-    }
-
-    /// Raises the alert with `detail`, unless it was raised within `ALERT_EVERY`.
-    pub(crate) fn raise(&self, detail: &dyn Display) {
-        if self.due(Instant::now()) {
-            warn!(alert = self.name, "{}: {detail}", self.message);
-        }
-    }
-
-    /// Whether a refusal at `now` raises the alert, recording `now` when it does.
-    pub(crate) fn due(&self, now: Instant) -> bool {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = last.is_none_or(|at| now.saturating_duration_since(at) >= ALERT_EVERY);
-        if due {
-            *last = Some(now);
-        }
-        due
     }
 }
 

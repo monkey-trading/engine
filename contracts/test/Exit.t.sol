@@ -33,7 +33,8 @@ contract ExitTestCases is ExitTest {
             delay,
             WINDOW,
             STALE,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -46,7 +47,8 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             0,
             STALE,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -59,7 +61,8 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             WINDOW,
             0,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
         new Vault(
@@ -72,7 +75,8 @@ contract ExitTestCases is ExitTest {
             PERIOD,
             WINDOW,
             PERIOD + 1,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
         new Vault(
             usdc,
@@ -84,7 +88,8 @@ contract ExitTestCases is ExitTest {
             delay + 1,
             WINDOW,
             delay + 1,
-            checkpointTerms()
+            checkpointTerms(),
+            new address[](0)
         );
     }
 

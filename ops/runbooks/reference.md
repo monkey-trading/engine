@@ -470,9 +470,10 @@ every key the vault checks then must already be in the replacement's store.
    checkpoint, withdrawal and binding head of the new epoch reverts with `InvalidPqSignature` unless the
    replacement's store holds that key. The registry lists only the candidates it still approves, so take the
    candidates from the schedule's whole `StandbyRegistered` history instead. A candidate's record is
-   `standbyOf(address)(address,bytes32,bytes32,uint64)`, its key, `pqKeyId`, release and registration time, and
-   a promotion deletes it (`StandbyConsumed`), so a zero key is no record: the candidate registered none, or its
-   record was consumed. The record names the key by its `pqKeyId`; the key is the `pqPublicKey` of the latest
+   `standbyOf(address)(address,bytes32,bytes32,uint64,uint64)`. Its fields are the key, `pqKeyId`, the release,
+   the registration time, and the signer epoch under which the key was vouched for, directly or through other
+   standby keys. A promotion deletes the record (`StandbyConsumed`). A zero key is therefore no record: the
+   candidate registered none, or its record was consumed. The record names the key by its `pqKeyId`; the key is the `pqPublicKey` of the latest
    `StandbyRegistered` event for the candidate with that `pqKeyId`. This lists each unconsumed record's candidate,
    `pqKeyId` and key, and checks that each key hashes to its `pqKeyId`:
 
@@ -480,7 +481,7 @@ every key the vault checks then must already be in the replacement's store.
    cast logs --address $SCHEDULE --from-block $SCHEDULE_BLOCK 'StandbyRegistered(address indexed,address indexed,bytes32 indexed,address,bytes32,bytes)' --rpc-url $RPC --json > standby-registered.json
    for TOPIC in $(jq -r '.[].topics[1]' standby-registered.json | sort -u); do
      CANDIDATE=$(cast parse-bytes32-address $TOPIC)
-     RECORD=$(cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64)' $CANDIDATE --rpc-url $RPC)
+     RECORD=$(cast call $SCHEDULE 'standbyOf(address)(address,bytes32,bytes32,uint64,uint64)' $CANDIDATE --rpc-url $RPC)
      [ "$(sed -n 1p <<< "$RECORD")" = 0x0000000000000000000000000000000000000000 ] && continue
      PQ_ID=$(sed -n 2p <<< "$RECORD")
      for DATA in $(jq -r --arg c $TOPIC '[.[] | select(.topics[1] == $c)] | reverse | .[].data' standby-registered.json); do

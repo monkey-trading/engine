@@ -148,6 +148,27 @@ async fn a_promotion_is_known_by_its_immutable_assignment_and_commitments() {
     chain.set(|chain| (chain.turn, chain.named) = (PROMOTION.turn + 1, (Address::repeat_byte(0x77), 0, 0, 8)));
     let kept = found(&chain).is_some_and(|found| found.same(&PROMOTION));
     assert!(kept, "the turn moving on leaves the assignment as it was");
+    // A promotion that fixed no head reads as struck once a strike retired the signer of the fixed checkpoint's epoch,
+    // or of a later one, and not for an earlier one's; one that fixed a head never does; none of it is part of the
+    // promotion.
+    let struck = |chain: &FakeChain, (retired, signed): (u64, u64), promotion: &Promotion| {
+        chain.set(|chain| (chain.struck_epoch, chain.checkpoint_epoch) = (retired, signed));
+        found(chain).map(|found| (found.struck, found.same(promotion)))
+    };
+    assert_eq!(struck(&chain, (1, 1), &PROMOTION), Some((false, true)), "a fixed head: no struck epoch's");
+    let headless = Promotion { head_seq: 0, head_link: B256::ZERO, ..PROMOTION };
+    chain.set(|chain| {
+        let (assignment, _) = chain.assignments.get_mut(&(PROMOTION.turn, PROMOTION.position)).unwrap();
+        (assignment.headSeq, assignment.headLink) = (0, B256::ZERO);
+    });
+    assert_eq!(struck(&chain, (0, 1), &headless), Some((false, true)), "no strike");
+    assert_eq!(struck(&chain, (1, 1), &headless), Some((true, true)), "the fixed checkpoint's own epoch retired");
+    assert_eq!(struck(&chain, (2, 1), &headless), Some((true, true)), "a later epoch's, past a member with no head");
+    assert_eq!(struck(&chain, (1, 2), &headless), Some((false, true)), "an earlier epoch's retired");
+    chain.set(|chain| {
+        let (assignment, _) = chain.assignments.get_mut(&(PROMOTION.turn, PROMOTION.position)).unwrap();
+        (assignment.headSeq, assignment.headLink) = (PROMOTION.head_seq, PROMOTION.head_link);
+    });
     chain.set(|chain| chain.epoch += 1);
     assert!(!effect(&chain), "a later signer epoch ends the promotion's term");
     chain.set(|chain| {
