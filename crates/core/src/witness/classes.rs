@@ -236,8 +236,9 @@ impl LeafKind {
             ReceiptIndex | CorporateRef | WithdrawalApproval | UnfinalisedCredit | PendingRecord | HeldRecord => {
                 &[PointLookup]
             }
-            EmissionLedger | ToxicityScore | OpenTime | VolumeBook | Levels | Eligibility | ReversedDeposits
-            | Counts => &[AccountKeyed],
+            EmissionLedger | ToxicityScore | OpenTime | VolumeBook | Levels | Eligibility | Counts => &[AccountKeyed],
+            // An account's, which `V114`'s activation walks to move each into a leaf of its own.
+            ReversedDeposits => &[AccountKeyed, CountedWalk],
             // Pending and held deposits by reference, walked by the exit terms' totals and `V91`'s records, counted by
             // a carried genesis.
             HeldDeposit | PendingDeposit => &[PointLookup, CountedWalk, EmptinessByCount],

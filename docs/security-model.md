@@ -1459,6 +1459,10 @@ so far. A proof of one step cannot carry the whole state, so it carries a witnes
 witness is the part of the state that the step reads, together with a proof of each part against
 the claim's root.
 
+The state is held in a tree. Each leaf of the tree holds one entry of the state, such as an
+account, a position or a market. The state root is a single hash of every leaf. A proof that a leaf
+is in the tree, or that no leaf sits at a key, is therefore checked against the root alone.
+
 ### What a witness gives
 
 Once the dispute has narrowed to one step, each side posts a list of the account addresses that
@@ -1478,12 +1482,14 @@ For each address in the union, the witness gives the following:
   notes and counts.
 - Every position of the account, with the position's opening time and its take-profit and
   stop-loss levels. The account leaf counts the positions.
-- Every resting order, pending markout and bet holding of the account. A leaf of its own, keyed by
+- Every resting order, pending markout and bet holding of the account. A pending markout is a fill
+  that waits to be measured against the index for the toxicity score. A leaf of its own, keyed by
   the address, counts the three, and the witness must give as many of each as that leaf counts.
 
-The witness also gives every listed market's leaf and markout spread history, because every step
-reads them. It also gives the leaf of the remaining state. That leaf names every listed market and
-holds the size of each set that a step counts or tests for emptiness.
+The witness also gives every listed market's leaf and the history that sets its markout spread,
+because every step reads them. It also gives the leaf of the remaining state, which holds the state
+that no other leaf holds. That leaf names every listed market and holds the size of each set that a
+step counts or tests for emptiness.
 
 Some records of the operators, the votes and the binary markets have leaves of their own. These
 are the waiting elections, rotation sets, turn assignments, refused turns, penalised members, time
@@ -1491,13 +1497,16 @@ in office, frozen binary models, binary launch terms, market bounds and pending 
 The witness gives every one of these records, and the remaining-state leaf holds how many there
 are, so a witness that leaves one out does not match the root.
 
+A step refuses two records under one key. One leaf would stand for both, so a copy could take the
+place of a record that the witness left out.
+
 Each market's leaf counts the accounts that hold a position in the market. For a binary strike, it
 counts the accounts that hold the strike's contracts. A step that holds only some members of a set
 reads the set's size from one of these leaves.
 
 A witness may leave out two kinds of entry that a step does not read. It may leave out a market's
-trailing-stop peaks, whose stops the market leaf still counts, and the pending markouts of accounts
-that no list names. If a step reads an entry that the witness left out, the step ends without a
+trailing-stop peaks, the record prices that its trailing stops follow, whose stops the market leaf
+still counts. It may also leave out the pending markouts of accounts that no list names. If a step reads an entry that the witness left out, the step ends without a
 result.
 
 The witness proves each part against the claim's root with the part of the state tree on the
@@ -1521,7 +1530,8 @@ record their order.
 Every kind of leaf is classed by how commands read it. The step checks each read it makes against
 the classes of the kind of leaf it reads. One test runs every reference log and every mass event,
 and it fails on any read that no class allows. A second test fails on any kind of leaf that has no
-class.
+class. A walk visits the members of a set one at a time, in the order of their keys, from a cursor
+that the claim commits.
 
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
@@ -1545,7 +1555,7 @@ touches. The argument differs by the kind of step.
 - **A command's own work, run as one step.** This covers an order, a cancel, an operator
   instruction and every other command that changes no custody state. It also covers the parts of
   every command that run as one step. These are the session refresh, prices, rollovers, the
-  close-out check after fills, the markout pass and binary settlement.
+  close-out check after fills and the markout pass.
 
   The step selects the accounts it acts on from indexes that it rebuilds from the accounts the
   witness gives. For example, it selects the resting orders that a price triggers, the levels that
@@ -1559,9 +1569,8 @@ touches. The argument differs by the kind of step.
 
   A few of these steps also test an index for emptiness or size without acting on its members.
   Whether a market holds positions decides how an operator may change the market's price rules,
-  benchmark, calendar, futures contracts or quote currency. A binary settlement reports how many
-  holders of a strike it leaves unpaid, and keeps the strike listed until none is left. Both tests
-  read the count in the market's leaf.
+  benchmark, calendar, futures contracts or quote currency. That test reads the count in the
+  market's leaf.
 
   Whether a market holds any take-profit or stop-loss levels decides whether a price first brings
   the market's stress level up to date. That test reads the account of the market's first holder of
@@ -1582,6 +1591,22 @@ touches. The argument differs by the kind of step.
   queue runs without a gap up to the ticket before the next one, and the remaining-state leaf
   commits its size. The step therefore reads the head by its ticket and needs no list. It reads the
   holder's account by address.
+- **The staking epoch close and the notes' accrual.** Each step takes the next account after a
+  cursor that the claim commits: an account whose reserve it counts, a staker or a holder of senior
+  notes. The step reads that account by address, and the honest list names it.
+
+  Every member that the witness gives is proven present, so no given member lies between the
+  cursor and the true next member, and the union yields the same one. When no member is left, no
+  genuine member lies after the cursor. The totals that the walk adds up are part of the claim. The
+  close pays the awards before the stakers, reading each award by its id, and the ids run without
+  a gap from a size that the remaining-state leaf commits.
+- **Binary settlement.** Each step pays the next holder of a strike after a cursor that the claim
+  commits, from an index that the step rebuilds from the accounts the witness gives. The argument
+  for the staking close therefore applies.
+
+  The step reports how many holders of the strike it leaves unpaid, and keeps the strike listed
+  until none is left, from the count in the market's leaf. Later steps settle the debts of the
+  holders paid, one account a step, from a list that the claim commits.
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every unit of the latest reference log

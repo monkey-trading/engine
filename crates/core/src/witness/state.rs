@@ -9,7 +9,7 @@ use alloy_primitives::B256;
 use crate::engine::{Engine, Markout};
 use crate::merkle::state::Unwritten;
 use crate::merkle::{
-    account_key, binary_holding_key, counts_key, distribution_key, eligibility_key, emission_ledger_key,
+    Relaid, account_key, binary_holding_key, counts_key, distribution_key, eligibility_key, emission_ledger_key,
     entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key, markout_spread_key,
     note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key, reversed_deposits_key,
     session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key, volume_key,
@@ -39,7 +39,8 @@ pub(super) struct Checked {
 /// - a position at a binary or the senior notes' market, a bet at any other market, an account's levels or open time
 ///   in a market it holds no position in, or levels whose leaf leaves a field out
 /// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
-/// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind
+/// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind; or two records in
+///   leaves of their own under one key, of which only one would be bound while both counted
 pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
     let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
     let mut engine: Engine = serde_json::from_slice(encoding).map_err(|e| WitnessError::Malformed(e.to_string()))?;
@@ -77,6 +78,13 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
     let waiting = &engine.operator_election.waiting;
     if !waiting.windows(2).all(|pair| pair[0].epoch < pair[1].epoch) {
         return Err(malformed("waiting elections out of their epochs' order"));
+    }
+    // Each record in a leaf of its own writes the leaf its key names, and the remaining state counts them: a record
+    // repeated under one key, which one leaf binds, could stand in for one left out (`merkle::SetCounts::relaid`).
+    let keyed: BTreeSet<Relaid> =
+        engine.relaid_entries().into_iter().filter(|entry| !matches!(entry, Relaid::Reversed(..))).collect();
+    if keyed.len() as u64 != engine.relaid_count() {
+        return Err(malformed("two records in leaves of their own under one key"));
     }
     for (id, market) in engine.markets.iter_mut() {
         if !given.peaks.contains(id) {

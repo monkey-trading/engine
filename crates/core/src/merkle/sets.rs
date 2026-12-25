@@ -65,7 +65,7 @@ impl Engine {
     }
 
     /// The entries of the collections that have leaves of their own from `V114` but the accounts' reversed deposits.
-    fn relaid_count(&self) -> u64 {
+    pub(crate) fn relaid_count(&self) -> u64 {
         let turns = &self.daily_turns;
         let office = self.office().map_or(0, |office| office.served.len() + office.later.len());
         let len = self.operator_election.waiting.len()

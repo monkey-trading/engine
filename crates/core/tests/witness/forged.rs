@@ -118,10 +118,14 @@ fn next_tick(h: &mut Harness, lists: [Vec<Listed>; 2]) -> (Witness, engine_core:
 }
 
 /// The records in leaves of their own from `V114` are given whole against the number of them the remaining state
-/// commits, and the waiting elections only in their epochs' order, which their leaves, keyed by epoch, do not bind.
+/// commits, each under a key of its own, and the waiting elections only in their epochs' order, which their leaves,
+/// keyed by epoch, do not bind.
 #[test]
-fn a_witness_that_leaves_out_a_moved_record_or_reorders_the_waiting_elections_is_refused() {
+fn a_witness_that_leaves_out_repeats_or_reorders_a_moved_record_is_refused() {
     let mut h = governed(ProtocolVersion::LATEST, "90000000");
+    let change = AdminCommand::SetNoteTerms(terms(30_000));
+    let events = crate::common::notes::pass(&mut h, 7, false, &change);
+    assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");
     assert_eq!(h.engine.daily_turns().sets.len(), 1, "the adopted set is in a leaf of its own");
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
     let (header, engine, part) = sections(&honest);
@@ -130,6 +134,11 @@ fn a_witness_that_leaves_out_a_moved_record_or_reorders_the_waiting_elections_is
     let mut forged = engine.clone();
     forged["daily_turns"]["sets"] = json!({});
     assert!(matches!(step(&forged), Some(WitnessError::LeafMismatch(_))), "a rotation set left out");
+    // The pending change repeated in place of the set keeps the count, and its one leaf binds both copies.
+    let pending = engine["governance"]["pending"][0].clone();
+    assert!(pending.is_object(), "the scheduled change waits: {}", engine["governance"]);
+    forged["governance"]["pending"] = json!([pending.clone(), pending]);
+    assert!(matches!(step(&forged), Some(WitnessError::Malformed(_))), "a pending change in place of a set");
     let operator = address(Client::operator().account);
     let election = |epoch: u64| {
         json!({ "epoch": epoch, "candidate": operator, "admin_key": operator, "effective_at": 0,
@@ -138,6 +147,32 @@ fn a_witness_that_leaves_out_a_moved_record_or_reorders_the_waiting_elections_is
     let mut forged = engine.clone();
     forged["operator_election"]["waiting"] = json!([election(2), election(1)]);
     assert!(matches!(step(&forged), Some(WitnessError::Malformed(_))), "waiting elections out of their order");
+}
+
+/// A binary underlying's launch terms repeated in place of another's keep the count of records in leaves of their own,
+/// and one leaf would bind both copies, so the step refuses them.
+#[test]
+fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
+    use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
+    use engine_core::params::ProtocolParams;
+    let (mut h, _, _) = funded_at(ProtocolVersion::LATEST);
+    let binaries = crate::common::binaries::params();
+    let due = h.ts + NOTICE_MS;
+    let notice =
+        ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: due, ..ParamsNotice::default() };
+    assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
+    h.advance_to(due);
+    let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
+    let (header, engine, part) = sections(&honest);
+    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let underlyings = engine["binaries"]["launch"]["underlyings"].as_array().expect("launch terms").clone();
+    assert!(underlyings.len() >= 2, "two underlyings launched: {underlyings:?}");
+    let mut forged = engine.clone();
+    forged["binaries"]["launch"]["underlyings"][1] = underlyings[0].clone();
+    let refused = joined(&header, &forged, &part).step(&input).err();
+    assert!(matches!(refused, Some(WitnessError::Malformed(_))), "launch terms repeated: {refused:?}");
 }
 
 /// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON and the part's bytes.

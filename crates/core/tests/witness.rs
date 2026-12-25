@@ -180,6 +180,58 @@ fn v116s_activation_counts_one_account_a_unit_and_refuses_each_from_a_witness() 
     assert!(proved.sparse > 0, "{proved:?}");
 }
 
+/// One activation from before `V114` moves the records into leaves of their own, then writes the count leaves, unit by
+/// unit to the root it reaches whole, the count walk never moving while the relayout runs; a witness refuses each unit
+/// of either walk, a relayout with no count walk after it among them.
+#[test]
+fn an_activation_from_before_v114_moves_the_records_before_it_counts_and_refuses_each_walk_unit() {
+    use engine_core::command::{OrderKind, Sequenced};
+    use engine_core::machine::{CommandInput, Continuation, UnitReads};
+    use engine_core::witness::{WitnessError, honest_lists};
+    for resting in [true, false] {
+        let mut h = governed(ProtocolVersion::V113, "90000000");
+        common::notes::switch_rotation(&mut h, false);
+        if resting {
+            let client = Client::new(21);
+            attest(&mut h, &client);
+            fund(&mut h, &client, "50000");
+            h.price(BTC, "100000");
+            close_spread::rest(&mut h, &client, BTC, Side::Buy, "0.01", OrderKind::Limit { price: common::f("90000") });
+        }
+        let encoded = serde_json::to_string(&h.engine).unwrap();
+        h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V116 });
+        let sequenced: Sequenced = h.log.last().unwrap().clone();
+        let mut stepped: engine_core::Engine = serde_json::from_str(&encoded).unwrap();
+        stepped.rebuild_resting();
+        stepped.restore_indexes();
+        let input = CommandInput::new(sequenced.clone(), None);
+        let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
+        let (mut moving, mut counting, mut refused) = (0, 0, 0);
+        while continuation.halted().is_none() {
+            let state = serde_json::to_value(&stepped).unwrap();
+            let (relayout, walk) = (state.get("relayout").is_some(), state.get("counts_walk").cloned());
+            if stepped.protocol_version() >= ProtocolVersion::V116 && (relayout || walk.is_some()) {
+                stepped.state_root();
+                let (list, keep) = honest_lists(&stepped, sequenced.ts, &UnitReads::default());
+                let outcome = Builder::new(&stepped).prove(&continuation, &input, [list, Vec::new()], keep);
+                assert!(matches!(outcome, Err(WitnessError::Activation)), "a walk unit from a witness: {outcome:?}");
+                refused += 1;
+            }
+            continuation = stepped.step(continuation, &input).expect("a unit").0;
+            let after = serde_json::to_value(&stepped).unwrap().get("counts_walk").cloned();
+            if relayout {
+                moving += 1;
+                assert_eq!(after, walk, "the count walk waits for the relayout");
+            } else if walk.is_some() {
+                counting += 1;
+            }
+        }
+        assert_eq!(stepped.state_root(), h.engine.state_root(), "unit by unit, as whole");
+        assert!(moving > 0 && refused >= moving + counting, "{moving} moving, {counting} counting, {refused} refused");
+        assert_eq!(counting > 0, resting, "{counting} counting units with an order resting: {resting}");
+    }
+}
+
 // ── Helpers ──
 
 /// An owner with two sub-accounts, one funded by a transfer, trading BTC from each, resting an ETH limit, holding a

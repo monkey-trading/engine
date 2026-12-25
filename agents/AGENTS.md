@@ -325,12 +325,13 @@ an index: load only the rule whose hint matches the current action.
   by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
   to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
-  standing families (owner from the sub-account leaf, sub-accounts 0 to 9 derived from the factory, each present or
-  absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
+  standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
+  to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves, and the remaining
   state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
-  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
+  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
+  two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
   the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
