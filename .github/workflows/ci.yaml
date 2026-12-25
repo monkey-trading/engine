@@ -493,9 +493,9 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
         include:
-          - { group: state, timeout: 45 }
-          - { group: trading, timeout: 30 }
-          - { group: custody, timeout: 25 }
+          - { group: state, timeout: 60 }
+          - { group: trading, timeout: 40 }
+          - { group: custody, timeout: 30 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     steps:
