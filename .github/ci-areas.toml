@@ -421,10 +421,16 @@ paths = ["crates/core/tests/fixtures/binary_params.json"]
 areas = ["scenario_tests"]
 
 [[rules]]
-# The harness, whose launch book the node load scenario also runs on, and which the short-turns test binary, run only
-# under its feature, takes.
-paths = ["crates/core/tests/common/*"]
+# The harness's root and the modules the short-turns test binary, run only under its feature, takes from it.
+paths = [
+  "crates/core/tests/common/mod.rs", "crates/core/tests/common/client.rs", "crates/core/tests/common/close_spread.rs",
+]
 areas = ["scenario_tests", "node_load", "soak", "recovery_scale", "short_turns"]
+
+[[rules]]
+# The harness, whose launch book the node load scenario also runs on.
+paths = ["crates/core/tests/common/*"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
 paths = ["crates/core/tests/short_turns.rs"]
@@ -546,6 +552,54 @@ areas = ["@member", "toxicity"]
 paths = ["crates/core/src/house_loss*"]
 areas = ["@member", "loss_trigger"]
 
+# The API's routes that a scenario script requests, each handler's file running that scenario beside the API's own;
+# `scripts/ci-areas-test.py` holds the table to every route a script requests.
+
+[[rules]]
+# The router, the health check and the reads it serves itself.
+paths = ["crates/node/src/api/mod.rs"]
+areas = [
+  "@api", "alert_outbox", "attestation_verifier", "log_heads", "production_secrets", "snapshot_restart",
+  "vault_deposits", "watch",
+]
+
+[[rules]]
+# The account read, which the toxicity scenario also calls in its test.
+paths = ["crates/node/src/api/account.rs"]
+areas = ["@api", "production_secrets", "snapshot_restart", "toxicity", "vault_deposits", "watch"]
+
+[[rules]]
+paths = ["crates/node/src/api/actions.rs", "crates/node/src/api/reads.rs"]
+areas = ["@api", "production_secrets", "snapshot_restart", "vault_deposits", "watch"]
+
+[[rules]]
+paths = ["crates/node/src/api/access.rs"]
+areas = ["@api", "production_secrets", "snapshot_restart", "vault_deposits", "watch"]
+
+[[rules]]
+paths = ["crates/node/src/api/attestation.rs"]
+areas = ["@api", "attestation_verifier", "ct_watch", "snapshot_restart", "vault_deposits", "watch"]
+
+[[rules]]
+paths = ["crates/node/src/api/history.rs", "crates/node/src/api/stats.rs"]
+areas = ["@api", "snapshot_restart", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/house_state.rs"]
+areas = ["@api", "snapshot_restart"]
+
+[[rules]]
+paths = ["crates/node/src/api/stream/mod.rs"]
+areas = ["@api", "recovery_scale", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/archive.rs"]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "alert_outbox"]
+
+[[rules]]
+paths = ["crates/node/src/api/operator.rs"]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "signed_api"]
+
 # Code in a module family that an ignored scenario test calls from its own file, which runs that scenario beside the
 # family's; `scripts/ci-areas-test.py` holds the table to every such call.
 
@@ -572,14 +626,6 @@ paths = ["crates/node/src/admin/mod.rs"]
 areas = [
   "scenario_tests", "dashboard_data", "production_secrets", "vault_deposits", "ct_watch", "signed_api", "short_turns",
 ]
-
-[[rules]]
-paths = ["crates/node/src/api/account.rs"]
-areas = ["@api", "toxicity"]
-
-[[rules]]
-paths = ["crates/node/src/api/mod.rs"]
-areas = ["@api", "vault_deposits", "attestation_verifier"]
 
 [[rules]]
 paths = ["crates/node/src/withdrawals.rs"]
@@ -639,7 +685,7 @@ paths = [
   "crates/node/src/sequencer/replay/live*", "crates/node/src/sequencer/checkpoints/handover*",
   "crates/node/src/custody/registry*", "crates/node/src/custody/staking*", "crates/node/src/custody/evm/staking*",
   "crates/node/src/custody/standby_keys*", "crates/node/src/custody/operators/*", "crates/node/src/api/operator*",
-  "crates/node/src/api/standby*", "crates/node/src/api/archive.rs", "crates/node/src/api/awards.rs",
+  "crates/node/src/api/standby*", "crates/node/src/api/awards.rs",
 ]
 areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale"]
 
@@ -664,10 +710,7 @@ areas = [
 ]
 
 [[rules]]
-paths = [
-  "crates/node/src/access*", "crates/node/src/sequencer/access*", "crates/node/src/api/access.rs",
-  "crates/node/src/api/state*",
-]
+paths = ["crates/node/src/access*", "crates/node/src/sequencer/access*", "crates/node/src/api/state*"]
 areas = ["vault_deposits", "scenario_tests", "snapshot_restart", "@api"]
 
 [[rules]]
@@ -678,13 +721,10 @@ paths = [
 ]
 areas = ["@api", "vault_deposits"]
 
-[[rules]]
-paths = ["crates/node/src/api/attestation.rs"]
-areas = ["@api", "attestation_verifier"]
 
 [[rules]]
-# The stream's feed, which the recovery scenario's history catch-up reads the log through.
-paths = ["crates/node/src/api/stream/mod.rs", "crates/node/src/api/stream/backfill.rs"]
+# The stream's backfill, which the recovery scenario's history catch-up reads the log through.
+paths = ["crates/node/src/api/stream/backfill.rs"]
 areas = ["@api", "recovery_scale"]
 
 [[rules]]

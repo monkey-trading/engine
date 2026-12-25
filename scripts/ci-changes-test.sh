@@ -193,8 +193,7 @@ for feed in crates/node/src/feeds/coinbase.rs crates/node/src/feeds/mod.rs crate
   case_ pull_request "$node_code $feeds scenario_tests metrics_alerts production_secrets engine_build" "$feed"
 done
 for rotation in crates/node/src/handover/tail.rs crates/node/src/node/member/turn.rs crates/node/src/seed_relay/mod.rs \
-  crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/operator.rs \
-  crates/node/src/api/awards.rs; do
+  crates/node/src/sequencer/turns.rs crates/node/src/custody/registry.rs crates/node/src/api/awards.rs; do
   case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale engine_build" "$rotation"
 done
 for reader in crates/node/src/archive/read/segments.rs crates/node/src/archive/read/source.rs \
@@ -211,8 +210,21 @@ each pull_request "$node_code $custody engine_build" crates/node/src/custody/quo
 each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
 case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
 case_ pull_request "$node_code $custody short_turns engine_build" crates/node/src/checkpoints/store.rs
-case_ pull_request "$node_code $api toxicity" crates/node/src/api/account.rs
-case_ pull_request "$node_code $api vault_deposits attestation_verifier" crates/node/src/api/mod.rs
+case_ pull_request "$node_code $api toxicity production_secrets snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/account.rs
+# A route a scenario script requests runs that scenario.
+case_ pull_request \
+  "$node_code $api alert_outbox attestation_verifier log_heads production_secrets snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/mod.rs
+each pull_request "$node_code $api production_secrets snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/actions.rs crates/node/src/api/reads.rs crates/node/src/api/access.rs
+each pull_request "$node_code $api snapshot_restart vault_deposits engine_build" crates/node/src/api/history.rs \
+  crates/node/src/api/stats.rs
+case_ pull_request "$node_code $api snapshot_restart engine_build" crates/node/src/api/house_state.rs
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale alert_outbox engine_build" \
+  crates/node/src/api/archive.rs
+case_ pull_request "$node_code $anvil log_heads watch scenario_tests recovery_scale signed_api engine_build" \
+  crates/node/src/api/operator.rs
 case_ pull_request "$node_code production_secrets share_feeds engine_build" crates/node/src/node/secrets.rs
 each pull_request "$node_code vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
 case_ pull_request \
@@ -225,8 +237,13 @@ case_ pull_request "$core_tests scenario_tests engine_node test_rest" crates/cor
 case_ pull_request "$node_code log_heads watch engine_build" crates/node/examples/mock_pq_sign.rs
 each pull_request "$node_code vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
 case_ pull_request "$node_code $api" crates/node/src/tls/mod.rs
-case_ pull_request "$node_code attestation_verifier $api" crates/node/src/api/attestation.rs
-each pull_request "$node_code recovery_scale $api" crates/node/src/api/stream/mod.rs crates/node/src/api/stream/backfill.rs
+case_ pull_request "$node_code attestation_verifier $api ct_watch snapshot_restart vault_deposits watch engine_build" \
+  crates/node/src/api/attestation.rs
+case_ pull_request "$node_code recovery_scale $api vault_deposits" crates/node/src/api/stream/mod.rs
+case_ pull_request "$node_code recovery_scale $api" crates/node/src/api/stream/backfill.rs
+# The harness's root and the modules the short-turns binary takes run the short-turns job; the rest of it does not.
+each pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
+  crates/core/tests/common/mod.rs crates/core/tests/common/close_spread.rs
 case_ pull_request "$node_code snapshot_restart recovery_scale soak engine_build" crates/node/src/snapshot/mod.rs
 case_ pull_request "$node_code production_secrets engine_build" crates/node/src/secrets/mod.rs
 case_ pull_request \
@@ -272,7 +289,7 @@ for launch_input in config/production-genesis.toml research/cap-calibration/data
   case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
   packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
 done
-case_ pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
+case_ pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale" \
   crates/core/tests/common/launch_book/build.rs
 each pull_request "$node_code node_load soak recovery_scale" crates/node/src/load_scenario/mod.rs \
   crates/node/src/load_scenario/generator/traders.rs

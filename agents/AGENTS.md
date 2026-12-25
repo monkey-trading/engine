@@ -2203,9 +2203,10 @@ an index: load only the rule whose hint matches the current action.
   engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name (or by a prefix
   or module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
   reaches (through `crate::` and `super::` paths and the modules beside it), the files outside the crates those read,
-  and the family code its own file calls; an example a scenario script builds runs that scenario, and a file an
-  integration test a CI step runs with `--ignored` or under a feature compiles, or reads through the harness modules it
-  names, runs that step's job; a test holds the table to
+  and the family code its own file calls; an example a scenario script builds, and the file of the handler of each API
+  route it requests, run that scenario; and a file an integration test a CI step runs with `--ignored` or under a
+  feature compiles (its own files, `#[path]` modules, and the harness's root with the modules it names) or reads runs
+  that step's job; a test holds the table to
   every name they pass, which must each resolve to a file (to a whole test under `--exact`), every crate file a
   contract's test reads to `contracts`, and every file with short-turns code, or code that
   reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's
@@ -2231,7 +2232,8 @@ an index: load only the rule whose hint matches the current action.
   `agents/skills/agent-code-review/scripts/`), `research/` (but for the close-spread study's
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
   `data/derived/market_mix.csv`, which `engine-core` tests read, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
-  `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` run nothing but `prose` for a Markdown page; the public pages (`docs/`, the
+  `scripts/seed-relay-fixtures.sh`, `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` run nothing but
+  `prose` for a Markdown page; the public pages (`docs/`, the
   root `README.md`, `SECURITY.md`, each research study's and each crate's `README.md`, and `image/`'s) run only
   `prose`; the contracts' page runs it beside the contracts job, and the runbooks run only `prose` but for the two that
   `engine-node`'s tests read. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and
