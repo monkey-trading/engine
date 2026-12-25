@@ -187,6 +187,7 @@ async fn a_cursor_stored_before_the_logs_first_command_resumes_on_restart() {
 #[test]
 fn a_cut_drops_only_the_custody_cursors_past_the_log() {
     let dir = crate::test_support::scratch_dir("cursor-forget-past");
+    std::fs::create_dir_all(&dir).unwrap();
     let paths = ["past", "at", "none", "missing"].map(|name| dir.join(format!("{name}.json")));
     std::fs::write(&paths[0], r#"{"log_seq":41}"#).unwrap();
     std::fs::write(&paths[1], r#"{"log_seq":40}"#).unwrap();

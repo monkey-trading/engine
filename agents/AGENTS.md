@@ -996,7 +996,7 @@ an index: load only the rule whose hint matches the current action.
   `node/member/standby/registration.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
   TLS key, answering the CA's TLS-ALPN-01 validation on the API's listener while it follows, under an
   ACME account sealed with the standby keys (`node/member/standby/certificate.rs`), sets aside a copy whose tail an ended signer epoch's key
-  sealed past that epoch's last posted head and rebuilds it from the operator in effect
+  sealed past that epoch's last posted head, or in an epoch a strike marked, and rebuilds it from the operator in effect
   (`node/member/standby/orphans.rs`), and once a promotion names it starts in process from its copy,
   fetching any gap of the promotion's prefixes from members, its checkpoints after the promotion's
   finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`); a promotion
@@ -1286,10 +1286,10 @@ an index: load only the rule whose hint matches the current action.
   search runs through the whole scan past the current position, so every member stays in reach; only a
   member that held the keys under an assignment of the turn (`heldKeys`) is never named again in it
   (`test/KeyHolder.t.sol`, `test/FirstTurnHolder.t.sol`, `test/PromotionOrder.t.sol`).
-  From #1691 `promote` is due at once while the epoch in force is struck and never names its key holder (both from
-  `LogHeads.promotionHolder`), fixing no head of it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a
-  struck epoch's heads, and no standby key a struck epoch vouched for, directly or through the keys it vouched for,
-  is promotable (`StandbyCheck.check` returns the vouching epoch, kept beside the key, `standbyOf`'s fifth value;
+  From #1691 `promote` is due at once while the epoch in force is struck and names neither its key holder (both from
+  `LogHeads.promotionHolder`) nor any member that held an assignment of the turn (rank 0 alone), fixing no head of
+  it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, and no standby
+  key vouched for under a struck epoch, directly or through the keys vouched for under it, is promotable (`StandbyCheck.check` returns the vouching epoch, kept beside the key, `standbyOf`'s fifth value;
   `CheckpointStore.standbyExcluded`).
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
   position and release that name different links at one seq, checks both heads' ECDSA halves, each over the

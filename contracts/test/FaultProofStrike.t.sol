@@ -568,6 +568,42 @@ contract FaultProofStrikeTest is LivenessTest {
         assertTrue(holder != bob && holder != alice, "no struck latch names a holder");
     }
 
+    /// @notice After a strike, the promotion names neither the member the walk finds holding the key nor any member that
+    /// held an assignment of the turn, which may have taken the struck key by handover. Epoch 2 begins with a promotion
+    /// in alice's turn, and the next turn's member, carol, takes its key at her boundary; a strike of epoch 2 passes over
+    /// her struck latch to the promoted member, so carol, who holds a key vouched for under epoch 1, is never promoted.
+    function test_aStrikesPromotionPassesOverEveryMemberAssignedInTheTurn() public {
+        _deployLiveness();
+        store = vault.checkpointStore();
+        address[] memory order = new address[](1);
+        order[0] = alice;
+        _startTurn(order, carol);
+        _beat();
+        _lapse();
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 2);
+        address promoted = schedule.turnOf(turn).candidate;
+        assertTrue(promoted != carol, "the fixture's promotion names another member");
+        _beat();
+        _draw(turn + 1);
+        vm.warp(schedule.boundary(turn + 1));
+        LogHeads.HeadV2 memory head = _beat();
+        assertEq(head.turn, turn + 1);
+        // Every member's standby key but carol's is now vouched for by epoch 2's key, which the strike excludes.
+        address[4] memory members = [alice, bob, carol, dave];
+        for (uint256 i; i < 4; ++i) {
+            if (members[i] != carol && members[i] != promoted) _registerStandby(members[i]);
+        }
+        assertTrue(schedule.promotable(carol) != address(0), "carol's key, vouched under epoch 1, stays promotable");
+        CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
+        c.prefix = keccak256("another prefix");
+        faultProof.strike(_signed(c), _v2(head), address(0));
+        assertEq(vault.signerEpoch(), 2, "no member that held an assignment of the turn is promoted");
+        assertEq(vault.checkpointSigner(), address(0));
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.NoQualifiedPosition.selector, turn + 1));
+        schedule.promote();
+    }
+
     /// @notice A strike that pauses the vault keeps gas for its promotion: with less left, it reverts, so no gas
     /// estimate lands it with the promotion starved; with enough, it lands.
     function test_aStrikeThatPausesKeepsGasForItsPromotion() public {

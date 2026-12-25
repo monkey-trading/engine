@@ -3117,18 +3117,20 @@ A strike can also be of an earlier epoch under another key, when none of that ep
 window. Such a strike refuses no checkpoint. It neither retires the current key nor pauses payments.
 
 A strike that retires the key marks the current epoch as struck. While rotation is on, `OperatorSchedule.promote()`
-is then due at once, and it never names the current epoch's key holder. `FaultProof` calls it in the same
-transaction. Anyone can call it again if it could not run. The promotion fixes the vault's latest checkpoint left and
+is then due at once. It never names the member that `LogHeads.keyHolder` finds holding the key, nor any member that
+held an assignment of the current turn, since such a member may have taken the struck key by handover. `FaultProof`
+calls it in the same transaction. Anyone can call it again if it could not run. The promotion fixes the vault's latest checkpoint left and
 no head of a struck epoch. The vault takes the promotion although its signing key is retired. After the guardian has
 retired the signing key, a strike retires nothing further and the vault takes no promotion. The guardian's halt
 therefore holds until the timelock acts.
 
 `LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a struck epoch when it
-does. No standby key is promotable if a struck epoch's key vouched for it, directly or through the standby keys that
-it vouched for. The current epoch counts as struck once a strike retires its key, so the standby keys that the
-current key vouched for are not promotable either. When a struck epoch vouched for every member's standby key, no
-member is promotable. The launch's first epoch vouches for every member's standby key. Withdrawals then stay paused
-until the timelock's `setSigner` installs the next enclave, after the timelock's delay.
+does, so it names the member the epoch began with. No standby key is promotable if it was vouched for under a struck
+epoch, by that epoch's signing key or through standby keys vouched for under it. The current epoch counts as struck
+once a strike retires its key, so the standby keys vouched for under it are not promotable either. When a struck epoch
+vouched for every member's standby key, no member is promotable. The launch's first epoch vouches for every member's
+standby key. Withdrawals then stay paused until the timelock's `setSigner` installs the next enclave, after the
+timelock's delay.
 
 A member whose standby key a strike made unpromotable pages `standby_key_excluded`. The schedule never registers the
 same key twice, so the member's operator restarts it, and the restart seals a new standby key to register.
@@ -3209,7 +3211,7 @@ Known limits:
 - A member that holds its own epoch's key can commit to a proof against itself before it forges anything. Its
   commitment is then the earliest, so the reward pays its own self-bond back to it, and the watcher who found the
   fault is paid nothing. The member still loses its qualification until it bonds again, but the slash itself costs
-  it nothing.
+  it nothing. The whole slashed bond goes to the earliest committed prover, whoever that prover is.
 - An epoch under which no head binding the assignment reached `LogHeads` while the assignment was
   current names no member, even if the member signed two histories under that epoch. While none
   of the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat
@@ -3219,6 +3221,11 @@ Known limits:
   sequence number. Anyone can then submit the strike.
 - A strike of the epoch that vouched for every standby key leaves no member promotable, so recovery waits for the
   timelock's delay, with withdrawals paused meanwhile.
+- A member that held the struck key in an earlier turn of the epoch, after the member the epoch began with, can still
+  be promoted if an earlier epoch vouched for its standby key.
+- A standby key that another standby key vouched for stays promotable after a strike of the epoch in which that other
+  key later became the signing key. The vouch was made under an earlier epoch, which the strike leaves. A strike does
+  not exclude a standby key that another standby key vouched for before its promotion.
 - A schedule that keeps no record, as one deployed before schedules made one does, or whose record
   the timelock has not filled, leaves the configured fault proof contract bound only by its own
   `vault()` answer. A configuration that names a contract answering with the vault then has its

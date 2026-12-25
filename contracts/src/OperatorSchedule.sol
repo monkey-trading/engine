@@ -999,7 +999,8 @@ contract OperatorSchedule is SeedSchedule {
     /// @dev The member a promotion in `turn` names, with its position and promotable standby key: the
     /// first `_next` finds of ranks 0 and 1 together, a member that never held the turn's keys and is not
     /// `holder`, whether or not it held an assignment, since whether an assignment's member took the keys
-    /// is the holder's choice; else of rank 2, unless the epoch is `struck`, which names the holder never.
+    /// is the holder's choice; else of rank 2. While the epoch is `struck`, only of rank 0: a struck epoch's heads
+    /// name no holder, so a member that held an assignment of the turn may have taken the struck key by handover.
     /// Records it and `holder` as having held the turn's keys.
     /// Reverts `NoQualifiedPosition` when no position qualifies.
     function _promotion(uint64 turn, Turn storage named, address holder, bool struck)
@@ -1007,7 +1008,7 @@ contract OperatorSchedule is SeedSchedule {
         returns (uint16 position, Member memory member, address key)
     {
         bool found;
-        (found, position, member, key) = _next(turn, named, true, holder, 3);
+        (found, position, member, key) = _next(turn, named, true, holder, struck ? 1 : 3);
         if (!found && !struck) (found, position, member, key) = _next(turn, named, true, holder, 4);
         if (!found) revert NoQualifiedPosition(turn);
         _recordKeys(turn, holder);

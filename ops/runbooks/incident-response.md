@@ -468,10 +468,10 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
 
    The signer is a new address, and the epoch is higher than the struck epoch. If it is not, call
    `cast send $SCHEDULE 'promote()' --rpc-url $RPC --account <caller>`, which anyone may do, and read the
-   revert. A promotion refuses the key holder of the epoch in force and every standby key that a struck epoch's
-   key vouched for, directly or through other standby keys. When the struck epoch vouched for every member's
-   standby key, as the launch's first epoch did, no member is promotable and the call reverts with
-   `NoQualifiedPosition`. Follow the timelock path below.
+   revert. A promotion refuses the member holding the struck key, every member that held an assignment of the
+   current turn, and every standby key vouched for under a struck epoch, directly or through other standby keys.
+   When the struck epoch vouched for every member's standby key, as the launch's first epoch did, no member is
+   promotable and the call reverts with `NoQualifiedPosition`. Follow the timelock path below.
 
    When a member is promoted, it starts in process from its copy. Because a strike retired a signer, it cuts the
    copy back to the checkpoint that the promotion fixed, which is the vault's latest checkpoint left. It drops every

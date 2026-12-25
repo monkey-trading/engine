@@ -3,13 +3,15 @@
 //! under a promotion a reorg removed), or a superseded one (commands an ended signer epoch's key
 //! sealed past the head that epoch posted last, or any it sealed when it posted none, which the
 //! promotion that ended it fixed with the vault's checkpoint and the successor's log holds: a failed
-//! operator's unconfirmed tail, restarted as a member). The member
+//! operator's unconfirmed tail, restarted as a member; or any it sealed in an epoch a strike marked, whose heads the
+//! promotion fixed none of, as its successor resumed from the vault's checkpoint before them). The member
 //! sets the copy aside as evidence and rebuilds it from that operator's archive.
 
 use std::ffi::OsString;
 use std::path::Path;
 
 use alloy::primitives::{Address, B256};
+use alloy::sol_types::SolCall;
 use anyhow::Context;
 use engine_core::types::{AccountId, Millis};
 use futures_util::future::BoxFuture;
@@ -66,8 +68,13 @@ fn superseded((head_seq, head_link): (u64, B256), held: Option<B256>, last_seq: 
     head_seq == 0 || (last_seq > head_seq && held == Some(head_link))
 }
 
+alloy::sol! {
+    function epochStruck(uint64 epoch) external view returns (bool);
+}
+
 /// What a final block shows of the vault's recent signers, and of the last head of the epoch a copy's
-/// tail was sealed in, once that epoch has ended.
+/// tail was sealed in, once that epoch has ended: none counted for an epoch a strike marked, as no promotion fixes
+/// such an epoch's head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Final {
     /// The block's time, in seconds.
@@ -101,10 +108,24 @@ async fn read_final(
 ) -> anyhow::Result<Final> {
     let (latest, epochs) = recent_signers(block, vault).await?;
     let ended = match ended_epoch(sealer, latest, &epochs) {
+        Some(epoch) if struck(block, vault, epoch).await? => Some((epoch, StoredHead::default())),
         Some(epoch) => Some((epoch, stored_head(block, log_heads, epoch).await?)),
         None => None,
     };
     Ok(Final { time: block.time(), named: epochs.into_iter().map(|(_, signer)| signer).collect(), ended })
+}
+
+/// Whether a strike marked signer epoch `epoch` at `block` (`CheckpointStore.epochStruck`); false on a vault deployed
+/// before strikes, which reverts the read.
+/// Error cases:
+/// - the read fails for another reason
+async fn struck(block: &impl AgreedBlock, vault: Address, epoch: u64) -> anyhow::Result<bool> {
+    let store = crate::checkpoints::store::address(AccountId(vault.0.0));
+    match block.call("standby_epoch_struck", store, epochStruckCall { epoch }.abi_encode().into()).await {
+        Ok(out) => Ok(epochStruckCall::abi_decode_returns(&out)?),
+        Err(e) if format!("{e:#}").contains("revert") => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// What `seen` shows of the tail of `replica`, which the log of the followed enclave `followed`
