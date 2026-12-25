@@ -59,6 +59,7 @@ METADATA = {
 TABLE = textwrap.dedent("""
     areas = ["prose", "sources", "deny", "replay", "chain", "image", "browser_check", "feeds", "ui"]
     member-area = "sources"
+    markdown-area = "prose"
     default-scenarios = ["image", "@every"]
 
     [derived]
@@ -269,6 +270,9 @@ class SelectionTest(unittest.TestCase):
                                         "chain", "feeds", "browser_check"})
         self.assertFalse(result["base_lane"])
         self.assertEqual((result["clippy_packages"], result["test_rest_packages"]), ("app", "app"))
+
+    def test_a_markdown_page_runs_the_prose_check_beside_its_rule(self):
+        self.assertEqual(true(run("research/vectors/notes.md")), {"prose", "base_lane", "clippy"})
 
     def test_a_rule_narrows_a_change_to_one_part_of_a_member(self):
         self.assertEqual(true(run("crates/app/src/feeds/venue.rs")),
@@ -532,10 +536,17 @@ class RepositoryTest(unittest.TestCase):
         found = []
         for source, areas, text in named:
             for name in sorted(set(TEST_NAME.findall(text)) | set(BARE_TEST.findall(text))):
-                file = self.defining_file(name)
-                if file is not None and areas is not None:
-                    found.append((source, areas, name, file))
+                if areas is not None:
+                    found.append((source, areas, name, self.defining_file(name)))
         return found
+
+    def test_every_test_a_job_names_resolves_to_a_file(self):
+        # Words a script passes that name no test: a crate's name in a path, and an item a scenario reads.
+        not_tests = {"engine_core::inputs::InputRecord"}
+        for source, _, name, file in self.named_tests():
+            if name not in not_tests and (source.startswith("ci.yaml") or name.count("::") >= 2):
+                with self.subTest(source=source, name=name):
+                    self.assertIsNotNone(file)
 
     def assert_runs(self, path, areas, **context):
         with self.subTest(**context, path=path):
@@ -544,46 +555,72 @@ class RepositoryTest(unittest.TestCase):
 
     def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
         for source, areas, name, file in self.named_tests():
-            self.assert_runs(file, areas, source=source, name=name)
+            if file is not None:
+                self.assert_runs(file, areas, source=source, name=name)
 
     def test_every_test_only_file_and_input_an_ignored_named_test_reaches_runs_its_job(self):
         # An ignored test runs only in the job that names it, so a change to a test-only helper it reaches, through
         # `crate::` and `super::` paths and the modules beside it, or to a file it reads from outside the crates, runs
         # that job too. A helper that is code is the module families' to place.
-        for source, areas, name, file in self.named_tests():
-            if not self.ignored(file, name.split("::")[-1]):
-                continue
-            for helper in self.reach_test_only(file):
+        for source, areas, name, start in self.ignored_tests():
+            for helper in self.reach_test_only(start):
                 self.assert_runs(helper, areas, source=source, name=name)
                 for read in self.reads(helper):
                     if self.workspace.member_of(read) is None:
                         self.assert_runs(read, areas, source=source, name=name, helper=helper)
 
-    def ignored(self, file, function):
-        """Whether `file` marks a function named `function`, or one it names a prefix of, `#[ignore]`."""
-        text = (ci_areas.ROOT / file).read_text()
-        return bool(re.search(rf"#\[ignore[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn {function}", text))
+    def test_every_module_an_ignored_named_test_calls_from_its_file_runs_its_job(self):
+        # The family code an ignored test drives directly, through `crate::` and `super::` paths in its own file; code
+        # it reaches only through other code is left to the full runs, as the families say.
+        for source, areas, name, start in self.ignored_tests():
+            for called in self.called(start):
+                if not TEST_ONLY.search(called):
+                    self.assert_runs(called, areas, source=source, name=name, start=start)
+
+    def ignored_tests(self):
+        """(source, areas, name, file) for each file holding an ignored test that a job names: the file that defines
+        the named test, or for a module the job names, each file in the module with an ignored test."""
+        found = []
+        for source, areas, name, file in self.named_tests():
+            if file is None:
+                continue
+            last = name.split("::")[-1]
+            text = (ci_areas.ROOT / file).read_text()
+            if re.search(rf"\bfn {last}\w*", text):
+                if re.search(rf"#\[ignore[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn {last}\w*", text):
+                    found.append((source, areas, name, file))
+                continue
+            module = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
+            for path in [file] + [path for path in self.tracked if path.startswith(module) and path.endswith(".rs")]:
+                if "#[ignore" in (ci_areas.ROOT / path).read_text():
+                    found.append((source, areas, name, path))
+        return found
+
+    def called(self, path):
+        """The tracked module files that `crate::` and `super::` paths in `path` name; none for an integration test's
+        file, whose `crate` is the test itself."""
+        if "/src/" not in path:
+            return []
+        text = (ci_areas.ROOT / path).read_text()
+        crate = path.split("/src/")[0] + "/src"
+        module = module_of(path)
+        targets = [[*module[:-1], first] for first in SUPER.findall(text)]
+        targets += [found.split("::") for found in CRATE_PATH.findall(text)]
+        return sorted({resolved for segments in targets if (resolved := self.module_file(crate, segments))})
 
     def reach_test_only(self, file):
         """`file`, the test-only modules beside it, and the test-only files those reach, as paths."""
         beside = file[:-len("mod.rs")] if file.endswith("/mod.rs") else file[:-len(".rs")] + "/"
         seen, stack = set(), [file]
-        stack += [other for other in self.tracked if other.startswith(beside) and other.endswith(".rs")
-                  and TEST_ONLY.search(other)]
+        if "/src/" in file:
+            stack += [other for other in self.tracked if other.startswith(beside) and other.endswith(".rs")
+                      and TEST_ONLY.search(other)]
         while stack:
             path = stack.pop()
             if path in seen:
                 continue
             seen.add(path)
-            text = (ci_areas.ROOT / path).read_text()
-            module = module_of(path)
-            crate = path.split("/src/")[0] + "/src"
-            targets = [[*module[:-1], first] for first in SUPER.findall(text)]
-            targets += [found.split("::") for found in CRATE_PATH.findall(text)]
-            for segments in targets:
-                resolved = self.module_file(crate, segments)
-                if resolved is not None and TEST_ONLY.search(resolved):
-                    stack.append(resolved)
+            stack += [called for called in self.called(path) if TEST_ONLY.search(called)]
         return sorted(seen)
 
     def module_file(self, crate, segments):
@@ -608,13 +645,14 @@ class RepositoryTest(unittest.TestCase):
         return sorted({os.path.normpath(target) for target in targets} & set(self.tracked))
 
     def defining_file(self, name):
-        """The tracked file of the module `name` names, or of the deepest module that defines its last part as a
-        function; for a bare name, the one file that defines it."""
+        """The tracked file of the module `name` names, or of the deepest module that defines a function its last part
+        names or begins, as cargo's filter matches; for a bare name, the one file that defines such a function."""
         segments = name.split("::")
         for directory in ("crates/node/src", "crates/core/src"):
             if len(segments) == 1:
-                defining = [path for path in self.tracked if path.startswith(directory + "/") and path.endswith(".rs")
-                            and re.search(rf"\bfn {segments[0]}\(", (ci_areas.ROOT / path).read_text())]
+                crate = directory[:-len("/src")]
+                defining = [path for path in self.tracked if path.startswith(crate + "/") and path.endswith(".rs")
+                            and re.search(rf"\bfn {segments[0]}\w*\s*\(", (ci_areas.ROOT / path).read_text())]
                 if len(defining) == 1:
                     return defining[0]
                 continue
@@ -625,7 +663,7 @@ class RepositoryTest(unittest.TestCase):
             for depth in range(len(segments) - 1, 0, -1):
                 base = "/".join([directory, *segments[:depth]])
                 for module in (base + ".rs", base + "/mod.rs"):
-                    if module in self.tracked and re.search(rf"\bfn {segments[-1]}\b",
+                    if module in self.tracked and re.search(rf"\bfn {segments[-1]}\w*\s*[(<]",
                                                             (ci_areas.ROOT / module).read_text()):
                         return module
         return None

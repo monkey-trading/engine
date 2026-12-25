@@ -274,6 +274,15 @@ jobs:
           cache-on-failure: true
       - name: Test the node's production build
         run: cargo test -p engine-node --features production --locked --lib production_build
+      # The image builds the node on the release's pinned toolchain, which lags stable, and runs only for the parts of
+      # the crates that need its boot; so every change engine-node's lane runs checks the production build on it.
+      - name: Check the production build on the image's pinned toolchain
+        run: |
+          set -euo pipefail
+          toolchain=$(sed -n 's/^ARG RUST_VERSION=//p' image/Dockerfile)
+          [[ -n "$toolchain" ]] || { echo "::error::image/Dockerfile names no RUST_VERSION"; exit 1; }
+          ./image/retry rustup toolchain install "$toolchain" --profile minimal
+          cargo +"$toolchain" check --locked -p engine-node --bin engine --features production
 
   # The reference sessions' example tests assert each session's end state without writing a
   # fixture; `cargo test --workspace` builds the examples but never runs these, so they need

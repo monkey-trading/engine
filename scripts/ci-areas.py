@@ -37,7 +37,8 @@ TEST_DIRS = ("tests/", "examples/", "benches/")
 RULE_KEYS = {"paths", "areas", "source", "all-lanes"}
 MEMBER_KEYS = {"scenarios", "build-inputs", "test-inputs"}
 TABLE_KEYS = {
-    "areas", "member-area", "default-scenarios", "derived", "lane-areas", "test-rest", "groups", "members", "rules",
+    "areas", "member-area", "markdown-area", "default-scenarios", "derived", "lane-areas", "test-rest", "groups",
+    "members", "rules",
 }
 
 
@@ -114,6 +115,7 @@ class Rule:
 class Table:
     areas: list[str]
     member_area: str
+    markdown_area: str
     default_scenarios: list[str]
     derived: dict[str, list[str]]
     lane_areas: dict[str, str]
@@ -136,6 +138,7 @@ class Table:
         table = cls(
             areas=raw["areas"],
             member_area=raw["member-area"],
+            markdown_area=raw["markdown-area"],
             default_scenarios=raw["default-scenarios"],
             derived=raw.get("derived", {}),
             lane_areas=raw.get("lane-areas", {}),
@@ -152,8 +155,9 @@ class Table:
         outputs = self.outputs()
         if len(outputs) != len(set(outputs)):
             raise Unusable("an area is named twice among the areas, derived areas and lane areas")
-        if self.member_area not in self.areas:
-            raise Unusable(f"unknown area {self.member_area}")
+        for area in (self.member_area, self.markdown_area):
+            if area not in self.areas:
+                raise Unusable(f"unknown area {area}")
         named = set(self.lane_areas.values()) | self.test_rest_exclude | self.members.keys()
         if named - workspace.dirs.keys():
             raise Unusable(f"not workspace members: {sorted(named - workspace.dirs.keys())}")
@@ -281,6 +285,8 @@ def select(paths, table, workspace, base_lock=None, head_lock=None):
         if areas is None:
             return Selection(every_job=True)
         selection.areas |= areas
+        if path.endswith(".md"):
+            selection.areas.add(table.markdown_area)
         if rule and rule.all_lanes:
             code |= workspace.dirs.keys()
         if member is not None and (rule is None or rule.source):

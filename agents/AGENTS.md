@@ -2187,7 +2187,8 @@ an index: load only the rule whose hint matches the current action.
   included.
   `clippy` lints every crate whose lane runs, and the short-turns build when `engine-core`'s or `engine-node`'s does,
   `test-core`, `reference-examples` and `reference-logs` run on
-  `engine-core`'s lane, `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
+  `engine-core`'s lane, `test-production` (which also checks the production build on the image's pinned toolchain,
+  read from `image/Dockerfile`) and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
   crate whose lane runs, a new crate's included; `clippy` and `test-rest` pass each crate they build the features other
   crates' dependencies turn on in it (`engine-verify`'s `test-fixtures`), as a build of the whole workspace has. A
   `Cargo.lock` change runs the lanes of the crates that reach a package whose entry changed against the diff's base,
@@ -2198,11 +2199,13 @@ an index: load only the rule whose hint matches the current action.
   `reference-logs-frozen` on the reference logs and its script, and `cargo-deny` on the manifests, the lockfile and
   `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
   `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
-  engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name runs that job, as
-  do the test-only helpers an ignored test among them reaches (through `crate::` and `super::` paths and the modules
-  beside it) and the files outside the crates those read; a test holds the table to every name they pass, every crate
-  file a contract's test reads to `contracts`, and every file with short-turns code, or code that reads the turn
-  length the feature shortens, to `dev-short-turns`. A change to the engine's code runs the scenarios on
+  engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name (or by a prefix
+  or module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
+  reaches (through `crate::` and `super::` paths and the modules beside it), the files outside the crates those read,
+  and the family code its own file calls; a test holds the table to every name they pass, which must each resolve to
+  a file, every crate file a contract's test reads to `contracts`, and every file with short-turns code, or code that
+  reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's
+  areas, since the prose check lists any page that carries its marker. A change to the engine's code runs the scenarios on
   deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job on the release's pinned
   toolchain, and a part of it that a scenario drives end to end runs that scenario too: daily turns and the rotation sets' draw deadlines the rotation and short-turns scenarios; votes, faults, awards and the carry
   the daily rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's;
@@ -2224,7 +2227,7 @@ an index: load only the rule whose hint matches the current action.
   `agents/skills/agent-code-review/scripts/`), `research/` (but for the close-spread study's
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
   `data/derived/market_mix.csv`, which `engine-core` tests read, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
-  `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` change none; the public pages (`docs/`, the
+  `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` run nothing but `prose` for a Markdown page; the public pages (`docs/`, the
   root `README.md`, `SECURITY.md`, each research study's and each crate's `README.md`, and `image/`'s) run only
   `prose`; the contracts' page runs it beside the contracts job, and the runbooks run only `prose` but for the two that
   `engine-node`'s tests read. A push to `main`, the nightly run, a manual run, a change to any workflow but `release.yaml` and
