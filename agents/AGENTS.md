@@ -405,8 +405,8 @@ an index: load only the rule whose hint matches the current action.
   one walk of them all (`Engine::pending_corporate`), counted by `V116`'s set counts, a read of one action's holders
   counted by that action's count (`TrackedMap::counted_range`), which a step's witness gives whole against it
   (`witness::Class::CountedGroup`), while from #1872 a step walks them one holding a unit (`TrackedMap::first_in`),
-  which the witness gives alone as a counted walk's member (`witness::reads::group`), and the activation splitting each snapshot captured before it one holder a unit
-  (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
+  which the witness gives alone as a counted walk's member (`witness::reads::group`), and the activation splitting
+  each snapshot captured before it one holder a unit (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
   `admin/`, `stress.rs`, `auth.rs`). `withdrawal.rs` reserves FIFO requests and creates
   whole-USDC partial approvals under the V22 rules; `merkle/withdrawal.rs` proves each approval
   against a root. `tests/corporate_actions/` exercises cash, calendars, splits and replay. Unit
