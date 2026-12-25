@@ -2204,9 +2204,10 @@ an index: load only the rule whose hint matches the current action.
   or module, as cargo's filter matches) runs that job, as do, for an ignored test among them, the test-only helpers it
   reaches (through `crate::` and `super::` paths and the modules beside it), the files outside the crates those read,
   and the family code its own file calls; an example a scenario script builds, and the file of the handler of each API
-  route it requests, run that scenario; and a file an integration test a CI step runs with `--ignored` or under a
-  feature compiles (its own files, `#[path]` modules, and the harness's root with the modules it names) or reads runs
-  that step's job; a test holds the table to
+  route a scenario requests, from its scripts or from its ignored tests and their helpers, run that scenario; and a file
+  an integration test a CI step runs with `--ignored` or under a feature compiles (its own files, its `#[path]` modules
+  and the whole harness) or reads (from those and the harness modules it can run: the root, what it names or takes
+  through re-exports, the modules implementing the root's types and the siblings those name) runs that step's job; a test holds the table to
   every name they pass, which must each resolve to a file (to a whole test under `--exact`), every crate file a
   contract's test reads to `contracts`, and every file with short-turns code, or code that
   reads the turn length the feature shortens, to `dev-short-turns`. Every Markdown page runs `prose` beside its rule's

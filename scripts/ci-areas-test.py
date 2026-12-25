@@ -850,6 +850,33 @@ class RepositoryTest(unittest.TestCase):
                         return [module]
         return []
 
+    def harness_reach(self, common, own):
+        """The harness files a test binary whose text is `own` may run: the root, the modules it names or takes
+        through the root's re-exports, any module that implements a type the root declares, and every sibling those
+        name by path, to a fixed point."""
+        root = f"{common}/mod.rs"
+        root_text = (ci_areas.ROOT / root).read_text()
+        siblings = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);", root_text, re.M))
+        types = set(re.findall(r"\b(?:struct|enum|trait)\s+(\w+)", root_text))
+        files = [path for path in self.tracked if path.startswith(f"{common}/")]
+        texts = {path: (ci_areas.ROOT / path).read_text() for path in files}
+
+        def module_files(module):
+            return [path for path in files if path.startswith((f"{common}/{module}.rs", f"{common}/{module}/"))]
+
+        reached = {root}
+        reached |= {path for module in harness_modules(own, root_text) for path in module_files(module)}
+        reached |= {path for module in re.findall(r"pub use (\w+)::\*", root_text) for path in module_files(module)}
+        reached |= {path for path, text in texts.items()
+                    if any(re.search(rf"\bimpl(?:<[^>]*>)?\s+{name}\b", text) for name in types)}
+        while True:
+            named = {module for path in reached for module in re.findall(r"\b(\w+)::", texts[path])
+                     if module in siblings}
+            grown = reached | {path for module in named for path in module_files(module)}
+            if grown == reached:
+                return sorted(reached)
+            reached = grown
+
     def scenario_scripts(self):
         """(script, areas, text) for each scenario script, its text the non-comment lines of it and of every scenario
         script it runs or sources."""
@@ -874,9 +901,9 @@ class RepositoryTest(unittest.TestCase):
             found.append((script, areas, "\n".join(texts)))
         return found
 
-    def test_every_route_a_scenario_script_calls_runs_that_scenario(self):
-        # The API's `/v1` routes, each to the files of the handlers it names, and every route a script requests, its
-        # variables standing for a segment.
+    def routes(self):
+        """(pattern, route, handler files) for every `/v1` route the node declares, a handler named bare being the
+        route file's own or a child's it imports."""
         routes = []
         for path in sorted(self.tracked):
             if path.startswith("crates/node/src/api/") and path.endswith(".rs") and not TEST_ONLY.search(path):
@@ -884,21 +911,35 @@ class RepositoryTest(unittest.TestCase):
                 for route, handler in ROUTE.findall(text):
                     modules = [first for first, _ in re.findall(r"\b(\w+)::(\w+)", handler)
                                if first not in ("axum", "routing")]
-                    # A handler named bare is the route file's own, or a child's it imports.
                     for name in re.findall(r"\b(?:get|post|put|delete)\((\w+)\)", handler):
                         modules += re.findall(rf"\buse (?:self::)?(\w+)::(?:\{{[^}}]*\b{name}\b|{name}\b)", text)
                     files = {file for module in modules for file in (f"crates/node/src/api/{module}.rs",
                                                                      f"crates/node/src/api/{module}/mod.rs")
                              if file in self.tracked} or {path}
                     routes.append((re.compile("^" + re.sub(r"\{[^}]+\}", "[^/]+", route) + "$"), route, files))
+        return routes
+
+    def assert_requests_run(self, text, areas, routes, **context):
+        """Each route `text` requests, its variables and format arguments standing for a segment, runs `areas` in
+        the files of its handlers."""
+        for raw in set(REQUEST.findall(text)):
+            request = re.sub(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w+|\{[^}]*\}", "X", raw.split("?")[0])
+            for pattern, route, files in routes:
+                if pattern.match(request) or (request.endswith("/") and route.startswith(request)):
+                    for file in files:
+                        self.assert_runs(file, areas, route=route, **context)
+
+    def test_every_route_a_scenario_requests_runs_that_scenario(self):
+        # From a scenario script and the scripts it runs or sources, and from an ignored named test's file and the
+        # test-only helpers it reaches.
+        routes = self.routes()
         self.assertTrue(routes)
         for script, areas, text in self.scenario_scripts():
-            for raw in set(REQUEST.findall(text)):
-                request = re.sub(r"\$\{[^}]*\}|\$\([^)]*\)|\$\w+|\{[^}]*\}", "X", raw.split("?")[0])
-                for pattern, route, files in routes:
-                    if pattern.match(request) or (request.endswith("/") and route.startswith(request)):
-                        for file in files:
-                            self.assert_runs(file, areas, source=script, route=route)
+            self.assert_requests_run(text, areas, routes, source=script)
+        for source, areas, name, start in self.ignored_tests():
+            for helper in self.reach_test_only(start):
+                self.assert_requests_run((ci_areas.ROOT / helper).read_text(), areas, routes, source=source,
+                                         helper=helper)
 
     def test_every_example_a_scenario_runs_runs_that_scenario(self):
         # A script's `--example` builds, and those of the scripts it runs or sources.
@@ -932,17 +973,14 @@ class RepositoryTest(unittest.TestCase):
                     targets = [os.path.normpath(os.path.join(os.path.dirname(path), found)) for path in files
                                for found in PATH_ATTRIBUTE.findall((ci_areas.ROOT / path).read_text())]
                     files += [target for target in targets if target in self.tracked]
-                    harness = []
+                    harness, reached = [], []
                     if re.search(r"^mod common;", own, re.M):
-                        # The harness's root and the modules the binary names or takes through it; a compile of
-                        # the rest under the feature is the short-turns lint's.
-                        root = f"{tests}/common/mod.rs"
-                        modules = harness_modules(own, (ci_areas.ROOT / root).read_text())
-                        harness = [root] + [path for path in self.tracked for module in sorted(modules)
-                                            if path.startswith((f"{tests}/common/{module}.rs",
-                                                                f"{tests}/common/{module}/"))]
+                        # The binary compiles the whole harness, and runs what it reaches of it.
+                        harness = [path for path in self.tracked if path.startswith(f"{tests}/common/")]
+                        reached = self.harness_reach(f"{tests}/common", own)
                     for path in sorted(set(files + harness)):
                         self.assert_runs(path, {area}, source=f"ci.yaml {job}", binary=binary)
+                    for path in sorted(set(files + reached)):
                         for read in self.reads(path):
                             self.assert_runs(read, {area}, source=f"ci.yaml {job}", binary=binary, helper=path)
 

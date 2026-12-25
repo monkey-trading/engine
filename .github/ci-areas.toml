@@ -421,16 +421,10 @@ paths = ["crates/core/tests/fixtures/binary_params.json"]
 areas = ["scenario_tests"]
 
 [[rules]]
-# The harness's root and the modules the short-turns test binary, run only under its feature, takes from it.
-paths = [
-  "crates/core/tests/common/mod.rs", "crates/core/tests/common/client.rs", "crates/core/tests/common/close_spread.rs",
-]
-areas = ["scenario_tests", "node_load", "soak", "recovery_scale", "short_turns"]
-
-[[rules]]
-# The harness, whose launch book the node load scenario also runs on.
+# The harness, whose launch book the node load scenario also runs on, and which the short-turns test binary, run only
+# under its feature, compiles and runs from.
 paths = ["crates/core/tests/common/*"]
-areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale", "short_turns"]
 
 [[rules]]
 paths = ["crates/core/tests/short_turns.rs"]
@@ -463,7 +457,6 @@ areas = ["wasm_verifier"]
 # The stand-in vendor chain's attestation fixtures, which the browser verifier's scenario writes.
 paths = ["crates/verify/examples/*"]
 areas = ["wasm_verifier"]
-
 
 [[rules]]
 paths = [
@@ -552,25 +545,31 @@ areas = ["@member", "toxicity"]
 paths = ["crates/core/src/house_loss*"]
 areas = ["@member", "loss_trigger"]
 
-# The API's routes that a scenario script requests, each handler's file running that scenario beside the API's own;
-# `scripts/ci-areas-test.py` holds the table to every route a script requests.
+# The API's routes that a scenario requests, from its scripts or from its ignored tests and their helpers: each
+# handler's file runs that scenario beside the API's own. `scripts/ci-areas-test.py` holds the table to every route a
+# scenario requests.
 
 [[rules]]
 # The router, the health check and the reads it serves itself.
 paths = ["crates/node/src/api/mod.rs"]
 areas = [
-  "@api", "alert_outbox", "attestation_verifier", "log_heads", "production_secrets", "snapshot_restart",
-  "vault_deposits", "watch",
+  "@api", "alert_outbox", "attestation_verifier", "daily_rotation", "log_heads", "production_secrets", "short_turns",
+  "snapshot_restart", "vault_deposits", "watch",
 ]
 
 [[rules]]
-# The account read, which the toxicity scenario also calls in its test.
+# The account read, which the toxicity, loss trigger and venue load scenarios also call in their tests.
 paths = ["crates/node/src/api/account.rs"]
-areas = ["@api", "production_secrets", "snapshot_restart", "toxicity", "vault_deposits", "watch"]
+areas = [
+  "@api", "daily_rotation", "loss_trigger", "production_secrets", "short_turns", "snapshot_restart", "toxicity",
+  "vault_deposits", "venue_load", "watch",
+]
 
 [[rules]]
 paths = ["crates/node/src/api/actions.rs", "crates/node/src/api/reads.rs"]
-areas = ["@api", "production_secrets", "snapshot_restart", "vault_deposits", "watch"]
+areas = [
+  "@api", "daily_rotation", "production_secrets", "short_turns", "snapshot_restart", "vault_deposits", "watch",
+]
 
 [[rules]]
 paths = ["crates/node/src/api/access.rs"]
@@ -581,20 +580,46 @@ paths = ["crates/node/src/api/attestation.rs"]
 areas = ["@api", "attestation_verifier", "ct_watch", "snapshot_restart", "vault_deposits", "watch"]
 
 [[rules]]
-paths = ["crates/node/src/api/history.rs", "crates/node/src/api/stats.rs"]
-areas = ["@api", "snapshot_restart", "vault_deposits"]
+paths = ["crates/node/src/api/history.rs"]
+areas = ["@api", "attestation_verifier", "daily_rotation", "snapshot_restart", "vault_deposits"]
 
 [[rules]]
 paths = ["crates/node/src/api/house_state.rs"]
-areas = ["@api", "snapshot_restart"]
+areas = ["@api", "daily_rotation", "snapshot_restart", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/stats.rs"]
+areas = ["@api", "snapshot_restart", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/admin.rs", "crates/node/src/api/notes.rs", "crates/node/src/api/operating.rs"]
+areas = ["@api", "daily_rotation", "short_turns", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/distributions.rs", "crates/node/src/api/notice.rs"]
+areas = ["@api", "daily_rotation", "vault_deposits"]
+
+[[rules]]
+paths = ["crates/node/src/api/sub_accounts.rs"]
+areas = ["@api", "vault_deposits"]
 
 [[rules]]
 paths = ["crates/node/src/api/stream/mod.rs"]
-areas = ["@api", "recovery_scale", "vault_deposits"]
+areas = ["@api", "attestation_verifier", "daily_rotation", "recovery_scale", "short_turns", "vault_deposits"]
+
+[[rules]]
+# The payouts, their reissue and the withdrawal queue, custody's reads.
+paths = [
+  "crates/node/src/api/payouts.rs", "crates/node/src/api/reissue.rs", "crates/node/src/api/withdrawal_queue.rs",
+]
+areas = [
+  "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
+  "recovery_scale", "daily_rotation", "short_turns",
+]
 
 [[rules]]
 paths = ["crates/node/src/api/archive.rs"]
-areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "alert_outbox"]
+areas = ["@anvil", "log_heads", "watch", "scenario_tests", "recovery_scale", "alert_outbox", "attestation_verifier"]
 
 [[rules]]
 paths = ["crates/node/src/api/operator.rs"]
@@ -700,9 +725,8 @@ areas = [
 [[rules]]
 # Custody: the vault's deposits, checkpoints, withdrawals and payouts, the exit, and screened access.
 paths = [
-  "crates/node/src/custody/*", "crates/node/src/checkpoints/*",
-  "crates/node/src/sequencer/payout*", "crates/node/src/api/payouts.rs",
-  "crates/node/src/api/reissue.rs", "crates/node/src/api/withdrawal_queue.rs", "crates/node/src/api/exit.rs",
+  "crates/node/src/custody/*", "crates/node/src/checkpoints/*", "crates/node/src/sequencer/payout*",
+  "crates/node/src/api/exit.rs",
 ]
 areas = [
   "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
@@ -715,12 +739,8 @@ areas = ["vault_deposits", "scenario_tests", "snapshot_restart", "@api"]
 
 [[rules]]
 # The API: its routes, stream, TLS and limits.
-paths = [
-  "crates/node/src/api/stream/quotes/*", "crates/node/src/api/admin.rs", "crates/node/src/api/distributions.rs",
-  "crates/node/src/limits/*",
-]
+paths = ["crates/node/src/api/stream/quotes/*", "crates/node/src/limits/*"]
 areas = ["@api", "vault_deposits"]
-
 
 [[rules]]
 # The stream's backfill, which the recovery scenario's history catch-up reads the log through.
