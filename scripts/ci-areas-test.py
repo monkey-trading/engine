@@ -190,6 +190,8 @@ PATH_ATTRIBUTE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 MANIFEST = re.compile(r'CARGO_MANIFEST_DIR"\)\s*(?:,\s*"|\)\s*\.join\(\s*")(/?[^"{}]+)"')
 # A string naming a path below one of the repository's top directories outside the crates.
 LITERAL = re.compile(r'"((?:config|ops|scripts|contracts|research|docs|image)/[A-Za-z0-9_./-]+)"')
+# A string naming a path up from the current directory, which a test reads from its crate's directory.
+RELATIVE = re.compile(r'"((?:\.\./)+[A-Za-z0-9_./-]+)"')
 # Forge's build output, which the Anvil scenarios build, and the root, below which a test names each file it reads by
 # a string the scan checks.
 UNCHECKED = {"contracts/out", "."}
@@ -353,6 +355,9 @@ class LockfileTest(unittest.TestCase):
         self.assertEqual(result["clippy_packages"], "app base browser verify wire")
         self.assertEqual(result["test_rest_packages"], "")
 
+    def test_a_lockfile_change_with_no_lockfiles_given_runs_every_job(self):
+        self.assertEqual(true(run("Cargo.lock")), true(run(".github/workflows/ci.yaml")))
+
     def test_an_unchanged_lockfile_runs_no_lane(self):
         self.assertEqual(true(run("Cargo.lock", base_lock=LOCK, head_lock=LOCK)), {"deny"})
 
@@ -396,15 +401,20 @@ class RepositoryTest(unittest.TestCase):
         cls.tracked = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True,
                                      text=True).stdout.splitlines()
 
-    def test_every_rule_pattern_names_a_tracked_file(self):
-        # Patterns for files a member may add, which none has yet.
-        expected_absent = {"crates/*/benches/*", "crates/*/*/README.md"}
+    def test_every_rule_pattern_is_the_first_to_name_a_tracked_file(self):
+        # A pattern an earlier rule shadows names none. These are the fallbacks for files a crate or a scenario may
+        # add, which no tracked file reaches today: a crate's benchmarks and nested READMEs, the test-only modules that
+        # earlier rules name in each crate today, and a scenario script no rule names.
+        fallbacks = {"crates/*/benches/*", "crates/*/*/README.md", "crates/*/src/*/scenario/*",
+                     "crates/*/src/*_scenario.rs", "crates/*/src/*_scenario/*", "scripts/dev-*"}
+        first = {path: self.table.rule_for(path) for path in self.tracked}
         for rule in self.table.rules:
             for pattern in rule.paths:
-                if pattern in expected_absent:
+                if pattern in fallbacks:
                     continue
                 with self.subTest(pattern=pattern):
-                    self.assertTrue(any(ci_areas.fnmatch.fnmatchcase(path, pattern) for path in self.tracked))
+                    self.assertTrue(any(first[path] is rule and ci_areas.fnmatch.fnmatchcase(path, pattern)
+                                        for path in self.tracked))
 
     def test_every_member_input_names_a_tracked_file(self):
         for name, member in self.table.members.items():
@@ -439,6 +449,9 @@ class RepositoryTest(unittest.TestCase):
                 targets = [os.path.join(here, first or second) for first, second in INCLUDE.findall(text)]
                 targets += [os.path.join(directory, found.lstrip("/")) for found in MANIFEST.findall(text)]
                 targets += [literal for literal in LITERAL.findall(text) if self.names_tracked(literal)]
+                # Tests run in their crate's directory, so a relative path leads from there.
+                relative = [os.path.normpath(os.path.join(directory, found)) for found in RELATIVE.findall(text)]
+                targets += [found for found in relative if self.names_tracked(found)]
                 for target in map(os.path.normpath, targets):
                     owner = self.workspace.member_of(target)
                     if owner == member or target in UNCHECKED:
@@ -528,12 +541,12 @@ class RepositoryTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(ci_areas.select([path], self.table, self.workspace).every_job)
 
-    def test_every_area_runs_for_some_change(self):
+    def test_every_area_runs_for_a_change_to_some_tracked_file(self):
         reached = set()
-        for areas in [rule.areas for rule in self.table.rules] + [["@member"]]:
-            for member in self.workspace.dirs:
-                reached |= self.table.expand(areas, member) or set()
-        reached.add(self.table.member_area)
+        for path in self.tracked:
+            selection = ci_areas.select([path], self.table, self.workspace)
+            if not selection.every_job:
+                reached |= selection.areas
         self.assertEqual(set(self.table.areas) - reached, set())
 
     def test_every_tracked_file_in_a_members_directory_runs_its_lane_but_the_pages(self):
@@ -553,13 +566,13 @@ class RepositoryTest(unittest.TestCase):
         self.assertFalse(result["engine_core"])
         self.assertEqual(result["test_rest_packages"], "engine-node")
 
-    def test_an_engine_core_change_runs_the_node_and_the_scenarios_on_deterministic_time_alone(self):
+    def test_an_engine_core_change_runs_the_node_the_scenarios_on_deterministic_time_and_the_image(self):
         result = ci_areas.outputs(ci_areas.select(["crates/core/src/spread_tier.rs"], self.table, self.workspace),
                                   self.table, self.workspace)
         self.assertTrue(result["engine_core"] and result["engine_node"])
         self.assertEqual(result["clippy_packages"], "engine-core engine-node")
         scenarios = {name for name in self.table.expand(["@scenarios", "image"], None) if result[name]}
-        self.assertEqual(scenarios, {"scenario_tests", "recovery_scale"})
+        self.assertEqual(scenarios, {"scenario_tests", "recovery_scale", "image"})
 
 
 if __name__ == "__main__":

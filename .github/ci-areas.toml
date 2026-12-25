@@ -78,10 +78,10 @@ scenarios = ["@node", "wasm_verifier"]
 # Each member's scenarios, and the files outside its directory that its build or its tests read: `build-inputs` run
 # its lane and every lane above it, `test-inputs` its lane alone.
 [members.engine-core]
-# The scenarios on deterministic time, which replay the engine's logs and hold its latency to the budgets, and the
-# recovery scenario, which replays a long log of launch flow. Rules below add the scenarios that drive one part of the
-# engine end to end.
-scenarios = ["scenario_tests", "recovery_scale"]
+# The scenarios on deterministic time, which replay the engine's logs and hold its latency to the budgets, the recovery
+# scenario, which replays a long log of launch flow, and the image, the one job that builds the node on the release's
+# pinned toolchain. Rules below add the scenarios that drive one part of the engine end to end.
+scenarios = ["scenario_tests", "recovery_scale", "image"]
 test-inputs = [
   # The agreement tests read the research studies' shared vectors.
   "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
@@ -418,10 +418,6 @@ areas = ["wasm_verifier"]
 paths = ["crates/verify/examples/*"]
 areas = ["wasm_verifier"]
 
-[[rules]]
-# The other integration tests, examples and benchmarks run in the Rust jobs alone.
-paths = ["crates/*/tests/*", "crates/*/examples/*", "crates/*/benches/*"]
-areas = []
 
 [[rules]]
 paths = [
@@ -429,6 +425,11 @@ paths = [
   "crates/*/src/*_tests.rs", "crates/*/src/*_tests/*", "crates/*/src/*/scenario.rs", "crates/*/src/*/scenario/*",
   "crates/*/src/*_scenario.rs", "crates/*/src/*_scenario/*", "crates/*/src/*bench.rs",
 ]
+areas = []
+
+[[rules]]
+# The other integration tests, examples and benchmarks run in the Rust jobs alone.
+paths = ["crates/*/tests/*", "crates/*/examples/*", "crates/*/benches/*"]
 areas = []
 
 # The parts of the engine that a scenario beyond those on deterministic time drives end to end. A change to the rest

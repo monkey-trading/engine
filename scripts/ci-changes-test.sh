@@ -132,29 +132,29 @@ packages pull_request "engine-node" "engine-node" crates/node/src/sequencer/pipe
 case_ pull_request "$node_code image $node wasm_verifier" crates/wire/src/lib.rs
 packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire" \
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
-# The engine runs the scenarios on deterministic time and the recovery scenario, and a part of it that a scenario
-# drives end to end runs that scenario too.
-case_ pull_request "$core_code scenario_tests recovery_scale" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
+# The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
+# scenario drives end to end runs that scenario too.
+case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale vault_deposits sub_accounts" crates/core/src/staking.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
   crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs
-case_ pull_request "$core_code scenario_tests recovery_scale sub_accounts" crates/core/src/sub_accounts.rs
-case_ pull_request "$core_code scenario_tests recovery_scale vault_deposits daily_rotation" crates/core/src/election.rs
-case_ pull_request "$core_code scenario_tests recovery_scale daily_rotation" crates/core/src/governance/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
   crates/core/src/carry/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale daily_rotation short_turns" crates/core/src/turns/length.rs
-case_ pull_request "$core_code scenario_tests recovery_scale toxicity" crates/core/src/toxicity/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale loss_trigger" crates/core/src/house_loss/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale vault_deposits" crates/core/src/inputs.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" crates/core/src/turns/length.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image toxicity" crates/core/src/toxicity/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image loss_trigger" crates/core/src/house_loss/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
   crates/core/src/execution/quote.rs
-case_ pull_request "$core_code scenario_tests recovery_scale batch_orders engine_build" crates/core/src/execution/batch.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
   crates/core/src/execution/cancel.rs
-case_ pull_request "$core_code scenario_tests recovery_scale rwa_feeds share_feeds cme_feeds" crates/core/src/price.rs
-case_ pull_request "$core_code scenario_tests recovery_scale rwa_feeds share_feeds" crates/core/src/session/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/price.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds" crates/core/src/session/mod.rs \
   crates/core/src/futures.rs
-case_ pull_request "$core_code scenario_tests recovery_scale" crates/core/src/session_keys.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
-case_ pull_request "$core_code scenario_tests recovery_scale short_turns cargo_deny image ci_changes" crates/core/Cargo.toml
+case_ pull_request "$core_code scenario_tests recovery_scale image short_turns cargo_deny ci_changes" crates/core/Cargo.toml
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
@@ -389,6 +389,9 @@ range push ""
 # area table, and an `if` on an area the `changes` job outputs, which are those the classifier prints; and the classify
 # step runs under `bash`, which the runner starts with `pipefail`, as `run` does.
 wf="$root/.github/workflows/ci.yaml"
+workflow_case "clippy lints the short-turns build whenever engine-core's or engine-node's lane runs" \
+  "$(yq '.jobs.clippy.steps[] | select(.name == "Clippy the short-turns build") | .if' "$wf")" \
+  "needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'"
 workflow_case "the classify step runs under bash" "$(yq '.jobs.changes.steps[] | select(.id == "classify") | .shell' "$wf")" \
   "bash"
 outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | sort | xargs)

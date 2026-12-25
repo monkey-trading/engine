@@ -2183,7 +2183,8 @@ an index: load only the rule whose hint matches the current action.
   crate's inputs outside its directory (`build-inputs` reach the lanes above it, `test-inputs` its own), which a test
   holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path, and every string naming a
   tracked file outside the crates, in each file a crate compiles, a module another crate's `#[path]` takes included.
-  `clippy` lints every crate whose lane runs, `test-core`, `reference-examples` and `reference-logs` run on
+  `clippy` lints every crate whose lane runs, and the short-turns build when `engine-core`'s or `engine-node`'s does,
+  `test-core`, `reference-examples` and `reference-logs` run on
   `engine-core`'s lane, `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
   crate whose lane runs, a new crate's included; `clippy` and `test-rest` pass each crate they build the features other
   crates' dependencies turn on in it (`engine-verify`'s `test-fixtures`), as a build of the whole workspace has. A
@@ -2191,15 +2192,15 @@ an index: load only the rule whose hint matches the current action.
   and the lanes above them, with no base counting every package as changed, and one that reaches no crate is linted
   whole; it, the workspace manifest and `engine-core`'s manifest also run the image, which alone builds the node as a
   release does, and they and every crate's manifest run `ci-changes`, whose cases rest on the crate graph and the
-  lockfile. `fmt` and `file-loc` run on any change in a crate's directory and on the workspace manifest,
+  lockfile. `fmt` and `file-loc` run on any change to a crate's files but its README and on the workspace manifest,
   `reference-logs-frozen` on the reference logs and its script, and `cargo-deny` on the manifests, the lockfile and
   `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
   `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
   engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name runs that job,
   which a test holds to every name they pass, as it holds every crate file a contract's test reads to `contracts` and
   every file with short-turns code to `dev-short-turns`. A change to the engine's code runs the scenarios on
-  deterministic time (`dev-scenario-tests`) and the recovery scenario, and a part of it that a scenario drives end to
-  end runs that scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry
+  deterministic time (`dev-scenario-tests`), the recovery scenario and the image, the one job on the release's pinned
+  toolchain, and a part of it that a scenario drives end to end runs that scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry
   the daily rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's;
   deposits, withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts';
   the mirrored input records and executable quotes the vault's; cancel-all and close-all the batch orders scenario;

@@ -196,6 +196,11 @@ jobs:
       - name: Clippy engine-node with its Ledger feature
         if: needs.changes.outputs.engine_node == 'true'
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
+      # Code under the development-only `short-turns` feature, engine-core's and engine-node's, compiles nowhere else
+      # but `dev-short-turns`, which runs for the parts of the crates that drive turns.
+      - name: Clippy the short-turns build
+        if: needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'
+        run: cargo clippy -p engine-core -p engine-node --features engine-node/short-turns --all-targets --locked -- -D warnings
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,

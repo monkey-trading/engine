@@ -11,8 +11,8 @@ and `clippy_features` and `test_rest_features`, the features other members' depe
 A member built without the members that depend on it keeps the features a build of the whole workspace gives it, so
 a target that requires one, such as an example, is still built and linted.
 When `Cargo.lock` is among the paths, the two lockfiles are its text before and after the change, and an empty base
-counts every package as changed. `all` prints the same for a run of every job. `lanes` prints, as JSON, the paths
-that run each member's lane.
+counts every package as changed; with no lockfiles given, such a change runs every job. `all` prints the same for a
+run of every job. `lanes` prints, as JSON, the paths that run each member's lane.
 
 The workspace's members and the dependencies between them come from `cargo metadata`, every kind and target counted,
 so a new dependency between members widens a lane with no edit to the table. A lockfile change runs the lanes of the
@@ -293,7 +293,8 @@ def select(paths, table, workspace, base_lock=None, head_lock=None):
             if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("test-inputs", [])):
                 own.add(name)
         if path == LOCKFILE:
-            base_lock, head_lock = base_lock or "", head_lock or ""
+            if base_lock is None or head_lock is None:
+                return Selection(every_job=True)
             reached = lock_members(base_lock, head_lock, workspace.dirs.keys())
             for name in reached:
                 scenarios = table.scenarios(name)
