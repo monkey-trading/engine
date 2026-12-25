@@ -920,12 +920,13 @@ an index: load only the rule whose hint matches the current action.
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
-  the latest block, each read from `OVERLAP_BLOCKS` before the last one's end, and paged Critical `checkpoint_struck`
-  once an epoch and for any that refused or retired anything, the worker posting nothing and stopping on no conflict
+  the latest block, each read from `OVERLAP_BLOCKS`, or half its span when less, before the last one's end, and paged
+  Critical `checkpoint_struck` once an epoch and for any that refused or retired anything, a retirement of this node's
+  key once whether its log or the vault's record finds it first, the worker posting nothing and stopping on no conflict
   once frozen, one that retired this node's signer, or the vault's
   `struckEpoch` naming it, or the store's `epochStruck` of the epoch in force after the guardian's retirement,
-  freezing its API and leaving it posting nothing, a refused read tried again over half the blocks down to
-  `MIN_SPAN_BLOCKS`, Warning `checkpoint_strikes_unread` after `UNREAD_WARN_AFTER` failed reads in a row, and a
+  freezing its API and leaving it posting nothing, a failed read tried again over half the blocks down to
+  `MIN_SPAN_BLOCKS` and widened again as reads succeed, Warning `checkpoint_strikes_unread` after `UNREAD_WARN_AFTER` failed reads in a row, and a
   promoted member's finality wait handing what it read to the worker (`checkpoints/strikes.rs`,
   `checkpoints/rpc/strikes.rs`), each checkpoint the vault's checkpoint store takes (`checkpoints/store.rs`: the store's ABI and the call, its address the vault's CREATE nonce 2) and each
   withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's

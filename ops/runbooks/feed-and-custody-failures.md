@@ -798,10 +798,11 @@ until they agree. Compare the endpoint's answer with a custody provider's at the
 names, for example `cast call $VAULT 'currentRelease()(bytes32)' --block <block> --rpc-url <url>`.
 An endpoint that answers wrongly is replaced in step 4.
 
-The checkpoint worker also reads the vault's strikes through this endpoint at each retry. A read the endpoint refuses
-is tried again over half as many blocks, down to 100. After 30 failed reads in a row,
-`checkpoint_strikes_unread` fires. Until a read succeeds, a strike that retired this trading server's signer goes
-unread, and the trading server keeps taking client requests.
+The checkpoint worker also reads the vault's strikes through this endpoint at each retry. A read
+that fails is tried again over half as many blocks, down to 100, and reads widen again as they
+succeed. After 30 failed reads in a row, `checkpoint_strikes_unread` fires. Until a read succeeds, a
+strike that retired this trading server's signing key goes unread, and the trading server keeps
+taking client requests.
 
 If the endpoint is down, or the relayer cannot pay for gas, posts fail with `checkpoint_post_failed`
 and the checkpoints queue. The queue is bounded, and a full queue raises `checkpoint_backlog`.

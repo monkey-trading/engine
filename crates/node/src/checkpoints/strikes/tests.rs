@@ -115,20 +115,21 @@ async fn a_failed_read_is_tried_again_from_the_same_block() {
     assert!(!poster.struck.is_set());
 }
 
-/// A read the provider refuses is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`.
+/// A read that fails is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`, and each read that succeeds
+/// widens the next again.
 #[tokio::test]
-async fn a_refused_read_is_tried_again_over_half_the_blocks_down_to_its_floor() {
+async fn a_failed_read_is_tried_again_over_half_the_blocks_down_to_its_floor_and_widened_as_reads_succeed() {
     let refused = || Err(anyhow::anyhow!("query exceeds the provider's block range"));
     let mut answers: Vec<_> = (0..8).map(|_| refused()).collect();
-    answers.push(Ok(Strikes { found: Vec::new(), next: 9 }));
+    answers.extend((0..3).map(|i| Ok(Strikes { found: Vec::new(), next: 9 + i })));
     let poster = poster(answers, Vec::new());
     let mut watch = StrikeWatch::default();
-    for _ in 0..9 {
+    for _ in 0..11 {
         poster.watch_strikes(&mut watch).await;
     }
     let spans = poster.chain.spans.lock().unwrap().clone();
     assert_eq!(spans[..4], [SPAN_BLOCKS, SPAN_BLOCKS / 2, SPAN_BLOCKS / 4, SPAN_BLOCKS / 8]);
-    assert_eq!(spans[6..], [MIN_SPAN_BLOCKS; 3], "{spans:?}");
+    assert_eq!(spans[6..], [MIN_SPAN_BLOCKS, MIN_SPAN_BLOCKS, MIN_SPAN_BLOCKS, 200, 400], "{spans:?}");
 }
 
 /// Against a provider that refuses a read wider than 2,000 blocks, each read narrower than twice the overlap starts
@@ -136,7 +137,7 @@ async fn a_refused_read_is_tried_again_over_half_the_blocks_down_to_its_floor() 
 #[tokio::test]
 async fn reads_narrowed_below_twice_the_overlap_still_move_on_and_find_the_strike() {
     let ours = strike(5, SIGNER, Some(SIGNER), 0x0a, 19_500);
-    let poster = poster_on(Ranged { limit: 2_000, latest: 20_000, strike: ours, asked: Mutex::new(Vec::new()) });
+    let poster = poster_on(Ranged { limit: 2_000, latest: 20_000, strike: ours, asked: Default::default() });
     let mut watch = StrikeWatch::default();
     for _ in 0..200 {
         poster.watch_strikes(&mut watch).await;
@@ -146,6 +147,7 @@ async fn reads_narrowed_below_twice_the_overlap_still_move_on_and_find_the_strik
     }
     assert!(poster.struck.is_set(), "the strike was found");
     let asked = poster.chain.asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|(from, to)| to - from < 2_000), "every read within the provider's range");
     assert!(asked.windows(2).all(|pair| pair[1].0 >= pair[0].0), "every read starts at or past the one before");
 }
 
@@ -170,15 +172,18 @@ async fn a_retirement_the_record_paged_is_not_paged_again_from_its_log() {
 #[tokio::test]
 async fn the_worker_goes_on_from_the_finality_waits_reads_and_pages_no_strike_twice() {
     let (_guard, mut alerts) = capture_alerts();
-    // In the wait's first read, from `LOOKBACK_BLOCKS` back, and in the overlap the worker's first read reads again.
-    let previous = strike(5, AccountId([2; 20]), Some(AccountId([2; 20])), 0x0a, 9_500);
-    let chain = Ranged { limit: SPAN_BLOCKS, latest: 20_000, strike: previous, asked: Mutex::new(Vec::new()) };
+    // A chain at block 3,000: every read after the first starts the overlap back from block 3,001 and reads the strike
+    // at block 2,500 again, the worker's first included.
+    let previous = strike(5, AccountId([2; 20]), Some(AccountId([2; 20])), 0x0a, 2_500);
+    let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let chain = Ranged { limit: SPAN_BLOCKS, latest: 3_000, strike: previous, asked: asked.clone() };
     let poster = poster_on(Finalizing { chain, reads: Mutex::new(0) });
     let watch = tokio::time::timeout(Duration::from_secs(5), poster.await_final_watching_strikes(SIGNER))
         .await
         .expect("the promotion becomes final");
     assert!(!poster.struck.is_set(), "a strike of another key leaves the API open");
     assert_eq!(drain(&mut alerts).len(), 1, "the wait pages the strike");
+    let read_by_the_wait = asked.lock().unwrap().len();
     let (work, rx) = tokio::sync::mpsc::channel(1);
     let (tx, _requests) = tokio::sync::mpsc::channel(1);
     let run = poster.run_after_strikes(rx, tx, Vec::new(), Default::default(), Default::default(), watch);
@@ -187,6 +192,9 @@ async fn the_worker_goes_on_from_the_finality_waits_reads_and_pages_no_strike_tw
     drop(work);
     let _ = tokio::time::timeout(Duration::from_secs(5), worker).await;
     assert!(drain(&mut alerts).is_empty(), "the worker pages the strike no more");
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked.len() > read_by_the_wait, "the worker read the strikes: {asked:?}");
+    assert_eq!(asked[read_by_the_wait], (3_001 - OVERLAP_BLOCKS, 3_000), "from the wait's cursor, the overlap back");
 }
 
 /// Reads failing `UNREAD_WARN_AFTER` times in a row raise Warning `checkpoint_strikes_unread` once, and the next read
@@ -268,7 +276,7 @@ struct Ranged {
     limit: u64,
     latest: u64,
     strike: Strike,
-    asked: Mutex<Vec<(u64, u64)>>,
+    asked: std::sync::Arc<Mutex<Vec<(u64, u64)>>>,
 }
 
 impl CheckpointChain for Ranged {

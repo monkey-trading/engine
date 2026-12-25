@@ -1,7 +1,7 @@
 //! The archive's backlog: the whole ranges not yet confirmed, when each was first seen whole, the oldest tail
 //! waiting, and the `archive_upload_lagging` episode their wait opens. A range waits for a checkpoint past it to leave
-//! its challenge window, which its wait is allowed besides `lag_alert` once the window is read; a tail, a resume and a
-//! range waiting from a resume's start wait for no window.
+//! its challenge window, which its wait is allowed besides `lag_alert` once the window is read; a tail and a resume wait
+//! for no window, and nor does a range left waiting by a resume that itself waited `lag_alert`.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -21,13 +21,16 @@ pub(super) struct Backlog {
     pub(super) window: Option<Duration>,
     /// Whether a failed read of the window has been logged at warn.
     window_unread: bool,
+    /// Whether the resume that ended last had waited `lag_alert`, past which the ranges it left wait for their upload
+    /// with no window allowed.
+    overran: bool,
     /// The first range not yet confirmed, or found in the bucket at a resume.
     pub(super) next: u64,
     /// The whole ranges counted so far.
     pub(super) whole: u64,
     /// Each count of whole ranges when it was first seen, oldest first: a range below an entry's count and at
-    /// or above the one before it waits from that entry's time, and is allowed the challenge window unless it waits
-    /// from a resume's start, past which it may already have waited for its upload alone.
+    /// or above the one before it waits from that entry's time, and is allowed the challenge window unless a resume
+    /// that waited `lag_alert` left it waiting, as it may then have waited for its upload alone.
     seen: VecDeque<(u64, Instant, bool)>,
     /// When the resume under way began: until it ends, the bucket's state is unknown.
     resuming: Option<Instant>,
@@ -44,8 +47,9 @@ impl Backlog {
     /// An empty backlog, warning once a range has waited `lag_alert`.
     pub(super) fn new(lag_alert: Duration) -> Self {
         let (seen, resuming, resumed_from, tail) = (VecDeque::new(), None, None, None);
-        let (window, window_unread, raised) = (None, false, false);
-        Self { lag_alert, window, window_unread, next: 0, whole: 0, seen, resuming, resumed_from, tail, raised }
+        let (window, window_unread, overran, raised) = (None, false, false, false);
+        let (next, whole) = (0, 0);
+        Self { lag_alert, window, window_unread, overran, next, whole, seen, resuming, resumed_from, tail, raised }
     }
 
     /// Starts the clock of a resume, unless one already runs: a resume that has not reached the bucket for
@@ -59,8 +63,12 @@ impl Backlog {
     /// from the resume's start.
     pub(super) fn restart(&mut self, next: u64) {
         self.resumed_from = self.resuming.take();
+        self.overran = self.resumed_from.is_some_and(|since| since.elapsed() >= self.lag_alert);
         (self.next, self.whole) = (next, self.whole.max(next));
         self.seen.retain(|(count, ..)| *count > next);
+        if self.overran {
+            self.seen.iter_mut().for_each(|(.., allowed)| *allowed = false);
+        }
     }
 
     /// Counts the ranges `view` has made whole since the last call as waiting from now, or, at the first call after
@@ -74,12 +82,13 @@ impl Backlog {
     }
 
     /// Counts the ranges up to `whole` not counted yet as waiting from now, or, at the first count after a resume,
-    /// from the resume's start, with no challenge window allowed.
+    /// from the resume's start, with no challenge window allowed when that resume waited `lag_alert`.
     fn saw(&mut self, whole: u64) {
         let since = self.resumed_from.take();
         if whole > self.whole {
             self.whole = whole;
-            self.seen.push_back((whole, since.unwrap_or_else(Instant::now), since.is_none()));
+            let allowed = since.is_none() || !self.overran;
+            self.seen.push_back((whole, since.unwrap_or_else(Instant::now), allowed));
         }
     }
 
@@ -182,10 +191,10 @@ mod tests {
         assert!(tail.raised, "a tail waits for no window");
     }
 
-    /// A range counted at a resume's end waits from the resume's start with no window allowed, so a lag the resume
-    /// raised does not resolve while the range waits for its upload.
+    /// A range a resume that waited `lag_alert` left waiting is allowed no window, so the lag the resume raised does not
+    /// resolve while the range waits for its upload; one a quick resume left keeps the window.
     #[tokio::test(start_paused = true)]
-    async fn a_range_waiting_from_a_resumes_start_is_allowed_no_window() {
+    async fn a_range_an_overrun_resume_left_is_allowed_no_window() {
         let (metrics, lag) = (Metrics::new(), Duration::from_secs(60));
         let mut backlog = Backlog::new(lag);
         backlog.window = Some(Duration::from_secs(600));
@@ -197,6 +206,16 @@ mod tests {
         backlog.saw(1);
         backlog.check(&metrics);
         assert!(backlog.raised, "the range left by the resume still lags");
+
+        let mut quick = Backlog::new(lag);
+        quick.window = Some(Duration::from_secs(600));
+        quick.resuming();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        quick.restart(0);
+        quick.saw(1);
+        tokio::time::advance(lag).await;
+        quick.check(&metrics);
+        assert!(!quick.raised, "a quick resume's range keeps the window");
     }
 
     /// A failed read of the window allows no range any, and a later read sets it.

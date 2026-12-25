@@ -10,8 +10,9 @@
 //! starts, keeps admitting them. Every read also asks the vault which signer a strike last retired
 //! (`Vault.struckEpoch`), or whether a strike struck the epoch in force after the guardian retired its signer
 //! (`CheckpointStore.epochStruck`), so a strike whose log no read found still freezes the API, paged once whichever
-//! finds it first. A read the provider refuses is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`, each
-//! starting again at most half its span back, and reads failing `UNREAD_WARN_AFTER` times in a row raise Warning
+//! finds it first. A read that fails is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`, each starting
+//! again at most half its span back, and widened again as reads succeed; reads failing `UNREAD_WARN_AFTER` times in a
+//! row raise Warning
 //! `checkpoint_strikes_unread` until one succeeds. A promoted member's wait for its promotion's finality reads them
 //! too, and hands what it read to the worker, so a strike pages once.
 
@@ -90,8 +91,8 @@ pub(crate) struct StrikeWatch {
     seen: BTreeSet<(B256, u64, u64)>,
     /// The epochs paged since the process started.
     epochs: BTreeSet<u64>,
-    /// How many blocks a read covers: `SPAN_BLOCKS`, halved for each read the provider refused, down to
-    /// `MIN_SPAN_BLOCKS`.
+    /// How many blocks a read covers: `SPAN_BLOCKS`, halved for each read that failed, down to `MIN_SPAN_BLOCKS`, and
+    /// doubled again for each that succeeds, so a passing failure narrows the reads and their overlap only briefly.
     span: u64,
     /// How many reads in a row have failed.
     failed: u32,
@@ -147,6 +148,7 @@ impl<R: CheckpointChain> Poster<R> {
         match self.chain.strikes(from, watch.span).await {
             Ok(strikes) => {
                 watch.cursor = Some(strikes.next);
+                watch.span = watch.span.saturating_mul(2).min(SPAN_BLOCKS);
                 for strike in &strikes.found {
                     if watch.seen.insert((strike.transaction, strike.at.0, strike.at.1)) {
                         let first = watch.epochs.insert(strike.epoch);
