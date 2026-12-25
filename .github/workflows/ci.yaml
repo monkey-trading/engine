@@ -84,8 +84,10 @@ jobs:
       engine_node: ${{ steps.classify.outputs.engine_node }}
       clippy: ${{ steps.classify.outputs.clippy }}
       clippy_packages: ${{ steps.classify.outputs.clippy_packages }}
+      clippy_features: ${{ steps.classify.outputs.clippy_features }}
       test_rest: ${{ steps.classify.outputs.test_rest }}
       test_rest_packages: ${{ steps.classify.outputs.test_rest_packages }}
+      test_rest_features: ${{ steps.classify.outputs.test_rest_features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,8 +97,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       - name: Test the classifier
         run: python3 -I scripts/ci-areas-test.py
+      # `bash` runs with `pipefail`, so a classifier that fails fails the job and every job after it skips.
       - name: Classify changed files
         id: classify
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -152,7 +156,8 @@ jobs:
       - name: Check max file length
         run: ./scripts/check-file-loc.sh
 
-  # Lints every crate whose lane runs: each changed crate and every crate that depends on one.
+  # Lints every crate whose lane runs: each changed crate and every crate that depends on one, each with the features
+  # the other crates' dependencies turn on in it, as a lint of the whole workspace has.
   clippy:
     needs: changes
     if: needs.changes.outputs.clippy == 'true'
@@ -172,10 +177,11 @@ jobs:
       - name: Clippy
         env:
           PACKAGES: ${{ needs.changes.outputs.clippy_packages }}
+          FEATURES: ${{ needs.changes.outputs.clippy_features }}
         run: |
           args=()
           for package in $PACKAGES; do args+=(-p "$package"); done
-          cargo clippy "${args[@]}" --all-targets --locked -- -D warnings
+          cargo clippy "${args[@]}" ${FEATURES:+--features "$FEATURES"} --all-targets --locked -- -D warnings
       # A build of engine-core's tests turns its test-only `closeout-oracle` feature on across the
       # workspace, so the library is linted again as the node's release build compiles it, without.
       - name: Clippy engine-core without its test-only feature
@@ -240,10 +246,11 @@ jobs:
       - name: Test
         env:
           PACKAGES: ${{ needs.changes.outputs.test_rest_packages }}
+          FEATURES: ${{ needs.changes.outputs.test_rest_features }}
         run: |
           args=()
           for package in $PACKAGES; do args+=(-p "$package"); done
-          cargo test "${args[@]}" --locked
+          cargo test "${args[@]}" ${FEATURES:+--features "$FEATURES"} --locked
 
   # The production feature set compiles apart from the `test-core` and `test-rest` jobs', so it has its own job and cache.
   test-production:

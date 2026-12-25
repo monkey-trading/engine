@@ -1807,11 +1807,11 @@ an index: load only the rule whose hint matches the current action.
   `ci-areas.py` (Python 3.11 or later), `ci.yaml`'s classifier: the areas a change's files run by
   `.github/ci-areas.toml` and the crate graph `cargo metadata` gives, the crates `clippy` and `test-rest` build, and
   with `lanes` the paths that run each crate's lane; `ci-areas-test.py`, its unit tests on small workspaces and tables
-  and the repository's table against the workspace, the tracked files and the paths the crates include, which the
-  `changes` job runs first;
+  and the repository's table against the workspace, the tracked files, the paths the crates read, the crate files the
+  contracts read and the tests the scenario scripts and CI steps run by name, which the `changes` job runs first;
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` step, `git` stubbed, on a table of events, paths and
-  lockfiles and checks every job's wiring (its cancel companion, its place in `ci-passed`, its area entry and an `if`
-  on an area the classifier prints) and engine-core's test groups;
+  lockfiles, a failing classifier included, and checks every job's wiring (its cancel companion, its place in
+  `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
   runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
   the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
@@ -2181,22 +2181,31 @@ an index: load only the rule whose hint matches the current action.
   code runs its lane and the lane of every crate that depends on it, so an `engine-node`-only change runs no
   `engine-core` job, and a change to its `tests/`, `examples/` or `benches/` its own lane alone; the table names each
   crate's inputs outside its directory (`build-inputs` reach the lanes above it, `test-inputs` its own), which a test
-  holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path in the crates. `clippy`
-  lints every crate whose lane runs, `test-core`, `reference-examples` and `reference-logs` run on `engine-core`'s lane,
-  `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other crate whose lane runs, a
-  new crate's included. A `Cargo.lock` change runs the lanes of the crates that reach a package whose entry changed
-  against the diff's base, and the lanes above them, with no base counting every package as changed, and one that
-  reaches no crate is linted whole; it, the workspace manifest and `engine-core`'s manifest also run the image, which
-  alone builds the node as a release does. `fmt` and `file-loc` run on any change in a crate's directory,
+  holds to every `include_str!`, `include_bytes!`, `#[path]` and `CARGO_MANIFEST_DIR` path, and every string naming a
+  tracked file outside the crates, in each file a crate compiles, a module another crate's `#[path]` takes included.
+  `clippy` lints every crate whose lane runs, `test-core`, `reference-examples` and `reference-logs` run on
+  `engine-core`'s lane, `test-production` and the Ledger lint on `engine-node`'s, and `test-rest` tests every other
+  crate whose lane runs, a new crate's included; `clippy` and `test-rest` pass each crate they build the features other
+  crates' dependencies turn on in it (`engine-verify`'s `test-fixtures`), as a build of the whole workspace has. A
+  `Cargo.lock` change runs the lanes of the crates that reach a package whose entry changed against the diff's base,
+  and the lanes above them, with no base counting every package as changed, and one that reaches no crate is linted
+  whole; it, the workspace manifest and `engine-core`'s manifest also run the image, which alone builds the node as a
+  release does, and they and every crate's manifest run `ci-changes`, whose cases rest on the crate graph and the
+  lockfile. `fmt` and `file-loc` run on any change in a crate's directory and on the workspace manifest,
   `reference-logs-frozen` on the reference logs and its script, and `cargo-deny` on the manifests, the lockfile and
   `deny.toml`. Every other area comes from the table's rules, first match wins. Test-only modules (`tests`, `*_tests`,
   `scenario`, `*_scenario`, `*bench`, `test_support`) build into no binary, so they run only the scenarios whose
-  engine-node lib tests reach them. A change to the engine's code runs the scenarios on deterministic time
-  (`dev-scenario-tests`) and the recovery scenario, and a part of it that a scenario drives end to end runs that
-  scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry the daily
-  rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's; deposits,
-  withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts'; sub-accounts
-  the sub-accounts'; the toxicity score and markouts the toxicity scenario; and the house loss trigger its scenario.
+  engine-node lib tests reach them, and a test file that a scenario script or a CI step runs by name runs that job,
+  which a test holds to every name they pass, as it holds every crate file a contract's test reads to `contracts` and
+  every file with short-turns code to `dev-short-turns`. A change to the engine's code runs the scenarios on
+  deterministic time (`dev-scenario-tests`) and the recovery scenario, and a part of it that a scenario drives end to
+  end runs that scenario too: daily turns the rotation and short-turns scenarios; votes, faults, awards and the carry
+  the daily rotation's; elections, the operator's bounds and its hybrid key the vault's and the daily rotation's;
+  deposits, withdrawals, access, staking, emissions, notes and the state tree the vault's and the sub-accounts';
+  the mirrored input records and executable quotes the vault's; cancel-all and close-all the batch orders scenario;
+  sub-accounts the sub-accounts'; the index the vendor feed scenarios (RWA, shares, CME), and sessions and futures rolls
+  the RWA and share feeds'; the toxicity score and markouts the toxicity scenario; and the house loss trigger its
+  scenario.
   The node's other source is sorted into module families, each running the scenarios that drive it directly: feeds;
   rotation and liveness (handovers, members, standbys, log checks and heads, the seed relay, turns, votes and the
   custody mirrors of the registry, schedule and staking); custody (deposits, checkpoints, withdrawals, payouts, the

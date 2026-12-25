@@ -59,8 +59,8 @@ to `main` and the nightly run each run every job.
   check, build or lint, and the tests covering the change — and run them scoped to the affected
   crates, each exiting zero. Run formatters as checkers, never as writers. In
   [ci.yaml](../../.github/workflows/ci.yaml) those are `cargo fmt --all -- --check`,
-  `./scripts/check-file-loc.sh`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test -p <crate>` for each affected crate, `./scripts/check-reference-logs.sh` when
+  `./scripts/check-file-loc.sh`, `cargo clippy -p <crate> --all-targets -- -D warnings` and
+  `cargo test -p <crate>` for each affected crate and each crate that depends on it, `./scripts/check-reference-logs.sh` when
   `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change.
 - A push to a draft PR may carry failing or skipped checks when the PR says which; `ci-passed`
   passes before the PR is marked ready. The first failed job cancels the rest of the PR's run, so

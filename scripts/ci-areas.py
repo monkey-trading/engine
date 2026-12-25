@@ -6,7 +6,10 @@
     python3 -I scripts/ci-areas.py lanes
 
 `classify` reads the changed paths, one a line, from the file <files> and prints `<area>=true` or `<area>=false` for
-every output of the `changes` job, with `clippy_packages` and `test_rest_packages`, the members those two jobs build.
+every output of the `changes` job, with `clippy_packages` and `test_rest_packages`, the members those two jobs build,
+and `clippy_features` and `test_rest_features`, the features other members' dependencies turn on in those members.
+A member built without the members that depend on it keeps the features a build of the whole workspace gives it, so
+a target that requires one, such as an example, is still built and linted.
 When `Cargo.lock` is among the paths, the two lockfiles are its text before and after the change, and an empty base
 counts every package as changed. `all` prints the same for a run of every job. `lanes` prints, as JSON, the paths
 that run each member's lane.
@@ -45,10 +48,12 @@ class Unusable(Exception):
 
 @dataclass
 class Workspace:
-    """The workspace's members, each one's directory relative to the root, and the members each depends on."""
+    """The workspace's members, each one's directory relative to the root, the members each depends on, and the
+    features other members' dependencies turn on in each."""
 
     dirs: dict[str, str]
     deps: dict[str, set[str]]
+    features: dict[str, set[str]] = field(default_factory=dict)
 
     @classmethod
     def from_metadata(cls, metadata):
@@ -59,6 +64,7 @@ class Workspace:
                 for package in packages}
         by_dir = {path: name for name, path in dirs.items()}
         deps = {name: set() for name in dirs}
+        features = {name: set() for name in dirs}
         for package in packages:
             for dependency in package["dependencies"]:
                 if "path" not in dependency:
@@ -67,7 +73,8 @@ class Workspace:
                 target = by_dir.get(path.relative_to(root).as_posix()) if path.is_relative_to(root) else None
                 if target is not None and target != package["name"]:
                     deps[package["name"]].add(target)
-        return cls(dirs, deps)
+                    features[target] |= set(dependency.get("features", []))
+        return cls(dirs, deps, features)
 
     @classmethod
     def read(cls):
@@ -161,7 +168,8 @@ class Table:
 
     def outputs(self):
         """The `changes` job's outputs, in the order the script prints them."""
-        rust = ["clippy", "clippy_packages", "test_rest", "test_rest_packages"]
+        rust = ["clippy", "clippy_packages", "clippy_features",
+                "test_rest", "test_rest_packages", "test_rest_features"]
         return [*self.areas, *self.derived, *self.lane_areas, *rust]
 
     def expand(self, areas, member, allow_member=False, seen=()):
@@ -315,8 +323,15 @@ def outputs(selection, table, workspace):
     clippy = [name for name in members if name in lint]
     test_rest = [name for name in members if name in lanes and name not in table.test_rest_exclude]
     result |= {"clippy": bool(clippy), "clippy_packages": " ".join(clippy),
-               "test_rest": bool(test_rest), "test_rest_packages": " ".join(test_rest)}
+               "clippy_features": features(clippy, workspace),
+               "test_rest": bool(test_rest), "test_rest_packages": " ".join(test_rest),
+               "test_rest_features": features(test_rest, workspace)}
     return result
+
+
+def features(packages, workspace):
+    """The features other members' dependencies turn on in `packages`, as `--features` takes them."""
+    return ",".join(f"{name}/{feature}" for name in packages for feature in sorted(workspace.features[name]))
 
 
 def lanes(table, workspace):

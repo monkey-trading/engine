@@ -212,13 +212,14 @@ areas = []
 
 [[rules]]
 # The contracts' tests read the engine's proof vectors, its released emission vectors, the sub-account derivation
-# vectors, the withdrawal, log-head and standby vouch signature vectors and the ML-DSA-65 keys' blob code hashes, which
-# the engine's, the node's and engine-wire's tests also read.
+# vectors, the mirrored input records, the withdrawal, log-head and standby vouch signature vectors and the ML-DSA-65
+# keys' blob code hashes, which the engine's, the node's and engine-wire's tests also read.
 paths = [
   "crates/core/tests/fixtures/emissions.json", "crates/core/tests/fixtures/emissions_released.json",
   "crates/core/tests/fixtures/exit.json", "crates/core/tests/fixtures/sub_accounts.json",
-  "contracts/test/fixtures/withdrawal.json", "contracts/test/fixtures/log-heads-hybrid.json",
-  "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/ml-dsa-65/keys.json",
+  "crates/core/tests/fixtures/input_records.json", "contracts/test/fixtures/withdrawal.json",
+  "contracts/test/fixtures/log-heads-hybrid.json", "contracts/test/fixtures/standby-vouch-hybrid.json",
+  "contracts/test/fixtures/ml-dsa-65/keys.json",
 ]
 areas = ["contracts"]
 
@@ -252,6 +253,32 @@ areas = ["@lib_tests"]
 [[rules]]
 paths = ["crates/node/src/feeds/tests/*"]
 areas = ["@feeds", "scenario_tests"]
+
+[[rules]]
+# Test files that a scenario script or a CI step runs by name, which the generic test-only rule below would give no
+# scenario, so a renamed test fails on its pull request.
+paths = [
+  "crates/node/src/sequencer/metrics_tests.rs", "crates/node/src/node/paired_tests/retention.rs",
+  "crates/node/src/sequencer/tests/market_cap.rs", "crates/node/src/sequencer/tests/options.rs",
+  "crates/node/src/api/marks_tests/scenario.rs", "crates/node/src/api/archive_tests.rs",
+  "crates/node/src/daily_snapshots/fetch/tests.rs", "crates/node/src/daily_snapshots/upload/tests.rs",
+  "crates/node/src/node/recovery/history_tests.rs", "crates/node/src/storage/tests/scenario.rs",
+  "crates/core/src/levels/tests.rs",
+]
+areas = ["scenario_tests"]
+
+[[rules]]
+paths = ["crates/node/src/watch/tests/late.rs"]
+areas = ["scenario_tests", "watch"]
+
+[[rules]]
+paths = ["crates/node/src/sequencer/tests/operator/size_caps.rs"]
+areas = ["vault_deposits"]
+
+[[rules]]
+# A test only the short-turns build compiles.
+paths = ["crates/node/src/liveness/chain/tests.rs"]
+areas = ["short_turns"]
 
 [[rules]]
 # The hybrid TLS scenario's own test files, which the generic test-only rule below would give no scenario:
@@ -317,6 +344,14 @@ areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 # The daily snapshot archive's dev scenario, which runs on the recovery scenario's node.
 paths = ["crates/node/src/sequencer/recovery_scale/snapshot_archive.rs"]
 areas = ["scenario_tests"]
+
+[[rules]]
+# The daily snapshot, member snapshot start and snapshot start dev scenarios, beside the recovery scenario's code.
+paths = [
+  "crates/node/src/sequencer/recovery_scale/daily.rs", "crates/node/src/sequencer/recovery_scale/member_snapshot.rs",
+  "crates/node/src/sequencer/recovery_scale/snapshot_start.rs",
+]
+areas = ["scenario_tests", "recovery_scale", "soak"]
 
 [[rules]]
 # The recovery scenario writes a long log on the launch book and recovers, replicates and hands it over.
@@ -427,8 +462,33 @@ paths = [
 areas = ["@member", "vault_deposits", "sub_accounts"]
 
 [[rules]]
+# The mirrored input records, whose running hashes the slashing scenario holds the staking contract's to.
+paths = ["crates/core/src/inputs*"]
+areas = ["@member", "vault_deposits"]
+
+[[rules]]
+# Executable quotes, which the quotes scenario fills through the signed stream.
+paths = ["crates/core/src/execution/quote*"]
+areas = ["@member", "vault_deposits"]
+
+[[rules]]
+# Cancel-all and close-all, which the batch orders scenario sends through the API.
+paths = ["crates/core/src/execution/batch*", "crates/core/src/execution/cancel*"]
+areas = ["@member", "batch_orders"]
+
+[[rules]]
 paths = ["crates/core/src/sub_accounts*"]
 areas = ["@member", "sub_accounts"]
+
+[[rules]]
+# The index from the venues' quotes, which the vendor feed scenarios price their markets at.
+paths = ["crates/core/src/price*"]
+areas = ["@member", "rwa_feeds", "share_feeds", "cme_feeds"]
+
+[[rules]]
+# Trading sessions and futures rolls, which the vendor feed scenarios cross a market's open and a roll with.
+paths = ["crates/core/src/session/*", "crates/core/src/futures*"]
+areas = ["@member", "rwa_feeds", "share_feeds"]
 
 [[rules]]
 # The toxicity score and the markouts it reads, which the toxicity scenario scores through real feeds.
@@ -557,24 +617,25 @@ areas = ["scenario_tests", "dashboard_data", "production_secrets", "vault_deposi
 # engine-core's manifest, which also declares the short-turns feature, and what `cargo-deny` checks. Its dependencies
 # and features build into the image's node, which only the image job builds as a release does.
 paths = ["crates/core/Cargo.toml"]
-areas = ["@member", "short_turns", "cargo_deny", "image"]
+areas = ["@member", "short_turns", "cargo_deny", "image", "ci_changes"]
 
 [[rules]]
-# A member's manifest, which also changes what `cargo-deny` checks.
+# A member's manifest, which also changes what `cargo-deny` checks. The manifests and the lockfile shape the crate
+# graph and the packages that `scripts/ci-changes-test.sh` holds the classifier's answers to, so they run it.
 paths = ["crates/*/Cargo.toml"]
-areas = ["@member", "cargo_deny"]
+areas = ["@member", "cargo_deny", "ci_changes"]
 
 [[rules]]
-# The workspace's manifest: every member's dependencies and the build's profiles.
+# The workspace's manifest: every member's dependencies, the build's profiles and the edition `fmt` formats to.
 paths = ["Cargo.toml"]
-areas = ["image", "@scenarios", "cargo_deny"]
+areas = ["image", "@scenarios", "cargo_deny", "rust_sources", "ci_changes"]
 all-lanes = true
 
 [[rules]]
 # The script picks the lanes and scenarios a lockfile change runs from the packages whose entries changed. Every
 # package builds into the image's node, which only the image job builds as a release does.
 paths = ["Cargo.lock"]
-areas = ["cargo_deny", "image"]
+areas = ["cargo_deny", "image", "ci_changes"]
 
 [[rules]]
 # The image embeds config/test-keys.toml and boots on config/dev.toml; the scenarios run on dev.toml and anvil.toml.

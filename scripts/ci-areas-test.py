@@ -28,7 +28,7 @@ spec.loader.exec_module(ci_areas)
 #   wire     nothing
 #   verify   wire
 #   browser  verify, wire
-#   app      base, verify (dev), wire
+#   app      base, verify (dev, with its `fixtures` feature), wire
 METADATA = {
     "workspace_root": "/w",
     "workspace_members": ["base-id", "wire-id", "verify-id", "browser-id", "app-id"],
@@ -48,7 +48,7 @@ METADATA = {
          ]},
         {"id": "app-id", "name": "app", "manifest_path": "/w/crates/app/Cargo.toml", "dependencies": [
             {"name": "base", "kind": None, "path": "/w/crates/base"},
-            {"name": "verify", "kind": "dev", "path": "/w/crates/verify"},
+            {"name": "verify", "kind": "dev", "path": "/w/crates/verify", "features": ["fixtures"]},
             {"name": "wire", "kind": None, "path": "/w/crates/wire"},
             {"name": "outside", "kind": None, "path": "/elsewhere/outside"},
         ]},
@@ -185,6 +185,21 @@ LOCK = textwrap.dedent("""
 """)
 
 
+INCLUDE = re.compile(r'(?:include_str|include_bytes)!\(\s*"([^"]+)"\s*\)|#\[path\s*=\s*"([^"]+)"\]')
+PATH_ATTRIBUTE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+MANIFEST = re.compile(r'CARGO_MANIFEST_DIR"\)\s*(?:,\s*"|\)\s*\.join\(\s*")(/?[^"{}]+)"')
+# A string naming a path below one of the repository's top directories outside the crates.
+LITERAL = re.compile(r'"((?:config|ops|scripts|contracts|research|docs|image)/[A-Za-z0-9_./-]+)"')
+# Forge's build output, which the Anvil scenarios build, and the root, below which a test names each file it reads by
+# a string the scan checks.
+UNCHECKED = {"contracts/out", "."}
+# A file below `crates/` that a contract's test reads, named from the contracts' directory.
+CONTRACT_READ = re.compile(r'"/?\.\./(crates/[A-Za-z0-9_./-]+)"')
+# A test's module path, and a bare test name a CI step passes to `cargo test` after `--`.
+TEST_NAME = re.compile(r"\b([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)\b")
+BARE_TEST = re.compile(r"(?<= )([a-z]+(?:_[a-z0-9]+){3,})(?= |$)")
+
+
 def workspace():
     return ci_areas.Workspace.from_metadata(METADATA)
 
@@ -212,6 +227,7 @@ class WorkspaceTest(unittest.TestCase):
         # A dev-dependency counts, a member's dependency on itself and a path outside the workspace do not.
         self.assertEqual(found.deps, {"base": set(), "wire": set(), "verify": {"wire"}, "browser": {"verify", "wire"},
                                       "app": {"base", "verify", "wire"}})
+        self.assertEqual(found.features["verify"], {"fixtures"})
 
     def test_a_closure_holds_every_member_reached(self):
         self.assertEqual(workspace().closure("browser"), {"browser", "verify", "wire"})
@@ -244,6 +260,13 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(result["clippy_packages"], "app browser verify wire")
         self.assertEqual(result["test_rest_packages"], "app browser verify wire")
         self.assertFalse(result["base_lane"])
+
+    def test_a_member_built_alone_keeps_the_features_other_members_turn_on_in_it(self):
+        alone = run("crates/verify/examples/fixtures.rs")
+        self.assertEqual((alone["clippy_packages"], alone["clippy_features"]), ("verify", "verify/fixtures"))
+        self.assertEqual((alone["test_rest_packages"], alone["test_rest_features"]), ("verify", "verify/fixtures"))
+        self.assertEqual(run("crates/wire/src/lib.rs")["clippy_features"], "verify/fixtures")
+        self.assertEqual(run("crates/app/src/main.rs")["clippy_features"], "")
 
     def test_a_member_with_no_scenarios_runs_every_scenario_and_the_image(self):
         self.assertTrue({"image", "ui", "replay", "chain", "feeds", "browser_check"} <= true(run("crates/wire/x.rs")))
@@ -299,7 +322,6 @@ class LockfileTest(unittest.TestCase):
 
     def test_a_package_one_member_reaches_runs_that_members_lane_and_those_above(self):
         head = self.changed('name = "rsa"\nversion = "0.9.8"', 'name = "rsa"\nversion = "0.9.9"')
-        head = head.replace('dependencies = ["rsa", "wire"]', 'dependencies = ["rsa", "wire"]')
         result = run("Cargo.lock", base_lock=LOCK, head_lock=head)
         self.assertEqual(result["clippy_packages"], "app browser verify")
         self.assertEqual(true(result), {"deny", "browser_check", "ui", "built", "app_lane", "clippy", "test_rest"})
@@ -390,36 +412,115 @@ class RepositoryTest(unittest.TestCase):
                 with self.subTest(member=name, pattern=pattern):
                     self.assertTrue(any(ci_areas.fnmatch.fnmatchcase(path, pattern) for path in self.tracked))
 
-    def test_every_file_a_member_includes_from_outside_its_directory_runs_its_lane(self):
-        # `include_str!`, `include_bytes!`, `#[path]` and paths joined to `CARGO_MANIFEST_DIR`, wherever they lead:
-        # into the code of a member it depends on, or else to a file its inputs name.
-        include = re.compile(r'(?:include_str|include_bytes)!\(\s*"([^"]+)"\s*\)|#\[path\s*=\s*"([^"]+)"\]')
-        manifest = re.compile(r'CARGO_MANIFEST_DIR"\)\s*(?:,\s*"|\)\s*\.join\(\s*")(/?[^"{}]+)"')
-        # Forge's build output, which the Anvil scenarios build, and the root, below which a test names each file.
-        unchecked = {"contracts/out", "."}
-        for path in self.tracked:
-            member = self.workspace.member_of(path)
-            if member is None or not path.endswith(".rs"):
-                continue
-            text = (ci_areas.ROOT / path).read_text()
-            targets = [os.path.join(os.path.dirname(path), first or second) for first, second in include.findall(text)]
+    def compiled(self, member):
+        """The tracked Rust files `member` compiles: its own, and those of a module it takes from another member's
+        directory by `#[path]`, with every file beside it."""
+        directory = self.workspace.dirs[member]
+        files = {path for path in self.tracked if path.startswith(directory + "/") and path.endswith(".rs")}
+        for path in sorted(files):
+            for target in PATH_ATTRIBUTE.findall((ci_areas.ROOT / path).read_text()):
+                module = os.path.dirname(os.path.normpath(os.path.join(os.path.dirname(path), target)))
+                if not module.startswith(directory + "/"):
+                    files |= {file for file in self.tracked if file.startswith(module + "/") and file.endswith(".rs")}
+        return files
+
+    def test_every_file_a_member_reads_from_outside_its_directory_runs_its_lane(self):
+        # What `include_str!`, `include_bytes!` and `#[path]` name, what is joined to `CARGO_MANIFEST_DIR`, and every
+        # string that names a tracked file or directory outside the member, as a test that reads from the root names
+        # it, in each file the member compiles: each leads into the code of a member it depends on, or to files its
+        # inputs name.
+        for member in self.workspace.dirs:
             directory = self.workspace.dirs[member]
-            targets += [os.path.join(directory, found.lstrip("/")) for found in manifest.findall(text)]
             spec = self.table.members.get(member, {})
             inputs = spec.get("test-inputs", []) + spec.get("build-inputs", [])
-            for target in map(os.path.normpath, targets):
-                owner = self.workspace.member_of(target)
-                if owner == member or target in unchecked:
-                    continue
-                if owner in self.workspace.closure(member):
-                    inside = target[len(self.workspace.dirs[owner]) + 1:]
-                    if not inside.startswith(ci_areas.TEST_DIRS):
+            for path in sorted(self.compiled(member)):
+                text = (ci_areas.ROOT / path).read_text()
+                here = os.path.dirname(path)
+                targets = [os.path.join(here, first or second) for first, second in INCLUDE.findall(text)]
+                targets += [os.path.join(directory, found.lstrip("/")) for found in MANIFEST.findall(text)]
+                targets += [literal for literal in LITERAL.findall(text) if self.names_tracked(literal)]
+                for target in map(os.path.normpath, targets):
+                    owner = self.workspace.member_of(target)
+                    if owner == member or target in UNCHECKED:
                         continue
-                files = [file for file in self.tracked if file == target or file.startswith(target + "/")]
-                with self.subTest(member=member, path=path, target=target):
-                    self.assertTrue(files)
-                    self.assertTrue(all(any(ci_areas.fnmatch.fnmatchcase(file, pattern) for pattern in inputs)
-                                        for file in files))
+                    if owner in self.workspace.closure(member):
+                        inside = target[len(self.workspace.dirs[owner]) + 1:]
+                        if not inside.startswith(ci_areas.TEST_DIRS):
+                            continue
+                    files = [file for file in self.tracked if file == target or file.startswith(target + "/")]
+                    with self.subTest(member=member, path=path, target=target):
+                        self.assertTrue(files)
+                        self.assertTrue(all(any(ci_areas.fnmatch.fnmatchcase(file, pattern) for pattern in inputs)
+                                            for file in files))
+
+    def names_tracked(self, literal):
+        return any(file == literal or file.startswith(literal.rstrip("/") + "/") for file in self.tracked)
+
+    def test_every_crate_file_the_contracts_read_runs_the_contracts_job(self):
+        for path in self.tracked:
+            if not path.startswith("contracts/"):
+                continue
+            for target in CONTRACT_READ.findall((ci_areas.ROOT / path).read_text(errors="replace")):
+                if target not in self.tracked:
+                    continue
+                with self.subTest(path=path, target=target):
+                    self.assertIn("contracts", ci_areas.select([target], self.table, self.workspace).areas)
+
+    def test_every_file_with_short_turns_code_runs_the_short_turns_build(self):
+        for path in self.tracked:
+            if path.endswith(".rs") and 'feature = "short-turns"' in (ci_areas.ROOT / path).read_text():
+                with self.subTest(path=path):
+                    selection = ci_areas.select([path], self.table, self.workspace)
+                    self.assertTrue(selection.every_job or "short_turns" in selection.areas)
+
+    def test_every_test_a_job_runs_by_name_runs_that_job_when_its_file_changes(self):
+        # A scenario script's areas are its rule's; a CI step's, the area of the job it is in.
+        named = []
+        for script in self.tracked:
+            if script.startswith("scripts/dev-") and script.endswith(".sh"):
+                rule = self.table.rule_for(script)
+                areas = self.table.expand(rule.areas, None) if rule else None
+                lines = (ci_areas.ROOT / script).read_text().splitlines()
+                named += [(script, areas, "\n".join(line for line in lines if not line.lstrip().startswith("#")))]
+        job, area = None, None
+        for line in (ci_areas.ROOT / ".github/workflows/ci.yaml").read_text().splitlines():
+            if found := re.fullmatch(r"  ([a-z0-9-]+):", line):
+                job, area = found[1], None
+            elif found := re.search(r"needs\.changes\.outputs\.(\w+) == 'true'", line):
+                area = area or found[1]
+            elif "cargo test" in line and area is not None:
+                named += [(f"ci.yaml {job}", {area}, line)]
+        for source, areas, text in named:
+            for name in set(TEST_NAME.findall(text)) | set(BARE_TEST.findall(text)):
+                file = self.defining_file(name)
+                if file is None or areas is None:
+                    continue
+                with self.subTest(source=source, name=name, file=file):
+                    selection = ci_areas.select([file], self.table, self.workspace)
+                    self.assertTrue(selection.every_job or areas <= selection.areas, sorted(areas - selection.areas))
+
+    def defining_file(self, name):
+        """The tracked file of the module `name` names, or of the deepest module that defines its last part as a
+        function; for a bare name, the one file that defines it."""
+        segments = name.split("::")
+        for directory in ("crates/node/src", "crates/core/src"):
+            if len(segments) == 1:
+                defining = [path for path in self.tracked if path.startswith(directory + "/") and path.endswith(".rs")
+                            and re.search(rf"\bfn {segments[0]}\(", (ci_areas.ROOT / path).read_text())]
+                if len(defining) == 1:
+                    return defining[0]
+                continue
+            base = "/".join([directory, *segments])
+            for module in (base + ".rs", base + "/mod.rs"):
+                if module in self.tracked:
+                    return module
+            for depth in range(len(segments) - 1, 0, -1):
+                base = "/".join([directory, *segments[:depth]])
+                for module in (base + ".rs", base + "/mod.rs"):
+                    if module in self.tracked and re.search(rf"\bfn {segments[-1]}\b",
+                                                            (ci_areas.ROOT / module).read_text()):
+                        return module
+        return None
 
     def test_the_classifier_and_the_workflow_run_every_job(self):
         for path in [".github/workflows/ci.yaml", ".github/ci-areas.toml", "scripts/ci-areas.py",
@@ -429,7 +530,7 @@ class RepositoryTest(unittest.TestCase):
 
     def test_every_area_runs_for_some_change(self):
         reached = set()
-        for areas in [rule.areas for rule in self.table.rules] + [[f"@member"]]:
+        for areas in [rule.areas for rule in self.table.rules] + [["@member"]]:
             for member in self.workspace.dirs:
                 reached |= self.table.expand(areas, member) or set()
         reached.add(self.table.member_area)
