@@ -233,6 +233,8 @@ mod interactions;
 mod launch_values;
 #[path = "multi_orders/margin.rs"]
 mod margin;
+#[path = "multi_orders/overlay_debts.rs"]
+mod overlay_debts;
 #[path = "multi_orders/preview.rs"]
 mod preview;
 #[path = "multi_orders/rollback.rs"]

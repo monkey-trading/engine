@@ -6,6 +6,8 @@
 //! unit reads no more the more the legs have matched. A refusal discards the overlay; an acceptance applies it to the
 //! state a part a unit. The state either leaves is the one `undo`'s capture and restore leave in the live path.
 
+mod admit;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

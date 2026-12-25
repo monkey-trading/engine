@@ -121,6 +121,18 @@ impl Engine {
         kept
     }
 
+    /// Runs `read`, a check, with no read recorded: for reads a witness gives whole for another reason, as it gives an
+    /// account's own pending markouts once the account is read.
+    pub(crate) fn unrecorded<R>(&self, read: impl FnOnce() -> R) -> R {
+        if !self.accounts.read_log().recording() {
+            return read();
+        }
+        self.read_logs().iter().for_each(|(_, log)| log.set_recording(false));
+        let kept = read();
+        self.read_logs().iter().for_each(|(_, log)| log.set_recording(true));
+        kept
+    }
+
     /// Starts recording the reads of every keyed collection, for one unit.
     pub(crate) fn start_reads(&self) {
         self.read_logs().iter().for_each(|(_, log)| log.start());

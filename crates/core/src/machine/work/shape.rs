@@ -149,11 +149,10 @@ fn rests(task: &Task) -> bool {
 
 impl Engine {
     /// Whether the state holds what `work`'s tasks name and keep: their markets listed, their accounts held, a
-    /// weekend close-out's markets marked, a check's parameters set and its close-out level theirs, a matched markout
-    /// queued, a close-out's members and a booked fill's position the account's, a guaranteed stop's close the one
-    /// its position gives; and whether each fill a task books and each order it holds passes the bounds the engine
-    /// checked it against. A multi-order's overlay holds state values, which the continuation carries as the root
-    /// carries the rest: they are checked to be the order's account and markets, and its booking against them.
+    /// weekend close-out's markets marked, a check's parameters set and its close-out level theirs, a close-out's
+    /// members and a booked fill's position the account's, a guaranteed stop's close the one its position gives, and a
+    /// multi-order's overlay the state as its priced legs leave it (`Engine::admits_overlay`); and whether each fill a
+    /// task books and each order it holds passes the bounds the engine checked it against.
     pub(crate) fn admits_work(&self, work: &Work) -> bool {
         work.tasks.iter().enumerate().all(|(at, task)| {
             let child = work.tasks.get(at + 1);
@@ -177,7 +176,6 @@ impl Engine {
     fn admits_task(&self, task: &Task, child: Option<&Task>) -> bool {
         let listed = |market: &MarketId| self.markets.contains_key(market);
         let held = |account: &AccountId| self.accounts.contains_key(account);
-        let queued = |at: &u64| at.checked_sub(self.markout_base).is_some_and(|at| at < self.markouts.len() as u64);
         let level = |level_bps: i64| self.params.as_ref().is_some_and(|params| params.closeout_level_bps == level_bps);
         match task {
             Task::Indices(indices) => {
@@ -238,8 +236,7 @@ impl Engine {
                     && booking_fits
                     && priced_fit
                     && debt_fits
-                    && walk.overlay.parts.as_ref().is_none_or(|parts| parts.covers(walk.req.account, &markets))
-                    && walk.overlay.matched.keys().all(queued)
+                    && self.admits_overlay(walk)
             }
             Task::Reopen(reopening) => {
                 // A waiting market order is its fill's request's, which the fill's own check bounds.
@@ -357,7 +354,7 @@ impl Engine {
     /// account as `holder` holds it, or the state where it is `None`: a positive quantity whose notional, in its
     /// currency and in USD, is within the notional bound, its index within the input bound and its price within
     /// twice it, an FX index within it exactly when the market converts at one, the position it leaves the
-    /// account's and the one it found that less the fill, and its matching within the fill's quantity.
+    /// account's and the one it found that less the fill, and its matching at a place its steps reach.
     fn admits_booking(&self, booking: &Booking, holder: Option<&Account>) -> bool {
         let (exec, priced) = (&booking.exec, &booking.priced);
         let Some(market) = self.markets.get(&exec.market) else { return false };
@@ -378,7 +375,7 @@ impl Engine {
             booked.position == position
                 && booked.held.raw() != i128::MIN
                 && booked.held.raw().checked_add(priced.delta.raw()) == Some(position.raw())
-                && booked.marking.within(priced.qty)
+                && booked.marking.fits(exec.side, booked.mark(priced))
         });
         priced.delta == exec.side.signed(priced.qty)
             && priced.mid.is_valid_input()
@@ -392,6 +389,6 @@ impl Engine {
 
 /// Whether `amount` was worked out and is within the notional bound, an eighth of `Fixed`'s range: what a fill or
 /// close a continuation keeps may come to, so the sums it joins stay in range.
-fn in_bound(amount: Option<Fixed>) -> bool {
+pub(crate) fn in_bound(amount: Option<Fixed>) -> bool {
     amount.is_some_and(|amount| amount.raw().unsigned_abs() <= (i128::MAX / 8) as u128)
 }
