@@ -34,6 +34,7 @@ impl Engine {
                 break;
             }
         }
+        assert!(self.migration.is_none(), "an activation's migration ends in its command");
         Ok(run.events.into_vec())
     }
 
@@ -140,12 +141,15 @@ impl Engine {
         Ok((claim, continuation))
     }
 
-    /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an emission close under
-    /// way only of the engine's open period, at its budget, closing to the later period the command's stamp is in;
-    /// each other walk under way one its next unit can take from here (`Engine::admits_notes_settle`,
+    /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an activation under way only
+    /// as `Engine::admits_migration` admits it; an emission close under way only of the engine's open period, at its
+    /// budget, closing to the later period the command's stamp is in; each other walk under way one its next unit can take from here (`Engine::admits_notes_settle`,
     /// `admits_staking_close`, `admits_voted_walk`, `admits_terms_change` and `admits_binary_settlement`); and nested
     /// walks that name only what the state holds where they read it (`Engine::admits_work`).
     fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
+        if continuation.migration.as_ref().is_some_and(|migration| !self.admits_migration(migration)) {
+            return false;
+        }
         // A phase runs its nested walks only from the version it runs them at.
         let runs_walks = match continuation.program.phase() {
             Phase::Prices => self.protocol_version >= ProtocolVersion::V12,
@@ -202,6 +206,7 @@ impl Engine {
     fn compute(&mut self, continuation: &mut Continuation, input: &CommandInput) -> UnitReport {
         let phase = continuation.program.phase();
         self.filled_accounts = std::mem::take(&mut continuation.filled_accounts);
+        self.migration = continuation.migration.take();
         let earlier = std::mem::take(&mut continuation.stream.earlier);
         let mut run = Run {
             cmd: input.sequenced(),
@@ -222,6 +227,7 @@ impl Engine {
         released.iter().for_each(|event| continuation.stream.queue(event, input.bytes()));
         continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
         continuation.filled_accounts = std::mem::take(&mut self.filled_accounts);
+        continuation.migration = self.migration.take();
         UnitReport { phase, drain: false, events: released, reads: UnitReads::default() }
     }
 }

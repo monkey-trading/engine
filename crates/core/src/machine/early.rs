@@ -1,9 +1,8 @@
-//! The early phase: a benchmark batch's or an activation's action before catch-up, the epochs an activation that
-//! changes the reserves closes, and an activation's later units, which move `V114`'s collections into leaves of their
-//! own and write `V116`'s count leaves.
+//! The early phase: a benchmark batch's or an activation's action before catch-up, an activation's migration, the
+//! epochs an activation that changes the reserves closes, and an activation's later units, which move `V114`'s
+//! collections into leaves of their own and write `V116`'s count leaves.
 
 use crate::admin::admin_event;
-use crate::command::Command;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::machine::{Flow, Progress, Run};
@@ -15,47 +14,64 @@ impl Engine {
     /// any earlier rollover or corporate boundary: a benchmark batch or an activation applies here. An activation,
     /// like a rejected benchmark batch, leaves every missed rollover and due corporate boundary to the next admitted
     /// command, which the node holds until the dated snapshot is in; a command the notes are behind on is deferred.
-    /// From `V114` its activation's later units move the collections that take leaves of their own (`relayout`), once
-    /// an activation that changes the reserves has closed the epochs ended, as the live path does, and from `V116` they
+    /// An activation's checks and migrations run as its migration's steps (`Engine::early_activation`). From `V114`
+    /// its activation's later units move the collections that take leaves of their own (`relayout`), once an
+    /// activation that changes the reserves has closed the epochs ended, as the live path does, and from `V116` they
     /// write the accounts' count leaves (`count_walk`).
     pub(super) fn early(&mut self, run: &mut Run<'_>) -> Flow {
+        if self.migration.is_some() {
+            return self.early_activation(run);
+        }
+        if run.program.locals.staking.is_some() {
+            return self.closing_epochs(run);
+        }
         // The walks run once the epochs an activation closes are closed: the relayout first, then the count leaves.
-        if run.program.locals.staking.is_none() {
-            if self.relayout.is_some() {
-                return self.relayout(run);
-            }
-            if self.counts_walk.is_some() {
-                return self.count_walk(run);
-            }
+        if self.relayout.is_some() {
+            return self.relayout(run);
+        }
+        if self.counts_walk.is_some() {
+            return self.count_walk(run);
         }
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
         let cmd = &run.cmd.cmd;
-        let staking_activation = run.program.locals.staking_activation;
-        let activation = cmd.is_activation() || staking_activation;
-        // An activation that changes the reserves applies, then closes the epochs ended under its rules, one account,
-        // award or staker a unit.
-        if let Some(close) = run.program.locals.staking.as_mut() {
-            let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
-            run.program.locals.staking = None;
-        } else if cmd.is_benchmark_batch() || activation {
-            let result = match cmd {
-                Command::Admin(cmd) => self.unsigned_admin(cmd, &mut run.events),
-                Command::SignedAdmin(req) => self.signed_admin(req, &mut run.events),
-                Command::ApplyProposal(voted) => self.apply_proposal(voted, &mut run.events),
-                _ => unreachable!("benchmark batches and activations are admin commands"),
-            };
-            let applied = result.is_ok();
-            run.program.locals.early_outcome = Some(admin_event(result));
-            if staking_activation && applied {
-                let close = run.program.locals.staking.insert(StakingClose::default());
-                let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else {
-                    return Flow::More;
-                };
-                run.program.locals.staking = None;
+        let activation = cmd.is_activation() || run.program.locals.staking_activation;
+        if cmd.is_benchmark_batch() || activation {
+            let result = self.sequenced_admin(cmd, &mut run.events);
+            // An activation's checks and migrations run as its migration's steps, from this unit on.
+            if self.migration.is_some() {
+                return self.early_activation(run);
             }
+            return self.early_outcome(run, result);
         }
+        self.after_early_outcome(run)
+    }
+
+    /// Takes the outcome of the benchmark batch or activation `early` applies; a staking activation that applies then
+    /// closes the epochs ended under its rules, one account, award or staker a unit, before `after_early_outcome`.
+    pub(crate) fn early_outcome(&mut self, run: &mut Run<'_>, result: Result<(), String>) -> Flow {
+        let applied = result.is_ok();
+        run.program.locals.early_outcome = Some(admin_event(result));
+        if run.program.locals.staking_activation && applied {
+            run.program.locals.staking = Some(StakingClose::default());
+            return self.closing_epochs(run);
+        }
+        self.after_early_outcome(run)
+    }
+
+    /// Goes on closing the epochs a staking activation's rules close, then takes what follows its outcome.
+    fn closing_epochs(&mut self, run: &mut Run<'_>) -> Flow {
+        let close = run.program.locals.staking.as_mut().expect("an epoch close under way");
+        let Progress::Done(()) = self.close_epochs(close, &mut run.events, run.stepping) else { return Flow::More };
+        run.program.locals.staking = None;
+        self.after_early_outcome(run)
+    }
+
+    /// What follows `early`'s outcome: an activation or a refused benchmark batch ends the command, after checking the
+    /// accounts the catch-up's fills touched, and a command the notes are behind on is deferred.
+    fn after_early_outcome(&mut self, run: &mut Run<'_>) -> Flow {
+        let activation = run.cmd.cmd.is_activation() || run.program.locals.staking_activation;
         let early_outcome = &mut run.program.locals.early_outcome;
         if activation || matches!(early_outcome, Some(Event::AdminRejected { .. })) {
             self.check_filled_accounts(None, &mut run.events);

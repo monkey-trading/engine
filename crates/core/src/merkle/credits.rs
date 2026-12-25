@@ -106,22 +106,6 @@ impl Engine {
         let (tree, version) = self.committed()?;
         tree.receipt_proof(version, deposit_id)
     }
-
-    /// Records every unfinalised receipt and every held deposit for the state root, so the next root
-    /// commits the credit leaf of each credited one and the ABI leaf of each receipt-backed hold, as
-    /// `V77`'s activation does.
-    pub(crate) fn touch_exit_receipts(&mut self) {
-        self.ensure_hot_indexes();
-        let unfinalised = &self.hot_indexes.as_ref().expect("indexes initialised").pending_deposits;
-        let references: Vec<String> = unfinalised.iter().cloned().collect();
-        for reference in references {
-            self.deposits.get_mut(&reference);
-        }
-        let holds: Vec<String> = self.held_deposits.keys().cloned().collect();
-        for reference in holds {
-            self.held_deposits.get_mut(&reference);
-        }
-    }
 }
 
 /// The unfinalised credit leaf's key, `keccak256(abi.encodePacked(uint8(35), bytes(chainRef)))`.

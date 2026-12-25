@@ -69,31 +69,26 @@ impl Engine {
         });
     }
 
-    /// On an activation carrying `version` to `V60` or later from before it: sets the weekend gap of
-    /// each market listed with a weekend margin, which applies from then: the gap it is in now, held
-    /// to its reopening with no close-out, or its next, held the same way when it starts within
-    /// `WEEKEND_LEAD_MS`, which would leave positions opened under the version before less than the
-    /// lead.
-    pub(crate) fn start_weekend_closes(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V60 || version < ProtocolVersion::V60 {
+    /// On an activation carrying the log to `V60` or later from before it, which walks every listed market: sets
+    /// market `id`'s weekend gap if it is listed with a weekend margin, which applies from then: the gap it is in
+    /// now, held to its reopening with no close-out, or its next, held the same way when it starts within
+    /// `WEEKEND_LEAD_MS`, which would leave positions opened under the version before less than the lead.
+    pub(crate) fn start_weekend_close(&mut self, id: MarketId) {
+        if self.markets[&id].spec.weekend_margin_bps == 0 {
             return;
         }
         let now = self.now;
-        let ids: Vec<MarketId> =
-            self.markets.iter().filter(|(_, market)| market.spec.weekend_margin_bps != 0).map(|(id, _)| *id).collect();
-        for id in ids {
-            let market = self.markets.get_mut(&id).expect("listed");
-            let schedule = &market.spec.schedule;
-            market.weekend = Some(match schedule.weekend_gap_at(now) {
-                Some(reopen) => WeekendGap { close: now, reopen, closed_out: true },
-                None => match next_gap(schedule, now) {
-                    gap if !gap.is_frontier() && gap.close < now + WEEKEND_LEAD_MS => {
-                        WeekendGap { closed_out: true, ..gap }
-                    }
-                    gap => gap,
-                },
-            });
-        }
+        let market = self.markets.get_mut(&id).expect("the walk takes a listed market");
+        let schedule = &market.spec.schedule;
+        market.weekend = Some(match schedule.weekend_gap_at(now) {
+            Some(reopen) => WeekendGap { close: now, reopen, closed_out: true },
+            None => match next_gap(schedule, now) {
+                gap if !gap.is_frontier() && gap.close < now + WEEKEND_LEAD_MS => {
+                    WeekendGap { closed_out: true, ..gap }
+                }
+                gap => gap,
+            },
+        });
     }
 
     /// Checks a listing's weekend margin and calendar from `V60`. A weekend margin needs a calendar

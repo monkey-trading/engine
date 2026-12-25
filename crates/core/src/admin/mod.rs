@@ -13,15 +13,13 @@
 use crate::admin::walks::Walk;
 use crate::auth::auth_failure;
 use crate::closeout::Site;
-use crate::command::{AdminCommand, AdminRequest};
-use crate::deposits::legacy_chain_reference;
+use crate::command::{AdminCommand, AdminRequest, Command};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::params::DEFAULT_MAX_RESTING_ORDERS;
 use crate::protocol::ProtocolVersion;
-use crate::types::MarketId;
 
-mod activation;
+pub(crate) mod activation;
 mod listing;
 mod quote_currency;
 pub(crate) mod walks;
@@ -52,10 +50,10 @@ impl Engine {
     /// - `SetReduceOnly` for an unknown market, or for every market before `V8`
     /// - `SetClientAuth` once client auth is recorded
     /// - `SetOperator` once the operator is recorded
-    /// - `ActivateProtocol` for a version no newer than the one in force, for `V3` or later before
-    ///   client auth is recorded, or for `V8` or later before the operator is recorded or while the
-    ///   parameters as it leaves them fail `Engine::check_activation_closing_spread`, or for `V11` or
-    ///   later while they fail `ProtocolParams::check_notional_weighting`
+    /// - `ActivateProtocol`, as the steps of its migration report it (`activation`), for a version no newer than the
+    ///   one in force, for `V3` or later before client auth is recorded, or for `V8` or later before the operator is
+    ///   recorded or while the parameters as it leaves them fail `Engine::check_activation_closing_spread`, or for
+    ///   `V11` or later while they fail `ProtocolParams::check_notional_weighting`
     /// - `SetToxicityNotional` before parameters are set, over parameters that already weigh markouts
     ///   by notional, or with weighting that fails `NotionalWeighting::validate`
     /// - `InitEmissions` before `V19`, once emissions are initialised, or with a schedule that starts
@@ -216,174 +214,10 @@ impl Engine {
                 self.operator = Some(*operator);
             }
             AdminCommand::SetOperatorPqKey { address, pq_key_id } => self.set_operator_pq_key(*address, *pq_key_id)?,
+            // Its checks and migrations run as the steps of a migration, which the phase the command applies in runs
+            // to its outcome, one walk's member a unit in a micro-step (`activation`).
             AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
-                let starts_finality = version.supports_deposit_finality() && !self.deposit_finality_enabled();
-                let migration = matches!(cmd, AdminCommand::ActivateCustodyFinality { .. });
-                let has_legacy = self.credited_refs.iter().any(|r| legacy_chain_reference(r).is_some());
-                if (migration && !starts_finality) || (starts_finality && has_legacy && !migration) {
-                    return Err("custody finality activation requires the verified legacy credit ledger".into());
-                }
-                if *version <= self.protocol_version {
-                    return Err(format!("protocol {version:?} is not newer than {:?}", self.protocol_version));
-                }
-                if *version >= ProtocolVersion::V3 && self.client_auth.is_none() {
-                    return Err(format!("protocol {version:?} needs client auth recorded first"));
-                }
-                if *version >= ProtocolVersion::V8 && self.operator.is_none() {
-                    return Err(format!("protocol {version:?} needs the operator recorded first"));
-                }
-                if *version >= ProtocolVersion::V108
-                    && self.operator.is_some_and(|operator| operator.pq_key_id.is_none())
-                {
-                    return Err(format!("protocol {version:?} needs the operator's ML-DSA-65 key id recorded first"));
-                }
-                self.check_activation_closing_spread(*version)?;
-                if *version >= ProtocolVersion::V11
-                    && let Some(params) = &self.params
-                {
-                    params.check_notional_weighting()?;
-                }
-                self.check_close_spread_activation(*version)?;
-                self.check_volume_tier_activation(*version)?;
-                if self.protocol_version < ProtocolVersion::V26 && *version >= ProtocolVersion::V26 {
-                    self.check_terminal_receipt_holds()?;
-                }
-                // Earlier allocations reduced house cash without reserving payout capacity.
-                let distribution_cash =
-                    if self.protocol_version < ProtocolVersion::V31 && *version >= ProtocolVersion::V31 {
-                        let allocated = self.staking.as_ref().map_or(0, |staking| staking.distributed.0);
-                        let amount = crate::withdrawal::from_usdc(allocated)
-                            .ok_or("inherited distribution reserve exceeds cash representation")?;
-                        self.withdrawal_cash
-                            .map(|cash| {
-                                cash.raw()
-                                    .checked_sub(amount.raw())
-                                    .map(crate::Fixed::from_raw)
-                                    .ok_or("inherited distribution reserve overflows payout capacity")
-                            })
-                            .transpose()?
-                    } else {
-                        None
-                    };
-                // From `V90` staking keeps the total staked, which starts as the sum of the balances.
-                let staked_total = if self.protocol_version < ProtocolVersion::V90 && *version >= ProtocolVersion::V90 {
-                    self.staking
-                        .as_ref()
-                        .map(|_| self.staked_sum().ok_or("the staked balances overflow a total"))
-                        .transpose()?
-                } else {
-                    None
-                };
-                if let AdminCommand::ActivateCustodyFinality { legacy_deposits, .. } = cmd {
-                    self.lock_legacy_deposits(legacy_deposits)?;
-                }
-                // Markouts queued before `V11` carry no notional, so they would move no score, and they
-                // are in fill order rather than the due order `V11` keeps.
-                if self.protocol_version < ProtocolVersion::V11 && *version >= ProtocolVersion::V11 {
-                    while self.pop_markout().is_some() {}
-                }
-                // Quotes stored under earlier rules may come from outside the session open now.
-                if self.protocol_version < ProtocolVersion::V21 && *version >= ProtocolVersion::V21 {
-                    let now = self.now;
-                    let ids: Vec<MarketId> = self.markets.keys().copied().collect();
-                    for market_id in ids {
-                        self.markets.get_mut(&market_id).expect("listed").retain_session_quotes(now);
-                    }
-                }
-                if self.protocol_version < ProtocolVersion::V13 && *version >= ProtocolVersion::V13 {
-                    let widest = self.markets.values().map(|market| market.spec.price_rules.max_divergence_bps).max();
-                    if let Some(params) = self.params.as_mut() {
-                        params.share_divergence_triggers(widest.unwrap_or(0));
-                    }
-                }
-                // Payout capacity is the conserved cash whose principal is final; locked principal joins
-                // it when its receipt finalises.
-                if self.protocol_version < ProtocolVersion::V22 && *version >= ProtocolVersion::V22 {
-                    let unlocked = |cash: crate::Fixed, locked: crate::Fixed| cash - locked;
-                    self.withdrawal_cash = Some(
-                        unlocked(self.house_cash, self.unfinalised_house_deposits)
-                            + self
-                                .accounts
-                                .values()
-                                .map(|acct| unlocked(acct.balance, acct.unfinalised_deposits))
-                                .sum::<crate::Fixed>(),
-                    );
-                }
-                if self.protocol_version < ProtocolVersion::V27 && *version >= ProtocolVersion::V27 {
-                    self.discard_tree();
-                }
-                if self.protocol_version < ProtocolVersion::V35 && *version >= ProtocolVersion::V35 {
-                    self.record_launch_rates();
-                }
-                // Queue and pending leaves take their exit encodings, and the exit terms leaf joins.
-                if self.protocol_version < ProtocolVersion::V38 && *version >= ProtocolVersion::V38 {
-                    self.discard_tree();
-                }
-                // Open period results rehash under the V43 gross-loss encoding, so the cached
-                // tree's leaves cannot be trusted across the activation.
-                if self.protocol_version < ProtocolVersion::V43 && *version >= ProtocolVersion::V43 {
-                    self.discard_tree();
-                }
-                if let Some(cash) = distribution_cash {
-                    self.withdrawal_cash = Some(cash);
-                }
-                if let (Some(total), Some(staking)) = (staked_total, self.staking.as_mut()) {
-                    staking.staked_total = Some(total);
-                }
-                // The exit refunds pending deposits by id, which two live receipts at one id would
-                // alias: every duplicate above the finalised frontier resolves to its earliest live
-                // receipt, before the version this failure would refuse takes effect.
-                if self.protocol_version < ProtocolVersion::V38 && *version >= ProtocolVersion::V38 {
-                    self.reverse_duplicate_live_receipts(events)?;
-                }
-                // The lifetime count of introduced session keys becomes a refilling budget.
-                if self.protocol_version < ProtocolVersion::V42 && *version >= ProtocolVersion::V42 {
-                    self.start_introduction_budgets();
-                }
-                if self.protocol_version < ProtocolVersion::V46 && *version >= ProtocolVersion::V46 {
-                    self.bound_stress_floors(events);
-                }
-                // Each credited receipt still awaiting finality, and each held receipt, takes its exit
-                // leaf at the next root.
-                if self.protocol_version < ProtocolVersion::V77 && *version >= ProtocolVersion::V77 {
-                    self.touch_exit_receipts();
-                }
-                // Each pending and held deposit takes its record leaf at the next root.
-                if self.protocol_version < ProtocolVersion::V91 && *version >= ProtocolVersion::V91 {
-                    self.touch_deposit_records();
-                }
-                self.start_rule_sets(*version);
-                let starts_witness = self.protocol_version < ProtocolVersion::V116 && *version >= ProtocolVersion::V116;
-                // Before `V23` an activation applies in the command's dispatch, after its early phase has run.
-                let in_dispatch = self.protocol_version < ProtocolVersion::V23;
-                let counts_office = self.protocol_version < ProtocolVersion::V50 && *version >= ProtocolVersion::V50;
-                let inherits_office = self.protocol_version < ProtocolVersion::V83 && *version >= ProtocolVersion::V83;
-                let relays = (self.protocol_version < ProtocolVersion::V114 && *version >= ProtocolVersion::V114)
-                    .then_some(self.protocol_version);
-                self.set_protocol_version(*version);
-                // Rules before `V47` record no candidate, so one an election already seated is seated before
-                // any time counts.
-                if counts_office {
-                    self.settle_operator_candidate();
-                    self.start_time_in_office();
-                }
-                if inherits_office {
-                    self.inherit_time_in_office();
-                }
-                if let Some(from) = relays {
-                    self.activate_relayout(from);
-                }
-                if *version >= ProtocolVersion::V26 {
-                    self.hot_indexes = None;
-                    self.ensure_hot_indexes();
-                }
-                self.rebuild_closeout_index();
-                // From `V116` the leaves a step's witness is complete against, the accounts' counts walked one a unit.
-                if starts_witness {
-                    self.start_witness_leaves();
-                    // One that applies in the dispatch has no later early units to walk in, so it walks them all now.
-                    while in_dispatch && self.write_next_counts() {}
-                }
+                self.start_activation(*version);
             }
             AdminCommand::InitEmissions(schedule) => self.init_emissions(schedule)?,
             AdminCommand::InitStaking(config) => self.init_staking(config)?,
@@ -481,6 +315,19 @@ impl Engine {
             return Err("while rotation is on, only a passed vote changes this".into());
         }
         self.admin(&req.command, false, events)
+    }
+
+    /// Applies the admin command `cmd` carries: unsigned as the node sequences it, signed by the operator, or as a
+    /// passed vote applies it.
+    /// Error cases:
+    /// - any error case of `unsigned_admin`, `signed_admin` or `apply_proposal`
+    pub(crate) fn sequenced_admin(&mut self, cmd: &Command, events: &mut Events) -> Result<(), String> {
+        match cmd {
+            Command::Admin(cmd) => self.unsigned_admin(cmd, events),
+            Command::SignedAdmin(req) => self.signed_admin(req, events),
+            Command::ApplyProposal(voted) => self.apply_proposal(voted, events),
+            _ => unreachable!("only an admin command, signed or voted, applies as one"),
+        }
     }
 }
 

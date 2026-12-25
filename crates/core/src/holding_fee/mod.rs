@@ -209,7 +209,7 @@ impl Engine {
     }
 
     /// From `V55`, records the curve in force as the launch curve with the first parameters set under
-    /// it; its activation over parameters already set records it there (`start_hold_clocks`).
+    /// it; its activation over parameters already set records it there (`start_hold_curve`).
     pub(crate) fn record_launch_curve(&mut self) {
         if let (Some(params), None) = (&self.params, &self.operator_bounds.launch_curve)
             && self.protocol_version >= ProtocolVersion::V55
@@ -246,15 +246,10 @@ impl Engine {
         }
     }
 
-    /// Starts the holding-time fee when `version` activates `V55` over the log: a base cut below its
-    /// launch value earlier rises back to it, parameters that name no curve take the default one, the
-    /// curve in force becomes the launch curve, and each held position takes the open time `now - the
-    /// curve's last hold`.
-    pub(crate) fn start_hold_clocks(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V55 || version < ProtocolVersion::V55 {
-            return;
-        }
-        let now = self.hold_clock_time();
+    /// Starts the holding-time fee when an activation carries the log to `V55` over parameters set, which then walks
+    /// every account (`Engine::start_hold_clock`): a base cut below its launch value earlier rises back to it,
+    /// parameters that name no curve take the default one, and the curve in force becomes the launch curve.
+    pub(crate) fn start_hold_curve(&mut self) {
         let Some(params) = self.params.as_mut() else { return };
         // `V35`'s range let the base fall to half its launch value; from `V55` launch is its floor.
         if let Some(launch) = self.operator_bounds.launch {
@@ -264,18 +259,15 @@ impl Engine {
             params.profit_fee_curve = DEFAULT_PROFIT_FEE_CURVE.to_vec();
         }
         self.operator_bounds.launch_curve = Some(params.profit_fee_curve.clone());
-        let opened_at = now - last_hold(&params.profit_fee_curve);
-        self.ensure_hot_indexes();
-        let held: Vec<(MarketId, AccountId)> = self
-            .hot_indexes
-            .as_ref()
-            .expect("initialized")
-            .holders
-            .iter()
-            .flat_map(|(market, holders)| holders.iter().map(|account| (*market, *account)))
-            .collect();
-        for (market, account) in held {
-            self.accounts.get_mut(&account).expect("a holder is an account").opened_at.insert(market, opened_at);
+    }
+
+    /// Then each of `account`'s positions takes the open time `now - the curve's last hold`.
+    pub(crate) fn start_hold_clock(&mut self, account: AccountId) {
+        let curve = &self.params.as_ref().expect("the walk runs over parameters set").profit_fee_curve;
+        let opened_at = self.hold_clock_time() - last_hold(curve);
+        let held: Vec<MarketId> = self.accounts[&account].positions.keys().copied().collect();
+        for market in held {
+            self.accounts.get_mut(&account).expect("the walk takes an account").opened_at.insert(market, opened_at);
             self.record_position(account, market);
         }
     }

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::access::{AccessDeposit, AccessPolicy, EligibilityClass, HeldDeposit};
 use crate::account::Account;
+use crate::admin::activation::Migration;
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::{Award, AwardCap};
 use crate::benchmark::BenchmarkHistory;
@@ -280,6 +281,10 @@ pub struct Engine {
     /// command checks for close-out once its fills are done (`Engine::check_filled_accounts`).
     #[serde(skip)]
     pub(crate) filled_accounts: BTreeSet<AccountId>,
+    /// The activation under way in the command being applied, whose steps the phase it applies in runs
+    /// (`admin::activation`).
+    #[serde(skip)]
+    pub(crate) migration: Option<Migration>,
     /// The state tree as of the last root under `V9`, or what remains of it once a node has taken it.
     #[serde(skip)]
     pub(crate) tree: Tree,

@@ -203,12 +203,19 @@ impl Engine {
     }
 
     /// The command's own action: at once, or for an order, a fill, an admin command or a price before `V12` as a
-    /// walk; a passed change's own walk one member a unit before its action's (`Engine::apply_voted`).
+    /// walk; a passed change's own walk one member a unit before its action's (`Engine::apply_voted`); and an
+    /// activation that applies here, its migration's steps from the unit that starts it, then its outcome.
     fn dispatch(&mut self, run: &mut Run<'_>) -> Flow {
-        if let Some(flow) = self.voted_dispatch(run) {
-            return flow;
+        if self.migration.is_none() {
+            if let Some(flow) = self.voted_dispatch(run) {
+                return flow;
+            }
+            let flow = self.walk_phase(run, |engine, run| engine.dispatch_command(run));
+            if self.migration.is_none() {
+                return flow;
+            }
         }
-        self.walk_phase(run, |engine, run| engine.dispatch_command(run))
+        self.dispatch_activation(run)
     }
 
     /// A passed change's own walk, one member a unit (`Engine::apply_voted`), then the walks its action set off before
@@ -227,6 +234,10 @@ impl Engine {
             return Some(Flow::More);
         };
         run.program.locals.voted = None;
+        // An activation's outcome follows its migration's steps (`Engine::dispatch_activation`).
+        if self.migration.is_some() {
+            return Some(self.dispatch_activation(run));
+        }
         let Some(task) = self.admin_outcome(result, walks, true, &mut run.events) else { return Some(Flow::Next) };
         run.program.work.tasks.push(task);
         Some(self.walk_phase(run, |_, _| None))
@@ -269,11 +280,13 @@ impl Engine {
                 self.cancel_order(*account, *order_id, auth.as_ref(), events)
             }
             Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), events),
-            Command::Admin(cmd) => {
-                return self.admin_dispatch(|engine, events| engine.unsigned_admin(cmd, events), true, events);
-            }
-            Command::SignedAdmin(req) => {
-                return self.admin_dispatch(|engine, events| engine.signed_admin(req, events), true, events);
+            Command::Admin(_) | Command::SignedAdmin(_) => {
+                let (result, walks) = self.collecting_walks(|engine| engine.sequenced_admin(&run.cmd.cmd, events));
+                // An activation's outcome follows its migration's steps, which `dispatch` runs.
+                if self.migration.is_some() {
+                    return None;
+                }
+                return self.admin_outcome(result, walks, true, events);
             }
             Command::PassProposal(passed) => {
                 let pass = |engine: &mut Self, events: &mut Events| {

@@ -165,19 +165,14 @@ impl Engine {
         }
     }
 
-    /// When an activation carries the log from before `V63` to `version` at or past it, ends every
-    /// market's open interval: the activation command sampled under the earlier rules, and any rules
-    /// before `V58` did not check the moments a market's quotes aged out, so a lapse since the last grid
-    /// point may be unseen. A log that activated `V58` in the same stretch between two grid points
-    /// carries the same blind spot, so this ends them whatever the earlier version.
-    pub(crate) fn end_open_markout_intervals(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V63 || version < ProtocolVersion::V63 {
-            return;
-        }
-        let open: Vec<MarketId> =
-            self.markout_spreads.iter().filter(|(_, spread)| spread.last.is_some()).map(|(id, _)| *id).collect();
-        for id in open {
-            self.markout_spreads.get_mut(&id).expect("selected above").last = None;
+    /// When an activation carries the log from before `V63` to at or past it, which walks every market's markout
+    /// spread, ends `id`'s open interval: the activation command sampled under the earlier rules, and any rules before
+    /// `V58` did not check the moments a market's quotes aged out, so a lapse since the last grid point may be unseen.
+    /// A log that activated `V58` in the same stretch between two grid points carries the same blind spot, so this
+    /// ends them whatever the earlier version.
+    pub(crate) fn end_open_markout_interval(&mut self, id: MarketId) {
+        if self.markout_spreads[&id].last.is_some() {
+            self.markout_spreads.get_mut(&id).expect("the walk takes a market's spread").last = None;
         }
     }
 

@@ -249,22 +249,22 @@ impl Engine {
         Ok(())
     }
 
-    /// When `V46` activates: a floor above `MAX_OPERATOR_STRESS_FLOOR` drops to it, and every floor
-    /// in force starts its time to lapse from now, since no earlier rule recorded when it was set.
-    pub(crate) fn bound_stress_floors(&mut self, events: &mut Events) {
+    /// When `V46` activates, which walks every market holding a floor, then sets every level again: `market`'s floor,
+    /// above `MAX_OPERATOR_STRESS_FLOOR`, drops to it, and starts its time to lapse from now, since no earlier rule
+    /// recorded when it was set.
+    pub(crate) fn bound_stress_floor(&mut self, market: MarketId) {
         let now = self.now;
-        let held: Vec<MarketId> =
-            self.markets.iter().filter(|(_, market)| market.stress.floor > 0).map(|(id, _)| *id).collect();
-        for id in held {
-            let stress = &mut self.markets.get_mut(&id).expect("listed").stress;
-            stress.floor = stress.floor.min(MAX_OPERATOR_STRESS_FLOOR);
-            stress.floor_set_at = Some(now);
-        }
+        let stress = &mut self.markets.get_mut(&market).expect("the walk takes a listed market").stress;
+        stress.floor = stress.floor.min(MAX_OPERATOR_STRESS_FLOOR);
+        stress.floor_set_at = Some(now);
+    }
+
+    /// When `V46` activates, after every market's floor: the global floor likewise.
+    pub(crate) fn bound_global_stress_floor(&mut self) {
         if self.global_stress_floor > 0 {
             self.global_stress_floor = self.global_stress_floor.min(MAX_OPERATOR_STRESS_FLOOR);
-            self.operator_bounds.global_floor_set_at = Some(now);
+            self.operator_bounds.global_floor_set_at = Some(self.now);
         }
-        self.restress_all(events);
     }
 
     /// From `V46`: drops each floor whose `STRESS_FLOOR_LAPSE_MS` has run by the engine's time, leaving
@@ -296,16 +296,21 @@ impl Engine {
         self.restress_all(events);
     }
 
-    /// Recomputes every market's effective stress level after a floor or parameter change.
+    /// Recomputes every market's effective stress level after a floor or parameter change, in market order. A level
+    /// is set from the floors alone, so each market's reads the floors as they were before the first.
     pub(crate) fn restress_all(&mut self, events: &mut Events) {
+        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
+        ids.into_iter().for_each(|market_id| self.restress_market(market_id, events));
+    }
+
+    /// Recomputes `market_id`'s effective stress level, which needs parameters set.
+    pub(crate) fn restress_market(&mut self, market_id: MarketId, events: &mut Events) {
         let Some(params) = &self.params else { return };
         let max_level = params.stress_levels.len() - 1;
         // A knock-out market's floor reads its underlying's too, as the stress reading does.
-        let floors: Vec<_> = self.markets.keys().map(|id| (*id, self.floor_held_for(*id))).collect();
-        for (market_id, floor) in floors {
-            let market = self.markets.get_mut(&market_id).expect("listed");
-            set_stress_level(market_id, market, floor, max_level, events);
-        }
+        let floor = self.floor_held_for(market_id);
+        let market = self.markets.get_mut(&market_id).expect("listed");
+        set_stress_level(market_id, market, floor, max_level, events);
     }
 }
 

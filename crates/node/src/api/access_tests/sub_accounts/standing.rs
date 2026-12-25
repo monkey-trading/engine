@@ -204,7 +204,7 @@ async fn open_period(node: &Node) -> u64 {
 }
 
 /// `owner`'s signed order of `kind` for its account `account`, on that account's nonce, through the order route.
-async fn order_for(
+pub(in crate::api::access_tests) async fn order_for(
     node: &Node,
     owner: &SigningKey,
     account: AccountId,
@@ -232,7 +232,7 @@ async fn order_for(
 }
 
 /// `owner`'s market order for `account` quoted at `quoted`, which must fill; the fill.
-async fn fill_for(
+pub(in crate::api::access_tests) async fn fill_for(
     node: &Node,
     owner: &SigningKey,
     account: AccountId,

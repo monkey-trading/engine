@@ -10,7 +10,12 @@
 //!    next boot, at the next seq of each log. Activation is one-way: a build that predates the version
 //!    cannot read a log that activated it, so a rollback needs a fresh log.
 //! 2. Gate each changed rule on `self.protocol_version >= ProtocolVersion::Vn`, and leave the
-//!    earlier path as it is.
+//!    earlier path as it is. Write what the activation migrates as resumable phases: a walk over
+//!    accounts, positions, orders, markets, receipts or any other population takes one member a
+//!    unit, from a cursor its migration holds (a step of `admin::activation`'s `MigrationStep`, in
+//!    its place in their order) or that the new version's root commits. It carries a sum in the
+//!    migration, never collecting the whole population first, so a micro-step stays bounded however
+//!    populated the log is when the version activates.
 //! 3. Keep the roots of earlier versions. Before `V9` the root hashes the engine's encoding, so
 //!    skip new engine state from serialization while it holds its default (`skip_serializing_if`).
 //!    From `V9` the root hashes the state tree's leaves (`merkle`): the leaf encodings name every

@@ -30,6 +30,8 @@ mod closeouts;
 mod closes;
 #[path = "mass_events_benchmark/corporate.rs"]
 mod corporate;
+#[path = "mass_events_benchmark/migrations.rs"]
+mod migrations;
 #[path = "mass_events_benchmark/protocol.rs"]
 mod protocol;
 

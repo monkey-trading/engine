@@ -9,6 +9,7 @@ use crate::market::MarketSpec;
 use crate::merkle::Relaid;
 use crate::params::{MAX_RATE_BPS, ProtocolParams};
 use crate::protocol::ProtocolVersion;
+use crate::types::MarketId;
 
 /// Checks `spec` is in range and within the bounds `launch` sets: a market's first spec, with no launch
 /// spec before it, takes any in-range one and becomes its launch spec.
@@ -118,20 +119,16 @@ impl Engine {
         }
     }
 
-    /// On an activation carrying the log to `V97` from before it: takes each listed market's guaranteed-stop
-    /// spec, where it names one, as its launch spec.
-    pub(crate) fn start_guaranteed_stops(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V97 || version < ProtocolVersion::V97 {
-            return;
-        }
-        for (id, market) in self.markets.iter() {
-            let launch = self
-                .operator_bounds
-                .launch_bands
-                .get_mut(id)
-                .expect("V52's activation records every market listed then, and each first listing after it");
-            launch.guaranteed_stop = market.spec.guaranteed_stop;
-        }
+    /// On an activation carrying the log to `V97` from before it, which walks every listed market: takes market `id`'s
+    /// guaranteed-stop spec, where it names one, as its launch spec.
+    pub(crate) fn start_guaranteed_stop(&mut self, id: MarketId) {
+        let spec = self.markets[&id].spec.guaranteed_stop;
+        let launch = self
+            .operator_bounds
+            .launch_bands
+            .get_mut(&id)
+            .expect("V52's activation records every market listed then, and each first listing after it");
+        launch.guaranteed_stop = spec;
     }
 
     /// Checks a notice's guaranteed-stop spec, if it names one, against the market's `launch` bands.

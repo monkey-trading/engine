@@ -258,11 +258,6 @@ impl Engine {
         &self.staked
     }
 
-    /// The sum of every account's staked MONKEY, or `None` past `u128::MAX`.
-    pub(crate) fn staked_sum(&self) -> Option<TokenUnits> {
-        self.staked.values().try_fold(0u128, |total, staked| total.checked_add(staked.0)).map(TokenUnits)
-    }
-
     /// `account`'s cumulative USDC distribution in base units.
     pub fn distribution(&self, account: AccountId) -> UsdcUnits {
         self.distributions.get(&account).copied().unwrap_or_default()

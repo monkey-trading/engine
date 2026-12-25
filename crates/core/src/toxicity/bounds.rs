@@ -64,58 +64,51 @@ impl Engine {
         self.check_ceilings_cover(&converted, ProtocolVersion::V54, version)
     }
 
-    /// Starts the score when an activation carries the log from before `V54` to `version` at or past
-    /// it: drops every queued markout, clears every account's `V11` score, so every account starts
-    /// neutral with its account leaf in the encoding it had with no score, gives parameters already
-    /// set the form `V54` takes (`ProtocolParams::convert_to_score`), whose score tiers become the
-    /// tiers the operator's bounds are measured from, and gives every listing that names no markout
-    /// floor its asset class's default.
-    pub(crate) fn start_toxicity_score(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V54 || version < ProtocolVersion::V54 {
-            return;
+    /// Starts the score when an activation carries the log from before `V54` to at or past it, which drops every
+    /// queued markout (nothing indexed them for matching: the index holds only `V54` markouts) and walks every
+    /// listed market and every account first: gives listing `id`, if it names no markout floor, its asset class's
+    /// default.
+    pub(crate) fn floor_markouts(&mut self, id: MarketId) {
+        if self.markets[&id].spec.markout_floor_bps.is_none() {
+            self.markets.get_mut(&id).expect("the walk takes a listed market").spec.convert_to_floored();
         }
-        // Nothing indexed them for matching: the index holds only `V54` markouts.
-        while self.pop_markout().is_some() {}
-        let unfloored: Vec<MarketId> = self
-            .markets
-            .iter()
-            .filter(|(_, market)| market.spec.markout_floor_bps.is_none())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in unfloored {
-            self.markets.get_mut(&id).expect("selected above").spec.convert_to_floored();
-        }
-        let scored: Vec<AccountId> = self
-            .accounts
-            .iter()
-            .filter(|(_, acct)| {
-                acct.toxicity_bps != 0 || !acct.toxicity_fraction.is_zero() || !acct.toxicity_history.is_zero()
-            })
-            .map(|(account, _)| *account)
-            .collect();
-        for account in scored {
-            let acct = self.accounts.get_mut(&account).expect("selected above");
+    }
+
+    /// Then clears `account`'s `V11` score, so every account starts neutral with its account leaf in the encoding it
+    /// had with no score.
+    pub(crate) fn clear_toxicity(&mut self, account: AccountId) {
+        let acct = &self.accounts[&account];
+        if acct.toxicity_bps != 0 || !acct.toxicity_fraction.is_zero() || !acct.toxicity_history.is_zero() {
+            let acct = self.accounts.get_mut(&account).expect("the walk takes an account");
             (acct.toxicity_bps, acct.toxicity_fraction, acct.toxicity_history) = (0, Fixed::ZERO, Fixed::ZERO);
         }
+    }
+
+    /// Last, gives parameters already set the form `V54` takes (`ProtocolParams::convert_to_score`), whose score
+    /// tiers become the tiers the operator's bounds are measured from.
+    pub(crate) fn start_score_tiers(&mut self) {
         if let Some(params) = self.params.as_mut() {
             params.convert_to_score();
             self.operator_bounds.launch_score_tiers = Some(params.toxicity.score_tiers.clone());
         }
     }
 
-    /// When an activation carries the log from before `V58` to `version` at or past it, gives each
-    /// listing an adoption binds for a market not yet listed, applied or pending, that names no
-    /// markout floor its asset class's default, as `V54`'s activation gives a listed market's: from
-    /// `V54` a first listing names one, and it must be the listing its adoption bound.
-    pub(crate) fn floor_bound_listings(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V58 || version < ProtocolVersion::V58 {
-            return;
-        }
+    /// When an activation carries the log from before `V58` to at or past it, which walks the listings ceiling
+    /// adoptions bind, one a unit, and then the pending adoption's: gives the listing bound for market `id`, if it
+    /// names no markout floor, its asset class's default, as `V54`'s activation gives a listed market's: from `V54` a
+    /// first listing names one, and it must be the listing its adoption bound.
+    pub(crate) fn floor_bound_listing(&mut self, id: MarketId) {
+        let spec = self.operator_bounds.proposed_listings.get_mut(&id).expect("the walk takes a bound listing");
+        spec.convert_to_floored();
+    }
+
+    /// Then the listing a pending adoption binds for a market not yet listed likewise.
+    pub(crate) fn floor_pending_listing(&mut self) {
         let listed = |id: MarketId| self.markets.contains_key(&id);
-        let pending = self.pending_ceiling.as_mut().filter(|pending| !listed(pending.market));
-        for spec in self.operator_bounds.proposed_listings.values_mut().chain(pending.and_then(|p| p.listing.as_mut()))
+        if let Some(listing) =
+            self.pending_ceiling.as_mut().filter(|pending| !listed(pending.market)).and_then(|p| p.listing.as_mut())
         {
-            spec.convert_to_floored();
+            listing.convert_to_floored();
         }
     }
 
