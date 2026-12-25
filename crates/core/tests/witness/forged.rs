@@ -104,6 +104,127 @@ fn a_position_written_at_a_note_holdings_leaf_is_refused() {
     );
 }
 
+/// A witness of a state before `V116` is refused by its version, whatever else it gives.
+#[test]
+fn a_witness_of_a_state_before_v116_is_refused_by_its_version() {
+    let (mut h, _) = family_session(ProtocolVersion::LATEST);
+    let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
+    let (header, engine, part) = sections(&honest);
+    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let mut forged = engine.clone();
+    forged["protocol_version"] = json!("v112");
+    assert_eq!(
+        joined(&header, &forged, &part).step(&input).err(),
+        Some(WitnessError::Version("V112".to_owned())),
+        "a state under V112"
+    );
+}
+
+/// Where an account trails a market, a witness that leaves the market's peaks out cannot decide them.
+#[test]
+fn a_witness_that_leaves_out_the_peaks_of_a_trailed_market_is_undecided() {
+    let (mut h, owner) = family_session(ProtocolVersion::LATEST);
+    open_with(&mut h, &Client::new(1), BTC, Side::Sell, "0.02", "99000", trailing(None, Some(100)));
+    assert!(h.engine.accounts()[&owner].levels[&BTC].trail.is_some(), "the owner trails BTC");
+    let (honest, outcome, input) = next_tick(&mut h, [vec![Listed::Account(owner)], Vec::new()]);
+    let (header, engine, part) = sections(&honest);
+    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let peaks = header["given"]["peaks"].as_array().expect("the witness lists peaks").clone();
+    assert!(peaks.contains(&json!(BTC)), "the witness gives BTC's peaks: {peaks:?}");
+    // The market's peaks are emptied in the encoding too, so only the account's trail says they are needed.
+    let mut forged = engine.clone();
+    forged["markets"]["1"]["trail_peaks"] = json!({});
+    let mut left_out = header.clone();
+    left_out["given"]["peaks"] = json!(peaks.into_iter().filter(|id| *id != json!(BTC)).collect::<Vec<_>>());
+    assert_eq!(
+        joined(&left_out, &forged, &part).step(&input).err(),
+        Some(WitnessError::Undecided(engine_core::merkle::trail_peaks_key(BTC))),
+        "a trailed market with its peaks left out"
+    );
+    // Left out of the witness but held in the encoding, the peaks are refused as both given and left out.
+    let mut held = header.clone();
+    held["given"]["peaks"] = left_out["given"]["peaks"].clone();
+    assert!(matches!(joined(&held, &engine, &part).step(&input).err(), Some(WitnessError::Malformed(_))));
+}
+
+/// A price unit that reads a market's trailing-stop peaks which the witness leaves out ends with the panic
+/// `Missing::Peaks`, so no claim is reached that the whole engine would not reach.
+#[test]
+fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
+    use engine_core::witness::Missing;
+    let (mut h, _, _) = funded_at(ProtocolVersion::LATEST);
+    h.advance(1_000);
+    h.price(BTC, "100500");
+    let (mut ended, mut units) = (0, 0);
+    let proved = prove_log(&h.log, |unit| {
+        let (mut header, engine, part) = sections(unit.witness);
+        let Some(peaks) = header["given"]["peaks"].as_array().cloned() else { return };
+        if !peaks.contains(&json!(BTC)) {
+            return;
+        }
+        units += 1;
+        header["given"]["peaks"] = json!(peaks.into_iter().filter(|id| *id != json!(BTC)).collect::<Vec<_>>());
+        let forged = joined(&header, &engine, &part);
+        match catch_unwind(AssertUnwindSafe(|| forged.step(unit.input))) {
+            Err(payload) => {
+                assert_eq!(payload.downcast_ref::<Missing>(), Some(&Missing::Peaks(BTC)), "the panic's payload");
+                ended += 1;
+            }
+            Ok(Ok(outcome)) => assert_eq!(outcome.claim, unit.outcome.claim, "a unit that reads no peaks"),
+            Ok(Err(refused)) => panic!("a refusal where the step should run or end: {refused}"),
+        }
+    });
+    assert!(proved.sparse > 0 && units > 0, "{proved:?}, {units} units gave BTC's peaks");
+    assert!(ended > 0, "no price unit read the peaks the witness left out ({units} units)");
+}
+
+/// A catch-up that reads every pending corporate action, given a witness with one dropped, is refused as incomplete.
+#[test]
+fn a_witness_missing_a_corporate_action_is_refused_by_the_unit_that_reads_them_all() {
+    use engine_core::corporate::{Adjustment, CorporateAction};
+    let (mut h, _, _) = funded_at(ProtocolVersion::LATEST);
+    let at = h.ts;
+    h.price(common::AAPL, "200");
+    assert!(h.engine.markets()[&common::AAPL].mark.is_some(), "AAPL has a mark at {at}");
+    // A close on a Monday to Thursday at least four days on, and the next day's open.
+    use chrono::{Datelike, Weekday};
+    let mut day = chrono::DateTime::from_timestamp_millis(at).unwrap().date_naive() + chrono::Days::new(4);
+    while matches!(day.weekday(), Weekday::Sat | Weekday::Sun | Weekday::Fri) {
+        day = day + chrono::Days::new(1);
+    }
+    let next = day + chrono::Days::new(1);
+    let close = common::ny(day.year(), day.month(), day.day(), 16, 0);
+    let open = common::ny(next.year(), next.month(), next.day(), 9, 30);
+    let action = |id: &str| CorporateAction {
+        id: id.into(),
+        market: common::AAPL,
+        previous_close: close,
+        ex_open: open,
+        adjustment: Adjustment::Dividend { gross_per_unit: common::f("0.1"), withholding_rate: common::f("0") },
+    };
+    let events = h.operate(AdminCommand::ScheduleCorporateAction(action("a")));
+    assert!(events.contains(&Event::AdminApplied), "scheduled from {at}: {events:?}");
+    h.advance_to(open + 1_000);
+    h.cmd(engine_core::command::Command::Tick);
+    let mut refused = 0;
+    prove_log(&h.log, |unit| {
+        for path in unit.witness.members() {
+            if path.first().map(String::as_str) != Some("corporate_actions") {
+                continue;
+            }
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let Some(pruned) = unit.witness.without(&path) else { continue };
+            if let Ok(Err(WitnessError::Incomplete(collection))) =
+                catch_unwind(AssertUnwindSafe(|| pruned.step(unit.input)))
+            {
+                assert_eq!(collection, "corporate_actions");
+                refused += 1;
+            }
+        }
+    });
+    assert!(refused > 0, "no unit refused a witness with a corporate action dropped");
+}
+
 // ── Helpers ──
 
 /// The honest witness of a `Tick` after `h`'s log for `lists`, with what its first unit gives and its input.

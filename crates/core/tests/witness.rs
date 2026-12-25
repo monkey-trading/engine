@@ -169,14 +169,15 @@ fn a_witness_missing_any_member_it_gives_is_refused_or_reaches_the_same_claim() 
 #[test]
 fn v116s_activation_counts_one_account_a_unit_and_refuses_each_from_a_witness() {
     let (mut h, _) = family_session(ProtocolVersion::V115);
-    let counted = h.engine.accounts().len();
+    let counted = h.engine.accounts().keys().filter(|account| !h.engine.account_counts(**account).is_zero()).count();
+    assert!(counted >= 2, "the session holds accounts with orders, markouts or bets: {counted}");
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V116 });
     h.price(BTC, "100000");
     let proved = prove_log(&h.log, |_| {});
     // One unit an account with orders, markouts or bets, and the one that finds none is left; the price after it
     // runs from its witness.
     let walked = proved.activation;
-    assert!(walked >= 2 && walked <= counted as u64 + 1, "{walked} walk units for {counted} accounts: {proved:?}");
+    assert_eq!(walked, counted as u64 + 1, "{walked} walk units for {counted} accounts with counts: {proved:?}");
     assert!(proved.sparse > 0, "{proved:?}");
 }
 
