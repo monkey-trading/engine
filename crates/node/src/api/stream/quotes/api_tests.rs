@@ -3,7 +3,6 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine_core::Fixed;
 use engine_core::command::{Command, OrderKind, OrderRequest};
@@ -21,7 +20,9 @@ use super::tests::TRADER;
 use super::*;
 use crate::api::signing_tests::{parse, state};
 use crate::api::{Signing, router};
+use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
+use crate::sequencer::genesis_commands;
 use crate::tee::EnclaveKey;
 use crate::test_support::{TestSequencer, deposit, dev_config, scratch_dir, trusted};
 
@@ -35,9 +36,12 @@ const QUERY: &str = "signed=1&challenge=8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signed_connection_streams_verified_quotes_that_fill_at_their_price_until_the_index_moves() {
     let dir = scratch_dir("quotes-api");
-    let node = TestSequencer::start_legacy(&dir, 1024);
+    // Sequenced time stands still while the runner works, so a quote ages only when the test moves the clock on:
+    // BTC-USD counts a quote for 1,000 ms, less than a loaded runner can take to reach the first order.
+    let clock = Arc::new(TestClock::at(crate::clock::now_ms()));
+    let node = TestSequencer::start_legacy_at(&dir, 1024, clock.clone(), genesis_commands(&dev_config().genesis));
     node.submit(deposit(50_000_000, "dep")).await;
-    node.submit(live_prices(100_000)).await;
+    node.submit(live_prices(clock.as_ref(), 100_000)).await;
     let cfg = dev_config();
     let mut app = state(&node, &dir, &cfg.api);
     let vault = cfg.custody.vault.parse().unwrap();
@@ -80,7 +84,8 @@ async fn a_signed_connection_streams_verified_quotes_that_fill_at_their_price_un
     assert!(after["close"]["price"].is_string());
 
     // The index moves: the new quote arrives, and the old price with no slippage allowed is declined.
-    node.submit(live_prices(101_000)).await;
+    clock.advance(Duration::from_millis(1));
+    node.submit(live_prices(clock.as_ref(), 101_000)).await;
     let moved = next_quote(&mut ws, &mut verifier).await;
     assert_eq!(moved["mark"], "101000");
     let events = node.submit(order(Side::Buy, Fixed::ONE, price, 0)).await;
@@ -99,7 +104,7 @@ async fn an_unsigned_connection_cannot_subscribe_to_quotes() {
     let dir = scratch_dir("quotes-unsigned");
     let node = TestSequencer::start_legacy(&dir, 1024);
     node.submit(deposit(1_000_000, "dep")).await;
-    node.submit(live_prices(100_000)).await;
+    node.submit(live_prices(&crate::clock::SystemClock, 100_000)).await;
     let cfg = dev_config();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -107,7 +112,7 @@ async fn an_unsigned_connection_cannot_subscribe_to_quotes() {
     tokio::spawn(async move { axum::serve(listener, service).await });
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/stream")).await.unwrap();
     ws.send(WsMessage::text(format!(r#"{{"op":"quotes","account":"{TRADER}","markets":[1]}}"#))).await.unwrap();
-    node.submit(live_prices(101_000)).await;
+    node.submit(live_prices(&crate::clock::SystemClock, 101_000)).await;
     // Only the public log's messages come back.
     while let Ok(Some(Ok(WsMessage::Text(text)))) = timeout(Duration::from_millis(500), ws.next()).await {
         assert!(!text.contains(r#""type":"quote""#), "{text}");
@@ -132,9 +137,9 @@ async fn next_quote(ws: &mut Ws, verifier: &mut FrameVerifier) -> serde_json::Va
     }
 }
 
-/// Two venues at `mid`, stamped now.
-fn live_prices(mid: i64) -> Command {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+/// Two venues at `mid`, stamped at `clock`'s time, the sequencer's.
+fn live_prices(clock: &dyn Clock, mid: i64) -> Command {
+    let now = clock.now_ms();
     let quotes = ["a", "b"]
         .map(|source| SourceQuote { source: source.into(), mid: Fixed::from_int(mid), ts: now, contract: None })
         .to_vec();
