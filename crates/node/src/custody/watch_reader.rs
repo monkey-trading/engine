@@ -19,13 +19,14 @@ use crate::handover::assigned::call;
 use crate::log_heads::{Head, pq};
 use crate::standby_key::chain::AgreedBlock;
 
-// The vault's getters, as `contracts/src/Vault.sol` declares them.
+// The vault's getters, as `contracts/src/Vault.sol` declares them, and its checkpoint store's root of a seq, as
+// `contracts/src/CheckpointStore.sol` declares it.
 sol! {
     function checkpointSigner() external view returns (address);
     function hasCheckpoint() external view returns (bool);
     function latestSeq() external view returns (uint64);
-    function latestRoot() external view returns (bytes32);
     function signerAtEpoch(uint64 epoch) external view returns (address);
+    function checkpointRoots(uint64 seq) external view returns (bytes32);
 }
 
 /// What one agreed block shows of the vault and the log heads.
@@ -38,7 +39,8 @@ pub(crate) struct Observed {
     /// The vault's checkpoint signer and its epoch.
     pub signer: AccountId,
     pub epoch: u64,
-    /// The vault's latest checkpoint, `(seq, root)`.
+    /// The vault's latest checkpoint, `(seq, root)`; `None` too where the block's reads straddle the posting of
+    /// `seq` (`WatchReader::observe`).
     pub latest: Option<(u64, B256)>,
     /// The newest head the LogHeads contract holds for the epoch, `(seq, link)`.
     pub head: Option<(u64, B256)>,
@@ -68,7 +70,11 @@ impl WatchReader<VaultRpc> {
 }
 
 impl<R: VaultReader + Send + Sync> WatchReader<R> {
-    /// The vault and log heads at the latest block a strict majority agrees on.
+    /// The vault and log heads at the latest block a strict majority agrees on. The latest checkpoint's root is
+    /// the store's record at the latest seq, not the vault's `latestRoot`: a node may answer calls at its newest block
+    /// from its live state, as Anvil does, so two reads at one block can see two states, and the vault's two getters
+    /// then name two checkpoints. A posted seq's record never changes, so the record read gives that seq's own root
+    /// whatever state it sees, and none, read before the seq was posted, shows no latest checkpoint.
     /// Error cases:
     /// - the providers serve another chain or hold no vault, or have no quorum on the block, the head or a
     ///   call
@@ -88,8 +94,9 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
         let latest = match has {
             true => {
                 let seq = call(&block, "watch_latest_seq", self.vault, latestSeqCall {}).await?;
-                let root = call(&block, "watch_latest_root", self.vault, latestRootCall {}).await?;
-                Some((seq, root))
+                let store = crate::checkpoints::store::address(AccountId(self.vault.0.0));
+                let root = call(&block, "watch_latest_root", store, checkpointRootsCall { seq }).await?;
+                (!root.is_zero()).then_some((seq, root))
             }
             false => None,
         };
