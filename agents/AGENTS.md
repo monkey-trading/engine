@@ -861,7 +861,7 @@ an index: load only the rule whose hint matches the current action.
   the latest checkpoint the vault accepted, drops the unsigned tail, and exits for a `--new-key`
   start, which serves only its attestation until the timelock installs the registered enclave; from `V112` a cut that
   drops commands, the standby's here or that start's to the vault's checkpoint (`node::keys::cut_to_finalized_anchor`),
-  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`; a record that cannot be read stops a start under Critical `rollback_record_unreadable`), which that start
+  keeps its rollback beside the log before it runs (`rollback.json`, `standby/cut/record.rs`; a record that cannot be read stops a start under Critical `rollback_record_unreadable`, and a log whose tip another key signed, after a strike that left the vault no checkpoint, stops it under Critical `takeover_without_checkpoint`, a start on an empty log after such a strike dropping the custody cursors), which that start
   checks against the log and records before any other command, or on a log before `V112` right after the activation
   (`Sequencer::resume_kept_rollback`, `node/required.rs`, Warning `rollback_record_refused` for one that does not
   stand) and a later start removes; a record the log records, one a later rollback in the log replaces, and one that

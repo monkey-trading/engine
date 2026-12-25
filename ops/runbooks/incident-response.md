@@ -489,6 +489,36 @@ and MONKEY mints. A strike that falls in neither case retires nothing and pauses
    resumes in the same way. Withdrawals stay paused
    for that delay, so start it at once, and weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
+   A strike can leave the vault no checkpoint. This happens when every checkpoint the vault held was
+   inside its challenge window, as in the first hour after launch. Check whether the vault holds
+   one:
+
+   ```shell
+   cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC
+   ```
+
+   The command prints `false` when the strike left none. No copy of the log can then be cut back to
+   a checkpoint. Each promoted member refuses its start with `promotion_start_refused`, and the next
+   enclave's start refuses the struck log with `takeover_without_checkpoint`.
+
+   Recovery takes a new log under a new release. A new log cannot run the genesis again once its
+   start times have passed. The carried genesis refuses a past `[genesis.staking]` start, and the
+   staking setup refuses a start behind the sequenced time.
+
+   Build a release whose genesis names new start times. Have the timelock approve it and install the
+   next enclave, then start that enclave on an empty log directory. The start drops the custody
+   cursors the old log left, and the trading server credits every deposit again from the vault.
+
+   A carried genesis keeps the emission schedule it carries, so MONKEY emissions go on. A log with
+   no carried genesis cannot record its emission schedule again: the minter's start is fixed, and
+   the engine refuses a start behind the sequenced time. Its MONKEY emissions then stop until a new
+   minter is deployed, as [Deploy and rollback](deploy-and-rollback.md) describes for a new minter.
+
+   That takes the timelock's delay, three days at launch, while withdrawals stay paused and the exit
+   period runs. Weigh it against [Checkpoints cannot resume](#checkpoints-cannot-resume). Tell users
+   that the trades made before the strike are lost. No payment was made against them, because every
+   checkpoint was inside its window.
+
 5. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints stay paused
    until a checkpoint of a later signer epoch has passed its challenge window, 60 minutes at launch. Nothing else
    lifts the pause. The trading server reissues the unpaid withdrawal authorisations under the new epoch, and a
