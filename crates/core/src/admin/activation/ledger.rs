@@ -3,8 +3,6 @@
 //! `V35`'s launch rates, `V38`'s duplicate receipts, `V42`'s introduction budgets, `V46`'s bounded stress floors, and
 //! the leaves `V77` and `V91` write for each receipt and deposit awaiting finality or screening.
 
-use std::ops::Bound;
-
 use crate::admin::activation::{Member, Migration, MigrationStep, StepFlow};
 use crate::engine::Engine;
 use crate::event::Events;
@@ -66,10 +64,7 @@ impl Engine {
             // Each credited receipt still awaiting finality, and each held receipt, takes its exit leaf at the next
             // root, and from `V91` each pending and held deposit its record leaf: each is recorded as changed.
             S::ExitCredits if crossed(ProtocolVersion::V77) => {
-                self.ensure_hot_indexes();
-                let unfinalised = &self.hot_indexes.as_ref().expect("indexes initialised").pending_deposits;
-                let after = migration.reference().map_or(Bound::Unbounded, Bound::Excluded);
-                let Some(reference) = unfinalised.range::<String, _>((after, Bound::Unbounded)).next().cloned() else {
+                let Some(reference) = self.coverage_now().pending.next_after(migration.reference()).cloned() else {
                     return StepFlow::Next;
                 };
                 self.deposits.get_mut(&reference);
@@ -150,10 +145,10 @@ impl Engine {
     /// this failure would refuse takes effect. A unit reverses one duplicate, or passes an id holding none; the walk's
     /// member is the last id passed, so an id with a duplicate left is taken again, as a reversal leaves the index.
     fn duplicate_receipts(&mut self, migration: &mut Migration, events: &mut Events) -> StepFlow {
-        self.ensure_hot_indexes();
-        let by_id = &self.hot_indexes.as_ref().expect("indexes initialised").above_frontier_by_id;
-        let after = migration.id().map_or(Bound::Unbounded, Bound::Excluded);
-        let Some((id, references)) = by_id.range((after, Bound::Unbounded)).next() else { return StepFlow::Next };
+        let after = migration.id();
+        let Some((id, references)) = self.coverage_now().by_id.next_after(after.as_ref()) else {
+            return StepFlow::Next;
+        };
         let (id, references): (u64, Vec<String>) = (*id, references.iter().cloned().collect());
         if references.len() < 2 {
             migration.member = Some(Member::Id(id));
@@ -164,13 +159,7 @@ impl Engine {
             return StepFlow::Refused(reason);
         }
         // A reversal takes its receipt out of the live receipts above the frontier, so the walk moves on.
-        let left = self
-            .hot_indexes
-            .as_ref()
-            .expect("indexes initialised")
-            .above_frontier_by_id
-            .get(&id)
-            .map_or(0, |at| at.len());
+        let left = self.coverage_now().by_id.get(&id).map_or(0, |at| at.len());
         assert!(left < held, "a reversed receipt leaves the index at its id");
         StepFlow::More
     }

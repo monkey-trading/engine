@@ -28,8 +28,8 @@ patterns() {
     # Accounts and their access, custody, staking and emissions, the operator and governance, benchmark rates and
     # corporate actions, and the house's loss, stress and solvency.
     custody)
-      echo "access auth eip712* session_keys* screening_decisions sub_accounts deposit_* withdrawal_* exit staking*
-        emissions* operator* rogue_operator election_order daily_turns short_turns parameter_votes *notice*
+      echo "access auth eip712* session_keys* screening_decisions sub_accounts custody_indexes deposit_* withdrawal_* exit
+        staking* emissions* operator* rogue_operator election_order daily_turns short_turns parameter_votes *notice*
         benchmark* bounty_awards senior_notes rollover_bounds price_rule_bounds corporate_* house_loss* stress*
         solvency" ;;
     *) echo "unknown group '$1': one of $groups" >&2; exit 2 ;;

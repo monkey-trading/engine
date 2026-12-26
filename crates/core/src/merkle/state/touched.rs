@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use alloy_primitives::B256;
 
+use crate::custody_indexes::CustodyTouched;
 use crate::merkle::Relaid;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -66,6 +67,8 @@ pub(crate) struct Touched {
     pub(crate) corporate_holdings: BTreeSet<(String, AccountId)>,
     pub(crate) note_holdings: BTreeSet<AccountId>,
     pub(crate) note_queue: BTreeSet<u64>,
+    /// From `V119`, the committed custody indexes' keys.
+    pub(crate) custody: CustodyTouched,
     pub(crate) changed: Changed,
 }
 
@@ -89,6 +92,10 @@ impl crate::engine::Engine {
 impl crate::engine::Engine {
     /// The keys of everything changed since the last root, clearing the record.
     pub(super) fn take_touched(&mut self) -> Touched {
+        // Before `V119` the receipt coverage is derived, and no root commits what it records.
+        if let Some(indexes) = &mut self.hot_indexes {
+            indexes.coverage.forget_touched();
+        }
         Touched {
             accounts: self.accounts.take_touched(),
             markets: self.markets.take_touched(),
@@ -120,6 +127,7 @@ impl crate::engine::Engine {
             pending: self.pending_deposits.take_touched(),
             note_holdings: self.notes.as_mut().map(|notes| notes.holdings.take_touched()).unwrap_or_default(),
             note_queue: self.notes.as_mut().map(|notes| notes.queue.take_touched()).unwrap_or_default(),
+            custody: self.custody_indexes.as_mut().map(|custody| custody.take_touched()).unwrap_or_default(),
             changed: std::mem::take(&mut self.changed),
         }
     }
@@ -157,6 +165,7 @@ impl crate::engine::Engine {
             + self.held_deposits.touched_len()
             + self.pending_deposits.touched_len()
             + self.notes.as_ref().map_or(0, |notes| notes.holdings.touched_len() + notes.queue.touched_len())
+            + self.custody_indexes.as_ref().map_or(0, |custody| custody.touched_len())
             + self.changed.markouts.len()
             + self.changed.positions.len()
             + self.changed.orders.len()
@@ -211,6 +220,7 @@ impl crate::engine::Engine {
                 .map(|notes| notes.holdings.keys().copied().collect())
                 .unwrap_or_default(),
             note_queue: self.notes.as_ref().map(|notes| notes.queue.keys().copied().collect()).unwrap_or_default(),
+            custody: self.custody_indexes.as_ref().map(|custody| custody.every_key()).unwrap_or_default(),
             changed: Changed {
                 // A place a micro-step's witness left empty is no leaf it gives (`witness`).
                 markouts: (*self.markouts)
@@ -268,6 +278,7 @@ impl Touched {
             corporate_holdings,
             note_holdings,
             note_queue,
+            custody,
             changed: Changed { markouts, positions, orders, relaid, counts, peaks },
         } = other;
         self.eligibility.extend(eligibility);
@@ -300,6 +311,7 @@ impl Touched {
         self.corporate_holdings.extend(corporate_holdings);
         self.note_holdings.extend(note_holdings);
         self.note_queue.extend(note_queue);
+        self.custody.absorb(custody);
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
@@ -349,6 +361,8 @@ impl crate::engine::Engine {
             }
             None => Default::default(),
         };
+        let custody =
+            self.custody_indexes.as_mut().map(|custody| custody.take_touched_part(&mut left)).unwrap_or_default();
         let markouts = take_first(&mut self.changed.markouts, &mut left);
         let orders = take_first(&mut self.changed.orders, &mut left);
         let counts = take_first(&mut self.changed.counts, &mut left);
@@ -384,6 +398,7 @@ impl crate::engine::Engine {
             corporate_holdings,
             note_holdings,
             note_queue,
+            custody,
             markets: BTreeSet::new(),
             changed: Changed { markouts, positions, orders, relaid: BTreeSet::new(), counts, peaks },
         }
@@ -423,6 +438,7 @@ impl crate::engine::Engine {
             corporate_holdings,
             note_holdings,
             note_queue,
+            custody,
             changed: Changed { markouts, positions, orders, relaid, counts, peaks },
         } = touched;
         self.eligibility.touched_mut().extend(eligibility);
@@ -457,6 +473,9 @@ impl crate::engine::Engine {
             notes.holdings.touched_mut().extend(note_holdings);
             notes.queue.touched_mut().extend(note_queue);
         }
+        if let Some(indexes) = &mut self.custody_indexes {
+            indexes.record_touched(custody);
+        }
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
@@ -467,7 +486,7 @@ impl crate::engine::Engine {
 }
 
 /// The first `left` keys of `set`, or all of it when it holds no more, counted off `left`.
-fn take_first<T: Ord + Clone>(set: &mut BTreeSet<T>, left: &mut usize) -> BTreeSet<T> {
+pub(crate) fn take_first<T: Ord + Clone>(set: &mut BTreeSet<T>, left: &mut usize) -> BTreeSet<T> {
     if *left >= set.len() {
         *left -= set.len();
         return std::mem::take(set);

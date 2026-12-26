@@ -26,8 +26,9 @@ pub enum Class {
     ContiguousQueue,
     /// Counted or tested for emptiness, by the size the remaining-state leaf commits (`merkle::SetCounts`).
     EmptinessByCount,
-    /// Scanned whole: the receipts by the scans `V26` and `V77` make and the staking references by `V27`'s, which the
-    /// committed custody indexes are to replace, and until then members the lists name.
+    /// Scanned whole: the receipts by the checks `V26`'s and `V77`'s activations make and the staking references by
+    /// `V27`'s, run only by the activations that cross those versions, and members the lists name. From `V119` every
+    /// custody command reads the receipts through the committed custody indexes instead (kinds 58 to 66).
     Scan,
     /// Read a group at a time: every member of the group a read names, given whole against the count the group's own
     /// leaf holds, as a corporate action's holders against the action's leaf.
@@ -91,12 +92,21 @@ pub enum LeafKind {
     MarketBounds,
     ReversedDeposit,
     LaunchTerms,
+    CustodyState,
+    AboveFrontier,
+    ReceiptsAtId,
+    PendingReceipt,
+    TerminalHold,
+    MissingRun,
+    UnheldPrincipal,
+    LegacyCount,
+    WithdrawalTicket,
     CorporateHolding,
 }
 
 impl LeafKind {
     /// Every kind, in the order of their kind bytes.
-    pub const ALL: [LeafKind; 55] = [
+    pub const ALL: [LeafKind; 64] = [
         LeafKind::Globals,
         LeafKind::Account,
         LeafKind::Market,
@@ -151,6 +161,15 @@ impl LeafKind {
         LeafKind::MarketBounds,
         LeafKind::ReversedDeposit,
         LeafKind::LaunchTerms,
+        LeafKind::CustodyState,
+        LeafKind::AboveFrontier,
+        LeafKind::ReceiptsAtId,
+        LeafKind::PendingReceipt,
+        LeafKind::TerminalHold,
+        LeafKind::MissingRun,
+        LeafKind::UnheldPrincipal,
+        LeafKind::LegacyCount,
+        LeafKind::WithdrawalTicket,
         LeafKind::CorporateHolding,
     ];
 
@@ -211,6 +230,15 @@ impl LeafKind {
             MarketBounds => 55,
             ReversedDeposit => 56,
             LaunchTerms => 57,
+            CustodyState => 58,
+            AboveFrontier => 59,
+            ReceiptsAtId => 60,
+            PendingReceipt => 61,
+            TerminalHold => 62,
+            MissingRun => 63,
+            UnheldPrincipal => 64,
+            LegacyCount => 65,
+            WithdrawalTicket => 66,
             CorporateHolding => 70,
         }
     }
@@ -260,6 +288,17 @@ impl LeafKind {
             | OfficeServed | OfficeStint | FrozenModel | MarketBounds | LaunchTerms => &[Whole],
             // An account's, complete against the count its reversed-deposit leaf holds.
             ReversedDeposit => &[AccountKeyed],
+            // From `V119`, the committed custody indexes (`custody_indexes`). The custody state, which every root
+            // writes, is given whole.
+            CustodyState => &[Whole],
+            // By reference or id, and walked: a frontier advance takes the live receipts from the lowest block, the
+            // exit terms seek the missing runs and principals from the base and the highest live id, and a build or a
+            // reorganisation seeks the run before an id.
+            AboveFrontier | ReceiptsAtId | PendingReceipt | MissingRun | UnheldPrincipal => &[PointLookup, CountedWalk],
+            // A transaction's terminal hold and its legacy credits' count, by its reference or hash.
+            TerminalHold | LegacyCount => &[PointLookup],
+            // By ticket, from the committed head without a gap.
+            WithdrawalTicket => &[ContiguousQueue],
             // From `V118`, a corporate action's holders, each written by key at its capture and removed with it, and
             // walked one a unit by a payment and the action's removal; a read of an action's holders as a group, which
             // no step now makes, is given whole against the count the action's leaf holds.
@@ -335,6 +374,14 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "markouts" => Markout,
         "note_holdings" => NoteHolding,
         "note_queue" => NoteRedemption,
+        "custody_pending" => PendingReceipt,
+        "custody_holds" => TerminalHold,
+        "custody_above" => AboveFrontier,
+        "custody_by_id" => ReceiptsAtId,
+        "custody_missing" => MissingRun,
+        "custody_unheld" => UnheldPrincipal,
+        "custody_legacy" => LegacyCount,
+        "custody_tickets" => WithdrawalTicket,
         _ => return None,
     })
 }

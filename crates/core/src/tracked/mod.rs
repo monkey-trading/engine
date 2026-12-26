@@ -20,6 +20,7 @@ mod counted;
 mod queue;
 mod walk;
 pub use queue::{Slot, TrackedQueue};
+mod seek;
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
 /// no claim: an entry of a set it holds only part of, a market's trailing-stop peaks or a pending markout (`witness`).

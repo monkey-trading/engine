@@ -94,7 +94,6 @@ impl Engine {
         moves: &'a [ReceiptMove],
         events: &mut Events,
     ) -> Result<(), (&'a ReceiptMove, DepositReject)> {
-        self.ensure_hot_indexes();
         let refused = |move_: &'a ReceiptMove, reason| (move_, reason);
         let mut pending = Vec::new();
         let (mut orphans, mut replacements, mut ids, mut transactions) =
@@ -116,10 +115,10 @@ impl Engine {
                 pending.push(move_);
             }
         }
-        let indexes = self.hot_indexes.as_ref().expect("indexes initialised");
+        let coverage = self.coverage_now();
         if let Some(move_) = pending.iter().find(|move_| {
             let replacement = &move_.replacement;
-            indexes.conflicts_at(replacement.deposit_id, &replacement.reference()).iter().any(|r| !orphans.contains(r))
+            coverage.conflicts_at(replacement.deposit_id, &replacement.reference()).iter().any(|r| !orphans.contains(r))
         }) {
             return Err(refused(move_, DepositReject::ConflictingReceipt));
         }

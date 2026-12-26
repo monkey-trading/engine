@@ -21,8 +21,11 @@
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
 //! version before `V116`, whose root commits no count; a unit of an activation's walks, `V116`'s, which writes each
-//! account's first count leaf from orders and markouts that no earlier root bounds, and `V114`'s, which an activation
-//! from before `V114` runs before it; and a unit that changes custody state, since the exit terms read every receipt.
+//! account's first count leaf from orders and markouts that no earlier root bounds, `V114`'s, which an activation
+//! from before `V114` runs before it, and `V119`'s, which builds the custody indexes from every receipt; and a unit
+//! that changes custody state, `V119`'s activation among them: before `V119` the exit terms read every receipt, and
+//! from it a step cannot yet show that the custody indexes' entries a custody command walks are all there are, though
+//! one that moves only a withdrawal's queue tickets and head is proven.
 
 mod build;
 mod classes;
@@ -158,7 +161,7 @@ pub enum WitnessError {
     Unwritable(B256),
     #[error("a unit moved pending markout {0}, which the witness leaves out")]
     MarkoutMoved(u64),
-    #[error("a unit changed custody state, whose exit terms need every receipt the root holds")]
+    #[error("a unit changed custody state, whose walks a step cannot yet show complete")]
     Custody,
     #[error("a unit of an activation's walk, which counts or moves what no root before it bounds")]
     Activation,
@@ -296,6 +299,20 @@ impl Witness {
                 }
             }
         }
+        // From `V119`, the custody indexes' entries.
+        if let Some(custody) = engine.get("custody_indexes") {
+            for (path, inner) in
+                [(&["custody_indexes"][..], "legacy"), (&["custody_indexes"][..], "tickets")].into_iter().chain(
+                    ["pending", "holds", "above", "by_id", "missing", "unheld"]
+                        .map(|inner| (&["custody_indexes", "coverage"][..], inner)),
+                )
+            {
+                let node = path[1..].iter().try_fold(custody, |node, step| node.get(*step)).and_then(|n| n.get(inner));
+                if let Some(node) = node {
+                    under(path.iter().map(|step| (*step).to_owned()).chain([inner.to_owned()]).collect(), node);
+                }
+            }
+        }
         paths.extend(self.given.markouts.iter().map(|(index, _)| vec!["markouts".to_owned(), index.to_string()]));
         paths
     }
@@ -314,16 +331,18 @@ impl Witness {
         }
         let mut engine = state::sparse_engine(&self.engine, &self.given)?;
         // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the
-        // ones it gives are all there are; an activation from before `V114` moves collections into leaves first.
-        if engine.counts_walk.is_some() || engine.relayout.is_some() {
+        // ones it gives are all there are; an activation from before `V114` moves collections into leaves first, and
+        // `V119`'s builds the custody indexes from every receipt after them.
+        if engine.counts_walk.is_some() || engine.relayout.is_some() || engine.custody_build_pending() {
             return Err(WitnessError::Activation);
         }
         let checked = state::check(&engine, &self)?;
-        let frontier = engine.custody_checkpoint;
+        let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
         let (continuation, report) = engine.step(self.continuation, input)?;
         reads::check(&engine, &report.reads.reads, &checked, &self.part)?;
-        // The exit terms count the finalised frontier's deposits too.
-        if engine.custody_checkpoint != frontier {
+        // The exit terms count the finalised frontier's deposits too, and `V119`'s activation moves them from every
+        // receipt to the committed custody indexes it starts.
+        if engine.custody_checkpoint != frontier || engine.custody_indexes.is_some() != indexed {
             return Err(WitnessError::Custody);
         }
         let mut part = self.part;

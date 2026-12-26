@@ -9,8 +9,11 @@ use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 
 use crate::Fixed;
+use crate::access::UncreditedReceipt;
 use crate::account::Account;
 use crate::corporate::holders_of;
+use crate::custody_indexes::coverage::{CoverageTotals, Unheld};
+use crate::custody_indexes::{BuildCursor, CustodyIndexes, TermsFrontier};
 use crate::engine::{Engine, MarketState};
 use crate::notes::SeniorNotes;
 use crate::types::{AccountId, MarketId};
@@ -43,6 +46,15 @@ pub struct Keep {
     pub markouts: BTreeSet<u64>,
     /// The markets whose trailing-stop peaks are given; every other market's are left out.
     pub peaks: BTreeSet<MarketId>,
+    /// From `V119`, the committed custody indexes' entries given, each by the name its reads go by (`custody_*`).
+    pub custody_pending: BTreeSet<String>,
+    pub custody_holds: BTreeSet<String>,
+    pub custody_above: BTreeSet<String>,
+    pub custody_by_id: BTreeSet<u64>,
+    pub custody_missing: BTreeSet<u64>,
+    pub custody_unheld: BTreeSet<u64>,
+    pub custody_legacy: BTreeSet<B256>,
+    pub custody_tickets: BTreeSet<u64>,
 }
 
 /// A keyed collection's entries whose keys `keep` holds, encoded as the map.
@@ -118,6 +130,53 @@ struct NotesView<'a> {
     accrued_epochs: u64,
     holdings: Picked<'a, AccountId, crate::notes::NoteHolding>,
     queue: Picked<'a, u64, crate::notes::NoteRedemption>,
+}
+
+/// The committed custody indexes with the entries given and every running value.
+#[derive(Serialize)]
+struct CustodyView<'a> {
+    coverage: CoverageView<'a>,
+    legacy: Picked<'a, B256, u64>,
+    tickets: Picked<'a, u64, u64>,
+    withdrawal_head: u64,
+    terms: &'a TermsFrontier,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: &'a Option<BuildCursor>,
+}
+
+/// The receipt coverage with the entries given and its running values.
+#[derive(Serialize)]
+struct CoverageView<'a> {
+    pending: PickedSet<'a, String>,
+    holds: Picked<'a, String, UncreditedReceipt>,
+    above: Picked<'a, String, (u64, Fixed)>,
+    by_id: Picked<'a, u64, BTreeSet<String>>,
+    missing: Picked<'a, u64, u64>,
+    unheld: Picked<'a, u64, Unheld>,
+    totals: &'a CoverageTotals,
+}
+
+impl CustodyIndexes {
+    /// The view of these indexes a witness gives: the entries `keep` names.
+    fn witness_view<'a>(&'a self, keep: &'a Keep) -> CustodyView<'a> {
+        let coverage = &self.coverage;
+        CustodyView {
+            coverage: CoverageView {
+                pending: PickedSet { set: &coverage.pending, keep: &keep.custody_pending },
+                holds: Picked { map: &coverage.holds, keep: &keep.custody_holds },
+                above: Picked { map: &coverage.above, keep: &keep.custody_above },
+                by_id: Picked { map: &coverage.by_id, keep: &keep.custody_by_id },
+                missing: Picked { map: &coverage.missing, keep: &keep.custody_missing },
+                unheld: Picked { map: &coverage.unheld, keep: &keep.custody_unheld },
+                totals: &coverage.totals,
+            },
+            legacy: Picked { map: &self.legacy, keep: &keep.custody_legacy },
+            tickets: Picked { map: &self.tickets, keep: &keep.custody_tickets },
+            withdrawal_head: self.withdrawal_head,
+            terms: &self.terms,
+            build: &self.build,
+        }
+    }
 }
 
 impl Engine {
@@ -197,6 +256,7 @@ impl Engine {
             eligibility,
             held_deposits,
             pending_deposits,
+            custody_indexes,
             // Not encoded.
             changed: _,
             hot_indexes: _,
@@ -329,6 +389,10 @@ impl Engine {
         put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
         put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));
         put("pending_deposits", serde_json::to_value(Picked { map: pending_deposits, keep: &keep.pending_deposits }));
+        put(
+            "custody_indexes",
+            serde_json::to_value(custody_indexes.as_ref().map(|custody| custody.witness_view(keep))),
+        );
         serde_json::to_vec(&out).expect("engine state serialises")
     }
 }

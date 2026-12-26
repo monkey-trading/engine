@@ -23,8 +23,8 @@ pub struct Unit<'a> {
 }
 
 /// How many units a log ran, how many of them from a witness, how many changed custody state, which a step refuses
-/// until the custody indexes are committed (#1870), and how many were of an activation's count walk, which a step
-/// refuses.
+/// until it can show that a custody walk saw every entry (#1874), and how many were of an activation's walks, which a
+/// step refuses.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Proved {
     pub units: u64,

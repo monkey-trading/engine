@@ -3,6 +3,7 @@
 mod admission;
 pub(crate) mod client;
 mod custody_audit;
+mod custody_indexes;
 mod exit;
 pub(crate) mod exit_log;
 mod exit_wallet;
@@ -28,6 +29,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use engine_core::command::{Command, Sequenced};
 use engine_core::event::Event;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -44,6 +46,16 @@ pub(crate) const CHILD_LAUNCH_DIGEST: &str = "ENGINE_WITHDRAWAL_SCENARIO_CHILD_L
 /// Runs the child as the standby for the operator in effect, following its stream.
 const CHILD_STANDBY: &str = "ENGINE_WITHDRAWAL_SCENARIO_CHILD_STANDBY";
 pub(crate) const CHILD_TEST: &str = "sequencer::withdrawal_scenario::node_child";
+/// The file beside a scenario child's config naming the version it holds its log at (`held_version`).
+pub(crate) const HELD_VERSION: &str = "activates_up_to";
+
+/// The version a scenario child holds its log at, below its operator's, while a file `activates_up_to` naming it sits
+/// beside the child's config; `None` in any other process.
+pub(crate) fn held_version() -> Option<ProtocolVersion> {
+    let config = PathBuf::from(std::env::var_os(CHILD_CONFIG)?);
+    let text = std::fs::read_to_string(config.parent()?.join(HELD_VERSION)).ok()?;
+    serde_json::from_value(serde_json::Value::String(text.trim().to_owned())).ok()
+}
 
 #[derive(Deserialize, Serialize)]
 struct Barrier {
@@ -114,6 +126,14 @@ async fn dev_scenario_exit_against_the_last_posted_root() -> anyhow::Result<()> 
     timeout(Duration::from_secs(600), exit::exit_against_the_last_posted_root())
         .await
         .context("the exit scenario exceeded ten minutes")?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "local Anvil end-to-end; scripts/dev-custody-indexes.sh runs the parent only"]
+async fn dev_scenario_custody_indexes_exit_proof() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(600), custody_indexes::exit_proof_from_the_committed_indexes())
+        .await
+        .context("the custody indexes exit scenario exceeded ten minutes")?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
