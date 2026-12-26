@@ -406,8 +406,9 @@ the check also reports any word of 7 to 40 such digits that mixes numbers and le
 reported when its letters are all lower case or all upper case. A digest, or a name such as `ed25519`, therefore passes in a code
 span unless the word "commit" comes before it.
 
-The check leaves out front matter, code blocks, tables, headings and comments. Write a phrase this
-skill forbids as a code span when a page must quote it. A commit hash after the word "commit" is
+The check leaves out code blocks, tables, headings and comments, and reads a footnote's text as prose.
+A marked page has no front matter: the marker takes its first line, so fields after it show as text.
+Write a phrase this skill forbids as a code span when a page must quote it. A commit hash after the word "commit" is
 reported even in a code span, so link it instead. Run the check on any page:
 
 ```shell

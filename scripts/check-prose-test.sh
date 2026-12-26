@@ -605,6 +605,64 @@ expect alert-title 0 "" "> [!NOTE]
 > Four.
 > Five."
 
+# A heading or indented code ends a table too.
+expect heading-ends-table 1 "4: contraction: It's" "a | b
+--- | ---
+# Notes
+It's prose."
+expect code-ends-table 1 "4: contraction: It's" "a | b
+--- | ---
+    code
+It's prose."
+
+# A delimiter row with more cells than its header makes no table either.
+expect delimiter-more-cells 1 "3: contraction: It's" "a | b
+--- | --- | ---
+It's | here | now"
+
+# A line that opens a list item is no delimiter row, though it holds a pipe, so the line under it is the item's.
+expect item-not-delimiter 1 "3: contraction: isn't" "| Market | Note |
+- | -
+EUR-USD | The cap isn't fixed."
+
+# A line that starts with a pipe inside a paragraph is part of it.
+expect pipe-line-in-paragraph 1 "2: contraction: isn't" "The prover stops when
+| the queue is empty, which isn't rare."
+
+# A block-level tag ends a paragraph, so the paragraphs on either side are measured apart.
+expect block-tag-ends-paragraph 0 "" "One.
+Two.
+<div>
+Three.
+Four.
+Five."
+
+# A tag's attributes do not show, so the words in them are not prose.
+expect tag-attributes-hidden 0 "" "Some text
+<img alt=\"It's our logo\" src=\"logo.png\">"
+
+# A closing tag of a block that only its opening tag starts is part of the paragraph around it.
+expect closing-pre-in-paragraph 1 "1: paragraph of 6 lines, over 5" "One.
+Two.
+</pre>
+Three.
+Four.
+Five."
+
+# A line shaped as a link definition inside a paragraph defines no label, so a reference to it stays text.
+expect definition-in-paragraph-no-label 0 "" "Rules apply from [V98].
+[V98]: versions.md"
+
+# Only a quotation's first line can hold an alert's title.
+expect alert-title-later 1 "3: paragraph of 6 lines, over 5" "> Text.
+>
+> [!NOTE]
+> One.
+> Two.
+> Three.
+> Four.
+> Five."
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."

@@ -50,14 +50,15 @@ TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 # A line that holds one HTML tag alone. An autolink, such as `<https://example.com>`, is no tag.
 HTML = re.compile(r"^\s*</?([A-Za-z][A-Za-z0-9-]*)(?:\s[^>]*)?/?>\s*$")
-# The tags whose line can interrupt a paragraph, as CommonMark's HTML blocks of the first and sixth kinds; any
-# other tag alone on a line is part of the paragraph around it.
+# The tags whose line can interrupt a paragraph, as CommonMark's HTML blocks of the sixth kind, opening or
+# closing, and of the first kind, opening only; any other tag alone on a line is part of the paragraph around it.
 BLOCK_TAGS = set(
     "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl"
     " dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend"
-    " li link main menu menuitem nav noframes ol optgroup option p param pre script search section style summary"
-    " table tbody td textarea tfoot th thead title tr track ul".split()
+    " li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td"
+    " tfoot th thead title tr track ul".split()
 )
+OPENING_TAGS = {"pre", "script", "style", "textarea"}
 # A link definition: a label that is no footnote's, then a colon and a space.
 LINK_DEFINITION = re.compile(r"^\s*\[(?!\^)([^\]]+)\]:\s")
 # A footnote's definition, whose text GitHub shows at the page's foot, and the lines indented under it.
@@ -133,7 +134,10 @@ def delimits(text, header):
 def interrupts_html(text):
     """Whether `text` is a line of HTML that can interrupt a paragraph: a tag of a block-level kind alone."""
     tag = HTML.match(text)
-    return bool(tag) and tag.group(1).lower() in BLOCK_TAGS
+    if not tag:
+        return False
+    name = tag.group(1).lower()
+    return name in BLOCK_TAGS or (name in OPENING_TAGS and not text.lstrip().startswith("</"))
 
 
 def paragraph_text(text):
@@ -144,12 +148,12 @@ def paragraph_text(text):
 class Page:
     """A page's block structure, read line by line as GitHub's renderer reads it: each line against the stack of
     quotations and list items open above it, each list item with its content's own indentation, and the block that
-    the innermost of them holds. `prose` holds each paragraph as a list of (line index, text); `fenced` the
-    indexes of the lines of fenced code, their fences included; `unclosed` the index of the opening fence of a
-    code block the page leaves open at its end; and `labels` the labels of its link definitions."""
+    the innermost of them holds. `prose` holds each paragraph as a list of (line index, text); `unclosed` the
+    index of the opening fence of a code block the page leaves open at its end; and `labels` the labels of its
+    link definitions."""
 
     def __init__(self, lines, skipped=()):
-        self.prose, self.fenced, self.unclosed, self.labels = [], set(), None, set()
+        self.prose, self.unclosed, self.labels = [], None, set()
         # Each open container is [kind, the columns its content is indented by, whether it holds anything yet]:
         # a quotation ("quote", 0), a list item ("item") or a footnote's definition ("note", 4).
         self.containers = []
@@ -200,17 +204,12 @@ class Page:
         leaf = self.leaf[0] if self.leaf else None
         # Code goes on only inside every container it began in.
         if leaf == "fence" and continued:
-            self.fenced.add(index)
             closing = CLOSING_FENCE.match(rest)
             if indentation(rest) <= 3 and closing and closing.group(1)[0] == self.leaf[1]:
                 if len(closing.group(1)) >= self.leaf[2]:
                     self.leaf = None
             return
         if leaf == "code" and continued and (not rest.strip() or indentation(rest) >= 4):
-            return
-        if leaf == "row" and continued and delimits(rest, self.leaf[1]):
-            # A delimiter row under a line that starts with a pipe makes that line the table's header.
-            self.leaf = ("table",)
             return
         # New containers: quotations and list items opened on this line.
         paragraph = leaf == "paragraph"
@@ -257,6 +256,10 @@ class Page:
         # A table runs to a blank line or the start of another block, each line between a row.
         if leaf == "table" and continued and not opened and body and indent < 4 and not starts:
             return
+        if leaf == "row" and continued and not opened and indent < 4 and delimits(rest, self.leaf[1]):
+            # A delimiter row under a line that starts with a pipe makes that line the table's header.
+            self.leaf = ("table",)
+            return
         if not continued or opened:
             self.close_leaf()
             del self.containers[matched:]
@@ -275,7 +278,6 @@ class Page:
             self.close_leaf()
             fence = FENCE.match(rest).group(1)
             self.leaf = ("fence", fence[0], len(fence), index)
-            self.fenced.add(index)
         elif same and SETEXT_UNDERLINE.match(rest):
             # The paragraph above is the heading's text.
             self.leaf = None
@@ -284,14 +286,14 @@ class Page:
             self.leaf[1].pop()
             self.close_leaf()
             self.leaf = ("table",)
-        elif TABLE.match(rest):
-            self.close_leaf()
-            self.leaf = ("row", body)
         elif any(p.match(rest) for p in (HEADING, RULE)) or interrupts_html(rest):
             self.close_leaf()
         elif same:
             # A tag of an inline kind or a link definition's shape inside a paragraph is part of it.
             self.leaf[1].append((index, paragraph_text(rest)))
+        elif TABLE.match(rest):
+            self.close_leaf()
+            self.leaf = ("row", body)
         elif HTML.match(rest):
             self.close_leaf()
         elif LINK_DEFINITION.match(rest):
