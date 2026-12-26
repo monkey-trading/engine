@@ -320,7 +320,9 @@ an index: load only the rule whose hint matches the current action.
   award's search for its advisory and a close's payment of the awards by contiguous id (`awards.rs`,
   `governance/voted.rs`), and the binary settlement's expiries past, found in order and marked one a unit
   (`binary/windows.rs`), its holders, then the debts of those paid that are flat and owe, each bet sold back one a
-  unit (`binary/settle.rs`, `closeout/`), each walk's state in `apply`'s locals and checked
+  unit (`binary/settle.rs`, `closeout/`), from `V16` to `V53` a `SetParams`' clamp of each account's toxicity history,
+  in a phase after the command acts, its place the frame's cursor (`markouts.rs`, `tests/toxicity.rs`), each walk's
+  state in `apply`'s locals and checked
   before a unit resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a
   walk's next member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
@@ -350,9 +352,8 @@ an index: load only the rule whose hint matches the current action.
   the trail index passing over a stop whose record price it lost until it scales the stop's account, `corporate/split/`,
   every market brought to it, the close-outs its openings call for and its rollover, which charges one account a unit,
   the financing root built from its frontier, `financing/walk.rs`, as the stamp's rollover after the prices does); the
-  live path runs each to its end, every other walk one unit, among them before `V23` the rollovers, new parameters'
-  toxicity history clamp over every account until #2005, and from `V11` to `V53` a markout queued behind later ones
-  moves those in its unit;
+  live path runs each to its end, every other walk one unit, among them before `V23` the rollovers, and
+  from `V11` to `V53` a markout queued behind later ones moves those in its unit;
   derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
   and the trigger index against full scans; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
@@ -362,7 +363,8 @@ an index: load only the rule whose hint matches the current action.
   `timeline_mass.rs` a weekend gap's start, a cash dividend and a two-for-one split, on the launch book to unit reads
   that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
   `tests/corporate_actions/support.rs` runs each of its ticks whole and unit by unit, and `tests/reference_logs.rs`
-  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold
+  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual, `SetParams` and binary
+  settlement hold
   each unit of their walks to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order

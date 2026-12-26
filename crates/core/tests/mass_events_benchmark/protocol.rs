@@ -5,7 +5,7 @@ use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
 use engine_core::listing_bounds::ListingNotice;
-use engine_core::machine::{CommandInput, Continuation, UnitReads};
+use engine_core::machine::{CommandInput, Continuation, Phase, UnitReads};
 use engine_core::market::MarketSpec;
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
@@ -13,10 +13,11 @@ use engine_core::spread_tier::SpreadTier;
 use engine_core::types::MarketId;
 use engine_core::witness::{Builder, WitnessError, honest_lists};
 
-use crate::common::BTC;
 use crate::common::launch_book::{Book, Mix, NamedCounts, build, price_command};
+use crate::common::micro::copy;
+use crate::common::{BTC, Client};
 use crate::report::timed;
-use crate::support::{accounts, finish, held, report, report_accepted, roll_to};
+use crate::support::{accounts, finish, held, report, report_accepted, roll_to, stepped_reads};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// Tier 0's resting-order limit, and every tier's (#614 D11), which the one-market books fill.
@@ -213,4 +214,25 @@ fn mass_rekey_at_each_tier_limit_measured() {
         rekey(&mut book, BTC, &format!("tier_{tier}_limit_{limit}"));
     }
     finish();
+}
+
+/// A `SetParams` naming the toxicity weighting, as the production genesis does, unit by unit: from `V54` its clamp of
+/// each account's toxicity history walks no account, so the phase is one unit reading no more than every listed market
+/// and `UNIT_READS` entries, whatever the book's size. Prints the largest read of any unit of the command.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_set_params_units() {
+    let mut book = build(&Mix::proposal(accounts()), NAMED);
+    let params = book.h.engine.params().expect("the genesis sets the parameters").clone();
+    assert!(params.toxicity.notional.is_some(), "the production genesis weighs markouts over a memory of notional");
+    let operator = Client { expires_at: book.h.ts + 60_000, ..Client::operator() };
+    let nonce = book.h.engine.next_request_nonce(operator.account);
+    let cmd = book.h.admin_by(&operator, nonce, AdminCommand::SetParams(params));
+    let at = (book.h.ts, cmd.clone());
+    let stepped = stepped_reads("mass_set_params", copy(&book.h.engine), at, Phase::ToxicityClamp);
+    println!("UNITS mass_set_params command largest_read={}", stepped.largest_read);
+    assert_eq!(stepped.units_in(Phase::ToxicityClamp), 1, "the clamp walks no account from V54");
+    let events = book.apply(cmd);
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    assert_eq!(stepped.events, events, "its units release the events the whole command emits");
 }

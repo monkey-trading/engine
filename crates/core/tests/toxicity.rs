@@ -6,12 +6,14 @@
 mod common;
 
 use common::events::fills;
+use common::micro::replay_both_ways;
 use common::stress::with_divergence_shares;
 use common::{AAPL, BTC, DE40, ETH, EURUSD, Harness, USDJPY, acct, f, ny, operator, params};
 use engine_core::auth::ClientAuth;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::{Event, Fill};
 use engine_core::fixed::Rounding;
+use engine_core::machine::Phase;
 use engine_core::params::{NotionalWeighting, ProtocolParams, ToxicityParams, ToxicityTier};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, MarketId, Side};
@@ -397,6 +399,35 @@ fn lowered_memory_clamps_toxicity_history_from_the_next_markout() {
         let weighed = if clamped { f("12.5") } else { f("16.666666667") };
         assert_eq!((score(&h, a), history(&h, a)), (weighed, f("10000")), "{version:?}");
     }
+}
+
+/// A micro-step clamps the history a lowered memory caps one account a unit, after the `SetParams` acts: the units
+/// release the events the whole command emits and leave the same root, as a replay of the log both ways checks (#2005).
+#[test]
+fn a_lowered_memory_clamps_each_accounts_history_one_account_a_unit() {
+    let mut h = Harness::v16();
+    let set = |memory: &str| {
+        let base = with_divergence_shares(params());
+        let notional = Some(NotionalWeighting { prior: f("10000"), memory: f(memory) });
+        AdminCommand::SetParams(ProtocolParams {
+            toxicity: ToxicityParams { notional, tiers: vec![], ..base.toxicity },
+            ..base
+        })
+    };
+    h.operator_admin(set("100000"));
+    let (a, b) = (funded(&mut h, 1, "100000"), funded(&mut h, 2, "100000"));
+    marked_out(&mut h, a, BTC, Side::Buy, "0.1", "50");
+    h.operator_admin(set("10000"));
+    assert_eq!((history(&h, a), history(&h, b)), (f("10000"), Fixed::ZERO), "a's history clamped, b's untouched");
+    // Parameters refused set nothing, and clamp nothing.
+    let refused = h.operate(set("0"));
+    assert!(matches!(refused.last(), Some(Event::AdminRejected { .. })), "{refused:?}");
+    let stepped = replay_both_ways(&h.log);
+    let [.., price, clamping, refusal] = &stepped[..] else { panic!("{} commands", stepped.len()) };
+    // A unit an account, and one that finds none left.
+    assert_eq!(clamping.units_in(Phase::ToxicityClamp), h.engine.accounts().len() + 1);
+    // A command that sets no parameters, or whose parameters are refused, passes the phase in one unit.
+    assert_eq!((price.units_in(Phase::ToxicityClamp), refusal.units_in(Phase::ToxicityClamp)), (1, 1));
 }
 
 // ── Helpers ──
