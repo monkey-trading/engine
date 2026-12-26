@@ -330,7 +330,7 @@ def stage_skew():
                              "own_round_trips_per_day": own[c], "own_round_trips_level_2_per_day": stressed[c]})
         # The proposal fixes the bounds set at launch flow, so every flow is held to those.
         tests = summary.get("aggregate", {}).get("launch", {})
-        if per_quote and tests and all(math.isfinite(a["headroom_bps"]) for a in tests.values()):
+        if per_quote and tests and all(math.isfinite(a["headroom_bps"]) or a.get("strata") for a in tests.values()):
             by_class, by_market = size_test_rows(flow_name, scale, tests, per_quote)
             rows += by_class
             markets += by_market
@@ -342,40 +342,67 @@ def stage_skew():
         (RESULTS / "skew_size_test.csv").unlink(missing_ok=True)
 
 
+def stratum_tests(a: dict, shares: list[float]) -> list[tuple[str, float, dict, float]]:
+    """The hours of a year a market's size test treats alike, as (stratum, share of the year's hours, the honest
+    distance's statistics, the headroom): each volatility stratum at the bound its hours are held to
+    (`tolerance.aggregate`, `applied`), the headroom that bound leaves above the stratum's honest hourly mean, and a
+    stratum with none untested, its headroom unlimited. A stratum's statistics are its own hours', or with none
+    recorded those of the stratum that set its bound, or the pooled ones. Statistics with no strata hold one bound
+    for every hour."""
+    if not a.get("strata"):
+        return [("all", 1.0, a, a["headroom_bps"])]
+    out = []
+    for k, share in enumerate(shares):
+        bound = a.get("applied", {}).get(str(k))
+        stats = a["strata"].get(str(k)) or (a["strata"][bound["from"]] if bound else a)
+        headroom = bound["catches_bps"] - stats["hourly_mean_size_bps"] if bound else math.inf
+        out.append((str(k), share, stats, headroom))
+    return out
+
+
 def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> tuple[list[dict], list[dict]]:
     """Under the hourly size test, every crypto fill's distance counts whatever its sign, so a signer's clients'
     skim, its own round trips and its own fills at no profit share one bound: the most an hour passing it gives, each
-    skew within the per-quote room, a day of 24 such hours. The other classes keep their per-quote tolerances, and
-    their round trips take what crypto's own positions leave of the total cap.
+    skew within the per-quote room. A day takes 24 hours, each volatility stratum's at its share of the year's hours
+    and at its own bound, a stratum without one untested (`stratum_tests`). The other classes keep their per-quote
+    tolerances, and their round trips take what crypto's own positions leave of the total cap.
 
-    Returns the rows by class and the rows by crypto market."""
+    Returns the rows by class and the rows by crypto market and stratum."""
+    from model import tolerance
+
     daily = flow.daily_fills(scale)
+    shares = tolerance.stratum_shares()
     crypto = {"skim": 0.0, "own": 0.0, "stressed": 0.0}
     markets, held = [], 0.0
     for m in flow.launch_markets():
         if m.asset_class != "crypto":
             continue
-        a = tests[m.symbol.split("-")[0]]
         cap = flow.market_cap(m, LIQUIDITY_FLOOR)
-        args = (daily[m.symbol] / 24, a["headroom_bps"], a["mean_bps"], a["sd_bps"], per_quote["crypto"])
-        r = skew.under_size_test(*args, m.first_spread_bps, cap)
-        stressed = skew.under_size_test(*args, skew.stress_spread_bps(m.first_spread_bps, 2), cap)
-        crypto["skim"] += 24 * r["skim"]
-        crypto["own"] += 24 * r["own"]
-        crypto["stressed"] += 24 * stressed["own"]
-        held += skew.utilisation_levels()[0][0] * cap if r["own_notional"] else 0.0
-        rise_at_spread = float(skew.mean_size(m.first_spread_bps, a["mean_bps"], a["sd_bps"])
-                               - skew.mean_size(0.0, a["mean_bps"], a["sd_bps"]))
-        markets.append({"flow": flow_name, "market": m.symbol, "headroom_bps": a["headroom_bps"],
-                        "first_spread_bps": m.first_spread_bps, "rise_at_spread_bps": rise_at_spread,
-                        "binds": rise_at_spread > a["headroom_bps"], "trips_pay": r["trips_pay"],
-                        "skim_per_day": 24 * r["skim"],
-                        "own_per_day": 24 * r["own"], "client_skew_bps": r["client_skew_bps"],
-                        "own_skew_bps": r["own_skew_bps"], "own_notional_per_hour": r["own_notional"],
-                        "dilution_skew_bps": r["dilution_skew_bps"],
-                        "dilution_notional_per_hour": r["dilution_notional"],
-                        "dilution_cost_per_day": 24 * r["dilution_notional"]
-                        * (m.first_spread_bps - r["dilution_skew_bps"]) / 1e4 if r["dilution_notional"] else 0.0})
+        holds = False
+        for stratum, share, a, headroom in stratum_tests(tests[m.symbol.split("-")[0]], shares[m.symbol]):
+            args = (daily[m.symbol] / 24, headroom, a["mean_bps"], a["sd_bps"], per_quote["crypto"])
+            r = skew.under_size_test(*args, m.first_spread_bps, cap)
+            stressed = skew.under_size_test(*args, skew.stress_spread_bps(m.first_spread_bps, 2), cap)
+            day = 24 * share
+            crypto["skim"] += day * r["skim"]
+            crypto["own"] += day * r["own"]
+            crypto["stressed"] += day * stressed["own"]
+            holds = holds or bool(r["own_notional"])
+            rise_at_spread = float(skew.mean_size(m.first_spread_bps, a["mean_bps"], a["sd_bps"])
+                                   - skew.mean_size(0.0, a["mean_bps"], a["sd_bps"]))
+            markets.append({"flow": flow_name, "market": m.symbol, "stratum": stratum, "share": share,
+                            "headroom_bps": headroom, "first_spread_bps": m.first_spread_bps,
+                            "rise_at_spread_bps": rise_at_spread, "binds": rise_at_spread > headroom,
+                            "binding_spread_bps": skew.binding_spread(headroom, a["mean_bps"], a["sd_bps"]),
+                            "trips_pay": r["trips_pay"], "skim_per_day": day * r["skim"],
+                            "own_per_day": day * r["own"], "client_skew_bps": r["client_skew_bps"],
+                            "own_skew_bps": r["own_skew_bps"], "own_notional_per_hour": r["own_notional"],
+                            "dilution_skew_bps": r["dilution_skew_bps"],
+                            "dilution_notional_per_hour": r["dilution_notional"],
+                            "dilution_cost_per_day": day * r["dilution_notional"]
+                            * (m.first_spread_bps - r["dilution_skew_bps"]) / 1e4 if r["dilution_notional"] else 0.0})
+        # Positions held for round trips in any stratum stay held, at level 0's share of the cap.
+        held += skew.utilisation_levels()[0][0] * cap if holds else 0.0
     others = {**INTERIM_TOLERANCE_BPS, "crypto": 0.0}
     skim = skew.skim_per_day(others, scale)
     room = flow.total_cap(LIQUIDITY_FLOOR) - held

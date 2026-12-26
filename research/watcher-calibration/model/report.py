@@ -172,9 +172,36 @@ def tolerance_section(results: Path) -> str:
                              [[r["symbol"], r["source"], r["rule"], f"{r['quotes']:,}", share(r["empty_share"]),
                                r["largest_outside"], r["median_room"]] for r in sel]))
     if t.get("trade_gaps"):
-        out.append("\nThe longest each venue went without a published trade, over every fetched hour:\n")
-        out.append(table(["Market", "Venue", "Hours", "Longest gap"],
-                         [[r["market"], r["venue"], r["hours"], f"{r['longest_s']:.1f} s"] for r in t["trade_gaps"]]))
+        out.append("\nThe longest each venue went without a published trade, over every fetched hour and over the "
+                   "hours no halt overlaps (a gap of five minutes or more):\n")
+        out.append(table(["Market", "Venue", "Hours", "Longest gap", "Outside halts"],
+                         [[r["market"], r["venue"], r["hours"], f"{r['longest_s']:.1f} s",
+                           f"{r.get('longest_outside_halts_s', math.nan):.1f} s"] for r in t["trade_gaps"]]))
+    if t.get("largest_outside_halts"):
+        out.append("\nEach trade rule's largest honest distance outside the range, in bps, over the hours in which "
+                   "no halt of the source's venue falls:\n")
+        markets = sorted({m for v in t["largest_outside_halts"].values() for m in v})
+        out.append(table(["Rule"] + [m.replace("|", " ") for m in markets],
+                         [[rule] + [values.get(m, math.nan) for m in markets]
+                                              for rule, values in sorted(t["largest_outside_halts"].items())]))
+    rows = []
+    for flow_name, tests in t.get("aggregate", {}).items():
+        for symbol, a in tests.items():
+            rows.append([flow_name, symbol, "all", a["hours"], f"{a['hourly_mean_size_bps']:.2f}",
+                         f"{a['hourly_spread_bps']:.2f}", f"{a['independent_fills']:.0f}", f"{a['catches_bps']:.2f}",
+                         f"{a['failures_if_spread_wider']:.1f}"])
+            for k, b in sorted(a.get("strata", {}).items()):
+                bound = f"{b['catches_bps']:.2f}" if "catches_bps" in b else "not set"
+                fills = f"{b['independent_fills']:.0f}" if "independent_fills" in b else "-"
+                wider = f"{b['failures_if_spread_wider']:.1f}" if "failures_if_spread_wider" in b else "-"
+                rows.append([flow_name, symbol, k, b["hours"], f"{b['hourly_mean_size_bps']:.2f}",
+                             f"{b['hourly_spread_bps']:.2f}", fills, bound, wider])
+    if rows:
+        out.append("\nThe hourly fill test's honest statistic, the mean size of the index's distance over an hour's "
+                   "fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the "
+                   "bound each stratum's hours set; a stratum with too few hours sets none:\n")
+        out.append(table(["Flow", "Market", "Stratum", "Hours", "Hourly mean", "Spread of hourly means",
+                          "Independent fills an hour", "Bound", "Failures if the spread is 25% wider"], rows))
     out.append(f"\nProposal: {json.dumps(t['proposal'])}")
     return "\n".join(out)
 
@@ -197,15 +224,26 @@ def skew_section(results: Path) -> str:
     if not (results / "skew_size_test.csv").exists():
         return out
     markets = read(results, "skew_size_test.csv")
-    return out + "\n\nUnder the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a " \
-        "fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, " \
-        "and the hour the signer chooses:\n\n" + table(
-            ["Flow", "Market", "Headroom", "Rise at the first spread", "Binds", "Round trips pay", "Client skew",
-             "Own skew",
-             "Own notional an hour", "Diluting skew", "Diluting notional an hour", "Diluting cost a day",
-             "Skimming clients a day", "Own fills a day, net"],
-            [[r["flow"], r["market"], f"{float(r['headroom_bps']):.2f} bps", f"{float(r['rise_at_spread_bps']):.2f} bps",
-              r["binds"], r["trips_pay"], f"{float(r['client_skew_bps']):.2f} bps", f"{float(r['own_skew_bps']):.2f} bps",
+    def headroom(x):
+        return "untested" if math.isinf(float(x)) else f"{float(x):.2f} bps"
+
+    def binding(x):
+        # No first spread up to the room binds an untested stratum.
+        return "none" if math.isnan(float(x)) else f"{float(x):.1f} bps"
+
+    return out + "\n\nUnder the hourly size test, by crypto market and volatility stratum at the proposed bounds, " \
+        "each stratum at its share of the year's hours: whether the bound binds, a fill at the first spread's skew " \
+        "raising the mean size past the headroom so that diluting costs something, and the hour the signer " \
+        "chooses, with the narrowest first spread that would bind. A stratum with no bound that applies is " \
+        "untested:\n\n" + table(
+            ["Flow", "Market", "Stratum", "Share of hours", "Headroom", "Rise at the first spread", "Binds",
+             "Spread that binds", "Round trips pay", "Client skew", "Own skew", "Own notional an hour",
+             "Diluting skew", "Diluting notional an hour", "Diluting cost a day", "Skimming clients a day",
+             "Own fills a day, net"],
+            [[r["flow"], r["market"], r.get("stratum", "all"), share(float(r.get("share", 1.0))),
+              headroom(r["headroom_bps"]), f"{float(r['rise_at_spread_bps']):.2f} bps", r["binds"],
+              binding(r.get("binding_spread_bps", "nan")),
+              r["trips_pay"], f"{float(r['client_skew_bps']):.2f} bps", f"{float(r['own_skew_bps']):.2f} bps",
               money(r["own_notional_per_hour"]), f"{float(r['dilution_skew_bps']):.2f} bps",
               money(r["dilution_notional_per_hour"]), money(r["dilution_cost_per_day"]), money(r["skim_per_day"]),
               money(r["own_per_day"])] for r in markets])

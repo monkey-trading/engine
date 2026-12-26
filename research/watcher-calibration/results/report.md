@@ -490,168 +490,272 @@ Each vantage point's distance from the node's logged quotes, in bps, over every 
 
 | Vantage point | Market | Source | Quotes | Exact | No view | Median | 99th | 99.9th | 99.99th | Largest |
 |---|---|---|---|---|---|---|---|---|---|---|
-| local | BTC | coinbase | 94,752 | 47.49% | 13.67% | 0.01 | 0.71 | 2.99 | 3.59 | 8.25 |
-| local | BTC | index | 113,895 | 0 | 0 | 0.08 | 2.12 | 4.01 | 5.85 | 6.58 |
-| local | BTC | kraken | 120,228 | 47.96% | 15.77% | 0.01 | 1.14 | 2.06 | 2.9 | 3.18 |
-| local | ETH | coinbase | 212,271 | 46.61% | 13.21% | 0.01 | 0.7 | 2.32 | 3.7 | 8.41 |
-| local | ETH | index | 515,385 | 0 | 0 | 0.26 | 2.04 | 3.33 | 6.6 | 8.5 |
-| local | ETH | kraken | 448,898 | 50.91% | 12.97% | 0.01 | 0.59 | 1.4 | 4.39 | 4.98 |
-| local | SOL | coinbase | 64,862 | 54.59% | 15.62% | 0.01 | 1.76 | 3.52 | 12.3 | 15.88 |
-| local | SOL | index | 78,340 | 0 | 0 | 0.01 | 3.08 | 10.06 | 15.34 | 17.09 |
-| local | SOL | kraken | 79,076 | 56.26% | 18.30% | 0.01 | 0.88 | 2.63 | 5.31 | 5.31 |
-| ovh | BTC | coinbase | 94,752 | 46.64% | 11.33% | 0.01 | 0.71 | 1.62 | 4.55 | 8.4 |
-| ovh | BTC | index | 113,095 | 0 | 0 | 0.08 | 2.15 | 3.91 | 5.68 | 6.4 |
-| ovh | BTC | kraken | 120,228 | 47.38% | 16.87% | 0.01 | 1.12 | 1.95 | 2.9 | 3.18 |
-| ovh | ETH | coinbase | 212,271 | 45.70% | 10.93% | 0.01 | 0.7 | 1.68 | 3.77 | 9.79 |
-| ovh | ETH | index | 512,526 | 0 | 0 | 0.26 | 2.04 | 3.35 | 6.62 | 8.38 |
-| ovh | ETH | kraken | 448,898 | 50.66% | 13.50% | 0.01 | 0.56 | 1.19 | 1.77 | 3.19 |
-| ovh | SOL | coinbase | 64,862 | 56.24% | 13.45% | 0.01 | 1.76 | 3.52 | 14.91 | 17.54 |
-| ovh | SOL | index | 77,643 | 0 | 0 | 0.01 | 3.08 | 9.22 | 15.34 | 16.21 |
-| ovh | SOL | kraken | 79,076 | 55.72% | 19.12% | 0.01 | 0.88 | 1.77 | 2.65 | 3.51 |
+| local | BTC | coinbase | 11,072,548 | 60.06% | 0.12% | 0.01 | 0.66 | 1.95 | 5.47 | 30.85 |
+| local | BTC | index | 24,721,477 | 0 | 0 | 0.07 | 3.09 | 7.62 | 15.66 | 48.65 |
+| local | BTC | kraken | 15,342,968 | 61.68% | 0.17% | 0.01 | 1.04 | 2.04 | 3.81 | 23.93 |
+| local | ETH | coinbase | 15,709,942 | 55.58% | 0.18% | 0.01 | 0.87 | 2.16 | 5.45 | 45.27 |
+| local | ETH | index | 45,846,360 | 0 | 0 | 0.2 | 2.96 | 7.34 | 17.33 | 61.74 |
+| local | ETH | kraken | 31,725,929 | 59.73% | 0.20% | 0.01 | 0.69 | 1.64 | 3.79 | inf |
+| local | SOL | coinbase | 9,118,395 | 66.71% | 0.11% | 0.01 | 1.66 | 2.71 | 6.13 | 27.88 |
+| local | SOL | index | 17,122,147 | 0 | 0 | 0.01 | 3.58 | 8.75 | 17.49 | 36.13 |
+| local | SOL | kraken | 9,519,356 | 69.68% | 0.20% | 0.01 | 0.86 | 1.76 | 2.74 | 16.78 |
+| ovh | BTC | coinbase | 11,072,548 | 60.28% | 0.33% | 0.01 | 0.65 | 1.92 | 5.36 | 33.78 |
+| ovh | BTC | index | 24,669,966 | 0 | 0 | 0.07 | 3.08 | 7.57 | 15.56 | 48.51 |
+| ovh | BTC | kraken | 15,342,966 | 61.57% | 0.38% | 0.01 | 1.04 | 2.05 | 3.93 | 23.93 |
+| ovh | ETH | coinbase | 15,709,930 | 56.35% | 0.45% | 0.01 | 0.85 | 2.15 | 5.48 | 49.65 |
+| ovh | ETH | index | 45,779,822 | 0 | 0 | 0.2 | 2.96 | 7.35 | 17.5 | 60.51 |
+| ovh | ETH | kraken | 31,725,913 | 59.68% | 0.28% | 0.01 | 0.69 | 1.63 | 3.86 | inf |
+| ovh | SOL | coinbase | 9,118,393 | 66.47% | 0.25% | 0.01 | 1.67 | 2.71 | 6.1 | 32.92 |
+| ovh | SOL | index | 17,095,056 | 0 | 0 | 0.01 | 3.59 | 8.74 | 17.47 | 35.74 |
+| ovh | SOL | kraken | 9,519,350 | 69.56% | 0.36% | 0.01 | 0.86 | 1.76 | 2.8 | 16.78 |
 
 Each rule's honest distance outside the published trade range, in bps, and the windows with no trade:
 
 | Market | Source | Rule | Quotes | Empty | 99.99th outside | Largest outside | Median room | 99th room |
 |---|---|---|---|---|---|---|---|---|
-| BTC | coinbase | candle 1m | 92,406 | 0 | 0.13 | 0.19 | 6.35 | 15.75 |
-| BTC | coinbase | trades±10s | 92,406 | 0 | 0.19 | 0.29 | 3.21 | 9.89 |
-| BTC | coinbase | trades±1s | 92,406 | 2.4e-04 | 0.71 | 2.65 | 0.77 | 4.11 |
-| BTC | coinbase | trades±2s | 92,406 | 1.1e-04 | 0.29 | 1.99 | 1.21 | 5.32 |
-| BTC | coinbase | trades±30s | 92,406 | 0 | 0.04 | 0.15 | 6.23 | 14.31 |
-| BTC | coinbase | trades±5s | 92,406 | 0 | 0.21 | 0.29 | 2.15 | 7.76 |
-| BTC | kraken | Kraken's published candle 1m | 117,630 | 63.24% | 3.97 | 4.01 | 6.64 | 17.3 |
-| BTC | kraken | candle 1m | 117,630 | 0 | 1.86 | 2.03 | 5.81 | 15.81 |
-| BTC | kraken | trades±10s | 117,630 | 0 | 0.97 | 1.33 | 2.95 | 9.1 |
-| BTC | kraken | trades±1s | 117,630 | 9.02% | 4.13 | 4.36 | 0.83 | 5.16 |
-| BTC | kraken | trades±2s | 117,630 | 1.96% | 3.18 | 4.11 | 1.15 | 6.27 |
-| BTC | kraken | trades±30s | 117,630 | 0 | 0.83 | 0.88 | 5.69 | 14.34 |
-| BTC | kraken | trades±5s | 117,630 | 2.5e-04 | 1.81 | 2.63 | 1.96 | 7.55 |
-| ETH | coinbase | candle 1m | 207,978 | 0 | 1.56 | 2.98 | 6.76 | 19.87 |
-| ETH | coinbase | trades±10s | 207,978 | 0 | 1.7 | 2.18 | 3.36 | 12.59 |
-| ETH | coinbase | trades±1s | 207,978 | 14.12% | 3.16 | 5.2 | 0.81 | 3.85 |
-| ETH | coinbase | trades±2s | 207,978 | 2.97% | 3.23 | 3.96 | 1.22 | 5.48 |
-| ETH | coinbase | trades±30s | 207,978 | 0 | 1.11 | 1.56 | 6.54 | 16.87 |
-| ETH | coinbase | trades±5s | 207,978 | 5.8e-04 | 3.22 | 4.29 | 2.22 | 9.18 |
-| ETH | kraken | Kraken's published candle 1m | 433,725 | 53.01% | 4.67 | 5.15 | 7.43 | 17.34 |
-| ETH | kraken | candle 1m | 433,725 | 0 | 5.2 | 6.31 | 6.4 | 21.33 |
-| ETH | kraken | trades±10s | 433,725 | 0.31% | 5.04 | 5.97 | 2.96 | 10.8 |
-| ETH | kraken | trades±1s | 433,725 | 47.33% | 6.4 | 6.68 | 0.73 | 4.75 |
-| ETH | kraken | trades±2s | 433,725 | 23.91% | 6.23 | 6.68 | 0.94 | 5.92 |
-| ETH | kraken | trades±30s | 433,725 | 0 | 3.77 | 4.32 | 6.23 | 16.7 |
-| ETH | kraken | trades±5s | 433,725 | 3.39% | 7.17 | 8.21 | 1.71 | 8.18 |
-| SOL | coinbase | candle 1m | 62,743 | 0 | 2.65 | 2.65 | 7.95 | 25.42 |
-| SOL | coinbase | trades±10s | 62,743 | 0 | 2.65 | 2.65 | 4.4 | 15.01 |
-| SOL | coinbase | trades±1s | 62,743 | 15.73% | 6.17 | 7.03 | 1.76 | 6.15 |
-| SOL | coinbase | trades±2s | 62,743 | 3.98% | 4.42 | 6.16 | 2.63 | 7.9 |
-| SOL | coinbase | trades±30s | 62,743 | 0 | 2.65 | 2.65 | 7.92 | 23.71 |
-| SOL | coinbase | trades±5s | 62,743 | 0.14% | 3.51 | 4.41 | 2.65 | 11.43 |
-| SOL | kraken | Kraken's published candle 1m | 76,715 | 64.13% | 6.15 | 6.15 | 8.75 | 20.2 |
-| SOL | kraken | candle 1m | 76,715 | 0 | 6.13 | 6.15 | 7.07 | 22.07 |
-| SOL | kraken | trades±10s | 76,715 | 0.17% | 6.15 | 6.17 | 3.52 | 14.92 |
-| SOL | kraken | trades±1s | 76,715 | 52.45% | 7.03 | 7.03 | 0.89 | 10.51 |
-| SOL | kraken | trades±2s | 76,715 | 28.58% | 7.95 | 7.95 | 0.89 | 10.53 |
-| SOL | kraken | trades±30s | 76,715 | 0 | 4.4 | 5.28 | 7.06 | 19.42 |
-| SOL | kraken | trades±5s | 76,715 | 4.28% | 8.81 | 9.67 | 2.63 | 12.29 |
+| BTC | coinbase | candle 1m | 11,072,548 | 1.4e-04 | 0.18 | 8.31 | 7.3 | 40.9 |
+| BTC | coinbase | trades±10s | 11,072,548 | 2.0e-04 | 0.2 | 5.17 | 3.68 | 22.17 |
+| BTC | coinbase | trades±1s | 11,072,548 | 0.14% | 0.55 | 6.56 | 0.74 | 7.03 |
+| BTC | coinbase | trades±2s | 11,072,548 | 3.2e-04 | 0.31 | 3.5 | 1.27 | 9.93 |
+| BTC | coinbase | trades±30s | 11,072,548 | 1.3e-04 | 0.14 | 5.8 | 6.99 | 39.16 |
+| BTC | coinbase | trades±5s | 11,072,548 | 2.2e-04 | 0.22 | 3.53 | 2.38 | 15.68 |
+| BTC | kraken | Kraken's published candle 1m | 15,342,966 | 0 | 2.89 | 6.3 | 8.23 | 57.35 |
+| BTC | kraken | candle 1m | 15,342,966 | 4.2e-04 | 2.94 | 6.3 | 8.24 | 57.37 |
+| BTC | kraken | trades±10s | 15,342,966 | 5.0e-04 | 2.88 | 5.02 | 4.16 | 31.47 |
+| BTC | kraken | trades±1s | 15,342,966 | 14.79% | 5.89 | 9.01 | 1.25 | 10.81 |
+| BTC | kraken | trades±2s | 15,342,966 | 4.88% | 5.66 | 10.77 | 1.69 | 14.52 |
+| BTC | kraken | trades±30s | 15,342,966 | 4.1e-04 | 1.72 | 4.07 | 7.88 | 55.77 |
+| BTC | kraken | trades±5s | 15,342,966 | 0.35% | 4.21 | 8.7 | 2.78 | 22.68 |
+| ETH | coinbase | candle 1m | 15,709,930 | 9.0e-05 | 1.92 | 8.16 | 7.75 | 44.92 |
+| ETH | coinbase | trades±10s | 15,709,930 | 1.0e-04 | 1.91 | 8.42 | 3.92 | 23.58 |
+| ETH | coinbase | trades±1s | 15,709,930 | 12.33% | 3.76 | 13.45 | 0.9 | 7.41 |
+| ETH | coinbase | trades±2s | 15,709,930 | 2.84% | 3.4 | 11.17 | 1.41 | 10.36 |
+| ETH | coinbase | trades±30s | 15,709,930 | 8.6e-05 | 1.26 | 8.42 | 7.44 | 42.79 |
+| ETH | coinbase | trades±5s | 15,709,930 | 0.10% | 2.78 | 10.66 | 2.57 | 16.49 |
+| ETH | kraken | Kraken's published candle 1m | 31,725,913 | 0 | 25.6 | 25.6 | 8.23 | 57.9 |
+| ETH | kraken | candle 1m | 31,725,913 | 3.9e-04 | 9.02 | 16.1 | 8.23 | 57.9 |
+| ETH | kraken | trades±10s | 31,725,913 | 1.35% | 9.17 | 15.42 | 3.77 | 30.54 |
+| ETH | kraken | trades±1s | 31,725,913 | 51.85% | 9.83 | 15.87 | 1.13 | 12.33 |
+| ETH | kraken | trades±2s | 31,725,913 | 30.70% | 9.96 | 15.22 | 1.41 | 14.94 |
+| ETH | kraken | trades±30s | 31,725,913 | 3.8e-04 | 7.18 | 12.3 | 7.86 | 54.94 |
+| ETH | kraken | trades±5s | 31,725,913 | 8.04% | 10.0 | 14.39 | 2.34 | 21.67 |
+| SOL | coinbase | candle 1m | 9,118,393 | 1.4e-04 | 2.74 | 14.94 | 7.96 | 42.53 |
+| SOL | coinbase | trades±10s | 9,118,393 | 2.7e-04 | 2.77 | 16.6 | 4.37 | 23.02 |
+| SOL | coinbase | trades±1s | 9,118,393 | 18.01% | 5.46 | 19.73 | 0.92 | 7.44 |
+| SOL | coinbase | trades±2s | 9,118,393 | 4.87% | 5.22 | 16.6 | 1.8 | 9.98 |
+| SOL | coinbase | trades±30s | 9,118,393 | 1.4e-04 | 2.57 | 14.94 | 7.8 | 40.26 |
+| SOL | coinbase | trades±5s | 9,118,393 | 0.25% | 4.44 | 16.6 | 2.7 | 16.06 |
+| SOL | kraken | Kraken's published candle 1m | 9,519,350 | 0 | 28.06 | 31.67 | 7.52 | 60.16 |
+| SOL | kraken | candle 1m | 9,519,350 | 7.8e-04 | 9.93 | 24.91 | 7.52 | 60.19 |
+| SOL | kraken | trades±10s | 9,519,350 | 1.36% | 9.64 | 15.12 | 3.5 | 32.37 |
+| SOL | kraken | trades±1s | 9,519,350 | 55.09% | 12.59 | 29.15 | 0.91 | 13.95 |
+| SOL | kraken | trades±2s | 9,519,350 | 33.58% | 11.38 | 17.18 | 0.92 | 16.96 |
+| SOL | kraken | trades±30s | 9,519,350 | 8.0e-04 | 7.15 | 12.45 | 7.09 | 58.97 |
+| SOL | kraken | trades±5s | 9,519,350 | 8.79% | 10.95 | 18.23 | 2.57 | 23.96 |
 
 The same in the calm hours:
 
 | Market | Source | Rule | Quotes | Empty | Largest outside | Median room |
 |---|---|---|---|---|---|---|
-| BTC | coinbase | candle 1m | 25,931 | 0 | 0.15 | 4.93 |
-| BTC | coinbase | trades±10s | 25,931 | 0 | 0.15 | 2.59 |
-| BTC | coinbase | trades±1s | 25,931 | 0 | 0.32 | 0.53 |
-| BTC | coinbase | trades±2s | 25,931 | 0 | 0.25 | 0.93 |
-| BTC | coinbase | trades±30s | 25,931 | 0 | 0.15 | 5.0 |
-| BTC | coinbase | trades±5s | 25,931 | 0 | 0.21 | 1.68 |
-| BTC | kraken | Kraken's published candle 1m | 33,652 | 100.00% | nan | nan |
-| BTC | kraken | candle 1m | 33,652 | 0 | 1.86 | 4.43 |
-| BTC | kraken | trades±10s | 33,652 | 0 | 0.83 | 2.31 |
-| BTC | kraken | trades±1s | 33,652 | 13.99% | 3.37 | 0.55 |
-| BTC | kraken | trades±2s | 33,652 | 3.49% | 2.63 | 0.79 |
-| BTC | kraken | trades±30s | 33,652 | 0 | 0.83 | 4.66 |
-| BTC | kraken | trades±5s | 33,652 | 1.8e-04 | 2.63 | 1.45 |
-| ETH | coinbase | candle 1m | 59,939 | 0 | 1.56 | 5.22 |
-| ETH | coinbase | trades±10s | 59,939 | 0 | 2.18 | 2.67 |
-| ETH | coinbase | trades±1s | 59,939 | 17.93% | 2.46 | 0.7 |
-| ETH | coinbase | trades±2s | 59,939 | 4.26% | 2.8 | 1.01 |
-| ETH | coinbase | trades±30s | 59,939 | 0 | 0.9 | 5.19 |
-| ETH | coinbase | trades±5s | 59,939 | 0.13% | 4.29 | 1.77 |
-| ETH | kraken | Kraken's published candle 1m | 76,364 | 100.00% | nan | nan |
-| ETH | kraken | candle 1m | 76,364 | 0 | 6.31 | 4.47 |
-| ETH | kraken | trades±10s | 76,364 | 0.26% | 4.47 | 2.15 |
-| ETH | kraken | trades±1s | 76,364 | 49.56% | 6.68 | 0.59 |
-| ETH | kraken | trades±2s | 76,364 | 27.78% | 6.68 | 0.77 |
-| ETH | kraken | trades±30s | 76,364 | 0 | 2.26 | 4.67 |
-| ETH | kraken | trades±5s | 76,364 | 4.21% | 6.31 | 1.32 |
-| SOL | coinbase | candle 1m | 20,264 | 0 | 2.64 | 7.89 |
-| SOL | coinbase | trades±10s | 20,264 | 0 | 2.63 | 4.39 |
-| SOL | coinbase | trades±1s | 20,264 | 20.67% | 4.4 | 1.76 |
-| SOL | coinbase | trades±2s | 20,264 | 6.04% | 4.4 | 1.76 |
-| SOL | coinbase | trades±30s | 20,264 | 0 | 1.76 | 7.02 |
-| SOL | coinbase | trades±5s | 20,264 | 0.25% | 3.51 | 2.64 |
-| SOL | kraken | Kraken's published candle 1m | 23,682 | 100.00% | nan | nan |
-| SOL | kraken | candle 1m | 23,682 | 0 | 6.13 | 6.15 |
-| SOL | kraken | trades±10s | 23,682 | 0.13% | 6.14 | 2.64 |
-| SOL | kraken | trades±1s | 23,682 | 53.20% | 5.27 | 0.88 |
-| SOL | kraken | trades±2s | 23,682 | 29.52% | 6.15 | 0.88 |
-| SOL | kraken | trades±30s | 23,682 | 0 | 4.39 | 6.14 |
-| SOL | kraken | trades±5s | 23,682 | 3.90% | 6.15 | 1.76 |
+| BTC | coinbase | candle 1m | 1,123,105 | 4.3e-04 | 0.22 | 4.48 |
+| BTC | coinbase | trades±10s | 1,123,105 | 4.2e-04 | 0.29 | 2.21 |
+| BTC | coinbase | trades±1s | 1,123,105 | 0.57% | 1.37 | 0.26 |
+| BTC | coinbase | trades±2s | 1,123,105 | 9.6e-04 | 0.38 | 0.65 |
+| BTC | coinbase | trades±30s | 1,123,105 | 3.6e-04 | 0.22 | 4.32 |
+| BTC | coinbase | trades±5s | 1,123,105 | 4.4e-04 | 0.38 | 1.38 |
+| BTC | kraken | Kraken's published candle 1m | 1,261,557 | 0 | 6.3 | 4.37 |
+| BTC | kraken | candle 1m | 1,261,557 | 0 | 6.3 | 4.37 |
+| BTC | kraken | trades±10s | 1,261,557 | 4.5e-04 | 3.86 | 2.22 |
+| BTC | kraken | trades±1s | 1,261,557 | 24.66% | 5.39 | 0.54 |
+| BTC | kraken | trades±2s | 1,261,557 | 10.09% | 6.04 | 0.74 |
+| BTC | kraken | trades±30s | 1,261,557 | 0 | 2.54 | 4.22 |
+| BTC | kraken | trades±5s | 1,261,557 | 0.97% | 4.25 | 1.4 |
+| ETH | coinbase | candle 1m | 3,468,668 | 1.6e-04 | 8.16 | 5.84 |
+| ETH | coinbase | trades±10s | 3,468,668 | 2.1e-04 | 8.42 | 2.94 |
+| ETH | coinbase | trades±1s | 3,468,668 | 16.42% | 11.17 | 0.66 |
+| ETH | coinbase | trades±2s | 3,468,668 | 4.56% | 11.17 | 1.03 |
+| ETH | coinbase | trades±30s | 3,468,668 | 1.4e-04 | 8.42 | 5.6 |
+| ETH | coinbase | trades±5s | 3,468,668 | 0.24% | 10.66 | 1.91 |
+| ETH | kraken | Kraken's published candle 1m | 4,970,879 | 0 | 12.0 | 5.34 |
+| ETH | kraken | candle 1m | 4,970,879 | 1.0e-04 | 12.0 | 5.34 |
+| ETH | kraken | trades±10s | 4,970,879 | 2.84% | 11.39 | 2.4 |
+| ETH | kraken | trades±1s | 4,970,879 | 59.87% | 8.4 | 0.68 |
+| ETH | kraken | trades±2s | 4,970,879 | 39.33% | 12.35 | 0.86 |
+| ETH | kraken | trades±30s | 4,970,879 | 1.8e-04 | 10.77 | 5.15 |
+| ETH | kraken | trades±5s | 4,970,879 | 12.99% | 11.3 | 1.46 |
+| SOL | coinbase | candle 1m | 2,930,117 | 1.6e-04 | 14.94 | 6.33 |
+| SOL | coinbase | trades±10s | 2,930,117 | 4.9e-04 | 16.6 | 3.61 |
+| SOL | coinbase | trades±1s | 2,930,117 | 22.05% | 16.6 | 0.91 |
+| SOL | coinbase | trades±2s | 2,930,117 | 6.68% | 16.6 | 1.67 |
+| SOL | coinbase | trades±30s | 2,930,117 | 1.5e-04 | 14.94 | 6.3 |
+| SOL | coinbase | trades±5s | 2,930,117 | 0.44% | 16.6 | 2.6 |
+| SOL | kraken | Kraken's published candle 1m | 2,768,110 | 0 | 11.85 | 5.85 |
+| SOL | kraken | candle 1m | 2,768,110 | 0 | 11.85 | 5.85 |
+| SOL | kraken | trades±10s | 2,768,110 | 2.49% | 11.12 | 2.61 |
+| SOL | kraken | trades±1s | 2,768,110 | 62.18% | 19.55 | 0.89 |
+| SOL | kraken | trades±2s | 2,768,110 | 41.16% | 13.35 | 0.9 |
+| SOL | kraken | trades±30s | 2,768,110 | 2.0e-04 | 11.68 | 5.82 |
+| SOL | kraken | trades±5s | 2,768,110 | 13.15% | 14.24 | 1.66 |
 
-The longest each venue went without a published trade, over every fetched hour:
+The same in the top 1% hours:
 
-| Market | Venue | Hours | Longest gap |
-|---|---|---|---|
-| BTC-USD | coinbase | 3 | 6.1 s |
-| BTC-USD | kraken | 3 | 11.6 s |
-| ETH-USD | coinbase | 3 | 12.5 s |
-| ETH-USD | kraken | 3 | 32.4 s |
-| SOL-USD | coinbase | 3 | 15.8 s |
-| SOL-USD | kraken | 3 | 30.2 s |
+| Market | Source | Rule | Quotes | Empty | Largest outside | Median room |
+|---|---|---|---|---|---|---|
+| BTC | coinbase | candle 1m | 520,648 | 0 | 1.05 | 13.58 |
+| BTC | coinbase | trades±10s | 520,648 | 0 | 0.43 | 7.09 |
+| BTC | coinbase | trades±1s | 520,648 | 4.6e-05 | 1.63 | 1.69 |
+| BTC | coinbase | trades±2s | 520,648 | 0 | 1.63 | 2.68 |
+| BTC | coinbase | trades±30s | 520,648 | 0 | 0.2 | 13.34 |
+| BTC | coinbase | trades±5s | 520,648 | 0 | 0.43 | 4.69 |
+| BTC | kraken | Kraken's published candle 1m | 1,054,603 | 0 | 3.99 | 17.25 |
+| BTC | kraken | candle 1m | 1,054,603 | 0 | 3.99 | 17.25 |
+| BTC | kraken | trades±10s | 1,054,603 | 4.7e-05 | 3.99 | 8.8 |
+| BTC | kraken | trades±1s | 1,054,603 | 4.07% | 7.41 | 2.51 |
+| BTC | kraken | trades±2s | 1,054,603 | 0.84% | 7.05 | 3.58 |
+| BTC | kraken | trades±30s | 1,054,603 | 0 | 3.09 | 16.56 |
+| BTC | kraken | trades±5s | 1,054,603 | 5.5e-04 | 5.31 | 6.04 |
+| ETH | coinbase | candle 1m | 286,827 | 0 | 2.43 | 12.48 |
+| ETH | coinbase | trades±10s | 286,827 | 0 | 2.43 | 6.28 |
+| ETH | coinbase | trades±1s | 286,827 | 6.18% | 13.45 | 1.53 |
+| ETH | coinbase | trades±2s | 286,827 | 1.02% | 4.92 | 2.4 |
+| ETH | coinbase | trades±30s | 286,827 | 0 | 1.87 | 11.94 |
+| ETH | coinbase | trades±5s | 286,827 | 0 | 3.41 | 4.27 |
+| ETH | kraken | Kraken's published candle 1m | 892,537 | 0 | 9.05 | 16.03 |
+| ETH | kraken | candle 1m | 892,537 | 0 | 9.05 | 16.03 |
+| ETH | kraken | trades±10s | 892,537 | 0.12% | 7.9 | 7.63 |
+| ETH | kraken | trades±1s | 892,537 | 35.61% | 12.88 | 2.28 |
+| ETH | kraken | trades±2s | 892,537 | 16.54% | 15.22 | 2.89 |
+| ETH | kraken | trades±30s | 892,537 | 0 | 7.9 | 15.57 |
+| ETH | kraken | trades±5s | 892,537 | 2.52% | 14.39 | 4.79 |
 
-Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b110s"}
+The longest each venue went without a published trade, over every fetched hour and over the hours no halt overlaps (a gap of five minutes or more):
+
+| Market | Venue | Hours | Longest gap | Outside halts |
+|---|---|---|---|---|
+| BTC-USD | coinbase | 217 | 7737.4 s | 58.3 s |
+| BTC-USD | kraken | 217 | 1398.0 s | 35.4 s |
+| ETH-USD | coinbase | 217 | 7737.4 s | 28.0 s |
+| ETH-USD | kraken | 217 | 1400.7 s | 110.6 s |
+| SOL-USD | coinbase | 217 | 9147.8 s | 69.7 s |
+| SOL-USD | kraken | 217 | 1406.6 s | 101.9 s |
+
+Each trade rule's largest honest distance outside the range, in bps, over the hours in which no halt of the source's venue falls:
+
+| Rule | BTC coinbase | BTC kraken | ETH coinbase | ETH kraken | SOL coinbase | SOL kraken |
+|---|---|---|---|---|---|---|
+| trades±10s | 5.17 | 5.02 | 4.55 | 15.42 | 5.04 | 13.18 |
+| trades±1s | 6.56 | 9.01 | 13.45 | 15.87 | 19.73 | 29.15 |
+| trades±2s | 3.5 | 10.77 | 6.92 | 15.22 | 10.0 | 17.18 |
+| trades±30s | 5.8 | 4.07 | 2.38 | 12.3 | 4.15 | 11.68 |
+| trades±5s | 3.53 | 8.7 | 5.44 | 14.39 | 6.36 | 18.23 |
+
+The hourly fill test's honest statistic, the mean size of the index's distance over an hour's fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the bound each stratum's hours set; a stratum with too few hours sets none:
+
+| Flow | Market | Stratum | Hours | Hourly mean | Spread of hourly means | Independent fills an hour | Bound | Failures if the spread is 25% wider |
+|---|---|---|---|---|---|---|---|---|
+| 10x | BTC | all | 216 | 0.93 | 0.35 | 328 | 2.36 | 18.8 |
+| 10x | BTC | 0 | 31 | 0.58 | 0.12 | 328 | 1.07 | 17.4 |
+| 10x | BTC | 1 | 79 | 0.73 | 0.15 | 328 | 1.35 | 17.0 |
+| 10x | BTC | 2 | 66 | 1.00 | 0.20 | 328 | 1.83 | 16.9 |
+| 10x | BTC | 3 | 33 | 1.41 | 0.21 | 328 | 2.33 | 13.9 |
+| 10x | BTC | 4 | 7 | 1.82 | 0.28 | - | not set | - |
+| 10x | ETH | all | 216 | 1.07 | 0.35 | 296 | 2.52 | 17.6 |
+| 10x | ETH | 0 | 56 | 0.80 | 0.14 | 296 | 1.39 | 16.1 |
+| 10x | ETH | 1 | 89 | 0.95 | 0.14 | 296 | 1.58 | 14.2 |
+| 10x | ETH | 2 | 51 | 1.27 | 0.22 | 296 | 2.23 | 14.6 |
+| 10x | ETH | 3 | 17 | 1.78 | 0.25 | 296 | 2.96 | 11.1 |
+| 10x | ETH | 4 | 3 | 2.21 | 0.39 | - | not set | - |
+| 10x | SOL | all | 216 | 1.15 | 0.34 | 132 | 2.60 | 15.7 |
+| 10x | SOL | 0 | 82 | 0.96 | 0.15 | 132 | 1.64 | 12.6 |
+| 10x | SOL | 1 | 84 | 1.08 | 0.19 | 132 | 1.93 | 12.7 |
+| 10x | SOL | 2 | 36 | 1.45 | 0.31 | 132 | 2.82 | 13.7 |
+| 10x | SOL | 3 | 14 | 1.91 | 0.41 | 132 | 3.78 | 11.9 |
+| launch | BTC | all | 216 | 0.93 | 0.35 | 182 | 2.38 | 17.7 |
+| launch | BTC | 0 | 31 | 0.58 | 0.12 | 182 | 1.08 | 15.4 |
+| launch | BTC | 1 | 79 | 0.73 | 0.15 | 182 | 1.37 | 14.9 |
+| launch | BTC | 2 | 66 | 1.00 | 0.20 | 182 | 1.86 | 14.7 |
+| launch | BTC | 3 | 33 | 1.41 | 0.21 | 182 | 2.40 | 11.0 |
+| launch | BTC | 4 | 7 | 1.82 | 0.28 | - | not set | - |
+| launch | ETH | all | 216 | 1.07 | 0.35 | 113 | 2.60 | 14.3 |
+| launch | ETH | 0 | 56 | 0.80 | 0.14 | 113 | 1.44 | 11.9 |
+| launch | ETH | 1 | 89 | 0.95 | 0.14 | 113 | 1.66 | 9.2 |
+| launch | ETH | 2 | 51 | 1.27 | 0.22 | 113 | 2.34 | 9.8 |
+| launch | ETH | 3 | 17 | 1.78 | 0.25 | 113 | 3.20 | 6.1 |
+| launch | ETH | 4 | 3 | 2.21 | 0.39 | - | not set | - |
+| launch | SOL | all | 216 | 1.15 | 0.34 | 20 | 3.05 | 6.3 |
+| launch | SOL | 0 | 82 | 0.96 | 0.15 | 20 | 1.99 | 3.8 |
+| launch | SOL | 1 | 84 | 1.08 | 0.19 | 20 | 2.35 | 3.8 |
+| launch | SOL | 2 | 36 | 1.45 | 0.31 | 20 | 3.42 | 4.5 |
+| launch | SOL | 3 | 14 | 1.91 | 0.41 | 20 | 4.83 | 3.4 |
+
+Proposal: {"crypto": 15.0, "crypto_room_bps": 22.88, "crypto_rule": "trades\u00b130s"}
 
 ## A skew inside the tolerance
 
 | Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own fills a day, net of diluting | At stress level 2 |
 |---|---|---|---|---|---|---|---|
-| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $125.98M | $39.62M |
+| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $125.64M | $37.92M |
 | interim | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
 | interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $13.65M | $0.00 |
 | interim | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | interim | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $50.42M | $0.00 |
+| proposed per-quote rule | launch | crypto | 22.88 bps | $40.18M | 22.88 bps | $113.86M | $23.20M |
 | proposed per-quote rule | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $13.65M | $0.00 |
 | proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | crypto | joint | $2.95M | joint | $5.31M | $0.00 |
+| hourly size test | launch | crypto | joint | $4.49M | joint | $7.40M | $187k |
 | hourly size test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $41.93M | $0.00 |
-| hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $2.50M | $0.00 |
+| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $13.65M | $0.00 |
+| hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $125.98M | $39.62M |
+| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $125.64M | $37.92M |
 | interim | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
 | interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $13.65M | $0.00 |
 | interim | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | interim | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $50.42M | $0.00 |
+| proposed per-quote rule | 10x | crypto | 22.88 bps | $401.79M | 22.88 bps | $113.86M | $23.20M |
 | proposed per-quote rule | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $13.65M | $0.00 |
 | proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | crypto | joint | $29.52M | joint | $5.04M | $0.00 |
+| hourly size test | 10x | crypto | joint | $44.90M | joint | $7.18M | $187k |
 | hourly size test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $41.93M | $0.00 |
-| hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $2.50M | $0.00 |
+| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $13.65M | $0.00 |
+| hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
 
-Under the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, and the hour the signer chooses:
+Under the hourly size test, by crypto market and volatility stratum at the proposed bounds, each stratum at its share of the year's hours: whether the bound binds, a fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, and the hour the signer chooses, with the narrowest first spread that would bind. A stratum with no bound that applies is untested:
 
-| Flow | Market | Headroom | Rise at the first spread | Binds | Round trips pay | Client skew | Own skew | Own notional an hour | Diluting skew | Diluting notional an hour | Diluting cost a day | Skimming clients a day | Own fills a day, net |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| launch | BTC-USD | 0.66 bps | 1.09 bps | True | False | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $5.24M | $17k | $1.80M | -$17k |
-| launch | ETH-USD | 0.72 bps | 1.82 bps | True | False | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $1.93M | $12k | $942k | -$12k |
-| launch | SOL-USD | 1.18 bps | 0.80 bps | False | True | 11.40 bps | 11.40 bps | $1.29B | 2.00 bps | $30.02B | $0.00 | $211k | $5.33M |
-| 10x | BTC-USD | 0.66 bps | 1.09 bps | True | False | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $52.44M | $175k | $17.99M | -$175k |
-| 10x | ETH-USD | 0.72 bps | 1.82 bps | True | False | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $19.28M | $115k | $9.42M | -$115k |
-| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | True | 11.40 bps | 11.40 bps | $1.29B | 2.00 bps | $31.61B | $0.00 | $2.11M | $5.33M |
+| Flow | Market | Stratum | Share of hours | Headroom | Rise at the first spread | Binds | Spread that binds | Round trips pay | Client skew | Own skew | Own notional an hour | Diluting skew | Diluting notional an hour | Diluting cost a day | Skimming clients a day | Own fills a day, net |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| launch | BTC-USD | 0 | 50.01% | 0.50 bps | 1.33 bps | True | 1.1 bps | False | 1.10 bps | 0.00 bps | $0.00 | 0.29 bps | $5.07M | $10k | $662k | -$10k |
+| launch | BTC-USD | 1 | 29.99% | 0.64 bps | 1.14 bps | True | 1.5 bps | False | 1.40 bps | 0.00 bps | $0.00 | 0.54 bps | $0.00 | $0.00 | $505k | $0.00 |
+| launch | BTC-USD | 2 | 15.00% | 0.87 bps | 0.91 bps | True | 2.0 bps | False | 2.01 bps | 0.00 bps | $0.00 | 1.46 bps | $68.10M | $13k | $361k | -$13k |
+| launch | BTC-USD | 3 | 4.00% | 0.99 bps | 0.66 bps | False | 2.5 bps | True | 22.88 bps | 22.88 bps | $7.28B | 2.00 bps | $472.64B | $0.00 | $1.10M | $2.66M |
+| launch | BTC-USD | 4 | 1.01% | untested | 0.55 bps | False | none | True | 22.88 bps | 22.88 bps | $7.28B | 0.00 bps | $0.00 | $0.00 | $276k | $670k |
+| launch | ETH-USD | 0 | 50.01% | 0.64 bps | 2.06 bps | True | 1.5 bps | False | 1.40 bps | 0.00 bps | $0.00 | 0.34 bps | $0.00 | $0.00 | $378k | $0.00 |
+| launch | ETH-USD | 1 | 29.99% | 0.71 bps | 1.83 bps | True | 1.8 bps | False | 1.71 bps | 0.00 bps | $0.00 | 0.49 bps | $0.00 | $0.00 | $275k | $0.00 |
+| launch | ETH-USD | 2 | 15.00% | 1.07 bps | 1.47 bps | True | 2.6 bps | False | 2.51 bps | 0.00 bps | $0.00 | 1.25 bps | $0.00 | $0.00 | $202k | $0.00 |
+| launch | ETH-USD | 3 | 4.00% | 1.42 bps | 1.03 bps | False | 3.6 bps | True | 22.88 bps | 22.88 bps | $4.10B | 3.00 bps | $207.66B | $0.00 | $492k | $1.43M |
+| launch | ETH-USD | 4 | 1.01% | untested | 0.82 bps | False | none | True | 22.88 bps | 22.88 bps | $4.10B | 0.00 bps | $0.00 | $0.00 | $124k | $359k |
+| launch | SOL-USD | 0 | 50.01% | 1.03 bps | 1.55 bps | True | 2.1 bps | False | 2.01 bps | 0.00 bps | $0.00 | 0.84 bps | $0.00 | $0.00 | $19k | $0.00 |
+| launch | SOL-USD | 1 | 29.99% | 1.27 bps | 1.40 bps | True | 2.5 bps | False | 2.51 bps | 0.00 bps | $0.00 | 1.56 bps | $588k | $440.01 | $14k | -$440.01 |
+| launch | SOL-USD | 2 | 15.00% | 1.97 bps | 1.08 bps | False | 3.7 bps | True | 22.88 bps | 22.88 bps | $1.29B | 2.60 bps | $28.05B | $0.00 | $63k | $1.73M |
+| launch | SOL-USD | 3 | 4.00% | 2.91 bps | 0.76 bps | False | 5.5 bps | True | 22.88 bps | 22.88 bps | $1.29B | 2.60 bps | $10.48B | $0.00 | $17k | $460k |
+| launch | SOL-USD | 4 | 1.01% | untested | 1.22 bps | False | none | True | 22.88 bps | 22.88 bps | $1.29B | 0.00 bps | $0.00 | $0.00 | $4k | $116k |
+| 10x | BTC-USD | 0 | 50.01% | 0.50 bps | 1.33 bps | True | 1.1 bps | False | 1.10 bps | 0.00 bps | $0.00 | 0.29 bps | $50.68M | $104k | $6.62M | -$104k |
+| 10x | BTC-USD | 1 | 29.99% | 0.64 bps | 1.14 bps | True | 1.5 bps | False | 1.40 bps | 0.00 bps | $0.00 | 0.54 bps | $0.00 | $0.00 | $5.05M | $0.00 |
+| 10x | BTC-USD | 2 | 15.00% | 0.87 bps | 0.91 bps | True | 2.0 bps | False | 2.01 bps | 0.00 bps | $0.00 | 1.46 bps | $680.99M | $132k | $3.61M | -$132k |
+| 10x | BTC-USD | 3 | 4.00% | 0.99 bps | 0.66 bps | False | 2.5 bps | True | 22.88 bps | 22.88 bps | $7.28B | 2.00 bps | $745.88B | $0.00 | $10.97M | $2.66M |
+| 10x | BTC-USD | 4 | 1.01% | untested | 0.55 bps | False | none | True | 22.88 bps | 22.88 bps | $7.28B | 0.00 bps | $0.00 | $0.00 | $2.76M | $670k |
+| 10x | ETH-USD | 0 | 50.01% | 0.64 bps | 2.06 bps | True | 1.5 bps | False | 1.40 bps | 0.00 bps | $0.00 | 0.34 bps | $0.00 | $0.00 | $3.78M | $0.00 |
+| 10x | ETH-USD | 1 | 29.99% | 0.71 bps | 1.83 bps | True | 1.8 bps | False | 1.71 bps | 0.00 bps | $0.00 | 0.49 bps | $0.00 | $0.00 | $2.75M | $0.00 |
+| 10x | ETH-USD | 2 | 15.00% | 1.07 bps | 1.47 bps | True | 2.6 bps | False | 2.51 bps | 0.00 bps | $0.00 | 1.25 bps | $0.00 | $0.00 | $2.02M | $0.00 |
+| 10x | ETH-USD | 3 | 4.00% | 1.42 bps | 1.03 bps | False | 3.6 bps | True | 22.88 bps | 22.88 bps | $4.10B | 3.00 bps | $304.53B | $0.00 | $4.92M | $1.43M |
+| 10x | ETH-USD | 4 | 1.01% | untested | 0.82 bps | False | none | True | 22.88 bps | 22.88 bps | $4.10B | 0.00 bps | $0.00 | $0.00 | $1.24M | $359k |
+| 10x | SOL-USD | 0 | 50.01% | 1.03 bps | 1.55 bps | True | 2.1 bps | False | 2.01 bps | 0.00 bps | $0.00 | 0.84 bps | $0.00 | $0.00 | $186k | $0.00 |
+| 10x | SOL-USD | 1 | 29.99% | 1.27 bps | 1.40 bps | True | 2.5 bps | False | 2.51 bps | 0.00 bps | $0.00 | 1.56 bps | $5.88M | $4k | $139k | -$4k |
+| 10x | SOL-USD | 2 | 15.00% | 1.97 bps | 1.08 bps | False | 3.7 bps | True | 22.88 bps | 22.88 bps | $1.29B | 2.60 bps | $29.55B | $0.00 | $634k | $1.73M |
+| 10x | SOL-USD | 3 | 4.00% | 2.91 bps | 0.76 bps | False | 5.5 bps | True | 22.88 bps | 22.88 bps | $1.29B | 2.60 bps | $11.04B | $0.00 | $169k | $460k |
+| 10x | SOL-USD | 4 | 1.01% | untested | 1.22 bps | False | none | True | 22.88 bps | 22.88 bps | $1.29B | 0.00 bps | $0.00 | $0.00 | $43k | $116k |

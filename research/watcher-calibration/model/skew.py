@@ -144,6 +144,17 @@ def mean_size(skew_bps, mean_bps: float, sd_bps: float):
     return 0.5 * (folded(mean_bps + x) + folded(mean_bps - x))
 
 
+def binding_spread(headroom_bps: float, mean_bps: float, sd_bps: float, step_bps: float = 0.1,
+                   most_bps: float = 25.0) -> float:
+    """The narrowest first spread, on a grid of `step_bps`, at which a fill skewed by the whole spread raises the
+    window's mean size past the headroom, so that the signer's break-even fills no longer dilute for nothing; NaN when
+    none up to `most_bps` does, an untested window's unlimited headroom included."""
+    for spread in np.arange(step_bps, most_bps + step_bps / 2, step_bps):
+        if mean_size(spread, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps) > headroom_bps:
+            return round(float(spread), 6)
+    return math.nan
+
+
 def dilution_cost(headroom_bps: float, mean_bps: float, sd_bps: float, spread_bps: float,
                   steps: int = 201) -> tuple[float, float]:
     """The cheapest headroom the signer's own fills buy, as (dollars of cost per dollar of headroom-weighted notional,
@@ -189,7 +200,8 @@ def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float
     pays = bool(margin.max() > 0)
     one_sided = utilisation_levels()[0][0] * cap  # below level 1's utilisation, at level 0's spreads
     for own in (0.0, 2 * 3600 / HOLD_S * one_sided):
-        deficit = client_per_hour * (rise_d - headroom_bps) + own * (rise_t - headroom_bps)
+        # An untested hour's headroom is unlimited: no own notional then adds nothing, never zero times infinity.
+        deficit = client_per_hour * (rise_d - headroom_bps) + (own * (rise_t - headroom_bps) if own else 0 * rise_t)
         need = np.maximum(deficit, 0.0)
         with np.errstate(invalid="ignore"):
             dilute = np.where(need > 0, need * per_headroom, 0.0) / 1e4

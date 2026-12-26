@@ -1542,7 +1542,8 @@ an index: load only the rule whose hint matches the current action.
   their venue calendars, each calendar's sources and unpublished gaps, their quote currencies, the
   futures contracts the index and commodity markets roll through with the roll rules, the
   launch margins and fees, every market's exposure-cap floor and the total floor with level 1 of the stress levels at 80% utilisation (#696, from #500's `research/launch-caps`), from `V52` each market's spread bands in tenths of a bp (#623's tiers,
-  with FX and index first bands confirmed by the owner on 2026-11-18), from `V40` each market's
+  with FX and index first bands confirmed by the owner on 2026-11-18, and SOL-USD's first band widened to 2.6 bp so that
+  the watcher calibration's hourly fill test binds on it), from `V40` each market's
   close-spread ceiling (#147's calibrated values, recomputed for `V52`'s floor and `V54`'s score
   tiers), from `V54` the toxicity score's tiers and each market's markout floor, its year's
   markout spread (#699), from `V59` the volume tier table (#614, D1), no weekend margin on any market
@@ -1696,7 +1697,8 @@ an index: load only the rule whose hint matches the current action.
   trading server reads (`fetch/record_venues.py`), run at vantage points beside a dev node pricing from the live venues
   (`fetch/node_config.py`), whose logged quotes each recording and the venues' published trades (pulled through the
   rogue-operator study's `fetch/history.py`) are measured against, by rule and volatility stratum, with the hourly fill test's
-  honest statistic; publication and checkpoint gas measured on Arbitrum Sepolia through a probe contract and a deployed
+  honest statistic on a reference window of its own and its bound per volatility stratum (`model/tolerance.py`), the log
+  read an hour at a time (`derive/quotes.py`, `stream`); publication and checkpoint gas measured on Arbitrum Sepolia through a probe contract and a deployed
   `Vault` (`chain/`), priced at Arbitrum One's prices; the replay at 100,000 accounts from
   `sequencer::recovery_scale::bench::replay_bench`; a Monte Carlo of a false checkpoint racing watchers through sequencer,
   provider, host, congestion and market-data outages (`model/window.py`); griefing against doubling bonds, searched exactly

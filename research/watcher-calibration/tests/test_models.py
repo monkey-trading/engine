@@ -269,7 +269,7 @@ def test_round_trips_fill_the_total_cap_best_edge_first():
     keep, cycles = 1 - skew.PROFIT_FEE, 86400 / 25
     edge_btc = (2 * 25 - 2 * 2.0) * keep
     edge_eth = (2 * 25 - 2 * 3.0) * keep
-    edge_sol = (2 * 25 - 2 * 2.0) * keep
+    edge_sol = (2 * 25 - 2 * 2.6) * keep  # SOL-USD's first band, widened to 2.6 bps
     expected = 0.8 * (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * cycles
     assert rows["crypto"] == pytest.approx(expected)
     # With the index markets at 10 bps as well, crypto's edges go first and the $16.98M of the total cap left takes
@@ -341,6 +341,15 @@ def test_free_dilution_leaves_the_skim_at_the_room():
     # A headroom no fill fits inside leaves no dilution at all.
     assert math.isinf(skew.dilution_cost(0.0, 0.0, 1.0, 2.0)[0])
 
+
+
+def test_the_binding_spread_is_the_narrowest_whose_fill_uses_the_headroom():
+    # Honest distance N(0, 1): a fill skewed by 1 bp raises the mean size from 0.798 to 1.167 bps, by 0.369.
+    rise = float(skew.mean_size(1.0, 0.0, 1.0) - skew.mean_size(0.0, 0.0, 1.0))
+    assert rise == pytest.approx(0.3687, abs=1e-4)
+    assert skew.binding_spread(rise - 0.01, 0.0, 1.0) == pytest.approx(1.0)
+    assert skew.binding_spread(rise + 0.01, 0.0, 1.0) == pytest.approx(1.1)
+    assert math.isnan(skew.binding_spread(math.inf, 0.0, 1.0))
 
 
 def test_crypto_positions_under_the_size_test_share_the_total_cap():
@@ -433,6 +442,21 @@ def test_the_proposal_takes_the_rule_leaving_the_least_room():
     assert tolerance.propose(partial) == {}
 
 
+def test_the_fill_test_takes_the_shortest_window_with_a_trade_at_nearly_every_stamp():
+    # BTC's stamps all hold a trade within 2 s; SOL's 1.5% hold none within 2 s and 0.5% none within 5 s, against
+    # the 30 s window's count.
+    keys, fills = [], []
+    for symbol, counts in (("BTC", (1000, 1000, 1000)), ("SOL", (985, 995, 1000))):
+        for rule, n in zip(("trades±2s", "trades±5s", "trades±30s"), counts):
+            keys.append(f"{symbol}|{rule}|2026121417")
+            fills.append([n, 0, 0, 0, 0, 0])
+    refs = {"fill_keys": np.array(keys), "fills": np.array(fills, dtype=float)}
+    rule, empty = tolerance.propose_fill_window(refs)
+    assert rule == "trades±5s" and empty["trades±2s"]["SOL"] == pytest.approx(0.015)
+    assert tolerance.propose_fill_window(refs, max_empty=0.02)[0] == "trades±2s"
+    assert tolerance.window_ms("trades±30s") == 30_000
+
+
 def test_a_skew_stage_without_size_test_statistics_removes_the_stale_table(tmp_path, monkeypatch):
     import run
     from model import report
@@ -519,11 +543,14 @@ def test_the_proposal_matches_the_tolerances_and_watchers_the_stages_give():
     proposal = tomllib.loads((results / "proposal.toml").read_text())
     summary = json.loads((results / "tolerance.json").read_text())
     rule = summary["proposal"]["crypto_rule"]
-    assert summary["fill_test_rule"] == rule
-    assert proposal["price_tolerance"]["reference_window"] == int(rule.removeprefix("trades±").removesuffix("s")) * 1000
+    assert proposal["price_tolerance"]["reference_window"] == tolerance.window_ms(rule)
+    assert proposal["price_fill_test"]["reference_window"] == tolerance.window_ms(summary["fill_test_rule"])
     assert proposal["price_tolerance"]["crypto"] == summary["proposal"]["crypto"]
-    bounds = {f"{s}-USD": round(a["catches_bps"], 2) for s, a in summary["aggregate"]["launch"].items()}
+    bounds = {f"{s}-USD": {k: round(b["catches_bps"], 2) for k, b in a["applied"].items()}
+              for s, a in summary["aggregate"]["launch"].items()}
     assert proposal["price_fill_test"]["bound_bps"] == bounds
+    edges = {m: [round(hi, 5) for _, hi in e[:-1]] for m, e in tolerance.strata().items()}
+    assert proposal["price_fill_test"]["stratum_upper_volatility"] == edges
     assert proposal["price_fill_test"]["z"] == round(tolerance.z_for(tolerance.FALSE_FAILURES_PER_YEAR), 2)
     multiple = proposal["challenge_bonds"]["max_multiple"]
     assert float(proposal["watchers"]["challenge_capital_each"]) == watchers.able_after_inflation(multiple).bond_capital
@@ -540,8 +567,34 @@ def test_the_fill_test_bound_from_honest_hours():
     spread = np.std([0.7, 0.9], ddof=1)
     sampling = math.sqrt(1.0 - 0.8**2) / math.sqrt(a["independent_fills"])
     assert a["catches_bps"] == pytest.approx(0.8 + tolerance.z_for(1.0) * math.sqrt(spread**2 + sampling**2))
+    # A spread 25% wider leaves the same headroom fewer standard deviations, and honest hours fail more often.
+    wider = (a["headroom_bps"] / math.sqrt((1.25 * spread) ** 2 + sampling**2))
+    assert a["failures_if_spread_wider"] == pytest.approx(math.erfc(wider / math.sqrt(2)) / math.erfc(a["z"] / math.sqrt(2)))
+    assert a["failures_if_spread_wider"] > 1
     # One false failure a year across three markets' 26,280 hours is a one-sided p of 3.8e-5.
     assert tolerance.z_for(1.0) == pytest.approx(3.96, abs=0.01)
+
+
+def test_a_thin_stratum_takes_the_nearest_more_volatile_bound():
+    import run
+
+    # Stratum 0 has too few hours for a bound, 1 and 2 have their own, 3 has too few and 4 none at all.
+    strata = {"0": {"hours": 4, "hourly_mean_size_bps": 0.7, "mean_bps": 0.0, "sd_bps": 1.0},
+              "1": {"hours": 12, "hourly_mean_size_bps": 1.0, "mean_bps": 0.0, "sd_bps": 1.4, "catches_bps": 1.9},
+              "2": {"hours": 11, "hourly_mean_size_bps": 1.4, "mean_bps": 0.0, "sd_bps": 2.0, "catches_bps": 2.6},
+              "3": {"hours": 3, "hourly_mean_size_bps": 2.0, "mean_bps": 0.0, "sd_bps": 3.0}}
+    got = tolerance.applied(strata, 5)
+    assert got == {"0": {"from": "1", "catches_bps": 1.9}, "1": {"from": "1", "catches_bps": 1.9},
+                   "2": {"from": "2", "catches_bps": 2.6}}
+    a = {"strata": strata, "applied": got, "mean_bps": 0.0, "sd_bps": 2.0, "hourly_mean_size_bps": 1.2}
+    tests = run.stratum_tests(a, [0.5, 0.3, 0.15, 0.04, 0.01])
+    # The calm hours keep their own statistics under stratum 1's bound, so their headroom is wider than stratum 1's.
+    assert [t[0] for t in tests] == ["0", "1", "2", "3", "4"]
+    assert tests[0][2] is strata["0"] and tests[0][3] == pytest.approx(1.2)
+    assert tests[1][3] == pytest.approx(0.9) and tests[2][3] == pytest.approx(1.2)
+    # Strata 3 and 4 are more volatile than any with a bound: untested, at their own or the pooled statistics.
+    assert tests[3][2] is strata["3"] and math.isinf(tests[3][3])
+    assert tests[4][2] is a and math.isinf(tests[4][3])
 
 
 def test_unequal_fill_sizes_count_as_fewer_fills():
@@ -663,6 +716,32 @@ def test_a_segment_extracted_while_the_quotes_are_read_counts_once(tmp_path, mon
     assert [q[0] for q in quotes.node_quotes(log)] == [5000]
 
 
+def test_the_log_is_streamed_by_the_hour_of_each_quotes_stamp(tmp_path):
+    import gzip
+
+    # Commands at 17:59:59.4 and 18:00:00.2 (2026-12-14 18:00 UTC is 1_797_271_200_000), the second carrying a quote
+    # stamped 17:59:59.5, and a command at 19:00:00, the recording's end.
+    h18 = 1_797_271_200_000
+    log, quotes_dir = tmp_path / "data" / "log", tmp_path / "quotes"
+    log.mkdir(parents=True)
+    quotes_dir.mkdir()
+    rows = [(h18 - 600, 1, "kraken", h18 - 600, 100.0), (h18 - 600, 1, "coinbase", h18 - 600, 100.2),
+            (h18 + 200, 1, "kraken", h18 - 500, 100.4), (h18 + 200, 1, "coinbase", h18 + 100, 100.6),
+            (h18 + 3_600_000, 1, "kraken", h18 + 3_600_000, 101.0)]
+    with gzip.open(quotes_dir / f"{h18 - 600}-000000.tsv.gz", "wt") as fh:
+        fh.write("".join("\t".join(map(str, r)) + "\n" for r in rows))
+    batches, ordered = [], []
+    read = quotes.stream(log, h18 + 3_600_000, lambda qs, ix: batches.append((qs, ix)),
+                         lambda qs, ix: ordered.extend(zip(qs, ix)))
+    # The 19:00 command is past the end; the quote stamped at 17:59:59.5 goes with its own hour, fed once the log
+    # passes into 18:00's hour, and every quote carries the index the log held at its command.
+    assert read == 4
+    assert [[q[3] for q in qs] for qs, _ in batches] == [[h18 - 600, h18 - 600, h18 - 500], [h18 + 100]]
+    assert [q for q, _ in ordered] == rows[:4]
+    assert [i for _, i in ordered][1:] == pytest.approx(quotes.logged_indices(rows[:4])[1:])
+    assert [i for _, ix in batches for i in ix][1:] == pytest.approx([100.1, 100.3, 100.5])
+
+
 def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):
     import gzip
 
@@ -676,6 +755,51 @@ def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):
     _, counts = quotes.compare(qs, {"here": tmp_path})
     assert list(counts[("here", "BTC", "kraken", "2026121418")][:3]) == [1, 0, 1]
     assert ("here", "BTC", "kraken", "2026121420") not in counts
+
+
+class _Refs(dict):
+    """A references file's arrays, as `np.load` gives them."""
+
+    @property
+    def files(self):
+        return list(self)
+
+
+def test_a_five_minute_gap_is_a_halt_left_out_of_the_honest_distances():
+    bins = references.BINS
+    # Coinbase's SOL-USD hour 16 holds a halt (a gap of 300 s); hour 15 a quiet gap of 299 s.
+    refs = _Refs(gap_keys=np.array(["SOL-USD|coinbase|h15", "SOL-USD|coinbase|h16", "SOL-USD|kraken|h16"]),
+                 gaps=np.array([299_000, 300_000, 20_000]),
+                 keys=np.array(["SOL|coinbase|trades±30s|h15", "SOL|coinbase|trades±30s|h16",
+                                "SOL|kraken|trades±30s|h16", "SOL|kraken|candle 1m|h16"]),
+                 hist=np.zeros((4, len(bins) - 1), dtype=np.int64))
+    for row, bps in ((0, 2.0), (1, 14.9), (2, 5.0), (3, 30.0)):
+        refs["hist"][row][int(np.searchsorted(bins, bps, side="right")) - 1] = 1
+    assert tolerance.halt_hours(refs) == {("SOL-USD", "coinbase", "h16")}
+    # The halt's hour leaves Coinbase's distances; Kraken's in the same hour stay, and a candle rule is not a trade rule.
+    assert tolerance.outside_halts(refs, bins) == {"trades±30s": {"SOL|coinbase": 2.01, "SOL|kraken": 5.01}}
+    gaps = {(g["market"], g["venue"]): g for g in tolerance.trade_gaps(refs)}
+    assert gaps[("SOL-USD", "coinbase")]["longest_s"] == 300.0
+    assert gaps[("SOL-USD", "coinbase")]["longest_outside_halts_s"] == 299.0
+
+
+def test_statistics_with_no_strata_hold_the_pooled_bound_for_every_hour():
+    import run
+
+    a = {"strata": {}, "applied": {}, "headroom_bps": 0.9, "mean_bps": 0.0, "sd_bps": 1.0}
+    assert run.stratum_tests(a, [0.5, 0.3, 0.15, 0.04, 0.01]) == [("all", 1.0, a, 0.9)]
+
+
+def test_the_room_is_kept_by_band_of_hours():
+    # Two BTC hours, one calm and one in the top 1% of the year's volatility, and a third with no volatility.
+    room = {("BTC", "kraken", "trades±30s", "h1"): np.array([1, 0, 2]),
+            ("BTC", "kraken", "trades±30s", "h2"): np.array([0, 3, 0]),
+            ("BTC", "kraken", "trades±30s", "h3"): np.array([5, 0, 0])}
+    vol = {("BTC", "h1"): 0.001, ("BTC", "h2"): 0.03}
+    bands = references.room_by_band(room, vol)
+    assert list(bands[("BTC", "kraken", "trades±30s", "all")]) == [6, 3, 2]
+    assert list(bands[("BTC", "kraken", "trades±30s", "calm")]) == [1, 0, 2]
+    assert list(bands[("BTC", "kraken", "trades±30s", "top 1%")]) == [0, 3, 0]
 
 
 def test_a_fetched_hour_with_no_trade_leaves_every_window_empty(tmp_path):

@@ -42,22 +42,26 @@ The study's main results are these:
 - **A per-quote tolerance.** A per-quote tolerance cannot limit what a signer writing its own quotes
   takes. Tolerances are in basis points (bps), each one hundredth of one percent. At the interim 25
   bps on crypto, the signer skims $43.9M a day from client fills at launch flow. At the per-quote
-  rule that the recording supports, trades within 10 seconds and 7 bps, it still skims $20.0M.
+  rule that the recording supports, trades within 30 seconds and 15 bps, it still skims $40.2M.
+- **What sets that tolerance.** The largest honest distances came from venue halts. Before Coinbase
+  stopped trading on 2026-12-19, its last SOL-USD book sat 14.9 bps outside its last trades.
 - **A signed average.** A test that averages the index's distance, signed against each client, fails
   too. The signer's own favourable fills cancel its skim.
 - **The proposed test.** The study proposes an hourly test of the distance's size, weighted by
-  notional, which no fill can offset. On the hours recorded so far it binds on BTC-USD and ETH-USD.
-  There, the most that a signer takes under it is $2.71M a day at launch flow. That holds for any
-  mix of skimming, the signer's own round trips and its own fills diluting the hour.
-- **SOL-USD.** The test does not bind on SOL-USD. Its few large fills leave more headroom than a
-  fill at its 2 bp spread uses. The signer's own break-even fills therefore dilute the hour for
-  nothing, and SOL-USD's skew reaches the per-quote room.
-- **SOL-USD's take.** At that room, the signer takes $5.54M a day from one book held below the
-  utilisation trigger.
-  There is no limit once the signer holds offsetting positions in accounts of its own. SOL-USD needs
-  another rule, an open question for the owner.
-- **What the tolerances wait on.** The recording runs until 2026-12-21, and the crypto values wait
-  on it. The other classes wait on the vendors' quote histories.
+  notional, which no fill can offset. It measures each fill against both venues' trades within 5
+  seconds. Its bound rises with the hour's volatility, since the honest distance widens as the price
+  moves faster.
+- **Where the test binds.** At launch spreads, the test binds in the calmest 95% of hours on BTC-USD
+  and ETH-USD. On SOL-USD, it binds in the calmest 80% of hours, at the first spread band of 2.6 bps
+  that the production genesis sets.
+- **What a signer takes under it.** Across a year's hours, the signer takes $11.9M a day at launch
+  flow, against $154M under the per-quote rule. Of that, $2.4M comes from the hours where the test
+  binds, and $9.5M from the most volatile hours, where it does not.
+- **The most volatile hours.** In those hours, the signer's break-even fills dilute the hour for
+  nothing, so its skew reaches the per-quote room. A wider first spread in those hours, such as
+  stress level 1's, would make the test bind. That choice is open for the owner.
+- **What the other classes wait on.** The FX, index, commodity and equity tolerances wait on a log
+  of the trading server's quotes beside the vendors' histories.
 - **Bonds.** A price challenge of an honest checkpoint holds withdrawals for its 24-hour vote. At a
   tenth of the house's flow lost, it costs the house $76k to $609k of distributions, against an
   interim bond of $25k.
@@ -106,10 +110,10 @@ more than the engine's command identity covers. Its prefix check compared the pr
 study's own hash. The probe takes the bare commands, and `tests/command_vector.json` holds
 `prefix_over` to the engine's own prefix over them.
 
-The figures below are the run's, until the publication is measured again on the bare commands, in
-the study's final run. The vector comes from `engine-node`'s `command_digest` and
-`extend_command_prefix` over `data/derived/log_entries.jsonl.gz`, each line parsed as a
-`CommandEntry`. A new sample needs it computed again the same way.
+The figures below are that run's. Bare commands are about 18 bytes shorter, so the run overstates a
+range's calldata by about 2% at 800 bytes a command. The vector comes from `engine-node`'s
+`command_digest` and `extend_command_prefix` over `data/derived/log_entries.jsonl.gz`, each line
+parsed as a `CommandEntry`. A new sample needs it computed again the same way.
 
 - **Transaction size.** The sequencer included a transaction carrying 94,884 bytes of calldata and
   silently dropped ones of 95,972, 99,780 and 109,572 bytes. The RPC endpoint accepted each, and
@@ -187,10 +191,11 @@ at launch flow. Unless a row says otherwise, each setting has two watchers, each
 - **A quote logged while its venue is down stays inconclusive, as the owner decided.** It has no
   reference trade, so a vote on it ends inconclusive however soon the challenge lands. No rule fails
   a quote for sitting in a gap in its source's published trades.
-- **A rule on gaps.** A rule failing quotes in gaps of a minute or more had room on the hours
-  recorded. Their longest honest gap was 32.4 seconds (Kraken, ETH-USD), and Coinbase's was 15.8
-  seconds (SOL-USD). However, a venue that keeps its book up while it stops matching would fail
-  honest quotes under it.
+- **A rule on gaps would fail honest quotes.** Three venue halts fell in the recording: Coinbase's
+  of 2 hours 9 minutes, and Kraken's of 23 and 5 minutes. Outside them, Kraken's longest gap between
+  published trades was 110.6 seconds (ETH-USD), and Coinbase's 69.7 seconds (SOL-USD). A rule
+  failing quotes in gaps of a minute or more would therefore fail honest quotes. A venue that keeps
+  its book up while it stops matching would fail more.
 - **What the signer can do.** A signer can therefore skew a quote that its venue's outage hides. The
   window's price rows count a challenge that lands within the window as stopping the attack. A
   challenge of such a quote lands and cannot strike, so for these quotes the rows overstate the
@@ -245,11 +250,11 @@ survives its window and every challenge can be paid in full once it is a day old
 
 ### Price tolerances
 
-These tables rest on the recording's first hours at both vantage points. The observers' tables use
-1,020,087 logged crypto quotes, from 17:09 to 20:04 UTC on 2026-12-14. The published-trade rules use
-the first three whole hours, 17:00 to 20:00, whose trades are fetched an hour after each closes.
-The recording runs until 2026-12-21, and its week, including a weekend and a US data release,
-replaces them. The values marked `RECORDING` in the proposal wait on it.
+These tables rest on every hour recorded, 217 hours from 17:00 UTC on 2026-12-14 to 18:00 UTC on
+2026-12-23, including the weekend of 19 and 20 December. The recording ran two days past its
+planned week, and the study takes all of it, since each volatility stratum's bound needs hours of
+its own. The observers' tables use the 92,489,138 crypto quotes that the trading server logged from
+17:09 UTC. The published-trade rules use every hour's trades.
 
 **An observer's view of a venue.** Both vantage points read the venues' books at the venues' own
 stamps, so they agree closely with each other and with the development trading server. Their
@@ -257,60 +262,93 @@ distance from its logged quotes, in bps:
 
 | Market | Source | Median | 99th | 99.99th | Largest, either vantage point |
 |---|---|---|---|---|---|
-| BTC-USD | Coinbase | 0.01 | 0.71 | 3.59 to 4.55 | 8.40 |
-| BTC-USD | Kraken | 0.01 | 1.12 to 1.14 | 2.90 | 3.18 |
-| ETH-USD | Coinbase | 0.01 | 0.70 | 3.70 to 3.77 | 9.79 |
-| ETH-USD | Kraken | 0.01 | 0.56 to 0.59 | 1.77 to 4.39 | 4.98 |
-| SOL-USD | Coinbase | 0.01 | 1.76 | 12.30 to 14.91 | 17.54 |
-| SOL-USD | Kraken | 0.01 | 0.88 | 2.65 to 5.31 | 5.31 |
+| BTC-USD | Coinbase | 0.01 | 0.65 to 0.66 | 5.36 to 5.47 | 33.78 |
+| BTC-USD | Kraken | 0.01 | 1.04 | 3.81 to 3.93 | 23.93 |
+| ETH-USD | Coinbase | 0.01 | 0.85 to 0.87 | 5.45 to 5.48 | 49.65 |
+| ETH-USD | Kraken | 0.01 | 0.69 | 3.79 to 3.86 | more than 100 |
+| SOL-USD | Coinbase | 0.01 | 1.66 to 1.67 | 6.10 to 6.13 | 32.92 |
+| SOL-USD | Kraken | 0.01 | 0.86 | 2.74 to 2.80 | 16.78 |
 
-About half of the quotes match the observer's book exactly. The tails come from books that the
-venue stamps in the same millisecond, where an observer cannot tell which the trading server took.
-They also come from quiet books that the trading server re-dated at a ping.
+Between 56% and 70% of the quotes match the observer's book exactly. The tails come from books that
+the venue stamps in the same millisecond, where an observer cannot tell which the trading server
+took. They also come from quiet books that the trading server re-dated at a ping.
 
-The index recomputed at each command's stamp, by the engine's rule, sits up to 6.58 bps from the
-log's on BTC-USD, 8.50 on ETH-USD and 17.09 on SOL-USD. This is because it also carries the gap
-between the trading server's clock and the venues'. A watcher's
-recording is evidence for the watcher, which challenges on it, but not for a vote, since no voter
-can fetch it afterwards.
+A sell order that swept Kraken's ETH-USD book at 14:00:25 UTC on 2026-12-20 shows the extreme. The
+trading server logged books from the middle of the sweep. They sat more than 100 bps from the last
+book that Kraken stamped in that millisecond.
+
+The index recomputed at each command's timestamp, by the engine's rule, sits up to 48.6 bps from
+the log's on BTC-USD, 61.7 on ETH-USD and 36.1 on SOL-USD. This is because it also carries the gap
+between the trading server's clock and the venues'. A watcher's recording is evidence for the
+watcher, which challenges on it, but not for a vote, since no voter can fetch it afterwards.
 
 **What a voter can check: the venues' published trades.** Each logged quote's largest distance
 outside its source's trade range within each window, in bps, and how often the window held no trade:
 
 | Rule | Largest outside, BTC / ETH / SOL | Empty windows, worst market and source | Median room, worst |
 |---|---|---|---|
-| Trades within 2 s | 4.11 / 6.68 / 7.95 | 28.6% (SOL-USD, Kraken) | 2.63 |
-| Trades within 10 s | 1.33 / 5.97 / 6.17 | 0.31% (ETH-USD, Kraken) | 4.40 |
-| The one-minute candle from trades | 2.03 / 6.31 / 6.15 | 0 | 7.95 |
+| Trades within 2 s | 10.77 / 15.22 / 17.18 | 33.6% (SOL-USD, Kraken) | 1.80 |
+| Trades within 10 s | 5.17 / 15.42 / 16.60 | 1.36% (SOL-USD, Kraken) | 4.37 |
+| Trades within 30 s | 5.80 / 12.30 / 14.94 | 0.08% (SOL-USD, Kraken) | 7.88 |
+| The one-minute candle from trades | 8.31 / 16.10 / 24.91 | 0.08% (SOL-USD, Kraken) | 8.24 |
 
-- **A window of 2 seconds is too short for Kraken.** Kraken trades a tenth as often as Coinbase.
-  Within 2 seconds of a quote, it printed no trade for 24% of ETH-USD quotes and 29% of SOL-USD's,
-  and a vote on each would end inconclusive. Ten seconds leaves at most 0.31% of windows empty.
-- **The rule with the least room is trades within 10 seconds,** at a tolerance of 7 bps, the largest
-  honest distance outside its range rounded up. A skewed quote then passes anywhere up to 7 bps past
-  the far edge of the window's trades, 11.4 bps from the venues' price at the median.
+- **Short windows are too short for Kraken.** Kraken trades a tenth as often as Coinbase. Within 2
+  seconds of a quote, it printed no trade for 31% of ETH-USD quotes and 34% of SOL-USD's, and a
+  vote on each would end inconclusive. Within 10 seconds, 1.35% and 1.36% of the windows were
+  empty, more than the 1% that the study allows.
+- **The rule with the least room is trades within 30 seconds,** among the rules that leave at most
+  1% of windows empty. Its tolerance is 15 bps, the largest honest distance outside its range
+  rounded up. A skewed quote then passes anywhere up to 15 bps past the far edge of the window's
+  trades, 22.9 bps from the venues' price at the median.
+- **The halts set the tolerance.** Coinbase stopped trading every market from 16:04:51 to 18:13:49
+  UTC on 2026-12-19, and SOL-USD until 18:37:19. Its last SOL-USD book before the halt sat 14.9 bps
+  above its last trades. The trading server logged that book again and again during the halt, under
+  the book's own timestamp.
+- **Outside the halts.** A halt is a gap of five minutes or more between a venue's published
+  trades. In the hours without a halt, the largest honest distance was 12.3 bps (ETH-USD, Kraken),
+  which would give a tolerance of 13 bps (`report.md`).
 - **Kraken's own published candles** are saved every six hours, since its endpoint serves only the
-  newest twelve hours. The hours since the last save have none yet, so the rule's empty windows, 53%
-  to 64% so far, measure the schedule, not the venue.
-- **The longest honest gap in the published trades** was 6.1 seconds on Coinbase's BTC-USD and 32.4
-  on Kraken's ETH-USD, over the three hours (`report.md`).
-- **The hourly fill test.** At each logged command's stamp, take the index's distance from the mean
-  of both venues' trades within 10 seconds. Its standard deviation is 1.16 bps on BTC-USD, 1.52 on
-  ETH-USD and 1.77 on SOL-USD. Its size averages 0.89, 1.05 and 1.29 bps over the honest hours.
+  newest twelve hours. They cover every recorded minute. A logged Kraken quote sat up to 31.7 bps
+  outside its minute's published candle (SOL-USD).
+- **Halts in the published trades.** Kraken stopped trading every market from 08:16 to 08:39 UTC on
+  2026-12-15, and from 08:16 to 08:21 UTC on 2026-12-17. Outside the three halts, the longest gap
+  between published trades was 110.6 seconds (Kraken, ETH-USD), and Coinbase's 69.7 seconds
+  (SOL-USD).
+
+**The hourly fill test.** The test takes the timestamp of each logged command as a fill's moment.
+At that moment, it takes the index's distance from the mean of both venues' trades within 5
+seconds.
+
+- **Its window.** The test uses the shortest window that holds a trade for all but 1% of each
+  market's timestamps. Within 2 seconds, 2.0% of SOL-USD's timestamps had none. A timestamp whose
+  window holds no trade is left out of its hour.
+- **The honest distance.** Its standard deviation is 1.67 bps on BTC-USD, 2.05 on ETH-USD and 1.89
+  on SOL-USD. Its size averages 0.93, 1.07 and 1.15 bps over the honest hours.
 - **What the test measures.** The test takes that size over an hour's fills, weighted by notional. A
   skew in either direction raises it, and the signer's own fills cannot offset its skim of clients.
 - **Fills of unequal size** count as fewer. At launch flow, an hour's fills are worth 182 equal,
   independent ones on BTC-USD, 113 on ETH-USD and 20 on SOL-USD.
-- **The bound.** The bound is set at one honest failure a year across the three markets' hours, from
-  the spread of the honest hourly means and each hour's sampling noise. It is 1.54, 1.77 and 2.47
-  bps. Three hours give a rough spread, and the week sets it.
-- **The bound covers only the volatility the hours saw.** The three hours fall in the calm half of
-  the year's hours and the band above it, where BTC-USD's hourly mean size was 0.72 and 0.97 bps.
-  The distance widens as the price moves faster. A top-1% hour may therefore exceed a bound pooled
-  from calmer hours, so that an honest checkpoint fails the test. The rate of one honest failure a
-  year holds for the strata seen.
-- **Once the week's hours span more strata.** The bound is then set per stratum, or scaled with the
-  hour's volatility in the published trades, which a voter can recompute.
+- **The bound rises with volatility.** The distance widens as the price moves faster, so each
+  volatility stratum's hours set a bound of their own. Each bound is set at one honest failure a
+  year across the three markets' hours, from the spread of the stratum's honest hourly means and
+  each hour's sampling noise.
+
+Strata are numbered from 0, the calm half of the year's hours by volatility, to 4, the top 1%. The
+bound of each stratum at launch flow, in bps, with the hours recorded in it:
+
+| Market | 0, calm half | 1, next 30% | 2, next 15% | 3, next 4% | 4, top 1% |
+|---|---|---|---|---|---|
+| BTC-USD | 1.08 (31 h) | 1.37 (79 h) | 1.86 (66 h) | 2.40 (33 h) | none (7 h) |
+| ETH-USD | 1.44 (56 h) | 1.66 (89 h) | 2.34 (51 h) | 3.20 (17 h) | none (3 h) |
+| SOL-USD | 1.99 (82 h) | 2.35 (84 h) | 3.42 (36 h) | 4.83 (14 h) | none (0 h) |
+
+- **The recorded hours were volatile.** Only 31 of BTC-USD's 216 hours fell in the calm half of the
+  year's hours, against 108 at the year's mix.
+- **One hour has no stratum.** In the 17:00 UTC hour on 2026-12-19, Coinbase printed no trade, so
+  the hour has no volatility. With one venue quoting, the index had no price, and the hour holds no
+  fills.
+- **The top 1% has no bound.** Its hours are too few to set one, so a test in those hours would fail
+  honest checkpoints at an unknown rate. Its hours are untested until enough are recorded.
 
 ### Bonds
 
@@ -372,7 +410,7 @@ costs least an hour, which stretches the longest holds by about 1%:
   one 24-hour hold at the low distributions, as each bond covers its kind's.
 - **The cost to an honest watcher.** The cost falls on an honest watcher too. One that challenges a
   false quote in a window with no trade forfeits 80% of its bond. The signer therefore gains by
-  skewing quotes there, at most 0.31% of quotes under the proposed rule, which the owner leaves
+  skewing quotes there, at most 0.08% of quotes under the proposed rule, which the owner leaves
   inconclusive.
 - **A patient griefer** waits out each 30-day halving. Through an inconclusive challenge at the
   proposed price bond, it holds withdrawals one day a month for $80k, which is 292 hours a year for
@@ -485,9 +523,9 @@ what a skew just inside each rule takes a day (`model/skew.py`):
 
 | Rule | Crypto skew on client fills | Skimming crypto fills, launch | At 10x | The signer's own round trips from one book, launch |
 |---|---|---|---|---|
-| Interim, per quote | 25 bps | $43.9M | $439M | $126M (crypto) and $13.7M (index) |
-| Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $50.4M (crypto) and $13.7M (index) |
-| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $5.31M (crypto), $41.9M (index) and $2.50M (commodity) |
+| Interim, per quote | 25 bps | $43.9M | $439M | $126M (crypto) and $13.6M (index) |
+| Proposed, per quote, trades within 30 s | 22.9 bps | $40.2M | $402M | $114M (crypto) and $13.6M (index) |
+| Hourly size test, weighted by notional | by stratum, up to 22.9 bps | $4.49M | $44.9M | $7.40M (crypto) and $13.6M (index) |
 
 - **A test of a signed average cannot bound a skim.** Averaging the index's distance signed against
   each client lets the signer's own fills, which sign in its favour, cancel its skim of clients in
@@ -498,23 +536,29 @@ what a skew just inside each rule takes a day (`model/skew.py`):
 - **Diluting fills.** A fill at a skew up to the market's first spread earns nothing, needs no hold,
   and can be made as often as the signer likes. It therefore dilutes the hour at the spread less its
   skew.
-- **The most an hour gives.** In an hour that passes the test, the signer takes the most with a skew
-  of 1.5 bps on BTC-USD's clients and 1.75 on ETH-USD's, at launch flow. `skew.py` computes it
-  (`under_size_test`, by market in `results/skew_size_test.csv`). The diluting fills are at 0.61 and
-  0.51 bps, and cost $29k a day. After the cost of the diluting fills, the signer takes $2.71M a
-  day.
-- **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size
-  by 0.80 bps. That is less than the 1.18 bps of headroom that its 20 effective fills an hour leave.
-- **SOL-USD's take.** The signer's break-even fills there dilute the hour for nothing. It therefore
-  skews SOL-USD's clients and its own round trips by the whole per-quote room, $211k and $5.33M a
-  day from one book.
-- **SOL-USD's rule.** A longer window for SOL-USD would narrow its headroom, but outlast the
-  60-minute challenge window. A narrower limit would fail honest hours. The study leaves the rule
-  for SOL-USD to the owner.
+- **Where the test binds.** There, the signer takes the most from an hour that passes the test by
+  skewing its clients' fills. The best skew is 1.1 to 2.0 bps on BTC-USD, 1.4 to 2.5 on ETH-USD and
+  2.0 to 2.5 on SOL-USD at launch flow, wider in more volatile strata. `skew.py` computes it
+  (`under_size_test`, by market and stratum in `results/skew_size_test.csv`). Those hours give the
+  signer $2.39M a day, after $24k a day of diluting fills.
+- **Where it does not bind.** The test does not bind in stratum 3 on BTC-USD and ETH-USD, or in
+  strata 2 and 3 on SOL-USD. There, a fill at the first spread raises the hour's mean size by less
+  than the headroom. On BTC-USD in stratum 3, it rises 0.66 bps against 0.99 bps of headroom.
+- **What those hours give.** The signer's break-even fills dilute those hours for nothing. It
+  therefore skews clients and its own round trips by the whole per-quote room there, and in the
+  untested top 1%. Those hours give $9.50M a day, from one book.
+- **The spreads that would bind.** A first spread of 2.5 bps on BTC-USD and 3.6 on ETH-USD would
+  bind in stratum 3. On SOL-USD, 3.7 bps would bind in stratum 2, and 5.5 in stratum 3. Stress
+  level 1 charges a first-band fill 6.0 bps on BTC-USD, 8.0 on ETH-USD and 7.2 on SOL-USD, more
+  than each. Whether those hours run at a wider spread is open for the owner.
+- **SOL-USD's first band.** At its calibrated 2.0 bps, SOL-USD's test would bind in no stratum,
+  since its calm half needs 2.1 bps. The production genesis's 2.6 bps, which the owner decided,
+  binds in strata 0 and 1. It costs SOL-USD's clients about $11k a day at launch flow.
 - **The other classes escape it until their histories are measured.** At the interim index,
   commodity and equity tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow
-  and $53M at 10x. The signer's own round trips take what SOL-USD's positions leave of the $61M
-  total cap. That is $41.9M a day in the index markets, and $2.50M in commodity, from one book.
+  and $53M at 10x. The signer's own round trips take what crypto's positions leave of the $61M total
+  cap. That is $13.6M a day in the index markets, from one book. The commodity markets find the cap
+  taken.
 - **Round trips turn over as fast as the fee curve pays.** The profit fee takes 82% of a gain held
   25 seconds, and 10% of one held 15 minutes. However, 36 times as many 25-second cycles fit in the
   time. The signer therefore keeps about seven times as much an hour by closing and reopening its
@@ -531,12 +575,12 @@ what a skew just inside each rule takes a day (`model/skew.py`):
   spread. That is FX, index, commodity and equity. Their interim tolerances of 5, 10, 10 and 10 bps
   exceed first spreads of 0.4 to 0.5, 0.7 to 1.0, 2.0 and 2.0 to 3.0 bps.
 - **Under which rules.** Those round trips pay under the interim and per-quote rules and under the
-  size test. SOL-USD's pay under the size test.
+  size test. Crypto's pay under the size test in the hours where it does not bind.
 - **What the one-book figures leave out.** The one-book figures above count only what the $61M total
   cap leaves room for. They therefore show none for a class that pays but finds the cap taken.
-- **BTC-USD and ETH-USD.** Under the size test, round trips do not pay on BTC-USD or ETH-USD at any
-  volume. The headroom that one uses costs more to buy back with diluting fills than it earns
-  (`trips_pay` in `results/skew_size_test.csv`).
+- **Where the size test binds.** There, round trips do not pay at any volume. The headroom that one
+  uses costs more to buy back with diluting fills than it earns (`trips_pay` in
+  `results/skew_size_test.csv`).
 - **Stress level 2 stops the round trips only once the house is behind.** Neither a skim nor a round
   trip is struck, since the checkpoints are honest about the quotes they log. Neither is therefore
   limited by the window or the cap.
@@ -547,8 +591,8 @@ what a skew just inside each rule takes a day (`model/skew.py`):
   income, $756k to $6.09M of distributions a day on the launch-cap study's range. They also take one
   15-minute slot's take before the house falls behind.
 - **After that.** From then on, production's level 2 charges each fill 10 bps and four times its
-  size spread. That leaves the interim rule's crypto round trips $39.6M a day, and every other
-  rule's none. Skimming clients pays no spread, and goes on.
+  size spread. That leaves the interim rule's crypto round trips $37.9M a day, the per-quote rule's
+  $23.2M and the size test's $0.19M. Skimming clients pays no spread, and goes on.
 
 ## Method
 
@@ -674,14 +718,28 @@ sent:
 - **Gaps in the trades.** It also finds the longest time that each venue went without a published
   trade of each market, in each fetched hour.
 
-Hours are split by their Parkinson volatility against the rogue-operator study's year of hourly
-candles: the calm half and the top 1%. A rule's tolerance must exceed the largest honest distance it
-sees, or an honest quote fails a vote. The room a skew gets is that tolerance plus the range's far
-edge.
+A rule's tolerance must exceed the largest honest distance it sees, or an honest quote fails a
+vote. The room a skew gets is that tolerance plus the range's far edge.
+
+Each hour has a volatility stratum. The hour's Parkinson volatility is
+`ln(high / low) / sqrt(4 ln 2)`, from the high and low of the market's published Coinbase trades in
+the hour. Its stratum is its rank against the rogue-operator study's year of hourly candles, in five
+bands:
+
+- stratum 0, the calm half of the year's hours;
+- stratum 1, the next 30%;
+- stratum 2, the next 15%;
+- stratum 3, the next 4%;
+- stratum 4, the top 1%.
 
 The fill test averages the size of the index's distance over an hour's fills, each weighted by its
-notional. Its bound is the honest hours' mean plus 3.96 standard deviations of an hour's statistic,
-one false failure a year across the three markets.
+notional. A stratum with at least 10 recorded hours sets its own bound: its honest hours' mean plus
+3.96 standard deviations of an hour's statistic. That gives one false failure a year across the
+three markets.
+
+A stratum with fewer hours takes the bound of the nearest more volatile stratum that has one. That
+bound holds a calmer hour no tighter than its own would. A stratum more volatile than every stratum
+with a bound has no bound, and its hours are not tested.
 
 The standard deviation combines the spread of the honest hourly means and the sampling noise of an
 hour's launch fills. An hour has 5,541 launch fills on BTC-USD, 2,486 on ETH-USD and 627 on
@@ -709,6 +767,8 @@ notional its fills carry. With fills spread at random over the slots, the hour i
 Under the size test, `under_size_test` searches every pair of skews, on clients and on the signer's
 own fills at a profit, within the per-quote room. It finds the most that an hour gives. The signer's
 own round trips at a profit are at most the notional that positions at the cap turn over in an hour.
+A day is 24 hours, each stratum at its share of the year's hours and at its own bound. An untested
+stratum's hours give the whole per-quote room.
 
 The signer's own fills at a skew up to the spread earn nothing, need no hold, and dilute the hour
 without limit, at the skew that buys headroom cheapest (`dilution_cost`). The honest distance is
@@ -728,31 +788,35 @@ computed against it.
 - **The recorder's checks.** It checks Kraken's checksum and Coinbase's sequence numbers as the
   trading server's adapters do, and reconnects when either fails. It closes each hour's file whole
   when stopped.
-- **Where and when it runs.** It runs from 2026-12-14 17:09 UTC at two vantage points, in the United
-  Kingdom and in Poland. The Polish one is an OVH server whose clock NTP holds within a millisecond.
-  Lines that leave the top standing are recorded from 18:29 UTC.
-- **Restarts.** Both recorders were restarted at 21:15 UTC to take a fix to how they resync a book,
-  each down about a minute.
+- **Where and when it ran.** It ran from 17:09 UTC on 2026-12-14 at two vantage points, one in the
+  United Kingdom and one in Poland. The Polish one is an OVH server whose clock NTP holds within a
+  millisecond. The recorder in Poland stopped at 17:10 UTC on 2026-12-23, and the one in the United
+  Kingdom at 18:16 UTC. Lines that leave the top standing are recorded from 18:29 UTC on 2026-12-14.
+- **Restarts.** Both recorders were restarted at 21:15 UTC on 2026-12-14 to take a fix to how they
+  resync a book, each down about a minute.
 - **The move on 2026-12-15.** At 07:57 UTC, the recorder in the United Kingdom and the trading
   server moved, with the data recorded so far, to a directory outside every checkout of the
   repository. Removing a checkout therefore cannot take them, and the two restarted from there. The
   recorder stopped at 07:57:27, and started again at 07:57:29.
-- **More vantage points.** Two more vantage points, OVH Public Cloud instances in the United States
-  and Asia, wait on the account's key.
 - **The trading server's log.** A development trading server, built from `main` at commit
   [e76e932c7](https://github.com/monkey-trading/engine/commit/e76e932c7), prices the same markets
   from the live venues, connected as production connects (`fetch/node_config.py`). It logs each
   quote it takes as a `Prices` command.
-- **Keeping the quotes.** The trading server runs beside the recording. Each finished segment's
-  quotes are kept and the segment removed, so a week fits the recording machine.
-- **The fresh log.** The move at 07:57 UTC on 2026-12-15 started the trading server on a fresh log.
-  The old log's last command was at 07:57:27.6, and the new log's first price at 07:57:30.0. Every
-  segment of the old log that the extractor had not yet reached was kept as its quotes before the
-  restart.
+- **Keeping the quotes.** The trading server ran beside the recording. Each finished segment's
+  quotes were kept and the segment removed, so the recording fits the recording machine.
+- **Fresh logs.** The trading server started on a fresh log four times. The move at 07:57 UTC on
+  2026-12-15 was the first. The recording machine's disk filled at 11:13 UTC on 2026-12-18 and at
+  10:45 UTC on 2026-12-21, and the trading server stopped each time. A supervisor restarted it. On
+  2026-12-21 it stopped once more, four seconds after its restart, while the disk was still full.
+- **The gaps in the log.** Between the old log's last price and the new log's first, the gaps were
+  2.4 seconds on 2026-12-15, 21.0 seconds on 2026-12-18, and 5.0 and 56.8 seconds on 2026-12-21.
+  Every segment of each old log that the extractor had not yet reached was kept as its quotes once
+  the recording ended.
 - **The venues' published trades.** `fetch/history.py` pulls every Coinbase Exchange and Kraken
-  trade of each recorded hour through the rogue-operator study's checked pulls, an hour at a time as
-  the recording goes. Coinbase Advanced Trade and Exchange report the same trades.
-  `fetch/kraken_ohlc.py` saves Kraken's one-minute candles every six hours.
+  trade of each recorded hour through the rogue-operator study's checked pulls. Coinbase Advanced
+  Trade and Exchange report the same trades. The first 17 hours were pulled an hour at a time as
+  the recording went, and the rest once it had ended. `fetch/kraken_ohlc.py` saves Kraken's
+  one-minute candles every six hours.
 - **The chain.** `chain/measure.py`, `chain/src/RangeProbe.sol` and `chain/checkpoint.py` ran from a
   staging key on Arbitrum Sepolia. `data/derived/chain_measure.json` and `chain_checkpoint.json`
   hold every transaction. Arbitrum One was read through ArbGasInfo and NodeInterface, read-only.
@@ -774,13 +838,21 @@ computed against it.
 
 ## Limits
 
-- **The recording is hours, not yet a week, and two vantage points, not yet four.** Both vantage
-  points see the venues' books at the venues' own stamps, so the distances they measure are near
-  identical; the further regions test the same. The fill test's bound rests on three hours' spread.
-- **Only crypto is measured.** FX, index, commodity and equity tolerances need the vendors' quote
-  histories (Massive, TraderMade, Alpaca), one key each, which the study does not hold yet. The
-  interim tolerances stand for them, the hourly test does not cover them, and their skims and round
-  trips above are at the interim values.
+- **Two vantage points, both in Europe.** Both see the venues' books at the venues' own
+  timestamps, so the distances they measure are near identical. No vantage point in the United
+  States or Asia recorded, since the study held no key to create one.
+- **Only crypto is measured.** An FX, index, commodity or equity tolerance needs two records. One is
+  the vendor's history of the market, which a voter reads. The other is the trading server's own
+  log of the quotes it took from that vendor, which the history is measured against.
+- **What the vendors' plans hold.** The study's vendor data plans hold the histories. Massive's
+  plan holds forex quotes, and futures quotes and trades for the index and commodity markets.
+  Alpaca's holds consolidated quotes and trades for the US shares. Massive's stock quotes and trades
+  are not on its plan.
+- **What is missing.** The recording's trading server priced crypto only, so no log holds its quotes
+  of the other classes. Logging them takes a vendor connection apart from the trading server's own,
+  since each vendor allows one live connection per account.
+- **What stands meanwhile.** The interim tolerances stand for those classes, and the hourly test
+  does not cover them. Their skims and round trips above are at the interim values.
 - **Outage and congestion rates are estimates** but for the sequencer's, and so are the stream's lag
   and a challenge's inclusion time; no watcher has run yet to measure them. Real watchers may share
   hosting, software and providers in ways the model does not see; the shared-provider rows show what
@@ -811,10 +883,23 @@ computed against it.
 - **Diluting fills.** The extraction takes the signer's diluting fills as unlimited. The request
   rate and the limit on working orders at an account's volume tier restrict that account's fills.
   However, the signer can open many accounts.
-- **Fills 10 seconds apart are taken as independent.** Each fill's reference averages 20 seconds of
-  trades, so fills in neighbouring slots share half of them. A correlation that outlasts 10 seconds
-  leaves an hour fewer independent fills than counted. That gives a noisier statistic, and more
-  honest failures. The week's stamps can measure it.
+- **Fills 10 seconds apart are taken as independent.** Each fill's reference averages the trades
+  within 5 seconds either side. Fills exactly 10 seconds apart share none of them, but fills at
+  random in neighbouring slots share about a sixth. That, and a correlation of the index's distance
+  that outlasts 10 seconds, leave an hour fewer independent fills than counted. That gives a
+  noisier statistic, and more honest failures. The study does not measure it.
+- **Each bound rests on few hours.** A stratum's spread of hourly means comes from 14 to 89 hours of
+  nine days, and neighbouring hours are not independent. If a stratum's spread is 25% wider than
+  measured, its honest hours fail 3.4 to 15.4 times as often as the bound intends (`report.md`).
+- **Client flow is spread evenly over the strata.** Each stratum's hours carry the same client
+  flow. Trading volume usually rises with volatility, and the test binds least in volatile hours,
+  so the take under the test may lean low.
+- **An hour's stratum comes from the venue's published trades.** A signer that moves Coinbase's
+  trades enough to raise an hour's volatility loosens that hour's bound. Raising it into the top 1%
+  leaves the hour untested.
+- **A fill with no trade in its window is untested.** A fill whose 5-second window holds no trade
+  of either venue is left out of its hour's statistic. A signer that skews only such fills escapes
+  the test, on at most 0.03% of the recorded timestamps.
 - **Only crypto's watchers have a data path of their own.** The other classes' watchers would take
   the trading server's vendors, Massive and Alpaca. An outage of one is therefore the shared-path
   case for those classes. The price rows of the window's table hold for them only once each watcher
@@ -857,8 +942,10 @@ python -I fetch/extract_segments.py data/raw/node/data/log data/raw/node/quotes 
 python -I fetch/extract_segments.py --stopped <old log directory> data/raw/node/quotes
 # Each closed hour, or once the recording ends:
 python -I fetch/history.py data/raw <first hour YYYYmmddHH> <last hour YYYYmmddHH>
-python -I derive/quotes.py data/raw/node/data/log data/derived local=data/raw/local ovh=data/raw/ovh
-python -I derive/references.py data/raw/node/data/log data/raw data/derived
+# Once it ends (--until leaves out the commands from that hour on, the hour after the recording's last):
+python -I derive/quotes.py data/raw/node/data/log data/derived --until <YYYYmmddHH> \
+  local=data/raw/local ovh=data/raw/ovh
+python -I derive/references.py data/raw/node/data/log data/raw data/derived --until <YYYYmmddHH>
 # The probe's commands, as the engine's command identity hashes them (a CommandEntry without the log line's envelope),
 # from consecutive commands of a segment; then the chain, from a funded Arbitrum Sepolia key, with staging's mock USDC
 # and timelock for the vault:
