@@ -12,12 +12,12 @@
 //! one that ended after it had taken them counts in the next, and one that ended in between counts in
 //! neither, since the orders and frames it held may land on either side.
 //!
-//! A window is excused only by holds of the log that ran through stalls the probe saw, or for its order median by a
-//! slow pace (below), never by the node's figures alone. A stall is a block of at least `STALLED` over which the disks under the probe's
-//! file completed no flush, which may destage writes the node made earlier, and less than half the I/O
-//! and bytes a second they completed over the window, reads and discards included, so they stalled rather
-//! than worked through a load, the node's included. The log's own syncs, timed on its sync thread
-//! (`syncs`), give how long such a stall held the window's orders and frames: one write of the probe is
+//! A window is excused only by holds of the log that ran through stalls the probe saw, or for its order median
+//! by a slow pace (below), never by the node's figures alone. A stall is a block of at least `STALLED` over
+//! which the disks under the probe's file completed no flush, which may destage writes the node made earlier,
+//! and less than half the I/O and bytes a second they completed over the window, reads and discards included,
+//! so they stalled rather than worked through a load, the node's included. The log's own syncs, timed on its
+//! sync thread (`syncs`), give how long such a stall held the window's orders and frames: one write of the probe is
 //! one I/O, while a sync of the log waits on several and a command can wait on two syncs, so the probe's
 //! block understates the hold. Only a hold whose syncs ran through a stall counts, so a sync the node's
 //! own work drew out, away from the stalls, bounds nothing. Those holds must reach `STALLED`, and every
@@ -155,8 +155,8 @@ pub(super) struct Slow {
     pub lateness: Duration,
 }
 
-/// Why the runner's storage excuses a window, and whether it stalled on its own over it, so a stall straddling the
-/// window's edge may hold its neighbours' tails too (`covered`).
+/// Why the runner's storage excuses a window, and whether a stall it made on its own explains any of its breaches,
+/// so the stall, straddling the window's edge, may hold its neighbours' tails too (`covered`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Excuse {
     pub reason: String,
@@ -450,7 +450,8 @@ pub(super) fn excuse(breaches: &[Breach], storage: &Storage, held: &Held, slow: 
             slow.lateness.as_secs_f64() * 1e3
         ));
     }
-    Some(Excuse { reason: reasons.join("; "), stalled: block.is_some() })
+    let stalled = block.is_some() && breaches.iter().any(by_stall);
+    Some(Excuse { reason: reasons.join("; "), stalled })
 }
 
 /// Whether the log's syncs through the probe's stalls over a window, `held`, explain `breach`: an

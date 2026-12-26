@@ -198,13 +198,21 @@ fn a_slow_pace_excuses_an_order_median_by_the_logs_median_hold_and_the_generator
     assert_eq!(excuse(&breaches, &storage, &held, slow(273)), None, "a microsecond past");
     let tails = excuse(&breaches[1..], &storage, &held, slow(274)).expect("the stall alone").reason;
     assert!(!tails.contains("served each I/O slowly"), "a pace that excused nothing is not named: {tails}");
+    // A stall that explains none of the window's breaches does not make the pace's excuse a stall's.
+    let paced = excuse(&breaches[..1], &storage, &held, slow(274)).expect("the median by the pace");
+    assert!(!paced.stalled && !paced.reason.contains("probe"), "{paced:?}");
     let quiet = Storage { stalls: Vec::new(), ..storage };
     let alone = excuse(&breaches[..1], &quiet, &held, slow(274)).expect("the median alone");
     assert!(!alone.stalled && alone.reason.starts_with("the disks served each I/O slowly"), "{alone:?}");
     assert_eq!(excuse(&breaches, &quiet, &held, slow(274)), None, "a slow pace holds no tail");
-    let others = [breach("price_to_stamp_us", "p50", 1_100.0, 1_000.0), breach("stream_lag_ms", "p99", 138.0, 137.0)];
+    let others = [
+        breach("price_to_stamp_us", "p50", 1_100.0, 1_000.0),
+        breach("stream_lag_ms", "p99", 138.0, 137.0),
+        breach("order_to_fill_us", "p99", 34_201.0, 34_200.0),
+        breach("order_to_fill_us", "p999", 136_801.0, 136_800.0),
+    ];
     for other in others {
-        assert_eq!(excuse(&[other.clone()], &quiet, &held, slow(274)), None, "{other:?}");
+        assert_eq!(excuse(std::slice::from_ref(&other), &quiet, &held, slow(274)), None, "{other:?}");
     }
 }
 
