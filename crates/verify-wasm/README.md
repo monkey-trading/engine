@@ -60,7 +60,7 @@ When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. `chec
 timer finds the second case too. Once one frame fails, every later frame fails too.
 
 The server keeps trusted time, a time that it takes from signed Roughtime readings. It sends a bare
-chain point when its trusted time halts, and before a message of 64 KiB or more. A page passes each
+chain point when it loses trusted time, and before a message of 64 KiB or more. A page passes each
 message whose top-level `type` property equals `point` to `confirmPoint`.
 
 After a connection ends, the page resumes it after `confirmedOffset`, the newest log message that a

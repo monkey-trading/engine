@@ -7,19 +7,21 @@ secrets that a development build may read from the environment.
 
 The [`engine-node` README](../crates/node/README.md) lists every subcommand, and
 `engine <command> --help` lists each command's options. Configuration keys and commands call a
-running trading server a node.
+running trading server a node. The trading server runs inside an enclave, a virtual machine whose
+memory the host machine can neither read nor change.
 
 ## `engine run`
 
 `engine run` runs the trading server. It takes these options:
 
-- `--new-key` seals new keys for a release that has none.
+- `--new-key` creates and seals new keys for a release that has none. Sealing encrypts a key so that
+  only the same release's enclave can open it.
 - `--predecessor <host:port>` takes the keys from the running release, once the vault makes this
   release current.
 - `--standby` follows the current operator as a standby copy.
 - `--frozen` rejects every client `POST` and `DELETE` request with 503, while reads and the stream
-  still answer. A move to a new vault carries the old log's state into a new log. The old log's
-  trading server runs with `--frozen` on its final starts before the move, and the new log's until
+  still answer. A move to a new vault starts a new log. Before the move, the old log's trading
+  server is restarted with `--frozen`. The new log's trading server runs with `--frozen` until
   public trading opens.
 
 In a development build, `engine run` may read some secrets from environment variables. Each of these
@@ -40,8 +42,8 @@ four:
 - `engine_price_to_stamp_seconds`, the time from a venue quote's receipt until the sequencer gives
   it a timestamp;
 - `engine_api_request_seconds`, the time from the API admitting a signed request to its reply;
-- `engine_stream_lag_seconds`, the time from a command's timestamp until its send to each stream
-  subscriber;
+- `engine_stream_lag_seconds`, the time from a command's timestamp until the server sends it to
+  each stream subscriber;
 - `engine_sequencer_busy_seconds_total`, which grows by the time that the sequencer's thread spends
   working, so that its rate is the share of the time that the thread is busy.
 
@@ -55,25 +57,27 @@ log. `--log` names the log, in any of these forms:
 - a log directory, a downloaded archive or a single log file;
 - the archive at a trading server's URL, which the replay downloads through the server and the
   bucket that the server redirects to;
-- a log's place in the archive's bucket, which the replay reads from the bucket alone. It reads the
-  bucket through the vault's checkpoint that `--seq` and `--state-root` name.
+- a log's place in the archive's bucket, which the replay reads from the bucket alone. `--seq` and
+  `--state-root` then give the vault's latest checkpoint, its `latestSeq` and `latestRoot`. The
+  replay reads the log from the bucket up to that checkpoint.
 
-The enclave is the virtual machine that runs the trading server, whose memory the host machine can
-neither read nor change. The enclave seals each command. A seal is a signature over a chained digest
-of the command, its timestamp and its events. A run is the longest stretch of consecutive commands,
+The enclave signs each command. A command's seal is the enclave's signature over a chained digest of
+the command, its timestamp and its events. A run is the longest stretch of consecutive commands,
 within one checkpoint interval, that one signing key sealed.
 
-The replay checks every command's chained digest and every seal's form. It checks in full the first
-and last seal of each run, and the last seal authenticates every command in the run. The enclave
-also writes `pq` seals into the log, each an ML-DSA-65 signature that covers the log up to a
+The replay checks every command's chained digest and every seal's format. It checks in full the
+first and last seal of each run, and the last seal authenticates every command in the run. The
+enclave also writes `pq` seals into the log, each an ML-DSA-65 signature that covers the log up to a
 command. The output line after the list of checkpoint signing keys says how far the `pq` seals cover
 the log.
 
 The main options are these, and `engine replay --help` lists every option:
 
 - `--attestation` requires every checkpoint signing key to belong to an enclave whose attestation
-  verifies against a `--release` manifest, and `--processor` names the processor's product line. It
-  requires each key's `pq` seals, under the ML-DSA key that its attestation names, to cover the log.
+  verifies against a `--release` manifest. An attestation is a report, signed by the processor, of
+  the code that an enclave runs and the keys that it holds. `--processor` names the processor's
+  product line. Each key's `pq` seals, under the ML-DSA key that its attestation names, must cover
+  the log.
 - `--signer` pins one signing key, and `--pq-key` names that key's ML-DSA key file.
 - `--every-seal` checks every seal in full, on one thread per core, or on the number of threads that
   `--replay-workers` names.
@@ -89,15 +93,17 @@ The main options are these, and `engine replay --help` lists every option:
   a server keeps on its host once its archive holds the rest. The option takes the segments from
   the bucket that the configuration's `[archive]` names.
 - `--carry-source-archive-config` does the same for the carry source.
-- `--micro-steps` runs every command again unit by unit, as a replay dispute, described below,
-  dissects it. It prints each command's units and the most entries that one of its units read.
-- `--witness`, beside `--micro-steps`, runs each unit again from a pruned witness, described below.
-  It applies to [protocol version](../crates/core/src/protocol/versions.rs) V116 and later.
+- `--micro-steps` runs every command again unit by unit, as a replay dispute dissects it. It prints
+  each command's units and the most entries that one of its units read. The paragraphs after this
+  list describe disputes and units.
+- `--witness`, beside `--micro-steps`, runs each unit again from a pruned witness. It applies to
+  [protocol version](../crates/core/src/protocol/versions.rs) V116 and later.
 
 With `--snapshots`, each snapshot is checked against its checkpoint's signed root. With
-`--custody-config` too, each snapshot's hybrid signature, its ECDSA and ML-DSA-65 signatures, is
-checked against the key pair that the vault records for its signer epoch. A signer epoch is a period
-in which the vault accepts one signing key pair.
+`--custody-config` too, each snapshot's hybrid signature is checked against the key pair that the
+vault records for its signer epoch. A hybrid signature is an ECDSA signature and an ML-DSA-65
+signature over the same data. A signer epoch is a period in which the vault accepts one signing key
+pair.
 
 Each range checks its seals as a whole replay does, against the keys that `--attestation`,
 `--signer` and `--pq-key` name. With `--every-seal`, each range uses `--replay-workers` threads of
@@ -113,20 +119,21 @@ A witness is the part of the state that a unit reads, proven against the state r
 `--witness`, the witness holds the state of the accounts that an honest side of a dispute lists. It
 is padded with accounts that do not change the result.
 
-A continuation is the hash of what a command has kept so far, between its units. Each unit run from
-the witness must reach the same state root and continuation as the whole replay.
+A continuation is the saved state of a command between two of its units. Each unit run from the
+witness must reach the same state root, and the same hash of its continuation, as the whole replay.
 
-An activation is the command that moves a log to a new protocol version. A step from a witness
-refuses the units that change custody state, and the units of an activation's counting pass. The
-replay counts them, and prints how many were refused.
+An activation is the command that moves a log to a new protocol version. Some activations walk the
+state over many units, counting each account's entries or moving collections into leaves of their
+own. A unit run from a witness is refused when it changes custody state, or when it is part of such
+a walk. The replay counts the refused units, and prints how many there were.
 
 ## `engine carry`
 
 `engine carry` builds the carry file from a published log's checkpoint, and prints what it carries.
 A move to a new vault starts a new log. The new log's genesis, the commands that start it, takes
 from the carry file each account's MONKEY entitlement and every bug bounty award. The file also
-holds the source log's total amount staked, which the new log mirrors again from the staking
-contract.
+holds the source log's total amount staked. The new log reads the staking contract's events again
+from its deployment, until the stakes that it rebuilds reach that total.
 
 The command takes the log as a directory or as a trading server's URL. It takes `--archive-config`
 as `engine replay` does.
@@ -142,18 +149,19 @@ The index is the price that the trading server computes from the venues' quotes.
 each trade's markout, which compares the index when the trade filled with the index at a later time.
 That later time is the markout's horizon, and the report's horizons are 5 seconds, 1 hour and 1 day.
 
-The trading server's toxicity score rates each client by the markouts of its fills, and measures
-them at the same horizons. As the score does, the report clamps each markout to 1,000 basis points
-either way. A basis point is a hundredth of a percent. Where the report cannot measure a markout, it
+The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
+The report computes each markout as the score does, and clamps it to 1,000 basis points either way.
+A basis point is a hundredth of a percent. Where the report cannot measure a markout, it
 says why:
 
 - the market could not trade at the horizon;
 - the log ends before the horizon;
-- for a trade before publication, the horizon ends after the piece was published, or a command at or
-  after publication settles that horizon.
+- for a trade before publication, the horizon ends after the piece was published;
+- for a trade before publication, the command that records the markout at that horizon comes at or
+  after publication.
 
-In the last case, that horizon's markout is left out of the baseline's mean for that horizon. The
-trade's other horizons still count.
+In the last two cases, that horizon's markout is left out of the baseline's mean for that horizon.
+The trade's other horizons still count.
 
 These options set the report:
 
@@ -173,13 +181,16 @@ The report applies the log's commands, but does not check the log's signatures o
 ## `engine exit-proof`
 
 `engine exit-proof` builds, from a published log alone, the proofs and vault calls with which an
-account recovers its funds through the vault's exit. The exit lets accounts recover their funds once
-the trading server has stopped posting checkpoints for the exit period. The log can be a directory,
-a trading server's URL, or the archive's bucket alone.
+account recovers its funds through the vault's exit. If the trading server stops posting
+checkpoints for long enough, anyone can start the exit. The exit pays each account what it is owed,
+as the latest checkpoint past its challenge window shows. The log can be a directory, a trading
+server's URL, or the archive's bucket alone.
 
-`--seq` names the exit's checkpoint. That is the vault's `exitSeq`, or, before the exit starts, the
-checkpoint store's `latestPastWindow()`. With the archive's bucket, `--state-root` also names that
-checkpoint's root. That root is the vault's `exitRoot`, or the store's `latestPastWindow()`.
+A checkpoint's challenge window is the time in which anyone can dispute it. The checkpoint store is
+the vault's contract that keeps its checkpoints. `--seq` names the exit's checkpoint. That is the
+vault's `exitSeq`, or, before the exit starts, the store's `latestPastWindow()`. With the archive's
+bucket, `--state-root` also names that checkpoint's root. That root is the vault's `exitRoot`, or
+the store's `latestPastWindow()`.
 
 ## `engine admin`
 
