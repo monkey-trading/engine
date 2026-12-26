@@ -336,8 +336,9 @@ impl Engine {
 
     /// Whether a settlement can go on here at `now`: from `V107`, nothing paid while its marking runs, which only
     /// `V109` has, from an expiry past whose window is held, the expiry under way past with its window held, and the
-    /// strike being paid one of its strikes, its payouts a tree's frontier and their sum far from overflow, or the debt
-    /// being settled the next of those it leaves.
+    /// strike being paid one of its strikes, its payouts a tree's frontier and their sum far from overflow, or its debts
+    /// settled once it has paid every holder the budget reaches, gone if none is left, the debt being settled the next
+    /// of those it leaves, a debtor that no longer holds the strike, under way as `Engine::debt_under_way` holds it.
     pub(crate) fn admits_binary_settlement(&self, settlement: &BinarySettlement, now: Millis) -> bool {
         let expiry_fits = settlement.expiry.as_ref().is_none_or(|expiry| self.holds_expired(expiry.due, now));
         let strike_fits = |strike: &StrikeSettlement| {
@@ -349,10 +350,20 @@ impl Engine {
                         && payouts.well_formed()
                         && far_from_overflow(*paid)
                 }
-                StrikeStep::Debts { debtors, at, debt, .. } => {
+                StrikeStep::Debts { settled, debtors, at, debt } => {
                     let next = usize::try_from(*at).ok().map(|at| debtors.get(at));
-                    next.is_some_and(|next| debt.as_ref().is_none_or(|debt| next == Some(&debt.account)))
-                        && *at <= debtors.len() as u64
+                    // A strike pays every holder the budget reaches before its debts: once none is left it is gone.
+                    let listed = self.markets.contains_key(&strike.market);
+                    let paid = if *settled { !listed } else { listed && settlement.budget == 0 };
+                    // Each debtor was paid, which took its holding of the strike.
+                    let unheld = |account: &AccountId| {
+                        self.accounts.get(account).is_some_and(|acct| !acct.binaries.contains_key(&strike.market))
+                    };
+                    let next_fits = next.is_some_and(|next| next.is_none_or(unheld));
+                    let debt_fits = debt.as_ref().is_none_or(|debt| {
+                        next == Some(Some(&debt.account)) && self.debt_under_way(debt, debt.account)
+                    });
+                    next_fits && paid && debt_fits && *at <= debtors.len() as u64
                 }
             }
         };

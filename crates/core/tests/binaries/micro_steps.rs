@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const MINUTE_MS: i64 = 60_000;
+/// A named edit of a continuation's encoding.
+type Edit<'a> = (&'a str, &'a dyn Fn(&mut Value));
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
 /// A quote prices for a second in these tests' markets, so a window is priced a second at a time.
 const SECOND_MS: i64 = 1_000;
@@ -35,6 +37,11 @@ const DEBTOR: u64 = 2;
 /// Thursday's window to its expiry, the volatility level set again just before it so the weeklies are quoted.
 /// Thursday's expiry and its two strikes.
 fn settling() -> (Harness, Millis, [MarketId; 2]) {
+    settling_owing("50")
+}
+
+/// `settling`, the debtor owing `owed` USD.
+fn settling_owing(owed: &str) -> (Harness, Millis, [MarketId; 2]) {
     let (mut h, client) = launched_at(ProtocolVersion::LATEST, params());
     h.advance_to(Utc.with_ymd_and_hms(2026, 10, 28, 8, 30, 0).unwrap().timestamp_millis());
     h.price(BTC, "100000");
@@ -56,7 +63,7 @@ fn settling() -> (Harness, Millis, [MarketId; 2]) {
     let held = [(low, holding(low)), (above, holding(above))];
     let bets = [(first, holding(first)), (second, holding(second))];
     let holdings = |n| if n == DEBTOR { [held, bets].concat() } else { held.to_vec() };
-    let balance = |n| if n == DEBTOR { f("-50") } else { f("1000") };
+    let balance = |n| if n == DEBTOR { -f(owed) } else { f("1000") };
     write_holders_with(&mut h, client.account, HOLDERS, holdings, balance);
     h.advance_to(thursday - 31 * MINUTE_MS);
     h.price(BTC, "100000");
@@ -199,6 +206,8 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
     let payouts =
         |paid: &str, frontier: Value| json!({ "payouts": { "paid": paid, "payouts": frontier, "debtors": [] } });
     let settlement = |strike: Value| json!({ "budget": 50_000, "expiry": expiry(thursday), "strike": strike });
+    // The debts of a strike with holders left come once the budget is spent.
+    let spent = |strike: Value| json!({ "budget": 0, "expiry": expiry(thursday), "strike": strike });
     let fresh = payouts("0", json!({}));
     let debts = |debtors: Value, at: u64, debt: Value| json!({ "debts": { "settled": false, "debtors": debtors, "at": at, "debt": debt } });
     let debtor = AccountId(holder(DEBTOR));
@@ -206,7 +215,7 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
     // A tree at `u64::MAX` leaves, a subtree for each bit of the count, which one more leaf would overflow.
     let full = json!({ "count": u64::MAX, "peaks": vec![format!("0x{}", "0".repeat(64)); 64] });
     let marked = |after: Value| json!({ "budget": 1, "marking": { "after": after } });
-    let cases: [(&str, Value); 11] = [
+    let cases: [(&str, Value); 12] = [
         ("an expiry whose window is not held", json!({ "budget": 1, "expiry": expiry(thursday + 1) })),
         ("an expiry settled while the marking runs", json!({ "budget": 1, "marking": {}, "expiry": expiry(thursday) })),
         ("a marking past an expiry whose window is not held", marked(json!([BTC, thursday + 1, "daily"]))),
@@ -216,10 +225,11 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
         ("payouts whose tree is not a frontier", settlement(strike(low, payouts("0", json!({ "count": 3 }))))),
         ("payouts whose tree has no room for another leaf", settlement(strike(low, payouts("0", full)))),
         ("payouts whose sum is near overflow", settlement(strike(low, payouts(&near_overflow, json!({}))))),
-        ("a debt past those the strike leaves", settlement(strike(low, debts(json!([]), 1, Value::Null)))),
+        ("a debt past those the strike leaves", spent(strike(low, debts(json!([]), 1, Value::Null)))),
+        ("debts whose next debtor still holds the strike", spent(strike(low, debts(json!([debtor]), 0, Value::Null)))),
         (
-            "a debt of another account than the next",
-            settlement(strike(low, debts(json!([debtor]), 0, json!({ "account": AccountId([9; 20]) })))),
+            "an unsettled strike's debts before its budget is spent",
+            settlement(strike(low, debts(json!([]), 0, Value::Null))),
         ),
     ];
     for (case, walk) in cases {
@@ -228,6 +238,74 @@ fn a_settlement_no_unit_can_go_on_from_is_refused() {
         assert_eq!(engine.state_root(), root, "{case} changes nothing");
     }
     engine.step(with_walk(&honest, "binaries", &settlement(strike(low, fresh))), &input).expect("a strike to pay");
+}
+
+/// A settlement's debt part-way through its sale that no unit leaves is refused, each case editing the honest
+/// continuation in the one field it names, while that continuation resumes.
+#[test]
+fn a_settlements_debt_no_unit_can_go_on_from_is_refused() {
+    let (h, thursday, _) = settling();
+    let (mut engine, input, taken) = selling(&h, thursday);
+    fn debts(value: &mut Value) -> &mut Value {
+        &mut value["program"]["locals"]["binaries"]["strike"]["step"]["debts"]
+    }
+    let sale = &taken["program"]["locals"]["binaries"]["strike"]["step"]["debts"]["debt"]["sale"];
+    let tried: MarketId = serde_json::from_value(sale["after"].clone()).expect("a market tried");
+    let held: Vec<MarketId> = engine.accounts()[&AccountId(holder(DEBTOR))].binaries.keys().copied().collect();
+    let next = *held.iter().find(|market| **market > tried).expect("a bet left to sell");
+    let other = serde_json::to_value(AccountId(holder(1))).expect("an account encodes");
+    let root = engine.state_root();
+    let cases: [Edit<'_>; 6] = [
+        ("a debt whose sale has not begun", &|value| debts(value)["debt"]["sale"] = Value::Null),
+        ("a sale that tried no market", &|value| debts(value)["debt"]["sale"] = json!({})),
+        ("a sale that tried a market other than a binary", &|value| debts(value)["debt"]["sale"]["after"] = BTC.into()),
+        ("a sale past a bet it would sell back", &|value| debts(value)["debt"]["sale"]["after"] = next.into()),
+        ("a debt of another account than the next", &|value| debts(value)["debt"]["account"] = other.clone()),
+        ("a strike with holders left that is no longer listed", &|value| {
+            debts(value)["settled"] = false.into();
+            value["program"]["locals"]["binaries"]["budget"] = 0.into();
+        }),
+    ];
+    for (case, edit) in cases {
+        let mut value = taken.clone();
+        edit(&mut value);
+        let forged = Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes");
+        assert_eq!(engine.step(forged, &input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
+        assert_eq!(engine.state_root(), root, "{case} changes nothing");
+    }
+    let honest = Continuation::decode(&serde_json::to_vec(&taken).unwrap()).expect("it decodes");
+    engine.step(honest, &input).expect("the sale as a unit leaves it resumes");
+}
+
+/// A debtor whose first bet sold back paid what it owed goes on selling the rest, so a debt part-way through its sale is
+/// admitted for an account that owes nothing. A sale's proceeds raise the balance it began below zero and the bets it
+/// sold leave the account, so an account whose sale never began reads the same (`Engine::debt_under_way`).
+#[test]
+fn a_debt_part_way_through_its_sale_resumes_once_the_account_owes_nothing() {
+    let (h, thursday, _) = settling_owing("12");
+    let (mut engine, input, taken) = selling(&h, thursday);
+    let acct = &engine.accounts()[&AccountId(holder(DEBTOR))];
+    assert!(acct.positions.is_empty() && !acct.balance.is_negative() && !acct.binaries.is_empty(), "{acct:?}");
+    let honest = Continuation::decode(&serde_json::to_vec(&taken).unwrap()).expect("it decodes");
+    engine.step(honest, &input).expect("an honest sale part-way through resumes");
+}
+
+/// The engine, the input and the continuation's encoding at the first unit boundary of the Tick that settles Thursday's
+/// expiry, stepped from `h`, where the debtor's sale has tried a bet.
+fn selling(h: &Harness, thursday: Millis) -> (Engine, CommandInput, Value) {
+    let mut engine = copy(&h.engine);
+    let ts = thursday + 250;
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts, cmd: Command::Tick }, None);
+    let mut continuation = Continuation::init(input.sequenced().seq, ts, input.commitment(), true);
+    loop {
+        continuation = engine.step(continuation, &input).expect("an honest unit").0;
+        let value: Value = serde_json::from_slice(&continuation.encode()).expect("an encoding");
+        let sale = &value["program"]["locals"]["binaries"]["strike"]["step"]["debts"]["debt"]["sale"];
+        if sale["after"].is_number() {
+            return (engine, input, value);
+        }
+        assert!(continuation.halted().is_none(), "the debtor's sale never began");
+    }
 }
 
 /// A close-out that leaves its account flat and owing sells its two bets back one a unit, then writes off what it still

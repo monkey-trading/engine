@@ -219,6 +219,12 @@ impl Engine {
         })
     }
 
+    /// Whether a sale back of a holding at `market` goes through now: a binary market before its cut-off, at a quote.
+    /// A forced sale of a whole holding meets no other refusal (`Engine::book_binary`).
+    pub(crate) fn sells_back(&self, market: MarketId) -> bool {
+        self.binary_spec(market).is_some_and(|spec| self.now < spec.cutoff_ms()) && self.binary_quote(market).is_ok()
+    }
+
     /// Sells back the holdings of `account` after `sale`'s last at the quote, in market order, as a close-out does
     /// before it writes a debt off, the next alone when `stepping`, else every one, and emits the sales made: a holding
     /// in a market past its cut-off or with no quote is left to settle. Done once none is left. A sale changes only

@@ -55,6 +55,24 @@ impl BadDebt {
 }
 
 impl Engine {
+    /// Whether `debt` is a settlement of `account`'s debt under way as a unit leaves it: `account`'s own, once it holds no
+    /// position and its bets' sale has tried a listed binary market (the sale's first unit names the market it tried,
+    /// which stays listed while the debt is settled), with no bet at or before that market that a sale back would take
+    /// now. Every site that settles a debt a bet a unit holds its debt to this: a close-out's, a binary settlement's
+    /// and, from `V117`, a multi-leg order's.
+    ///
+    /// No rule over the state tells a sale that began owing from one that never did: a sale's proceeds raise the balance
+    /// it began below zero and the bets it sold leave the account, so an account that never owed reads as one part-way
+    /// through an honest sale whose first bets paid what it owed.
+    pub(crate) fn debt_under_way(&self, debt: &BadDebt, account: AccountId) -> bool {
+        let Some(acct) = self.accounts.get(&account) else { return false };
+        let binary = |market| self.markets.get(&market).is_some_and(|state| state.spec.binary.is_some());
+        let Some(after) = debt.sale.and_then(|sale| sale.after).filter(|after| binary(*after)) else { return false };
+        // Each market a sale has tried it sold back, unless a sale there would not go through.
+        let tried = acct.binaries.range(..=after).all(|(market, _)| !self.sells_back(*market));
+        debt.account == account && acct.positions.is_empty() && tried
+    }
+
     /// Checks executable positions after a custody reversal, then settles a flat shortfall.
     pub(crate) fn close_out_after_balance_change(&mut self, account: AccountId, events: &mut Events) {
         if let Some(params) = &self.params {
