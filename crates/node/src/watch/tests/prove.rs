@@ -341,3 +341,43 @@ async fn a_pair_set_aside_is_taken_again_after_a_restart_whose_evidence_holds_ne
     let sent = restarted.chain.sent.lock().unwrap().clone();
     assert!(sent.iter().any(|input| strikeCall::abi_decode(input).is_ok()), "the pair is struck: {sent:?}");
 }
+
+/// A start refuses a challenger whose account is the one the proofs submit from, before it reads the chain or opens a
+/// copy: two senders at one account would take each other's nonces.
+#[tokio::test]
+async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
+    let dir = scratch_dir("watch-shared-account");
+    let mut cfg = config(&dir);
+    let key_file = dir.join("watcher.key");
+    std::fs::write(&key_file, format!("0x{}", "55".repeat(32))).unwrap();
+    cfg.prove = Some(ProveSection {
+        fault_proof: FAULT_PROOF,
+        key_file: key_file.clone(),
+        recipient: Address::repeat_byte(0xaa),
+        min_balance: U256::ZERO,
+    });
+    cfg.availability = Some(crate::watch::availability::AvailabilityWatch {
+        contract: Address::repeat_byte(0xa1),
+        grace: std::time::Duration::from_secs(300),
+        challenger: Some(crate::watch::availability::ChallengerSection { key_file: key_file.clone() }),
+    });
+    let chain = Proving {
+        observed: observed(None),
+        events: Vec::new(),
+        sent: Mutex::new(Vec::new()),
+        inputs: Vec::new(),
+        signs: false,
+        reverts: AtomicBool::new(false),
+    };
+    let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));
+    let refused = match opened.await.expect("refused before the start reads the chain") {
+        Ok(_) => panic!("a start whose challenger shares the proofs' account"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(refused.contains("[availability.challenger] names the account [prove] submits from"), "{refused}");
+    // A key of its own passes the rule.
+    let other = dir.join("challenger.key");
+    std::fs::write(&other, format!("0x{}", "66".repeat(32))).unwrap();
+    cfg.availability.as_mut().unwrap().challenger.as_mut().unwrap().key_file = other;
+    crate::watch::availability::apart(&cfg).unwrap();
+}

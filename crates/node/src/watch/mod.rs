@@ -211,6 +211,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - as `open`'s
     async fn open_from(cfg: &'a WatchConfig, chain: C, copy: Option<GivenCopy>) -> anyhow::Result<Self> {
+        availability::apart(cfg)?;
         let dir = &cfg.data_dir;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let state = StateFile::in_dir(dir);
@@ -280,10 +281,6 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
             None => None,
         };
-        availability::apart(
-            prover.as_ref().map(prove::Prover::address),
-            availability.as_ref().and_then(availability::Watch::challenger),
-        )?;
         let mut following = following;
         if availability.is_some()
             && let Some(follower) = following.follower()

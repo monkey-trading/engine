@@ -217,7 +217,7 @@ impl Watch {
             }
             return Ok(());
         }
-        // Followed from the send on, whatever one provider's receipt says: voted reads decide whether it took effect.
+        // Followed from the send on, whatever its receipt says: voted reads decide whether it took effect.
         self.own = Some(Own { seq, index, after, id: None, polls: 0, unsure: Some(unsure) });
         super::account::call_from(account, chain, (at, sent), self.contract, call, LAND_WAIT)
             .await

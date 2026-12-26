@@ -53,9 +53,9 @@ struct Fake {
     refuses: Mutex<bool>,
     /// The challenger's allowance, set by an approval.
     allowance: Mutex<U256>,
-    /// Whether a challenge sent lands without taking effect, as one provider's false receipt would show it.
+    /// Whether a challenge sent lands without taking effect, as a receipt the providers' views contradict would show it.
     ignores: Mutex<bool>,
-    /// Whether the first provider with a receipt reports every transaction reverted.
+    /// Whether the agreed receipt reports every transaction reverted.
     reverts: Mutex<bool>,
     /// The latest checkpoint the vault has settled, if any.
     settled_through: Mutex<Option<u64>>,

@@ -20,9 +20,9 @@ on chain. The proof strikes the false checkpoints, and it can pause withdrawals.
 reward to a recipient that the watcher's config names.
 
 With `[availability.challenger]`, the watcher also challenges a range that the operator has not
-served, from another account of its own. Those transactions approve a challenge's bond, challenge
-the range, and strike or close the watcher's own challenge once that challenge can no longer be
-answered.
+served, from another account of its own. That account's transactions approve a challenge's bond,
+challenge the range, and strike or close the watcher's own challenge once that challenge can no
+longer be answered.
 
 - [What it checks](#what-it-checks)
 - [What it costs and needs](#what-it-costs-and-needs)
@@ -152,8 +152,9 @@ A watcher with a `[prove]` section in its config submits proofs to the deploymen
 contract. A proof is a pair of signed records that cannot both be true, from one signer epoch. A
 signer epoch is the span during which one signing key is the vault's signer.
 
-When the contract accepts a proof, it strikes the epoch's checkpoints that are still inside their
-challenge window. It can also retire the vault's signer and pause withdrawals and distribution
+When the contract accepts a proof, it strikes the epoch's checkpoints that are not settled. A
+checkpoint is settled once its challenge window has passed and no challenge holds it or an earlier
+checkpoint. The contract can also retire the vault's signer and pause withdrawals and distribution
 claims. It does so when the signing key is still the vault's signer. It also does so when the proof
 struck a checkpoint.
 
@@ -662,8 +663,8 @@ gives one of these reasons:
 - a read through the custody providers failed, for example because no majority agreed;
 - a posted checkpoint's signed form could not be read.
 
-Until a proof lands, withdrawals proven against the false checkpoint pay once its challenge window
-has passed.
+Until a proof lands, withdrawals proven against the false checkpoint pay once the checkpoint is
+settled.
 
 1. Read the reason. `NotDisputeContract(address)` means that the vault does not name the configured
    `fault_proof` as a dispute contract, so check `prove.fault_proof`. A transaction that is refused
@@ -713,9 +714,7 @@ successor's archive.
 
 This watcher is the first of the paid watchers' parts. It does not:
 
-- challenge false inputs, false prices or a false state root over the true history on chain. It
-  proves only two signed records that conflict. With `[availability.challenger]`, it also
-  challenges a range of commands that nobody serves;
+- challenge false inputs, false prices or a false state root over the true history on chain;
 - recompute prices from public sources, or check the counters of the mirrored events;
 - hold a signed answer or stream frame as evidence, only the signed heads;
 - check a head older than the latest that `LogHeads` holds;

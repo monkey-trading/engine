@@ -5670,8 +5670,8 @@ account that proves conflicts. An `[availability.challenger]` section names the 
 account that challenges ranges of the log. That account approves a challenge's bond, challenges a
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
 
-It follows the current operator's signed stream and public archive into a copy of the log, as a
-standby does.
+The watcher follows the current operator's signed stream and public archive into a copy of the
+log, as a standby does.
 
 A frame verifies under the enclave that the vault names, with its ML-DSA chain points under the key
 whose id the watcher's config names. Each command must carry the enclave's seal, and extend the

@@ -6,9 +6,10 @@
 use std::time::Duration;
 
 use alloy::primitives::{Address, Bytes};
-use anyhow::bail;
+use anyhow::{Context, bail};
 
 use crate::custody::BlockRef;
+use crate::watch::WatchConfig;
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::{Account, Gas};
 
@@ -48,30 +49,20 @@ pub(crate) async fn call_from(
     }
 }
 
-/// Whether the challenger's account, `challenger`, is apart from the proofs' submitting account, `prover`: two senders
-/// at one account would take each other's nonces.
+/// Whether `cfg`'s challenger account is apart from the account its proofs submit from: two senders at one account
+/// would take each other's nonces. Read from the key files before anything else the start reads.
 /// Error cases:
-/// - both name one account
-pub(crate) fn apart(prover: Option<Address>, challenger: Option<Address>) -> anyhow::Result<()> {
-    if let (Some(prover), Some(challenger)) = (prover, challenger)
-        && prover == challenger
-    {
+/// - a key file cannot be read or holds no key, or both hold one account's key
+pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
+    let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
+    let (Some(prove), Some(challenger)) = (&cfg.prove, challenger) else {
+        return Ok(());
+    };
+    let chain_id = cfg.custody.chain_id;
+    let prover = Account::load(&prove.key_file, chain_id).context("prove.key_file")?.address;
+    let ours = Account::load(&challenger.key_file, chain_id).context("availability.challenger.key_file")?.address;
+    if prover == ours {
         bail!("[availability.challenger] names the account [prove] submits from, {prover}: give it a key of its own");
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_challenger_may_not_share_the_proofs_account() {
-        let (one, other) = (Address::repeat_byte(1), Address::repeat_byte(2));
-        assert!(
-            apart(Some(one), Some(other)).is_ok() && apart(None, Some(one)).is_ok() && apart(Some(one), None).is_ok()
-        );
-        let refused = format!("{:#}", apart(Some(one), Some(one)).unwrap_err());
-        assert!(refused.contains("[prove]"), "{refused}");
-    }
 }

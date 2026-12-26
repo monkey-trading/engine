@@ -243,11 +243,6 @@ impl Watch {
         })
     }
 
-    /// The challenger's account, with `[availability.challenger]`.
-    pub(crate) fn challenger(&self) -> Option<alloy::primitives::Address> {
-        self.account.as_ref().map(|account| account.address)
-    }
-
     /// One poll at the agreed block `at`, of time `time`: binds the ranges kept before the start whose postings the vault
     /// holds, reads the challenges opened since the last and the published ranges, drops the ranges whose postings the
     /// vault no longer holds, then follows its own challenge and challenges what the copy lacks.

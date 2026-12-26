@@ -361,8 +361,8 @@ async fn the_watcher_strikes_its_own_challenge_unanswered_at_its_deadline() {
     assert!(watch.own.is_none(), "struck, the challenge is over");
 }
 
-/// A challenge sent is followed whatever one provider's receipt says: reported reverted, it is still paged once a
-/// voted read shows it open.
+/// A challenge sent is followed whatever its receipt says: reported reverted, it is still paged once a voted read shows
+/// it open.
 #[tokio::test]
 async fn a_challenge_reported_reverted_is_followed_by_voted_reads() {
     let (_guard, mut alerts) = capture_alerts();

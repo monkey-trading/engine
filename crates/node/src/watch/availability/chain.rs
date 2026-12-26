@@ -50,9 +50,10 @@ pub(crate) trait AvailabilityChain: Sync {
     /// - no quorum
     fn nonce(&self, at: BlockRef, account: Address) -> impl Future<Output = anyhow::Result<u64>> + Send;
 
-    /// The chain's gas price and priority fee: the middle of the providers' answers.
+    /// The chain's gas price and priority fee: the median of each the providers answer, once a strict majority of them
+    /// answer within a factor of two of it.
     /// Error cases:
-    /// - no provider answers
+    /// - the providers do not agree on either
     fn fees(&self) -> impl Future<Output = anyhow::Result<(u128, u128)>> + Send;
 
     /// Sends the signed transaction `raw` to every provider.
@@ -60,8 +61,8 @@ pub(crate) trait AvailabilityChain: Sync {
     /// - every provider refuses it
     fn send(&self, raw: &Bytes) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// Whether transaction `hash` took effect, from the first provider that has its receipt; none while none has. A hint
-    /// alone: the caller confirms the effect through voted views.
+    /// Whether transaction `hash` took effect, from the receipt a strict majority of the providers show alike; none
+    /// while no majority does. A hint alone: the caller confirms the effect through voted views.
     /// Error cases:
     /// - no provider answers
     fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<Option<bool>>> + Send;

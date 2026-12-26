@@ -1229,8 +1229,9 @@ an index: load only the rule whose hint matches the current action.
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
-  until two hours past its deadline (`watch/availability/`) (`ops/runbooks/watcher.md`, and its replay pace on the
-  launch book in `sequencer/recovery_scale/watch_bench.rs`).
+  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
+  (`watch/availability/`); `ops/runbooks/watcher.md`, and its replay pace on the launch book in
+  `sequencer/recovery_scale/watch_bench.rs`.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
