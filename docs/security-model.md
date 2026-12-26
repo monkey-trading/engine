@@ -3601,6 +3601,10 @@ sample, and every 10 seconds between them.
   time in that range.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`.
+- A round makes a sample only if its replies agree on an interval at least a second narrower than
+  `time.max_drift`. A clock within a second of true time therefore passes every sample. A host that
+  delays replies enough to make the interval wider than that gets no sample. Sequencing then halts
+  only after the 60-second grace.
 - After a gap longer than the 60-second grace, sequencing has halted. The limit then widens by 1.25%
   of the time since the clock last took a sample. That is as far as the clock's projection can have
   drifted. Monotonic time runs within 0.5% of true time's rate, the fitted rate adds up to as much
@@ -3628,6 +3632,10 @@ Known limits:
   agree on.
 - A host that delays replies more one way than the other moves those seconds, and the clock with
   them, by up to half the delay.
+- A host that has moved the clock this way can then delay replies the other way. A later sample can
+  then place true time more than `time.max_drift` from the clock, and sequencing halts with
+  `clock_drift`. The halt is real, but its alert names the clock, not the delays. Dropping replies
+  halts sequencing just as well.
 - With honest servers whose replies take as long in each direction, the clock settles within 50
   milliseconds of true time once rounds started at different fractions of a second agree. It settles
   within an hour of its first sample. After a gap shorter than the three hours across which the rate

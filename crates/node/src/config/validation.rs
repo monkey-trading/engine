@@ -18,7 +18,7 @@ use crate::config::{
     MIN_STATS_INTERVAL, NodeConfig, PRODUCTION_BUILD, StatsSection, TeeProvider, Venue, VenueConnection,
 };
 use crate::sequencer::genesis::check_genesis;
-use crate::trusted_time::NO_SAMPLE_GRACE;
+use crate::trusted_time::{MIN_MAX_DRIFT, NO_SAMPLE_GRACE};
 
 /// The least `feeds.venues.min_quote_spacing`: how often a symbol's quote budget refills after its
 /// short burst. Venue message rates stay well under it, while an injected host flooding the
@@ -181,8 +181,8 @@ impl NodeConfig {
     /// Error cases:
     /// - `logging.level` is not a valid filter directive, or one that disables the node's errors
     /// - `node.tick`, `node.checkpoint_every`, `node.segment_commands`, `feeds.interval`,
-    ///   `time.max_drift`, `time.interval`, or an `api` timeout is zero, or `time.interval` plus
-    ///   twice `time.max_drift` is not under 60s
+    ///   `time.max_drift`, `time.interval`, or an `api` timeout is zero, `time.max_drift` is under
+    ///   `trusted_time::MIN_MAX_DRIFT`, or `time.interval` plus twice `time.max_drift` is not under 60s
     /// - `api.heartbeat_interval` is over `engine_wire::MAX_HEARTBEAT_INTERVAL_MS`
     /// - `[snapshots]` pins a signer with a zero `pq_key_id`
     /// - `api.heartbeat_interval` or `api.operators_interval` is under one second, or the latter is not under
@@ -321,6 +321,13 @@ impl NodeConfig {
         if self.time.max_drift.is_zero() || self.time.interval.is_zero() {
             anyhow::bail!("time.max_drift and time.interval must be non-zero");
         }
+        // A round counts a sample only if it is a second narrower than the bound, so a narrower bound would
+        // refuse an honest round's.
+        ensure!(
+            self.time.max_drift >= MIN_MAX_DRIFT,
+            "time.max_drift must be at least {MIN_MAX_DRIFT:?}, to leave a sample room for a reply of one second's \
+             radius, its round trip and the clock's own second"
+        );
         // A round waits up to `max_drift` for a silent server, so a sample may be that old when it
         // arrives, and the next may come `interval`, or `max_drift` and its share of a second, which is
         // no longer than `interval`, plus `max_drift` later. All of it must fit in the grace, or a node

@@ -6,10 +6,12 @@
 //! trip. A round makes a sample only when replies come from a strict majority of the configured
 //! servers, and at least two of them share an instant. As many servers as fall outside that
 //! majority may sign a wrong time, so true time lies wherever all but that many replies overlap;
-//! the sample spans those instants, and counts only if it is no wider than the drift bound. The
-//! node's wall clock follows the samples (`DisciplinedClock`); the sequencer checks every stamp of it
-//! against the latest sample through `TimeGate`, and the API the time it signs answers with through
-//! `TrustedClock`.
+//! the sample spans those instants. It counts only if it is no wider than the drift bound less
+//! `CLOCK_ALLOWANCE_MS`, so that a clock within a second of true time is within the drift bound of every
+//! time the sample allows: replies slow enough to widen a sample past that make none, rather than one a
+//! clock reading true time could fail. The node's wall clock follows the samples (`DisciplinedClock`);
+//! the sequencer checks every stamp of it against the latest sample through `TimeGate`, and the API the
+//! time it signs answers with through `TrustedClock`.
 //!
 //! The servers and their keys come from the config file, on host storage; the attestation binds that
 //! file's SHA-256, so a verifier checks them against a published copy.
@@ -56,6 +58,15 @@ const ROUND_LEAD: Duration = Duration::from_secs(1);
 const GOLDEN_BILLIONTHS: u64 = 618_033_989;
 /// Billionths in one.
 const BILLION: u64 = 1_000_000_000;
+/// How far from true time a sample must leave room for the clock to read: the servers sign whole seconds,
+/// and while replies take as long each way the discipline keeps the clock within the second a sample places
+/// true time in (`DisciplinedClock`). A host delaying replies more one way can move the clock further, and a
+/// later sample can then find it beyond the drift bound: a halt it could have caused by dropping replies.
+const CLOCK_ALLOWANCE_MS: Millis = 1_000;
+/// The narrowest drift bound a node takes: below it, a round of honest replies could make no sample. The
+/// reader takes no radius under a second, so a reply spans two, and a round trip of up to a second widens it
+/// to three, which the bound must exceed by `CLOCK_ALLOWANCE_MS`.
+pub const MIN_MAX_DRIFT: Duration = Duration::from_secs(4);
 
 /// True time as a round of replies bounds it: at `at`, it lay within `earliest_ms..=latest_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +100,7 @@ struct Sampler {
     wait: Duration,
     /// The longest back-off before a failing server is asked again.
     max_retry: Duration,
+    /// The widest sample a round makes: the drift bound less `CLOCK_ALLOWANCE_MS`.
     max_width_ms: Millis,
     /// Whether the last round made a sample.
     sampling: bool,
@@ -182,7 +194,7 @@ impl Sampler {
         Self {
             wait: cfg.max_drift,
             max_retry: max_retry_delay(cfg.interval, cfg.max_drift),
-            max_width_ms: floor_millis(cfg.max_drift),
+            max_width_ms: floor_millis(cfg.max_drift).saturating_sub(CLOCK_ALLOWANCE_MS),
             servers: cfg.servers.into_iter().map(Server::new).collect(),
             sampling: true,
         }
@@ -401,7 +413,8 @@ async fn query_address(peer: SocketAddr, key: &VerifyingKey, clock: &dyn Clock) 
 /// Error cases:
 /// - fewer replies than a quorum
 /// - no two replies share an instant, or no instant is covered by enough replies
-/// - the sample is wider than `max_width_ms`, too uncertain to check a stamp against
+/// - the sample is wider than `max_width_ms`, too uncertain to check a stamp against: a clock reading true
+///   time could lie beyond the drift bound of some time it allows
 fn agree(replies: &[Reply], servers: usize, max_width_ms: Millis) -> anyhow::Result<Sample> {
     let needed = quorum(servers);
     ensure!(replies.len() >= needed, "only {} replies, {needed} needed", replies.len());

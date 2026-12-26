@@ -250,6 +250,17 @@ fn a_zero_drift_bound_or_sampling_interval_is_refused() {
     }
 }
 
+/// A sample counts only if it is a second narrower than the drift bound, so a bound under four seconds
+/// would refuse the sample of an honest round whose replies carry a second's radius and take up to a second.
+#[test]
+fn a_drift_bound_too_narrow_for_an_honest_sample_is_refused() {
+    let mut cfg = NodeConfig::load(Path::new(DEV)).unwrap();
+    cfg.time.max_drift = crate::trusted_time::MIN_MAX_DRIFT;
+    assert!(cfg.validate().is_ok());
+    cfg.time.max_drift = crate::trusted_time::MIN_MAX_DRIFT - Duration::from_millis(1);
+    assert!(format!("{:#}", cfg.validate().unwrap_err()).contains("time.max_drift must be at least 4s"));
+}
+
 #[test]
 fn a_round_that_could_outlast_the_grace_is_refused() {
     let mut cfg = NodeConfig::load(Path::new(DEV)).unwrap();

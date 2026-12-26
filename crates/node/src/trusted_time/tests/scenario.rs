@@ -200,6 +200,7 @@ async fn a_genesis_held_back_by_a_skewed_clock_goes_in_ahead_of_the_first_admitt
 
 #[tokio::test]
 async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_venue_quotes() {
+    let (logs, _guard) = Logs::capture();
     // Started at a set share of a second, 20ms in, where a clock that trusted its fitted rate once ran to
     // the far edge of its samples' second.
     let host = Arc::new(TestClock::running_fast_from(crate::clock::now_ms().div_euclid(1_000) * 1_000 + 20, 2_000));
@@ -215,7 +216,10 @@ async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_v
         let forwarded = node.forwarded.load(Ordering::SeqCst);
         for _ in 0..10 {
             host.advance(Duration::from_millis(998));
-            let stamp = node.tick().await.expect("a stamp within the bound");
+            // A refusal names the alert it raised.
+            let alerts = || logs.text().lines().filter(|line| line.contains(" ERROR ")).collect::<Vec<_>>().join("\n");
+            let stamp =
+                node.tick().await.unwrap_or_else(|| panic!("round {round}: no stamp within the bound\n{}", alerts()));
             // Readings carry whole seconds, and an advance can fall inside a round trip and widen a
             // reading by its second, so a stamp lands within about half a second of true time and,
             // with every margin, inside the quote lead.
@@ -343,10 +347,10 @@ impl Node {
 }
 
 /// The dev config, checked against `servers`. Loopback replies have a radius of a second or two,
-/// so a 3s bound fits them and keeps a silent round short.
+/// so the narrowest bound a node takes fits them and keeps a silent round short.
 fn scenario_config(servers: Vec<RoughtimeServer>) -> NodeConfig {
     let mut cfg = dev_config();
-    cfg.time.max_drift = Duration::from_secs(3);
+    cfg.time.max_drift = MIN_MAX_DRIFT;
     cfg.time.interval = Duration::from_millis(20);
     cfg.time.servers = servers;
     cfg
