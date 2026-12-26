@@ -86,3 +86,23 @@ fn a_head_written_after_a_rollback_that_failed_starts_a_line_of_its_own() {
         assert!(serde_json::from_str::<SignedHead>(line).is_ok(), "each head is whole: {line}");
     }
 }
+
+#[test]
+fn the_heads_kept_are_held_by_epoch_and_seq_across_a_restart_and_each_is_fresh_once() {
+    let dir = scratch_dir("watch-evidence-held");
+    let mut heads = Heads::open(&dir).unwrap();
+    let (one, other) = (head(2, 7, 1), head(2, 7, 9));
+    heads.keep(one.clone());
+    heads.keep(other.clone());
+    heads.keep(one.clone());
+    heads.keep(head(3, 7, 1));
+    assert_eq!(heads.at(2, 7), [one.clone(), other.clone()], "both heads at one seq are held, a repeat once");
+    assert!(heads.at(2, 8).is_empty() && heads.at(1, 7).is_empty());
+    assert_eq!(heads.take_fresh().into_iter().collect::<Vec<_>>(), [(2, 7), (3, 7)]);
+    assert!(heads.take_fresh().is_empty(), "each is fresh once");
+    drop(heads);
+    let mut reopened = Heads::open(&dir).unwrap();
+    assert_eq!(reopened.at(2, 7), [one, other], "a restart holds what the file keeps");
+    assert_eq!(reopened.take_fresh().into_iter().collect::<Vec<_>>(), [(2, 7), (3, 7)], "what a start reads is fresh");
+    assert!(reopened.take_fresh().is_empty());
+}

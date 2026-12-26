@@ -1,11 +1,12 @@
 //! The watcher's config: one TOML file, loaded and validated once at startup. It holds no key and no
 //! secret of the node's, only the deployment to watch (its chain, vault and LogHeads contract and the
-//! custody providers it reads them through), the operators whose log it follows, and where alerts go.
+//! custody providers it reads them through), the operators whose log it follows, where alerts go and, for a
+//! watcher that proves what it finds, its own submitting account's key file and the recipient of its rewards.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, U256};
 use anyhow::{Context, ensure};
 use engine_core::eip712::B256;
 use serde::Deserialize;
@@ -39,6 +40,26 @@ pub struct WatchConfig {
     /// The operator listener for `GET /metrics`. Keep it off any public interface.
     pub metrics: MetricsSection,
     pub alerts: WatchAlerts,
+    /// Present, the watcher proves on chain each conflict it holds between two artefacts of one signer epoch, and
+    /// collects the rewards of its proofs; absent, it only pages.
+    #[serde(default)]
+    pub prove: Option<ProveSection>,
+}
+
+/// What a watcher that proves needs: the fault proof contract, its own submitting account and where its rewards go.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProveSection {
+    /// The deployment's `FaultProof` contract, which the vault names among its dispute contracts.
+    pub fault_proof: Address,
+    /// The file that holds the submitting account's secp256k1 private key in hex. The account is the watcher's own,
+    /// funded with ETH for gas: never an operator's key or a trading server's.
+    pub key_file: PathBuf,
+    /// The address each proof commits its reward to, and that `FaultProof.settle` pays.
+    pub recipient: Address,
+    /// The balance below which `watch_balance_low` fires, in ether, e.g. `"0.05"`.
+    #[serde(deserialize_with = "crate::config::ether")]
+    pub min_balance: U256,
 }
 
 /// Whose log is followed.
@@ -112,6 +133,7 @@ impl WatchConfig {
     ///   credentials
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
+    /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.data_dir.as_os_str().is_empty(), "data_dir is empty");
         ensure!(
@@ -145,6 +167,14 @@ impl WatchConfig {
                 route.url_env.is_some() && route.url_secret.is_none(),
                 "an alerts route takes url_env: the watcher has no delivered secrets"
             );
+        }
+        if let Some(prove) = &self.prove {
+            ensure!(!prove.fault_proof.is_zero(), "prove.fault_proof is the zero address");
+            ensure!(
+                !prove.recipient.is_zero(),
+                "prove.recipient is the zero address: a reward would be paid to nobody"
+            );
+            ensure!(!prove.min_balance.is_zero(), "prove.min_balance must be non-zero");
         }
         Ok(())
     }

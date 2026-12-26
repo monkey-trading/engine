@@ -181,9 +181,11 @@ impl Following {
         Ok((following, heads))
     }
 
-    /// A copy already open, which follows no operator, for tests of what the checks make of it.
+    /// A copy already open, which a step follows the configured operators into: a test's, or a scenario's watcher's.
     #[cfg(test)]
-    pub(super) fn over(follower: Follower, deployment: Deployment, follow: FollowSection) -> Self {
+    pub(super) fn over(mut follower: Follower, deployment: Deployment, follow: FollowSection) -> Self {
+        let link = Link::default();
+        follower.link_with(link.clone());
         Self {
             follower: Some(follower),
             deployment,
@@ -192,12 +194,18 @@ impl Following {
                 .expect("the archive's client"),
             follow,
             bucket_tried: None,
-            link: Link::default(),
+            link,
             next: 0,
             failures: 0,
             paged: None,
             refused: None,
         }
+    }
+
+    /// Every signed head the stream carries from here on, whole and in order, as `open` hands them out.
+    #[cfg(test)]
+    pub(super) fn heads(&self) -> tokio::sync::mpsc::UnboundedReceiver<SignedHead> {
+        self.link.deliver_heads()
     }
 
     /// The same, reading `bucket` with `archive`, after a whole round of operators failed when `failed`.
