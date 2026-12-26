@@ -13,6 +13,8 @@ mod emissions;
 mod rounding;
 #[path = "corporate_actions/scheduling.rs"]
 mod scheduling;
+#[path = "corporate_actions/split_markouts.rs"]
+mod split_markouts;
 #[path = "corporate_actions/splits.rs"]
 mod splits;
 #[path = "corporate_actions/support.rs"]
