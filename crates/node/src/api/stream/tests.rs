@@ -419,3 +419,20 @@ fn tick(seq: u64) -> Arc<StreamMsg> {
 pub(super) fn permits() -> Arc<Semaphore> {
     Arc::new(Semaphore::new(MAX_BACKFILLS))
 }
+
+/// The largest message a stream carries, a message of quotes, framed under the real signing, fits what a follower takes
+/// of a frame, and the frame's fields round it fit the envelope the limit allows.
+#[tokio::test]
+async fn a_frame_of_the_largest_message_fits_what_a_follower_takes() {
+    use crate::standby::frame_limits::{FRAME_ENVELOPE_BYTES, MAX_MESSAGE_JSON_BYTES, MAX_STREAM_FRAME_BYTES};
+    // The fields outside the message: an empty one's frame, with the ML-DSA-65 chain point a long message carries.
+    let empty = framing().frame(String::new()).expect("a frame").frame;
+    assert!(empty.len() < FRAME_ENVELOPE_BYTES / 4, "{} bytes outside the message", empty.len());
+    let message = "\"".repeat(MAX_MESSAGE_JSON_BYTES);
+    let framed = framing().frame(message).expect("a frame");
+    let frame = framed.frame;
+    // Every quote of the message is escaped again, so the frame is twice it and the fields round it.
+    assert!(frame.len() > 2 * MAX_MESSAGE_JSON_BYTES, "{} bytes", frame.len());
+    assert!(frame.len() <= MAX_STREAM_FRAME_BYTES, "{} bytes over {MAX_STREAM_FRAME_BYTES}", frame.len());
+    assert!(frame.len() - 2 * MAX_MESSAGE_JSON_BYTES < FRAME_ENVELOPE_BYTES);
+}
