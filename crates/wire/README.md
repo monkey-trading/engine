@@ -137,11 +137,12 @@ names. Its tests cover these:
 - frame sequences, and chain points and their deadlines;
 - the blob's code hashes, against those of the on-chain expansion;
 - the known-answer vectors, signed by the published development enclave identity with deterministic
-  ML-DSA-65 signatures, each derived again. The browser verifier's scenario replays them under
-  Node.js, as its [README](../verify-wasm/README.md#testing) describes.
+  ML-DSA-65 signatures. The test signs each vector again and compares the signatures. The browser
+  verifier's scenario replays the vectors under Node.js, as its
+  [README](../verify-wasm/README.md#testing) describes.
 
-A property test shows that an ML-DSA check that accepts every signature still cannot pass an invalid
-ECDSA signature.
+A property test replaces the ML-DSA-65 check with one that accepts any signature. It shows that an
+invalid ECDSA signature still fails the hybrid check.
 
 ## License
 

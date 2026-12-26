@@ -1,13 +1,13 @@
 <!-- prose-check -->
 # engine-node
 
-The `engine` binary runs the trading engine in the enclave, publishes its log and serves the API.
+`engine-node` builds `engine`, the binary that runs the trading engine and publishes its log.
 
-Run as a server, `engine` puts every instruction that it admits in order, writes it to a public,
-append-only log as a command, and then applies it to `engine-core`. A command's effect reaches no
-client until the command is synced to disk. The server provides a REST API under `/v1` and a
-WebSocket stream at `/v1/stream`, reads deposits from the custody vault, and takes prices from the
-venues' feeds.
+Run as a server, `engine` puts every instruction that it admits in order, and writes it to a public,
+append-only log as a command. It then applies the command to `engine-core`, the crate that holds the
+trading rules. A command's effect reaches no client until the command is synced to disk. The server
+provides a REST API under `/v1` and a WebSocket stream at `/v1/stream`, reads deposits from the
+custody vault, and takes prices from the venues' feeds.
 
 The server runs inside an enclave, a virtual machine whose memory the host machine can neither read
 nor change. It signs checkpoints with a key that only the enclave holds. A checkpoint commits to the
@@ -21,20 +21,21 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 
 | Command | Purpose |
 | --- | --- |
-| `engine run` | Runs the trading server. `engine <command> --help` lists any command's options. |
+| `engine run` | Runs the trading server. |
 | `engine replay` | Replays a published log, and checks every state root and checkpoint signature. |
 | `engine carry` | Builds a carry file from a published log's checkpoint. At a move to a new vault, a new log takes each account's MONKEY entitlement and every bug bounty award from that file. |
-| `engine flow-report` | Writes a JSON report of how trades in the markets that a research piece named fared after it was published. |
-| `engine exit-proof` | Builds the proofs and vault calls with which an account recovers its funds through the vault's exit. |
+| `engine flow-report` | Writes a JSON report of how trades in the markets that a published research piece named fared after publication. A research piece is a published market analysis. |
+| `engine exit-proof` | Builds the proofs and vault calls with which an account claims its funds through the vault's exit. If the server stops posting checkpoints for long enough, anyone can start the exit, which pays claims from the vault's funds. |
 | `engine verify-attestation` | Checks an enclave's attestation against a release manifest. An attestation is a report, signed by the processor, of the code that the enclave runs and the keys that it holds. |
 | `engine verify-response`, `engine verify-frames` | Check a saved signed answer, or a saved signed stream connection with the ML-DSA-65 signatures that cover its frames, against the attested address and ML-DSA-65 key. |
 | `engine admin` | Signs the operator's administrative instructions and submits them over TLS pinned to the attested key. It also delivers secrets into the enclave. |
 | `engine ct-watch` | Watches Certificate Transparency logs for a certificate for the API's domain whose key no verified attestation names. It runs outside the enclave. |
-| `engine watch` | Replays the operator's log in its own copy. It raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. It runs outside the enclave and holds no key. |
+| `engine watch` | Follows the operator's log into its own copy, and replays it. A log head is a signed record of the log's length and digest. The watcher raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. It runs outside the enclave and holds no key. |
 
 [The `engine` command line](../../docs/command-line.md) describes the options of `run`, `replay`,
 `carry`, `flow-report`, `exit-proof` and `admin`. It also gives the metrics that an operator watches
 under load, and the secrets that a development build may read from the environment.
+`engine <command> --help` lists every command's options.
 
 Run a local server, with a simulated enclave, custody and prices, from the repository root:
 
@@ -43,25 +44,26 @@ cargo run -p engine-node -- run --config config/dev.toml
 ```
 
 The server serves the API at `https://127.0.0.1:8080` with a self-signed certificate, and Prometheus
-metrics at `http://127.0.0.1:9464/metrics`. It writes the log to `data/dev/log`. The configuration
-keys `node.listen`, `metrics.listen` and `node.log_dir`, which call the server a node, change these.
+metrics at `http://127.0.0.1:9464/metrics`. It writes the log to `data/dev/log`. Configuration keys
+call a running trading server a node. `node.listen`, `metrics.listen` and `node.log_dir` set the
+API's address, the metrics address and the log directory.
 
 The server processes nothing until two of three public Roughtime servers agree on the time. It then
 logs `first trusted time sample: sequencing started`. The [root README](../../README.md#running-it)
-walks through this case and the others. The [API reference](../../docs/api.md) lists every endpoint,
-and describes how to sign a request and how to verify a signed answer.
+walks through this case and the others. The [API reference](../../docs/api.md) lists every endpoint
+with its request body and answer, and describes how to sign a request and verify a signed answer.
 
 ## Layout
 
 | Area | Modules | Responsibility |
 | --- | --- | --- |
-| Startup | `node/`, `config/`, `telemetry`, `sequencer_thread` | Loading and checking the configuration, and starting each part of the server in order. The thread of the sequencer, the part of the server that orders instructions. |
-| Sequencing and the log | `sequencer/`, `root_worker/`, `log/`, `archive/`, `snapshot/`, `daily_snapshots/`, `authenticated/`, `replay_audit/` | Ordering and applying commands, and the state root's worker thread. The segmented public log, with its ML-DSA seals and journal MACs, and its archive in object storage. Recovery, snapshots, the daily snapshots and their archive, and replay. |
+| Startup | `node/`, `config/`, `telemetry`, `sequencer_thread` | These modules load and check the configuration, and start each part of the server in order. They also run the thread of the sequencer, the part of the server that orders instructions. |
+| Sequencing and the log | `sequencer/`, `root_worker/`, `log/`, `archive/`, `snapshot/`, `daily_snapshots/`, `authenticated/`, `replay_audit/` | These modules order and apply commands, and run the state root's worker thread. They write the segmented public log, with its ML-DSA seals and journal MACs, and its archive in object storage. They also handle recovery, snapshots, the daily snapshots and their archive, and replay. |
 | API | `api/`, `tls/`, `limits/`, `access/`, `withdrawals/` | The REST API and stream, TLS with a certificate from an ACME authority, rate limits, account screening and withdrawal authorisations |
 | Reads | `history/`, `stats/`, `status`, `flow_report/` | The account history index, the price history cache, the dashboard statistics, the operating status, and the flow report |
 | Enclave and time | `tee/`, `secrets/`, `handover/`, `clock`, `trusted_time/`, `roughtime/`, `verify/` | Attestation, sealed keys, delivered secrets, handing the keys to the next release, trusted time and attestation checks |
-| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | Deposits and the RPC quorum, checkpoint posting and reconciliation, and on-chain log heads. The log check before withdrawals, and exit proofs. The carried genesis at a move to a new vault, and the turn-seed relayer. |
-| Operator rotation | `standby/`, `standby_key/`, `liveness/` | Following the current operator, standby keys, the liveness rule that promotes a standby, and fixing the fallback seed of a turn that no relay seeded |
+| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | These modules read deposits through a quorum of RPC providers, post and reconcile checkpoints, and post log heads on chain. They run the log check before withdrawals, and build exit proofs and the carried genesis at a move to a new vault. They also relay the random seed from Ethereum that draws each daily operator turn. |
+| Operator rotation | `standby/`, `standby_key/`, `liveness/` | Operators take daily turns at running the trading server. These modules follow the current operator, and keep standby keys, which a promotion can make the vault's signing key. They run the liveness rule that promotes a standby when the operator stops, and fix a fallback seed for a turn that no relay seeded. |
 | Prices | `feeds/`, `benchmarks/` | Venue and market-data feeds, and the fetches behind dated benchmark rates |
 | Operations | `metrics/`, `monitor/`, `storage/`, `alerts/`, `episodes`, `throttle`, `admin/`, `ct_watch/`, `watch/` | Metrics, self-monitoring, disk alerts, alert routing, `engine admin`, `engine ct-watch` and `engine watch` |
 
@@ -79,19 +81,19 @@ default. Every section rejects keys that it does not know.
 | `[api]` | Connection and request limits, timeouts, browser origins, the PROXY protocol and the ACME certificate |
 | `[tee]`, `[operator]` | Attestation, the CPU models that a peer enclave's quote may come from, key sealing, the handover and secrets listeners, and the operator's public key |
 | `[custody]`, `[checkpoints]`, `[log_heads]` | The vault, its RPC providers, the operator registry's contracts, checkpoint posting and log head posting |
-| `[liveness]`, `[seed_relay]`, `[standby]` | A rotation member's liveness caller, the turn-seed relayer and standby mode |
+| `[liveness]`, `[seed_relay]`, `[standby]` | A rotation member's liveness caller, which promotes a standby once the operator misses its heartbeats, the turn-seed relayer and standby mode |
 | `[feeds]`, `[time]`, `[benchmarks]`, `[access]` | Price feeds, Roughtime servers, benchmark publishers and the screening source |
-| `[history]`, `[stats]`, `[snapshots]`, `[daily_snapshots]`, `[archive]` | The history index, the price history cache, dashboard retention and recovery snapshots. The daily snapshots, and how long the host keeps each one. The bucket that keeps the log's archive and every daily snapshot, and how much of the log the host keeps. |
+| `[history]`, `[stats]`, `[snapshots]`, `[daily_snapshots]`, `[archive]` | These sections configure the history index, the price history cache, dashboard retention and recovery snapshots. They set the daily snapshots, and how long the host keeps each one. They name the bucket that keeps the log's archive and every daily snapshot, and set how much of the log the host keeps. |
 | `[metrics]`, `[alerts]` | The metrics listener, alert routing to webhooks, and the disk alerts' thresholds (`[alerts.storage]`) |
-| `[genesis]` | The parameters and the markets that a new log starts with. A log's genesis is its first commands, which the server takes from this section. The parameters include portfolio margin's offset groups, sets of markets whose offsetting positions lower the margin that an account must hold. `[genesis.carry]` names the log whose MONKEY entitlements and awards the new log carries, and whose staking events the new log reads again. `[genesis.notes]` sets the starting terms of the senior notes, loans to the house that pay a coupon. |
+| `[genesis]` | The parameters and the markets that a new log starts with. A log's genesis is its first commands, which the server takes from this section. Margin is the collateral that an account must hold against its positions, and the house is the account that takes the other side of every trade. The parameters include portfolio margin's offset groups, sets of markets whose offsetting positions lower an account's margin. `[genesis.carry]` names the log whose MONKEY entitlements and awards the new log carries, and whose staking events the new log reads again. `[genesis.notes]` sets the starting terms of the senior notes, loans to the house that pay a coupon. |
 
 - [`config/dev.toml`](../../config/dev.toml) runs everything against local simulations.
 - [`config/anvil.toml`](../../config/anvil.toml) runs custody against a local Anvil chain's vault.
-- [`config/release/`](../../config/release) holds the configuration for production and for each of
-  staging's three operators. Each is a deployment's own settings, based on
-  [`ops/runbooks/production-node.toml`](../../ops/runbooks/production-node.toml), with
-  [`config/benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
-  [`config/production-genesis.toml`](../../config/production-genesis.toml) appended to it.
+- [`config/release/`](../../config/release) holds production's sections and those of staging's three
+  operators, without `[genesis]`, based on
+  [`production-node.toml`](../../ops/runbooks/production-node.toml). A release appends
+  [`benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
+  [`production-genesis.toml`](../../config/production-genesis.toml) to each, and ships the result.
 
 The `[genesis]` section is part of the protocol. A log records the genesis that it started with, and
 the server rejects a log whose genesis differs from the configuration's. **If you change
@@ -99,13 +101,11 @@ the server rejects a log whose genesis differs from the configuration's. **If yo
 
 The crate has three features:
 
-- `production` rejects a simulated enclave, custody or price feed, and an API without an ACME
-  certificate. It also rejects a genesis market that fewer venues quote than it requires, and a
-  secret read from the environment. The release image is built with it.
-- `short-turns` makes an operator's daily turn at running the trading server five minutes long, for
-  development stacks. A `production` build does not compile with it.
-- `ledger` lets `engine admin` sign on a Ledger over USB, which on Linux needs libudev. The release
-  image is built without it.
+| Feature | Effect |
+| --- | --- |
+| `production` | Rejects a simulated enclave, custody or price feed, and an API without an ACME certificate. It also rejects a genesis market that fewer venues quote than it requires, and a secret read from the environment. The release image is built with it. |
+| `short-turns` | Makes an operator's daily turn five minutes long, for development stacks. A `production` build does not compile with it. |
+| `ledger` | Lets `engine admin` sign on a Ledger over USB, which on Linux needs libudev. The release image is built without it. |
 
 ## Testing
 
@@ -120,26 +120,26 @@ scripts, which need Python 3.11 or later. The second command runs the tests for 
 which rejects the development configuration that the other tests load.
 
 The `scripts/dev-*.sh` scenarios run the server end to end against local stand-ins for the chain,
-venues and data vendors, as their headers describe. Latency benchmarks at 100,000 accounts, in
+venues and data vendors. Each script's header lists what the script needs, and the environment
+variables that size a smaller run. The latency benchmarks at 100,000 accounts, in
 `sequencer::wait_bench` and `stats::launch_bench`, are ignored by default and need a quiet machine.
+Each benchmark's module documentation gives its command.
 
 Launch flow is the order flow expected at launch. The load and recovery tests run on a book of
-100,000 accounts, at launch flow and at ten times it, in a quiet window. The script headers and the
-`load_scenario` and `sequencer::recovery_scale` modules document their limits.
+100,000 accounts, at launch flow and at ten times launch flow. Run both in a quiet window. The
+`load_scenario` and `sequencer::recovery_scale` modules document each test's limits:
 
-The load test sends orders from 2,000 traders behind 100 client addresses through the API, while
-subscribers read the stream and local stand-ins quote every market. It fails when a latency, or the
-share of time that the sequencer is busy, exceeds its limit. It takes about 4 GB and five cores:
+| Test | What it does |
+| --- | --- |
+| Load | Sends orders from 2,000 traders behind 100 client addresses through the API, while subscribers read the stream and local stand-ins quote every market. It fails when a latency, or the share of time that the sequencer is busy, exceeds its limit. At full size, it takes about 4 GB of memory and about five cores. |
+| Recovery | Writes a log, then times each way that the server recovers from it. Its first leg runs at launch flow for `RECOVERY_LAUNCH_SECS` seconds, which is 30 days by default. Its second leg runs at ten times launch flow for `RECOVERY_TEN_TIMES_SECS` seconds, by default a tenth of the first. It then saves a recovery cache, and writes five more minutes of flow. |
 
 ```shell
 nice ./scripts/dev-load.sh
 ```
 
-The recovery test writes a log, and times each way that the server recovers from it. It writes
-`RECOVERY_LAUNCH_SECS` seconds at launch flow, 30 days by default, then `RECOVERY_TEN_TIMES_SECS` at
-ten times it, a tenth as long by default. It then saves a recovery cache and writes five more
-minutes. A day at launch flow writes several gigabytes, so size the run to the disk you have. The
-command below writes about 71 minutes of flow:
+**A day at launch flow writes several gigabytes of log, so size the recovery run to the disk that
+you have.** The following run writes about 71 minutes of flow:
 
 ```shell
 RECOVERY_LAUNCH_SECS=3600 nice ./scripts/dev-recovery-scale.sh

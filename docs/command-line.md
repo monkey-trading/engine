@@ -3,7 +3,8 @@
 
 This page describes the options of the `engine` subcommands `run`, `replay`, `carry`, `flow-report`,
 `exit-proof` and `admin`. It also gives the metrics that an operator watches under load, and the
-secrets that a development build may read from the environment.
+secrets that a development build, one built without the `production` feature, may read from the
+environment.
 
 The [`engine-node` README](../crates/node/README.md) lists every subcommand, and
 `engine <command> --help` lists each command's options. Configuration keys and commands call a
@@ -15,7 +16,8 @@ memory the host machine can neither read nor change.
 `engine run` runs the trading server. It takes these options:
 
 - `--new-key` creates and seals new keys for a release that has none. Sealing encrypts a key so that
-  only the same release's enclave can open it.
+  only the same release, running on the same processor, can open it. **The vault must then register
+  the new signing key, so use `--new-key` only for a first deployment or after a compromise.**
 - `--predecessor <host:port>` takes the keys from the running release, once the vault makes this
   release current.
 - `--standby` follows the current operator as a standby copy.
@@ -76,8 +78,10 @@ The main options are these, and `engine replay --help` lists every option:
 - `--attestation` requires every checkpoint signing key to belong to an enclave whose attestation
   verifies against a `--release` manifest. An attestation is a report, signed by the processor, of
   the code that an enclave runs and the keys that it holds. `--processor` names the processor's
-  product line. Each key's `pq` seals, under the ML-DSA key that its attestation names, must cover
-  the log.
+  product line.
+- With `--attestation`, each key's `pq` seals must verify under the ML-DSA key that its attestation
+  names. The commands after the last `pq` seal have their ECDSA seals alone, and the output line
+  counts them.
 - `--signer` pins one signing key, and `--pq-key` names that key's ML-DSA key file.
 - `--every-seal` checks every seal in full, on one thread per core, or on the number of threads that
   `--replay-workers` names.
@@ -122,18 +126,22 @@ is padded with accounts that do not change the result.
 A continuation is the saved state of a command between two of its units. Each unit run from the
 witness must reach the same state root, and the same hash of its continuation, as the whole replay.
 
-An activation is the command that moves a log to a new protocol version. Some activations walk the
-state over many units, counting each account's entries or moving collections into leaves of their
-own. A unit run from a witness is refused when it changes custody state, or when it is part of such
-a walk. The replay counts the refused units, and prints how many there were.
+An activation is the command that moves a log to a new protocol version. Some activations work
+through the whole state over many units, to count each account's entries or to change how the state
+is stored. A unit run from a witness is rejected when it is part of such an activation. It is also
+rejected when it changes the custody state, the engine's record of the vault's deposits. The replay
+counts the rejected units, and prints how many there were.
 
 ## `engine carry`
 
 `engine carry` builds the carry file from a published log's checkpoint, and prints what it carries.
 A move to a new vault starts a new log. The new log's genesis, the commands that start it, takes
-from the carry file each account's MONKEY entitlement and every bug bounty award. The file also
-holds the source log's total amount staked. The new log reads the staking contract's events again
-from its deployment, until the stakes that it rebuilds reach that total.
+from the carry file each account's MONKEY entitlement and every bug bounty award.
+
+The file also holds the source log's total amount staked, and the block up to which the source read
+the staking contract. The new log reads the contract's events again, from the contract's deployment
+up to that block. At that block, the block's hash must match the source's, and the stakes that the
+new log rebuilds must add up to the source's total.
 
 The command takes the log as a directory or as a trading server's URL. It takes `--archive-config`
 as `engine replay` does.
@@ -147,7 +155,8 @@ publication, the baseline. It names no account.
 
 The index is the price that the trading server computes from the venues' quotes. The report measures
 each trade's markout, which compares the index when the trade filled with the index at a later time.
-That later time is the markout's horizon, and the report's horizons are 5 seconds, 1 hour and 1 day.
+The horizon is how long after the fill that later time is. The report's horizons are 5 seconds, 1
+hour and 1 day, and it reads the index at the first command at or after each horizon.
 
 The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
 The report computes each markout as the score does, and clamps it to 1,000 basis points either way.
@@ -157,8 +166,8 @@ says why:
 - the market could not trade at the horizon;
 - the log ends before the horizon;
 - for a trade before publication, the horizon ends after the piece was published;
-- for a trade before publication, the command that records the markout at that horizon comes at or
-  after publication.
+- for a trade before publication, the first command at or after the horizon, whose index sets the
+  markout, comes at or after publication.
 
 In the last two cases, that horizon's markout is left out of the baseline's mean for that horizon.
 The trade's other horizons still count.
@@ -181,21 +190,26 @@ The report applies the log's commands, but does not check the log's signatures o
 ## `engine exit-proof`
 
 `engine exit-proof` builds, from a published log alone, the proofs and vault calls with which an
-account recovers its funds through the vault's exit. If the trading server stops posting
-checkpoints for long enough, anyone can start the exit. The exit pays each account what it is owed,
-as the latest checkpoint past its challenge window shows. The log can be a directory, a trading
-server's URL, or the archive's bucket alone.
+account claims its funds through the vault's exit. If the trading server stops posting checkpoints
+for long enough, anyone can start the exit. Each account then registers its claim against the latest
+checkpoint past its challenge window. The vault pays the registered claims in proportion from the
+funds that it holds, clients' claims before distributions.
+
+The log can be a directory, a trading server's URL, or the archive's bucket alone.
 
 A checkpoint's challenge window is the time in which anyone can dispute it. The checkpoint store is
-the vault's contract that keeps its checkpoints. `--seq` names the exit's checkpoint. That is the
-vault's `exitSeq`, or, before the exit starts, the store's `latestPastWindow()`. With the archive's
-bucket, `--state-root` also names that checkpoint's root. That root is the vault's `exitRoot`, or
-the store's `latestPastWindow()`.
+the vault's contract that keeps its checkpoints.
+
+`--seq` names the exit's checkpoint. That is the vault's `exitSeq`, or, before the exit starts, the
+`seq` that the store's `latestPastWindow()` returns. Before the exit, that call must also return
+`found` as true. With the archive's bucket, `--state-root` also names that checkpoint's root. That
+root is the vault's `exitRoot`, or the `root` that `latestPastWindow()` returns.
 
 ## `engine admin`
 
 `engine admin` signs the operator's administrative instructions, and submits them over TLS pinned to
-the attested key. With `--ledger`, it signs on a Ledger. Without `--ledger`, `engine admin` reads
+the attested key. With `--ledger`, it signs on a Ledger, in a build with the `ledger` feature, which
+the release image does not include. Without `--ledger`, `engine admin` reads
 the key from `--key-file`, or else from the file that `OPERATOR_KEY_FILE` names, or else from
 `OPERATOR_KEY`.
 
