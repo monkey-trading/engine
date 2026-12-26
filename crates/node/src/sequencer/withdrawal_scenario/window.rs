@@ -3,7 +3,7 @@
 //! paid once it has passed, and one past the cap refused until its checkpoint is no longer young and then paid, the
 //! payouts read naming both times of each.
 
-use alloy::primitives::U256;
+use alloy::primitives::{Address, U256};
 use alloy::sol_types::{SolCall, SolError};
 use anyhow::{Context, ensure};
 
@@ -28,7 +28,10 @@ const YOUNG_FOR: u64 = 120;
 /// - any node or chain step, or an assertion, fails
 pub(super) async fn window_and_cap() -> anyhow::Result<()> {
     let mut node =
-        Node::start_with("challenge-window", (DEV_STAMP_TOLERANCE, WINDOW, CAP_BPS, YOUNG_FOR), |_| Ok(())).await?;
+        Node::start_with("challenge-window", (DEV_STAMP_TOLERANCE, WINDOW, CAP_BPS, YOUNG_FOR, Address::ZERO), |_| {
+            Ok(())
+        })
+        .await?;
     let trader = User::new(1)?;
     node.chain.deposit(trader.address(), 100, false).await?;
     node.client.declare(&trader).await?;

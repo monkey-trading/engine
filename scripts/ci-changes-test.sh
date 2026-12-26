@@ -215,7 +215,7 @@ each pull_request "$node_code $custody engine_build" crates/node/src/custody/quo
 # Family code an ignored scenario test calls from its own file runs that scenario too.
 each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
 case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
-case_ pull_request "$node_code $custody short_turns engine_build" crates/node/src/checkpoints/store.rs
+case_ pull_request "$node_code $custody short_turns daily_rotation engine_build" crates/node/src/checkpoints/store.rs
 # The log watcher's reads and transactions through the custody quorum, which only the watcher uses.
 each pull_request "$node_code watch scenario_tests daily_rotation engine_build" crates/node/src/custody/watch_reader.rs \
   crates/node/src/custody/watch_reader/proofs.rs crates/node/src/custody/rpc/transactions.rs
@@ -348,6 +348,11 @@ case_ pull_request "image $node $node_input" config/dev.toml
 case_ pull_request "toxicity" scripts/dev-toxicity.sh
 case_ pull_request "sub_accounts" scripts/dev-sub-accounts.sh
 case_ pull_request "vault_deposits" scripts/dev-bond-escrow.sh
+case_ pull_request "daily_rotation" scripts/dev-availability.sh
+for availability in crates/node/src/availability/mod.rs crates/node/src/watch/availability/challenge.rs \
+  crates/node/src/custody/watch_reader/availability.rs crates/node/src/custody/rpc/availability.rs; do
+  case_ pull_request "$node_code daily_rotation watch scenario_tests engine_build" "$availability"
+done
 case_ pull_request "$node_code sub_accounts" crates/node/src/api/access_tests/sub_accounts/standing.rs
 case_ pull_request "signed_api engine_build" scripts/dev-status-notice.sh
 case_ pull_request "venue_load" scripts/dev-venue-load.sh

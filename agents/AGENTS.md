@@ -974,7 +974,14 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
-  carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
+  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`: open
+  challenges of the node's own checkpoints read through the custody quorum, each range's points walked from the log
+  (`range.rs`), bounded and published from `availability.relayer` through the checkpoint endpoint in calls that fit a
+  transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
+  `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
+  `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
+  one its log holds or cannot read; `published.rs` reads a range back from its publish calls, keeps it with its posting
+  and checks a log against kept ranges, `engine replay --published`), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
   the latest block, each read from `OVERLAP_BLOCKS`, or half its span when less, before the last one's end, and paged
   Critical `checkpoint_struck` once an epoch and for any that refused or retired anything, a retirement of this node's
@@ -1212,8 +1219,18 @@ an index: load only the rule whose hint matches the current action.
   `watch_proof_failed`, an unreadable posting's under its epoch and paced to once a 30 s pass, Warning
   `watch_balance_low`, and a start refused on a key the vault records as a signer or the registry names
   as the operator's admin key, on another key while `proofs.json` keeps transactions its account signed, or on a
-  `proofs.json` kept for another vault (`ops/runbooks/watcher.md`, and
-  its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
+  `proofs.json` kept for another vault; with `[availability]` it reads back each range published on chain from its
+  publish calls, a list per publisher read in windows back to the challenge's opening, retried each poll (Warning
+  `watch_published_unread`), keeps it in `<data_dir>/published/` with its posting and holds its copy to it while the
+  vault holds that posting (the copy's chain refusing a differing command, Critical `watch_published_mismatch` for one
+  it holds), and with `[availability.challenger]` challenges, one at a time, the first range its copy lacks of a
+  posting past its grace from the posting and from the poll that found the copy short, counted from the parent the
+  store records, from a key of its own at the voted nonce, paging Warning `watch_range_challenged` once a voted read
+  shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
+  challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
+  challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
+  until two hours past its deadline (`watch/availability/`) (`ops/runbooks/watcher.md`, and its replay pace on the
+  launch book in `sequencer/recovery_scale/watch_bench.rs`).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1250,10 +1267,25 @@ an index: load only the rule whose hint matches the current action.
   promotion though retired) and pauses withdrawals, claims and claim roots (`strikePaused`, `StrikePaused`) until a
   later epoch's checkpoint passes its window (`epochStruck`, `CheckpointsStruck`, `test/Strike.t.sol`); the vault
   builds its EIP-712 domain in place, as OpenZeppelin's `EIP712` does, for EIP-170;
-  `startExit` freezes `latestPastWindow()`, the latest checkpoint whose window has passed (`exitSeq`), its period
-  counting from that posting, every registration and refund proving against it, and deposits stop once the exit has
-  started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). Withdrawals require its current signer and
-  epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
+  `startExit` freezes `latestPastWindow()`, the latest settled checkpoint (`exitSeq`), its period counting from the
+  posting of the latest checkpoint whose window has passed, held or not, every registration and refund proving against
+  it, and deposits stop once the exit has started (`test/ChallengeWindow.t.sol`, `test/ExitWindow.t.sol`). From #1694 a
+  checkpoint is settled once past its window with no hold on it or an earlier one (`src/CheckpointHolds.sol`, no admin,
+  deployed after the vault at the address its store's `Terms.holds` names, zero for a vault no challenge holds): only a
+  settled checkpoint pays (`spend`, `claimRoot`, `CheckpointHeld`), lifts a strike's pause or is the exit's, and a strike
+  refuses only unsettled ones (`test/Holds.t.sol`). `src/Availability.sol`, a dispute contract, takes a bonded challenge
+  of one range of a checkpoint's points inside its window (one open a range, a published range never again), holds the
+  checkpoint, and takes the range's publication from anyone: `bound` proves its endpoint points against the points root
+  beside the root's first point, the parent posting's (`CheckpointStore.parentOf`), and its last, the checkpoint's own
+  seq and prefix, an index past the last range naming the last range, `publish` rehashes its entries as the command
+  digest does, 64 KiB chunks through the SHA-256 precompile, each publisher on a track of its own, framing checked
+  (`{"seq":N,"ts":`, a closing `}`); a standing publication pays the publisher each call's canonical encoding at
+  `gasRate` and the named member the rest, and a deadline missed, or a standing publication with a framing failure,
+  strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond to the challenger; every
+  settlement of a checkpoint the vault no longer holds closes the challenge and returns its bond (`test/Availability.t.sol`, `AvailabilityMember.t.sol`, and `AvailabilityVector.t.sol` over
+  `test/fixtures/availability-range.json`, which `engine-node`'s `availability::range` tests write and check).
+  Withdrawals require its current signer and epoch, an unused account nonce, a 24-hour authorization, and approval
+  inclusion in an accepted root.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
   (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
   the digest and check ECDSA first, then the ML-DSA one over `engine.hybrid.v1 ‖ digest` through
@@ -1563,6 +1595,9 @@ an index: load only the rule whose hint matches the current action.
   recording another factory is refused. The release configs name the factory deployed for their chain, which opens
   sub-accounts to customers, and pin the code `contracts/test/fixtures/sub_account_code.json` holds for this tree's
   contracts (`test/SubAccountCode.t.sol`), which `scripts/release-files.py` holds them to.
+  The optional `[availability]` names the `Availability` contract and the relayer the node publishes challenged
+  ranges from, apart from the checkpoint, log-head and seed relayers and the liveness caller, and needs `[checkpoints]`
+  and `[log_heads]`; the release configs name none until the launch vault.
   The optional `[log_heads]` (#541) names the LogHeads contract, a dedicated funded relayer distinct
   from the checkpoint relayer, the posting interval (an hour by default), and `read_interval`, how often
   the poster reads the posted head back (30 s by default, at most the posting interval, at least every
@@ -2042,6 +2077,12 @@ an index: load only the rule whose hint matches the current action.
   anyone proves them to `FaultProof`, while a head carrying the other's ML-DSA half neither latches B's
   assignment nor proves anything, the next closes cut B's share by the decaying haircut, a later turn
   is paid whole, and a pair across a promotion's signer change proves nothing;
+  `dev-availability.sh`, the availability scenario on Anvil: a watcher's availability part, over the custody quorum and
+  a key of its own, challenges the first range of a dev node's later checkpoint, which holds it while a withdrawal
+  against the earlier one pays; the node's responder publishes the range in several transactions, the hold ends and
+  the lost bond pays its relayer; a second challenge of the range is refused; the watcher reads the range back as the
+  node's log and `engine replay --published`'s check holds the log to it; and a checkpoint forged with the node's key,
+  challenged at the doubled bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -2271,7 +2312,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults and log watcher's proof dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2506,7 +2547,8 @@ Run from the repo root:
   the release manifest and requires every checkpoint signer to be the enclave address it names, and its v2 bundle's
   ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`;
   the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
-  the first and last of each run; `--micro-steps` then runs every command again unit by unit, to its logged events, its
+  the first and last of each run; `--published <dir>` holds every command at a published seq to the ranges published on
+  chain that `engine watch` keeps; `--micro-steps` then runs every command again unit by unit, to its logged events, its
   entry's digest and each checkpoint's root, printing each command's units and largest read; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
   `TMPDIR` through the node and the bucket it redirects to, `--jobs` ranges at once (one per two physical cores,
@@ -2924,6 +2966,9 @@ Run from the repo root:
   member's two signed heads proven on the real `FaultProof`, a latching head and a pair with a forged ML-DSA half
   refused, mirrored into the real sequencer, the haircut's cut at each close and its restoration, and a pair
   across a promotion refused)
+- Availability dev scenario: `./scripts/dev-availability.sh` (the same requirements; a dev node posting checkpoints
+  to a vault that names its holds and the `Availability` contract, the watcher's challenges and read-back, the node's
+  responder publishing a range, and a forged checkpoint struck at the deadline; CI runs it in the daily rotation job)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the

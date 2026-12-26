@@ -28,6 +28,11 @@ roots it rebuilds. Nothing proven against a checkpoint is paid during its
 [challenge window](../docs/security-model.md#the-challenge-window-and-the-cap), which is 60 minutes
 at launch. A watcher therefore has time to have a false checkpoint stopped.
 
+A watcher that cannot get a checkpoint's instructions can also challenge them. The challenge holds
+the checkpoint until they are published on chain, as
+[Holds and availability challenges](../docs/security-model.md#holds-and-availability-challenges)
+describes.
+
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
 USDC per rolling 24 hours, and each payment counts against it for 24 to 25 hours. The vault rejects
@@ -35,8 +40,11 @@ a payment past the cap until its checkpoint is a day old.
 
 The exit lets every account recover its funds if checkpoints stop. The exit period is 14 days at
 launch. Anyone can start the exit once the exit period has passed since the posting of the latest
-checkpoint whose challenge window has ended. The exit pays each account what that checkpoint shows
-that the vault owes it, as [The exit](../docs/security-model.md#the-exit) describes.
+checkpoint whose challenge window has ended.
+
+The exit pays each account what the latest settled checkpoint shows that the vault owes it, as
+[The exit](../docs/security-model.md#the-exit) describes. A settled checkpoint is past its challenge
+window, and no challenge holds it or an earlier checkpoint.
 
 While operator rotation is on, the members of a rotation set take daily turns as the operator. A
 rotation set is a set of candidates weighted by their votes, as [Governance](#governance) describes.
@@ -55,6 +63,7 @@ deployed on a mainnet or holds real funds yet.
 | `Vault` | `refundDeposit` | Once the exit has started, the vault refunds a deposit that the exit's checkpoint does not hold, as [The exit](../docs/security-model.md#the-exit) lists. |
 | `ExitVerifier` | `previewClaim` | The verifier calculates the amount that an account could register as its exit claim, without registering anything. |
 | `MonkeyMinter` | `claimEmissions` | The minter mints the part of an account's proven MONKEY entitlement that it has not yet minted to that account. |
+| `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
 
 For example, a watcher reads the latest checkpoint that a vault holds with `cast`, which comes with
@@ -88,7 +97,7 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `src/`, custody | [`Vault`](src/Vault.sol) holds the collateral, and [`CheckpointStore`](src/CheckpointStore.sol) records its checkpoints. [`ExitVerifier`](src/ExitVerifier.sol) checks every proof that the vault pays on, with its [`StateTree`](src/StateTree.sol) library, and values the exit's claims. |
 | `src/`, signatures | [`PqVerifier`](src/PqVerifier.sol) checks the ML-DSA-65 half of a hybrid signature, through the vendored verifier in `src/pq/`. |
 | `src/`, MONKEY | [`MonkeyMinter`](src/MonkeyMinter.sol) is the token's only minter, and [`MonkeyToken`](src/MonkeyToken.sol) is the capped token. |
-| `src/`, staking and disputes | [`Staking`](src/Staking.sol) holds staked MONKEY, [`BondEscrow`](src/BondEscrow.sol) holds the bonds that challenges of checkpoints post, and [`FaultProof`](src/FaultProof.sol) proves that an enclave signed two different histories of the log. |
+| `src/`, staking and disputes | [`Staking`](src/Staking.sol) holds staked MONKEY, [`BondEscrow`](src/BondEscrow.sol) holds the bonds that challenges of checkpoints post, and [`FaultProof`](src/FaultProof.sol) proves that an enclave signed two different histories of the log. [`CheckpointHolds`](src/CheckpointHolds.sol) records which checkpoints a dispute holds, and [`Availability`](src/Availability.sol) takes challenges of instructions that a challenger cannot get. |
 | `src/`, operator choice | [`OperatorRegistry`](src/OperatorRegistry.sol) registers candidates and names the operator, with [`RegistrationCheck`](src/RegistrationCheck.sol), [`TurnHolding`](src/TurnHolding.sol), [`RegistryLens`](src/RegistryLens.sol) and [`InputRecords`](src/InputRecords.sol). |
 | `src/`, daily turns | [`OperatorSchedule`](src/OperatorSchedule.sol) draws the turns and runs the liveness rule, with [`StandbyCheck`](src/StandbyCheck.sol), [`LogHeads`](src/LogHeads.sol), [`ParameterVote`](src/ParameterVote.sol) and [`GovernanceRecord`](src/GovernanceRecord.sol). |
 | `src/`, seeds | [`SeedSchedule`](src/SeedSchedule.sol), [`SeedRelay`](src/SeedRelay.sol) on Ethereum and [`SeedReceiver`](src/SeedReceiver.sol) give each turn's draw its random seed. |

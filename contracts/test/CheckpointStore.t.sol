@@ -9,6 +9,7 @@ import {TEST_PQ_KEY, acceptingPqVerifier, encodingPqVerifier, pqSign} from "./mo
 import {Vaults} from "./helpers/Vaults.sol";
 import {
     CHALLENGE_WINDOW,
+    NO_HOLDS,
     STAMP_TOLERANCE,
     YOUNG_CAP_BPS,
     YOUNG_FOR,
@@ -243,6 +244,13 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(vault.latestSeq(), 5);
     }
 
+    /// @notice A checkpoint at the largest seq is refused: no checkpoint could extend it, and no hold could name it.
+    function test_aCheckpointAtTheLargestSeqIsRefused() public {
+        CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, type(uint64).max, keccak256("root"));
+        vm.expectRevert(CheckpointStore.CheckpointNotExtended.selector);
+        store.postCheckpoint(c, "", "");
+    }
+
     /// @notice A checkpoint wrong in every way is refused for the first check it fails, and each fix moves the
     ///         refusal to the next check, until it posts.
     function test_theChecksRunInTheirOrder() public {
@@ -325,9 +333,6 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(store.checkpointRoots(42), c.root);
         assertEq(store.checkpointSignerAt(42), vm.addr(KEY));
         assertEq(store.checkpointEpochAt(42), 1);
-        (bytes32 root, uint64 epoch) = store.rootAt(42);
-        assertEq(root, c.root);
-        assertEq(epoch, 1);
 
         assertTrue(store.hasCheckpoint());
         assertEq(store.latestSeq(), 42);
@@ -351,7 +356,7 @@ contract CheckpointStoreTest is WithdrawalTest {
         assertEq(store.checkpointSignerAt(4), address(0));
         assertEq(store.checkpointEpochAt(4), 0);
         vm.expectRevert(CheckpointStore.UnknownCheckpoint.selector);
-        store.rootAt(4);
+        store.paymentRoot(4, false);
     }
 
     /// @notice A later checkpoint moves the latest and the time of the last, and leaves the earlier one as kept.
@@ -459,7 +464,7 @@ contract CheckpointStoreTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
             new address[](0)
         );
     }
@@ -474,7 +479,7 @@ contract CheckpointStoreTest is WithdrawalTest {
             governance,
             multisig,
             Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
             new address[](0)
         );
     }

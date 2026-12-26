@@ -108,7 +108,8 @@ test-inputs = [
   "ops/runbooks/vault-move.md",
   "contracts/test/fixtures/hybrid.json", "contracts/test/fixtures/log-heads-hybrid.json",
   "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/withdrawal.json",
-  "contracts/test/fixtures/sub_account_code.json", "contracts/src/pq/f1600/f1600_170.hex",
+  "contracts/test/fixtures/sub_account_code.json", "contracts/test/fixtures/availability-range.json",
+  "contracts/src/pq/f1600/f1600_170.hex",
   "scripts/release-files.py", "scripts/snp-node-config.py", "scripts/dev-rpc-proxy.py",
   # `test-production` takes the image's pinned toolchain from it.
   "scripts/pinned-rust.sh",
@@ -690,10 +691,11 @@ areas = [
 ]
 
 [[rules]]
+# The checkpoint store's reads, which the availability scenario calls too.
 paths = ["crates/node/src/checkpoints/store.rs"]
 areas = [
   "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
-  "recovery_scale", "short_turns",
+  "recovery_scale", "short_turns", "daily_rotation",
 ]
 
 [[rules]]
@@ -714,6 +716,15 @@ areas = ["attestation_verifier", "wasm_verifier", "signed_api", "dashboard_data"
 [[rules]]
 paths = ["crates/node/src/ct_watch/*"]
 areas = ["ct_watch", "scenario_tests"]
+
+[[rules]]
+# Availability challenges: the node's answers, the watcher's challenges and read-backs and their custody readers, which
+# the availability scenario drives.
+paths = [
+  "crates/node/src/availability/*", "crates/node/src/watch/availability/*",
+  "crates/node/src/custody/watch_reader/availability.rs", "crates/node/src/custody/rpc/availability.rs",
+]
+areas = ["daily_rotation", "watch", "scenario_tests"]
 
 [[rules]]
 # The log watcher, which reads the vault, the standby's copy and the replica's checks, and proves what it finds, which
@@ -961,6 +972,7 @@ paths = [
   "scripts/dev-daily-rotation.sh", "scripts/dev-parameter-votes.sh", "scripts/dev-liveness.sh",
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
   "scripts/dev-watch-proves.sh",
+  "scripts/dev-availability.sh",
 ]
 areas = ["daily_rotation"]
 

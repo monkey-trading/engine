@@ -34,6 +34,8 @@ contract CheckpointsTest is GovernanceTest {
     }
 
     function testFuzzOnlyIncreasingSignedCheckpoints(uint64 seq, bytes32 root) public {
+        // Below the largest seq and the one before it: the store refuses the largest.
+        seq = uint64(bound(seq, 0, type(uint64).max - 2));
         CheckpointStore.Checkpoint memory first = checkpoint(seq, root, false, 0, 0);
         store.postCheckpoint(first, sign(vault, first, KEY), "");
         assertEq(vault.latestSeq(), seq);

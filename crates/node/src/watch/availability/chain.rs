@@ -1,0 +1,68 @@
+//! What the watcher's availability part reads and sends: views and the challenger's nonce voted at an agreed block, a
+//! challenge's publish calls as each provider gives them, which the caller checks by rehashing, and the challenger's
+//! transactions, sent to every provider, whose effect the caller confirms through voted views.
+
+use alloy::primitives::{Address, B256, Bytes};
+
+use crate::custody::BlockRef;
+
+/// The watcher's availability chain access.
+pub(crate) trait AvailabilityChain: Sync {
+    /// The vault.
+    fn vault(&self) -> Address;
+
+    /// The view call `data` to `to`, voted at the agreed block `at` under `operation`.
+    /// Error cases:
+    /// - no quorum
+    fn view(
+        &self,
+        at: BlockRef,
+        operation: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> impl Future<Output = anyhow::Result<Bytes>> + Send;
+
+    /// The inputs of the calls that emitted challenge `id`'s `PiecesPublished` logs at `contract`, a list per
+    /// publisher in chain order, as each provider that answers gives them: read from the challenge's opening to its
+    /// deadline, `(opened, due)` in seconds, no further than block `to`.
+    /// Error cases:
+    /// - no provider answers
+    fn published_calls(
+        &self,
+        contract: Address,
+        id: u64,
+        times: (u64, u64, u64),
+    ) -> impl Future<Output = anyhow::Result<Vec<Vec<Bytes>>>> + Send;
+
+    /// The gas `data` from `from` to `to` takes, the middle of the providers' estimates; none unless most providers find
+    /// it succeeds.
+    /// Error cases:
+    /// - no provider answers
+    fn estimate(
+        &self,
+        from: Address,
+        to: Address,
+        data: Bytes,
+    ) -> impl Future<Output = anyhow::Result<Option<u64>>> + Send;
+
+    /// The transactions `account` had sent as of the agreed block `at`, voted.
+    /// Error cases:
+    /// - no quorum
+    fn nonce(&self, at: BlockRef, account: Address) -> impl Future<Output = anyhow::Result<u64>> + Send;
+
+    /// The chain's gas price and priority fee: the middle of the providers' answers.
+    /// Error cases:
+    /// - no provider answers
+    fn fees(&self) -> impl Future<Output = anyhow::Result<(u128, u128)>> + Send;
+
+    /// Sends the signed transaction `raw` to every provider.
+    /// Error cases:
+    /// - every provider refuses it
+    fn send(&self, raw: &Bytes) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Whether transaction `hash` took effect, from the first provider that has its receipt; none while none has. A hint
+    /// alone: the caller confirms the effect through voted views.
+    /// Error cases:
+    /// - no provider answers
+    fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<Option<bool>>> + Send;
+}

@@ -1,0 +1,407 @@
+//! The watcher's own challenges against the fake contract.
+
+use super::*;
+
+/// A watch that challenges, with the challenger's key in a scratch file.
+pub(super) fn challenger_watch(name: &str) -> Watch {
+    let key = scratch_dir(&format!("{name}-key"));
+    std::fs::create_dir_all(&key).unwrap();
+    std::fs::write(key.join("key"), format!("0x{}", hex::encode(CHALLENGER_KEY))).unwrap();
+    Watch::open(&section(Some(key.join("key"))), &scratch_dir(&format!("{name}-kept")), 31_337, Ranges::default())
+        .unwrap()
+}
+
+/// The subject of range `index` of `own`'s checkpoint at 2499.
+fn at_2499(own: &OwnLog, index: u32) -> B256 {
+    subject_of(2499, B256::from(own.challenge(0).points.0), index)
+}
+
+/// Postings of `list`'s seqs at its times, each missing from the copy, the fake's records posted then.
+pub(super) fn postings(fake: &Fake, list: &[(u64, u64)]) -> Vec<Posting> {
+    let mut records = fake.records.lock().unwrap();
+    let mut postings = Vec::new();
+    for &(seq, posted_at) in list {
+        let record = records.get_mut(&seq).expect("a held checkpoint");
+        record.postedAt = posted_at;
+        postings.push(Posting { seq, root: B256::from(record.root.0), missing: true });
+    }
+    postings
+}
+
+/// The challenges the fake was sent, as checkpoint and index.
+pub(super) fn challenges_sent(fake: &Fake) -> Vec<(u64, u32)> {
+    let sent = fake.sent.lock().unwrap();
+    sent.iter().filter_map(|(_, input)| challengeCall::abi_decode(input).ok()).map(|c| (c.seq, c.index)).collect()
+}
+
+/// A posting the copy lacks is challenged once the grace has passed since the poll that found the copy short, at the
+/// first range the copy lacks after the parent the vault records: the copy ends at 2350, past the point at 2199, with
+/// no point at its last command, so it names the range after, here past the last, which the contract takes as the
+/// last. It is paged once a voted read shows it, though an answer moved its index, and sent once.
+#[tokio::test]
+async fn a_posting_the_copy_lacks_is_challenged_once_the_grace_has_passed_since_it_fell_short() {
+    let (_guard, mut alerts) = capture_alerts();
+    let own = OwnLog::write("watch-challenge-grace");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-grace");
+    let postings = postings(&fake, &[(1199, 0), (2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_299), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_598), &postings, Some(&lacking)).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "inside the grace from the poll that found the copy short");
+    watch.step(&fake, (AT, 1_600), &postings, Some(&lacking)).await;
+    let sent = fake.sent.lock().unwrap().clone();
+    let approval = approveCall::abi_decode(&sent[0].1).unwrap();
+    assert_eq!((sent[0].0, approval.spender, approval.amount), (USDC, CONTRACT, U256::from(BOND)));
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+    assert!(alerts.try_recv().is_err(), "nothing paged before a voted read shows the challenge open");
+    // The node's bound moves the index, past the last range, to the last: the challenge is still the watcher's.
+    fake.challenges.lock().unwrap()[0].index = 1;
+    watch.step(&fake, (AT, 1_601), &postings, Some(&lacking)).await;
+    let paged = alerts.try_recv().expect("an alert raised during the step");
+    assert_eq!((paged["alert"].as_str(), paged["seq"].as_str()), ("watch_range_challenged", "2499"));
+    watch.step(&fake, (AT, 1_602), &postings, Some(&lacking)).await;
+    assert_eq!(fake.sent.lock().unwrap().len(), 2, "one approval and one challenge, sent once");
+}
+
+/// A copy that holds the checkpoint's commands, and a posting past its window, draw no challenge.
+#[tokio::test]
+async fn a_copy_that_holds_the_checkpoint_or_a_posting_past_its_window_draws_no_challenge() {
+    let own = OwnLog::write("watch-challenge-none");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-none");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    watch.step(&fake, (AT, 1_000), &postings, Some(&copy(&own, Some(2509)))).await;
+    watch.step(&fake, (AT, 2_000), &postings, Some(&copy(&own, Some(2509)))).await;
+    watch.step(&fake, (AT, 1_000 + WINDOW), &postings, Some(&copy(&own, Some(2350)))).await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+}
+
+/// A copy that falls short long after a posting waits out the grace from then, so a restart or a stalled stream the
+/// copy catches up from draws no challenge.
+#[tokio::test]
+async fn a_copy_that_falls_short_waits_out_the_grace_from_then() {
+    let own = OwnLog::write("watch-challenge-late");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-late");
+    let postings = postings(&fake, &[(2499, 0)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 3_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 3_299), &postings, Some(&lacking)).await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+    watch.step(&fake, (AT, 3_300), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+}
+
+/// One challenge at a time: with two postings due, the second waits for the first. Once the first is answered, nothing
+/// more is challenged until the copy moves.
+#[tokio::test]
+async fn one_challenge_at_a_time_and_none_after_an_answer_until_the_copy_moves() {
+    let own = OwnLog::write("watch-challenge-one");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-one");
+    let postings = postings(&fake, &[(1199, 1_000), (2499, 1_000)]);
+    // The copy ends on the point at 999, so the range it lacks is known: range 1 of the checkpoint at 1199.
+    let lacking = copy(&own, Some(999));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(1199, 1)], "the second posting waits for the first challenge");
+    fake.challenges.lock().unwrap()[0].status = PUBLISHED;
+    watch.step(&fake, (AT, 1_302), &postings, Some(&lacking)).await;
+    assert_eq!(watch.answered_at, Some(Some(999)), "answered with the copy at 999");
+    assert_eq!(challenges_sent(&fake).len(), 1, "nothing more while the copy has not moved");
+    watch.step(&fake, (AT, 1_303), &postings, Some(&copy(&own, Some(1050)))).await;
+    assert_eq!(watch.answered_at, None, "the copy moved");
+    assert_eq!(challenges_sent(&fake), [(1199, 1), (2499, 0)], "the next posting is challenged once it has");
+}
+
+/// A refusal no open or published challenge explains pages and leaves the range unchallenged, while one an open
+/// challenge explains is taken as challenged.
+#[tokio::test]
+async fn a_refusal_no_open_or_published_range_explains_pages() {
+    let (_guard, mut alerts) = capture_alerts();
+    let own = OwnLog::write("watch-challenge-refused");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-refused");
+    *fake.refuses.lock().unwrap() = true;
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    let paged = alerts.try_recv().expect("an alert raised during the step");
+    assert_eq!((paged["alert"].as_str(), paged["balance"].as_str()), ("watch_challenge_refused", "7"));
+    assert!(challenges_sent(&fake).is_empty());
+    assert!(!watch.is_challenged(&at_2499(&own, 2)), "a refused range stays unchallenged");
+    let mut theirs = own.challenge(2);
+    theirs.postedAt = 999_000;
+    fake.challenges.lock().unwrap().push(theirs);
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    assert!(watch.is_challenged(&at_2499(&own, 2)), "another's open challenge of the range is taken as challenged");
+    assert!(alerts.try_recv().is_err());
+}
+
+/// A challenge whose receipt one provider reported but no voted read shows open has not taken effect: after the polls
+/// it is given, the watcher counts it as not sent and challenges again, never paging it as opened.
+#[tokio::test]
+async fn a_challenge_no_voted_read_shows_open_did_not_take_effect() {
+    let (_guard, mut alerts) = capture_alerts();
+    let own = OwnLog::write("watch-challenge-ignored");
+    let fake = Fake::holding(&own);
+    *fake.ignores.lock().unwrap() = true;
+    let mut watch = challenger_watch("watch-challenge-ignored");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_302), &postings, Some(&lacking)).await;
+    assert!(watch.own.is_some() && challenges_sent(&fake).len() == 1, "waited on for the polls it is given");
+    watch.step(&fake, (AT, 1_303), &postings, Some(&lacking)).await;
+    assert!(!watch.is_challenged(&at_2499(&own, 2)), "never counted as challenged");
+    assert!(alerts.try_recv().is_err(), "never paged as challenged");
+    assert_eq!(challenges_sent(&fake).len(), 2, "challenged again");
+}
+
+#[tokio::test]
+async fn a_watcher_with_no_challenger_reads_but_sends_nothing() {
+    let own = OwnLog::write("watch-availability-read-only");
+    let fake = Fake::holding(&own);
+    let mut watch =
+        Watch::open(&section(None), &scratch_dir("watch-read-only-kept"), 31_337, Ranges::default()).unwrap();
+    let postings = postings(&fake, &[(1199, 0), (2499, 1_000)]);
+    watch.step(&fake, (AT, 1_600), &postings, Some(&copy(&own, Some(2350)))).await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+}
+
+/// A restart finds the watcher's own open challenge among those it reads, and challenges nothing more while it is open.
+#[tokio::test]
+async fn a_restart_finds_the_watchers_own_open_challenge() {
+    let own = OwnLog::write("watch-challenge-restart-open");
+    let fake = Fake::holding(&own);
+    let mut theirs = own.challenge(2);
+    (theirs.challenger, theirs.postedAt) = (challenger(), 1_000);
+    fake.challenges.lock().unwrap().push(theirs);
+    let mut watch = challenger_watch("watch-challenge-restart-open");
+    let postings = postings(&fake, &[(1199, 1_000), (2499, 1_000)]);
+    let lacking = copy(&own, Some(1100));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert_eq!(watch.own.as_ref().and_then(|own| own.id), Some(1), "its own again");
+    assert!(challenges_sent(&fake).is_empty(), "nothing more while it is open");
+}
+
+/// A restart keeps the stop an answer to the watcher's latest challenge set while the copy still lacks the range it
+/// answered, though that posting's window has passed: nothing is challenged until the copy moves.
+#[tokio::test]
+async fn a_restart_keeps_the_stop_an_answer_set_until_the_copy_moves() {
+    let own = OwnLog::write("watch-challenge-restart-answered");
+    let fake = Fake::holding(&own);
+    fake.challenges.lock().unwrap().push(answered_at_1199(1));
+    fake.calls.lock().unwrap().push(Vec::new());
+    let mut watch = challenger_watch("watch-challenge-restart-answered");
+    let postings = postings(&fake, &[(1199, 4_000), (2499, 4_000)]);
+    let lacking = copy(&own, Some(1100));
+    watch.step(&fake, (AT, 5_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 5_300), &postings, Some(&lacking)).await;
+    assert_eq!(watch.answered_at, Some(Some(1100)), "the copy still lacks the answered range");
+    assert!(challenges_sent(&fake).is_empty(), "nothing while the copy has not moved");
+    watch.step(&fake, (AT, 5_301), &postings, Some(&copy(&own, Some(1150)))).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 0)], "challenged once the copy moved");
+}
+
+/// A restart sets no stop once the copy has moved past the range the watcher's latest challenge answered.
+#[tokio::test]
+async fn a_restart_sets_no_stop_once_the_copy_is_past_the_answered_range() {
+    let own = OwnLog::write("watch-challenge-restart-past");
+    let fake = Fake::holding(&own);
+    fake.challenges.lock().unwrap().push(answered_at_1199(1));
+    fake.calls.lock().unwrap().push(Vec::new());
+    let mut watch = challenger_watch("watch-challenge-restart-past");
+    let postings = postings(&fake, &[(1199, 4_000), (2499, 4_000)]);
+    let past = copy(&own, Some(1300));
+    watch.step(&fake, (AT, 5_000), &postings, Some(&past)).await;
+    watch.step(&fake, (AT, 5_300), &postings, Some(&past)).await;
+    assert_eq!(watch.answered_at, None);
+    assert_eq!(challenges_sent(&fake).len(), 1);
+}
+
+/// A restart after an uncertain challenge's answer, counted again from the copy, challenges the range before it.
+#[tokio::test]
+async fn a_restart_after_an_uncertain_answer_challenges_the_range_before_it() {
+    let own = OwnLog::write("watch-challenge-restart-lower");
+    let fake = Fake::holding(&own);
+    fake.challenges.lock().unwrap().push(answered_at_1199(1));
+    fake.calls.lock().unwrap().push(Vec::new());
+    let mut watch = challenger_watch("watch-challenge-restart-lower");
+    let postings = postings(&fake, &[(1199, 4_000)]);
+    let lacking = copy(&own, Some(500));
+    watch.step(&fake, (AT, 5_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 5_300), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(1199, 0)], "the range before the answered one, which holds 501 on");
+}
+
+/// Nothing is challenged until every challenge on chain has been read, so a restart past several pages of them finds
+/// its own open challenge before it could open another.
+#[tokio::test]
+async fn nothing_is_challenged_before_every_challenge_has_been_read() {
+    let own = OwnLog::write("watch-challenge-caught-up");
+    let fake = Fake::holding(&own);
+    for _ in 0..139 {
+        fake.challenges.lock().unwrap().push(Challenge { status: OPEN, ..challenge_of(77) });
+    }
+    let mut ours = own.challenge(2);
+    (ours.challenger, ours.postedAt) = (challenger(), 1_000);
+    fake.challenges.lock().unwrap().push(ours);
+    let mut watch = challenger_watch("watch-challenge-caught-up");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert!(!watch.caught_up && challenges_sent(&fake).is_empty(), "two of three pages read: nothing sent");
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    assert_eq!(watch.own.as_ref().and_then(|own| own.id), Some(140), "its own, on the last page");
+    assert!(challenges_sent(&fake).is_empty());
+}
+
+/// A reorganisation that undoes challenges and opens another at the same id is read again: the cursor goes back to the
+/// count.
+#[tokio::test]
+async fn a_challenge_opened_at_an_id_a_reorganisation_undid_is_read() {
+    let own = OwnLog::write("watch-challenge-rewind");
+    let fake = Fake::holding(&own);
+    fake.challenges.lock().unwrap().extend([own.challenge(0), own.challenge(1)]);
+    let mut watch = challenger_watch("watch-challenge-rewind");
+    watch.step(&fake, (AT, 1_000), &[], None).await;
+    assert_eq!(watch.next, 3);
+    *fake.challenges.lock().unwrap() = vec![own.challenge(2)];
+    watch.step(&fake, (AT, 1_001), &[], None).await;
+    assert!(watch.is_challenged(&at_2499(&own, 2)), "the challenge now at id 1 is read");
+    assert!(!watch.is_challenged(&at_2499(&own, 0)) && !watch.is_challenged(&at_2499(&own, 1)), "the undone ones go");
+    assert_eq!(watch.next, 2);
+}
+
+/// A posting the vault no longer holds is passed over, and a later posting due a challenge is still challenged.
+#[tokio::test]
+async fn a_posting_the_vault_no_longer_holds_is_passed_over() {
+    let own = OwnLog::write("watch-challenge-struck");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-struck");
+    let postings = postings(&fake, &[(1199, 1_000), (2499, 1_000)]);
+    fake.records.lock().unwrap().remove(&1199);
+    let lacking = copy(&own, Some(1100));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake).iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [2499]);
+}
+
+/// A posting whose commands the copy is still receiving, which the watcher's check does not hold as missing, is not
+/// challenged, while a later one the check holds as missing is.
+#[tokio::test]
+async fn a_posting_the_copy_is_still_receiving_is_not_challenged() {
+    let own = OwnLog::write("watch-challenge-receiving");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-receiving");
+    let mut postings = postings(&fake, &[(1199, 1_000), (2499, 1_000)]);
+    postings[0].missing = false;
+    let lacking = copy(&own, Some(1100));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake).iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [2499]);
+}
+
+/// An uncertain challenge, of the range after the one the copy is in, is followed once answered by a challenge of the
+/// range before it, the one the copy lacks the end of; one the contract moved to that range instead stops, and so does
+/// one whose range starts right after the copy's head, as when a checkpoint entry the copy lacks put a point there.
+#[tokio::test]
+async fn an_answered_uncertain_challenge_is_followed_by_the_range_before_it() {
+    let cases = [
+        ((1, 1000), vec![(1199, 1), (1199, 0)], false),
+        ((0, 0), vec![(1199, 1)], true),
+        ((1, 501), vec![(1199, 1)], true),
+    ];
+    for ((index, first), expected, stops) in cases {
+        let own = OwnLog::write("watch-challenge-lower");
+        let fake = Fake::holding(&own);
+        let mut watch = challenger_watch("watch-challenge-lower");
+        let postings = postings(&fake, &[(1199, 1_000)]);
+        let lacking = copy(&own, Some(500));
+        watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+        watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+        watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+        {
+            let mut challenges = fake.challenges.lock().unwrap();
+            let challenge = &mut challenges[0];
+            (challenge.status, challenge.bounded, challenge.endSeq) = (PUBLISHED, true, 1199);
+            (challenge.index, challenge.firstSeq) = (index, first);
+        }
+        watch.step(&fake, (AT, 1_302), &postings, Some(&lacking)).await;
+        assert_eq!(challenges_sent(&fake), expected, "answered at {index}, from {first}");
+        assert_eq!(watch.answered_at.is_some(), stops);
+    }
+}
+
+/// The watcher strikes its own challenge once its deadline passes unanswered, which ends it and returns its bond.
+#[tokio::test]
+async fn the_watcher_strikes_its_own_challenge_unanswered_at_its_deadline() {
+    let own = OwnLog::write("watch-challenge-strike");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-strike");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_007_199), &postings, Some(&lacking)).await;
+    let struck = |fake: &Fake| fake.sent.lock().unwrap().iter().any(|(_, input)| strikeCall::abi_decode(input).is_ok());
+    assert!(!struck(&fake), "not before the deadline");
+    watch.step(&fake, (AT, 1_007_200), &postings, Some(&lacking)).await;
+    assert!(struck(&fake));
+    watch.step(&fake, (AT, 1_007_201), &postings, Some(&lacking)).await;
+    assert!(watch.own.is_none(), "struck, the challenge is over");
+}
+
+/// A challenge sent is followed whatever one provider's receipt says: reported reverted, it is still paged once a
+/// voted read shows it open.
+#[tokio::test]
+async fn a_challenge_reported_reverted_is_followed_by_voted_reads() {
+    let (_guard, mut alerts) = capture_alerts();
+    let own = OwnLog::write("watch-challenge-reverted");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-reverted");
+    *fake.allowance.lock().unwrap() = U256::from(BOND);
+    *fake.reverts.lock().unwrap() = true;
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert!(watch.own.is_some(), "followed from the send");
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    assert_eq!(alerts.try_recv().expect("an alert raised during the step")["alert"], "watch_range_challenged");
+}
+
+/// An index counted one past where the copy ends is not challenged while the range before it is open, as a challenge of
+/// it past the last range would land there and be lost at once.
+#[tokio::test]
+async fn an_uncertain_index_waits_while_the_range_before_it_is_open() {
+    let own = OwnLog::write("watch-challenge-uncertain");
+    let fake = Fake::holding(&own);
+    let mut theirs = own.challenge(1);
+    theirs.postedAt = 999_000;
+    fake.challenges.lock().unwrap().push(theirs);
+    let mut watch = challenger_watch("watch-challenge-uncertain");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert!(challenges_sent(&fake).is_empty(), "range 2, past the last, would land on the open range 1");
+}
+
+/// The watcher's challenge of range `index` of the checkpoint at 1199, published: the range from 1000 to 1199.
+pub(super) fn answered_at_1199(index: u32) -> Challenge {
+    let mut answered = challenge_of(1199);
+    (answered.challenger, answered.status, answered.points) = (challenger(), PUBLISHED, FixedBytes::from([1; 32]));
+    (answered.index, answered.bounded, answered.firstSeq, answered.endSeq) = (index, true, 1000, 1199);
+    answered.dueAt = 1_007_200;
+    answered
+}

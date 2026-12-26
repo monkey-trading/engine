@@ -36,6 +36,8 @@ pub use carry::CarrySection;
 pub use tee::TeeSection;
 mod access;
 pub use access::AccessSection;
+mod availability;
+pub use availability::AvailabilitySection;
 mod archive;
 pub use archive::ArchiveSection;
 mod daily_snapshots;
@@ -144,6 +146,8 @@ pub struct NodeConfig {
     pub log_heads: Option<LogHeadsSection>,
     /// A rotation-set member's liveness caller (#595), which witnesses, promotes and relays heads.
     pub liveness: Option<LivenessSection>,
+    /// The answers to availability challenges of the node's own checkpoints.
+    pub availability: Option<AvailabilitySection>,
     pub feeds: FeedsSection,
     pub time: TimeSection,
     pub history: HistorySection,

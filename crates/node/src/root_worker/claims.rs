@@ -1,13 +1,14 @@
 //! MONKEY and USDC claim proofs at the checkpoint the vault pays them against.
 //!
 //! The vault checks a claim against the root of the checkpoint it names, once that checkpoint is
-//! recorded in the signer epoch in force and its challenge window has passed, and the tree keeps only
-//! the newest released checkpoint, which runs ahead of the vault while posting lags. So the root worker
-//! keeps, for the accounts that asked for a proof lately, the proof each new checkpoint gives them, back
-//! to the newest checkpoint past its window. The answer is the proof at that checkpoint, which the vault
-//! pays now, with the proof at the newest accepted checkpoint beside it when that is a later one, which
-//! it pays from its own window's end. An account is watched from its first request, so that first answer
-//! is the newest proof and not yet claimable. A proof served at a recorded checkpoint stays good while
+//! recorded in the signer epoch in force and settled, past its challenge window with no hold on it or
+//! an earlier checkpoint, and the tree keeps only the newest released checkpoint, which runs ahead of
+//! the vault while posting lags. So the root worker keeps, for the accounts that asked for a proof
+//! lately, the proof each new checkpoint gives them, back to the newest settled checkpoint. The answer
+//! is the proof at that checkpoint, which the vault pays now, with the proof at the newest accepted
+//! checkpoint beside it when that is a later one, which it pays once that checkpoint is settled. An
+//! account is watched from its first request, so that first answer is the newest proof and not yet
+//! claimable. A proof served at a recorded checkpoint stays good while
 //! later ones post; a change of signer ends it, and the next signer's first checkpoint proves at least
 //! as much.
 

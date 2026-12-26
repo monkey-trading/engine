@@ -11,18 +11,25 @@ own copy of the log, and replays the copy.
 
 The watcher checks every checkpoint that the vault accepts against the replay. It also checks every
 log head that the `LogHeads` contract holds. A watcher that keeps running is how a false checkpoint
-is noticed without anyone replaying the log by hand.
+is noticed without anyone replaying the log by hand. With `[availability]`, it also reads back every
+range of the log that is published on chain, and holds its copy to it.
 
 A watcher can also be configured to prove what it finds. It then holds the key of an account of its
 own. When it holds two signed records of one signing key that cannot both be true, it submits them
 on chain. The proof strikes the false checkpoints, and it can pause withdrawals. It can also pay a
 reward to a recipient that the watcher's config names.
 
+With `[availability.challenger]`, the watcher also challenges a range that the operator has not
+served, from another account of its own. Those transactions approve a challenge's bond, challenge
+the range, and strike or close the watcher's own challenge once that challenge can no longer be
+answered.
+
 - [What it checks](#what-it-checks)
 - [What it costs and needs](#what-it-costs-and-needs)
 - [Run one](#run-one)
 - [Prove what it finds](#prove-what-it-finds)
 - [The operator's watcher](#the-operators-watcher)
+- [Availability challenges](#availability-challenges)
 - [Alerts](#alerts)
 - [What it does not check yet](#what-it-does-not-check-yet)
 
@@ -324,6 +331,59 @@ With no fault, a watcher has nothing to page. A watcher that is down therefore l
 watcher that is quiet. The host's monitoring must page when `engine watch` stops, or when its
 `/metrics` stops answering.
 
+## Availability challenges
+
+Anyone who cannot get part of the log a checkpoint commits to can challenge it on the `Availability`
+contract. The trading server must then publish exactly those instructions on chain before a
+deadline, or the checkpoint is struck.
+
+With `[availability]`, the watcher reads every challenge at each poll. It reads each range published
+on chain back from the publication's transactions. After three failed polls it pages
+`watch_published_unread` and tries at longer spaces, and it lets the range go unread once its
+checkpoint is settled. A range that rehashes to the checkpoint's commitment is kept in
+`<data_dir>/published/`, one file a range, named with the checkpoint it was published for.
+
+The copy is then held to the range. An instruction that the stream or the archive serves at a
+published sequence number, and that differs from the published one, is refused. One the copy already
+holds raises `watch_published_mismatch`. Once the vault no longer holds the range's checkpoint, as
+after a strike, the watcher drops the range and its file. `engine replay --log <copy> --published
+<data_dir>/published` checks a log against the kept ranges.
+
+With `[availability.challenger]`, the watcher also challenges a checkpoint inside its challenge
+window whose instructions the copy lacks and no published range holds. It does so once
+`watch_log_missing` finds the copy has stopped short of the checkpoint. It waits `grace`, 5 minutes
+by default, from the checkpoint's posting and from the poll that first found the copy short. It
+challenges the first range the copy lacks, and never one its copy holds.
+
+The challenger account approves the bond in force, $5,000 at launch and at most $40,000, and opens
+the challenge, from its own key. The watcher opens one challenge at a time. It pages
+`watch_range_challenged` only once a majority of the custody providers shows the challenge open.
+
+The watcher strikes its challenge once the deadline passes unanswered. It closes its challenge once
+another dispute strikes the checkpoint, and so gets its bond back.
+
+After one of its challenges is answered, the watcher challenges nothing more until its copy moves.
+It skips this stop when its copy already holds the answered range. The stop holds across a
+restart.
+
+A lost challenge's bond goes to the publisher and the checkpoint's member. A won one is credited to
+the challenger in the bond escrow, and anyone pays the credit out with
+`BondEscrow.claim(<challenger>)`.
+
+```toml
+[availability]
+contract = "0x…"          # the deployment's Availability contract
+grace = "5m"
+
+[availability.challenger]
+key_file = "/etc/engine-watch/challenger.key"   # the account's private key in hex
+```
+
+Fund the account with ether for gas and USDC for the capped bond, $40,000 at launch, since the bond
+doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
+watcher never logs it. The account must not be the one that `[prove]` submits from, because two
+senders at one account take each other's nonces. The watcher refuses to start on such a config.
+
 ## Alerts
 
 [Alerts](alerts.md#log-watcher) lists each alert with its level. The log of the watcher carries the
@@ -449,6 +509,74 @@ operator published a checkpoint over commands that it does not serve.
 2. If the operator serves it, the watcher's follow is failing. Look for `watch_follow_failed`.
 3. If the operator does not, tell the owner. A checkpoint over commands that nobody can read cannot
    be replayed. A later part of the watchers' design strikes out such a checkpoint.
+
+### `watch_published_mismatch`
+
+Critical. The copy holds an instruction at a sequence number other than the one a range published on
+chain holds there. The published range matches the checkpoint's commitment, so the copy holds
+another history: the operator's log or the archive served it. The `seq` and `challenge` fields name
+the instruction and the challenge whose range it is.
+
+1. Keep the copy and `<data_dir>/published/` as they are, as [Keep the
+   evidence](incident-response.md#keep-the-evidence) describes.
+2. Tell the owner at once. A log whose instructions differ from those the checkpoint commits to is a
+   false history.
+
+### `watch_published_unparsable`
+
+Critical. A range published on chain matches the checkpoint's commitment, but one of its entries is
+not an instruction. The checkpoint therefore commits to a log that cannot replay. The `challenge`
+and `seq` fields name the challenge and the entry. The watcher does not read the range again.
+
+1. Keep `<data_dir>/published/` and the challenge's id. The entry's bytes stay on chain in the
+   challenge's publish calls.
+2. Tell the owner at once. A checkpoint over a log that cannot replay is a false checkpoint.
+
+### `watch_published_unread`
+
+Warning. A range published on chain has not been read back for three polls, so the copy is not yet
+held to it. The `challenge` field names the challenge. The watcher tries again at longer spaces. The
+alert resolves once it reads the range back, or once the range's checkpoint is settled, when it lets
+the range go unread.
+
+1. Check the custody providers' logs for refused `eth_getLogs` reads, and check
+   `custody_rpc_provider_failed`.
+2. If every provider refuses, add one that serves logs back to the challenge's opening.
+3. If the providers answer, the range may have been published through another contract, such as a
+   wallet contract. The watcher cannot read such a publication back. Tell the owner, who can read it
+   from the transactions' traces.
+4. Find each provider that did not read the calls, by its configured name. When no provider read
+   them, the `watch_published_unread` alert names each provider and the reason. When at least one
+   provider read them, the watcher logs a warning that names each provider that did not:
+   `some providers did not read the publish calls`. The reasons are these:
+   - `the calls read pass what one read gathers`: the publication takes more than the 64 MiB the
+     watcher reads from each provider.
+   - `the scan passed 60s`: the provider took longer than the minute the watcher gives it.
+
+   Tell the owner, who can read the range from the transactions.
+
+### `watch_range_challenged`
+
+Warning. The watcher challenged a range of a checkpoint whose instructions neither the operator nor
+the archive served within the grace. The `seq` and `index` fields name the checkpoint and the range.
+Payments against the checkpoint and later ones wait until the trading server publishes the range, or
+until the challenge is struck once its deadline passes, which the watcher does itself.
+
+1. Check the challenge on the contract, as [Availability
+   challenges](feed-and-custody-failures.md#availability-challenges) describes.
+2. Check why the copy lacks the range: look for `watch_follow_failed` and `watch_log_missing`.
+
+### `watch_challenge_refused`
+
+Warning. The chain refuses the watcher's challenge of a range that no open or published challenge
+holds. The `seq` and `index` fields name the checkpoint and the range, and `bond` and `balance` give
+the bond in force and the challenger's USDC, in base units.
+
+1. Pay out any credit that the bond escrow holds for the challenger with
+   `BondEscrow.claim(<challenger>)`. Then fund the account with USDC for the capped bond, and with
+   ether for gas.
+2. If it is funded, check that the checkpoint is still inside its challenge window. The watcher
+   tries again at each poll.
 
 ### `watch_replay_refused`
 
@@ -585,8 +713,9 @@ successor's archive.
 
 This watcher is the first of the paid watchers' parts. It does not:
 
-- challenge a checkpoint on chain: it proves only two signed records that conflict, not commands
-  nobody serves, false inputs, false prices or a false state root over the true history;
+- challenge false inputs, false prices or a false state root over the true history on chain. It
+  proves only two signed records that conflict. With `[availability.challenger]`, it also
+  challenges a range of commands that nobody serves;
 - recompute prices from public sources, or check the counters of the mirrored events;
 - hold a signed answer or stream frame as evidence, only the signed heads;
 - check a head older than the latest that `LogHeads` holds;

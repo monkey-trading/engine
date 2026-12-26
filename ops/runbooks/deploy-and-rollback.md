@@ -21,6 +21,7 @@ This runbook has these sections:
 - [Deploy the contracts](#deploy-the-contracts)
 - [Deploy the rotation contracts](#deploy-the-rotation-contracts)
 - [Deploy the bond escrow](#deploy-the-bond-escrow)
+- [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
 - [First deployment](#first-deployment)
 - [Upgrade to a new release](#upgrade-to-a-new-release)
@@ -672,10 +673,10 @@ prepared again before the registry records it.
    8. the exit's timings. They are the tuple of the `[vault]` values `exit_period`, `claim_window`
       and `stale_after`, written `(1209600,2592000,86400)` for `forge create`;
    9. the checkpoint store's terms. They are the tuple of the `[vault]` values `stamp_tolerance`,
-      `challenge_window`, `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for
-      `forge create`;
-   10. as the last argument, the vault's dispute contracts. The list holds the planned fault proof,
-       written `"[$FAULT_PROOF]"`.
+      `challenge_window`, `young_cap_bps` and `young_for`, and the planned address of the vault's
+      holds, written `(900,3600,1000,86400,$HOLDS)` for `forge create`;
+   10. as the last argument, the vault's dispute contracts. The list holds the planned fault proof
+       and availability contract, written `"[$FAULT_PROOF,$AVAILABILITY]"`.
 
    **The placeholders must be an address whose private key nobody holds, and a key id that no ML-DSA
    key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only one whose
@@ -710,13 +711,14 @@ prepared again before the registry records it.
      time at which it was posted.
    - **The timestamp tolerance.** The store rejects a checkpoint whose timestamp is more than
      `stamp_tolerance` seconds from the block's time, 900 at launch.
-   - **The challenge window.** A withdrawal, a distribution claim or a MONKEY claim proven against a
-     checkpoint pays only once `challenge_window` seconds have passed since its posting, 3,600 at
-     launch.
+   - **The challenge window.** A checkpoint is settled once `challenge_window` seconds have passed
+     since its posting, 3,600 at launch, and no challenge holds it or an earlier checkpoint. A
+     withdrawal, a distribution claim or a MONKEY claim pays only against a settled checkpoint.
    - **The cap on young checkpoints.** Withdrawals and distribution claims against checkpoints
      younger than `young_for` seconds, 86,400 at launch, take at most `young_cap_bps` of the vault's
      USDC per rolling 24 hours, 1,000 at launch. Each payment counts for 24 to 25 hours.
-   - **The exit** uses the latest checkpoint whose window has passed.
+   - **The exit** takes the latest settled checkpoint. Its period counts from the posting of the
+     latest checkpoint whose window has passed.
 
    The constructor reverts in these cases:
 
@@ -1202,6 +1204,78 @@ The commands print `$USDC`, `$VAULT`, the availability, price and replay bonds, 
 the cap and the halving period of [production-deployment.toml](production-deployment.toml). **If the
 token or the vault differs, deploy the escrow again.** Nothing refers to it until the launch vault's
 dispute contracts do.
+
+## Deploy the holds and availability challenges
+
+Use this procedure for the launch vault only, in step 3 of
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts). Deploy the holds right after
+the vault, before `LogHeads`, and the availability contract after the bond escrow.
+`CheckpointHolds` records which of the vault's checkpoints its dispute contracts hold, and the vault
+pays nothing against a held checkpoint or a later one.
+
+`Availability` is the dispute contract through which anyone challenges a range of a checkpoint's
+instructions they cannot get, and through which anyone answers by publishing the range on chain.
+
+**Changes the live system.** The owner must approve each deployment. The constructor values are in
+[production-deployment.toml](production-deployment.toml).
+
+Neither contract has an owner, and nothing can change either once it is deployed. The vault names
+the holds' address in its checkpoint store's terms, and the availability contract's address among
+its dispute contracts. Both are planned before the vault deploys, so each must deploy at its
+planned address.
+
+Run the commands from `contracts/` in a checkout of the release's commit, with `<deployer>` the
+keystore name of the account that deploys the launch contracts. Deploy the holds over the vault
+first:
+
+```shell
+forge create src/CheckpointHolds.sol:CheckpointHolds --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT
+```
+
+The constructor reverts with `WrongStore`, naming the address the store names, unless the vault's
+checkpoint store names this address as its holds. Set `HOLDS` to the address the command prints, and
+check it:
+
+```shell
+STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+cast call $STORE 'holds()(address)' --rpc-url $RPC
+cast call $HOLDS 'store()(address)' --rpc-url $RPC
+```
+
+The commands print `$HOLDS` and `$STORE`. Once the bond escrow is deployed, deploy the availability
+contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; and the `[availability]` values
+`deadline`, in seconds, and `gas_rate`, in USDC base units per byte.
+
+```shell
+forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW 7200 64
+```
+
+The constructor reverts in these cases:
+
+- `InvalidDeadline`, for a deadline under 60 seconds or over 604,800 (7 days);
+- `WrongVault`, when the escrow names another vault or another token;
+- `NoHolds`, when the vault's store names no holds.
+
+Set `AVAILABILITY` to the address that the command prints, which must be the planned one, and check
+it:
+
+```shell
+cast call $VAULT 'isDisputeContract(address)(bool)' $AVAILABILITY --rpc-url $RPC
+cast call $AVAILABILITY 'holds()(address)' --rpc-url $RPC
+cast call $AVAILABILITY 'escrow()(address)' --rpc-url $RPC
+cast call $AVAILABILITY 'deadline()(uint64)' --rpc-url $RPC
+cast call $AVAILABILITY 'gasRate()(uint256)' --rpc-url $RPC
+```
+
+The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline and gas rate of
+[production-deployment.toml](production-deployment.toml). **If either contract is at another
+address, deploy the launch vault again:** the vault's terms and its list of dispute contracts are
+fixed at deployment.
+
+The launch trading server answers challenges from a relayer of its own, `availability.relayer`,
+which the checkpoint endpoint funds apart from the checkpoint and log-head relayers. Fund it before
+the public opening, as
+[Availability challenges](feed-and-custody-failures.md#availability-challenges) describes.
 
 ## Move the registry to the first release
 

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.36;
+
+import {Availability} from "../src/Availability.sol";
+import {BondEscrow} from "../src/BondEscrow.sol";
+import {CheckpointHolds} from "../src/CheckpointHolds.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {LogHeads} from "../src/LogHeads.sol";
+import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {RangeBuilder} from "./helpers/RangeBuilder.sol";
+
+/// Availability challenges of a checkpoint whose turn assignment names a member that held office under its epoch: a
+/// range left unpublished past its deadline slashes the member's whole self-bond to the challenger and promotes the next
+/// member at once, and a published range pays the member the forfeited bond beyond the publisher's gas.
+contract AvailabilityMemberTest is LivenessTest {
+    uint256 internal constant BOND = 5_000e6;
+    uint64 internal constant DEADLINE = 2 hours;
+    uint256 internal constant GAS_RATE = 64;
+
+    address internal holdsDeployer = makeAddr("holds deployer");
+    address internal availabilityDeployer = makeAddr("availability deployer");
+    address internal challenger = makeAddr("challenger");
+    address internal publisher = makeAddr("publisher");
+
+    CheckpointStore internal store;
+    CheckpointHolds internal holds;
+    BondEscrow internal escrow;
+    Availability internal availability;
+
+    bytes[] internal entries;
+    bytes32[] internal prefixes;
+    Availability.Point[] internal points;
+
+    function setUp() public {
+        _deployLiveness();
+        store = vault.checkpointStore();
+        vm.prank(holdsDeployer);
+        holds = new CheckpointHolds(vault);
+        MockUSDC usdc = MockUSDC(address(vault.usdc()));
+        escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
+        vm.prank(availabilityDeployer);
+        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE);
+        usdc.mint(challenger, 10 * BOND);
+        vm.prank(challenger);
+        usdc.approve(address(availability), type(uint256).max);
+        _startTurn();
+        // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
+        _beat();
+    }
+
+    function test_aMissedDeadlineSlashesTheNamedMembersSelfBondToTheChallengerAndPromotes() public {
+        // A liveness promotion first, so the members' standby keys rest on an epoch the strike leaves.
+        _lapse();
+        schedule.promote();
+        _beat();
+        address member = schedule.turnOf(turn).candidate;
+        assertTrue(member != alice);
+        _postCurrent(20);
+        uint256 id = _challenge();
+        uint256 bond = staking.lockedBond(member);
+        assertEq(bond, MIN_BOND);
+        vm.warp(block.timestamp + DEADLINE);
+        vm.expectEmit(address(availability));
+        emit Availability.ChallengeWon(id, 2, false, member, bond);
+        availability.strike(id);
+        assertEq(staking.lockedBond(member), 0, "the whole bond");
+        assertEq(monkey.balanceOf(challenger), bond, "slashed to the challenger");
+        assertEq(escrow.claimable(challenger), BOND, "and its bond returned");
+        assertFalse(store.hasCheckpointAt(20));
+        assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
+    }
+
+    function test_aPublishedRangePaysTheNamedMemberBeyondThePublishersGas() public {
+        _postCurrent(20);
+        uint256 id = _challenge();
+        availability.bound(id, RangeBuilder.bounds(points, 0));
+        bytes memory pieces = RangeBuilder.pieces(entries);
+        uint256 gas = abi.encodeCall(Availability.publish, (id, pieces)).length * GAS_RATE;
+        vm.expectEmit(address(availability));
+        emit Availability.ChallengeLost(id, publisher, true, gas, alice, BOND - gas);
+        vm.prank(publisher);
+        availability.publish(id, pieces);
+        assertEq(escrow.claimable(publisher), gas);
+        assertEq(escrow.claimable(alice), BOND - gas);
+        assertEq(staking.lockedBond(alice), MIN_BOND, "no slash");
+    }
+
+    // ── Helpers ──
+
+    function _moreDisputes() internal override returns (address[] memory more) {
+        more = new address[](1);
+        more[0] = vm.computeCreateAddress(availabilityDeployer, vm.getNonce(availabilityDeployer));
+    }
+
+    function _vaultHolds() internal override returns (CheckpointHolds) {
+        return CheckpointHolds(vm.computeCreateAddress(holdsDeployer, vm.getNonce(holdsDeployer)));
+    }
+
+    function _challenge() internal returns (uint256 id) {
+        vm.prank(challenger);
+        id = availability.challenge(20, 0);
+    }
+
+    /// @dev Posts the first checkpoint, at `seq`, over a log of tick commands, signed by the vault's signer under the
+    /// turn's current assignment.
+    function _postCurrent(uint64 seq) internal {
+        for (uint64 s; s <= seq; ++s) {
+            bytes memory entry = RangeBuilder.tick(s);
+            entries.push(entry);
+            prefixes.push(RangeBuilder.extend(s == 0 ? bytes32(0) : prefixes[s - 1], RangeBuilder.identity(entry)));
+        }
+        points.push(Availability.Point(0, bytes32(0)));
+        points.push(Availability.Point(seq, prefixes[seq]));
+        CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, seq, keccak256("root"));
+        LogHeads.HeadV2 memory head = _nextHead();
+        (c.turn, c.position, c.release, c.generation) = (head.turn, head.position, head.release, head.generation);
+        (c.prefix, c.points) = (prefixes[seq], RangeBuilder.root(points));
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(_signerKey(), checkpointDigestOf(address(vault), c));
+        store.postCheckpoint(c, abi.encodePacked(r, s_, v), UNCHECKED_PQ);
+    }
+}

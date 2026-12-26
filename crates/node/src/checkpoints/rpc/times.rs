@@ -65,8 +65,9 @@ impl CheckpointRpc {
         Ok(past.found.then_some(past.seq))
     }
 
-    /// The latest checkpoint past its challenge window at `at`'s pinned block, with its root (`latestPastWindow`): one no
-    /// strike can refuse, as a strike refuses only checkpoints inside their window; none before the first.
+    /// The latest settled checkpoint at `at`'s pinned block, with its root (`latestPastWindow`): past its window with no
+    /// hold on it or an earlier one, so no strike can refuse it, as a strike refuses only checkpoints that are not
+    /// settled; none before the first.
     /// Error cases:
     /// - the observation pins no block, or the RPC call or its decoding fails
     pub(crate) async fn read_past_window(&self, at: &Observation) -> anyhow::Result<Option<(u64, String)>> {

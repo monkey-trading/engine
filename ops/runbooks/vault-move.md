@@ -93,6 +93,8 @@ export RECORD=0x...            # its governance record: cast call $SCHEDULE 'gov
 export VOTE=0x...              # the launch ParameterVote: custody.evm.staking.registry.vote.contract
 export FAULT_PROOF=0x...       # the launch FaultProof: custody.evm.staking.registry.fault_proof.contract
 export BOND_ESCROW=0x...       # the launch BondEscrow, which holds challenge bonds for the launch vault's disputes
+export HOLDS=0x...             # the launch CheckpointHolds: cast call $STORE 'holds()(address)'
+export AVAILABILITY=0x...      # the launch Availability: availability.contract
 export CANDIDATE=0x...         # the launch operator's candidate account
 export ADMIN_KEY=0x...         # the launch operator's admin key: operator.public_key's address
 export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
@@ -193,16 +195,20 @@ account, deploy these in this order:
 
 1. `Vault` on real USDC, which creates its exit verifier from the blueprint and its checkpoint
    store, with the checkpoint store's terms and its dispute contracts as its last two arguments;
-2. `LogHeads` for the launch vault;
-3. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
-4. `ParameterVote` over the new schedule;
-5. `FaultProof` for the launch vault;
-6. `BondEscrow` for the launch vault on real USDC.
+2. `CheckpointHolds` over the launch vault;
+3. `LogHeads` for the launch vault;
+4. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
+5. `ParameterVote` over the new schedule;
+6. `FaultProof` for the launch vault;
+7. `BondEscrow` for the launch vault on real USDC;
+8. `Availability` over the launch vault and the escrow.
 
-Plan the addresses with `cast compute-address`. Use the constructor values that
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts),
-[Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) and
-[Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow) give.
+Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
+
+- [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts);
+- [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts);
+- [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow);
+- [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges).
 
 The launch vault's signer pair is a placeholder until step 11. It must be the keyless `$PLACEHOLDER`
 and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts)
@@ -215,17 +221,18 @@ derives, for two reasons:
 Do not set the launch vault's registry here, because batch B sets it after the registry has moved.
 
 The launch vault takes the checkpoint store's terms as its second-to-last constructor argument.
-They are the tuple `(900,3600,1000,86400)` from `[vault]` in
+They are the tuple `(900,3600,1000,86400,$HOLDS)` from `[vault]` in
 [production-deployment.toml](production-deployment.toml):
 
 - the timestamp tolerance of 900 seconds;
 - the challenge window of 3,600 seconds;
 - the cap of 1,000 basis points of the vault's USDC on payments against young checkpoints;
-- the 86,400 seconds that a checkpoint stays young.
+- the 86,400 seconds that a checkpoint stays young;
+- the planned address of the vault's holds.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
-`FaultProof` alone, written `"[$FAULT_PROOF]"`. The fault proof's address is planned with the
-others, so it is known before the vault deploys.
+`FaultProof` and `Availability`, written `"[$FAULT_PROOF,$AVAILABILITY]"`. Their addresses and the
+holds' address are planned with the others, so they are known before the vault deploys.
 
 The vault creates its exit verifier at its CREATE nonce 1, and its checkpoint store at nonce 2,
 where the trading server will look for the store. Check that each is at the address that the vault
@@ -239,17 +246,20 @@ cast call $STORE 'stampTolerance()(uint64)' --rpc-url $RPC
 cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
 cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
 cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
+cast call $STORE 'holds()(address)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 1
 cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
 ```
 
-The first two commands print the same address. The next four print 900, 3600, 1000 and 86400, and
-the last two print the same address. The launch log's first release writes checkpoints as
-`engine.checkpoint.v3` from its first one, so the launch vault posts only to the store.
+The first two commands print the same address. The next five print 900, 3600, 1000, 86400 and
+`$HOLDS`, and the last two print the same address. The launch log's first release writes
+checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
+store.
 
-From the launch, a withdrawal or claim pays once its checkpoint's window has passed. Withdrawals and
-distribution claims against checkpoints younger than a day share the cap. Nothing changes the terms
-after deployment.
+From the launch, a withdrawal or claim pays only against a settled checkpoint. A settled checkpoint
+is past its window, and no challenge holds it or an earlier checkpoint. Withdrawals and distribution
+claims against checkpoints younger than a day share the cap. Nothing changes the terms after
+deployment.
 
 Check the pairing that `setCustody` requires:
 
@@ -291,6 +301,10 @@ The first command prints `true`, and the second prints `$VAULT`. The vault's lis
 deployment, and only the timelock can add to it later. If the fault proof is at another address,
 deploy the launch vault, and the contracts that name it, again.
 
+Check the holds and the availability contract with the checks that
+[Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges)
+lists. If either is at another address, deploy the launch vault again.
+
 Check that the bond escrow names the launch vault and real
 USDC, with the checks that [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow)
 lists:
@@ -319,6 +333,15 @@ genesis initialises staking in `[genesis.staking]`, and it carries the alpha's s
 [genesis.carry]
 vault = "0x..."            # $ALPHA_VAULT
 file = "/data/carry.json"  # the carry file that step 9 writes
+```
+
+Name the availability contract and the trading server's publishing relayer, a funded account apart
+from the checkpoint and log-head relayers and the liveness caller:
+
+```toml
+[availability]
+contract = "0x..."         # $AVAILABILITY
+relayer = "0x..."          # the publishing relayer the checkpoint endpoint funds
 ```
 
 Set `[custody.evm.staking]`'s `deployment_block` to the block in which the registry deployed the
@@ -791,6 +814,15 @@ Before opening, check that the operator's watcher is running, as
 runs on a host apart from every trading server, and its config is published for others to run. It
 has followed the launch log from its first instruction. It has raised no `watch_root_mismatch`,
 `watch_head_mismatch`, `watch_head_forged` or `watch_replay_refused`.
+
+Check also that the publishing relayer, `availability.relayer`, is funded, as
+[Availability challenges](feed-and-custody-failures.md#availability-challenges) describes:
+
+```shell
+cast balance <relayer> --rpc-url <checkpoint endpoint> --ether
+```
+
+The command prints the relayer's balance in ether, which should cover a few ranges' publication.
 
 Remove the `frozen` file from the data disk of every launch member but the one that holds the turn,
 and restart each. Then do the same for the turn's trading server, which `/v1/operator` names. Until

@@ -124,9 +124,9 @@ impl Scenario {
         let governance =
             deploy(&provider, accounts[0], "TimelockController.sol/TimelockController.json", &governance_args).await;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
-        let (tolerance, _, cap, young) =
+        let (tolerance, _, cap, young, holds) =
             crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
-        let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young);
+        let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young, holds);
         let (signer_pq, pq_verifier) =
             crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
         let signer = Address::from(key.address());

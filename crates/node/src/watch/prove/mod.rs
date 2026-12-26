@@ -141,6 +141,11 @@ impl std::fmt::Display for ProgressUnsaved {
 impl std::error::Error for ProgressUnsaved {}
 
 impl Prover {
+    /// The account the proofs are submitted from.
+    pub(crate) fn address(&self) -> Address {
+        self.account.address
+    }
+
     /// The prover `cfg` sets up for the vault `vault` on chain `chain_id`, whose `LogHeads` is `log_heads`, whose log
     /// reads cover `range` blocks from `start_block`, with the progress `dir` holds, refusing a key file whose account
     /// is `refused`, a key of the deployment's.

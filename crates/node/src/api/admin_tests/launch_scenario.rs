@@ -115,6 +115,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
             int("vault", "challenge_window"),
             int("vault", "young_cap_bps"),
             int("vault", "young_for"),
+            Address::ZERO,
         ),
         Vec::<Address>::new(),
     )

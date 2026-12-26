@@ -26,7 +26,7 @@
 //!    posted against it, and the node's checkpoint worker reads the strike and refuses client requests at once.
 
 pub(in crate::custody::tests::election_scenario) mod artefacts;
-mod payout;
+pub(in crate::custody::tests::election_scenario) mod payout;
 mod stage;
 mod watched;
 

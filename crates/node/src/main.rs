@@ -136,6 +136,9 @@ enum Cmd {
         /// As `--archive-config`, for the `--carry-source` directory, whose log has a bucket prefix of its own.
         #[arg(long, requires = "carry_source")]
         carry_source_archive_config: Option<PathBuf>,
+        /// Ranges published on chain, as `engine watch` keeps them, which the log's commands at their seqs must match.
+        #[arg(long)]
+        published: Option<PathBuf>,
     },
     /// Build the carry file a new log's genesis takes MONKEY entitlements, awards and the total staked from, from a
     /// source log's published checkpoint, and print what it carries and its SHA-256.
@@ -172,10 +175,9 @@ enum Cmd {
         #[arg(long)]
         deposit: Option<u64>,
     },
-    /// Verify an attestation served by `/v1/attestation` against a release manifest: the quote's
-    /// certificate chain up to a pinned vendor root, the launch measurement, guest policy, and
-    /// reported TCB against the release, and the report data's binding of the enclave address and
-    /// a configuration the release lists. A mock quote never verifies.
+    /// Verify an attestation served by `/v1/attestation` against a release manifest: the quote's certificate chain up
+    /// to a pinned vendor root, the launch measurement, guest policy, and reported TCB against the release, and the
+    /// report data's binding of the enclave address and a configuration the release lists. A mock quote never verifies.
     VerifyAttestation {
         /// The attestation JSON `/v1/attestation` served, saved to a file.
         #[arg(short, long)]
@@ -200,10 +202,9 @@ enum Cmd {
         #[arg(long)]
         collateral: Option<String>,
     },
-    /// Verify a response a node served, saved with `curl -D <headers> -o <body>`: its
-    /// `X-Engine-Signature` and `X-Engine-Signature-PQ` over the request and its body, the challenge
-    /// sent, the node's time and log head, and the status and body, by the attested enclave address
-    /// and ML-DSA-65 key. Exits non-zero on any mismatch.
+    /// Verify a response a node served, saved with `curl -D <headers> -o <body>`: its `X-Engine-Signature` and
+    /// `X-Engine-Signature-PQ` over the request and its body, the challenge sent, the node's time and log head, and the
+    /// status and body, by the attested enclave address and ML-DSA-65 key. Exits non-zero on any mismatch.
     VerifyResponse {
         #[command(flatten)]
         answer: AnswerArgs,
@@ -225,11 +226,10 @@ enum Cmd {
         #[arg(long)]
         body: PathBuf,
     },
-    /// Verify a signed stream connection (`/v1/stream?signed=1&challenge=…`), saved one JSON frame a
-    /// line from its first: each frame in its place on the connection the request opened, under the
-    /// challenge sent, by the attested enclave address, and confirmed by an ML-DSA chain point within
-    /// its deadline. Exits non-zero at the first frame that fails, and names the frames after the last
-    /// point, which the saved connection leaves unconfirmed.
+    /// Verify a signed stream connection (`/v1/stream?signed=1&challenge=…`), saved one JSON frame a line from its
+    /// first: each frame in its place on the connection the request opened, under the challenge sent, by the attested
+    /// enclave address, and confirmed by an ML-DSA chain point within its deadline. Exits non-zero at the first frame
+    /// that fails, and names the frames after the last point, which the saved connection leaves unconfirmed.
     VerifyFrames {
         #[command(flatten)]
         answer: AnswerArgs,
@@ -255,9 +255,8 @@ enum Cmd {
     /// a node's attested enclave. The key comes from `--key-file`, or the `OPERATOR_KEY_FILE` or
     /// `OPERATOR_KEY` environment variable, never the command line.
     Admin(AdminArgs),
-    /// Watch Certificate Transparency logs for a certificate for the API's domain whose key no
-    /// verified attestation of the node names, and alert on it. Run it outside the enclave, on a
-    /// host independent of the node's.
+    /// Watch Certificate Transparency logs for a certificate for the API's domain whose key no verified attestation of
+    /// the node names, and alert on it. Run it outside the enclave, on a host independent of the node's.
     CtWatch(CtWatchArgs),
     /// Follow the operator's log, replay it, and page when a checkpoint the vault accepted does not match it.
     Watch(engine_node::watch::WatchArgs),
@@ -272,10 +271,9 @@ struct Cli {
 
 /// Dispatches the subcommand.
 /// Error cases:
-/// - the config cannot be loaded, an alert webhook variable is unset or invalid, or the node stops
-///   with an error
-/// - the log is missing or cannot be read, fails its manifest check or verification, or holds no
-///   command or no checkpoint, or none at the exit's seq
+/// - the config cannot be loaded, an alert webhook variable is unset or invalid, or the node stops with an error
+/// - the log is missing or cannot be read, fails its manifest check or verification, holds no command or no
+///   checkpoint, or none at the exit's seq, or holds a command other than a range published on chain
 /// - an attestation does not verify against its release
 /// - a saved response or stream connection does not verify against the attested signer
 /// - an admin command cannot be signed or submitted, or the engine rejects it
@@ -318,6 +316,7 @@ fn main() -> anyhow::Result<()> {
             carry_source,
             archive_config,
             carry_source_archive_config,
+            published,
         } => {
             init_logging("info")?;
             let workers = replay_workers.map_or_else(ReplayWorkers::available, ReplayWorkers::from);
@@ -400,6 +399,7 @@ fn main() -> anyhow::Result<()> {
                 log.path(),
                 source.as_ref().map(|source| source.path()),
             )?;
+            published.as_deref().map(|published| engine_node::check_published(log.path(), published)).transpose()?;
             if micro_steps {
                 engine_node::micro_steps::run(log.path(), witness)?;
             }

@@ -26,13 +26,14 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
-use crate::custody::{Observed, WatchReader};
+use crate::custody::{BlockRef, Observed, WatchReader};
 use crate::watch::chain::HeadVerdict;
 
 /// A posted head under its signer epoch: `(epoch, (seq, link))`.
 type EpochHead = (u64, (u64, B256));
 use crate::telemetry::{Telemetry, init_worker_telemetry};
 
+pub(crate) mod availability;
 mod bucket;
 mod chain;
 mod check;
@@ -126,6 +127,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let mut watcher = Watcher::open(cfg, chain).await?;
     loop {
         watcher.step().await?;
+        watcher.availability().await;
     }
 }
 
@@ -164,6 +166,10 @@ pub(crate) struct Watcher<'a, C> {
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
     /// The proofs of a watcher that proves (`[prove]`).
     prover: Option<prove::Prover>,
+    /// The availability challenges' published ranges and the watcher's own challenges, with `[availability]`.
+    availability: Option<availability::Watch>,
+    /// The agreed block the last poll read and its time.
+    observed: Option<(BlockRef, u64)>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -183,6 +189,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
+    /// - `[availability]`'s directory or its challenger's key file cannot be read, or the challenger shares `[prove]`'s
+    ///   account (`availability::apart`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
         Self::open_from(cfg, chain, None).await
     }
@@ -267,7 +275,24 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     .await?
             }
         };
+        let ranges = crate::availability::published::Ranges::default();
+        let availability = match &cfg.availability {
+            Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
+            None => None,
+        };
+        availability::apart(
+            prover.as_ref().map(prove::Prover::address),
+            availability.as_ref().and_then(availability::Watch::challenger),
+        )?;
+        let mut following = following;
+        if availability.is_some()
+            && let Some(follower) = following.follower()
+        {
+            follower.hold_to(ranges);
+        }
         let mut watcher = Self {
+            availability,
+            observed: Some((observed.at, observed.time)),
             cfg,
             chain,
             scan,
@@ -331,6 +356,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Ok(observed) => {
                 note_readable(&mut self.unreadable);
                 self.signer = observed.signer;
+                self.observed = Some((observed.at, observed.time));
                 // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
                 let posted: Vec<(u64, B256)> = self
                     .scan

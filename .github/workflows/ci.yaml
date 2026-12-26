@@ -558,6 +558,8 @@ jobs:
         run: ./scripts/dev-operator-faults.sh
       - name: Run the log watcher's proof dev scenario
         run: ./scripts/dev-watch-proves.sh
+      - name: Run the availability dev scenario
+        run: ./scripts/dev-availability.sh
       - name: Keep the scenario nodes' logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

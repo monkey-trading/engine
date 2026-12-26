@@ -481,7 +481,7 @@ impl Node {
 
 mod http;
 mod lifecycle;
-mod setup;
+pub(super) mod setup;
 pub(super) use setup::{carry_config, custody_section, earlier_signers, minter_schedule, scenario_config};
 
 /// Where the host of the node `key` signs for keeps the custody watcher's cursors and the checkpoint worker's

@@ -1992,6 +1992,11 @@ The vault rejects an early payment with `ChallengeWindowOpen(seq, payableFrom)`.
 payment past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`. Each error names the time
 from which the payment is made, and the payouts route gives both times for each authorisation.
 
+A challenge can also hold the payment. While a challenge holds the checkpoint or an earlier one, the
+vault rejects the payment with `CheckpointHeld(seq, held)`, which names the held checkpoint and no
+time. Anyone who cannot get the commands a checkpoint covers can challenge it, and the hold ends
+once the operator publishes those commands on chain.
+
 ### Requesting a withdrawal
 
 `POST /v1/withdrawals` takes `account`, `amount` and `auth`, and must be signed by the account's own
@@ -2161,7 +2166,7 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 
 | Field | Meaning |
 | --- | --- |
-| `seq`, `root` | The checkpoint the proof is against. It is the newest checkpoint past its challenge window when the server holds the account's proof there, and otherwise `accepted_seq`'s. |
+| `seq`, `root` | The checkpoint the proof is against. It is the newest settled checkpoint when the server holds the account's proof there, and otherwise `accepted_seq`'s. A settled checkpoint is past its challenge window, and no challenge holds it or an earlier checkpoint. |
 | `account` | The account. |
 | `entitled` | The cumulative amount at that checkpoint, in MONKEY base units or USDC base units. |
 | `siblings` | The sibling hashes from the root down to the account's leaf. |
@@ -2169,7 +2174,7 @@ distributions, which the vault's `claimDistribution` takes. Both answers have th
 | `newest_seq`, `newest_entitled` | The newest checkpoint, and the amount it holds. |
 | `claimable` | Whether the proof is against a checkpoint that the vault has recorded under the current signing key, so the vault accepts it from `payable_from`. |
 | `payable_from` | When the challenge window of the proof's checkpoint ends, in Unix seconds, while `claimable` is true. Otherwise it is `null`. For a proof at a checkpoint past its window, that time has already passed. |
-| `later` | Present when `accepted_seq` is newer than the proof's checkpoint and the server holds the account's proof there. It holds that `proof` and its own `payable_from`. The vault pays it from then, for the amount that it names. |
+| `later` | Present when `accepted_seq` is newer than the proof's checkpoint and the server holds the account's proof there. It holds that `proof` and its own `payable_from`. The vault pays it, for the amount that it names, once its checkpoint is settled: from `payable_from`, or later while a challenge holds that checkpoint or an earlier one. |
 
 The vault pays a distribution against the vault's checkpoint, and `MonkeyMinter` mints an emission
 against it. Each pays the amount that a proof holds, less what it has already paid or minted the
@@ -2177,19 +2182,20 @@ account. The minter counts what it minted across every vault it has followed. Th
 rejects, with `PastReleased`, a claim that would take the MONKEY it has minted past what the
 emission schedule has released by the block's time.
 
-Both reject a claim with `ChallengeWindowOpen` until its checkpoint's challenge window has passed.
+Both reject a claim with `ChallengeWindowOpen` until its checkpoint's challenge window has passed,
+and with `CheckpointHeld` while a challenge holds that checkpoint or an earlier one.
 The vault also rejects a distribution claim past the cap on payments against young checkpoints, with
 `YoungCheckpointCapReached`, as it does a withdrawal.
 
-When `claimable` is true, the proof is at the newest checkpoint past its window, which the vault
-pays now. The proof is at `accepted_seq` instead when no checkpoint is past its window. The proof is
-also at `accepted_seq` when the server holds no proof of the account at the newest checkpoint past
-its window. Its `entitled` can be below `newest_entitled`, and a later claim pays the rest. The
-`later` proof lets a client claim again once the challenge window of its checkpoint has passed.
+When `claimable` is true, the proof is at the newest settled checkpoint, which the vault pays now.
+The proof is at `accepted_seq` instead when no checkpoint is settled. The proof is also at
+`accepted_seq` when the server holds no proof of the account at the newest settled checkpoint. Its
+`entitled` can be below `newest_entitled`, and a later claim pays the rest. The `later` proof lets a
+client claim again once its checkpoint is settled.
 
 A distribution claim rejected past the cap pays with the same proof from the `uncappedFrom` that its
-rejection names, so the client should keep that proof. Once a later checkpoint passes its window,
-the server answers with a proof at that one.
+rejection names, so the client should keep that proof. Once a later checkpoint is settled, the
+server answers with a proof at that one.
 
 When `claimable` is false, the proof is at the newest checkpoint, which the vault has not recorded
 yet. The client then asks again later rather than keeping the proof. The server keeps proofs for the
@@ -2199,7 +2205,8 @@ first checkpoint after it was allocated a share.
 ### The exit
 
 If the enclave stops posting checkpoints for long enough, anyone can start the vault's exit. The
-exit pays each account what it is owed, as shown by the latest checkpoint past its challenge window.
+exit pays each account what it is owed, as shown by the latest settled checkpoint. A checkpoint is
+settled once its challenge window has passed and no challenge holds it or an earlier checkpoint.
 `GET /v1/accounts/{address}/exit` returns every proof the account needs for the exit, against the
 state root of the exit's checkpoint:
 
@@ -2231,7 +2238,7 @@ at that address. Anyone may then call the clone's `sweep(token)`, which pays its
 the token to the owner.
 
 The proofs serve the exit when the exit takes the proof's `seq`. The exit takes the latest
-checkpoint whose challenge window has passed when the exit starts. Before the exit, the checkpoint
+checkpoint that is settled when the exit starts. Before the exit, the checkpoint
 store's `latestPastWindow()` gives that checkpoint, and after it the vault's `exitSeq()` does.
 
 The route proves at that checkpoint. Once the exit has started, that is the vault's `exitSeq()`.

@@ -153,6 +153,16 @@ impl Points {
         }
     }
 
+    /// The seq of the latest point, if any.
+    pub(crate) fn latest(&self) -> Option<u64> {
+        self.points.last_key_value().map(|(seq, _)| *seq)
+    }
+
+    /// How many of the points the walk holds lie at seqs from `low` through `high`.
+    pub(crate) fn count_between(&self, low: u64, high: u64) -> usize {
+        self.points.range(low..=high).count()
+    }
+
     /// Keeps the prefix after the command at `seq` as one a later checkpoint may need for a parent that is no point:
     /// not a point, so no counter starts again and no root changes.
     pub(crate) fn keep(&mut self, seq: u64, prefix: B256) {

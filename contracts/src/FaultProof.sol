@@ -27,12 +27,12 @@ import {Vault} from "./Vault.sol";
 /// cuts its operator share by a haircut that decays back to nothing. Each assignment is proven once, so one
 /// rollback's many conflicting seqs restart the haircut once, not once per seq.
 /// @notice `strike` takes two artefacts of one signer epoch that cannot both be true and strikes the epoch through
-/// the vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints inside their challenge window
-/// are refused with every later one, the latest moves back, and when the key is the vault's current signer, or the
-/// strike refused any checkpoint, the vault retires its signer, withdrawals and claims pause, and the schedule
-/// promotes the next member at once. The artefacts are a signed `engine.checkpoint.v3` checkpoint, posted to the
-/// vault or not, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2` command seal, every
-/// field a strike reads signed. Two of them at one seq conflict when they name a
+/// the vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints that are not settled, inside their
+/// challenge window or held, are refused with every later one, the latest moves back, and when the key is the vault's
+/// current signer, or the strike refused any checkpoint, the vault retires its signer, withdrawals and claims pause,
+/// and the schedule promotes the next member at once. The artefacts are a signed `engine.checkpoint.v3` checkpoint,
+/// posted to the vault or not, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2` command
+/// seal, every field a strike reads signed. Two of them at one seq conflict when they name a
 /// different state root, a different command prefix (a checkpoint's prefix and a head's link) or a different seal
 /// link; a seal is never compared with a prefix. Checkpoints and heads carry both halves of the epoch's signature,
 /// each checked; a seal carries ECDSA alone.

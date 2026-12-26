@@ -17,7 +17,10 @@ pub(crate) mod command_seal;
 pub use command_seal::CommandSeal;
 mod checked;
 mod commitment;
-pub(crate) use commitment::{PrefixRing, command_digest, command_identity, extend_command_prefix, same_command};
+pub(crate) use commitment::{
+    COMMAND_CHUNK, PrefixRing, canonical_entry, command_digest, command_identity, extend_command_prefix,
+    identity_of_bytes, same_command,
+};
 mod encoded;
 pub(crate) use encoded::{EncodedCommand, encode_events};
 pub(crate) mod journal;

@@ -348,20 +348,23 @@ Use this procedure when the trading server is down and cannot be restored. Use i
 is lost beyond the timelock's reach, or when the operator cannot be replaced in time. Use it also
 when `vault_exit_started` fires.
 
-The vault's own safety net is the exit against the latest checkpoint whose challenge window has
-passed. The owner must decide to let it run, because the exit is permanent. It ends signed
-withdrawals, checkpoints and distribution claims for good.
+The vault's own safety net is the exit against the latest settled checkpoint. The owner must
+decide to let it run, because the exit is permanent. It ends signed withdrawals, checkpoints and
+distribution claims for good.
 
 1. Work out the deadline. Anyone may start the exit `exitPeriod()`, 14 days at launch, after the
-   posting of the latest checkpoint whose challenge window has passed. The checkpoint store's
-   `latestPastWindow()` gives that checkpoint and, as its last value, its posting time, so the
-   deadline is that value plus `exitPeriod()`:
+   posting of the latest checkpoint whose challenge window has passed, whether or not a challenge
+   holds it. The checkpoint store's `exitDueAt(exitPeriod)` gives that deadline in seconds since
+   the Unix epoch:
 
    ```shell
    STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
-   cast call $STORE 'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC
-   cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC
+   PERIOD=$(cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC | cut -d' ' -f1)
+   cast call $STORE 'exitDueAt(uint64)(uint256)' "$PERIOD" --rpc-url $RPC
    ```
+
+   The exit then takes the latest settled checkpoint, which `latestPastWindow()` gives. A settled
+   checkpoint is past its window, and no challenge holds it or any checkpoint before it.
 
    **A checkpoint holds the exit off only once its challenge window has passed.** A checkpoint
    can be posted less than the window, 60 minutes at launch, before the deadline. It then leaves the
@@ -543,8 +546,8 @@ nothing and pauses nothing.
    [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
 6. **Recover with a new log, when the strike left no checkpoint.** A strike can leave the vault no
-   checkpoint. This happens when every checkpoint that the vault held was inside its challenge
-   window, as in the first hour after launch. Check whether the vault holds one:
+   checkpoint. This happens when no checkpoint that the vault held was settled, as in the first hour
+   after launch. Check whether the vault holds one:
 
    ```shell
    cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC
@@ -573,16 +576,16 @@ nothing and pauses nothing.
    [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
    Tell users that the trades made before the strike are lost. No payment was made against them,
-   because every checkpoint was inside its window.
+   because no checkpoint was settled.
 
 7. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints
-   stay paused until a checkpoint of a later signer epoch has passed its challenge window, 60
-   minutes at launch. Nothing else lifts the pause.
+   stay paused until a checkpoint of a later signer epoch is settled. A settled checkpoint is past
+   its challenge window, 60 minutes at launch, and no challenge holds it or an earlier checkpoint.
+   Nothing else lifts the pause.
 
    The trading server reissues the unpaid withdrawal authorisations under the new epoch, and a nonce
    that was paid before the strike stays paid. A strike never moves the vault back past a checkpoint
-   that a payment has proved against. Payments prove only against checkpoints whose window has
-   passed.
+   that a payment has proved against. Payments prove only against settled checkpoints.
 
    ```shell
    cast call $STORE 'strikePaused()(bool)' --rpc-url $RPC
