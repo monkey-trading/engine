@@ -51,6 +51,7 @@ struct Taken {
     input: Bytes,
     raw: Bytes,
     max_fee: u128,
+    gas: u64,
     /// Whether a provider took it, so it waits in the mempool until its nonce is the next.
     accepted: bool,
 }

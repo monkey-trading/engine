@@ -110,6 +110,7 @@ impl WatchChain for Fake {
             input: tx.input.clone(),
             raw: raw.clone(),
             max_fee: tx.max_fee_per_gas,
+            gas: tx.gas_limit,
             accepted: !*self.refuses.lock().unwrap(),
         };
         self.taken.lock().unwrap().push(taken.clone());

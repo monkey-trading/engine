@@ -410,3 +410,17 @@ async fn a_paying_strike_that_reverts_while_the_reward_is_unclaimed_is_set_aside
     assert!(held.proof.is_none() && !held.tried.contains(&pair_id(&forged, &head)), "set aside, not passed over");
     assert!(prover.failed_pairs.contains_key(&pair_id(&forged, &head)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_strike_signed_with_no_agreed_estimate_takes_the_gas_floor_that_leaves_room_for_a_promotion_and_a_data_charge()
+ {
+    let chain = Fake::default();
+    *chain.no_estimate.lock().unwrap() = true;
+    let mut prover = prover(&scratch_dir("watch-prove-gas-floor"));
+    let (forged, seal) = (checkpoint(2, 10, 9), seal(2, 10, 1));
+    prover.consider(&chain, &chain.now(), (2, 10), &[forged.clone(), seal.clone()]).await.unwrap();
+    prover.advance(&chain, &chain.now()).await.unwrap();
+    let sent = chain.sent();
+    let strike = sent.iter().find(|tx| strikeCall::abi_decode(&tx.input).is_ok()).expect("the strike is sent");
+    assert!(strike.gas >= 18_000_000, "the floor keeps the promotion's 6M and room for a data charge: {}", strike.gas);
+}

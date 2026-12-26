@@ -5578,13 +5578,15 @@ Known limits:
 - An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
   person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
   signing key.
-- A checkpoint over commands that nobody serves gives the watcher no conflict by itself. Unless a
-  head of the same signer epoch names another command prefix at that sequence number, such a
-  checkpoint is left to an availability challenge.
+- A checkpoint over commands that nobody serves gives the watcher no conflict by itself. The watcher
+  needs another artefact of the same signer epoch that conflicts with it at that sequence number,
+  such as a head, a checkpoint entry or a seal. Without one, the checkpoint is left to an
+  availability challenge.
 - A false root over the true history, signed once, conflicts with no other artefact. As
   [Fault proofs](#fault-proofs) describes, it is left to a replay dispute.
-- For proofs, the watcher holds the newest 4,096 signed heads in memory, and reads that many back
-  from disk at a start. It proves nothing with an older head, although it keeps every head on disk.
+- The watcher looks for new conflicts among the newest 4,096 signed heads, which it holds in memory
+  and reads back from disk at a start. It finds none with an older head, although it keeps every
+  head on disk. A pair that it has already taken keeps its artefacts, whatever the memory holds.
 - A strike invalidates a false checkpoint only while that checkpoint is inside its challenge window,
   as [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. Once that
   window has passed, withdrawals and claims proven against the checkpoint can pay, and a strike no
