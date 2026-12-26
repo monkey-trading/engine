@@ -131,9 +131,9 @@ the launch parameters is above 13 bps, and every ceiling is at least 13. At a ce
 though, flooring the adjustment to the exact limit trims the engine's upward-rounding unit. Closing
 a position at launch then costs one raw unit less than it does without the floor.
 
-The cost, against the rejection in choice 2, is that a signed `SetParams` that would raise a charge
-for closing above a ceiling is accepted, not rejected as `admin_rejected`. The trader pays the
-ceiling, and the fill records the charge actually paid.
+The clamp has a cost. A signed `SetParams` that would raise a charge for closing above a ceiling is
+accepted. Choice 2's alternative would reject it as `admin_rejected`. The trader pays the ceiling,
+and the fill records the charge actually paid.
 
 If the owner wants the rejection, the rejection is sound. The registry still matters for reversing
 trades. The study priced a grid of reversing trades for each market, with 6 position sizes and 4

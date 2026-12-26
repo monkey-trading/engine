@@ -230,10 +230,10 @@ options' bounds are on their smile's ATM level. The bounds are these:
 - a staleness limit on the age of the quoted level. Past it, a quote on the stored level may differ
   by more than a cent from a quote on the level that the volatility index now gives.
 
-The lowest and highest quoted levels come from an hourly bet's ratio at the quietest and the
-busiest hour's factors. A daily or weekly bet's ratio lies between those two. The largest ratio is
-an hourly bet's ratio at the busiest hour, from 14:00 to 15:00 UTC. That ratio is 0.85 for BTC and
-0.92 for ETH.
+The smallest ratio is an hourly bet's ratio at the quietest hour's factor, and the largest is its
+ratio at the busiest hour's factor. The lowest and highest quoted levels come from those two ratios.
+A daily or weekly bet's ratio lies between the smallest and the largest ratio. The busiest hour is
+from 14:00 to 15:00 UTC, where the largest ratio is 0.85 for BTC and 0.92 for ETH.
 
 At a strike one deviation out, a bet's price changes by at most 0.242 times the relative change of
 the quoted level. A one-cent change in the price therefore takes a 4.1% change in the level.
@@ -554,8 +554,12 @@ equal share of the budget. The caps scale together until the day's loss of both 
   binaries' own, and the options' loss comes on top of it.**
 
 The base flow is the study's default mix among the eight flows. Each of the other seven changes one
-of its properties (`results/binary_cases.csv`). Those properties are how hard clients lean, their
-habit of buying the cheaper side, how much they favour near strikes, and the number of trades.
+of these properties of it (`results/binary_cases.csv`):
+
+- how hard clients lean;
+- their habit of buying the cheaper side;
+- how much they favour near strikes;
+- the number of trades.
 
 At the proposed caps and the base flow, the day's result for both markets, as a share of NAV, is
 this:
