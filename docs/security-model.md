@@ -103,7 +103,9 @@ This page uses these terms:
 
 A log written under an earlier protocol version replays under that version's rules. Where a limit
 applies only to such a log, it says so, and the
-[version list](../crates/core/src/protocol/versions.rs) describes each version.
+[version list](../crates/core/src/protocol/versions.rs) describes each version. A log moves to a
+later protocol version through an activation, a command in the log after which the later version's
+rules apply.
 
 ## Signed requests and answers
 
@@ -866,7 +868,7 @@ Some records have leaves of their own, so that the remaining-state leaf and an a
 reversed-deposit leaf stay bounded however many records the mirrors and listings add. These records
 have their own leaves:
 
-- the waiting elections, the rotation sets, the turn assignments and the refused turns;
+- the waiting elections, the rotation sets, the turn assignments and the rejected turns;
 - each penalised member's fault record, and each account's time in office;
 - the frozen binary models and launch terms;
 - each market's pending listing notice, launch bands and proposed listing;
@@ -2211,28 +2213,41 @@ Known limits:
 
 ## Replay disputes
 
+No dispute contract or prover runs a replay dispute. The engine's code makes the checks that one
+step of such a dispute needs.
+
 A replay dispute settles a checkpoint whose root the published commands do not produce. The two
 sides narrow their disagreement to one command, and then to one step inside that command. A
 zero-knowledge proof then decides that step. This section describes what a step needs from the
 state, and why a step proven from part of the state reaches the same result as the whole state.
 
 Each command runs as a fixed sequence of steps. A step starts from a claim and ends at the next
-claim. A claim is a state root together with a hash of everything else that the command has kept
-so far. A proof of one step cannot carry the whole state, so it carries a witness instead. The
-witness is the part of the state that the step reads, together with a proof of each part against
-the claim's root.
+claim. A claim is a state root together with the continuation, a hash of everything else that the
+command has kept so far. A proof of one step cannot carry the whole state, so it carries a witness
+instead. The witness is the part of the state that the step reads, together with a proof of each
+part against the claim's root.
 
-The state is held in a tree. Each leaf of the tree holds one entry of the state, such as an
-account, a position or a market. The state root is a single hash of every leaf. A proof that a leaf
-is in the tree, or that no leaf sits at a key, is therefore checked against the root alone.
+The state is held in a tree. Each leaf of the tree holds one entry of the state, such as an account,
+a position or a market. The state root is a single hash of every leaf. A proof that a leaf is in the
+tree, or that no leaf sits at a key, is therefore checked against the root alone.
+
+A hash commits to the data that it covers, because any change to that data changes the hash. A claim
+therefore commits to its state root and to everything else that the command has kept. The state root
+commits to every leaf.
 
 ### What a witness gives
 
-Once the dispute has narrowed to one step, each side posts a list of the account addresses that
-the step reads. A list also names any other key that the step reads at the head of a queue, such
-as the next withdrawal request. The witness gives the state of the union of the two lists. A side
-whose list is true needs nothing from the other side, because adding genuine addresses to a list
-does not change the step's result. The side whose claim matches the step's result wins.
+Once the dispute has narrowed to one step, each side posts a list of the account addresses that the
+step reads. A list also names any other key that the step reads at the head of a queue, such as the
+next withdrawal request. The witness gives the state of the union of the two lists.
+
+A list is honest when it names every address and key that the step reads. An entry is genuine when
+the witness proves it against the claim's root, as present or as absent. Adding genuine addresses to
+an honest list does not change the step's result. A side whose list is honest therefore needs
+nothing from the other side.
+
+Each side also states the claim at which it says the step ends. The side whose claim matches the
+step's result wins.
 
 For each address in the union, the witness gives the following:
 
@@ -2242,30 +2257,37 @@ For each address in the union, the witness gives the following:
 - Every leaf keyed by the address, each given or proven absent. These leaves hold the account, its
   request nonce, its emission and distribution entries, its stake and its session keys. They also
   hold its toxicity score, volume book, eligibility, reversed deposits, sub-account link, senior
-  notes and counts.
-- Every position of the account, with the position's opening time and its take-profit and
-  stop-loss levels. The account leaf counts the positions.
-- Every resting order, pending markout and bet holding of the account. A pending markout is a fill
-  that waits to be measured against the index for the toxicity score. A leaf of its own, keyed by
-  the address, counts the three, and the witness must give as many of each as that leaf counts.
+  notes and count leaf.
+- Every position of the account, with the position's opening time and its take-profit and stop-loss
+  levels. The account leaf counts the positions.
+- Every working order, pending markout and binary-option bet of the account. A pending markout is a
+  fill that waits to be measured against the index for the toxicity score. The account's count leaf
+  records how many of each the account has. The witness must give as many of each as the count leaf
+  records.
 
 The witness also gives every listed market's leaf and the history that sets its markout spread,
 because every step reads them. It also gives the leaf of the remaining state, which holds the state
 that no other leaf holds. That leaf names every listed market and holds the size of each set that a
 step counts or tests for emptiness.
 
-Some records of the operators, the votes and the binary markets have leaves of their own. These
-are the waiting elections, rotation sets, turn assignments, refused turns, penalised members, time
-in office, frozen binary models, binary launch terms, market bounds and pending governance changes.
-The witness gives every one of these records, and the remaining-state leaf holds how many there
-are, so a witness that leaves one out does not match the root.
+Some records of the operators, the votes and the binary markets have leaves of their own:
 
-A step refuses two records under one key. One leaf would stand for both, so a copy could take the
-place of a record that the witness left out.
+- the waiting elections, the rotation sets, the turn assignments and the rejected turns;
+- each penalised member's fault record, and each account's time in office;
+- the frozen binary models and the binary launch terms;
+- the market bounds and the pending governance changes.
+
+The witness gives every one of these records. The remaining-state leaf holds how many there are, so
+a witness that leaves one out does not match the root.
+
+A step rejects a witness that gives two of these records under one key. The root covers only one
+leaf at each key, but both records would count towards the number that the remaining-state leaf
+commits to. The extra record could then take the place of a different record that the witness left
+out.
 
 Each market's leaf counts the accounts that hold a position in the market. For a binary strike, it
-counts the accounts that hold the strike's contracts. A step that holds only some members of a set
-reads the set's size from one of these leaves.
+counts the accounts that hold the strike's contracts. A witness gives only the holders that the
+lists name, so a step that needs a market's number of holders reads it from the market's leaf.
 
 Every pending corporate action is in every witness. Each holder that an action captures has a leaf
 of its own. The action's leaf counts them. A dividend pays its holders one at a time. A step that
@@ -2284,29 +2306,44 @@ stops that the peaks cover.
 The second is the pending markouts of accounts that no list names. If a step reads an entry that the
 witness left out, the step ends without a result.
 
-The witness proves each part against the claim's root with the part of the state tree on the
-paths to its keys. A subtree off those paths that holds two or more leaves is given by its two
-children's hashes. A subtree that holds a single leaf is given as that leaf. A leaf hashes
-differently from a branch, so a witness cannot pass off a leaf as a whole subtree. Removing a
-neighbouring leaf moves the remaining leaf up exactly as the whole tree would.
+The witness proves each part against the claim's root. It gives the part of the state tree on the
+paths from the root to each key that the step reads or writes. It gives each subtree off those paths
+in one of three forms:
 
-Every entry that a witness gives must be bound by a leaf in the root. A position and a bet holding
-share one kind of leaf, and the account leaf counts them together. A step therefore refuses a
+- An empty subtree is given as empty.
+- A subtree that holds two or more leaves is given by its two children's hashes.
+- A subtree that holds a single leaf is given as that leaf.
+
+When a step removes a leaf, the tree removes any branch left with a single leaf under it, and that
+leaf moves up. The witness gives a single-leaf subtree as its leaf, so the step moves the leaf up as
+the whole tree would. A leaf hashes differently from a branch, so a witness cannot give a single
+leaf as a pair of children's hashes.
+
+Every entry that a witness gives must be covered by a leaf under the root. A position and a bet
+share one kind of leaf, and the account leaf counts them together. A step therefore rejects a
 position at a binary market or at the senior notes' market, and a bet at any other market.
 
-A step also refuses levels or an opening time for a market in which the account holds no position.
-It refuses levels in a form whose leaf would leave a field out or would hash the same as another
-form, such as a trailing stop marked as guaranteed. It also refuses two entries that would write the
-same leaf. Waiting elections must be in the order of their epochs, because their leaves do not
-record their order.
+A step also rejects levels or an opening time for a market in which the account holds no position.
+It rejects levels in a form whose leaf would leave a field out or would hash the same as another
+form, such as a trailing stop marked as guaranteed. It also rejects two entries that would write the
+same leaf. Waiting elections must be in the order of their election periods, because their leaves do
+not record their order.
 
 ### How each kind of leaf is read
 
-Every kind of leaf is classed by how commands read it. The step checks each read it makes against
-the classes of the kind of leaf it reads. One test runs every reference log and every mass event,
-and it fails on any read that no class allows. A second test fails on any kind of leaf that has no
-class. A walk visits the members of a set one at a time, in the order of their keys, from a cursor
-that the claim commits.
+A step can read leaves in five ways: by key, by visiting a set's members in order, by a set's size,
+and at a set's first or last member. Every kind of leaf has one or more classes, and each class
+allows some of these ways. The table below gives what each class requires of a witness. The step
+checks each read that it makes against the classes of the kind of leaf that it reads.
+
+The repository keeps a reference log for each protocol version, a fixed log that the tests replay to
+its roots. A mass event is a command that acts on every holder of a market or on every account, such
+as a weekend close-out or a dividend. One test runs every reference log and every mass event, and
+fails on any read that the leaf's classes do not allow. A second test fails on any kind of leaf that
+has no class.
+
+A walk visits the members of a set one at a time, in the order of their keys. The walk's cursor is
+the key of the last member that it visited, and the claim commits to the cursor.
 
 The engine leaves one check out of its record of reads. An order of several legs checks the pending
 markouts that its legs matched. Those markouts belong to the account that placed the order. The
@@ -2319,181 +2356,240 @@ witness gives all of that account's pending markouts once the step reads the acc
 | Keyed by a market | every listed market's leaves | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
-| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, resting orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders |
+| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders |
 | Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
-| Scan | every member | receipts and staking references, as the custody activations scan them |
+| Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
+
+The exit terms are the leaf that holds the deposit totals that the vault's exit checks, such as the
+principal of pending and held deposits.
 
 ### Why a superset gives the same result
 
-A step proven from the union of the lists is correct when every genuine superset of what the step
-reads gives the same result. Each such superset must include every member of each family it
-touches. The argument differs by the kind of step.
+A genuine superset of what a step reads is a larger set of genuine entries, which includes every
+member of each family that the superset touches. A step proven from the union of the lists is
+correct when every genuine superset gives the same result as what the step reads. The argument
+differs by the kind of step.
 
-- **Reading the command, streaming its events and halting.** These steps read no state except what
-  the check of the claim's continuation reads. The continuation is the part of the claim beside the
-  state root. The honest list names whatever that check reads.
-- **A command's own work, run as one step.** This covers placing or cancelling an order, an operator
-  instruction and every other command that changes no custody state, apart from the walks that the
-  bullets below describe. It also covers the parts of a command that run as one step. These are the
-  session refresh, and the rollovers of a log under protocol versions up to V22.
+Three kinds of step read no state except what the check of the claim's continuation reads. They are
+reading the command, streaming its events and halting. The honest list names whatever that check
+reads. Each other kind of step has a subsection below.
 
-  The step selects the accounts it acts on from indexes that it rebuilds from the accounts the
-  witness gives. For example, it selects the resting orders that a price triggers, the levels that
-  the price fires and the accounts below their close-out level. Each of these tests depends only on
-  the account's own entries, its family's entries and the market's state.
+#### A command's own work
 
-  An account that the honest list leaves out is therefore one that the test does not select, and
-  adding it to the witness leaves it unselected. The honest list names every account that the step
-  reads by address, and every member of each set that the step reads whole.
+This kind covers placing or cancelling an order, an operator instruction and every other command
+that changes no custody state, apart from the walks that the subsections below describe. It also
+covers two parts of a command that run as one step:
 
-  A few of these steps also test an index for emptiness or size without acting on its members.
-  Whether a market holds positions decides how an operator may change the market's price rules,
-  benchmark, calendar, futures contracts or quote currency. That test reads the count in the
-  market's leaf.
+- the session refresh, which brings each market's trading session up to the command's timestamp;
+- the rollovers of a log under protocol versions up to V22.
 
-  Whether a market holds any take-profit or stop-loss levels decides whether a price first brings
-  the market's stress level up to date. That test reads the account of the market's first holder of
-  levels. The honest list therefore names a holder, and the index that the union rebuilds holds at
-  least one.
-- **Prices, fills and close-outs.** A price command walks the guaranteed stops, working orders and
-  take-profit and stop-loss levels that the price reaches. It then walks the accounts below their
-  close-out level. Each step of a walk takes the next member after the walk's cursor. It finds that
-  member in an index that the step rebuilds from the accounts that the witness gives.
+The step selects the accounts it acts on from indexes that it rebuilds from the accounts the witness
+gives. For example, it selects the working orders that a price triggers, the levels that the price
+fires and the accounts below their close-out level. Each of these tests depends only on the
+account's own entries, its family's entries and the market's state.
 
-  Whether an account is a member depends only on its own entries, its family's entries and the
-  market's state. The argument for closing a staking period therefore applies. A close-out check
-  visits every holder of the market, and tests one account per step. Its order therefore does not
-  depend on the index of close-out levels that the engine keeps when it applies a command whole.
+An account that the honest list leaves out is therefore one that the test does not select. Adding
+that account to the witness leaves it unselected. The honest list names every account that the step
+reads by address, and every member of each set that the step reads whole.
 
-  Within one account's close-out, each step closes one position or offset group, or sells back one
-  bet. The step reads no other account. A fill that matches earlier fills of its account for the
-  toxicity score takes one of the account's pending markouts per step, and the witness gives all of
-  them.
+A few of these steps test an index for emptiness or size without acting on its members. Whether a
+market holds positions decides how an operator may change the market's price rules, benchmark,
+calendar, futures contracts or quote currency. That test reads the count in the market's leaf.
 
-  An order of several legs keeps what its legs change in the claim until every leg has filled. It
-  then writes those changes to the state, one part per step.
-- **The corporate timeline and the rollovers.** The timeline looks for the next date on which a
-  corporate action or a rollover falls due. Each of its steps reads the next pending action, in the
-  order of their identifiers. It also reads the first action that it has found due, to check that
-  date. Every pending action is in every witness, so the next action is the same. At that date, each
-  step takes one action that falls due there.
+Before a price command fires a market's take-profit and stop-loss levels, it brings the market's
+stress level up to date. It does so only if some account holds levels in the market. The step tests
+this by reading the account that comes first in the market's index of level holders. The honest list
+therefore names that account, so the index that the union rebuilds holds at least one holder.
 
-  A capture records one holder's quantity per step. It takes the holders from an index that the step
-  rebuilds from the accounts that the witness gives, as a close-out check does. It reads how many
-  holders the market has from the market's leaf.
+#### Prices, fills and close-outs
 
-  A dividend checks every holder's payment and the running total, one holder per step, before it
-  pays anyone. It then pays one holder per step. A split checks every holder, every owner of a
-  working order and every pending markout, one per step, before it changes anything. It then scales
-  them, one per step. It reads each markout's account by address, so the witness gives the markout.
+A price command walks the guaranteed stops, working orders and take-profit and stop-loss levels that
+the price reaches. It then walks the accounts below their close-out level. Each step of a walk takes
+the next member after the walk's cursor. It finds that member in an index that the step rebuilds
+from the accounts that the witness gives.
 
-  A dividend's checks take the next holder after the cursor that the claim records. Its payments
-  take the first holder left, because each holder is removed as it is taken. The removal of an
-  action's holders also takes the first holder left. The honest list names that holder.
+Whether an account is a member depends only on its own entries, its family's entries and the
+market's state. The argument for closing a staking period, below, therefore applies. A close-out
+check visits every holder of the market, and tests one account per step. Its order therefore does
+not depend on the index of close-out levels that the engine keeps when it applies a command whole.
 
-  Every holder that the witness gives is proven present, so the union yields the same holder. When
-  no holder is left, the honest list names none, and no genuine holder remains.
+Within one account's close-out, each step closes one position or offset group, or sells back one
+bet. The step reads no other account. A fill that matches earlier fills of its account for the
+toxicity score takes one of the account's pending markouts per step, and the witness gives all of
+them.
 
-  The close-outs at the start of a weekend gap test one account per step, as a close-out check does.
-  A rollover charges one account per step. The claim keeps the roots of the complete subtrees over
-  the charges so far. Each charge extends them, and the last charge gives the root over all of them.
-- **The checks after fills and the markout pass.** The claim holds the accounts that a command's
-  fills touched. Each step reads one of them by address, and checks it. The markout pass takes one
-  markout per step from the head of the queue. It returns those that must still wait, one per step.
-  The queue runs without a gap, so the step reads it at its ends or by position, and needs no list.
-- **The emission close's weighing pass.** Each step weighs one account, the one with the least
-  address that still has a period result. The honest list names that account, and the witness
-  proves that no listed address below it has a period result. The union therefore yields the same
-  account, and the number of accounts left comes from the committed size.
-- **The emission close's allocation pass.** Each step takes one account, at its place in the list
-  of weights that the claim commits, and reads it by address. No other account is read.
-- **The stress refresh.** Each step refreshes one market. Every market is in every witness, so the
-  next market is the same.
-- **Withdrawal approvals.** Each step takes the request at the head of the withdrawal queue. The
-  honest list names that request's key, and the witness proves that no listed key below it exists,
-  so the union yields the same request. The step reads the request's account by address.
-- **Note payments.** Each step takes the redemption at the head of the senior notes' queue. The
-  queue runs without a gap up to the ticket before the next one, and the remaining-state leaf
-  commits its size. The step therefore reads the head by its ticket and needs no list. It reads the
-  holder's account by address.
-- **Closing a staking period and accruing the senior notes' coupon.** Each of these walks takes the
-  next account after a cursor that the claim commits. The step reads that account by address. The
-  honest list names it.
+An order of several legs keeps what its legs change in the claim until every leg has filled. It then
+writes those changes to the state, one part per step.
 
-  Closing a staking period first walks every account. That walk adds up what the house would bear if
-  every deposit that is not yet final were reversed. Closing the period distributes none of that
-  amount. Closing the period then walks the stakers.
+#### The corporate timeline and the rollovers
 
-  Accruing the coupon walks the holders of senior notes. It runs when a staking period ends, and
-  before a vote's change of the notes' terms takes effect.
+The timeline looks for the next date on which a corporate action or a rollover falls due. Each of
+its steps reads the next pending action, in the order of their identifiers. It also reads the first
+action that it has found due, to check that date. Every pending action is in every witness, so the
+next action is the same. At that date, each step takes one action that falls due there.
 
-  Every member that the witness gives is proven present, so none of them lies between the cursor and
-  the true next member. The union therefore yields the same member. When no member is left, no
-  genuine member lies after the cursor. The totals that a walk adds up are part of the claim.
+A capture records one holder's quantity per step. It takes the holders from an index that the step
+rebuilds from the accounts that the witness gives, as a close-out check does. It reads how many
+holders the market has from the market's leaf.
 
-  Closing a staking period pays the awards before the stakers. Each step reads one award by its id.
-  The award ids run from 0 without a gap. The remaining-state leaf commits how many awards there
-  are. The step therefore needs no list of award ids.
+A dividend checks every holder's payment and the running total before it pays anyone. It checks one
+holder per step, and then pays one holder per step.
 
-  A step that pays an award credits the recipient's distribution, which it reads by address. The
-  honest list for that step names the recipient.
-- **Approving an award.** Each award names a published security advisory by its identifier. An
-  advisory can be awarded only once. A vote that approves an award first compares its advisory with
-  the advisory of each earlier award. Each step compares one earlier award, which it reads by its
-  id. The engine rejects the approval when the advisories match. As when a staking period closes,
-  the committed count of awards means that the step needs no list of award ids.
-- **Binary settlement.** Each step pays the next holder of a strike after a cursor that the claim
-  commits, from an index that the step rebuilds from the accounts the witness gives. The argument
-  for closing a staking period therefore applies.
+A split checks every holder, every owner of a working order and every pending markout before it
+changes anything. It checks one of them per step. It then scales the holders' positions, the working
+orders and the pending markouts, one per step. It reads each markout's account by address, so the
+witness gives the markout.
 
-  The step reports how many holders of the strike it leaves unpaid, and keeps the strike listed
-  until none is left, from the count in the market's leaf. Later steps settle the debts of the
-  holders paid, from a list that the claim commits.
+A dividend's checks take the next holder after the cursor that the claim records. Its payments take
+the first holder left, because each holder is removed as it is taken. The removal of an action's
+holders also takes the first holder left. The honest list names that holder.
 
-  A holder may then owe and hold no position. The engine tries to sell back each of the holder's
-  other bets, one bet a step. Each bet is the holder's own entry, which the witness gives in full.
-  Once the holder holds no bet, a last step writes off what the holder still owes.
+Every holder that the witness gives is proven present, so the union yields the same holder. When no
+holder is left, the honest list names none, and no genuine holder remains.
 
-  A bet that cannot be sold, such as one past its cut-off, waits for its strike to settle. A winning
-  bet pays its payout, and a bet whose expiry is void refunds what the holder paid. Either amount
-  reduces the debt before the holder keeps any of it. A losing bet pays nothing.
-- **Splitting corporate snapshots.** An activation can find holders captured into an action's own
-  leaf. It moves each holder into a leaf of its own, one holder per step. It takes the actions in
-  the order of their identifiers, and each action's holders in the order of their addresses. The
-  action's leaf holds the holders still to move. Every witness gives every pending action, so such a
-  step reads nothing that a list must name.
+The close-outs at the start of a weekend gap test one account per step, as a close-out check does. A
+rollover charges one account per step. The claim keeps the roots of the complete subtrees over the
+charges so far. Each charge extends them, and the last charge gives the root over all of them.
+
+#### The checks after fills and the markout pass
+
+The claim holds the accounts that a command's fills touched. Each step reads one of those accounts
+by address, and checks whether it is below its close-out level.
+
+The markout pass takes one markout per step from the head of the queue. It returns those that must
+still wait, one per step. The queue runs without a gap, so the step reads it at its ends or by
+position, and needs no list.
+
+#### Weighing accounts at a reward period's close
+
+A command that closes a MONKEY reward period first weighs each account that has a period result. An
+account's period result holds its realised results and write-offs over the reward period, from which
+the engine computes the account's weight. Each step weighs the account with the least address that
+still has a period result.
+
+The honest list names that account. For each listed address below it, the witness proves that the
+address has no period result. The union therefore yields the same account. The number of accounts
+left comes from the committed size.
+
+#### Allocating a reward period's MONKEY
+
+The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
+claim commits to the list of weights. Each step takes one account, at its place in that list, and
+reads it by address. No other account is read.
+
+#### The stress refresh
+
+The stress refresh brings each market's stress level up to date. Each step refreshes one market.
+Every market is in every witness, so the next market is the same.
+
+#### Withdrawal approvals
+
+Each step takes the request at the head of the withdrawal queue. The honest list names that
+request's key. For each listed key below it, the witness proves that no request exists. The union
+therefore yields the same request. The step reads the request's account by address.
+
+#### Note payments
+
+Each step takes the redemption at the head of the senior notes' queue. Each queued redemption has a
+ticket number, and the engine records the ticket that the next redemption will take. The queue is
+paid only from its head, so its tickets run without a gap up to the one before that next ticket. The
+remaining-state leaf commits to the queue's size.
+
+The head's ticket is therefore the next ticket less the queue's size. The step reads the head by its
+ticket, and needs no list. It reads the holder's account by address.
+
+#### Closing a staking period and accruing the coupon
+
+Each of these walks takes the next account after a cursor that the claim commits to. The step reads
+that account by address, and the honest list names it.
+
+Closing a staking period first walks every account. That walk adds up what the house would bear if
+every deposit that is not yet final were reversed. Closing the period distributes none of that
+amount. Closing the period then walks the stakers.
+
+Accruing the coupon walks the holders of senior notes. It runs when a staking period ends, and
+before a vote's change of the notes' terms takes effect.
+
+Every member that the witness gives is proven present, so none of them lies between the cursor and
+the true next member. The union therefore yields the same member. When no member is left, no genuine
+member lies after the cursor. The totals that a walk adds up are part of the claim.
+
+Closing a staking period pays the awards before the stakers. Each step reads one award by its id.
+The award ids run from 0 without a gap. The remaining-state leaf commits to how many awards there
+are. The step therefore needs no list of award ids.
+
+A step that pays an award credits the recipient's distribution, which it reads by address. The
+honest list for that step names the recipient.
+
+#### Approving an award
+
+Each award names a published security advisory by its identifier. An advisory can be awarded only
+once. A vote that approves an award first compares its advisory with the advisory of each earlier
+award. Each step compares one earlier award, which it reads by its id. The engine rejects the
+approval when the advisories match. As when a staking period closes, the committed count of awards
+means that the step needs no list of award ids.
+
+#### Binary settlement
+
+The step rebuilds an index of each strike's holders from the accounts that the witness gives. The
+claim commits to the settlement's cursor. Each step pays the strike's next holder after the cursor
+in the rebuilt index. The argument for closing a staking period therefore applies.
+
+The market's leaf counts the strike's holders. From that count, the step reports how many holders of
+the strike it leaves unpaid. It keeps the strike listed until none is left. Later steps settle the
+debts of the holders paid, from a list that the claim commits to.
+
+A holder that is paid may still owe a debt and hold no position. For each such holder, the engine
+tries to sell back each of the holder's other bets, one bet a step. Each bet is the holder's own
+entry, which the witness gives in full. Once the holder holds no bet, a last step writes off what
+the holder still owes.
+
+A bet that cannot be sold, such as one past its cut-off, waits for its strike to settle. A winning
+bet pays its payout, and a bet whose expiry is void refunds what the holder paid. Either amount
+reduces the debt before the holder keeps any of it. A losing bet pays nothing.
+
+#### Splitting corporate snapshots
+
+An activation can find holders captured into an action's own leaf. It moves each holder into a leaf
+of its own, one holder per step. It takes the actions in the order of their identifiers, and each
+action's holders in the order of their addresses. The action's leaf holds the holders still to move.
+Every witness gives every pending action, so such a step reads nothing that a list must name.
+
+### Tests
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
-reach the claim that the whole state reaches. The tests run every unit of the latest reference log
-and every unit of each mass event's own commands on a small book. They also run an operator's change
-to a market whose holders no list names.
+reach the claim that the whole state reaches. The tests run every step of the latest reference log,
+and every step of each mass event's own commands on a book of 100 accounts. They also run an
+operator's change to a market whose holders no list names.
 
 Further tests pad the lists with genuine accounts below and above the true members, with addresses
-that hold no account, and with whole families. Others forge one part of an honest witness at a
-time, such as a leaf, a balance, a committed size or an unbound entry. The step must refuse each
-forgery with the error that names it.
+that hold no account, and with whole families. Others forge one part of an honest witness at a time,
+such as a leaf, a balance, a committed size or an entry that no leaf covers. The step must reject
+each forgery with the error that names it.
 
 ### Known limits
 
-- No dispute contract or prover runs this step yet. This section describes the step that a dispute
-  will prove, and the checks that the engine's code makes today.
+- No dispute contract or prover runs this step. The engine's code and
+  `engine replay --micro-steps --witness` run the step and its checks.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
-- A step that changes custody state is refused. The exit terms at every root are computed from every
-  receipt above the finalised frontier, and a witness cannot carry all of those receipts.
-- A step that runs under the rules in force before the per-account counts were added is refused,
-  because the root it starts from commits no count. A dispute over a command from that part of a
-  log cannot be settled from a witness.
-- The activation that adds the counts writes each account's first count leaf in a step of its own,
-  and a step refuses each of these. No earlier root bounds which resting orders and pending
-  markouts belong to an account, so no witness can show that it gives all of them. A log that
-  starts under the current rules activates them at genesis, when there is no account to count.
-- An activation from an older version may first move records into leaves of their own, one record
-  a step. A step refuses each of these too.
-- A step that reads a trailing-stop peak or a pending markout that the witness left out ends
-  without a result instead of returning an error. Either way, no proof can be made from that
-  witness.
+- A step that changes custody state is rejected. The exit terms at every root are computed from
+  every receipt above the finalised frontier, and a witness cannot carry all of those receipts.
+- A step of a command under protocol versions up to V115 is rejected, because the root that it
+  starts from commits to no count. A dispute over a command in that part of a log cannot be settled
+  from a witness.
+- The activation of V116 writes each account's first count leaf, in a separate step for each
+  account. Each of those steps is rejected, because the root that it starts from commits to no count
+  of the account's working orders and pending markouts. No witness can therefore show that it gives
+  all of them.
+- A log whose genesis activates V116 writes no count leaf in a separate step, because no account
+  exists at genesis.
+- An activation that takes a log at V113 or an earlier version to V114 or later first moves records
+  into leaves of their own. It moves each record in a separate step, and each of those steps is
+  rejected too.
+- A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
+  a result, instead of returning an error. Either way, no proof can be made from that witness.
 
 ## Sub-accounts
 
@@ -4964,26 +5060,33 @@ artefact is one of three kinds:
 - an `engine.log-head.v1` or `v2` head;
 - an `engine.command-origin.seal.v2` command seal.
 
-Two artefacts conflict when they name different state roots, different command prefixes or different
-seal links. A checkpoint's prefix is compared with a head's link. A seal is never compared with a
-prefix.
+Two artefacts conflict when they differ in one of these values:
+
+- the state root;
+- the command prefix, the running digest of every command up to the sequence number, which a
+  checkpoint signs as its prefix and a head signs as its link;
+- the seal link, the chained digest that a command seal signs, as [Seals](#seals) describes.
+
+A seal is never compared with a prefix. When `FaultProof` accepts two conflicting artefacts, it
+strikes their signer epoch. A strike invalidates the epoch's checkpoints that are still inside their
+challenge window, as described below.
 
 Checkpoints and heads carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both against
 the epoch's signing key. A seal carries an ECDSA signature alone, which is checked against the
 epoch's signing key. A posted checkpoint is submitted in its signed form, taken from the transaction
-that posted it. Its evidence therefore stays the same after a strike refuses it, and after another
-checkpoint is posted at its sequence number.
+that posted it. The signed checkpoint therefore stays valid evidence after a strike invalidates it,
+and after another checkpoint is posted at its sequence number.
 
 **How fast a strike lands.** A strike is one transaction from anyone, and it needs no commitment
-first. It acts on checkpoints that are still inside their challenge window and refuses no others. A
-withdrawal, a distribution claim and a MONKEY mint prove only against a checkpoint whose window has
-passed. A strike therefore acts before any payment against the checkpoints it refuses. The challenge
+first. It invalidates only checkpoints that are still inside their challenge window. A withdrawal, a
+distribution claim and a MONKEY mint prove only against a checkpoint whose window has passed. A
+strike therefore acts before any payment against the checkpoints that it invalidates. The challenge
 window and the cap on payments against young checkpoints give watchers the time to submit a proof.
 
-**What a strike does.** The vault refuses the epoch's checkpoints whose window has not passed,
+**What a strike does.** The vault invalidates the epoch's checkpoints whose window has not passed,
 together with every checkpoint after them. It moves its latest checkpoint back to the last one left.
-Every read of a refused checkpoint answers as if the checkpoint had never been posted, and the exit
-never takes one.
+Every read of an invalidated checkpoint answers as if the checkpoint had never been posted, and the
+exit never takes one.
 
 A strike never moves the vault back past a checkpoint that a payment proved against, because
 payments prove only against checkpoints past their window. The vault's used nonces and claimed
@@ -4992,67 +5095,79 @@ totals stop anything from paying twice.
 The vault also retires the current signing key in three cases:
 
 - The struck epoch's key is the current signing key.
-- The struck epoch's key belongs to an earlier epoch whose address the timelock installed again.
-- The strike refused at least one checkpoint.
+- The struck epoch is an earlier epoch, and the current signing key has the same address as that
+  epoch's key. That happens when the timelock installs an earlier key's address again.
+- The strike invalidated at least one checkpoint.
 
-In the third case, the current signing key's history includes the refused checkpoints. The current
-epoch began from the last of them, or it signed checkpoints after them. If the current key signed
-those sequence numbers again, it would equivocate itself.
+In the third case, the current signing key's history includes the invalidated checkpoints. Either
+the current epoch began from the last of them, or the current key signed checkpoints after them. If
+the current key signed those sequence numbers again, the key would itself sign two conflicting
+records at one sequence number.
 
 Once the vault retires the key, withdrawals, distribution claims and claim roots pause, and so do
 MONKEY mints. The pause lifts when a checkpoint of a later signer epoch has passed its challenge
 window. Nothing else lifts it.
 
-A strike can also be of an earlier epoch under another key, when none of that epoch's checkpoints is
-still inside its window. Such a strike refuses no checkpoint. It neither retires the current key nor
-pauses payments.
+A strike may be of an earlier epoch whose key differs from the current signing key. If none of that
+epoch's checkpoints is still inside its window, the strike invalidates no checkpoint. Such a strike
+neither retires the current key nor pauses payments.
 
 A strike that retires the key marks the current epoch as struck. While rotation is on,
 `OperatorSchedule.promote()` is then due at once. The promotion never names the member that
 `LogHeads.keyHolder` finds holding the key. Nor does it name any member that held an assignment of
 the current turn, since such a member may have taken the struck key by handover.
 
-`FaultProof` calls `promote()` in the same transaction, and anyone can call it again if it could not
-run. The promotion fixes the vault's latest checkpoint left and no head of a struck epoch. The vault
-takes the promotion although its signing key is retired.
+`FaultProof` calls `promote()` in the same transaction. If that call cannot run, anyone can call
+`promote()` again. The vault accepts the promotion although its signing key is retired.
 
-After the guardian has retired the signing key, a strike retires nothing further and the vault takes
-no promotion. The guardian's halt therefore holds until the timelock acts. Such a strike still marks
-the epoch as struck in the checkpoint store. The trading server that signs under that epoch's key
-therefore stops accepting client requests.
+A promotion records two anchors for the promoted member's copy of the log. These are the outgoing
+epoch's latest verified log head and the vault's latest checkpoint. After a strike, the promotion
+records the latest checkpoint that the strike left, and no head of the struck epoch.
 
-`LogHeads.keyHolder` names the member that holds an epoch's signing key. It counts no head of a
-struck epoch when it does, so it names the member the epoch began with.
+After the guardian has retired the signing key, a strike retires nothing further and the vault
+accepts no promotion. The guardian's halt therefore holds until the timelock acts. Such a strike
+still marks the epoch as struck in the checkpoint store. The trading server that signs under that
+epoch's key therefore stops accepting client requests.
 
-No standby key is promotable if it was vouched for under a struck epoch, by that epoch's signing key
-or through standby keys vouched for under it. The current epoch counts as struck once a strike
-retires its key, so the standby keys vouched for under it are not promotable either.
+`LogHeads.keyHolder` names the member that holds an epoch's signing key. For a struck epoch,
+`keyHolder` counts none of the epoch's heads, so it names the member that held the key when the
+epoch began.
+
+Each standby key records the signer epoch that vouched for it. When the vault's signing key vouches
+for a standby key, that is the vault's current epoch. When another standby key vouches for it, that
+is the epoch that the vouching key records. No standby key is promotable while it records a struck
+epoch. The current epoch counts as struck once a strike retires its key, so the standby keys that
+record it are not promotable either.
 
 When a struck epoch vouched for every member's standby key, no member is promotable. The launch's
-first epoch vouches for every member's standby key. Withdrawals then stay paused until the
-timelock's `setSigner` installs the next enclave, after the timelock's delay.
+first epoch vouches for every member's standby key, so a strike of that epoch leaves no member
+promotable. In that case, withdrawals stay paused until the timelock's `setSigner` installs the next
+enclave, after the timelock's delay.
 
-A member whose standby key a strike made unpromotable pages `standby_key_excluded`. The schedule
-never registers the same key twice, so the member's operator restarts it, and the restart seals a
-new standby key to register.
+When a strike makes a member's standby key unpromotable, the member's trading server raises the
+alert `standby_key_excluded`. The schedule never registers the same key twice. The member's operator
+therefore restarts the member's trading server, and the restart seals a new standby key to register.
 
-The trading server whose signing key was retired refuses every client request, as a server frozen
-for a move does. It posts no checkpoint, and the vault would refuse any checkpoint it signed. It
-pages `checkpoint_struck`, keeps answering reads and the stream, and does not resume trading in that
-process.
+The trading server whose signing key was retired rejects every client request, as a trading server
+frozen for a move to a new vault does. It posts no checkpoint, and the vault would reject any
+checkpoint that it signed. It raises the alert `checkpoint_struck`, keeps answering reads and the
+stream, and does not resume trading in that process.
 
-The trading server learns of the strike from the strike's log. It also reads, every few seconds, the
-vault's record of the signing key that a strike last retired. A strike whose log the trading server
-never read therefore still freezes it.
+The trading server learns of the strike from the event that the strike's transaction emits. It also
+reads, every few seconds, the vault's record of the signing key that a strike last retired. A strike
+whose event the trading server never read therefore still freezes it.
 
 With rotation on, the promoted member starts from its copy of the log. A promotion that follows a
-strike fixes no head of the struck epoch. A promotion may fix no head at all after a strike retired
-the signing key of the epoch that signed the fixed checkpoint, or of a later epoch. The member then
-cuts its copy back to that checkpoint.
+strike records no head of the struck epoch. The promoted member cuts its copy back to the recorded
+checkpoint when the promotion records no head at all, and a strike retired one of these signing
+keys:
 
-The cut also drops the commands of a member that an earlier strike promoted, if that member posted
-no head before it failed. The struck commands never return. The promoted member's first command then
-records the rollback, and every market reopens through its pre-open window.
+- the key of the epoch that signed the recorded checkpoint;
+- the key of a later epoch.
+
+The cut also drops the commands of a member that an earlier strike promoted, if that member failed
+before it posted a head. The dropped commands never return to the log. The promoted member's first
+command then records the rollback, and every market reopens through its pre-open window.
 
 With rotation off, the next enclave's `--new-key` start cuts its copy to the vault's finalized
 latest checkpoint in the same way. The trading server reissues unpaid approvals under the new epoch,
@@ -5063,47 +5178,56 @@ the whole self-bond of the member that the artefacts' turn assignments name. A c
 head signs its turn and its position in that turn, and the schedule's assignment at that place names
 one member.
 
-An assignment counts only if it held office under the epoch. That means `LogHeads` accepted a head
-of the epoch binding the assignment while it was the turn's current one. An assignment that did not
-hold office names no one, so whoever signs a forged artefact cannot void the slash by naming one.
-The two artefacts must not name two different members.
+An assignment counts only if it held office under the epoch. An assignment held office under an
+epoch when `LogHeads` accepted a head of that epoch which binds the assignment. That head must have
+reached `LogHeads` while the assignment was the turn's current one.
 
-The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient, then
-calls `strike` from a later block. The first such proof of an epoch slashes the member's self-bond
-into `FaultProof` as the epoch's reward. Each later proof that names the same member, from a
-recipient whose commitment is earlier, takes the reward over.
+An assignment that did not hold office under the epoch names no member. When one artefact names no
+member, the proof names the member that the other artefact names. Whoever signs a forged artefact
+therefore cannot void the slash by making it name such an assignment. The two artefacts must not
+name two different members.
 
-The reward stays open to such proofs for one challenge window after the first. Anyone can then call
-`FaultProof.settle`, which pays the reward to the recipient with the earliest commitment.
+The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient. The
+prover then calls `strike` from a later block. The first such proof of an epoch slashes the member's
+self-bond into `FaultProof` as the epoch's reward.
+
+A later proof that names the same member takes the reward over when its recipient's commitment is
+earlier than the commitment of the reward's current recipient. The reward stays open to such proofs
+for one challenge window after the first. Anyone can then call `FaultProof.settle`, which pays the
+reward to the recipient with the earliest commitment.
 
 A copier can commit only after it has seen a proof, so its commitment comes after the prover's. The
 copier therefore cannot take the reward, even if its strike lands first or the prover's first
 attempt fails.
 
-These proofs strike and pay nothing:
+These proofs strike the epoch but earn no reward:
 
 - a proof that includes a seal;
-- a proof whose artefacts name two different members, or name no member, as two v1 heads do;
+- a proof whose artefacts name two different members;
+- a proof whose artefacts name no member;
 - a proof that names a member with no self-bond.
 
+Two v1 heads name no member, because a v1 head signs no turn assignment.
+
 **The operator's haircut.** Two `engine.log-head.v2` heads of one assignment that name different
-digests at one sequence number can also be submitted to `FaultProof.prove`, which is separate from a
-strike. It records `FaultProven` once per assignment. The engine then cuts the assigned member's
-operator share by a haircut that starts at the recorded penalty and falls linearly to nothing over
-its decay period. The withheld part goes to stakers.
+links at one sequence number can also be submitted to `FaultProof.prove`, which is separate from a
+strike. `FaultProof.prove` emits the event `FaultProven` once per assignment. The engine then cuts
+the assigned member's operator share by a haircut that starts at the recorded penalty and falls
+linearly to nothing over its decay period. The withheld part goes to stakers.
 
 The trading server mirrors proven faults only from a contract whose `vault()` is the custody vault.
-Once the schedule's governance record names a fault proof contract, it mirrors them only from that
-one.
+Once the schedule's governance record names a fault proof contract, the trading server mirrors them
+only from that contract.
 
 The schedule creates its record as it deploys. The registry's timelock fills it once, with a vote
 contract over the schedule and a fault proof contract over its vault. The trading server reads the
 record at the newest finalized block, while the registry names the configured schedule there.
 
-A configuration that names another contract stalls the custody watcher before it mirrors anything.
-Nor does the trading server record such a contract in its log. It reads the record the same way
-before it starts, and will not start. It records the fault proof contract after a voted activation
-only while the record that it last read names no other.
+A configuration may name a fault proof contract other than the one that the record names. The
+custody watcher then stalls before it mirrors anything, and the trading server does not record that
+contract in its log. The trading server reads the record the same way before it starts, and does not
+start under such a configuration. After a voted activation, it records the fault proof contract only
+while the record that it last read names no other contract.
 
 **What it does not catch.** A strike needs two conflicting signatures. These cases give none:
 
@@ -5111,7 +5235,7 @@ only while the record that it last read names no other.
   matter for a replay dispute.
 - A false answer that names the true history.
 - Censorship, delay, and an answered instruction left out of the published log.
-- A key used only to show clients another history in answers and frames, until answers and frames
+- A key used only to show clients another history in answers and frames. Answers and frames do not
   bind the command prefix.
 - Artefacts under different signer epochs, such as the history that a promotion discards, and
   artefacts at no shared sequence number.
@@ -5121,20 +5245,25 @@ Known limits:
 - A forger that holds the ECDSA key alone can sign a seal. A seal strikes and pauses, as any
   artefact does, but it pays nothing. Whoever holds a signing key can therefore stop payments until
   the next signing key takes over.
-- Whoever holds an epoch's key chooses the member a proof names, among the members that held office
-  under the epoch. It can therefore direct a slash at any of those members. By committing to its own
-  proof first, it is also paid that member's bond. This needs a key outside an honest enclave, and
-  that key can already sign checkpoints and withdrawals. The same holder can void the slash by
-  naming a second member that held office under the epoch, which needs such a member to exist.
+- Whoever holds an epoch's key chooses which member a proof names, among the members that held
+  office under the epoch. The key holder can therefore direct a slash at any of those members. By
+  committing to its own proof first, the key holder is also paid that member's bond.
+- Directing a slash needs a key outside an honest enclave, and that key can already sign checkpoints
+  and withdrawals.
+- A second member may also have held office under the same epoch. The holder of the epoch's key can
+  then void the slash, by making the two artefacts name the two different members.
 - A member that holds its own epoch's key can commit to a proof against itself before it forges
-  anything. Its commitment is then the earliest, so the reward pays its own self-bond back to it,
-  and the watcher who found the fault is paid nothing. The member still loses its qualification
-  until it bonds again, but the slash itself costs it nothing. The whole slashed bond goes to the
-  earliest committed prover, whoever that prover is.
-- An epoch under which no head binding the assignment reached `LogHeads` while the assignment was
-  current names no member, even if the member signed two histories under that epoch. While none of
-  the member's heads land, the schedule skips its turn or promotes past it within a few heartbeat
-  intervals.
+  anything. Its commitment is then the earliest, so the reward pays its own self-bond back to it.
+  The watcher who found the fault is paid nothing.
+- The whole slashed bond goes to the earliest committed prover, whoever that prover is. A member
+  paid its own bond back still stops qualifying as a candidate until it bonds again, because the
+  registry qualifies a candidate by its locked self-bond. The slash itself costs that member
+  nothing.
+- An assignment names a member under an epoch only through a head of that epoch which binds the
+  assignment and reached `LogHeads` while the assignment was current. Without such a head, no proof
+  under the epoch names the member, even if the member signed two histories under it.
+- While none of a member's heads land, the schedule skips the member's turn or promotes past it
+  within a few heartbeat intervals.
 - A forged checkpoint posted on chain under a trading server's signing key stops that server on
   `checkpoint_conflict` before any strike. The trading server holds a root that differs from the
   vault's at that sequence number. Anyone can then submit the strike.
@@ -5149,18 +5278,21 @@ Known limits:
 - A new log after such a strike keeps MONKEY emissions only if its genesis is carried, as the launch
   log's is. Without a carried genesis, the new log cannot record the minter's fixed emission
   schedule again. Emissions then stop until a new minter is deployed.
-- A member may have held the struck key in an earlier turn of the epoch, after the member the epoch
-  began with. That member can still be promoted if an earlier epoch vouched for its standby key.
-- A standby key that another standby key vouched for stays promotable after a strike of the epoch in
-  which that other key later became the signing key. The vouch was made under an earlier epoch,
-  which the strike leaves. A strike does not exclude a standby key that another standby key vouched
-  for before its promotion.
-- A schedule may keep no record, as one deployed before schedules made one does, or the timelock may
-  not have filled its record. The configured fault proof contract is then checked only against its
-  own `vault()` answer, and its faults are mirrored when that answer is the vault. Only a
-  configuration that the timelock approved, or a rotation member's own, can name such a contract.
-- A fault proven before the log recorded the fault proof contract is recorded in the log, but cuts
-  nothing from the operator's share.
+- An epoch's key may pass by handover, in an earlier turn of the epoch, from the member that held it
+  when the epoch began to another member. After a strike of the epoch, that other member can still
+  be promoted if an earlier epoch vouched for its standby key.
+- Suppose one standby key, the vouching key, vouches for another, the vouched key. The vouched key
+  records the epoch that the vouching key records, which is earlier than the epoch that begins when
+  the vouching key is promoted. A strike of that later epoch therefore leaves the vouched key
+  promotable.
+- A schedule may have no governance record, because its deployment created none, or a record that
+  the timelock has not filled. For such a schedule, the trading server checks the configured fault
+  proof contract only against the contract's own `vault()` answer. It mirrors the contract's faults
+  when that answer is the custody vault.
+- For a schedule with no filled governance record, only a configuration that the timelock approved,
+  or a rotation member's own configuration, can name the fault proof contract.
+- The engine marks a fault proven before the log recorded the fault proof contract as processed, and
+  rejects it. The fault cuts nothing from the operator's share.
 - The guardian stays a backstop for a failure that no artefact proves, such as a soundness failure
   in the zero-knowledge verifier, since a strike needs two conflicting signatures.
 
