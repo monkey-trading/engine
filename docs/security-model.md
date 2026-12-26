@@ -2013,14 +2013,15 @@ The trading server never credits a booked surplus, because screening holds it pe
 never refunds a booked surplus either, because its record has no payer.
 
 The exit terms contain these figures. `GET /v1/accounts/{address}/exit` returns them in
-`terms.terms`, beside their proof in `terms`. The table gives each figure's field there, and in the
-`ExitTerms` that the vault's `startExit` takes.
+`terms.terms`, beside their proof in `terms`. The table gives each figure's field there. It also
+gives the field in the `ExitTerms` structure that the vault's `startExit` function takes when anyone
+starts the exit.
 
 | Figure | API field | Vault field | What it is |
 |---|---|---|---|
 | Frontier count | `deposit_base` | `depositBase` | The frontier count is the deposit count at the finalised frontier. Every deposit id below it has a finalised receipt. |
 | Deposit cursor | `deposit_cursor` | `depositCursor` | The cursor is one past the highest deposit id that a live receipt above the finalised frontier holds. It is never below the frontier count. When no live receipt is above the finalised frontier, the cursor is the frontier count. |
-| Pending principal | `pending` | `pending` | The pending principal is the total of the pending deposits. A pending deposit is one that the trading server has not credited and may still credit, such as one for an account that has not declared. |
+| Pending principal | `pending` | `pending` | The pending principal is the total of the pending deposits. A pending deposit is one that the trading server has not credited and may still credit, such as one for an account that has not yet declared its eligibility. |
 | Held principal | `held` | `held` | The held principal is the total of the deposits that screening holds permanently. |
 | Receipt principal | `held_receipts` | `heldReceipts` | The receipt principal is the total of the live receipts above the finalised frontier. |
 | Listed missing ids | `gaps` | `gaps` | The span is the deposit ids from the frontier count up to, but not including, the cursor. A missing id is an id in the span that no live receipt holds. The terms list up to 64 missing ids. They are the lowest ones, in increasing order. |
@@ -2183,7 +2184,7 @@ While no checkpoint has passed its window, the exit can start an exit period aft
 deployment. Such an exit has no root, so the vault checks none of the exit terms and reserves
 nothing from them. Only the frontier count can still affect the start. Whoever starts the exit
 should give a frontier count of zero, because a higher one can make the start fail. Such an exit
-refunds every deposit that has a payer, and registers no claims.
+refunds every deposit that has a payer to that payer, and registers no claims.
 
 The exit adds a deposit's unfinalised principal to a claim only where the vault's own record of the
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
@@ -2191,7 +2192,7 @@ and beneficiary.
 
 The section on [the exit terms](#the-exit-terms) defines them and the missing ids that this section
 uses. It also describes what the vault reserves with the terms when the exit starts. The exit
-refunds each of these deposits that has a payer:
+refunds each of these deposits to its payer, if the deposit has one:
 
 - each deposit that the root holds as pending;
 - each deposit whose id is at least the exit terms' cursor;
@@ -2199,8 +2200,8 @@ refunds each of these deposits that has a payer:
 
 During the claim window, anyone can prove that a credited, pending or held receipt in the root does
 not match the vault's record at its id. The vault then refunds the deposit that it records at that
-id, if that deposit has a payer. A receipt that a reorganisation removed is therefore not paid from
-other clients' funds.
+id to its payer, if that deposit has one. A receipt that a reorganisation removed is therefore not
+paid from other clients' funds.
 
 Known limits:
 
