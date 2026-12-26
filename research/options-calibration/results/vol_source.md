@@ -60,8 +60,8 @@ public endpoints, but the host that its documentation names was unreachable on 1
 | Aevo (`api.aevo.xyz/markets`), Thalex (`thalex.com/api/v2/public/instruments`) | instruments, marks | none public |
 
 None of the alternatives keeps a history of IVs. A calibration to an alternative venue would
-therefore need that venue's IVs recorded from the day that recording began. Of the venues, Deribit alone serves enough history to
-rebuild five years of expiry-level smiles, and the study uses it.
+therefore have no data from before the day its recording began. Of the venues, Deribit alone serves
+enough history to rebuild five years of expiry-level smiles, and the study uses it.
 
 ## What this study did with the data
 

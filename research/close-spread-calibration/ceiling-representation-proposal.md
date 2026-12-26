@@ -1,17 +1,19 @@
 <!-- prose-check -->
 # Close-spread ceiling representation: a proposal
 
-A market's close-spread ceiling is the most that the engine may charge, in basis points of the
-index price, when a trader closes a position. This page is the proposal, as it was put to the owner,
-for how the engine should store and apply those ceilings. It answers five choices, with the evidence
-for each.
+A market's close-spread ceiling is the most that the engine may charge when a trader closes a
+position. It is given in basis points (bps) of the index price, and a basis point is a hundredth of
+a percent. This page proposes how the engine should store and apply those ceilings. It answers five
+choices, with the evidence for each.
 
 The engine applies the five choices that this proposal recommends. It adopts a new market's ceiling
-through a signed instruction or a passed vote. The log records that instruction at least seven days
-before the ceiling takes effect.
+through a signed instruction or a passed vote. The log is the trading server's public record of
+every instruction that it processes. It records that instruction at least seven days before the
+ceiling takes effect.
 
 Some of the engine's rules differ from the proposal's. For example, its floor for a ceiling also
-counts the first spread band, so it rejects a ceiling of zero.
+counts the market's first spread band. It also rejects a ceiling of zero, which the proposal
+allowed.
 [How the engine applies a ceiling](README.md#how-the-engine-applies-a-ceiling) gives its rules.
 
 The figures here come from the calibration that the proposal was written against. That calibration
@@ -28,9 +30,7 @@ of 3 November 2026.
 
 The page uses these terms, beside those of the study's [README](README.md#terms):
 
-- **Basis points (bps)** are hundredths of a percent.
-- **The log** is the trading server's public record of every instruction that it processes, and
-  **the stream** is its live feed of events.
+- **The stream** is the trading server's live feed of events.
 - **Genesis** is the configuration that a new log starts from, at launch.
 - **`MarketSpec`** is a market's listing: its symbol, asset class, quote currency, price rules and
   margins. **`UpsertMarket`** is the operator's instruction that lists a market, or relists it with
@@ -66,9 +66,9 @@ The proposed ceilings span 13 to 35 bps by class:
 | Shares | 15 to 20 |
 | Crypto | 30 to 35 |
 
-The ceilings differ because the genesis price rules do. The divergence limit, the most by which the
-venues' quotes may differ, is 5 bps for FX, 10 for indices, commodities and shares, and 25 for
-crypto. A market's ceiling covers that limit plus the one-second tail.
+The ceilings differ because the genesis price rules do. The divergence limit is the most by which
+the venues' quotes may differ. It is 5 bps for FX, 10 for indices, commodities and shares, and 25
+for crypto. A market's ceiling covers that limit plus the one-second tail.
 
 The calibration's objective aims to keep each ceiling within 30% of the market's minimum margin,
 which this page calls the 30% limit. A ceiling set to cover a market's reference risk can exceed
@@ -117,12 +117,12 @@ that sum at 13 bps for every market, whatever the registry says. For trades that
 position, 30 of 37 markets would then have headroom that they can never use. That headroom is 17 to
 22 bps for crypto, and up to 7 for shares and commodities.
 
-The registry would still decide which reversing trades pass (choice 3). It would not change the most
-that a trade that only closes a position can be charged.
+The registry would still decide which reversing trades pass (choice 3). It would not change the
+largest charge for closing a position.
 
 Clamping each closing fill's charge to `min(charge, ceiling)`, where the engine prices the trade,
-keeps the per-market values meaningful. The clamp turns the ceiling into a guarantee, because
-closing a position never costs a trader more than its market's ceiling. That holds whichever
+keeps the per-market values meaningful. Because the engine applies the clamp where it prices every
+trade, closing a position never costs more than the market's ceiling. That holds whichever
 instruction changed the parameters, stress levels, toxicity tiers or spread tiers. The clamp needs
 no change to what `SetParams` validates.
 
@@ -131,9 +131,9 @@ the launch parameters is above 13 bps, and every ceiling is at least 13. At a ce
 though, flooring the adjustment to the exact limit trims the engine's upward-rounding unit. Closing
 a position at launch then costs one raw unit less than it does without the floor.
 
-The cost is a change in how the engine handles a `SetParams` that would raise a charge for closing
-above a ceiling. Such a signed `SetParams` is accepted, instead of being rejected as
-`admin_rejected`. The trader pays the ceiling, and the fill records the charge actually paid.
+The cost, against the rejection in choice 2, is that a signed `SetParams` that would raise a charge
+for closing above a ceiling is accepted, not rejected as `admin_rejected`. The trader pays the
+ceiling, and the fill records the charge actually paid.
 
 If the owner wants the rejection, the rejection is sound. The registry still matters for reversing
 trades. The study priced a grid of reversing trades for each market, with 6 position sizes and 4
@@ -183,9 +183,9 @@ small addition to the rejection. If the owner would rather not add it, splitting
 is the alternative that handles the case naturally.
 
 Splitting a reversing trade into a closing fill and an opening fill gives the same protection, and
-still reverses the position. It turns one order into two fills, though. The account history, the
-stream and the markouts would each have to handle that second fill, to serve a case that arises
-mostly at the top stress level. A markout measures how far the index moves after a fill.
+still reverses the position. It turns one order into two fills, though. A markout measures how far
+the index moves after a fill. The account history, the stream and the markouts would each have to
+handle that second fill. The case that the second fill serves arises mostly at the top stress level.
 
 Clamping the blended spread instead would silently discard size spread that the house priced to
 cover large openings. Rejection is the smallest exact change.
@@ -238,7 +238,7 @@ leaves the owner to set the notice and any limit on the ceiling.
 
 ## Decisions for the owner
 
-The proposal put these decisions to the owner:
+The proposal leaves these decisions open:
 
 - Adopt or amend the objective. Its parts are the floor of 13 bps, the 30% limit, the step of 5 bps
   and the tail statistic. A market's ceiling is its need, rounded up to a multiple of the step and
