@@ -10,7 +10,6 @@ use crate::Fixed;
 use crate::engine::Engine;
 use crate::fixed::Rounding;
 use crate::machine::work::{Outcome, Step, Task};
-use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::MarkoutUnit;
 use crate::tracked::Slot;
@@ -98,27 +97,40 @@ pub(crate) struct MarkoutPass {
 }
 
 impl Engine {
-    /// From `V16`, clamps every account's toxicity history to the memory `params` weighs markouts
-    /// over. A lowered memory reweighs old history at once: without the clamp, the account's next
-    /// markout still weighs the history it built under the earlier memory, and caps it only then.
-    /// Raising the memory clamps nothing, since history never exceeds the memory it built under.
-    /// `SetToxicityNotional` lands only where no history exists to clamp: parameters without
-    /// weighting predate every notional-weighted markout. Read to select first: a touched account
-    /// re-encodes its leaf at the next root, so touch only what the clamp changes.
-    pub(crate) fn clamp_toxicity_history(&mut self, params: &ProtocolParams) {
-        if self.protocol_version >= ProtocolVersion::V16
-            && let Some(memory) = params.toxicity.notional.map(|weighting| weighting.memory)
-        {
-            let over: Vec<_> = self
-                .accounts
-                .iter()
-                .filter(|(_, acct)| acct.toxicity_history > memory)
-                .map(|(account, _)| *account)
-                .collect();
-            for account in over {
-                self.accounts.get_mut(&account).expect("selected above").toxicity_history = memory;
-            }
+    /// From `V16`, while the parameters weigh markouts over a memory of notional, clamps each account's toxicity
+    /// history to that memory, in account order: the account after `after` alone when `stepping`, else every one. A
+    /// lowered memory reweighs old history at once: without the clamp, the account's next markout still weighs the
+    /// history it built under the earlier memory, and caps it only then. Raising the memory clamps nothing, since
+    /// history never exceeds the memory it built under. `SetToxicityNotional` lands only where no history exists to
+    /// clamp: parameters without weighting predate every notional-weighted markout. From `V54` it walks nothing: that
+    /// activation zeroes every history (`start_toxicity_score`), and only `score_markouts`, before it, writes one.
+    /// Read to select first: a touched account re-encodes its leaf at the next root, so touch only what the clamp
+    /// changes. The account it took when `stepping`, `None` once none is left.
+    pub(crate) fn clamp_toxicity_history(&mut self, after: Option<AccountId>, stepping: bool) -> Option<AccountId> {
+        if self.protocol_version < ProtocolVersion::V16 || self.protocol_version >= ProtocolVersion::V54 {
+            return None;
         }
+        let memory = self.params.as_ref()?.toxicity.notional?.memory;
+        if stepping {
+            let (account, over) = self
+                .accounts
+                .next_after(after.as_ref())
+                .map(|(account, acct)| (*account, acct.toxicity_history > memory))?;
+            if over {
+                self.accounts.get_mut(&account).expect("read above").toxicity_history = memory;
+            }
+            return Some(account);
+        }
+        let over: Vec<AccountId> = self
+            .accounts
+            .iter()
+            .filter(|(_, acct)| acct.toxicity_history > memory)
+            .map(|(account, _)| *account)
+            .collect();
+        for account in over {
+            self.accounts.get_mut(&account).expect("selected above").toxicity_history = memory;
+        }
+        None
     }
 
     /// Queues a fill's markout, with the fill's notional in USD. From `V11` the notional weighs it,

@@ -1,11 +1,11 @@
 //! `engine-core`'s commands as resumable micro-steps. `Engine::apply` runs a command as a fixed sequence of phases
 //! (`program`), each one unit but a walk, which takes one member a unit: an account of the emission close's passes,
 //! a market of the stress refresh, a withdrawal approval, a note payment, a holding of the notes' accrual, an account,
-//! award or staker of a staking epoch close, an award an approval compares, a holder, debtor's bet or strike of the
-//! binary settlement, and a holder of a snapshot `V118`'s activation splits. A phase's price walks, fills, close-outs,
-//! orders and admin commands' walks are tasks on a stack instead, each taking one member a unit (`work`). The live path
-//! runs every unit of a command in one call and keeps nothing between them but the phase, `apply`'s locals, which hold
-//! the walks under way, and the stack.
+//! award or staker of a staking epoch close, an award an approval compares, an account of the toxicity history's clamp
+//! a `SetParams` makes, a holder, debtor's bet or strike of the binary settlement, and a holder of a snapshot `V118`'s
+//! activation splits. A phase's price walks, fills, close-outs, orders and admin commands' walks are tasks on a stack
+//! instead, each taking one member a unit (`work`). The live path runs every unit of a command in one call and keeps
+//! nothing between them but the phase, `apply`'s locals, which hold the walks under way, and the stack.
 //!
 //! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`,
 //! which holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq, ts, I) and reads its input in
@@ -70,6 +70,7 @@ pub enum Phase {
     CorporateTail,
     Rollovers,
     Dispatch,
+    ToxicityClamp,
     LateRollovers,
     FilledCheck,
     StressBegin,
@@ -85,7 +86,7 @@ pub enum Phase {
 
 impl Phase {
     /// Every phase, in the order they run, each at its own discriminant.
-    const ORDER: [Phase; 25] = [
+    const ORDER: [Phase; 26] = [
         Phase::Input,
         Phase::Begin,
         Phase::EmissionWeigh,
@@ -100,6 +101,7 @@ impl Phase {
         Phase::CorporateTail,
         Phase::Rollovers,
         Phase::Dispatch,
+        Phase::ToxicityClamp,
         Phase::LateRollovers,
         Phase::FilledCheck,
         Phase::StressBegin,
@@ -127,20 +129,6 @@ pub enum Cursor {
     Market(MarketId),
     /// A count of members taken, or a position in a list the continuation holds.
     Index(u64),
-}
-
-impl Cursor {
-    /// The position a list walk has reached.
-    fn index(self) -> usize {
-        let Cursor::Index(at) = self else { panic!("a list walk's cursor is an index") };
-        usize::try_from(at).expect("a position in a list held in memory")
-    }
-
-    /// The market a market walk last took.
-    fn market(self) -> MarketId {
-        let Cursor::Market(market) = self else { panic!("a market walk's cursor is a market") };
-        market
-    }
 }
 
 /// One frame of the command's place: its phase, the walk's cursor and the members the walk knows are left.
@@ -376,7 +364,7 @@ impl Continuation {
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
         let cursor_fits = match (frame.phase, frame.cursor) {
             (_, None) => true,
-            (Phase::EmissionWeigh, Some(Cursor::Account(_))) => true,
+            (Phase::EmissionWeigh | Phase::ToxicityClamp, Some(Cursor::Account(_))) => true,
             (Phase::StressMarkets, Some(Cursor::Market(_))) => frame.left > 0,
             (Phase::EmissionAllocate, Some(Cursor::Index(at))) => {
                 self.program.locals.emission.as_ref().is_some_and(|close| at <= close.weights.len() as u64)
