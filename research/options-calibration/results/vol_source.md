@@ -16,16 +16,17 @@ An option's forward is the price agreed now for delivery of the underlying at it
 
 | Fact | Deribit |
 |---|---|
-| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with its bid, ask, mark and `mark_iv`. On 1 December 2026, the venue listed 914 BTC and 722 ETH instruments. ETH's were 486 monthly, 114 weekly and 122 daily. |
+| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with its bid, ask, mark and `mark_iv`. On 1 December 2026, the venue listed 914 BTC and 722 ETH instruments. Of the ETH instruments, 486 were monthly, 114 weekly and 122 daily. |
 | Per-instrument quote | `public/ticker` (IV, Greeks, and bid and ask IV), `public/get_order_book`, and the public WebSocket channels `ticker.<instrument>` and `book.<instrument>` |
 | Volatility index | `public/get_volatility_index_data` serves DVOL, the 30-day index. It is hourly from 10 April 2021, per minute for about six months (from 21 May 2026), and per second for the most recent hours. A call returns at most the 1,000 most recent values, one per hour, minute or second, within the time range that it requests. |
-| History of IVs | The venue stores no surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017. A surface is rebuilt from the trades. |
+| History of IVs | The venue stores no surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017. `index_price` is the venue's index price of the underlying at the time of the trade. A surface is rebuilt from the trades. |
 | Key | None, for any call above. |
 | Rate limit | The documentation's Rate Limits article says that "Public, non-authorized API requests are rate-limited on a per-IP basis". A request that does not reach the matching engine costs 500 credits. The credits come from a pool of 50,000, which refills by 10,000 a second. That is 20 requests a second. Past that rate, a request is "temporarily rejected or the connection disconnected". This study paced itself at about three requests a second, and met no rejection across several thousand calls. |
 
 ## Alternatives with the same facts
 
-All six alternatives serve their option chains with no key.
+OKX, Bybit, Binance, Aevo and Thalex serve their option chains with no key. Derive serves its app's
+public endpoints, but the host that its documentation names was unreachable on 1 December.
 
 | Venue | Public data, no key | History |
 |---|---|---|

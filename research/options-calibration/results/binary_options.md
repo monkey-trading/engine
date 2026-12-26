@@ -21,7 +21,7 @@ spread.
 The study sizes the bets for BTC-USD and ETH-USD at daily and weekly expiries. It analyses hourly
 expiries and defers them. The house, the account that takes the other side of every bet, lists a
 fixed ladder of round strikes for each expiry. Each expiry's set of strikes is offset from the
-others. A bet settles only at its expiry, on that price, the index.
+others. A bet settles only at its expiry, on that price.
 
 A bet is paid for in full up front. A yes costs its price, and a no costs one USDC minus that price.
 The house's risk is therefore the net payout of the bets that it holds. The production configuration
@@ -44,8 +44,10 @@ The page uses these terms:
   forward.
 - **The options** are the European calls and puts that [the study's README](../README.md) sizes.
   They have a settlement average and a loss budget of their own, apart from the binaries'.
+- **Moneyness** is a strike's distance from the forward, as the logarithm of their ratio, in
+  standard deviations of the move to expiry.
 - **The smile** is how IV varies with the strike. Its skew is its tilt, in volatility points per
-  standard deviation of moneyness, and its curvature is its bend, in points per squared standard
+  standard deviation of moneyness. Its curvature is its bend, in points per squared standard
   deviation.
 - **A normal** is the normal distribution. "A normal's share" is the share of moves that a normal
   distribution would give.
@@ -57,7 +59,10 @@ The page uses these terms:
 - **A bet's outcome**, or its answer, is whether it pays.
 - **The last print** is the index's last value before expiry.
 - **The mid** is the price halfway between the bid and the ask. **A mark** is the price at which an
-  open bet is valued, its mid. **Notional** is a size in dollars.
+  open bet is valued, which is its mid. **Notional** is a size in dollars.
+- **The core volatility** is the volatility index times a ratio, set so that the median move of the
+  index is the size that a normal distribution gives. **A core deviation** is the core volatility
+  scaled to a move's horizon.
 - **A nat** is the unit of a log likelihood in natural logarithms.
 
 ## The quote
@@ -102,12 +107,12 @@ across the edges of the hour buckets. Some gaps span a bucket that has trades bu
 Such a bucket cannot say which of its trades were near the money, so its gaps are left out. There
 are 95 such gaps for BTC and 59 for ETH.
 
-The house should not quote a binary from that level. A binary's price is the probability that the
-move exceeds a strike. The index's moves have a narrower core than their variance suggests.
+The house should not quote a binary from the daily series' ATM level. A binary's price is the
+probability that the move exceeds a strike. The index's moves have a narrower core than their
+variance suggests.
 
-To measure the core, divide each move of the index by a deviation: the volatility index times a
-ratio, scaled to the move's horizon. The ratio is set so that the median size of the divided moves
-is a standard normal's, 0.6745. That deviation is the core deviation. A move
+To measure the core, take the core deviation at each move's horizon. The ratio behind it is set so
+that the median size of the moves, divided by that deviation, is a standard normal's, 0.6745. A move
 beyond one core deviation is then more frequent than a normal's, and a move beyond two is many times
 more frequent:
 
@@ -129,16 +134,16 @@ prices a strike one core deviation above the index at 0.26 for BTC's hourly bet,
 0.171.
 
 The proposal quotes the core, and quotes it for the life that a bet has left. Each ratio belongs to
-a horizon, because the tails thin as moves are summed, and the ratio grows with the horizon. A bet's
-ratio is the hourly one at an hour of life, the daily at a day and the weekly at a week. The ratios
-are joined by straight lines in the log of the life, so that a quote never steps as the life runs
-out.
+a horizon, because the tails thin as moves are summed, and the ratio grows with the horizon. A bet
+with an hour to expiry takes the hourly ratio. A bet with a day to expiry takes the daily ratio, and
+a bet with a week takes the weekly ratio. Between them, the ratio follows straight lines in the
+logarithm of the time to expiry, so that a quote never steps as the time runs out.
 
-Each UTC hour has a factor, its core volatility relative to the day's. The ratio of the core to the
-volatility index by hour runs from 0.45 to 0.85 for BTC, and from 0.47 to 0.92 for ETH
-(`results/hour_profile.csv`). The hours that a bet has left set a factor on its ratio. That factor
-is the root mean square of the hour factors over those hours, divided by their root mean square over
-a whole day.
+Each UTC hour has a factor, which is that hour's core volatility relative to the day's. The ratio of
+the core to the volatility index by hour runs from 0.45 to 0.85 for BTC, and from 0.47 to 0.92 for
+ETH (`results/hour_profile.csv`). The hours that a bet has left set a factor on its ratio. That
+factor is the root mean square of the hour factors over those hours, divided by their root mean
+square over a whole day.
 
 An hourly bet is quoted at its own hour's factor. For BTC, that factor runs from 0.76 at 04:00 UTC
 to 1.46 at 14:00, and for ETH from 0.75 to 1.47. 04:00 UTC is Asian midday and the European and
@@ -146,20 +151,22 @@ American night. 14:00 UTC is the US open. A daily or weekly bet always ends in t
 to 08:00, whose factor is 0.84 for BTC and 0.85 for ETH.
 
 The series' level carries more information about the next hours than the volatility index does. The
-study takes the 3,254 BTC and ETH estimates whose expiry's 08:00 settlement is known. Each forecast
-uses what was known at the last trade of its bucket. The series' level scores a log likelihood
-higher by 0.14 to 0.81 nats an estimate, by two standard errors or more in 6 of the 8 buckets
-(`results/quote_base.csv`).
+study takes the 3,254 BTC and ETH estimates whose expiry's 08:00 settlement is known. Each estimate
+forecasts the move to that settlement, from what was known at the last trade of its bucket.
+
+The series' level gives a log likelihood 0.14 to 0.81 nats higher per estimate than the volatility
+index does (`results/quote_base.csv`). The difference is two standard errors or more in 6 of the 8
+buckets.
 
 The series' level exists only for the last six hours before 08:00. The proposal therefore keeps the
 volatility index as the quote's one input that is always present. It leaves the series' level as a
 refinement that the trading server's binary options may add. A quote on the series' level would need
 a tail table of its own.
 
-The smile's slope matters less than it looks. A binary's price is the negative of the slope of the
-call's price against its strike. On the pooled smile, scaled to the core, a yes half a deviation
-below the index is worth 4 cents more than on a flat smile. A yes half a deviation above the index
-is worth 2 cents less.
+The smile's slope moves a binary's price by a few cents, and history sides with the flat smile. A
+binary's price is the negative of the slope of the call's price against its strike. On the pooled
+smile, scaled to the core, a yes half a deviation below the index is worth 4 cents more than on a
+flat smile. A yes half a deviation above the index is worth 2 cents less.
 
 For BTC's hourly bets, history's shares match the flat smile's prices (`results/smile_slope.csv`).
 Half a deviation below the index, the yes is worth 0.691 on a flat smile and 0.732 on the pooled
@@ -173,8 +180,9 @@ The tails are not a normal's. Beyond three core deviations, a normal has 0.13% o
 and history has 2.0% to 2.6% on BTC at every horizon. Beyond four, history has 0.8% to 1.3%, where a
 normal has none.
 
-A quote that makes the median move a normal's makes the 99th percentile of the move 1.6 to 2.1 times
-a normal's. It makes the 99.9th percentile 1.7 to 3.2 times a normal's. The shares differ little
+Scale the history and a normal distribution to the same median move. The history's 99th percentile
+move is then 1.6 to 2.1 times the normal's, and its 99.9th percentile move 1.7 to 3.2 times. In the
+table, `k` is a distance from the index in core deviations. The shares differ little
 between horizons, markets and sides (`results/jump_tails.csv`):
 
 | Beyond k, BTC | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 |
@@ -198,19 +206,21 @@ far, side by side and horizon by horizon:
 
 A floor starts at one deviation. Inside one deviation, it holds at its value at one deviation, so
 that a price never rises with the strike. A bet's floors are those of the three horizons' tables,
-weighted by the log of its life left, as its ratio is (`tail_floors`).
+weighted by the logarithm of its time to expiry, as its ratio is. The proposal stores the three
+horizons' tables as `tail_floors`.
 
-Inside about 0.93 deviations, the price is the normal's, on the core. It is within 2.1 cents of
-history on either side there. The base spread, described below, covers the gap that the two sides
-share. The one-sided part that the sample's drift adds, up to 1.3 cents on a side, is not priced.
+Inside about 0.93 deviations, the price is the normal distribution's, at the core volatility. It is
+within 2.1 cents of history on either side there. The base spread, described below, covers the gap
+that the two sides share. The one-sided part that the sample's drift adds, up to 1.3 cents on a
+side, is not priced.
 
 The hourly tails rest on 48,263 windows, the daily on 2,010 independent days and the weekly on 286
 weeks. The weekly floors at three deviations therefore rest on 6 events.
 
 ### Bounds on the quote
 
-The quoted level is the volatility index times a ratio, so the bounds are on the quoted level, as
-the options' bounds are on their smile's ATM level. The bounds are these:
+The quoted level is the volatility index times a ratio. The bounds are on the quoted level, as the
+options' bounds are on their smile's ATM level. The bounds are these:
 
 - a floor and a ceiling, over the history of every multiple at which a bet can be quoted;
 - a step a minute and a step an hour, each the largest change of the quoted level allowed over that
@@ -245,7 +255,8 @@ follows it a step at a time.
 ## The settlement window
 
 The options settle on a 30-minute average, which for an hourly bet would be half of its life. An
-average over the last `w` of a life `T` has the variance of a move over `T - 2w/3`. Its answer
+average over the last `w` of a life `T` has the variance of a move over `T - 2w/3`. `T` is the
+bet's life and `w` the window's length, in the same unit of time. Its answer
 differs from the last print's.
 
 The study takes 17,135 hourly expiries of BTC, with strikes spread across plus and minus one
@@ -273,8 +284,8 @@ median level's rung would also be 12.0 bps. In nine hours of ten, the ladder is 
 derivation price, $83,678 for BTC and $2,534 for ETH.
 
 A strike step rounds to the nearest of 1, 2, 2.5 and 5 times a power of ten, by the distance
-between their logarithms. A weekly step, held to a multiple of the daily step, can therefore fall as
-the daily step grows. At a BTC price of $35,000, two quoted levels list these steps:
+between their logarithms. A weekly step must be a multiple of the daily step, so it can fall as the
+daily step grows. At a BTC price of $35,000, two quoted levels list these steps:
 
 | Quoted level | Daily strike step | Weekly strike step |
 |---|---|---|
@@ -282,23 +293,29 @@ the daily step grows. At a BTC price of $35,000, two quoted levels list these st
 | A level 3% above it | $250 | $500 |
 
 The weekly figures are therefore taken at the smallest weekly step over the levels. Each weekly
-ceiling is net of the payout ceilings of the daily strikes. Those daily ceilings are taken at the
-daily step that is paired with that smallest weekly step. At the derivation price, no level lists a
-weekly step below the 10th percentile level's.
+ceiling is net of the daily ceilings of the daily strikes that its push reaches. The study counts
+those strikes at the daily step paired with that smallest weekly step, taking the pair whose push
+reaches the most. At the derivation price, no level lists a weekly step below the 10th percentile
+level's.
 
 The rounded step changes with the price. A rung that is tighter in basis points lets a bad quote
 move the average further, and makes a push cheaper. The window therefore holds only while the index
-stays in a band. For BTC hourly bets the band runs from $72,049 to $99,638, and for ETH from $2,328
-to $4,634. These are the prices at which the step holds, and at which a bad quote moves the average
-by at most a quarter of a rung.
+stays in a band. Each expiry has its own band, set by the same rule, which
+`results/binary_rules.json` holds as `spot_band_low_usd` and `spot_band_high_usd`:
 
-The payout ceilings are priced at the tightest rung that the band allows, at the band's top. They
-therefore hold across the band, and are lower than a push costs anywhere else in it.
+| Band, USD | Hourly | Daily | Weekly |
+|---|---|---|---|
+| BTC | $72,049 to $99,638 | $56,428 to $112,308 | $78,035 to $122,857 |
+| ETH | $2,328 to $4,634 | $2,305 to $3,629 | $2,497 to $4,969 |
 
-Both the window and the ceilings are derived again when the price leaves that band, by the same rule
-for every expiry. The band is `spot_band_low_usd` and `spot_band_high_usd` in
-`results/binary_rules.json`. To derive the window and the ceilings again, run the ladder stage with
-the new prices, and then the rules and proposal stages, from `research/options-calibration/`:
+A band holds the prices at which its expiry's step holds, and at which a bad quote moves the average
+by at most a quarter of a rung. The payout ceilings are priced at the tightest rung that the band
+allows, at the band's top. They therefore hold across the band, and are lower than a push costs
+anywhere else in it.
+
+An expiry's window and ceilings are derived again when the price leaves that expiry's band. To
+derive them again, run the ladder stage with the new prices, and then the rules and proposal stages,
+from `research/options-calibration/`:
 
 ```shell
 python -I run.py ladder --spot BTC=<price> --spot ETH=<price>
@@ -434,13 +451,14 @@ market's markout spread either way. The markout spread is the index move that a 
 behind, as the launch configuration measures it. That move is 1.68 bps for BTC and 2.53 bps for ETH.
 The width is twice the change, so that the half that the client pays covers it.
 
-A binary near expiry is very sensitive. At 15 minutes to an hourly expiry, with the quoted level at
-its median, a basis point at the money moves the price 3.4 cents. The lag term is therefore the
-larger part of the spread there.
+A binary near expiry is very sensitive. Take the quoted level at its median. At 15 minutes to an
+hourly expiry, a basis point at the money then moves the price 3.4 cents. The lag term is therefore
+the larger part of the spread there.
 
-**Cut-off.** No new bet is taken after the cut-off. The study measures the lag term at the money, at
-the median quoted level of each kind of expiry. The cut-off is the shortest time before expiry at
-which that lag term is at most 10 cents wide. The cut-off is also no shorter than the window.
+**Cut-off.** The trading server accepts no new bet after the cut-off. The study measures the lag
+term at the money, at the median quoted level of each kind of expiry. The cut-off is the shortest
+time before expiry at which that lag term is at most 10 cents wide. The cut-off is also no shorter
+than the window.
 
 A daily or weekly bet ends in the hour from 07:00 to 08:00, so its level is that hour's. A bet with
 so little life left is quoted at the hourly ratio. The table gives the width in cents, by minutes to
@@ -464,13 +482,13 @@ be over 20 cents.
 That guard is not reached at these cut-offs in history's quiet hours, but a collapse in volatility
 would reach it (`results/binary_refusal.csv`).
 
-The study proposed that selling a bet back stays open until the window starts. A sale is a trade
+The study's proposal keeps selling a bet back open until the window starts. A sale is a trade
 against the same quote. It also meets the same caps where it adds to the house's net payout.
 
-The study applied the limit on a spread to a new bet. It left to the owner whether a sale back is
-also rejected once the spread passes that limit. The trading server takes neither purchases nor
-sales from the cut-off, and takes no trade while the spread is over its limit. The study's days hold
-every bet to the window's end.
+The proposal applies the limit on a spread to a new bet, and leaves to the owner whether a sale back
+is also rejected once the spread passes that limit. The trading server accepts neither purchases nor
+sales from the cut-off, and accepts no trade while the spread is over its limit. The study's days
+hold every bet to the window's end.
 
 **Caps.** The study asks what clients could build under the caps, and what the house would lose on
 its worst day, with both markets on the same days. A day is a 24-hour window of the index's history,
@@ -480,7 +498,7 @@ A day's loss is the change in the house's net asset value (NAV) over it. Each be
 sold is worth to it the price paid, less the bet's value now. A bet's value is its payout once
 settled, and its mid price while open.
 
-These series, each an expiry's set of bets, matter:
+A series is an expiry's set of bets. These series matter:
 
 - the daily bet that settles in the day, and the next daily;
 - the weekly bet open at the day's start, and on a Friday the next weekly.
@@ -502,15 +520,15 @@ tend to buy the cheaper side, and they favour strikes near the index. Two caps b
   way it settles;
 - the per-strike cap, the most that a single strike's net payout can be.
 
-Each market's and kind's standalone loss gets an equal share of the budget. The caps scale together
-until the day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' budget for
-one market (`results/binary_ratio.csv`):
+Each pair of a market and a kind of expiry gets an equal share of the budget, from its standalone
+loss. The caps scale together until the day's loss of both markets at the 99.9th percentile is 5% of
+NAV, the options' budget for one market (`results/binary_ratio.csv`):
 
 - The per-expiry cap is what limits the simulated loss. A tighter per-strike cap only turns away
-  volume at a strike, at the same risk.
-  The proposal therefore sets the tightest per-strike cap that binds in at most 10% of series, 1.33
-  times the per-expiry cap. That cap binds in 2% of series at most. It keeps 99.8% of the volume
-  that a per-strike cap of sixteen times the per-expiry cap allows.
+  volume at a strike, at the same risk. The proposal therefore sets the tightest per-strike cap that
+  binds in at most 10% of series, 1.33 times the per-expiry cap. That cap binds in 2% of series at
+  most. It keeps 99.8% of the volume that a per-strike cap of sixteen times the per-expiry cap
+  allows.
 - The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried, the
   per-expiry cap is 1.15% to 1.54% of NAV for BTC's daily bets, and 1.69% to 2.41% for its weekly
   bets.
@@ -565,11 +583,12 @@ expiry's own rule gives. The distance is between their logarithms, as for the ro
 takes the larger. When a weekly expiry is listed, the daily strike step fixed with it holds for
 every daily expiry of that week, whatever its own level. The shift therefore holds all week.
 
-A held step wider than a day's own step only widens that day's rungs. A narrower held step narrows
-them below the spacing on which the daily ceiling was priced. That happens when the index rises past
-the step's band in the middle of the week.
+The daily strike step fixed at the weekly listing may be wider than the step that the current day's
+own level would give. It then only widens that day's rungs. A narrower fixed step narrows them below
+the spacing on which the daily ceiling was priced. That happens when the index rises past the step's
+band in the middle of the week.
 
-The daily ceilings therefore hold only while the index stays inside the held step's band for the
+The daily ceilings therefore hold only while the index stays inside the fixed step's band for the
 week (`spot_band_low_usd` and `spot_band_high_usd`). A new derivation takes effect for the next
 weekly expiry's listing, not for the current week.
 
@@ -583,15 +602,15 @@ Hourly bets are not proposed. At a 5-minute window, their ceiling per strike is 
 for ETH. A rung of a few basis points is cheap to move against the depth of the two venues' books.
 The shortest window that keeps a bad quote inside a quarter of a rung is 5 minutes.
 
-A strike that pays so little is not a product. A longer window keeps less of the move's variance and
-changes more outcomes, as the table above shows. The stages still compute the hourly rules
-(`results/binary_rules.json`). Listing hourly bets needs a settlement source that is harder to move
-than two venues' books.
+A strike that can pay so little is too small for the hourly product that the study considered. A
+longer window keeps less of the move's variance and changes more outcomes, as the table above shows.
+The stages still compute the hourly rules (`results/binary_rules.json`). Listing hourly bets needs a
+settlement source that is harder to move than two venues' books.
 
 ## The binary proposal
 
 `results/binary_proposal.toml` holds the proposal, for the owner to confirm. Its section and key
-names are a proposal too. BTC's section follows, abridged:
+names are a proposal too. An abridged copy of BTC's section follows:
 
 ```toml
 [genesis.params.binaries]
