@@ -5,15 +5,20 @@ public opening, or when one of its alerts fires. Commands, configuration keys an
 running trading server a node.
 
 A watcher is a separate process, outside any enclave, that anyone can run. It holds none of the
-operator's keys and sends no transaction. It follows the operator in effect's signed stream and the
-public archive into its own copy of the log, replays the copy, and checks every checkpoint the vault
-accepts, and every log head the `LogHeads` contract holds, against the replay. A watcher that keeps
-running is how a false checkpoint is noticed without anyone replaying the log by hand. Today it only
-pages: it proves nothing on chain and starts no challenge.
+operator's keys. It follows the operator in effect's signed stream and the public archive into its
+own copy of the log, replays the copy, and checks every checkpoint the vault accepts, and every log
+head the `LogHeads` contract holds, against the replay. A watcher that keeps running is how a false
+checkpoint is noticed without anyone replaying the log by hand.
+
+A watcher can also be configured to prove what it finds. It then holds the key of an account of its
+own. When it holds two signed records of one signing key that cannot both be true, it submits them
+on chain. The proof strikes the false checkpoints and pauses withdrawals. It can also pay a reward
+to a recipient that the watcher's config names.
 
 - [What it checks](#what-it-checks)
 - [What it costs and needs](#what-it-costs-and-needs)
 - [Run one](#run-one)
+- [Prove what it finds](#prove-what-it-finds)
 - [The operator's watcher](#the-operators-watcher)
 - [Alerts](#alerts)
 - [What it does not check yet](#what-it-does-not-check-yet)
@@ -69,7 +74,8 @@ is replayed before the copy takes it. An operator whose log stops extending the 
   events from the block its progress file `<data_dir>/state.json` names rather than from
   `custody.evm.start_block`.
 - **No secrets** except the alert webhooks' URLs and any API keys in the providers' URLs, which the
-  config writes out. Nothing in the data directory is a secret.
+  config writes out. A watcher that proves also holds its submitting account's key file, which
+  [Prove what it finds](#prove-what-it-finds) describes. Nothing in the data directory is a secret.
 
 ## Run one
 
@@ -110,6 +116,159 @@ is replayed before the copy takes it. An operator whose log stops extending the 
 **If it fails:** a watcher that exits at start names the key or file in its error. A config that
 carries `danger_accept_invalid_certs` or `--allow-mock` is refused in a production build.
 
+## Prove what it finds
+
+A watcher with a `[prove]` section in its config submits proofs to the deployment's `FaultProof`
+contract. A proof is a pair of signed records that cannot both be true, from one signer epoch. A
+signer epoch is the span during which one signing key is the vault's signer.
+
+When the contract accepts a proof, it strikes the epoch's checkpoints that are still inside their
+challenge window. It can also retire the vault's signer and pause withdrawals and distribution
+claims. It does so when the signing key is still the vault's signer. It also does so when the proof
+struck a checkpoint.
+
+### What it proves
+
+The watcher holds these signed records:
+
+- the checkpoints that the vault accepted, read from the transactions that posted them;
+- the log heads that `LogHeads` holds, read the same way, and the signed heads that the operator's
+  stream carried, all kept in `<data_dir>/evidence/heads.jsonl`;
+- the checkpoint entries and command seals in its copy of the log.
+
+Two records conflict when they share a signer epoch and a sequence number, `seq`, but name a
+different state root, command prefix or seal link. The watcher compares the records it holds at
+each `seq` that a page names, such as `watch_root_mismatch`. It also compares the records at the
+`seq` of each signed head it keeps. It compares them with each other at once, and with its copy of
+the log once the copy has reached that `seq`.
+
+A command seal carries an ECDSA signature alone. Every other record carries both an ECDSA
+signature and an ML-DSA-65 signature. Only a pair in which both records carry both signatures can
+pay a reward, so the watcher prefers such a pair. A pair that holds a seal still strikes the epoch
+and pauses withdrawals, so the watcher submits it when it has nothing better.
+
+The watcher reads a posted checkpoint's or log head's signed form from the input of the transaction
+that posted it. It takes that form only when both signatures verify as `FaultProof` verifies them.
+The ECDSA signature must recover the epoch's signing key. The vault's ML-DSA-65 verifier must accept
+the ML-DSA-65 signature. The watcher asks the verifier through a majority of its custody providers.
+
+A checkpoint posted through another contract carries its signed form only inside the transaction.
+The watcher reads it from a provider's call trace, `debug_traceTransaction`, so at least one of its
+custody providers should offer traces. If none does, the watcher pages `watch_proof_failed` for it.
+
+### How a proof is submitted
+
+1. The watcher sends a commitment to the proof and its recipient, `FaultProof.commit`. The
+   commitment is a hash that names neither record, so its transaction reveals nothing to copy.
+2. Once a majority of the custody providers show the commitment in a block they agree on, the
+   watcher sends the proof, `FaultProof.strike`, which lands in a later block. Anyone who copies the
+   proof once it appears commits too late to take its reward.
+
+   `FaultProof` pays only a strike whose block number is later than its commitment's. On Arbitrum,
+   a contract reads the number of the Ethereum block it follows, so the watcher waits about 12
+   seconds after the commitment lands.
+3. When a majority of the providers show the epoch struck, the watcher pages
+   `watch_proof_submitted` with the strike's transaction. It takes a receipt only when a majority of
+   its providers show the same one.
+
+The watcher reads what each transaction did from the chain, through a majority of its providers. It
+never acts on one provider's receipt. It keeps a strike's proof until the strike's block is final.
+If a reorganisation of the chain undoes the strike or its claim, the watcher commits and strikes
+again. It passes over a pair that an earlier proof leaves nothing to do only once that proof is
+final.
+
+A pair that holds a seal pays nothing, so the watcher sends its strike at once, with no commitment.
+Before it sends a strike, the watcher simulates it. It does not send a strike that would revert. It
+tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. An epoch
+that an earlier proof has struck is proven again only by a pair that can claim a reward that no
+proof has claimed yet.
+
+The watcher keeps each transaction in `<data_dir>/proofs.json` before it sends it, so a restart
+finds the transaction on chain or sends the same signed bytes again. Each transaction's fee cap is
+twice the gas price plus the priority fee that a majority of the providers agree on.
+
+A transaction that has not landed is sent again every 30 seconds. After five minutes, the watcher
+signs it again at the same nonce, with fees an eighth higher or at the chain's current fees if those
+are higher. It never signs fees that the account's balance cannot pay. It pages `watch_proof_failed`
+if the transaction is a commitment or a strike.
+
+### What a reward pays
+
+A reward is the whole self-bond, in MONKEY, of the rotation member whose turn the two records name.
+The first proof of an epoch that claims the reward slashes that bond into the `FaultProof` contract.
+The reward goes to the recipient of the earliest commitment among the proofs that name that member.
+A strike whose commitment is earlier than that of the proof holding the reward takes the reward
+over, if it lands before the reward can be paid out.
+
+The contract holds the reward for one challenge window, 60 minutes in production. The watcher then
+calls `FaultProof.settle`, which pays the recipient, and logs that the reward is paid. It keeps the
+reward until a final block shows it paid, and settles it again if a reorganisation undoes the
+payment. If the settlement fails, the watcher logs a warning and tries again 30 seconds later. The
+reward stays in the contract until someone settles it, so a failed settlement does not page.
+
+A proof pays nothing in these cases:
+
+- the pair holds a command seal, or neither record names a turn;
+- the records name no member that held a turn while that signing key was the vault's signer;
+- the member has no self-bond. The first operator is installed with none;
+- the member's self-bond could not be slashed;
+- another proof's commitment is earlier.
+
+### Set it up
+
+1. Create an account for the watcher alone. As the watcher's user, write its private key in hex to
+   a file that only that user can read, and print its address:
+
+   ```shell
+   umask 077
+   cast wallet new --json > watcher.json
+   jq -r '(.data // .)[0].private_key' watcher.json > watcher.key
+   jq -r '(.data // .)[0].address' watcher.json
+   test -s watcher.key && rm watcher.json
+   ```
+
+   The key never appears on a command line, where other users of the host could read it. If
+   `watcher.key` is empty, the commands keep `watcher.json`. Read the key from that file by hand.
+
+   **Never use an operator's key or a trading server's key here.** The watcher refuses to start
+   with a key that the vault records as a signer, or that the registry names as the operator's admin
+   key.
+
+2. Fund the account with ETH on the deployment's chain, and check its balance:
+
+   ```shell
+   cast balance <address> --ether --rpc-url $RPC
+   ```
+
+   `<address>` is the address that step 1 printed. A proof that pays takes a commitment of about
+   46,000 gas and a strike of about 4.2 million gas, and collecting its reward takes about 83,000
+   gas. On Arbitrum each also pays a charge for its data on Ethereum.
+
+   A provider takes a transaction only while the account holds its gas limit at its fee cap, and a
+   strike's gas limit is at least 15 million. Fund the account for at least two strikes at that
+   limit, at twice the chain's usual gas price.
+
+3. Add the `[prove]` section to the config:
+
+   ```toml
+   [prove]
+   fault_proof = "0x…"
+   key_file = "/etc/engine-watch/watcher.key"
+   recipient = "0x…"
+   min_balance = "0.05"
+   ```
+
+   `fault_proof` is the deployment's `FaultProof` contract, which the vault names as a dispute
+   contract. `recipient` is the address that rewards are paid to, which needs no key on the
+   watcher's host. `min_balance` is in ETH. Below it, the watcher warns with `watch_balance_low`.
+
+4. Restart the watcher. It logs `the watcher proves what it finds`, with the account and the
+   recipient.
+
+Keep `<data_dir>/proofs.json` across restarts, with the rest of the data directory. The file names
+the account that signed the transactions it keeps. While it keeps any, the watcher refuses to start
+with another key file, because it cannot tell whether that account's transactions will land.
+
 ## The operator's watcher
 
 Before the public opening ([Move to a new vault](vault-move.md#15-open-to-the-public)), the operator
@@ -144,8 +303,9 @@ no checkpoint at that seq.
    posted a checkpoint the log does not support: the operator's key or enclave may be compromised.
 3. **Treat it as an attack until shown otherwise.** Follow [Incident response](incident-response.md):
    the guardian can pause withdrawals (`pauseWithdrawals`) and retire the signer (`retireSigner`). When a
-   checkpoint and another signed artefact of its epoch conflict, anyone can submit them to the fault proof,
-   which strikes the epoch and retires the signer without the guardian, as
+   checkpoint and another signed record of its epoch conflict, a watcher configured to prove submits them
+   to the fault proof itself and pages `watch_proof_submitted`. Anyone else can submit the same records.
+   The strike retires the signer without the guardian, as
    [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes.
 
 **Changes the live system.** Only the guardian's calls do, and the owner approves them.
@@ -248,6 +408,59 @@ and is written at the next poll, and the alert resolves when it is. A write that
 back leaves a partial line, kept as a line of its own, which no head is written onto. Check the data volume's free
 space and permissions.
 
+### `watch_proof_submitted`
+
+Critical. A proof that the watcher submitted landed on chain. The fields name the signer `epoch`,
+the `seq` and the strike's `transaction`. The message says whether the proof claimed the epoch's
+reward, and why not when it did not. It also says what the strike did: how many checkpoints it
+struck, and whether it retired the vault's signer and paused withdrawals and distribution claims.
+
+1. Read the strike's events, `EquivocationProven` and `CheckpointsStruck`:
+
+   ```shell
+   cast receipt <transaction> --rpc-url $RPC
+   ```
+
+   `<transaction>` is the alert's `transaction` field.
+2. Follow [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck).
+3. If the proof claimed the reward, the watcher collects it once the challenge window has passed,
+   and logs that the reward is paid. Keep the watcher running until then.
+
+### `watch_proof_failed`
+
+Critical. The watcher holds a conflict for the signer `epoch` but has not proven it. The message
+gives one of these reasons:
+
+- the strike would revert, and the message names the contract's error;
+- every provider refused a transaction;
+- a commitment or a strike used its nonce but did not take effect;
+- a transaction waited five minutes behind an unused lower nonce, which a reorganisation can leave.
+  The watcher keeps that transaction and does its work again at a free nonce;
+- a commitment or a strike has not landed for five minutes;
+- a reorganisation of the chain undid a strike;
+- a read through the custody providers failed, for example because no majority agreed;
+- a posted checkpoint's signed form could not be read.
+
+Until a proof lands, withdrawals proven against the false checkpoint pay once its challenge window
+has passed.
+
+1. Read the reason. `NotDisputeContract(address)` means that the vault does not name the configured
+   `fault_proof` as a dispute contract, so check `prove.fault_proof`. A transaction that is refused
+   or has not landed may lack ETH for gas, so check `watch_balance_low`.
+2. The watcher tries again every 30 seconds. The alert resolves when a proof of the epoch lands.
+3. **Treat the conflict as an attack until a proof lands.** Follow step 3 of
+   `watch_root_mismatch`, where the guardian can pause withdrawals.
+
+A proof that an earlier proof of the same epoch has left nothing to do is dropped. The alert
+resolves then too.
+
+### `watch_balance_low`
+
+Warning. The watcher's submitting account holds less ETH than `prove.min_balance`, so the watcher may
+not be able to pay for a proof. The alert names the `account`. Fund it as step 2 of
+[Set it up](#set-it-up) describes. While the balance is low the watcher reads it at every poll, so the
+alert resolves at the first poll after the account is funded.
+
 ### `watch_stopped`
 
 Critical. The watcher stopped, so the vault is no longer watched. The message gives the cause. Start it
@@ -272,7 +485,8 @@ and start it again: it rebuilds the copy from the successor's archive.
 
 This watcher is the first of the paid watchers' parts. It does not:
 
-- prove or challenge anything on chain, or send a transaction;
+- challenge a checkpoint on chain: it proves only two signed records that conflict, not commands
+  nobody serves, false inputs, false prices or a false state root over the true history;
 - recompute prices from public sources, or check the counters of the mirrored events;
 - hold a signed answer or stream frame as evidence, only the signed heads;
 - check a head older than the latest `LogHeads` holds, or one the copy has passed by more than

@@ -28,6 +28,7 @@
 pub(in crate::custody::tests::election_scenario) mod artefacts;
 mod payout;
 mod stage;
+mod watched;
 
 use std::sync::Arc;
 use std::time::Duration;

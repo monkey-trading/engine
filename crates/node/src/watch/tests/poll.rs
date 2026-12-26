@@ -94,12 +94,12 @@ pub(super) fn config(dir: &std::path::Path) -> WatchConfig {
 }
 
 /// A watcher over `copy`, a copy of the operator's log, and `chain`, whose walk starts after block `settled`.
-pub(super) fn watcher<'a>(
+pub(super) fn watcher<'a, C: WatchChain>(
     cfg: &'a WatchConfig,
     copy: &std::path::Path,
-    chain: Scripted,
+    chain: C,
     settled: u64,
-) -> Watcher<'a, Scripted> {
+) -> Watcher<'a, C> {
     let follower = open(copy);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     let state = StateFile::in_dir(&cfg.data_dir);
@@ -123,6 +123,7 @@ pub(super) fn watcher<'a>(
         head_unread: None,
         head_rx: tokio::sync::mpsc::unbounded_channel().1,
         chain,
+        prover: None,
     }
 }
 

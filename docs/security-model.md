@@ -5357,8 +5357,9 @@ Known limits:
 
 ## The log watcher
 
-`engine watch` runs outside any enclave, holds no key of the operator's, and sends no transaction.
-It follows the current operator's signed stream and public archive into a copy of the log, as a
+`engine watch` runs outside any enclave and holds no key of the operator's. It sends a transaction
+only to prove what it finds, and only when its config names an account of its own for that. It
+follows the current operator's signed stream and public archive into a copy of the log, as a
 standby does.
 
 A frame verifies under the enclave that the vault names, with its ML-DSA chain points under the key
@@ -5390,6 +5391,37 @@ A posted head that it does not hold, and whose ML-DSA half does not verify under
 of the vault's signing key, raises Critical `watch_head_forged` instead. Such a head was signed by
 the enclave's ECDSA key alone. The watcher keeps every signed head that the stream carried.
 
+A watcher whose config has a `[prove]` section also proves on chain what it finds. It holds the key
+of an account of its own. It refuses to start with a key that the vault records as a signer, or
+that the registry names as the operator's admin key.
+
+It compares the signed artefacts that it holds at each sequence number that an alert names, and at
+the sequence number of each signed head that it keeps. Those artefacts are:
+
+- the vault's checkpoints and the heads that `LogHeads` took, each in the signed form that its
+  posting transaction carried, with both halves checked as `FaultProof` checks them;
+- the heads that the stream carried;
+- its copy's checkpoint entries and seals.
+
+Two artefacts of one signer epoch that name another root, command prefix or seal link at one
+sequence number go to `FaultProof`, which [Fault proofs](#fault-proofs) describes. A pair can pay
+when both artefacts carry both halves and one of them names a turn. The watcher commits to such a
+pair and its recipient first.
+
+The watcher sends the strike once a majority of its providers agree that the commitment is in a
+block. It also waits until a later transaction would read a later block number, because
+`FaultProof` pays only such a strike. A pair that holds a seal, or names no turn, pays nothing, and
+is struck at once.
+
+The watcher reads what each transaction did through the same quorum. It takes a receipt only when a
+majority of its providers show the same one. It raises Critical `watch_proof_submitted` for each
+strike that lands.
+
+It keeps the proof until the strike's block is final. It strikes again if a reorganisation undid
+the strike or its claim. It collects the reward that its proof claimed once the reward is due, and
+keeps it until a final block shows it paid. Each transaction is kept on disk before it is sent, so
+a restart sends the same transaction again.
+
 A watcher that is running therefore notices a checkpoint that the vault accepted and that the
 published log does not produce, whoever signed it. Nobody has to replay the log by hand. It raises
 an alert on a log that does not replay to its own checkpoints (`watch_replay_refused`). It raises an
@@ -5397,9 +5429,16 @@ alert on an operator whose log stops extending its copy (`operator_log_rollback`
 
 Known limits:
 
-- The watcher only raises alerts. It proves nothing on chain and starts no challenge. An alert is
-  therefore acted on only as fast as the person who reads it.
-- The guardian's pause and retirement are the only response to a watcher's alert.
+- The watcher proves only two signed artefacts that conflict. A false checkpoint over commands that
+  nobody serves, or a false root over the true history, gives it no second artefact.
+- It starts no challenge. An alert about such a checkpoint is therefore acted on only as fast as
+  the person who reads it, and the guardian's pause and retirement are then the only response.
+- A proof needs its strike included within the false checkpoint's challenge window, and gas in the
+  watcher's account.
+- A checkpoint posted through another contract carries its signed form only inside the
+  transaction. The watcher reads it from a provider's call trace, `debug_traceTransaction`. If none
+  of its providers offers traces, it cannot use the checkpoint in a proof, and raises
+  `watch_proof_failed`.
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.

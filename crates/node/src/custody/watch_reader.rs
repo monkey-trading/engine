@@ -1,6 +1,7 @@
 //! What a watcher reads of the chain, through the custody quorum: the vault's latest checkpoint, signer and
 //! the posted log head at one block a strict majority agrees on, the vault's `CheckpointPosted` events over a
-//! block range, and the signer of each epoch. The watcher holds no key and posts nothing.
+//! block range, and the signer of each epoch; and, for a watcher that proves, the reads and sends its proofs make
+//! (`proofs`).
 
 use std::collections::BTreeSet;
 
@@ -171,6 +172,8 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
         Ok(signers)
     }
 }
+
+mod proofs;
 
 #[cfg(test)]
 mod tests;

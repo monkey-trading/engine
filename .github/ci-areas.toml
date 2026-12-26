@@ -706,9 +706,10 @@ paths = ["crates/node/src/ct_watch/*"]
 areas = ["ct_watch", "scenario_tests"]
 
 [[rules]]
-# The log watcher, which reads the vault, the standby's copy and the replica's checks.
+# The log watcher, which reads the vault, the standby's copy and the replica's checks, and proves what it finds, which
+# the daily rotation job's proof scenario drives.
 paths = ["crates/node/src/watch/*"]
-areas = ["watch", "scenario_tests"]
+areas = ["watch", "scenario_tests", "daily_rotation"]
 
 [[rules]]
 # Feeds: the venue adapters and the mock feed. The sequencer's quote bound stamps every command, so it stays with the
@@ -746,6 +747,15 @@ paths = ["crates/node/src/checkpoints/rpc/schedule.rs"]
 areas = [
   "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
   "recovery_scale", "short_turns",
+]
+
+[[rules]]
+# The log watcher's reads and transactions through the custody quorum, which also carry the daily rotation job's proof
+# scenario.
+paths = ["crates/node/src/custody/watch_reader*", "crates/node/src/custody/rpc/transactions.rs"]
+areas = [
+  "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
+  "recovery_scale", "daily_rotation",
 ]
 
 [[rules]]
@@ -859,8 +869,9 @@ paths = ["config/anvil.toml"]
 areas = ["@lib_tests", "acme", "production_secrets", "log_heads", "watch"]
 
 [[rules]]
+# The log watcher's config, which the daily rotation job's proof scenario starts its watcher from.
 paths = ["config/watch.toml"]
-areas = ["watch"]
+areas = ["watch", "daily_rotation"]
 
 [[rules]]
 # The launch book's benchmarks build on the production genesis.
@@ -940,6 +951,7 @@ areas = ["vault_deposits"]
 paths = [
   "scripts/dev-daily-rotation.sh", "scripts/dev-parameter-votes.sh", "scripts/dev-liveness.sh",
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
+  "scripts/dev-watch-proves.sh",
 ]
 areas = ["daily_rotation"]
 

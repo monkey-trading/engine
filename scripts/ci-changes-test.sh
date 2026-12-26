@@ -181,6 +181,9 @@ case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" cra
 packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \
   crates/wire/tests/vectors.json
 case_ pull_request "$node_code ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
+# The log watcher, whose proofs the daily rotation job's proof scenario drives.
+each pull_request "$node_code watch scenario_tests daily_rotation engine_build" crates/node/src/watch/mod.rs \
+  crates/node/src/watch/prove/mod.rs crates/node/src/watch/prove/send.rs
 each pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
   crates/node/src/archive/uploader/tests.rs crates/node/src/archive/read/scenario.rs \
   crates/node/src/archive/read/segments/tests.rs crates/node/src/archive/uploader/tails.rs \
@@ -212,6 +215,9 @@ each pull_request "$node_code $custody engine_build" crates/node/src/custody/quo
 each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
 case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
 case_ pull_request "$node_code $custody short_turns engine_build" crates/node/src/checkpoints/store.rs
+# The log watcher's reads and transactions through the custody quorum carry its proof scenario too.
+each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/custody/watch_reader.rs \
+  crates/node/src/custody/watch_reader/proofs.rs crates/node/src/custody/rpc/transactions.rs
 # A route a scenario requests, from its scripts or its ignored tests, runs that scenario.
 case_ pull_request "$node_code $api daily_rotation loss_trigger production_secrets short_turns snapshot_restart toxicity \
   vault_deposits venue_load watch engine_build" crates/node/src/api/account.rs
@@ -353,7 +359,8 @@ case_ pull_request "scenario_tests" scripts/dev-hybrid-tls.sh
 case_ pull_request "$node_code watch scenario_tests engine_build" crates/node/src/watch/mod.rs
 case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
 case_ pull_request "$node_code" crates/node/src/watch/tests/check.rs
-case_ pull_request "$node_input watch engine_build" config/watch.toml
+case_ pull_request "$node_input watch daily_rotation engine_build" config/watch.toml
+case_ pull_request "daily_rotation" scripts/dev-watch-proves.sh
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh

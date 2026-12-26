@@ -1150,7 +1150,7 @@ an index: load only the rule whose hint matches the current action.
   holding no key of the node's: it verifies the node's attestation, follows RFC 6962 logs (bounded
   reads, tree head signatures checked, no consistency proofs), and raises `unattested_certificate`
   for a certificate for the API domain whose key no verified attestation names, through the same
-  alert routing. `engine watch` (`watch/`) is another, outside the enclave and holding no key: it reads the
+  alert routing. `engine watch` (`watch/`) is another, outside the enclave and holding no key of the node's: it reads the
   checkpoint store's `CheckpointPosted` events and the LogHeads contract's head through the custody quorum
   (`custody/watch_reader.rs`, `VaultReader::checkpoints`), follows the operator in effect's signed stream
   and archive into a copy as a standby does (`standby::Follower` and `standby::backfill`, which take their
@@ -1162,8 +1162,43 @@ an index: load only the rule whose hint matches the current action.
   Critical `watch_root_mismatch` and `watch_head_mismatch`, and each other field the store holds against the
   copy's checkpoint entry, Critical `watch_checkpoint_mismatch` naming the seq and the field, Warning `watch_log_missing`, Critical `watch_head_forged`
   for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
-  heads kept in `evidence/heads.jsonl` and the walk's progress in `state.json` (`watch/state.rs`); it proves
-  and submits nothing (`ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
+  heads kept in `evidence/heads.jsonl`, the stream's and `LogHeads`' newest post read from its transaction, held by
+  epoch and seq, and the walk's progress in `state.json` (`watch/state.rs`). With `[prove]` (`watch/prove/`) it proves
+  each conflict `FaultProof.strike` accepts among what it holds at each seq a page names, and at each kept head's,
+  those read at a start included, against the other heads and the postings at its seq at once and against the copy once
+  the copy has read past it (`gather.rs`): a posted checkpoint's or head's signed form from its posting transaction's
+  input, or from a provider's call trace (`debug_traceTransaction`) for a post made through another contract, every
+  provider's distinct inputs tried and an absence taken only from a strict majority's complete answers, through the
+  signatures' check too, located by the
+  scan's event (kept as a `Locator` in `proofs.json`, a form cached by the block it was read in) or searched for
+  backwards, a head once (`search.rs`), its ECDSA half checked against
+  the vault's signer of its epoch and its ML-DSA half by the vault's `pqVerifier` under `signerPqAtEpoch`, called
+  through the quorum, the pair kept once read at a final block (`posted.rs`), the copy's checkpoint entry and v2 seal,
+  the seal chain walked from the last checkpoint entry before it (`copy.rs`), and the kept heads; the local conflict
+  rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
+  (`artefact.rs`); a pair that pays committed under a commitment computed locally, so no provider sees the proof first,
+  and struck once a voted read shows the commitment in an agreed block and a later transaction reads a later
+  `block.number` than the commitment's (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay
+  struck at once, its commitment read again before the pair is revealed, a pair whose strike would revert set aside and
+  taken again after 30 s, a struck epoch proven again only to claim an unclaimed reward and a pair passed over for good
+  only once the earlier proof is final, which is then kept by epoch (`consider.rs`); what each transaction did read from voted state once the voted mined nonce
+  shows its nonce used, a receipt taken only as a strict majority of the providers show it alike, a landed strike's
+  proof kept until its block is final and struck again if a reorganisation undid it or its claim, a fair takeover by an
+  earlier commitment let go, its page's transaction kept so a start pages it again until final (`outcome.rs`); each transaction signed from the key file (`account.rs`, alloy consensus with `eip712::sign`)
+  at the lowest nonce from the voted mined nonce that no kept one holds, each epoch's from the newest agreed block the
+  poll has read, at fees and over a gas estimate a strict majority of the providers agree on within a factor of two,
+  kept in `proofs.json` with the account that signed it before it is sent to every custody provider, sent again every
+  30 s, signed again at its nonce with fees an eighth higher after five minutes but never past what the voted balance
+  pays, signed again from the stage the chain shows once it has waited that long behind a nonce no kept one holds, and
+  let go only once its nonce is used, one whose work is done with kept as an orphan in `proofs.json`, holding its nonce,
+  sent again and, after five minutes, re-priced like any other, until the mined nonce passes it (`state.rs`, `send.rs`, `custody/watch_reader/proofs.rs` over
+  `custody/rpc/transactions.rs`), its reward simulated and settled once due and kept until a final block shows it paid
+  (`reward.rs`); a failure to keep the progress stops the watcher; Critical `watch_proof_submitted` and
+  `watch_proof_failed`, an unreadable posting's under its epoch and paced to once a 30 s pass, Warning
+  `watch_balance_low`, and a start refused on a key the vault records as a signer or the registry names
+  as the operator's admin key, on another key while `proofs.json` keeps transactions its account signed, or on a
+  `proofs.json` kept for another vault (`ops/runbooks/watcher.md`, and
+  its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1523,7 +1558,9 @@ an index: load only the rule whose hint matches the current action.
   `ct-watch.toml` is the Certificate Transparency watcher's config, documenting what it needs: the
   domain, the node and its release manifest, the logs to follow, and alert routing. `watch.toml` is
   `engine watch`'s: the dev setup against `anvil.toml`'s deployment, with the node's `[custody]` shape, the
-  LogHeads contract, the operators to follow and their ML-DSA key id, and alert routing.
+  LogHeads contract, the operators to follow and their ML-DSA key id, alert routing, and a commented `[prove]`
+  (the fault proof contract, the submitting account's key file, the reward's recipient and the balance
+  `watch_balance_low` warns below).
   A field reads a delivered secret by name, never its value: `{name}` in a URL's path or query,
   `api_key_secret`, a CME connection's `oauth.client_id_secret` and `oauth.client_secret_secret` (none in the production template), an
   Alpaca connection's `key_pair.key_id_secret` and `key_pair.secret_key_secret` (in a development build the
@@ -2030,7 +2067,12 @@ an index: load only the rule whose hint matches the current action.
   seq and the posted root, and the replay's, or that the copy holds no checkpoint at the seq it had passed, no later
   than the first block after the posting's plus the watcher's 250 ms poll, which it prints, the node stops on
   `checkpoint_conflict`, a restart that keeps its copy raises the page again, and a late start reads the bucket
-  stand-in alone (`dev-watch-late.sh`);
+  stand-in alone (`dev-watch-late.sh`); then the proof leg, `dev-watch-proves.sh`, the engine-node lib test
+  `faults/strike/watched.rs` on the strike scenario's stage with rotation on and bonded members: a watcher with
+  `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
+  commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
+  after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and the watcher's
+  recipient holds the member's whole self-bond once the window has passed;
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
@@ -2194,7 +2236,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults and log watcher's proof dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2205,7 +2247,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, and its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2561,7 +2603,8 @@ Run from the repo root:
   `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
   `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
   dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
-  its page bounded by the next block and a poll), and its
+  its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
+  runs alone), and its
   replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
   sequencer::recovery_scale::watch_bench -- --ignored --nocapture` (written beside `replay_bench`'s log)
 - Snapshot restart dev scenario: `./scripts/dev-snapshot-restart.sh` (needs `python3`, `curl`, and

@@ -10,4 +10,5 @@ mod evidence;
 mod heads;
 mod late;
 mod poll;
+mod prove;
 mod stored;
