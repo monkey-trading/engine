@@ -12,7 +12,7 @@ use engine_core::types::MarketId;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::http::Uri;
 
-use crate::config::{KeyPairSection, SecretName, SecretValue};
+use crate::config::{KeyPairSection, NodeConfig, SecretName, SecretValue};
 use crate::feeds::check_cme_symbol;
 
 /// Massive's stock feed, whose `Q` quotes are the NBBO across the US exchanges. Its forex feed quotes
@@ -68,15 +68,19 @@ pub struct FeedsSection {
     pub venues: Option<VenuesSection>,
 }
 
-impl FeedsSection {
+impl NodeConfig {
     /// Refuses, when `production` is set, a connection to a venue whose pong order is not measured
     /// (`Venue::pong_order_measured`): the limit on a venue's quotes' age rests on each pong arriving
     /// behind every quote the venue produced before reading the ping (`feeds::venue::delay`).
     /// Error cases:
     /// - `production` is set and a connection's venue is `tradermade` or `cme`
-    pub fn refuse_unmeasured_pong_order(&self, production: bool) -> anyhow::Result<()> {
-        let unmeasured =
-            self.venues.iter().flat_map(|venues| &venues.connections).find(|conn| !conn.venue.pong_order_measured());
+    pub fn refuse_unmeasured_venues(&self, production: bool) -> anyhow::Result<()> {
+        let unmeasured = self
+            .feeds
+            .venues
+            .iter()
+            .flat_map(|venues| &venues.connections)
+            .find(|conn| !conn.venue.pong_order_measured());
         match unmeasured {
             Some(conn) if production => Err(anyhow!(
                 "a production build refuses a {} connection: that venue's pong order is not measured (#543), so the \

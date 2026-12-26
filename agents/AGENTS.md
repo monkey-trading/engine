@@ -1252,7 +1252,7 @@ an index: load only the rule whose hint matches the current action.
   durable outbox outside the public log. Its
   `production` cargo feature refuses mock TEE, custody, and feed providers, an API without
   `[api.tls.acme]`, a genesis market fewer venues quote than its `min_sources` (except a futures contract that a later one replaced at or before `[feeds.venues] quoted_from`, which serves only the price history's backfill), a TraderMade or
-  CME connection, whose pong order is not measured (#543, `FeedsSection::refuse_unmeasured_pong_order`), and a secret read
+  CME connection, whose pong order is not measured (#543, `NodeConfig::refuse_unmeasured_venues`), and a secret read
   from the environment, at config load, and does not compile with the development-only `short-turns`
   feature, whose five-minute turns every turn timing in the node follows (the seed relay's schedule,
   the liveness rule's boundaries, the handover's turn ends), and whose staking mirror refuses a

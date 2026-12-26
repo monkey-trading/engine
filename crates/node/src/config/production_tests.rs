@@ -195,19 +195,19 @@ fn a_production_build_refuses_a_venue_whose_pong_order_is_unmeasured() {
     assert!(measured.into_iter().all(Venue::pong_order_measured));
     assert!(![Cme, Tradermade].into_iter().any(Venue::pong_order_measured));
     let mut cfg = super::feeds_tests::with_vendors();
-    cfg.feeds.refuse_unmeasured_pong_order(false).unwrap();
-    let err = cfg.feeds.refuse_unmeasured_pong_order(true).unwrap_err().to_string();
+    cfg.refuse_unmeasured_venues(false).unwrap();
+    let err = cfg.refuse_unmeasured_venues(true).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection") && err.contains("#543"), "{err}");
     let venues = cfg.feeds.venues.as_mut().unwrap();
     let tradermade = venues.connections.iter().position(|conn| conn.venue == Tradermade).unwrap();
     venues.connections[tradermade].venue = Cme;
-    let err = cfg.feeds.refuse_unmeasured_pong_order(true).unwrap_err().to_string();
+    let err = cfg.refuse_unmeasured_venues(true).unwrap_err().to_string();
     assert!(err.contains("refuses a cme connection"), "{err}");
     // The other vendors' pong order is measured, so their connections stand.
     let venues = cfg.feeds.venues.as_mut().unwrap();
     venues.connections.retain(|conn| conn.venue.pong_order_measured());
     assert!(!venues.connections.is_empty());
-    cfg.feeds.refuse_unmeasured_pong_order(true).unwrap();
+    cfg.refuse_unmeasured_venues(true).unwrap();
 }
 
 // The production lane's own build: `load` passes `PRODUCTION_BUILD`, so this is the check it makes.
@@ -215,7 +215,7 @@ fn a_production_build_refuses_a_venue_whose_pong_order_is_unmeasured() {
 #[test]
 fn a_production_build_checks_each_connection_for_an_unmeasured_pong_order() {
     let cfg = super::feeds_tests::with_vendors();
-    let err = cfg.feeds.refuse_unmeasured_pong_order(PRODUCTION_BUILD).unwrap_err().to_string();
+    let err = cfg.refuse_unmeasured_venues(PRODUCTION_BUILD).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection"), "{err}");
 }
 

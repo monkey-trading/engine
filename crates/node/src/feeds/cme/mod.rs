@@ -19,7 +19,7 @@
 //! Whether CME writes a pong behind every message it produced before reading the ping is not
 //! measured, so the bound its pongs put on its books' age is unverified (`venue::delay`), and its
 //! connections re-date nothing. A production build refuses a CME connection at config load
-//! (`FeedsSection::refuse_unmeasured_pong_order`); no launch config uses CME.
+//! (`NodeConfig::refuse_unmeasured_venues`); no launch config uses CME.
 //!
 //! No text CME sends reaches a log line, an alert or an error: a refusal names a fixed reason, and
 //! of what CME sent, only a value from a list CME documents (a message or product type, an error
