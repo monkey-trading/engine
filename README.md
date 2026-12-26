@@ -41,7 +41,7 @@ monkeytrading has not launched and holds no real funds.
 | Engine and trading server | Runs end to end on a single machine |
 | Crypto prices | Live from Coinbase and Kraken |
 | FX, index, commodity and share prices | Tested against local stand-ins for Massive and Alpaca; the vendor accounts are not yet in place |
-| Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains; no contract has been deployed |
+| Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains, with test deployments on Arbitrum Sepolia. No contract is deployed on a mainnet or holds real funds yet. |
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
 | Enclave | The image builds reproducibly, and boots and attests on an AMD EPYC 8224P test host with SEV-SNP, AMD's confidential-computing hardware. Key handovers and secret delivery have not yet run on that hardware |
 
