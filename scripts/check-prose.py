@@ -12,15 +12,15 @@ request that rewrites a page touches only that page. Finding them needs git and 
 line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported when the check
 finds its pages, with `--list` or with no page named.
 
-A page's prose is everything but its front matter, code blocks, tables, headings, HTML, comments and
-link definitions. The check reports, with the file and line, each sentence of more than 30 words,
-each paragraph or list item of more than five lines, each contraction, each commit hash that is not
-a link, and each protocol version told as history. A commit hash is a string of 7 to 40 hexadecimal
-digits that follows the word "commit". Outside a code span or a link, it is also any word of 7 to
-40 hexadecimal digits, in one case, that mixes digits and the letters a to f. A code fence left
-open is reported too. The check exits 1 when it reports anything. It exits 2 when git cannot list
-the pages, or when a page cannot be read or tries to be marked and is not, after it has reported the
-pages that it could read.
+A page's prose is everything GitHub shows as text: not its front matter, code blocks, tables,
+headings, HTML, comments, link definitions or alert titles. A footnote's text is prose. The check
+reports, with the file and line, each sentence of more than 30 words, each paragraph or list item of
+more than five lines, each contraction, each commit hash that is not a link, and each protocol
+version told as history. A commit hash is a string of 7 to 40 hexadecimal digits that follows the
+word "commit". Outside a code span or a link, it is also any word of 7 to 40 hexadecimal digits, in
+one case, that mixes digits and the letters a to f. A code fence left open is reported too. The
+check exits 1 when it reports anything. It exits 2 when git cannot list the pages, or when a page
+cannot be read or tries to be marked and is not, after it has reported the pages that it could read.
 """
 
 import os
@@ -46,12 +46,25 @@ FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
 CLOSING_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
 HEADING = re.compile(r"^\s*#{1,6}(\s|$)")
 TABLE = re.compile(r"^\s*\|")
-TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
+TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
-HTML = re.compile(r"^\s*</?[A-Za-z][^>]*>\s*$")
-LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
+# A line that holds one HTML tag alone. An autolink, such as `<https://example.com>`, is no tag.
+HTML = re.compile(r"^\s*</?([A-Za-z][A-Za-z0-9-]*)(?:\s[^>]*)?/?>\s*$")
+# The tags whose line can interrupt a paragraph, as CommonMark's HTML blocks of the first and sixth kinds; any
+# other tag alone on a line is part of the paragraph around it.
+BLOCK_TAGS = set(
+    "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl"
+    " dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend"
+    " li link main menu menuitem nav noframes ol optgroup option p param pre script search section style summary"
+    " table tbody td textarea tfoot th thead title tr track ul".split()
+)
+# A link definition: a label that is no footnote's, then a colon and a space.
+LINK_DEFINITION = re.compile(r"^\s*\[(?!\^)([^\]]+)\]:\s")
+# A footnote's definition, whose text GitHub shows at the page's foot, and the lines indented under it.
+FOOTNOTE = re.compile(r"\[\^[^\]\s]+\]:(?: |$)")
+# An alert's title, alone on a quotation's first line, which GitHub shows as the alert's heading.
+ALERT = re.compile(r"(?i)\[!(?:note|tip|important|warning|caution)\]$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 # A list item's marker where a line's containers end: a bullet, or a number of up to nine digits and a period or
 # parenthesis, then a space or the end of the line.
 ITEM_MARKER = re.compile(r"([-+*]|([0-9]{1,9})[.)])(?=[ ]|$)")
@@ -89,8 +102,6 @@ VERSION_HISTORY = re.compile(
 ACTIVATION = re.compile(r"(?i)\b(?:activation of|activating)(?: protocol)?(?: version)?\s*$")
 # The present-tense verbs that an activation's rule may take: "the activation of V39 changes".
 PRESENT_VERB = re.compile(r"(?i)\s(?:(?:chang|add|introduc|remov|replac|mov)(?:es|s)|drops|brings)\s*$")
-# Quotation marks at the start of a line, at any depth.
-QUOTES = re.compile(r"^(?:\s*>)+\s?")
 # A sentence may also start with a lower-case name that holds a capital, such as `macOS` or `iOS`.
 LOWER_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[a-z]+[A-Z])")
 SENTENCE_END = re.compile(r"[.!?][\"'’”)\]*_`]*\s+(?=[A-Z0-9(\[\"'‘“`*_])")
@@ -106,20 +117,44 @@ def indentation(text):
     return len(text) - len(text.lstrip(" "))
 
 
+def cells(row):
+    """How many cells a table row holds: its unescaped pipes, less those at its ends, divide it."""
+    row = row.strip()
+    row = row[1:] if row.startswith("|") else row
+    row = row[:-1] if row.endswith("|") and not row.endswith("\\|") else row
+    return len(re.split(r"(?<!\\)\|", row))
+
+
+def delimits(text, header):
+    """Whether `text` is a table's delimiter row under `header`, with a pipe and as many cells."""
+    return "|" in text and bool(TABLE_DELIMITER.match(text)) and cells(text) == cells(header)
+
+
+def interrupts_html(text):
+    """Whether `text` is a line of HTML that can interrupt a paragraph: a tag of a block-level kind alone."""
+    tag = HTML.match(text)
+    return bool(tag) and tag.group(1).lower() in BLOCK_TAGS
+
+
+def paragraph_text(text):
+    """A paragraph line's text, a tag alone on it blanked, since its words do not show."""
+    return "" if HTML.match(text) else text.strip()
+
+
 class Page:
     """A page's block structure, read line by line as GitHub's renderer reads it: each line against the stack of
     quotations and list items open above it, each list item with its content's own indentation, and the block that
     the innermost of them holds. `prose` holds each paragraph as a list of (line index, text); `fenced` the
-    indexes of the lines of fenced code, their fences included; and `unclosed` the index of the opening fence of
-    a code block the page leaves open at its end."""
+    indexes of the lines of fenced code, their fences included; `unclosed` the index of the opening fence of a
+    code block the page leaves open at its end; and `labels` the labels of its link definitions."""
 
     def __init__(self, lines, skipped=()):
-        self.prose, self.fenced, self.unclosed = [], set(), None
-        # Each open container is ["quote", 0, True] or ["item", the columns its content is indented by, whether it
-        # holds anything yet].
+        self.prose, self.fenced, self.unclosed, self.labels = [], set(), None, set()
+        # Each open container is [kind, the columns its content is indented by, whether it holds anything yet]:
+        # a quotation ("quote", 0), a list item ("item") or a footnote's definition ("note", 4).
         self.containers = []
         # The innermost container's block: ("paragraph", [(index, text)]), ("fence", character, length, index),
-        # ("code",), ("row",) for a line that starts with a pipe, ("table",) or None.
+        # ("code",), ("row", text) for a line that starts with a pipe, ("table",) or None.
         self.leaf = None
         for index, line in enumerate(lines):
             self.read(index, "" if index in skipped else line.expandtabs(4))
@@ -144,18 +179,18 @@ class Page:
                 container[2] = True
 
     def place(self, index, line):
-        # The containers the line continues: a quotation by its marker within three columns, a list item by
-        # its content's indentation or a blank line.
+        # The containers the line continues: a quotation by its marker within three columns, a list item or a
+        # footnote by its content's indentation or a blank line.
         position, matched = 0, 0
         for kind, width, filled in self.containers:
             rest = line[position:]
             indent = indentation(rest)
             if kind == "quote" and indent <= 3 and rest[indent : indent + 1] == ">":
                 position += indent + 1 + (rest[indent + 1 : indent + 2] == " ")
-            elif kind == "item" and not rest.strip() and filled:
+            elif kind != "quote" and not rest.strip() and filled:
                 # A blank line continues an item that holds something; one that opened empty ends at it.
                 position = len(line)
-            elif kind == "item" and indent >= width:
+            elif kind != "quote" and indent >= width:
                 position += width
             else:
                 break
@@ -173,9 +208,7 @@ class Page:
             return
         if leaf == "code" and continued and (not rest.strip() or indentation(rest) >= 4):
             return
-        if leaf == "table" and continued and rest.strip() and "|" in rest:
-            return
-        if leaf == "row" and continued and "|" in rest and TABLE_DELIMITER.match(rest):
+        if leaf == "row" and continued and delimits(rest, self.leaf[1]):
             # A delimiter row under a line that starts with a pipe makes that line the table's header.
             self.leaf = ("table",)
             return
@@ -189,8 +222,13 @@ class Page:
                 break
             after = rest[indent:]
             if after.startswith(">"):
-                opened.append(["quote", 0, True])
+                opened.append(["quote", 0, False])
                 position += indent + 1 + (after[1:2] == " ")
+                continue
+            note = FOOTNOTE.match(after)
+            if note:
+                opened.append(["note", 4, False])
+                position += indent + len(note.group(0))
                 continue
             marker = ITEM_MARKER.match(after)
             if not marker or RULE.match(after):
@@ -211,10 +249,13 @@ class Page:
         rest = line[position:]
         indent = indentation(rest)
         body = rest.strip()
-        starts = indent < 4 and any(p.match(rest) for p in (HEADING, FENCE, RULE, HTML))
+        starts = indent < 4 and (any(p.match(rest) for p in (HEADING, FENCE, RULE)) or interrupts_html(rest))
         # A line inside fewer containers than the open paragraph continues it lazily, unless it starts a block.
         if paragraph and not continued and not opened and body and not starts:
-            self.leaf[1].append((index, body))
+            self.leaf[1].append((index, paragraph_text(rest)))
+            return
+        # A table runs to a blank line or the start of another block, each line between a row.
+        if leaf == "table" and continued and not opened and body and indent < 4 and not starts:
             return
         if not continued or opened:
             self.close_leaf()
@@ -226,7 +267,7 @@ class Page:
             self.close_leaf()
         elif indent >= 4:
             if same:
-                self.leaf[1].append((index, body))
+                self.leaf[1].append((index, paragraph_text(rest)))
             else:
                 self.close_leaf()
                 self.leaf = ("code",)
@@ -238,38 +279,47 @@ class Page:
         elif same and SETEXT_UNDERLINE.match(rest):
             # The paragraph above is the heading's text.
             self.leaf = None
-        elif same and "|" in rest and "|" in self.leaf[1][-1][1] and TABLE_DELIMITER.match(rest):
-            # The paragraph's last line is the table's header.
+        elif same and delimits(rest, self.leaf[1][-1][1]):
+            # The paragraph's last line is the table's header, with as many cells as the delimiter row.
             self.leaf[1].pop()
             self.close_leaf()
             self.leaf = ("table",)
         elif TABLE.match(rest):
             self.close_leaf()
-            self.leaf = ("row",)
-        elif any(p.match(rest) for p in (HEADING, RULE, HTML, LINK_DEFINITION)):
+            self.leaf = ("row", body)
+        elif any(p.match(rest) for p in (HEADING, RULE)) or interrupts_html(rest):
             self.close_leaf()
         elif same:
-            self.leaf[1].append((index, body))
+            # A tag of an inline kind or a link definition's shape inside a paragraph is part of it.
+            self.leaf[1].append((index, paragraph_text(rest)))
+        elif HTML.match(rest):
+            self.close_leaf()
+        elif LINK_DEFINITION.match(rest):
+            self.close_leaf()
+            self.labels.add(label_key(LINK_DEFINITION.match(rest).group(1)))
+        elif self.containers and self.containers[-1][0] == "quote" and not self.containers[-1][2] and ALERT.match(body):
+            # An alert's title opens its quotation and is no part of the alert's text.
+            self.close_leaf()
         else:
             self.close_leaf()
-            self.leaf = ("paragraph", [(index, body)])
+            self.leaf = ("paragraph", [(index, paragraph_text(rest))])
 
 
-def fenced_lines(lines):
-    """The indexes of the lines of fenced code blocks, their fences included."""
-    return Page(lines).fenced
+def read_page(lines, skip=0):
+    """The page's block structure past its first `skip` lines. Front matter counts only on a page's first line,
+    as GitHub reads it: after the marker it shows as a rule and the text below it."""
+    skipped = set(range(skip))
+    if skip == 0 and lines[:1] == ["---"] and "---" in (line.strip() for line in lines[1:]):
+        end = next(index for index in range(1, len(lines)) if lines[index].strip() == "---")
+        skipped.update(range(end + 1))
+    return Page(lines, skipped)
 
 
-def blocks(lines, unclosed, skip=0):
-    """Yields each paragraph of prose, a list item's first one included, as a list of (line number, text), past
-    the first `skip` lines, which front matter may follow.
+def blocks(page, unclosed):
+    """Yields each paragraph of the page's prose, a list item's first one included, as a list of (line number,
+    text).
 
     The line of a code fence still open at the end of the page is left in `unclosed`."""
-    skipped = set(range(skip))
-    if lines[skip : skip + 1] == ["---"] and "---" in (line.strip() for line in lines[skip + 1 :]):
-        end = next(i for i in range(skip + 1, len(lines)) if lines[i].strip() == "---")
-        skipped.update(range(skip, end + 1))
-    page = Page(lines, skipped)
     if page.unclosed is not None:
         unclosed.append(page.unclosed + 1)
     for block in page.prose:
@@ -314,20 +364,11 @@ def one_word(match):
 def check(path, text):
     """Returns the page's findings as `path:line: message` strings."""
     findings, unclosed = [], []
-    # The marker, on the first line, comes before any front matter.
+    # The marker takes the first line, so the page has no front matter.
     skip = 1 if text.split("\n", 1)[0].rstrip("\r") == MARKER else 0
     text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
-    lines = text.splitlines()
-    fenced = fenced_lines(lines)
-    labels = set()
-    for index, line in enumerate(lines):
-        if index in fenced:
-            continue
-        body = QUOTES.sub("", line)
-        body = body[LIST_ITEM.match(body).end() :] if LIST_ITEM.match(body) else body
-        defined = re.match(r"\s*\[([^\]]+)\]:\s", body)
-        if defined:
-            labels.add(label_key(defined.group(1)))
+    page = read_page(text.splitlines(), skip)
+    labels = page.labels
     shortcut = re.compile(r"\[([^\]]+)\](?![\[(])")
 
     def resolved(match):
@@ -353,7 +394,7 @@ def check(path, text):
         text = match.group(1)
         start = match.group(0).index("[") + 1
         return " " * start + text + " " * (len(match.group(0)) - start - len(text))
-    for block in blocks(text.splitlines(), unclosed, skip):
+    for block in blocks(page, unclosed):
         starts, offset = [], 0
         for number, line in block:
             starts.append((offset, number))
