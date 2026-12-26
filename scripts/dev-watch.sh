@@ -49,7 +49,8 @@ rpc_c_port="${RPC_C_PORT:-20548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
 # Anvil's default test mnemonic: account 0 deploys, 2 deploys the timelock, 3 relays checkpoints, 4 relays log
-# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA-65 stack and the mock enclave's key blob, and 7 to 9 trade.
+# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA-65 stack, the mock enclave's key blob and the exit
+# verifier's blueprint, and 7 to 9 trade.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -157,8 +158,10 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
 mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deploying the mock enclave's key blob failed"
-vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
-  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000 "(900,1,10000,86400)" "[]")"
+# The blueprint the vault creates its exit verifier from.
+deploy_exit_verifier_blueprint "$(key 6)"
+vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" "$exit_verifier_blueprint" \
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400)" "[]")"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"

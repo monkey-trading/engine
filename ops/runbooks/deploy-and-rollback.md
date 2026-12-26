@@ -514,13 +514,48 @@ again before the registry records it.**
    the commit you built it from in `[pq_stack]` of [production-deployment.toml](production-deployment.toml): a
    repoint's reviewer builds each part it keeps at that commit.
 
-3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
-   an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
-   registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; the
-   `[vault]` values `exit_period`, `claim_window` and `stale_after`; the checkpoint store's terms, the
-   tuple of the `[vault]` values `stamp_tolerance`, `challenge_window`, `young_cap_bps` and `young_for`,
-   written `(900,3600,1000,86400)` for `forge create`; and, last, the vault's dispute contracts, the list
-   holding the planned fault proof, written `"[$FAULT_PROOF]"`. **The placeholders must be an address whose private key nobody holds and a key id that
+3. Deploy the exit verifier's blueprint from step 2's account, not from the deployer, so the
+   planned addresses still hold. The blueprint's code is the byte `0xfe` followed by
+   `ExitVerifier`'s creation code. The leading byte is an invalid instruction, so any call to the
+   blueprint fails. Run the following from `contracts/`:
+
+   ```shell
+   BLUEPRINT=fe$(forge inspect src/ExitVerifier.sol:ExitVerifier bytecode | cut -c 3-)
+   cast send --rpc-url $RPC --account <account> \
+     --create 0x61$(printf '%04x' $(( ${#BLUEPRINT} / 2 )))8061000b5f395ff3$BLUEPRINT
+   ```
+
+   `<account>` is step 2's Foundry keystore name. Set `EXIT_VERIFIER_BLUEPRINT` to the contract
+   address the command prints, and check the blueprint's code:
+
+   ```shell
+   cast keccak $(cast code $EXIT_VERIFIER_BLUEPRINT --rpc-url $RPC)
+   ```
+
+   The command prints `EXIT_VERIFIER_BLUEPRINT_CODEHASH` from `src/Vault.sol` at the release's
+   commit. The vault copies the creation code out of the blueprint and creates its exit verifier
+   from it. It first checks the blueprint's code against that hash, which its own code fixes.
+
+   Then deploy `Vault`, with these constructor arguments in this order:
+
+   1. The USDC token.
+   2. The signer's address. It is a placeholder until step 5 of
+      [First deployment](#first-deployment), "Register the signer", registers the enclave's address
+      with `setSigner($SIGNER, $PQ_KEY_ID)`.
+   3. The signer's PQ key id. It is a placeholder until the same step 5, "Register the signer",
+      registers the enclave's key id.
+   4. `$PQ_VERIFIER`.
+   5. `$EXIT_VERIFIER_BLUEPRINT`.
+   6. The timelock.
+   7. The multisig, as guardian.
+   8. The exit's timings: the `[vault]` values `exit_period`, `claim_window` and `stale_after`,
+      written `(1209600,2592000,86400)` for `forge create`.
+   9. The checkpoint store's terms: the `[vault]` values `stamp_tolerance`, `challenge_window`,
+      `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for `forge create`.
+   10. The vault's dispute contracts: the list holding the planned fault proof, written
+       `"[$FAULT_PROOF]"`.
+
+   **The placeholders must be an address whose private key nobody holds and a key id that
    no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
    one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
    themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the
@@ -532,33 +567,34 @@ again before the registry records it.**
    PLACEHOLDER_PQ=$(cast keccak 'vault placeholder ML-DSA key')
    ```
 
-   Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault deploys its exit verifier
-   and its checkpoint store itself, the store at the vault's CREATE nonce 2, so
-   `cast compute-address $VAULT --nonce 2` gives its address, and
+   Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault creates its exit verifier
+   and its checkpoint store itself, the exit verifier at the vault's CREATE nonce 1 and the store at
+   nonce 2. So `cast compute-address $VAULT --nonce 2` gives the store's address, and
    `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store holds the
-   dispute contracts, which `cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC`
-   reads back through the vault as `true` from the vault's deployment on, whatever is deployed at that address.
-   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault proof's address. The
-   store records every
-   checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
-   stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. A withdrawal,
-   a distribution claim or a MONKEY claim proven against a checkpoint pays only once
-   `challenge_window` seconds have passed since its posting, 3,600 at launch; withdrawals and
-   distribution claims against checkpoints younger than `young_for` seconds, 86,400 at launch, take
-   at most `young_cap_bps` of the vault's USDC per rolling 24 hours, each payment counting for 24 to 25
-   hours, 1,000 at launch; and the exit
-   takes the latest checkpoint whose window has passed. The
-   constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when `$PQ_VERIFIER` has
-   no code, and with `InvalidGovernance` when the timelock has no code or no delay. It reverts with
+   dispute contracts, which
+   `cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC` reads back
+   through the vault as `true` from the vault's deployment on, whatever is deployed at that address.
+   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault
+   proof's address. The store records every checkpoint with its signer and the block time it was
+   posted at, and refuses a checkpoint whose stamp is more than `stamp_tolerance` seconds from the
+   block's time, 900 at launch. A withdrawal, a distribution claim or a MONKEY claim proven against
+   a checkpoint pays only once `challenge_window` seconds have passed since its posting, 3,600 at
+   launch; withdrawals and distribution claims against checkpoints younger than `young_for` seconds,
+   86,400 at launch, take at most `young_cap_bps` of the vault's USDC per rolling 24 hours, each
+   payment counting for 24 to 25 hours, 1,000 at launch; and the exit takes the latest checkpoint
+   whose window has passed. The constructor reverts with `NoPqKey` for a zero key id, with
+   `ZeroAddress` when `$PQ_VERIFIER` has no code, with `WrongExitVerifierBlueprint` when
+   `$EXIT_VERIFIER_BLUEPRINT` holds other code than the blueprint the vault's code pins, and with
+   `InvalidGovernance` when the timelock has no code or no delay. It reverts with
    `InvalidExitSchedule` when the exit period is no longer than the delay, when the claim window or
    the staleness limit is zero, when the staleness limit is longer than the exit period, or when the
    exit period is no longer than the challenge window, with `InvalidStampTolerance` when the stamp
    tolerance is under 60 seconds or over 2,592,000 (30 days), and with `InvalidChallengeTerms` when
    the window is under 1 second or over 43,200 (12 hours), the share is 0 or over 10,000, or
-   `young_for` is not longer than the window or is over 604,800 (7 days).
-   A new vault starts empty. No balance, accepted root or used nonce carries over from another
-   vault, and the trading server reads the new vault's signer epoch and reconciles against it before
-   it releases any withdrawal authorisation.
+   `young_for` is not longer than the window or is over 604,800 (7 days). A new vault starts empty.
+   No balance, accepted root or used nonce carries over from another vault, and the trading server
+   reads the new vault's signer epoch and reconciles against it before it releases any withdrawal
+   authorisation.
 
 4. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock, the `[minter]` value
    `period_budget`, and the file's `start` in seconds since the Unix epoch. It deploys the MONKEY

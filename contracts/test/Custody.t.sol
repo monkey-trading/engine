@@ -9,6 +9,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// The registry's vault and schedule, named together by the timelock and moved to another pair only
 /// while rotation is off and no drawn turn of either schedule runs; the pair it leaves cannot act on the
@@ -341,7 +342,7 @@ contract CustodyTest is ScheduleTest {
     }
 
     function _newVault(uint256 key) private returns (Vault) {
-        return new Vault(
+        return Vaults.deploy(
             new MockUSDC(),
             vm.addr(key),
             TEST_PQ_KEY,

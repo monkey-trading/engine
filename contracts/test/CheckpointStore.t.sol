@@ -6,6 +6,7 @@ import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier, encodingPqVerifier, pqSign} from "./mocks/MockPqVerifier.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 import {
     CHALLENGE_WINDOW,
     STAMP_TOLERANCE,
@@ -33,14 +34,37 @@ contract CheckpointStoreTest is WithdrawalTest {
 
     // ── Deployment ──
 
-    function test_theVaultDeploysItsStoreAtItsSecondCreateNonce() public view {
+    /// The vault creates its exit verifier at its CREATE nonce 1, naming the vault as its deployer, and its store at
+    /// nonce 2, where the trading server derives it.
+    function test_theVaultCreatesItsExitVerifierAndStoreAtNoncesOneAndTwo() public view {
         assertEq(address(vault.exitVerifier()), vm.computeCreateAddress(address(vault), 1));
+        assertEq(address(vault.exitVerifier().vault()), address(vault), "the exit verifier names the vault");
         assertEq(address(store), vm.computeCreateAddress(address(vault), 2));
         assertEq(address(store.vault()), address(vault));
         assertEq(store.stampTolerance(), STAMP_TOLERANCE);
         assertFalse(store.hasCheckpoint());
         assertEq(store.lastCheckpointAt(), block.timestamp, "the deployment's block time before the first");
         assertEq(vault.lastCheckpointAt(), block.timestamp);
+    }
+
+    /// The vault creates its exit verifier only from the blueprint its code pins: not from no code, nor from another
+    /// contract's creation code behind the same marker byte. Each refusal ends its test, since a test's contract
+    /// creations run through `vm.deployCode`, whose revert ends the test.
+    function test_theVaultRefusesABlueprintWithNoCode() public {
+        vm.expectRevert(Vault.WrongExitVerifierBlueprint.selector);
+        _deployWith(makeAddr("no code"));
+    }
+
+    function test_theVaultRefusesAnImpostorBlueprint() public {
+        address impostor = makeAddr("impostor blueprint");
+        vm.etch(impostor, bytes.concat(hex"fe", type(ImpostorExitVerifier).creationCode));
+        vm.expectRevert(Vault.WrongExitVerifierBlueprint.selector);
+        _deployWith(impostor);
+    }
+
+    function test_theVaultCreatesItsExitVerifierFromThePinnedBlueprint() public {
+        Vault created = _deployWith(Vaults.exitVerifierBlueprint());
+        assertEq(address(created.exitVerifier().vault()), address(created));
     }
 
     function testFuzz_theToleranceIsAMinuteToThirtyDays(uint64 tolerance) public {
@@ -425,7 +449,7 @@ contract CheckpointStoreTest is WithdrawalTest {
     // ── Helpers ──
 
     function _deploy(uint64 tolerance) internal returns (Vault) {
-        return new Vault(
+        return Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -436,6 +460,21 @@ contract CheckpointStoreTest is WithdrawalTest {
             CLAIM_WINDOW,
             STALE_AFTER,
             CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            new address[](0)
+        );
+    }
+
+    function _deployWith(address blueprint) internal returns (Vault) {
+        return new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            blueprint,
+            governance,
+            multisig,
+            Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
             new address[](0)
         );
     }
@@ -460,4 +499,10 @@ contract CheckpointStoreTest is WithdrawalTest {
         store.postCheckpoint(c, signature, "");
         assertFalse(store.hasCheckpoint());
     }
+}
+
+/// @dev Other code behind the exit verifier's `vault()`, naming its deployer, as a modified verifier's blueprint would
+/// carry.
+contract ImpostorExitVerifier {
+    address public vault = msg.sender;
 }

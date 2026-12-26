@@ -1,6 +1,7 @@
 # Sourced by local Anvil scenarios that deploy a vault, from contracts/ with $rpc set. The vault takes its
-# first signer as a pair, the enclave's address and its ML-DSA-65 key's PQ key id, and the `PqVerifier` it
-# checks that key's signatures through, so the ML-DSA stack deploys before it, as the deploy runbook does.
+# first signer as a pair, the enclave's address and its ML-DSA-65 key's PQ key id, the `PqVerifier` it
+# checks that key's signatures through and its exit verifier's blueprint, so the ML-DSA stack and the blueprint deploy
+# before it, as the deploy runbook does.
 
 # Deploys the Keccak-f[1600] helper, the pinned ML-DSA-65 verifier, `PqKeyStore` and `PqVerifier` from the
 # private key $1, setting $pq_key_store and $pq_verifier. A deployer of its own leaves the addresses the
@@ -16,6 +17,17 @@ deploy_pq_stack() {
   verifier="$(pq_create src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args "$helper")"
   pq_key_store="$(pq_create src/pq/PqKeyStore.sol:PqKeyStore --constructor-args "$helper")"
   pq_verifier="$(pq_create src/PqVerifier.sol:PqVerifier --constructor-args "$verifier" "$pq_key_store")"
+}
+
+# Deploys the vault's exit verifier blueprint from the private key $1 and sets $exit_verifier_blueprint: a contract
+# whose code is the byte 0xfe and then `ExitVerifier`'s creation code, which the vault creates its exit verifier from,
+# taking it as its fifth constructor argument, as the deploy runbook deploys it. A deployer of its own leaves the
+# vault's deployer's nonces, and so config/anvil.toml's addresses, where they were.
+deploy_exit_verifier_blueprint() {
+  local blueprint
+  blueprint="fe$(forge inspect src/ExitVerifier.sol:ExitVerifier bytecode | sed 's/^0x//')"
+  exit_verifier_blueprint="$(cast send --private-key "$1" --rpc-url "$rpc" --json \
+    --create "0x61$(printf '%04x' $((${#blueprint} / 2)))8061000b5f395ff3$blueprint" | jq -er .contractAddress)"
 }
 
 # Deploys the blob of the ML-DSA-65 public key $2, as 0x hex, into $pq_key_store from the private key $1, and

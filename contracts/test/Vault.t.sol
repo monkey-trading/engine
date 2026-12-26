@@ -13,6 +13,7 @@ import {MockWallet} from "./mocks/MockWallet.sol";
 import {ReentrantToken} from "./mocks/ReentrantToken.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 contract VaultTest is GovernanceTest {
     uint256 internal constant ONE_USDC = 1e6;
@@ -26,7 +27,7 @@ contract VaultTest is GovernanceTest {
     function setUp() public {
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             address(0x1234),
             TEST_PQ_KEY,
@@ -265,11 +266,10 @@ contract VaultTest is GovernanceTest {
             address(0x1234),
             TEST_PQ_KEY,
             acceptingPqVerifier(),
+            Vaults.exitVerifierBlueprint(),
             governance,
             multisig,
-            EXIT_PERIOD,
-            CLAIM_WINDOW,
-            STALE_AFTER,
+            Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
             checkpointTerms(),
             new address[](0)
         );
@@ -277,7 +277,7 @@ contract VaultTest is GovernanceTest {
 
     function test_FeeOnTransferTokenCreditsOnlyWhatArrived() public {
         FeeOnTransferToken token = new FeeOnTransferToken();
-        Vault feeVault = new Vault(
+        Vault feeVault = Vaults.deploy(
             token,
             address(0x1234),
             TEST_PQ_KEY,
@@ -310,7 +310,7 @@ contract VaultTest is GovernanceTest {
             [ReentrantToken.Entry.Deposit, ReentrantToken.Entry.DepositFor, ReentrantToken.Entry.DepositToHouse];
         for (uint256 i = 0; i < entries.length; i++) {
             ReentrantToken token = new ReentrantToken();
-            Vault target = new Vault(
+            Vault target = Vaults.deploy(
                 token,
                 address(0x1234),
                 TEST_PQ_KEY,

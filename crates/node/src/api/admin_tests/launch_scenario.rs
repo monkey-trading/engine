@@ -98,11 +98,13 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
         deploy(&provider, accounts[0], "TimelockController.sol/TimelockController.json", &governance_args).await;
     let (signer_pq, pq_verifier) =
         crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], signer.pq_public_key()).await;
+    let blueprint = crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await;
     let vault_args = (
         usdc,
         Address::from(signer.address()),
         signer_pq,
         pq_verifier,
+        blueprint,
         governance,
         accounts[0],
         int("vault", "exit_period"),

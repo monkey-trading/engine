@@ -10,6 +10,7 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, pastWindow, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// Minting moved from the alpha's vault to a launch vault whose log carries each account's
 /// entitlement: one record spans both, so nothing mints twice, and the alpha's exit, which pays its
@@ -31,7 +32,7 @@ contract MonkeyMinterMoveTest is ExitTest {
         monkey = minter.monkey();
         // Before any checkpoint, so the timelock's delay moves no exit timing.
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
-        launch = new Vault(
+        launch = Vaults.deploy(
             new MockUSDC(),
             vm.addr(LAUNCH_KEY),
             TEST_PQ_KEY,

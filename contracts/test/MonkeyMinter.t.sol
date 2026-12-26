@@ -17,6 +17,7 @@ import {
     signCheckpoint
 } from "./helpers/CheckpointSigning.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// A contract under the timelock that is no vault: it answers `governance()` but not `checkpointSigner()`.
 contract GovernedOnly {
@@ -55,7 +56,7 @@ contract MonkeyMinterTest is GovernanceTest {
         // growth over time is `MonkeyMinterReleased.t.sol`'s.
         vm.warp(START + 128 * 26_280 * 600);
         governance = _deployGovernance();
-        vault = new Vault(
+        vault = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -128,7 +129,7 @@ contract MonkeyMinterTest is GovernanceTest {
         fresh.setVault(Vault(makeAddr("no code")));
         // A vault under another timelock, which this one could never move the minter off.
         TimelockController other = _deployGovernance();
-        Vault foreign = new Vault(
+        Vault foreign = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -169,7 +170,7 @@ contract MonkeyMinterTest is GovernanceTest {
     }
 
     function testTheVaultMovesOnlyOnceItsSignerIsRetired() public {
-        Vault next = new Vault(
+        Vault next = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY + 1),
             TEST_PQ_KEY,

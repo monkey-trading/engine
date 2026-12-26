@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
 
 mod claims;
+mod exit_verifier;
 mod pq;
 pub(super) mod registry;
 mod window;
@@ -227,10 +228,10 @@ impl Chain {
             .await?;
         chain.pq = deploy_pq_stack(async |code| chain.create(deployer, code).await).await?;
         let signer_pq = chain.store_key(key.pq_public_key()).await?;
-        let exit = crate::test_support::DEV_EXIT_SCHEDULE;
-        let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
-        // The exit timings, a static tuple, encode inline as the flat arguments do; the vault names no dispute contract.
-        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit, terms, NO_DISPUTES);
+        let (exit, signer) = (crate::test_support::DEV_EXIT_SCHEDULE, Address::from(key.address()));
+        let verifiers = (chain.pq.verifier, chain.exit_verifier_blueprint().await?);
+        // The verifiers and the exit timings, static tuples, encode inline as the flat arguments do; no dispute contract.
+        let vault = (chain.token, signer, signer_pq, verifiers, chain.timelock, deployer, exit, terms, NO_DISPUTES);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,

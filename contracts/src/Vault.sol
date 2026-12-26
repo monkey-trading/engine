@@ -14,6 +14,11 @@ import {ExitVerifier, HELD_DEPOSIT_LEAF, PENDING_DEPOSIT_LEAF} from "./ExitVerif
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {PqVerifier} from "./PqVerifier.sol";
 
+// The keccak-256 of the exit verifier's blueprint: the byte 0xfe, which keeps it from running, then `ExitVerifier`'s
+// creation code. The vault creates its exit verifier from the blueprint's code, so this hash fixes the verifier's
+// code. `test/ExitVerifierBlueprint.t.sol` holds it to the build.
+bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2eec837d36c1209f1e17113fbe9cad6a9f63feff96accbf279cd7fa39766ba22;
+
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits
 /// each deposit event once it is final, keyed by transaction hash and log index.
@@ -97,6 +102,18 @@ contract Vault is ReentrancyGuardTransient {
 
     /// @notice One USDC base unit in the engine's nine-decimal raw units.
     int256 private constant USDC_UNIT = 1e3;
+
+    /// @notice The exit's timings, in seconds, which the constructor takes together: a static triple, it encodes as
+    /// three arguments in a row.
+    /// @param exitPeriod From the posting of the latest checkpoint past its challenge window before the exit may
+    /// start; longer than the timelock's delay, so governance can install a new signer first, and than the window.
+    /// @param claimWindow During which exit claims register.
+    /// @param staleAfter Without a checkpoint before deposits are refused, at most `exitPeriod`.
+    struct ExitTimes {
+        uint64 exitPeriod;
+        uint64 claimWindow;
+        uint64 staleAfter;
+    }
 
     /// @notice A deposit's funding caller and the USDC base units it brought in; a booked surplus
     /// has no caller.
@@ -186,7 +203,8 @@ contract Vault is ReentrancyGuardTransient {
     /// @notice Seconds without a posted checkpoint after which deposits are refused.
     uint64 public immutable staleAfter;
     /// @notice The checker of the leaves the exit pays against, which also records, for this vault
-    /// alone, each registered account's equity and the credits counted into it.
+    /// alone, each registered account's equity and the credits counted into it; created by the vault in its
+    /// constructor, at its CREATE nonce 1, from the exit verifier's blueprint.
     ExitVerifier public immutable exitVerifier;
     /// @notice The record of every checkpoint this vault accepts, which alone takes them; deployed with
     /// the vault, at its CREATE nonce 2.
@@ -296,6 +314,9 @@ contract Vault is ReentrancyGuardTransient {
     error NoPqKey();
     error UnsupportedChain();
     error InvalidGovernance();
+    /// @notice The exit verifier blueprint the constructor was given holds other code than `EXIT_VERIFIER_BLUEPRINT_CODEHASH`
+    /// names.
+    error WrongExitVerifierBlueprint();
     error UnauthorizedGovernance();
     error UnauthorizedGuardian();
     error NoSigner();
@@ -344,19 +365,20 @@ contract Vault is ReentrancyGuardTransient {
     /// @param checkpointSignerPq_ The first epoch's PQ key id, whose blob the key store must hold before the
     /// first checkpoint.
     /// @param pqVerifier_ The ML-DSA-65 verifier.
+    /// @param exitVerifierBlueprint_ A contract whose code is the exit verifier's blueprint
+    /// (`EXIT_VERIFIER_BLUEPRINT_CODEHASH`), which the vault creates its exit verifier from. The vault's initcode holds
+    /// its checkpoint store's, so with the exit verifier's as well it would pass EIP-3860's limit once the constructor
+    /// arguments are appended.
     /// @param governance_ The deployment's timelock. It installs the signer (`setSigner`), which while
     /// rotation is on can only be the enclave the operator in effect registered; sets the release that
     /// holds the signer's key while rotation is off; and alone unpauses. The registry's schedule also
     /// installs a signer, with no timelock, when it promotes a member's standby key pair (`promoteSigner`).
     /// @param guardian_ The deployment's multisig, which may also pause withdrawals and retire the
     /// signer at once.
-    /// @param exitPeriod_ Seconds from the posting of the latest checkpoint past its challenge window before the exit
-    /// may start; longer than the timelock's delay, so governance can install a new signer first, and than the window.
-    /// @param claimWindow_ Seconds during which exit claims register.
-    /// @param staleAfter_ Seconds without a checkpoint before deposits are refused, at most
-    /// `exitPeriod_`.
+    /// @param exitTimes_ The exit's timings (`ExitTimes`), together so that the constructor's arguments, with the
+    /// exit verifier among them, decode within the legacy pipeline's stack.
     /// @param checkpointTerms_ The store's terms (`CheckpointStore.Terms`): the stamp tolerance, the challenge
-    /// window, which `exitPeriod_` must exceed, the cap's share and how long a checkpoint is young.
+    /// window, which the exit period must exceed, the cap's share and how long a checkpoint is young.
     /// @param disputeContracts_ The dispute contracts named at deployment, which the store keeps
     /// (`isDisputeContract`).
     constructor(
@@ -364,11 +386,10 @@ contract Vault is ReentrancyGuardTransient {
         address checkpointSigner_,
         bytes32 checkpointSignerPq_,
         PqVerifier pqVerifier_,
+        address exitVerifierBlueprint_,
         TimelockController governance_,
         address guardian_,
-        uint64 exitPeriod_,
-        uint64 claimWindow_,
-        uint64 staleAfter_,
+        ExitTimes memory exitTimes_,
         CheckpointStore.Terms memory checkpointTerms_,
         address[] memory disputeContracts_
     ) {
@@ -379,10 +400,7 @@ contract Vault is ReentrancyGuardTransient {
         if (address(pqVerifier_).code.length == 0) revert ZeroAddress();
         if (block.chainid > type(uint64).max) revert UnsupportedChain();
         if (address(governance_).code.length == 0 || governance_.getMinDelay() == 0) revert InvalidGovernance();
-        if (
-            exitPeriod_ <= governance_.getMinDelay() || exitPeriod_ <= checkpointTerms_.challengeWindow
-                || claimWindow_ == 0 || staleAfter_ == 0 || staleAfter_ > exitPeriod_
-        ) revert InvalidExitSchedule();
+        _requireExitSchedule(exitTimes_, governance_.getMinDelay(), checkpointTerms_.challengeWindow);
         usdc = usdc_;
         (domainSeparator, deployedChainId) = (_buildDomainSeparator(), block.chainid);
         checkpointSigner = checkpointSigner_;
@@ -393,12 +411,37 @@ contract Vault is ReentrancyGuardTransient {
         wasSigner[checkpointSigner_] = true;
         governance = governance_;
         guardian = guardian_;
-        exitPeriod = exitPeriod_;
-        claimWindow = claimWindow_;
-        staleAfter = staleAfter_;
-        exitVerifier = new ExitVerifier();
+        (exitPeriod, claimWindow, staleAfter) = (exitTimes_.exitPeriod, exitTimes_.claimWindow, exitTimes_.staleAfter);
+        exitVerifier = _createExitVerifier(exitVerifierBlueprint_);
         // Second, at CREATE nonce 2, where the node finds it.
         checkpointStore = new CheckpointStore(usdc_, checkpointTerms_, disputeContracts_);
+    }
+
+    /// @dev Reverts `InvalidExitSchedule` unless the exit period is longer than the timelock's delay `delay` and the
+    /// challenge window `window`, the claim window and the staleness are nonzero, and the staleness is at most the
+    /// exit period.
+    function _requireExitSchedule(ExitTimes memory times, uint256 delay, uint64 window) private pure {
+        if (
+            times.exitPeriod <= delay || times.exitPeriod <= window || times.claimWindow == 0 || times.staleAfter == 0
+                || times.staleAfter > times.exitPeriod
+        ) revert InvalidExitSchedule();
+    }
+
+    /// @dev Creates the vault's exit verifier, at its CREATE nonce 1, from `blueprint`'s code past its first byte: the
+    /// creation code `EXIT_VERIFIER_BLUEPRINT_CODEHASH` fixes, run by the vault, so the verifier starts empty and names
+    /// the vault as its deployer. Reverts `WrongExitVerifierBlueprint` for any other code.
+    function _createExitVerifier(address blueprint) private returns (ExitVerifier verifier) {
+        if (blueprint.codehash != EXIT_VERIFIER_BLUEPRINT_CODEHASH) revert WrongExitVerifierBlueprint();
+        assembly ("memory-safe") {
+            let size := sub(extcodesize(blueprint), 1)
+            let code := mload(0x40)
+            extcodecopy(blueprint, code, 1, size)
+            verifier := create(0, code, size)
+            if iszero(verifier) {
+                returndatacopy(code, 0, returndatasize())
+                revert(code, returndatasize())
+            }
+        }
     }
 
     modifier onlyGovernance() {

@@ -7,6 +7,7 @@ import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 contract CheckpointsTest is GovernanceTest {
     Vault private vault;
@@ -16,7 +17,7 @@ contract CheckpointsTest is GovernanceTest {
     function setUp() public {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
-        vault = new Vault(
+        vault = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -96,7 +97,7 @@ contract CheckpointsTest is GovernanceTest {
     function testRefusesAnotherVaultOrChain() public {
         CheckpointStore.Checkpoint memory signed = checkpoint(2, bytes32(uint256(7)), false, 0, 0);
         bytes memory signature = sign(vault, signed, KEY);
-        Vault other = new Vault(
+        Vault other = Vaults.deploy(
             IERC20(address(1)),
             vm.addr(KEY),
             TEST_PQ_KEY,

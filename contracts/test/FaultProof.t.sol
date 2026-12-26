@@ -11,6 +11,7 @@ import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// `FaultProof.prove`: two heads of one signer epoch the assignment held office under, binding its turn,
 /// position and release, that disagree at one seq name the assignment's member once; every other pair, a
@@ -281,7 +282,7 @@ contract FaultProofTest is LivenessTest {
 
     function test_AScheduleOverAnotherVaultProvesNothing() public {
         // A vault whose registry names a schedule over another vault, whose epochs share its numbers.
-        Vault other = new Vault(
+        Vault other = Vaults.deploy(
             new MockUSDC(),
             vault.checkpointSigner(),
             TEST_PQ_KEY,
@@ -308,7 +309,7 @@ contract FaultProofTest is LivenessTest {
 
     function test_NoScheduleProvesNothing() public {
         // A vault with no registry has no assignments to name.
-        Vault bare = new Vault(
+        Vault bare = Vaults.deploy(
             new MockUSDC(),
             vault.checkpointSigner(),
             TEST_PQ_KEY,
