@@ -7,9 +7,11 @@ store and apply those ceilings. It answers five choices for the owner to decide,
 for each.
 
 The engine applies the five choices that this proposal recommends. It adopts a new market's ceiling
-by a signed instruction, or a passed vote, that the log records at least seven days before it
-applies. Some of its rules differ from the proposal's. For example, the engine's floor for a ceiling
-also counts the first spread band, so it rejects a ceiling of zero.
+through a signed instruction or a passed vote. The log records that instruction at least seven days
+before the ceiling takes effect.
+
+Some of the engine's rules differ from the proposal's. For example, its floor for a ceiling also
+counts the first spread band, so it rejects a ceiling of zero.
 [How the engine applies a ceiling](README.md#how-the-engine-applies-a-ceiling) gives its rules.
 
 The figures here come from the calibration that the proposal was written against. That calibration
@@ -27,6 +29,8 @@ of 3 November 2026.
 The page uses these terms, beside those of the study's [README](README.md#terms):
 
 - **Basis points (bps)** are hundredths of a percent.
+- **The log** is the trading server's public record of every instruction that it processes, and
+  **the stream** is its live feed of events.
 - **Genesis** is the configuration that a new log starts from, at launch.
 - **`MarketSpec`** is a market's listing: its symbol, asset class, quote currency, price rules and
   margins. **`UpsertMarket`** is the operator's instruction that lists a market, or relists it with
@@ -38,7 +42,9 @@ The page uses these terms, beside those of the study's [README](README.md#terms)
 - **Reference risk** is the pricing risk of closing a position, which a market's ceiling must cover.
 - **The one-second tail** is how far the index can move in one second, at a high percentile.
 
-| # | Choice | Proposed recommendation |
+## The five choices
+
+| # | Choice | Recommendation |
 |---|---|---|
 | 1 | Registry or global | A per-market registry, kept apart from `MarketSpec` |
 | 2 | Global `SetParams` | Clamp each charge for closing a position to its market's ceiling, and do not reject a `SetParams` against the strictest ceiling |
@@ -46,7 +52,7 @@ The page uses these terms, beside those of the study's [README](README.md#terms)
 | 4 | Rounding | Floor the adjustment to the exact limit, with no allowance of one unit |
 | 5 | Listing without a ceiling | Reject it, with no fallback |
 
-Choices 1 and 2 depend on each other, as the second section explains.
+Choices 1 and 2 depend on each other, as [section 2](#2-clamp-not-reject) explains.
 
 ## 1. Per-market registry
 
@@ -62,9 +68,11 @@ The proposed ceilings span 13 to 35 bps by class:
 
 The ceilings differ because the genesis price rules do. The divergence limit, the most by which the
 venues' quotes may differ, is 5 bps for FX, 10 for indices, commodities and shares, and 25 for
-crypto. A market's ceiling covers that limit plus the one-second tail. The calibration's objective
-keeps each ceiling within 30% of the market's minimum margin, which this page calls the 30% limit.
-One global value fails whichever way it is set:
+crypto. A market's ceiling covers that limit plus the one-second tail.
+
+The calibration's objective aims to keep each ceiling within 30% of the market's minimum margin,
+which this page calls the 30% limit. A ceiling set to cover a market's reference risk can exceed
+that target. One global value fails whichever way it is set:
 
 - At the largest value, 35 bps, closing a position would cost more than 30% of margin on 16 of 37
   markets. Those are every FX, index and commodity market, and BTC-USD and ETH-USD at their 1%
@@ -93,13 +101,14 @@ The recommended representation has these parts:
   `quote_currency` of an id that has an entry. The calibration is per instrument, so a different
   instrument is a new id with its own entry.
 - Routine calendar corrections, price-rule edits and margin changes leave an entry alone. A
-  price-rule or margin change does call for running this pipeline again before the next adoption.
+  price-rule or margin change does call for running this study's calibration again before the next
+  adoption.
 - A ceiling that moves with volatility would be a limit that the operator could adjust. This
   proposal gives none. An automatic adjustment needs an explicit decision of its own.
 
 ## 2. Clamp, not reject
 
-Under the pricing that the calibration modelled, a trade that only closes a position pays no size
+Under the pricing that the calibration modelled, a trader who only closes a position pays no size
 spread, and is charged the stress minimum plus the toxicity add-on. That charge is therefore a
 function of the global parameters alone, at most 13 bps on every market.
 
@@ -112,10 +121,10 @@ The registry would still decide which reversing trades pass (choice 3). It would
 that a trade that only closes a position can be charged.
 
 Clamping each closing fill's charge to `min(charge, ceiling)`, where the engine prices the trade,
-keeps the per-market values meaningful. It also makes structural the guarantee that closing a
-position never costs more than its ceiling. Every trade that closes a
-position pays at most its ceiling, whichever instruction changed the parameters, stress levels,
-toxicity tiers or spread tiers. The clamp needs no change to what `SetParams` validates.
+keeps the per-market values meaningful. The clamp turns the ceiling into a guarantee, because
+closing a position never costs a trader more than its market's ceiling. That holds whichever
+instruction changed the parameters, stress levels, toxicity tiers or spread tiers. The clamp needs
+no change to what `SetParams` validates.
 
 Nothing about launch behaviour changes but the rounding unit. No charge for closing a position at
 the launch parameters is above 13 bps, and every ceiling is at least 13. At a ceiling of 13 bps,
@@ -138,7 +147,7 @@ reversing trades that a ceiling rejects:
 | Elevated | 4.5% | 1.1% |
 | Top | 24.5% | 13.1% |
 
-A ceiling limits what the house can recover only a little. Consider a 5% gap on EUR-USD, with no
+A ceiling reduces what the house can recover by only a little. Consider a 5% gap on EUR-USD, with no
 house capital. An uncapped charge for closing of 105 bps would cut the house's shortfall by a fifth
 to a third. That part of the shortfall is what the ceiling costs the house, and the ceiling is not a
 tool against gap risk (`results/ceiling_effects.csv`).
@@ -158,15 +167,16 @@ every fill. Then reject a reversing trade when that part plus the opening slice'
 exceeds the ceiling.
 
 A trader whose reversing trade is rejected can send the reduce-only order that closes the position,
-which stays within the ceiling. The trader can then send an order that opens the new position. That
-order pays its full size charge, and must pass the margin and risk checks that every new position
-meets. The protection therefore never
-traps a position that a person is present to close.
+which stays within the ceiling. The trader can then send an order that opens the new position. The
+trader pays that order's full size charge, and the order must pass the margin and risk checks that
+every new position meets. The protection therefore never traps a position that a person is present
+to close.
 
 A stop-and-reverse order can trigger while the trader is away, and nobody is then present to send
 the two orders. Without a rule for triggered orders, the engine would cancel a triggered order as
-`Unfillable` when it is rejected. The one exception is a rejection for slippage. A rejected
-stop-and-reverse order would then cancel, and leave the position open.
+`Unfillable` when it is rejected. A rejected stop-and-reverse order would therefore cancel, and
+leave the position open. The one exception is a rejection for slippage, which leaves the order
+working.
 
 The recommendation for a triggered order is to fill the closing slice and cancel the rest. That is a
 small addition to the rejection. If the owner would rather not add it, splitting the reversing trade
@@ -221,30 +231,30 @@ new market is adopted. Letting the operator assign any new ceiling would let it 
 position costs, which the limits on the operator's powers prevent.
 
 One candidate is a signed instruction that carries the market id and its ceiling, after the notice
-period that the operator's other limits use. The value would come from this pipeline, run on the new
-instrument. The proposal leaves to the owner who may sign the adoption. It also leaves to the owner
-the notice and any limit on the ceiling.
+period that the operator's other limits use. The value would come from this study's calibration, run
+on the new instrument. The proposal leaves the owner to decide who may sign the adoption. It also
+leaves the owner to set the notice and any limit on the ceiling.
 
 ## Decisions for the owner
 
 The proposal puts these decisions to the owner:
 
 - Adopt or amend the objective. Its parts are the floor of 13 bps, the 30% limit, the step of 5 bps
-  and the tail statistic. A ceiling is its need rounded up to a multiple of the step, and never
-  below the floor. The tail statistic is the upper end of a bootstrap interval around the
+  and the tail statistic. A market's ceiling is its need, rounded up to a multiple of the step and
+  never below the floor. The tail statistic is the upper end of a bootstrap interval around the
   hourly 99th percentile move, as [the README's method](README.md#the-need) describes.
 - The FX ceilings and the US500, US30 and UK100 ceilings sit at 26% of their margin of 50 bps,
   because the launch charge for closing itself does. Consider a lower launch stress minimum for
   them.
-- Adopt the per-market values, or ask for specific markets to wait for reference data measured over
-  the horizon in which a trade that closes a position executes. DE40 and UK100 are of low
-  confidence.
-- Decide the five choices above, and the path for a new market's entry.
+- Adopt the per-market values, or ask for specific markets to wait for reference-price data measured
+  over the closing trade's execution horizon. DE40 and UK100 are of low confidence.
+- Decide the five choices above, and the path for a new market's entry. The engine applies both, as
+  the top of this page describes.
 
 ## Development, migration and promotion
 
-Anvil is a local test chain. The development configuration and the configuration for Anvil carry
-unequal, labelled test ceilings. They exercise these cases:
+Anvil is a local test chain. The development configuration carries unequal, labelled test ceilings,
+and the configuration for Anvil carries labelled ones. They exercise these cases:
 
 - a clamped charge for closing under raised parameters;
 - a rejected reversing trade, after which a trade that only closes the position is still accepted;
