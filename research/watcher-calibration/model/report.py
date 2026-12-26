@@ -172,9 +172,17 @@ def tolerance_section(results: Path) -> str:
                              [[r["symbol"], r["source"], r["rule"], f"{r['quotes']:,}", share(r["empty_share"]),
                                r["largest_outside"], r["median_room"]] for r in sel]))
     if t.get("trade_gaps"):
-        out.append("\nThe longest each venue went without a published trade, over every fetched hour:\n")
-        out.append(table(["Market", "Venue", "Hours", "Longest gap"],
-                         [[r["market"], r["venue"], r["hours"], f"{r['longest_s']:.1f} s"] for r in t["trade_gaps"]]))
+        out.append("\nThe longest each venue went without a published trade, over every fetched hour and over the "
+                   "hours no halt overlaps (a gap of five minutes or more):\n")
+        out.append(table(["Market", "Venue", "Hours", "Longest gap", "Outside halts"],
+                         [[r["market"], r["venue"], r["hours"], f"{r['longest_s']:.1f} s",
+                           f"{r.get('longest_outside_halts_s', math.nan):.1f} s"] for r in t["trade_gaps"]]))
+    if t.get("largest_outside_halts"):
+        out.append("\nEach trade rule's largest honest distance outside the range, in bps, over the hours in which "
+                   "no halt of the source's venue falls:\n")
+        markets = sorted({m for v in t["largest_outside_halts"].values() for m in v})
+        out.append(table(["Rule"] + markets, [[rule] + [values.get(m, math.nan) for m in markets]
+                                              for rule, values in sorted(t["largest_outside_halts"].items())]))
     rows = []
     for flow_name, tests in t.get("aggregate", {}).items():
         for symbol, a in tests.items():
@@ -182,8 +190,9 @@ def tolerance_section(results: Path) -> str:
                          f"{a['hourly_spread_bps']:.2f}", f"{a['independent_fills']:.0f}", f"{a['catches_bps']:.2f}"])
             for k, b in sorted(a.get("strata", {}).items()):
                 bound = f"{b['catches_bps']:.2f}" if "catches_bps" in b else "not set"
+                fills = f"{b['independent_fills']:.0f}" if "independent_fills" in b else "-"
                 rows.append([flow_name, symbol, k, b["hours"], f"{b['hourly_mean_size_bps']:.2f}",
-                             f"{b['hourly_spread_bps']:.2f}", f"{b.get('independent_fills', math.nan):.0f}", bound])
+                             f"{b['hourly_spread_bps']:.2f}", fills, bound])
     if rows:
         out.append("\nThe hourly fill test's honest statistic, the mean size of the index's distance over an hour's "
                    "fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the "

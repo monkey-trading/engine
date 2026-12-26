@@ -193,7 +193,7 @@ at launch flow. Unless a row says otherwise, each setting has two watchers, each
   a quote for sitting in a gap in its source's published trades.
 - **A rule on gaps would fail honest quotes.** Three venue halts fell in the recording: Coinbase's
   of 2 hours 9 minutes, and Kraken's of 23 and 5 minutes. Outside them, Kraken's longest gap between
-  published trades was 110.6 seconds (ETH-USD), and Coinbase's 58.3 seconds (BTC-USD). A rule
+  published trades was 110.6 seconds (ETH-USD), and Coinbase's 69.7 seconds (SOL-USD). A rule
   failing quotes in gaps of a minute or more would therefore fail honest quotes. A venue that keeps
   its book up while it stops matching would fail more.
 - **What the signer can do.** A signer can therefore skew a quote that its venue's outage hides. The
@@ -250,10 +250,10 @@ survives its window and every challenge can be paid in full once it is a day old
 
 ### Price tolerances
 
-These tables rest on every hour recorded: 217 hours from 17:00 UTC on 2026-12-14 to 18:00 UTC on
+These tables rest on every hour recorded, 217 hours from 17:00 UTC on 2026-12-14 to 18:00 UTC on
 2026-12-23, including the weekend of 19 and 20 December. The recording ran two days past its
-planned week, and the study takes all of it, since each volatility band's bound needs hours of its
-own. The observers' tables use the 92,489,138 crypto quotes that the trading server logged from
+planned week, and the study takes all of it, since each volatility stratum's bound needs hours of
+its own. The observers' tables use the 92,489,138 crypto quotes that the trading server logged from
 17:09 UTC. The published-trade rules use every hour's trades.
 
 **An observer's view of a venue.** Both vantage points read the venues' books at the venues' own
@@ -303,23 +303,25 @@ outside its source's trade range within each window, in bps, and how often the w
 - **The halts set the tolerance.** Coinbase stopped trading every market from 16:04:51 to 18:13:49
   UTC on 2026-12-19, and SOL-USD until 18:37:19. Its last SOL-USD book before the halt sat 14.9 bps
   above its last trades. The trading server logged that book again and again during the halt, under
-  the book's own stamp.
-- **Outside the halts.** In the hours without a halt, the largest honest distance was 12.3 bps
-  (ETH-USD, Kraken), which would give a tolerance of 13 bps.
+  the book's own timestamp.
+- **Outside the halts.** A halt is a gap of five minutes or more between a venue's published
+  trades. In the hours without a halt, the largest honest distance was 12.3 bps (ETH-USD, Kraken),
+  which would give a tolerance of 13 bps (`report.md`).
 - **Kraken's own published candles** are saved every six hours, since its endpoint serves only the
   newest twelve hours. They cover every recorded minute. A logged Kraken quote sat up to 31.7 bps
   outside its minute's published candle (SOL-USD).
 - **Halts in the published trades.** Kraken stopped trading every market from 08:16 to 08:39 UTC on
   2026-12-15, and from 08:16 to 08:21 UTC on 2026-12-17. Outside the three halts, the longest gap
-  between published trades was 110.6 seconds (Kraken, ETH-USD), and Coinbase's 58.3 seconds
-  (BTC-USD).
+  between published trades was 110.6 seconds (Kraken, ETH-USD), and Coinbase's 69.7 seconds
+  (SOL-USD).
 
-**The hourly fill test.** The test takes a fill's moment as a logged command's stamp. At that
-moment it takes the index's distance from the mean of both venues' trades within 5 seconds.
+**The hourly fill test.** The test takes the timestamp of each logged command as a fill's moment.
+At that moment, it takes the index's distance from the mean of both venues' trades within 5
+seconds.
 
 - **Its window.** The test uses the shortest window that holds a trade for all but 1% of each
-  market's stamps. Within 2 seconds, 2.0% of SOL-USD's stamps had none. A stamp whose window holds
-  no trade is left out of its hour.
+  market's timestamps. Within 2 seconds, 2.0% of SOL-USD's timestamps had none. A timestamp whose
+  window holds no trade is left out of its hour.
 - **The honest distance.** Its standard deviation is 1.67 bps on BTC-USD, 2.05 on ETH-USD and 1.89
   on SOL-USD. Its size averages 0.93, 1.07 and 1.15 bps over the honest hours.
 - **What the test measures.** The test takes that size over an hour's fills, weighted by notional. A
@@ -331,10 +333,10 @@ moment it takes the index's distance from the mean of both venues' trades within
   year across the three markets' hours, from the spread of the stratum's honest hourly means and
   each hour's sampling noise.
 
-The bound of each stratum of the year's hours, by volatility, at launch flow, in bps, with the hours
-recorded in it:
+Strata are numbered from 0, the calm half of the year's hours by volatility, to 4, the top 1%. The
+bound of each stratum at launch flow, in bps, with the hours recorded in it:
 
-| Market | Calm half | Next 30% | Next 15% | Next 4% | Top 1% |
+| Market | 0, calm half | 1, next 30% | 2, next 15% | 3, next 4% | 4, top 1% |
 |---|---|---|---|---|---|
 | BTC-USD | 1.08 (31 h) | 1.37 (79 h) | 1.86 (66 h) | 2.40 (33 h) | none (7 h) |
 | ETH-USD | 1.44 (56 h) | 1.66 (89 h) | 2.34 (51 h) | 3.20 (17 h) | none (3 h) |
@@ -342,6 +344,9 @@ recorded in it:
 
 - **The recorded hours were volatile.** Only 31 of BTC-USD's 216 hours fell in the calm half of the
   year's hours, against 108 at the year's mix.
+- **One hour has no stratum.** In the 17:00 UTC hour on 2026-12-19, Coinbase printed no trade, so
+  the hour has no volatility. With one venue quoting, the index had no price, and the hour holds no
+  fills.
 - **The top 1% has no bound.** Its hours are too few to set one, so a test in those hours would fail
   honest checkpoints at an unknown rate. Its hours are untested until enough are recorded.
 
@@ -878,17 +883,23 @@ computed against it.
 - **Diluting fills.** The extraction takes the signer's diluting fills as unlimited. The request
   rate and the limit on working orders at an account's volume tier restrict that account's fills.
   However, the signer can open many accounts.
-- **Fills 10 seconds apart are taken as independent.** Each fill's reference averages 10 seconds of
-  trades, so fills in neighbouring slots share none of them. A correlation of the index's distance
-  that outlasts 10 seconds still leaves an hour fewer independent fills than counted. That gives a
-  noisier statistic, and more honest failures. The recorded stamps could measure it, which the study
-  does not do.
+- **Fills 10 seconds apart are taken as independent.** Each fill's reference averages the trades
+  within 5 seconds either side. Fills exactly 10 seconds apart share none of them, but fills at
+  random in neighbouring slots share about a sixth. That, and a correlation of the index's distance
+  that outlasts 10 seconds, leave an hour fewer independent fills than counted. That gives a
+  noisier statistic, and more honest failures. The study does not measure it.
+- **Each bound rests on few hours.** A stratum's spread of hourly means comes from 14 to 89 hours of
+  nine days, and neighbouring hours are not independent. If a stratum's spread is 25% wider than
+  measured, its honest hours fail 4 to 16 times as often as the bound intends.
+- **Client flow is spread evenly over the strata.** Each stratum's hours carry the same client
+  flow. Trading volume usually rises with volatility, and the test binds least in volatile hours,
+  so the take under the test may lean low.
 - **An hour's stratum comes from the venue's published trades.** A signer that moves Coinbase's
   trades enough to raise an hour's volatility loosens that hour's bound. Raising it into the top 1%
   leaves the hour untested.
-- **A fill with no trade in its window is untested.** A stamp whose 5-second window holds no trade
+- **A fill with no trade in its window is untested.** A fill whose 5-second window holds no trade
   of either venue is left out of its hour's statistic. A signer that skews only such fills escapes
-  the test, on at most 0.03% of stamps.
+  the test, on at most 0.03% of the recorded timestamps.
 - **Only crypto's watchers have a data path of their own.** The other classes' watchers would take
   the trading server's vendors, Massive and Alpaca. An outage of one is therefore the shared-path
   case for those classes. The price rows of the window's table hold for them only once each watcher

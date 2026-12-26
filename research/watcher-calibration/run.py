@@ -349,7 +349,7 @@ def stratum_tests(a: dict, shares: list[float]) -> list[tuple[str, float, dict, 
     stratum with none untested, its headroom unlimited. A stratum's statistics are its own hours', or with none
     recorded those of the stratum that set its bound, or the pooled ones. Statistics with no strata hold one bound
     for every hour."""
-    if "strata" not in a:
+    if not a.get("strata"):
         return [("all", 1.0, a, a["headroom_bps"])]
     out = []
     for k, share in enumerate(shares):

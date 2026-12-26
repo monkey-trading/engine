@@ -628,16 +628,26 @@ The same in the top 1% hours:
 | ETH | kraken | trades±30s | 892,537 | 0 | 7.9 | 15.57 |
 | ETH | kraken | trades±5s | 892,537 | 2.52% | 14.39 | 4.79 |
 
-The longest each venue went without a published trade, over every fetched hour:
+The longest each venue went without a published trade, over every fetched hour and over the hours no halt overlaps (a gap of five minutes or more):
 
-| Market | Venue | Hours | Longest gap |
-|---|---|---|---|
-| BTC-USD | coinbase | 217 | 7737.4 s |
-| BTC-USD | kraken | 217 | 1398.0 s |
-| ETH-USD | coinbase | 217 | 7737.4 s |
-| ETH-USD | kraken | 217 | 1400.7 s |
-| SOL-USD | coinbase | 217 | 9147.8 s |
-| SOL-USD | kraken | 217 | 1406.6 s |
+| Market | Venue | Hours | Longest gap | Outside halts |
+|---|---|---|---|---|
+| BTC-USD | coinbase | 217 | 7737.4 s | 58.3 s |
+| BTC-USD | kraken | 217 | 1398.0 s | 35.4 s |
+| ETH-USD | coinbase | 217 | 7737.4 s | 28.0 s |
+| ETH-USD | kraken | 217 | 1400.7 s | 110.6 s |
+| SOL-USD | coinbase | 217 | 9147.8 s | 69.7 s |
+| SOL-USD | kraken | 217 | 1406.6 s | 101.9 s |
+
+Each trade rule's largest honest distance outside the range, in bps, over the hours in which no halt of the source's venue falls:
+
+| Rule | BTC|coinbase | BTC|kraken | ETH|coinbase | ETH|kraken | SOL|coinbase | SOL|kraken |
+|---|---|---|---|---|---|---|
+| trades±10s | 5.17 | 5.02 | 4.55 | 15.42 | 5.04 | 13.18 |
+| trades±1s | 6.56 | 9.01 | 13.45 | 15.87 | 19.73 | 29.15 |
+| trades±2s | 3.5 | 10.77 | 6.92 | 15.22 | 10.0 | 17.18 |
+| trades±30s | 5.8 | 4.07 | 2.38 | 12.3 | 4.15 | 11.68 |
+| trades±5s | 3.53 | 8.7 | 5.44 | 14.39 | 6.36 | 18.23 |
 
 The hourly fill test's honest statistic, the mean size of the index's distance over an hour's fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the bound each stratum's hours set; a stratum with too few hours sets none:
 
@@ -648,13 +658,13 @@ The hourly fill test's honest statistic, the mean size of the index's distance o
 | 10x | BTC | 1 | 79 | 0.73 | 0.15 | 328 | 1.35 |
 | 10x | BTC | 2 | 66 | 1.00 | 0.20 | 328 | 1.83 |
 | 10x | BTC | 3 | 33 | 1.41 | 0.21 | 328 | 2.33 |
-| 10x | BTC | 4 | 7 | 1.82 | 0.28 | nan | not set |
+| 10x | BTC | 4 | 7 | 1.82 | 0.28 | - | not set |
 | 10x | ETH | all | 216 | 1.07 | 0.35 | 296 | 2.52 |
 | 10x | ETH | 0 | 56 | 0.80 | 0.14 | 296 | 1.39 |
 | 10x | ETH | 1 | 89 | 0.95 | 0.14 | 296 | 1.58 |
 | 10x | ETH | 2 | 51 | 1.27 | 0.22 | 296 | 2.23 |
 | 10x | ETH | 3 | 17 | 1.78 | 0.25 | 296 | 2.96 |
-| 10x | ETH | 4 | 3 | 2.21 | 0.39 | nan | not set |
+| 10x | ETH | 4 | 3 | 2.21 | 0.39 | - | not set |
 | 10x | SOL | all | 216 | 1.15 | 0.34 | 132 | 2.60 |
 | 10x | SOL | 0 | 82 | 0.96 | 0.15 | 132 | 1.64 |
 | 10x | SOL | 1 | 84 | 1.08 | 0.19 | 132 | 1.93 |
@@ -665,13 +675,13 @@ The hourly fill test's honest statistic, the mean size of the index's distance o
 | launch | BTC | 1 | 79 | 0.73 | 0.15 | 182 | 1.37 |
 | launch | BTC | 2 | 66 | 1.00 | 0.20 | 182 | 1.86 |
 | launch | BTC | 3 | 33 | 1.41 | 0.21 | 182 | 2.40 |
-| launch | BTC | 4 | 7 | 1.82 | 0.28 | nan | not set |
+| launch | BTC | 4 | 7 | 1.82 | 0.28 | - | not set |
 | launch | ETH | all | 216 | 1.07 | 0.35 | 113 | 2.60 |
 | launch | ETH | 0 | 56 | 0.80 | 0.14 | 113 | 1.44 |
 | launch | ETH | 1 | 89 | 0.95 | 0.14 | 113 | 1.66 |
 | launch | ETH | 2 | 51 | 1.27 | 0.22 | 113 | 2.34 |
 | launch | ETH | 3 | 17 | 1.78 | 0.25 | 113 | 3.20 |
-| launch | ETH | 4 | 3 | 2.21 | 0.39 | nan | not set |
+| launch | ETH | 4 | 3 | 2.21 | 0.39 | - | not set |
 | launch | SOL | all | 216 | 1.15 | 0.34 | 20 | 3.05 |
 | launch | SOL | 0 | 82 | 0.96 | 0.15 | 20 | 1.99 |
 | launch | SOL | 1 | 84 | 1.08 | 0.19 | 20 | 2.35 |

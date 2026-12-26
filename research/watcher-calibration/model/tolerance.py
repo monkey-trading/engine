@@ -114,20 +114,52 @@ def summarise(quotes_path: Path, references_path: Path) -> dict:
                           for flow, scale in (("launch", 1.0), ("10x", 10.0))},
             "fill_test_rule": fill_rule, "fill_test_empty": fill_empty,
             "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())},
-            "trade_gaps": trade_gaps(r)}
+            "trade_gaps": trade_gaps(r),
+            "halts": sorted("|".join(h) for h in halt_hours(r)),
+            "largest_outside_halts": outside_halts(r, bins)}
+
+
+# A gap between a venue's published trades this long is a halt, not a quiet market.
+HALT_MS = 300_000
+
+
+def halt_hours(refs) -> set[tuple[str, str, str]]:
+    """The (market, venue, hour)s a gap of `HALT_MS` or more between the venue's published trades of the market
+    overlaps (`derive/references.py`, `gaps`)."""
+    if "gap_keys" not in refs.files:
+        return set()
+    return {tuple(str(key).split("|")) for key, gap in zip(refs["gap_keys"], refs["gaps"]) if gap >= HALT_MS}
 
 
 def trade_gaps(refs) -> list[dict]:
-    """The longest each venue went without a published trade of each market, over every fetched hour, in seconds."""
+    """The longest each venue went without a published trade of each market, over every fetched hour and over the
+    hours no halt overlaps (`halt_hours`), in seconds."""
     if "gap_keys" not in refs.files:
         return []
     longest = {}
     for key, gap in zip(refs["gap_keys"], refs["gaps"]):
         market, venue, hour = str(key).split("|")
-        hours, top = longest.get((market, venue), (0, 0))
-        longest[(market, venue)] = (hours + 1, max(top, int(gap)))
-    return [{"market": m, "venue": v, "hours": h, "longest_s": round(g / 1000, 1)}
-            for (m, v), (h, g) in sorted(longest.items())]
+        hours, top, calm = longest.get((market, venue), (0, 0, 0))
+        longest[(market, venue)] = (hours + 1, max(top, int(gap)), calm if gap >= HALT_MS else max(calm, int(gap)))
+    return [{"market": m, "venue": v, "hours": h, "longest_s": round(g / 1000, 1),
+             "longest_outside_halts_s": round(c / 1000, 1)} for (m, v), (h, g, c) in sorted(longest.items())]
+
+
+def outside_halts(refs, bins: np.ndarray) -> dict[str, dict[str, float]]:
+    """Each trade rule's largest honest distance outside the range, by market and source, over the hours in which no
+    halt of the source's venue (`halt_hours`) falls."""
+    halts = halt_hours(refs)
+    hists = {}
+    for key, hist in zip(refs["keys"], refs["hist"]):
+        symbol, source, rule, hour = str(key).split("|")
+        if not supported(rule) or (SYMBOLS[symbol], source, hour) in halts:
+            continue
+        k = (rule, f"{symbol}|{source}")
+        hists[k] = hists[k] + hist if k in hists else hist.copy()
+    out = defaultdict(dict)
+    for (rule, market), hist in sorted(hists.items()):
+        out[rule][market] = largest(hist, bins)
+    return dict(out)
 
 
 def supported(rule: str) -> bool:

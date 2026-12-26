@@ -745,6 +745,23 @@
   }
  },
  "fill_test_rule": "trades\u00b15s",
+ "halts": [
+  "BTC-USD|coinbase|2026121916",
+  "BTC-USD|coinbase|2026121917",
+  "BTC-USD|coinbase|2026121918",
+  "BTC-USD|kraken|2026121508",
+  "BTC-USD|kraken|2026121708",
+  "ETH-USD|coinbase|2026121916",
+  "ETH-USD|coinbase|2026121917",
+  "ETH-USD|coinbase|2026121918",
+  "ETH-USD|kraken|2026121508",
+  "ETH-USD|kraken|2026121708",
+  "SOL-USD|coinbase|2026121916",
+  "SOL-USD|coinbase|2026121917",
+  "SOL-USD|coinbase|2026121918",
+  "SOL-USD|kraken|2026121508",
+  "SOL-USD|kraken|2026121708"
+ ],
  "hours": {
   "BTC|2026121417": 1,
   "BTC|2026121418": 1,
@@ -1394,6 +1411,48 @@
   "SOL|2026122315": 2,
   "SOL|2026122316": 0,
   "SOL|2026122317": 1
+ },
+ "largest_outside_halts": {
+  "trades\u00b110s": {
+   "BTC|coinbase": 5.17,
+   "BTC|kraken": 5.02,
+   "ETH|coinbase": 4.55,
+   "ETH|kraken": 15.42,
+   "SOL|coinbase": 5.04,
+   "SOL|kraken": 13.18
+  },
+  "trades\u00b11s": {
+   "BTC|coinbase": 6.56,
+   "BTC|kraken": 9.01,
+   "ETH|coinbase": 13.45,
+   "ETH|kraken": 15.87,
+   "SOL|coinbase": 19.73,
+   "SOL|kraken": 29.15
+  },
+  "trades\u00b12s": {
+   "BTC|coinbase": 3.5,
+   "BTC|kraken": 10.77,
+   "ETH|coinbase": 6.92,
+   "ETH|kraken": 15.22,
+   "SOL|coinbase": 10.0,
+   "SOL|kraken": 17.18
+  },
+  "trades\u00b130s": {
+   "BTC|coinbase": 5.8,
+   "BTC|kraken": 4.07,
+   "ETH|coinbase": 2.38,
+   "ETH|kraken": 12.3,
+   "SOL|coinbase": 4.15,
+   "SOL|kraken": 11.68
+  },
+  "trades\u00b15s": {
+   "BTC|coinbase": 3.53,
+   "BTC|kraken": 8.7,
+   "ETH|coinbase": 5.44,
+   "ETH|kraken": 14.39,
+   "SOL|coinbase": 6.36,
+   "SOL|kraken": 18.23
+  }
  },
  "observers": [
   {
@@ -3431,36 +3490,42 @@
  "trade_gaps": [
   {
    "hours": 217,
+   "longest_outside_halts_s": 58.3,
    "longest_s": 7737.4,
    "market": "BTC-USD",
    "venue": "coinbase"
   },
   {
    "hours": 217,
+   "longest_outside_halts_s": 35.4,
    "longest_s": 1398.0,
    "market": "BTC-USD",
    "venue": "kraken"
   },
   {
    "hours": 217,
+   "longest_outside_halts_s": 28.0,
    "longest_s": 7737.4,
    "market": "ETH-USD",
    "venue": "coinbase"
   },
   {
    "hours": 217,
+   "longest_outside_halts_s": 110.6,
    "longest_s": 1400.7,
    "market": "ETH-USD",
    "venue": "kraken"
   },
   {
    "hours": 217,
+   "longest_outside_halts_s": 69.7,
    "longest_s": 9147.8,
    "market": "SOL-USD",
    "venue": "coinbase"
   },
   {
    "hours": 217,
+   "longest_outside_halts_s": 101.9,
    "longest_s": 1406.6,
    "market": "SOL-USD",
    "venue": "kraken"

@@ -68,8 +68,9 @@ reference_window = 30000
 # market's published Coinbase trades in the hour; its stratum is the first whose upper edge, below, holds it: 0 the
 # calm half of the year's hours, 1 the next 30%, 2 the next 15%, 3 the next 4%, and 4, above the last edge, the top 1%.
 # Each bound is its stratum's honest hours' mean plus `z` standard deviations of an hour's statistic, the fills'
-# unequal sizes counted, one honest failure a year across the three markets. The top 1% has too few hours recorded to
-# set a bound, so its hours are untested.
+# unequal sizes counted, one honest failure a year across the three markets. Each stratum's spread rests on 14 to 89
+# hours of nine days: 25% wider than measured, it makes that stratum's honest failures 4 to 16 times as frequent. The
+# top 1% has too few hours recorded to set a bound, so its hours are untested.
 # At launch spreads the bound binds, so that the signer's break-even fills cannot dilute the hour, in strata 0 to 2 on
 # BTC-USD and ETH-USD, and in strata 0 and 1 on SOL-USD at its 2.6 bps first band, the owner's decision; at the
 # calibrated 2.0 bps it would bind in none. Open, for the owner: in the strata where it does not bind, a first spread

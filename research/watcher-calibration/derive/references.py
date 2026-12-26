@@ -180,7 +180,7 @@ def compare(quotes, raw: Path, candles: dict | None = None, into=None):
 
 
 MOMENTUM_MS = 5_000
-# The fill test takes the reference window the per-quote rule chooses, so every window that rule can choose.
+# The fill test chooses its own window among the trade windows (`model/tolerance.py`, `propose_fill_window`).
 FILL_WINDOWS_MS = WINDOWS_MS
 
 

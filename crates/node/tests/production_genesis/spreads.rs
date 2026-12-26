@@ -1,5 +1,5 @@
 //! The launch markets' size spreads: #623's calibrated tiers in tenths of a bp, with #614's D6 first
-//! bands on FX and indices, each band twice the one before.
+//! bands on FX and indices, each band twice the one before but for a first band widened since.
 
 use std::path::Path;
 

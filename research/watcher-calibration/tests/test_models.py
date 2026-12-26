@@ -753,6 +753,39 @@ def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):
     assert ("here", "BTC", "kraken", "2026121420") not in counts
 
 
+class _Refs(dict):
+    """A references file's arrays, as `np.load` gives them."""
+
+    @property
+    def files(self):
+        return list(self)
+
+
+def test_a_five_minute_gap_is_a_halt_left_out_of_the_honest_distances():
+    bins = references.BINS
+    # Coinbase's SOL-USD hour 16 holds a halt (a gap of 300 s); hour 15 a quiet gap of 299 s.
+    refs = _Refs(gap_keys=np.array(["SOL-USD|coinbase|h15", "SOL-USD|coinbase|h16", "SOL-USD|kraken|h16"]),
+                 gaps=np.array([299_000, 300_000, 20_000]),
+                 keys=np.array(["SOL|coinbase|trades±30s|h15", "SOL|coinbase|trades±30s|h16",
+                                "SOL|kraken|trades±30s|h16", "SOL|kraken|candle 1m|h16"]),
+                 hist=np.zeros((4, len(bins) - 1), dtype=np.int64))
+    for row, bps in ((0, 2.0), (1, 14.9), (2, 5.0), (3, 30.0)):
+        refs["hist"][row][int(np.searchsorted(bins, bps, side="right")) - 1] = 1
+    assert tolerance.halt_hours(refs) == {("SOL-USD", "coinbase", "h16")}
+    # The halt's hour leaves Coinbase's distances; Kraken's in the same hour stay, and a candle rule is not a trade rule.
+    assert tolerance.outside_halts(refs, bins) == {"trades±30s": {"SOL|coinbase": 2.01, "SOL|kraken": 5.01}}
+    gaps = {(g["market"], g["venue"]): g for g in tolerance.trade_gaps(refs)}
+    assert gaps[("SOL-USD", "coinbase")]["longest_s"] == 300.0
+    assert gaps[("SOL-USD", "coinbase")]["longest_outside_halts_s"] == 299.0
+
+
+def test_statistics_with_no_strata_hold_the_pooled_bound_for_every_hour():
+    import run
+
+    a = {"strata": {}, "applied": {}, "headroom_bps": 0.9, "mean_bps": 0.0, "sd_bps": 1.0}
+    assert run.stratum_tests(a, [0.5, 0.3, 0.15, 0.04, 0.01]) == [("all", 1.0, a, 0.9)]
+
+
 def test_the_room_is_kept_by_band_of_hours():
     # Two BTC hours, one calm and one in the top 1% of the year's volatility, and a third with no volatility.
     room = {("BTC", "kraken", "trades±30s", "h1"): np.array([1, 0, 2]),
