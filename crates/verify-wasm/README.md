@@ -5,10 +5,10 @@ The attestation and signed-answer checks of the `engine` command-line tools, com
 WebAssembly for web browsers.
 
 A web page that talks only to the trading server can use this package to check the server for
-itself. The server runs inside an enclave, a protected area of a server whose memory the host cannot
-read. The processor signs an attestation of the code that the enclave runs. The page first
-verifies the server's attestation against the release manifests that it pins. It then verifies every
-signed response and stream frame that it relies on.
+itself. The server runs inside an enclave, a virtual machine whose memory the host machine can
+neither read nor change. The processor signs an attestation of the code that the enclave runs. The
+page first verifies the server's attestation against the release manifests that it pins. It then
+verifies every signed response and stream frame that it relies on.
 
 The checks are the same Rust code that `engine verify-attestation`, `engine verify-response` and
 `engine verify-frames` run. That code is [`engine-verify`](../verify/README.md) and

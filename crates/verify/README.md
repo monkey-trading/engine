@@ -3,7 +3,7 @@
 
 Verification of an enclave's AMD SEV-SNP attestation against published release manifests.
 
-An enclave is a protected area of a server, whose memory the host machine cannot read or change.
+An enclave is a virtual machine whose memory the host machine can neither read nor change.
 An attestation is a report, signed by the processor, that identifies the exact code an enclave is
 running. `engine-verify` checks one against the release manifests that the caller trusts, and names
 the release that admits it.
@@ -25,8 +25,8 @@ The crate performs no input or output, reads no clock and builds no C code. As a
 `verify_attestation` passes only if all of the following hold:
 
 - The report is of version 3, 5 or 6, as revision 1.59 of AMD's SEV-SNP firmware specification
-  defines them, or of version 4. AMD has not published version 4, and the crate reads it as version
-  3. Each of these versions names the processor.
+  defines them, or of version 4. AMD has not published version 4, and the crate reads it as
+  version 3. Each of these versions names the processor.
 - The report comes from CPUID family 19h, the only family whose security-version layout the crate
   reads. That family covers the Milan, Genoa, Bergamo and Siena processors.
 - The report's certificate chain leads to a vendor root that is compiled into the binary.
@@ -45,6 +45,10 @@ The crate performs no input or output, reads no clock and builds no C code. As a
 AMD numbers security versions per CPU model. A report's versions are therefore compared only with
 the minimum that its own model's entry sets. A model that a release does not list is rejected,
 whatever its versions.
+
+A release lists the SEV-SNP features that its guests launch with as `guest_features`. SNPActive
+marks a guest that runs under SEV-SNP. SecureTSC keeps the host from altering the guest's timestamp
+counter, which the guest's clock reads.
 
 A release whose `guest_features` lack SNPActive or SecureTSC admits no report. The report does not
 carry the guest features, but the launch measurement covers every vCPU's features. A report that

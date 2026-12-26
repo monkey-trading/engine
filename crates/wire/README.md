@@ -4,13 +4,17 @@
 The definition of the trading server's signed answers, shared by the server and every client that
 checks them.
 
-The trading server runs inside an enclave, a protected area of a server whose memory the host
-cannot read. The enclave's keys sign each API response with both ECDSA and ML-DSA-65. They sign each
-frame of a signed stream connection with ECDSA, and the chain of frames with ML-DSA-65 at chain
-points.
+The trading server runs inside an enclave, a virtual machine whose memory the host machine can
+neither read nor change. The enclave's keys sign each API response with both ECDSA and ML-DSA-65.
+They sign each frame of a signed stream connection with ECDSA, and the chain of frames with
+ML-DSA-65 at chain points.
 
 A chain point is a frame, or a bare message, that carries an ML-DSA-65 signature over one frame's
 digest. The signature covers that frame and every frame before it on the connection.
+
+Trusted time is the time that the server takes from signed Roughtime readings. The server signs its
+clock's time only while that clock is within its drift limit of trusted time, so a signed time is
+accurate to within that limit. Without trusted time, the server signs nothing.
 
 `engine-wire` defines these parts:
 
@@ -34,12 +38,12 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `verify_hybrid` | Checks a hybrid signature over a digest. It checks the ECDSA signature first, then the ML-DSA-65 signature over `engine.hybrid.v1` and the digest. |
 | `verify_pq` | Checks the ML-DSA-65 half alone. A caller uses it for a chain point that covers several elements, each of which carries an ECDSA signature that the caller checks separately. A log's `pq` seal over the commands before it is one such chain point. |
 | `verify_ecdsa` | Checks the ECDSA half alone. A caller uses it for a signature whose ML-DSA-65 half the caller checks separately. A caller also uses it for a key that its protocol binds to no ML-DSA-65 key. |
-| `pq_blob::code_hashes` | The code hashes of an ML-DSA-65 key's expanded blob. The blob is the two halves that the on-chain verifier reads, and the key store records their hashes once it expands the key. A standby key is a key that an operator's enclave seals, which a promotion can install as the vault's signing key. Its vouch, the signed approval that registers it, names these hashes. `pq_blob::halves` builds the halves. |
+| `pq_blob::code_hashes` | The code hashes of an ML-DSA-65 key's expanded blob. The blob is the two halves that the on-chain verifier reads, and the key store records their hashes once it expands the key. A standby key is a key that an operator's enclave seals, and that a promotion can install as the vault's signing key. Its vouch, the signed approval that registers it, names these hashes. `pq_blob::halves` builds the halves. |
 | `verify_response` | Checks a response's `X-Engine-Signature` and `X-Engine-Signature-PQ` against the signer. |
 | `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It rejects a response that lacks a signature, a time, a sequence number or the ML-DSA signature. It also rejects a response that echoes a challenge other than the one sent. |
 | `FrameVerifier` | Checks a connection's frames in order, from `n` equal to 0, each at its arrival on the caller's monotonic clock. `confirmed` and `unconfirmed` say which frames a chain point has confirmed. `verify_text` takes a frame's JSON exactly as received. The cases in which it fails the connection are listed below the table. |
 | `SignedFrame` | The stream's envelope, `{"v":2,"n":…,"time":…,"msg":"…","sig":"0x…","pq":"…"}`. Only a chain point carries `pq`. |
-| `BarePoint` | A chain point that the server sends on its own, over the last frame that it sent, as `{"type":"point","n":…,"pq":"…"}`. The server sends one when its trusted time halts, and before a message of `PQ_POINT_BYTES` or more. `FrameVerifier::confirm_text` checks it. |
+| `BarePoint` | A chain point that the server sends on its own, over the last frame that it sent, as `{"type":"point","n":…,"pq":"…"}`. The server sends one when its trusted time halts, and before a message of `PQ_POINT_BYTES` (64 KiB) or more. `FrameVerifier::confirm_text` checks it. |
 | `MAX_HEARTBEAT_INTERVAL_MS` | The longest heartbeat interval that a server runs. A verifier that does not know a deployment's interval assumes this one. |
 | `PQ_POINT_INTERVAL_MS`, `PQ_POINT_FRAMES`, `PQ_POINT_BYTES` | How often a server places chain points on message frames. |
 | `Connection` | The challenge and opening request that every frame on a connection is bound to. |
@@ -90,8 +94,10 @@ A client verifies an answer with the challenge, request and body that it sent it
 the challenge that the response echoes. It sends a fresh random challenge with each request or
 connection that it relies on.
 
-`FrameVerifier::verify_text` rejects a message that is not a frame, and then every frame after it. A
-client therefore reads each message's top-level `type` first:
+A connection opened with `heads=1` also receives each log head bare, outside any frame, as
+`{"type":"log_head",…}`, because a head carries its own signature. `FrameVerifier::verify_text`
+rejects a message that is not a frame, and then every frame after it. A client therefore reads each
+message's top-level `type` first:
 
 - a bare chain point goes to `confirm_text`;
 - a bare log head is checked by its own signature;
@@ -99,11 +105,12 @@ client therefore reads each message's top-level `type` first:
 
 The [API reference](../../docs/api.md) gives the rest of what a client does with signed answers:
 
-- [Confirming a refusal](../../docs/api.md#confirming-a-refusal): reading the account again before
-  showing a rejection, since a copy of the request may have been executed first;
-- [When an answer is unsigned](../../docs/api.md#when-an-answer-is-unsigned): when the server signs
-  nothing, because its clock is not within its drift limit of trusted time;
-- [Signed frames](../../docs/api.md#signed-frames): bare chain points, the log heads that a
+- [Confirming a refusal](../../docs/api.md#confirming-a-refusal) describes why a client reads the
+  account again before it shows a rejection, since a copy of the request may have been executed
+  first.
+- [When an answer is unsigned](../../docs/api.md#when-an-answer-is-unsigned) describes when the
+  server signs nothing, because it has no recent trusted time or its clock has drifted from it.
+- [Signed frames](../../docs/api.md#signed-frames) describes bare chain points, the log heads that a
   connection with `heads=1` receives, and resuming a connection after `confirmed_offset`.
 
 ## Layout
