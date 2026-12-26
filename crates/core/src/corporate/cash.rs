@@ -22,7 +22,11 @@ impl Engine {
         let Adjustment::Dividend { gross_per_unit: gross, withholding_rate } = action.adjustment else {
             unreachable!("dividend dispatch checks adjustment");
         };
-        let quantities = pending.quantities.as_ref().ok_or("dividend has no previous-close snapshot")?;
+        if !pending.captured() {
+            return Err("dividend has no previous-close snapshot".into());
+        }
+        // From `V118` each holder's quantity is a leaf of its own.
+        let quantities = self.captured_quantities(&action.id);
         let market = &self.markets[&action.market];
         let currency = market.spec.quote_currency;
         let fx = valuation_fx(market).map_err(|reason| format!("dividend {reason}"))?;
@@ -30,7 +34,7 @@ impl Engine {
         // What the entitled positions' dividend is worth before withholding, in the market's currency.
         let mut gross_value: i128 = 0;
         let mut transfers = Vec::with_capacity(quantities.len());
-        for (account, quantity) in quantities {
+        for (account, quantity) in &quantities {
             // Every step rounds the signed account credit down: positive credits toward zero,
             // negative debits away from zero, including the final currency conversion.
             let amount =

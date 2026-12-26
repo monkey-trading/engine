@@ -23,8 +23,6 @@ pub(super) enum Bound {
     /// A command's list whose every entry acts on a leaf of its own and is neither kept whole nor echoed: bounded by
     /// `MAX_COMMAND_BYTES` alone.
     Command,
-    /// A collection no rule caps yet, for the reason given: walked, reported and counted as empty.
-    Open(&'static str),
 }
 
 /// The bounds of each field that holds a collection or string, by the type and field that hold it, one bound for each
@@ -40,8 +38,6 @@ pub(super) struct Walk {
     pub(super) used: BTreeSet<(&'static str, &'static str)>,
     /// The most bytes each leaf of a leaf set takes, by the path of the set.
     pub(super) leaves: BTreeMap<String, u64>,
-    /// Each collection no rule caps yet, by path, with the reason.
-    pub(super) open: BTreeMap<String, &'static str>,
     /// The most bytes each field takes, by path.
     pub(super) fields: BTreeMap<String, u64>,
 }
@@ -204,11 +200,6 @@ impl Walker<'_> {
                 self.size(&item, &item_path, owner, &bounds[1..]);
                 2
             }
-            Some(Bound::Open(reason)) => {
-                self.size(&item, &item_path, owner, &bounds[1..]);
-                self.found.open.insert(path.to_owned(), reason);
-                2
-            }
             Some(other) => {
                 self.gap(path, &format!("is a list bounded as {other:?}"));
                 0
@@ -259,11 +250,6 @@ impl Walker<'_> {
             Some(Bound::Leaves { .. }) => {
                 let value = self.size(value, &entry_path, owner, &bounds[1..]);
                 self.record_leaf(path, value);
-                size
-            }
-            Some(Bound::Open(reason)) => {
-                self.size(value, &entry_path, owner, &bounds[1..]);
-                self.found.open.insert(path.to_owned(), reason);
                 size
             }
             Some(other) => {

@@ -34,7 +34,7 @@ use crate::benchmark::BenchmarkHistory;
 use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
-use crate::corporate::CorporateEntitlement;
+use crate::corporate::{CorporateEntitlement, SnapshotSplit};
 use crate::deposits::{CustodyCheckpoint, LegacyDeposit, RecordedDeposit, ReversedDeposits};
 use crate::election::OperatorElection;
 use crate::emissions::{EmissionLedger, Emissions, PeriodResult, TokenUnits};
@@ -117,12 +117,20 @@ pub struct Engine {
     /// Each account's cumulative MONKEY entitlement.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub(crate) entitlements: TrackedMap<AccountId, TokenUnits>,
-    /// Pending instructions, including captured previous-close quantities and failed instructions.
+    /// Pending instructions, failed splits among them, and before `V118` the quantities each captured.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub(crate) corporate_actions: TrackedMap<String, CorporateEntitlement>,
     /// Accepted corporate identities, retained after completion to reject redelivery.
     #[serde(default, skip_serializing_if = "TrackedSet::is_empty")]
     pub(crate) corporate_refs: TrackedSet<String>,
+    /// From `V118`, each holder's quantity at a pending corporate action's capture, by the action's id and the account
+    /// (`corporate::holdings`).
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty", with = "crate::corporate::holdings_encoding")]
+    #[cfg_attr(feature = "bounds", schemars(with = "BTreeMap<String, BTreeMap<AccountId, Fixed>>"))]
+    pub(crate) corporate_holdings: TrackedMap<(String, AccountId), Fixed>,
+    /// From `V118`'s activation until it has split every snapshot captured before it into its holders' leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) snapshot_split: Option<SnapshotSplit>,
     /// From `V32`, each account's emission ledger: the loss weight it earned that no write-off has
     /// been charged against, and the write-off debt later loss weight pays down.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]

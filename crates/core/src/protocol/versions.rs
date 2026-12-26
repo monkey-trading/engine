@@ -693,4 +693,10 @@ pub enum ProtocolVersion {
     /// before the next leg, in the live path or a micro-step's. A refused order therefore changes no binary market and
     /// writes nothing off, and an order whose later legs would need what that sale pays is refused for margin.
     V117,
+    /// Corporate snapshots per holder (`corporate::holdings`): a capture writes each holder's quantity to a leaf keyed
+    /// by the action's id and the account (kind 70), the action's leaf keeps its instruction and how many holders it
+    /// took, and a dividend pays from those leaves, which go with the action once it applies or a dividend fails, every
+    /// read of one action's holders counted by that action's count. The activation splits each snapshot captured before
+    /// it into those leaves, one holder a unit.
+    V118,
 }

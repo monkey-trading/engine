@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::machine::ReadMode;
 
+mod counted;
 mod queue;
 pub use queue::{Slot, TrackedQueue};
 
@@ -77,6 +78,13 @@ impl<K: Ord, V> Default for TrackedMap<K, V> {
     /// An empty map.
     fn default() -> Self {
         Self { map: BTreeMap::new(), touched: BTreeSet::new(), watched: None, reads: ReadLog::default(), missing: 0 }
+    }
+}
+
+impl<K: Ord, V> From<BTreeMap<K, V>> for TrackedMap<K, V> {
+    /// The map, with nothing recorded, as a decoded map starts.
+    fn from(map: BTreeMap<K, V>) -> Self {
+        Self { map, ..Self::default() }
     }
 }
 

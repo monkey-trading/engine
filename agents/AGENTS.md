@@ -247,8 +247,8 @@ an index: load only the rule whose hint matches the current action.
   observations at 16,384 (`Engine::check_benchmark_observations`); a command's canonical encoding at most `MAX_COMMAND_BYTES`, 16 MiB, `encoded_len`
   and `check_command_bytes`; the bounds test walks the `schemars` shape of the engine's state, the remaining-state and
   market leaves and every command, behind the test-only `bounds` feature, fails on a collection or string with no bound
-  in `bounds/table.rs`, lists the few no rule caps yet (`Bound::Open`), and prints the worst-case sizes of the
-  remaining-state leaf and of one market's leaves (`bounds/tests.rs`); the waiting elections, rotation sets, turn
+  in `bounds/table.rs`, and prints the worst-case sizes of the remaining-state leaf and of one market's leaves
+  (`bounds/tests.rs`); the waiting elections, rotation sets, turn
   assignments, refused turns, penalised members' haircuts and withheld shares, time in office, frozen binary models
   and each underlying's binary launch terms, each market's pending listing notice, launch bands and proposed listing,
   pending governance changes and each account's reversed deposits in leaves of their own, kinds 45 to 49 and 51 to 57
@@ -313,7 +313,8 @@ an index: load only the rule whose hint matches the current action.
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
-  stress refresh's markets, withdrawal approvals and note payments; from #1871 the notes' accrual at an epoch's
+  stress refresh's markets, withdrawal approvals, note payments and the holders of each snapshot `V118`'s activation
+  splits; from #1871 the notes' accrual at an epoch's
   end, a waiting change of terms and an immediate one (`notes/accrual.rs`), the staking epoch close's walk of every
   account for its reserves, its stakes' sum and its stakers' credits (`staking/close.rs`, `staking/excess.rs`), an
   award's search for its advisory and a close's payment of the awards by contiguous id (`awards.rs`,
@@ -388,6 +389,12 @@ an index: load only the rule whose hint matches the current action.
   test-only `closeout-oracle` feature, which this crate's tests turn on and nothing sets outside a test, checks it
   against the full check, `tests/invariants/closeout_index.rs`), `funds.rs`, `deposits.rs` with legacy migration and screened canonical replacements in `deposits/`, and from `V83` a reorganisation's receipt moves as one command, no receipt reversed for an id another claims (`deposits/reorganisation.rs`, `tests/deposit_reorganisation.rs`), and from `V88` a credit or move above the finalised frontier refused at an id below its deposit count (`deposits/conflicts.rs`, `tests/deposit_frontier_ids.rs`), and the write-offs against an account after a reversal took a deposit's principal repaid by that deposit's next credit (`deposits/write_offs.rs`, each account's record in its own leaf in `merkle/reversed.rs`, `tests/deposit_write_offs.rs`),
   `corporate/` for dividend/split instructions, from `V76` within `corporate/bounds.rs`, captures and ex-date adjustments,
+  and from `V118` each holder's captured quantity in a leaf of its own (kind 70, `corporate/holdings.rs`,
+  `merkle/corporate.rs`), the action's leaf keeping its instruction and holder count, every scan of the pending actions
+  one walk of them all (`Engine::pending_corporate`), counted by `V116`'s set counts, a read of one action's holders
+  counted by that action's count (`TrackedMap::counted_range`), which a step's witness gives whole against it
+  (`witness::Class::CountedGroup`), and the activation splitting each snapshot captured before it one holder a unit
+  (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
   `admin/`, `stress.rs`, `auth.rs`). `withdrawal.rs` reserves FIFO requests and creates
   whole-USDC partial approvals under the V22 rules; `merkle/withdrawal.rs` proves each approval
   against a root. `tests/corporate_actions/` exercises cash, calendars, splits and replay. Unit
@@ -1675,7 +1682,10 @@ an index: load only the rule whose hint matches the current action.
   `check-prose.py`, readme-writing's mechanical rules on the public pages whose first line is the
   marker `<!-- prose-check -->`, each marked once rewritten, which it finds among the Markdown files
   git tracks, with `check-prose-test.sh` running it on fixtures;
-  `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
+  `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario, then, from `V118`, a
+  dividend and a split across a weekend on 2,000 AAPL holders writing and reading each holder's leaf, three pending
+  actions walked by a command that finds none due, the node's next boot activating the version between a capture and its
+  open, the log replayed unit by unit, restart and replay (`api/access_tests/micro_steps/corporate_snapshots.rs`);
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
   whole replay gives, a member's replica from it taking the node's turn, an altered snapshot passed over, the ranges
   replay checking every snapshot's carried state, and the chart history and dashboard series answering as before the
@@ -2737,7 +2747,8 @@ Run from the repo root:
   orders of a tier-0 and a tier-2 wallet, 429s, the account read and thirty days, on deterministic time,
   restart and public replay)
 - Corporate-action dev scenario: `./scripts/dev-corporate-actions.sh` (runs the isolated signed
-  operator/TLS/API scenario with deterministic venue time, restart and public replay)
+  operator/TLS/API scenario with deterministic venue time, restart and public replay, then the corporate snapshots
+  per holder on 2,000 holders across the `V118` activation, with `engine replay --micro-steps` over its log)
 - Access enforcement dev scenario: `./scripts/dev-access-enforcement.sh` (Anvil, API and direct vault
   calls; synthetic signed source, public refusals and restart/rescan holds)
 - Vault deposit dev scenario: `./scripts/dev-vault-deposits.sh` (starts Anvil, deploys the vault

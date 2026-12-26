@@ -1,6 +1,6 @@
 //! The check of each read a step's unit made against the classes of the kind of leaf it read (`classes`): a read by
-//! key names an address the lists close over or a key the part decides, a set's size is a committed one, and a read of
-//! every member of a set given whole finds every member there.
+//! key names an address the lists close over or a key the part decides, a set's size is a committed one, a read of
+//! every member of a set given whole finds every member there, and a read of a group finds the whole group.
 
 use alloy_primitives::B256;
 use serde::de::DeserializeOwned;
@@ -8,11 +8,11 @@ use serde::de::DeserializeOwned;
 use crate::engine::Engine;
 use crate::machine::{Read, ReadMode};
 use crate::merkle::{
-    account_key, award_key, corporate_action_key, corporate_reference_key, credited_ref_key, deposit_key,
-    deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key, entitlement_key, held_deposit_key,
-    legacy_deposit_key, note_holding_key, note_redemption_key, pending_deposit_key, period_result_key,
-    request_nonce_key, reversed_deposits_key, session_key_key, staked_key, staking_reference_key, sub_account_key,
-    toxicity_score_key, volume_key, withdrawal_queue_key,
+    account_key, award_key, corporate_action_key, corporate_holding_key, corporate_reference_key, credited_ref_key,
+    deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key, entitlement_key,
+    held_deposit_key, legacy_deposit_key, note_holding_key, note_redemption_key, pending_deposit_key,
+    period_result_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key, staking_reference_key,
+    sub_account_key, toxicity_score_key, volume_key, withdrawal_queue_key,
 };
 use crate::types::AccountId;
 use crate::witness::WitnessError;
@@ -48,6 +48,7 @@ const COUNTED: [&str; 17] = [
 ///   does not decide or holds but the engine given does not
 /// - a read of the size of a set the root does not commit
 /// - a read of every member of a set given whole that the witness gives only some of
+/// - a read of a group whose members the witness does not give as many of as the group's leaf counts
 pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &Part) -> Result<(), WitnessError> {
     for read in reads {
         let unclassed =
@@ -61,6 +62,7 @@ pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &P
                 return Err(WitnessError::Uncounted(read.collection.to_owned()));
             }
             ReadMode::Len => {}
+            ReadMode::Iteration if kind.classes().contains(&Class::CountedGroup) => group(read, checked)?,
             ReadMode::Iteration => whole(engine, kind, read.collection)?,
             ReadMode::Key | ReadMode::First | ReadMode::Last => {
                 if let Some(key) = &read.key {
@@ -85,6 +87,16 @@ fn whole(engine: &Engine, kind: LeafKind, collection: &str) -> Result<(), Witnes
     };
     if given_whole && missing > 0 {
         return Err(WitnessError::Incomplete(collection.to_owned()));
+    }
+    Ok(())
+}
+
+/// Checks a read of one group's members, which names the group: before the unit the witness gave as many as the
+/// group's own leaf counted, a corporate action's holders as its leaf counted them, which a payment then removes.
+fn group(read: &Read, checked: &Checked) -> Result<(), WitnessError> {
+    let id: String = read.key.as_deref().and_then(parse).ok_or_else(|| malformed(read.collection))?;
+    if checked.holders_left_out.contains(&id) {
+        return Err(WitnessError::Incomplete(read.collection.to_owned()));
     }
     Ok(())
 }
@@ -133,6 +145,10 @@ pub(super) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
         "staking_refs" => staking_reference_key(&text()?),
         "corporate_actions" => corporate_action_key(&text()?),
         "corporate_refs" => corporate_reference_key(&text()?),
+        "corporate_holdings" => {
+            let (id, account) = parse::<(String, AccountId)>(key)?;
+            corporate_holding_key(&id, account)
+        }
         "deposits" => deposit_key(&text()?),
         "deposit_transactions" => deposit_transaction_key(&text()?),
         "legacy_deposits" => legacy_deposit_key(&text()?),

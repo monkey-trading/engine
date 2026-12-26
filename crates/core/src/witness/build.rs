@@ -8,7 +8,9 @@ use alloy_primitives::B256;
 
 use crate::engine::Engine;
 use crate::machine::{Claim, CommandInput, Continuation, ReadMode, UnitReads};
-use crate::merkle::{exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key};
+use crate::merkle::{
+    corporate_holding_key, exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key,
+};
 use crate::notes::NOTES_MARKET;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
 use crate::types::{AccountId, Millis};
@@ -71,6 +73,7 @@ impl<'a> Builder<'a> {
             wanted.extend([market_key(*id), markout_spread_key(*id)]);
         }
         wanted.extend(keep.peaks.iter().map(|market| trail_peaks_key(*market)));
+        wanted.extend(keep.holding_keys.iter().map(|(id, account)| corporate_holding_key(id, *account)));
         // The leaves the witness's engine encodes and those its addresses need, as the step derives them.
         if let Ok(sparse) = crate::witness::state::sparse_engine(&encoding, &given) {
             wanted.extend(sparse.witness_leaves().unwrap_or_default().into_keys());
@@ -248,6 +251,14 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "credited_refs" => keep.credited_refs.extend(text()),
         "staking_refs" => keep.staking_refs.extend(text()),
         "corporate_refs" => keep.corporate_refs.extend(text()),
+        // A group's read names the corporate action, whose holders are then given whole; a read by key names a holding
+        // that a capture or the activation's split writes, or a removal takes, whose leaf the part reaches.
+        "corporate_holdings" => match serde_json::from_str::<(String, AccountId)>(key) {
+            Ok(holding) => {
+                keep.holding_keys.insert(holding);
+            }
+            Err(_) => keep.corporate_holdings.extend(text()),
+        },
         "deposits" => keep.deposits.extend(text()),
         "deposit_transactions" => keep.deposit_transactions.extend(text()),
         "legacy_deposits" => keep.legacy_deposits.extend(text()),

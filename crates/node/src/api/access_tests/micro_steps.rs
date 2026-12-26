@@ -5,6 +5,7 @@
 //! multi-order agree when computed twice.
 
 mod activation_steps;
+mod corporate_snapshots;
 
 use std::collections::BTreeMap;
 

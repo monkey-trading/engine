@@ -1,15 +1,20 @@
 //! Authenticated, pre-close corporate instructions and deterministic ex-date entitlements. From `V76`
-//! each instruction stays within the corporate bounds (`bounds`).
+//! each instruction stays within the corporate bounds (`bounds`). From `V118` a capture keeps each holder's
+//! quantity in a leaf of its own (`holdings`).
 
 mod bounds;
 pub use bounds::*;
 mod calendar;
 use crate::corporate::calendar::validate_boundaries;
 mod cash;
+mod holdings;
+pub(crate) use holdings::SnapshotSplit;
+pub(crate) use holdings::encoding as holdings_encoding;
+pub(crate) use holdings::holders_of;
 mod split;
 mod timeline;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,8 +67,21 @@ pub enum Adjustment {
 #[serde(deny_unknown_fields)]
 pub struct CorporateEntitlement {
     pub instruction: CorporateAction,
+    /// Before `V118`, the quantities captured, by account; from it each is a leaf of its own
+    /// (`Engine::captured_quantities`), and this is `None` once `V118`'s activation has split it.
     pub quantities: Option<BTreeMap<AccountId, Fixed>>,
     pub failure: Option<String>,
+    /// From `V118`, how many holders the capture took a quantity from; `None` until a capture under `V118`, or until
+    /// `V118`'s activation splits a snapshot captured before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holders: Option<u64>,
+}
+
+impl CorporateEntitlement {
+    /// Whether the previous close's quantities are captured, under either layout.
+    pub fn captured(&self) -> bool {
+        self.quantities.is_some() || self.holders.is_some()
+    }
 }
 
 impl CorporateAction {
@@ -97,9 +115,18 @@ impl CorporateAction {
 }
 
 impl Engine {
-    /// Pending corporate instructions and captured prior-close quantities, committed by the state tree.
+    /// Pending corporate instructions, before `V118` with the prior-close quantities each captured, which
+    /// `Engine::captured_quantities` reads under either layout; committed by the state tree.
     pub fn corporate_actions(&self) -> &BTreeMap<String, CorporateEntitlement> {
         &self.corporate_actions
+    }
+
+    /// Every pending corporate action, in id order: the walk each scan of them takes, whether it finds one due or
+    /// none. It reads every action, which from `V116` the remaining-state leaf counts, so a step's witness shows the
+    /// walk complete. From `V118` an action holds no snapshot, its holders' leaves keeping it, but for one the
+    /// version's activation has yet to finish splitting.
+    pub(crate) fn pending_corporate(&self) -> btree_map::Iter<'_, String, CorporateEntitlement> {
+        self.corporate_actions.iter()
     }
 
     /// Installs an immutable, authenticated instruction before its eligibility cutoff. A `voted` one is a
@@ -144,7 +171,7 @@ impl Engine {
         }
         validate_boundaries(&market.spec.schedule, action.previous_close, action.ex_open)?;
         let capped = self.check_corporate_action_bounds(action, market, voted)?;
-        if self.corporate_actions.values().any(|pending| {
+        if self.pending_corporate().any(|(_, pending)| {
             pending.instruction.market == action.market
                 && pending.instruction.ex_open == action.ex_open
                 && (pending.instruction.previous_close != action.previous_close
@@ -156,7 +183,7 @@ impl Engine {
         self.corporate_refs.insert(action.id.clone());
         self.corporate_actions.insert(
             action.id.clone(),
-            CorporateEntitlement { instruction: action.clone(), quantities: None, failure: None },
+            CorporateEntitlement { instruction: action.clone(), quantities: None, failure: None, holders: None },
         );
         self.record_capped_dividend(capped);
         events.push(Event::CorporateActionScheduled { action: action.clone() });
@@ -167,7 +194,7 @@ impl Engine {
     /// Error cases:
     /// - a pending instruction's market changes calendar, class, currency, or symbol
     pub(crate) fn check_corporate_listing(&self, spec: &MarketSpec) -> Result<(), String> {
-        let pending = self.corporate_actions.values().any(|p| p.instruction.market == spec.id);
+        let pending = self.pending_corporate().any(|(_, p)| p.instruction.market == spec.id);
         if pending
             && let Some(old) = self.markets.get(&spec.id)
             && (old.spec.schedule != spec.schedule

@@ -575,10 +575,11 @@ pending listing notice, launch bands and proposed listing, each pending governan
 reversed deposits have leaves of their own, so the remaining-state leaf and an account's reversed-deposit leaf stay
 bounded however many the mirrors and listings record. The engine's bounds test walks the shape of every leaf's state
 and every instruction, fails on a collection or string with no stated bound, and prints the worst-case size of the
-remaining-state leaf and of one market's leaves. A corporate action's captured holders have no cap yet and are
-listed there as such. State a version before `V114` wrote within its own rules stays as it was. A dispute step reads
-the remaining-state leaf and every market's leaves; at every cap at once that is about 34 MB once a market's trail
-peaks leave its leaf, which the dispute's step budget has yet to be measured against.
+remaining-state leaf and of one market's leaves. Each holder that a corporate action captures has a leaf of its
+own. The action's leaf keeps the instruction, the number of holders captured and the reason a failed split failed.
+State a version before `V114` wrote within its own rules stays as it was. A dispute step reads the remaining-state leaf
+and every market's leaves; at every cap at once that is about 34 MB once a market's trail peaks leave its leaf,
+which the dispute's step budget has yet to be measured against.
 
 With `[checkpoints]` configured, the trading server verifies its replayed log at startup against the
 latest commitment posted to the vault, at custody finality. It refuses a shorter or conflicting log
@@ -1506,6 +1507,15 @@ Each market's leaf counts the accounts that hold a position in the market. For a
 counts the accounts that hold the strike's contracts. A step that holds only some members of a set
 reads the set's size from one of these leaves.
 
+Every pending corporate action is in every witness. Each holder that an action captures has a leaf
+of its own. The action's leaf counts the action's holders. A step that pays a dividend reads every
+holder that the dividend captured. A step that removes an action also reads every holder that the
+action captured.
+
+An action is removed once it applies. A dividend that fails is also removed. A split that fails
+stays pending, and its holders keep their leaves. A step that reads an action's holders refuses a
+witness that gives fewer than the action's leaf counts.
+
 A witness may leave out two kinds of entry that a step does not read. The first is a market's
 trailing-stop peaks. A trailing stop follows the best price that the market has reached since the
 stop was set. The peaks hold those prices for the market's stops. The market's leaf still counts the
@@ -1544,6 +1554,7 @@ that the claim commits.
 | Keyed by an address | every leaf of each listed address and its family, given or proven absent | accounts and every entry keyed by an account |
 | Keyed by a market | every listed market's leaves | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks |
+| Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, read whole by a dividend's payment and by the action's removal, and looked up by key as they are written and removed |
 | Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, resting orders and holders per market, holders per strike, the withdrawal queue's head |
 | Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
@@ -1655,6 +1666,11 @@ touches. The argument differs by the kind of step.
 
   A bet that cannot be sold, such as one past its cut-off, waits for its strike to settle. Its
   payout, if any, pays the debt first.
+- **Splitting corporate snapshots.** An activation can find holders captured into an action's own
+  leaf. It moves each holder into a leaf of its own, one holder a step. It takes the actions in the
+  order of their ids, and each action's holders in the order of their addresses. The action's leaf
+  holds the holders still to move. Every witness gives every pending action. A step therefore reads
+  nothing that a list must name.
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every unit of the latest reference log

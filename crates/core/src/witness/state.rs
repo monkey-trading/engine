@@ -23,11 +23,13 @@ use crate::witness::part::{OffPath, Part};
 use crate::witness::{Given, Listed, Witness, WitnessError};
 
 /// What the checks before a step establish: every leaf the given engine encodes, the addresses its lists' union
-/// closes over, and each side's weight.
+/// closes over, each side's weight, and the pending corporate actions of which it leaves out any holder, which a unit
+/// then may not read (`reads`).
 pub(super) struct Checked {
     pub(super) leaves: BTreeMap<B256, B256>,
     pub(super) closure: BTreeSet<AccountId>,
     pub(super) weights: [u64; 2],
+    pub(super) holders_left_out: BTreeSet<String>,
 }
 
 /// The engine a witness gives: its encoding, with the pending markouts at their places in a queue as long as the
@@ -214,7 +216,7 @@ pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, Witne
     if let Some(stray) = given_addresses(engine).into_iter().find(|account| !closure.contains(account)) {
         return Err(WitnessError::Unlisted(stray));
     }
-    Ok(Checked { leaves, closure, weights })
+    Ok(Checked { leaves, closure, weights, holders_left_out: engine.holders_left_out() })
 }
 
 /// Whether the part holds a leaf at `key`, which the engine must then hold.

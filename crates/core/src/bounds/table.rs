@@ -6,7 +6,7 @@ use crate::awards::MAX_ADVISORY_CHARS;
 use crate::benchmark::MAX_BENCHMARK_RATES;
 use crate::binary::MIN_SET_INTERVAL_MS;
 use crate::binary::{MAX_LISTED, MAX_UNDERLYINGS};
-use crate::bounds::walk::Bound::{self, Command, Entries, Items, Leaves, Open, Total};
+use crate::bounds::walk::Bound::{self, Command, Entries, Items, Leaves, Total};
 use crate::bounds::walk::Table;
 use crate::bounds::{
     MAX_BENCHMARK_NAME_BYTES, MAX_BENCHMARK_NAMES, MAX_BINARY_EXPIRIES, MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES,
@@ -308,10 +308,11 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("MarketState", "binary_holders"), &[Leaves { key: KEY_ACCOUNT }]),
     (("AccountVolume", "early"), &[Items(MAX_LISTED_MARKETS * MAX_OPENING_LOTS + MAX_CLOSING_LOTS)]),
     (("CorporateEntitlement", "failure"), &[Bound::Bytes(CORPORATE_FAILURE_BYTES)]),
-    (
-        ("CorporateEntitlement", "quantities"),
-        &[Open("one for each account holding the market when the action captured its holders")],
-    ),
+    // From `V118` a capture's holders each have a leaf of its own, and an action keeps no snapshot once the version's
+    // activation has split the ones captured before it.
+    (("CorporateEntitlement", "quantities"), &[Entries { most: 0, key: KEY_ACCOUNT }]),
+    (("Engine", "corporate_holdings"), &[Leaves { key: key(MAX_CORPORATE_ID_BYTES) }, Leaves { key: KEY_ACCOUNT }]),
+    (("SnapshotSplit", "action"), &[Bound::Bytes(MAX_CORPORATE_ID_BYTES)]),
     (("AccessDeposit", "chain_ref"), REFERENCE),
     (("ReversedDeposit", "transaction"), REFERENCE),
     (("LegacyDeposit", "chain_ref"), REFERENCE),
