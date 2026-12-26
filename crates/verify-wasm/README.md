@@ -5,8 +5,10 @@ The attestation and signed-answer checks of the `engine` command-line tools, com
 WebAssembly for web browsers.
 
 A web page that talks only to the trading server can use this package to check the server for
-itself. The page first verifies the server's attestation against the release manifests that it
-pins. It then verifies every signed response and stream frame that it relies on.
+itself. The server runs inside an enclave, a protected area of a server whose memory the host cannot
+read. The processor signs an attestation of the code that the enclave runs. The page first
+verifies the server's attestation against the release manifests that it pins. It then verifies every
+signed response and stream frame that it relies on.
 
 The checks are the same Rust code that `engine verify-attestation`, `engine verify-response` and
 `engine verify-frames` run. That code is [`engine-verify`](../verify/README.md) and
@@ -43,18 +45,23 @@ verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status
 | `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the five `X-Engine-*` header values (`null` when absent) and the body as received. It checks the ECDSA signature first, then the ML-DSA-65 signature. |
 | `FrameVerifier(expected, pathAndQuery, heartbeatIntervalMs?)`, `.verifyFrame(text, nowMs)`, `.confirmPoint(text, nowMs)`, `.check(nowMs)`, `.confirmed`, `.confirmedOffset`, `.unconfirmedFrom` | Checks each frame's text in the order received, at `nowMs` on the page's monotonic clock (`performance.now()`), and returns the message. It checks each frame's ECDSA signature, and at chain points the ML-DSA-65 signature, under the expected identity. `confirmed` is the last frame that a chain point covered, which a page may hold as final. The rules that reject a connection follow the table. |
 
+A chain point is a frame, or a bare message, that carries an ML-DSA-65 signature over one frame's
+digest. The signature covers that frame and every frame before it on the connection, as the
+[wire README](../wire/README.md) describes.
+
 `FrameVerifier` rejects the connection in these cases:
 
 - at a failed chain point;
 - when the oldest frame that no chain point has confirmed waits longer than the server's heartbeat
-  interval plus 2 s, with 5,000 ms as the interval when none is given;
+  interval plus 2 s;
 - when 512 frames wait for a chain point.
 
-`check` on the page's timer finds the second case too. Once one frame fails, every later frame fails
-too.
+When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. `check` on the page's
+timer finds the second case too. Once one frame fails, every later frame fails too.
 
-A server sends a bare chain point when its trusted time halts, and before a message of 64 KiB or
-more. A page routes such a message by its top-level `type`, `point`, to `confirmPoint`.
+The server keeps trusted time, a time that it takes from signed Roughtime readings. It sends a bare
+chain point when its trusted time halts, and before a message of 64 KiB or more. A page passes each
+message whose top-level `type` property equals `point` to `confirmPoint`.
 
 After a connection ends, the page resumes it after `confirmedOffset`, the newest log message that a
 chain point confirmed. The page takes what the new connection sends in place of what it showed after
@@ -63,10 +70,16 @@ that message.
 A failed check throws its message as a string, which is the same message that the command-line tools
 print.
 
-The package holds `engine_verify_bg.wasm`, its JavaScript module `engine_verify.js`, the TypeScript
-types, `package.json` and `SHA256SUMS`. The build uses a pinned Rust toolchain and wasm-bindgen, and
-it maps build paths to fixed names. A commit therefore builds to the same bytes on any x86_64 Linux
-machine.
+The package holds these files:
+
+- `engine_verify_bg.wasm`;
+- its JavaScript module, `engine_verify.js`;
+- the TypeScript types;
+- `package.json`;
+- `SHA256SUMS`.
+
+The build uses a pinned Rust toolchain and wasm-bindgen, and it maps build paths to fixed names. A
+commit therefore builds to the same bytes on any x86_64 Linux machine.
 
 Each release publishes the package with its `SHA256SUMS` and the release's `release.toml`, as the
 [image's release steps](../../image/README.md#release) describe. A web page should check the

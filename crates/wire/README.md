@@ -4,9 +4,13 @@
 The definition of the trading server's signed answers, shared by the server and every client that
 checks them.
 
-The enclave's keys sign each API response with both ECDSA and ML-DSA-65. They sign each frame of a
-signed stream connection with ECDSA, and the chain of frames with ML-DSA-65 at chain points. A chain
-point is an ML-DSA-65 signature that covers every frame before it.
+The trading server runs inside an enclave, a protected area of a server whose memory the host
+cannot read. The enclave's keys sign each API response with both ECDSA and ML-DSA-65. They sign each
+frame of a signed stream connection with ECDSA, and the chain of frames with ML-DSA-65 at chain
+points.
+
+A chain point is a frame, or a bare message, that carries an ML-DSA-65 signature over one frame's
+digest. The signature covers that frame and every frame before it on the connection.
 
 `engine-wire` defines these parts:
 
@@ -28,12 +32,12 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `Signer` | The identity that must sign a response and a connection's frames. It is the attested enclave address and its ML-DSA-65 key (`Signer::hybrid`). |
 | `PqPublicKey` | An ML-DSA-65 public key, built from its 1,952 bytes or from their base64, as the attestation serves it. `key_id` is the key's keccak-256 hash, which the attestation binds. |
 | `verify_hybrid` | Checks a hybrid signature over a digest. It checks the ECDSA signature first, then the ML-DSA-65 signature over `engine.hybrid.v1` and the digest. |
-| `verify_pq` | Checks the ML-DSA-65 half alone. It serves a chain point whose elements each carry an ECDSA signature that is checked separately, such as a log's `pq` seal over the commands before it. |
-| `verify_ecdsa` | Checks the ECDSA half alone. It serves a signature whose ML-DSA-65 half its verifier checks separately, or a key that its protocol binds to no ML-DSA-65 key. |
-| `pq_blob::code_hashes` | The code hashes of an ML-DSA-65 key's expanded blob. The blob is the two halves that the on-chain verifier reads, and the key store records their hashes once it expands the key. A standby key's vouch names these hashes. `pq_blob::halves` builds the halves. |
+| `verify_pq` | Checks the ML-DSA-65 half alone. A caller uses it for a chain point that covers several elements, each of which carries an ECDSA signature that the caller checks separately. A log's `pq` seal over the commands before it is one such chain point. |
+| `verify_ecdsa` | Checks the ECDSA half alone. A caller uses it for a signature whose ML-DSA-65 half the caller checks separately. A caller also uses it for a key that its protocol binds to no ML-DSA-65 key. |
+| `pq_blob::code_hashes` | The code hashes of an ML-DSA-65 key's expanded blob. The blob is the two halves that the on-chain verifier reads, and the key store records their hashes once it expands the key. A standby key is a key that an operator's enclave seals, which a promotion can install as the vault's signing key. Its vouch, the signed approval that registers it, names these hashes. `pq_blob::halves` builds the halves. |
 | `verify_response` | Checks a response's `X-Engine-Signature` and `X-Engine-Signature-PQ` against the signer. |
 | `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It rejects a response that lacks a signature, a time, a sequence number or the ML-DSA signature. It also rejects a response that echoes a challenge other than the one sent. |
-| `FrameVerifier` | Checks a connection's frames in order, from `n` equal to 0, each at its arrival on the caller's monotonic clock. `confirmed` and `unconfirmed` say which frames a chain point has confirmed. `verify_text` takes a frame's JSON exactly as received. The checks that it fails are listed below the table. |
+| `FrameVerifier` | Checks a connection's frames in order, from `n` equal to 0, each at its arrival on the caller's monotonic clock. `confirmed` and `unconfirmed` say which frames a chain point has confirmed. `verify_text` takes a frame's JSON exactly as received. The cases in which it fails the connection are listed below the table. |
 | `SignedFrame` | The stream's envelope, `{"v":2,"n":…,"time":…,"msg":"…","sig":"0x…","pq":"…"}`. Only a chain point carries `pq`. |
 | `BarePoint` | A chain point that the server sends on its own, over the last frame that it sent, as `{"type":"point","n":…,"pq":"…"}`. The server sends one when its trusted time halts, and before a message of `PQ_POINT_BYTES` or more. `FrameVerifier::confirm_text` checks it. |
 | `MAX_HEARTBEAT_INTERVAL_MS` | The longest heartbeat interval that a server runs. A verifier that does not know a deployment's interval assumes this one. |
@@ -41,7 +45,7 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `Connection` | The challenge and opening request that every frame on a connection is bound to. |
 | `parse_challenge` | Accepts a challenge of exactly 64 hexadecimal characters, as the server does. |
 
-`FrameVerifier` fails in these cases:
+`FrameVerifier` fails the connection in these cases:
 
 - a dropped, repeated, reordered or inserted frame;
 - a chain point whose ML-DSA signature fails;
@@ -49,8 +53,8 @@ or output and needs no async runtime, so it builds for WebAssembly.
   `PQ_GRACE_MS`;
 - a frame that no chain point has confirmed after `PQ_FRAME_BUDGET` frames.
 
-`check` finds the time limit on the caller's timer too. After any failure, `FrameVerifier` rejects
-every later frame.
+`check`, run on the caller's timer, also detects a frame that has waited past the time limit. After
+any failure, `FrameVerifier` rejects every later frame.
 
 A client checks a response and a stream connection as follows:
 
@@ -82,56 +86,54 @@ let shown_as_final = frames.confirmed(); // the last frame a chain point covered
 let resume_after = frames.confirmed_offset(); // `after=` for the next connection, once this one ends
 ```
 
-After a connection ends, a client resumes it after `confirmed_offset`, the newest log message that a
-chain point confirmed. The client takes what the new connection sends in place of what it showed
-after that offset. It treats a resent message that differs from the one it showed as a failed
-connection.
-
 A client verifies an answer with the challenge, request and body that it sent itself. It never uses
 the challenge that the response echoes. It sends a fresh random challenge with each request or
 connection that it relies on.
 
-A signature binds the bytes of a request and its challenge, but not a single delivery of them.
-Whoever relays the traffic can send the server a copy of a request, and the server answers each
-copy. A verified rejection of a request that changes state, such as an order or a withdrawal, may
-therefore answer a second copy that arrived after the first was executed.
+`FrameVerifier::verify_text` rejects a message that is not a frame, and then every frame after it. A
+client therefore reads each message's top-level `type` first:
 
-Before a client shows such a rejection, it confirms it with a signed read of the account under a
-fresh challenge, sent after the rejection arrived. An account's next nonce does not prove that the
-request was executed, because a request rejected for its expiry also uses its nonce.
-
-The server signs its host's clock only while that clock is within its drift bound of trusted time,
-so a signed time is accurate to within that bound. Without trusted time, the server signs nothing.
-
-A server may hold a daily operator turn while trusted time is down. A stream connection opened with
-`heads=1` on such a server then stays open. It receives each log head on its own, as
-`{"type":"log_head",…}` outside any frame, since a head carries its own signature.
-
-When trusted time halts a connection's frames, the server sends a bare chain point over the last
-frame that it sent. It also sends one before a message of `PQ_POINT_BYTES` (64 KiB) or more.
-`FrameVerifier::verify_text` rejects a message that is not a frame, and then every frame after it.
-A client therefore reads each message's top-level `type` first:
-
-- a bare point goes to `confirm_text`;
-- a bare head is checked by its own signature;
+- a bare chain point goes to `confirm_text`;
+- a bare log head is checked by its own signature;
 - only frames go to `verify_text`.
+
+The [API reference](../../docs/api.md) gives the rest of what a client does with signed answers:
+
+- [Confirming a refusal](../../docs/api.md#confirming-a-refusal): reading the account again before
+  showing a rejection, since a copy of the request may have been executed first;
+- [When an answer is unsigned](../../docs/api.md#when-an-answer-is-unsigned): when the server signs
+  nothing, because its clock is not within its drift limit of trusted time;
+- [Signed frames](../../docs/api.md#signed-frames): bare chain points, the log heads that a
+  connection with `heads=1` receives, and resuming a connection after `confirmed_offset`.
 
 ## Layout
 
-| Path | Contents |
+| Module | Contents |
 | --- | --- |
-| `src/` | The digests, the envelope, the hybrid rule and the checks, and the ML-DSA-65 key blob that the on-chain verifier reads, with their unit tests. A property test shows that an ML-DSA check that accepts every signature still cannot pass an invalid ECDSA signature. |
-| `tests/` | The known-answer vectors in `vectors.json`, signed by the published development enclave identity with deterministic ML-DSA-65 signatures, and the test that replays them and derives each signature again. |
-
-The unit tests cover each field that a signature covers, malformed signatures and challenges, frame
-sequences, and chain points and their deadlines. They also hold the blob's code hashes to those of
-the on-chain expansion.
+| `lib.rs` | The response digest, and the checks of a response |
+| `frames` | The stream frames' digest and envelope, chain points and `FrameVerifier` |
+| `hybrid` | The hybrid rule, and `Signer` and `PqPublicKey` |
+| `pq_blob` | The ML-DSA-65 key blob that the on-chain verifier reads |
+| `tests/` | The known-answer vectors in `vectors.json`, and the test that replays them |
 
 ## Testing
 
 ```shell
 cargo test -p engine-wire
 ```
+
+The command needs the Rust toolchain that the root README's [Getting it](../../README.md#getting-it)
+names. Its tests cover these:
+
+- each field that a signature covers;
+- malformed signatures and challenges;
+- frame sequences, and chain points and their deadlines;
+- the blob's code hashes, against those of the on-chain expansion;
+- the known-answer vectors, signed by the published development enclave identity with deterministic
+  ML-DSA-65 signatures, each derived again.
+
+A property test shows that an ML-DSA check that accepts every signature still cannot pass an invalid
+ECDSA signature.
 
 The browser verifier's scenario replays the same vectors under Node.js, as its
 [README](../verify-wasm/README.md#testing) describes.

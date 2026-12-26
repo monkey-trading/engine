@@ -4,11 +4,14 @@
 The `engine` binary, which runs the trading engine inside the enclave, publishes its log and serves
 the API.
 
-Run as a server, `engine` puts every incoming command in order, writes the command to a public,
-append-only log, and then applies it to `engine-core`. A command's effect reaches no client until
-the command is synced to disk. The server signs checkpoints of the state root with a key that only
-its enclave holds. It serves the REST API and the WebSocket stream, reads deposits from the custody
-vault, and takes prices from the venues' feeds.
+Run as a server, `engine` puts every incoming instruction in order, writes it to a public,
+append-only log as a command, and then applies it to `engine-core`. A command's effect reaches no
+client until the command is synced to disk. The server serves the REST API and the WebSocket stream,
+reads deposits from the custody vault, and takes prices from the venues' feeds.
+
+The server runs inside an enclave, a protected area of a server whose memory the host cannot read.
+It signs checkpoints with a key that only the enclave holds. A checkpoint commits to the state root,
+a fingerprint of the whole state.
 
 The host machine controls the enclave's clock, disk and network, so the server trusts none of them
 without a check. It takes its time from signed Roughtime readings, rejects a log that does not match
@@ -30,7 +33,8 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 | `engine watch` | Replays the operator's log in its own copy, and raises an alert when the vault's checkpoints or `LogHeads` differ from it. It runs outside the enclave and holds no key. |
 
 [The `engine` command line](../../docs/command-line.md) describes the options of `run`, `replay`,
-`carry`, `flow-report` and `exit-proof`. `engine <command> --help` lists every command's options.
+`carry`, `flow-report`, `exit-proof` and `admin`, and the secrets that a development build may read
+from the environment. `engine <command> --help` lists every command's options.
 
 To run a local server with a simulated enclave, custody and prices, run this from the repository
 root:
@@ -96,20 +100,16 @@ Each such configuration is a deployment's node sections, starting from
 [`config/production-genesis.toml`](../../config/production-genesis.toml).
 
 The `[genesis]` section is part of the protocol. A log records the genesis that it started with, and
-the server rejects a log whose genesis differs from the configuration's. If you change `[genesis]`,
-start with an empty log directory.
-
-In a development build, a webhook URL (`url_env`), a vendor's API key (`api_key_env`), and Alpaca's
-key ID and secret key (`key_pair`'s `key_id_env` and `secret_key_env`) may come from environment
-variables. A production build rejects these variables, and takes those values only as secrets
-delivered into the enclave. The one exception is a standby, which runs outside any enclave.
+the server rejects a log whose genesis differs from the configuration's. **If you change `[genesis]`,
+start with an empty log directory.**
 
 The crate has three features:
 
 - `production` rejects a simulated enclave, custody or price feed, and an API without an ACME
   certificate. It also rejects a genesis market that fewer venues quote than it requires, and a
   secret read from the environment. The release image is built with it.
-- `short-turns` makes an operator's turn five minutes long for development stacks. A `production`
+- `short-turns` makes an operator's daily turn at running the trading server five minutes long, for
+  development stacks. A `production`
   build does not compile with it.
 - `ledger` lets `engine admin` sign on a Ledger over USB, which on Linux needs libudev. The release
   image is built without it.
@@ -128,21 +128,22 @@ a production build, which rejects the development configuration that the other t
 
 The `scripts/dev-*.sh` scenarios run the server end to end against local stand-ins for the chain,
 the venues and the market-data vendors. Each script's header says what it does and what it needs.
-The benchmarks of the sequencer's latency at 100,000 accounts are ignored by default and need a
-quiet machine. `sequencer::wait_bench` and `stats::launch_bench` give their commands in their module
-documentation.
+The sequencer's latency benchmarks at 100,000 accounts are ignored by default and need a quiet
+machine. Their commands are in `sequencer::wait_bench`'s and `stats::launch_bench`'s documentation.
 
 The load test, `nice ./scripts/dev-load.sh`, runs the server on a launch-scale book of 100,000
 accounts, with 2,000 traders behind 100 client addresses. It loads the API, stream and feeds at
-launch flow and at ten times launch flow, and fails when a latency budget breaks. At full size it
-takes about 4 GB of memory and about five cores, so run it in a quiet window.
+launch flow, the order flow expected at launch, and at ten times that flow. It fails when a latency
+exceeds its limit. At full size it takes about 4 GB of memory and about five cores, so run it in a
+quiet window.
 
 The recovery test, `scripts/dev-recovery-scale.sh`, writes a long log of launch flow on the same
 book, and times each way that the server comes back on it. A day of launch flow writes several
-gigabytes of log. With `RECOVERY_LAUNCH_SECS=3600`, the test writes about an hour and six minutes of
-log, since a leg of ten times launch flow, a tenth as long, follows the launch leg.
+gigabytes of log. A leg of ten times launch flow follows the launch leg, a tenth as long unless
+`RECOVERY_TEN_TIMES_SECS` sets its length. With `RECOVERY_LAUNCH_SECS=3600`, the test therefore
+writes about an hour and six minutes of log.
 
-Each test's script header and module documentation give its budgets and the variables that size it.
+Each test's script header and module documentation give its limits and the variables that size it.
 
 ## License
 
