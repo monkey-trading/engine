@@ -358,6 +358,161 @@ expect nested-quoted-table 0 "" ">> Head one | Head two
 >> --- | ---
 >> isn't prose | row"
 
+# A fence under nested quotes is code, whichever its delimiter.
+expect nested-quoted-backtick-fence 0 "" ">> \`\`\`text
+>> one
+>> two isn't prose, from V90
+>> three
+>> four
+>> five
+>> six
+>> \`\`\`"
+expect nested-quoted-tilde-fence 0 "" "> > ~~~
+> > isn't prose, from V90, at 3d2fdb356
+> > ~~~"
+# Under nested quotes, a sentence ends at a line's end, and each list item is its own block.
+expect nested-quoted-sentences 0 "" "> > One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.
+> > Sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four."
+expect nested-quoted-list 0 "" "> > - one
+> > - two
+> > - three
+> > - four
+> > - five
+> > - six"
+# Indented code in a quote, after a quoted blank line, is code.
+expect quoted-indented-code 0 "" "> A sentence.
+>
+>     echo \"can't\""
+# A quotation inside a list item keeps the list open, so the item's next paragraph is prose.
+expect quote-in-list-item 1 "4: sentence of 31 words, over 30: One two three four five six ..." "10. A step.
+    > **Warning:** read this first.
+
+    $thirty thirty-one."
+# A quotation in a list item does not end the list, so the next item starts a block of its own.
+expect quote-between-items 0 "" "1. One line.
+   Two lines.
+   Three lines.
+   > A note.
+2. Four lines.
+   Five lines."
+# A \`>\` in indented code is code.
+expect prompt-in-indented-code 0 "" "Some text.
+
+    \$ node
+    > 1 + 1
+    >>> print(\"can't\")"
+# A setext heading inside a quotation is a heading, however deep.
+expect quoted-setext-heading 0 "" "> Can't stop
+> ===
+>
+> > Won't stop
+> > ---"
+
+# Code that ends at a quotation's edge leaves the next line to start a block, so indented text is code.
+expect code-out-of-quote 0 "" ">     echo one
+>
+    echo \"can't\""
+expect code-out-of-quote-unspaced 0 "" ">     echo one
+    echo \"can't\""
+expect code-into-quote 0 "" "Some text.
+
+    echo one
+>     echo \"can't\""
+# A setext heading's paragraph stops at the heading before it, so the line above that is prose.
+expect setext-after-heading 1 "1: contraction: can't" "> The server can't finish.
+> # Status
+> Next steps
+> ==="
+# Text that continues a list item lazily is the item's, and an underline cannot continue it.
+expect lazy-setext-in-list 1 "2: contraction: can't" "> 1. A step.
+> The server can't finish.
+> ==="
+# A quoted list keeps its indentation, so a continuation paragraph is prose and each item is a block.
+expect quoted-list-continuation 1 "3: contraction: can't" "> 10. A step.
+>
+>     The server can't finish."
+expect quoted-list-items 0 "" "> 1. One line.
+>    Two lines.
+>    Three lines.
+> 2. Four lines.
+>    Five lines.
+>    Six lines."
+expect nested-quoted-list-items 0 "" "> > 1. One line.
+> >    Two lines.
+> >    Three lines.
+> > 2. Four lines.
+> >    Five lines.
+> >    Six lines."
+
+# A setext heading in a quotation inside a list item is a heading.
+expect quoted-setext-in-list 0 "" "10. A step.
+
+    > The server can't finish.
+    > ==="
+# An item that holds a heading has no open paragraph, so the text after it can be a setext heading.
+expect setext-after-heading-item 0 "" "> 1. # Status
+> The server can't finish.
+> ==="
+# Text at the margin continues an item's paragraph lazily, so the next item is a block of its own.
+expect lazy-list-items 0 "" "1. One line.
+Two lines.
+Three lines.
+2. Four lines.
+Five lines.
+Six lines."
+expect quoted-lazy-list-items 0 "" " > 1. One line.
+ > Two lines.
+ > Three lines.
+ > 2. Four lines.
+ > Five lines.
+ > Six lines."
+# A blank line outside a quotation closes it with its list, so the next quotation's indented text is code.
+expect separate-quotations 0 "" "> 1. A step.
+
+>     echo \"can't\""
+# A quoted sublist ends, and the list around it goes on, so its next paragraph is prose.
+expect quoted-sublist-outer-list 1 "4: contraction: can't" "10. A step.
+    > 1. An inner step.
+
+    The server can't finish."
+
+# Quotations and lists nest as GitHub renders them: each line is read against the quotations and list items
+# open above it. A `>` indented four columns past a quoted paragraph continues it as text, so no heading follows.
+expect indented-quote-mark-continues 1 "1: contraction: can't" "> The server can't finish.
+    > ==="
+
+# A line that lazily continues a quoted list item's paragraph keeps the quotations and the item open.
+expect lazy-line-in-quoted-item 1 "5: contraction: can't" "10. A step.
+    > > 1. Inner.
+    Lazy continuation.
+    > >
+    > >     The server can't finish."
+
+# A quotation at the margin closes the list above it, so indented code after it is code.
+expect margin-quote-closes-list 0 "" "10. A step.
+
+> 1. A quoted step.
+
+    echo \"can't\""
+
+# An ordered item other than 1 starts a list after indented code, and its lazy line is no heading.
+expect item-after-code 1 "3: contraction: can't" "    echo one
+2. A step.
+The server can't finish.
+==="
+
+# An item numbered 01 starts at 1, so it interrupts a paragraph.
+expect zero-padded-item-interrupts 1 "1: contraction: can't" "The server can't finish.
+01. A step.
+Next steps
+==="
+
+# An item that holds a heading has no open paragraph, so a line at the margin after it leaves the list.
+expect heading-item-then-margin 0 "" "1. # Status
+Outside paragraph.
+
+    echo \"can't\""
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
@@ -493,13 +648,14 @@ else
   echo "FAIL no git checkout: exit $bare"; sed 's/^/     got: /' "$work/out"; failures=1
 fi
 
+# An empty list fails, so that removing every marker cannot pass.
 pages=$("${check[@]}" --list)
 if [[ -n "$pages" ]] && (while read -r page; do
   [[ -f "$root/$page" ]] && [[ "$(head -n 1 "$root/$page" | tr -d '\r')" == "<!-- prose-check -->" ]] || exit 1
 done <<< "$pages"); then
   echo "ok   every listed page exists and starts with the marker"
 else
-  echo "FAIL a listed page does not exist, or does not start with the marker"; failures=1
+  echo "FAIL no page is listed, or a listed page does not exist or does not start with the marker"; failures=1
 fi
 
 exit "$failures"
