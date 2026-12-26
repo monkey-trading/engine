@@ -3,8 +3,8 @@
 
 Verification of an enclave's AMD SEV-SNP attestation against published release manifests.
 
-An enclave is a virtual machine whose memory the host machine can neither read nor change.
-An attestation is a report, signed by the processor, that identifies the exact code an enclave is
+An enclave is a virtual machine whose memory the host machine can neither read nor change. An
+attestation is a report, signed by the processor, that identifies the exact code an enclave is
 running. `engine-verify` checks one against the release manifests that the caller trusts, and names
 the release that admits it.
 
@@ -22,10 +22,10 @@ The crate performs no input or output, reads no clock and builds no C code. As a
 
 ## Usage
 
-The server's attestation binds a bundle that it serves beside the report. The bundle holds the
-enclave address, the SHA-256 of the configuration file and the hash of the TLS key. A v2 bundle also
-holds the post-quantum (PQ) key id of the server's ML-DSA-65 key. `verify_attestation` passes only
-if all of the following hold:
+The server serves a bundle beside its attestation, and the attestation's report data holds the
+bundle's hash. The bundle holds the enclave address, the SHA-256 of the configuration file and the
+hash of the TLS key. A v2 bundle also holds the post-quantum (PQ) key id of the server's ML-DSA-65
+key. `verify_attestation` passes only if all of the following hold:
 
 - The report is of version 3, 5 or 6, as revision 1.59 of AMD's SEV-SNP firmware specification
   defines them, or of version 4. AMD has not published version 4, and the crate reads it as

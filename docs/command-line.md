@@ -1,16 +1,20 @@
 <!-- prose-check -->
 # The `engine` command line
 
-This page describes the options of the `engine` subcommands `run`, `replay`, `carry`, `flow-report`,
-`exit-proof` and `admin`. It also gives the metrics that an operator watches under load, and the
-secrets that a development build may read from the environment. A development build is one built
-without the `production` feature.
+This page describes the options of the `engine` subcommands that need more than a line, one section
+for each. It also gives the metrics that an operator watches under load, and the secrets that a
+development build may read from the environment. A development build is one built without the
+`production` feature.
 
 The [`engine-node` README](../crates/node/README.md) lists every subcommand, and
 `engine <command> --help` lists each command's options. Configuration keys and commands call a
 running trading server a node. The trading server runs inside an enclave, a virtual machine whose
 memory the host machine can neither read nor change. The vault is the on-chain contract that holds
-clients' funds, and a log's genesis is the commands that start it.
+clients' funds. A log's genesis is the commands that start it.
+
+A release is the enclave's code and configuration, which the vault's governance names as current.
+Each time governance names a release, that release enters a new generation. Keys sealed in an
+earlier generation can then no longer be opened.
 
 ## `engine run`
 
@@ -28,6 +32,8 @@ clients' funds, and a log's genesis is the commands that start it.
   server is restarted with `--frozen`. The new log's trading server runs with `--frozen` until
   public trading opens.
 
+### Secrets from the environment
+
 In a development build, `engine run` may read some secrets from environment variables. Each of these
 configuration fields names an environment variable:
 
@@ -37,6 +43,8 @@ configuration fields names an environment variable:
 
 A production build rejects these fields, and takes those values only as secrets delivered into the
 enclave. The one exception is a standby, which runs outside any enclave.
+
+### Metrics under load
 
 The sequencer is the part of the trading server that puts instructions in order, and gives each a
 timestamp. Under load, an operator watches three latency histograms and a counter on the running
@@ -69,7 +77,8 @@ log. `--log` names the log, in any of these forms:
 
 The enclave signs each command. A command's seal is the enclave's ECDSA signature over a chained
 digest of the command, its timestamp and its events. A run is the longest stretch of consecutive
-commands, within one checkpoint interval, that one signing key sealed.
+commands within one checkpoint interval whose seals share a format, and name the same signing key,
+deployment and signer epoch.
 
 The replay checks every command's chained digest and every seal's format. It checks in full the
 first and last seal of each run, and the last seal authenticates every command in the run. The
@@ -102,8 +111,8 @@ The main options are these, and `engine replay --help` lists every option:
   the bucket that the configuration's `[archive]` names.
 - `--carry-source-archive-config` does the same for the carry source.
 - `--custody-config <node config>` names a trading server's configuration, and checks the log's
-  signing keys against the history that its vault has finalized. It requires `--signer`, and does
-  not go with `--attestation`.
+  signing keys against the history that its vault has finalized. It requires `--signer`, and cannot
+  be combined with `--attestation`.
 - `--micro-steps` runs every command again unit by unit, as a replay dispute dissects it. It prints
   each command's units and the most entries that one of its units read. The paragraphs after this
   list describe disputes and units.
@@ -131,17 +140,19 @@ for that command. Their chained digest must equal the command's digest in the lo
 checkpoint must have that checkpoint's root.
 
 A witness is the part of the state that a unit reads, proven against the state root. With
-`--witness`, the witness holds the state of the accounts that an honest side of a dispute lists. It
-is padded with accounts that do not change the result.
+`--witness`, the witness holds the state of the accounts that the unit reads, as an honest party to
+a dispute would list them. It is padded with accounts that do not change the result.
 
 A continuation is the saved state of a command between two of its units. Each unit run from the
 witness must reach the same state root, and the same hash of its continuation, as the whole replay.
 
-An activation is the command that moves a log to a new protocol version. Some activations work
-through the whole state over many units, to count each account's entries or to change how the state
-is stored. A unit run from a witness is rejected when it is part of such an activation. It is also
-rejected when it changes the custody state, the engine's record of the vault's deposits. The replay
-counts the rejected units, and prints how many there were.
+An activation is the command that moves a log to a new protocol version. Two kinds of activation
+pass work through the state over many units. One counts each account's entries, and the other moves
+stored collections into a new layout.
+
+A unit run from a witness is rejected when it is part of either pass. It is also rejected when it
+changes the custody state, the engine's record of the vault's deposits. The replay counts the
+rejected units, and prints how many there were.
 
 ## `engine carry`
 
@@ -167,15 +178,21 @@ same legs' trades in the window before publication, the baseline. It names no ac
 The index is the price that the trading server computes from the venues' quotes. The report measures
 each trade's markout, which compares the index when the trade filled with the index at a later time.
 The horizon is how long after the fill that later time is, and the report's horizons are 5 seconds,
-1 hour and 1 day.
+1 hour and 1 day. The horizon's time is the fill's time plus the horizon.
 
 The trading server measures markouts in some of the commands that it processes. The report takes
-each horizon's markout from the first such command at or after the horizon in which the market has
-an index. That command settles the horizon, and its index sets the markout. If no such command comes
-within 5 seconds of the horizon, the report marks the market as unable to trade at the horizon.
+each horizon's markout from the first command that meets all of these conditions:
+
+- the trading server measures markouts in it;
+- it comes at or after the horizon's time;
+- the market has an index at it.
+
+That command settles the horizon, and its index sets the markout. If no such command comes within 5
+seconds of the horizon's time, the report marks the market as unable to trade at the horizon.
 
 The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
-The report computes each markout as the score does, and clamps it to 1,000 basis points either way.
+The report computes and clamps each markout as the score does, to at most 1,000 basis points either
+way.
 A basis point is a hundredth of a percent. Where the report cannot measure a markout, it says why:
 
 - the market could not trade at the horizon;
@@ -211,20 +228,19 @@ account claims its funds through the vault's exit. The log can be a directory, a
 URL, or the archive's bucket alone.
 
 If the trading server stops posting checkpoints for long enough, anyone can start the exit. A
-checkpoint's challenge window is the time after its posting during which nothing proven against it
-pays, so that a proof of fault can land first. Each account then registers its claim against the
-latest checkpoint whose challenge window has passed. The vault pays
-the registered claims in proportion from the funds that it holds.
+checkpoint's challenge window is the time after it is posted during which no withdrawal or claim
+proven against its state root is paid. The window gives a proof of fault time to land first. Each
+account then registers its claim against the latest checkpoint whose challenge window has passed.
+The vault pays the registered claims in proportion from the funds that it holds.
 
 The house is the account that takes the other side of every trade. Distributions are the USDC that
-the house owes its stakers and other recipients from its surplus.
-Clients' claims rank before distributions. The checkpoint store is the vault's contract that keeps
-its checkpoints.
+the house owes its stakers and other recipients from its surplus. Clients' claims rank before
+distributions. The checkpoint store is the vault's contract that keeps its checkpoints.
 
-`--seq` names the exit's checkpoint, and with the archive's bucket `--state-root` names its root.
-After the exit starts, they are the vault's `exitSeq` and `exitRoot`. Before the exit starts, they
-are the `seq` and `root` that the store's `latestPastWindow()` returns, and that call must return
-`found` as true.
+`--seq` names the exit's checkpoint. When the log is read from the archive's bucket, `--state-root`
+names that checkpoint's root. After the exit starts, they are the vault's `exitSeq` and `exitRoot`.
+Before the exit starts, they are the `seq` and `root` that the store's `latestPastWindow()` returns,
+and that call must return `found` as true.
 
 `--account` names the account whose proofs to build. In its place, `--house` builds the refunds of
 the house's pending deposits, and `--deposit <id>` builds the refund of the vault's deposit at that

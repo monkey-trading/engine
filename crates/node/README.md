@@ -33,9 +33,9 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 | `engine watch` | Follows the operator's log into its own copy, and replays it. A log head is a signed record of the log's length and digest. The watcher raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. It runs outside the enclave and holds no key. |
 | `engine <command> --help` | Lists every option of a command. |
 
-[The `engine` command line](../../docs/command-line.md) describes the options of `run`, `replay`,
-`carry`, `flow-report`, `exit-proof` and `admin`. It also gives the metrics that an operator watches
-under load, and the secrets that a development build may read from the environment.
+[The `engine` command line](../../docs/command-line.md) describes the options of the commands that
+need more than a line. It also gives the metrics that an operator watches under load, and the
+secrets that a development build may read from the environment.
 
 Run a local server, with a simulated enclave, custody and prices, from the repository root:
 
@@ -62,7 +62,7 @@ with its request body and answer, and describes how to sign a request and verify
 | API | `api/`, `tls/`, `limits/`, `access/`, `withdrawals/` | The REST API and stream, TLS with a certificate from an ACME authority, rate limits, account screening and withdrawal authorisations |
 | Reads | `history/`, `stats/`, `status`, `flow_report/` | The account history index, the price history cache, the dashboard statistics, the operating status, and the flow report |
 | Enclave and time | `tee/`, `secrets/`, `handover/`, `clock`, `trusted_time/`, `roughtime/`, `verify/` | Attestation, sealed keys, delivered secrets, handing the keys to the next release, trusted time and attestation checks |
-| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | These modules read deposits through a quorum of RPC providers, post and reconcile checkpoints, and post log heads on chain. They run the log check before withdrawals, and build exit proofs and the carry file for a move to a new vault. They also relay the random seed from Ethereum that draws each daily operator turn. |
+| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | These modules read deposits through a quorum of RPC providers, post and reconcile checkpoints, and post log heads on chain. While a daily turn of two or more members is in effect, they require another rotation member to verify the log before the enclave signs a withdrawal. They build exit proofs, and the carry file for a move to a new vault. They also relay the random seed from Ethereum that draws each daily operator turn. |
 | Operator rotation | `standby/`, `standby_key/`, `liveness/` | Operators take daily turns at running the trading server. These modules follow the current operator, and keep standby keys, which a promotion can make the vault's signing key. They run the liveness rule that promotes a standby once the operator misses its heartbeats. When no relayer has delivered a turn's seed from Ethereum, they set a substitute seed for it. |
 | Prices | `feeds/`, `benchmarks/` | Venue and market-data feeds, and the fetches behind dated benchmark rates |
 | Operations | `metrics/`, `monitor/`, `storage/`, `alerts/`, `episodes`, `throttle`, `admin/`, `ct_watch/`, `watch/` | Metrics, self-monitoring, disk alerts, alert routing, `engine admin`, `engine ct-watch` and `engine watch` |
@@ -85,7 +85,7 @@ default. Every section rejects keys that it does not know.
 | `[feeds]`, `[time]`, `[benchmarks]`, `[access]` | Price feeds, Roughtime servers, benchmark publishers and the screening source |
 | `[history]`, `[stats]`, `[snapshots]`, `[daily_snapshots]`, `[archive]` | These sections configure the history index, the price history cache, dashboard retention and recovery snapshots. They set the daily snapshots, and how long the host keeps each one. They name the bucket that keeps the log's archive and every daily snapshot, and set how much of the log the host keeps. |
 | `[metrics]`, `[alerts]` | The metrics listener, alert routing to webhooks, and the disk alerts' thresholds (`[alerts.storage]`) |
-| `[genesis]` | The parameters and the markets that a new log starts with. A log's genesis is its first commands, which the server takes from this section. The section is part of the protocol. A log records the genesis that it started with, and the server rejects a log whose genesis differs from the configuration's. Margin is the collateral that an account must hold against its positions, and the house is the account that takes the other side of every trade. The parameters include portfolio margin's offset groups, sets of markets whose offsetting positions lower an account's margin. `[genesis.carry]` names the log whose MONKEY entitlements and awards the new log carries, and whose staking events the new log reads again. `[genesis.notes]` sets the starting terms of the senior notes, loans to the house that pay a coupon. |
+| `[genesis]` | The parameters and the markets that a new log starts with. A log's genesis is its first commands, which the server takes from this section. The section is part of the protocol. A log records the genesis that it started with. Margin is the collateral that an account must hold against its positions. The house is the account that takes the other side of every trade. The parameters include portfolio margin's offset groups, sets of markets whose offsetting positions lower an account's margin. `[genesis.carry]` names the log whose MONKEY entitlements and awards the new log carries, and whose staking events the new log reads again. `[genesis.notes]` sets the starting terms of the senior notes, loans to the house that pay a coupon. |
 
 - [`config/dev.toml`](../../config/dev.toml) runs everything against local simulations.
 - [`config/anvil.toml`](../../config/anvil.toml) runs custody against a local Anvil chain's vault.
@@ -95,13 +95,13 @@ default. Every section rejects keys that it does not know.
   [`benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
   [`production-genesis.toml`](../../config/production-genesis.toml) to each, and ships the result.
 
-**If you change `[genesis]`, start with an empty log directory.**
+**A log with another genesis is rejected, so change `[genesis]` only with an empty log directory.**
 
 The crate has three features:
 
 | Feature | Effect |
 | --- | --- |
-| `production` | Rejects a simulated enclave, custody or price feed, and an API without an ACME certificate. It also rejects a genesis market that fewer venues quote than it requires, and a secret read from the environment. The release image is built with it. |
+| `production` | Rejects a simulated enclave, custody or price feed, and an API without an ACME certificate. It also rejects a genesis market that fewer venues quote than the market requires, and a secret read from the environment. The release image is built with it. |
 | `short-turns` | Makes an operator's daily turn five minutes long, for development stacks. A `production` build does not compile with it. |
 | `ledger` | Lets `engine admin` sign on a Ledger over USB, which on Linux needs libudev. The release image is built without it. |
 
