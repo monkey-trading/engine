@@ -25,6 +25,10 @@ async fn a_latest_checkpoint_is_one_seq_with_its_own_stored_root() {
     server.state.lock().unwrap().seq_read = Some(30);
     let refused = chain.observe(View::Latest, &[]).await.unwrap_err();
     assert!(format!("{refused:#}").contains("latest checkpoint 30 has no record"), "{refused:#}");
+    // The scenarios' waits read it again, through the vault's state as they read it.
+    let missed = chain.state(View::Latest).await.unwrap_err();
+    assert!(crate::checkpoints::rpc::missed_posting(&missed), "{missed:#}");
+    assert!(!crate::checkpoints::rpc::missed_posting(&anyhow::anyhow!("the store has no code")));
 
     server.state.lock().unwrap().seq_read = None;
     let at = chain.observe(View::Latest, &[]).await.unwrap();

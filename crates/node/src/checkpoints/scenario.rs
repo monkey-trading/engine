@@ -215,7 +215,10 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
                     _ => None,
                 })
                 .unwrap();
-            let posted = make_poster().chain.state(View::Latest).await.unwrap().checkpoint.map(|(seq, _)| seq);
+            let Some(state) = tasks::latest_state(&make_poster()).await else {
+                return Err("the vault's latest read missed a posting".into());
+            };
+            let posted = state.checkpoint.map(|(seq, _)| seq);
             match posted {
                 Some(seq) if seq >= latest => Ok(()),
                 _ => Err(format!("the vault's latest checkpoint is {posted:?} and the log's is {latest}")),

@@ -8,7 +8,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-use crate::checkpoints::{CheckpointChain, CheckpointRpc, Poster, View};
+use crate::checkpoints::rpc::missed_posting;
+use crate::checkpoints::{CheckpointChain, CheckpointRpc, Poster, VaultState, View};
 use crate::log::Checkpoint;
 use crate::test_support::{Alert, LOADED_WAIT};
 
@@ -69,6 +70,17 @@ impl Tasks {
     }
 }
 
+/// The vault's state at the latest block, or `None` while that read misses a posting: a node answering its newest
+/// block from its live state can give one block's two reads two states, and the next read settles it. Any other
+/// failure fails the scenario.
+pub(super) async fn latest_state(poster: &Poster<CheckpointRpc>) -> Option<VaultState> {
+    match poster.chain.state(View::Latest).await {
+        Ok(state) => Some(state),
+        Err(error) if missed_posting(&error) => None,
+        Err(error) => panic!("reading the vault's latest state: {error:#}"),
+    }
+}
+
 /// Awaits canonical inclusion explicitly; transaction RPC acknowledgment is not a mined receipt.
 /// The post is retried while awaiting, exactly as the poster worker retries, and a failed
 /// attempt mines one block: a post blocked on confirmation depth — a reverted re-send the
@@ -78,13 +90,16 @@ pub(super) async fn include_checkpoint(url: &str, poster: &Poster<CheckpointRpc>
     let deadline = std::time::Instant::now() + LOADED_WAIT;
     let mut last_error = String::new();
     loop {
-        if poster.chain.state(View::Latest).await.unwrap().checkpoint == Some((checkpoint.seq, checkpoint.root.clone()))
-        {
-            return;
-        }
-        if let Err(error) = poster.chain.post(checkpoint).await {
-            last_error = format!("{error:#}");
-            mine_block(url).await;
+        match latest_state(poster).await {
+            Some(state) if state.checkpoint == Some((checkpoint.seq, checkpoint.root.clone())) => return,
+            Some(_) => {
+                if let Err(error) = poster.chain.post(checkpoint).await {
+                    last_error = format!("{error:#}");
+                    mine_block(url).await;
+                }
+            }
+            // A read that missed a posting may have missed this checkpoint's own: read again before sending.
+            None => last_error = "the vault's latest read missed a posting".into(),
         }
         assert!(std::time::Instant::now() < deadline, "the checkpoint was not included: {last_error}");
         sleep(Duration::from_millis(20)).await;

@@ -26,6 +26,16 @@ use crate::custody::usdc_to_fixed;
 /// Nonce-use reads a page keeps in flight at once.
 const CLAIM_READS_IN_FLIGHT: usize = 16;
 
+/// What `CheckpointRpc::latest_record` says when the store's read at a block misses the posting that the vault's read
+/// at the same block saw, which the next read settles.
+const MISSED_POSTING: &str = "has no record in the same block's reads";
+
+/// Whether `error`, from a read of the vault's latest state, is only `latest_record` missing a posting.
+#[cfg(test)]
+pub(crate) fn missed_posting(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains(MISSED_POSTING)
+}
+
 impl CheckpointRpc {
     /// Samples one canonical block and pins every lifecycle and collateral read to its hash.
     /// Error cases:
@@ -110,10 +120,7 @@ impl CheckpointRpc {
         let record = checkpointAtCall::abi_decode_returns(&read).with_context(|| {
             format!("decoding the checkpoint store's record of {seq}, at the vault's CREATE nonce 2")
         })?;
-        ensure!(
-            !record.signer.is_zero(),
-            "the vault's latest checkpoint {seq} has no record in the same block's reads"
-        );
+        ensure!(!record.signer.is_zero(), "the vault's latest checkpoint {seq} {MISSED_POSTING}");
         Ok(record)
     }
 
