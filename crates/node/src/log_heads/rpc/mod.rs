@@ -143,7 +143,7 @@ impl HeadsRpc {
             .redirect(Policy::none())
             .build()?;
         Ok(Self {
-            client: RpcClient::new_http_with_client(http, url),
+            client: crate::rpc_transport::bounded_client(http, url),
             redactions: checkpoints.rpc_url.redactions()?,
             domain,
             contract: cfg.contract,
