@@ -3,7 +3,7 @@
 
 This directory builds the reproducible confidential virtual machine image in which the trading
 server runs on an AMD SEV-SNP host. SEV-SNP encrypts the virtual machine's memory so that the host
-cannot read or alter it, and the trading server's virtual machine is called its enclave.
+cannot read or alter it. The trading server's virtual machine is called its enclave.
 
 This page has these sections:
 
@@ -38,9 +38,9 @@ serves.
 firmware floor. A release's firmware floor is the lowest firmware and microcode security versions
 that it accepts for a processor.
 
-That host's firmware is below the floor that the release configurations set for its processor, so a
-release at that floor rejects its guests. The production variant launches on the same host, and
-rejects the simulated providers before it serves a report.
+The EPYC 8224P host's firmware is below the floor that the release configurations set for its
+processor, so a release at that floor rejects its guests. The production variant launches on the
+same host, and rejects the simulated providers before it serves a report.
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host reports.
 
 ## Build
@@ -53,7 +53,7 @@ scripts/build-image.sh out/image
 ```
 
 The script builds the production image from the commit at `HEAD`. It builds from `git archive` of
-that commit, so uncommitted changes never reach the image, and it sets `SOURCE_DATE_EPOCH` to the
+that commit, so uncommitted changes never reach the image. It sets `SOURCE_DATE_EPOCH` to the
 commit's time. `--ref <tag or commit>` builds another commit, `--variant dev` builds the
 development variant, and `--no-cache` disables Docker's build cache. The script writes these files
 into the output directory:
@@ -110,8 +110,9 @@ long:
 | 73..105 | The SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS certificate, which clients pin |
 | 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
 
-A release from before ML-DSA keys attests the first four rows alone, 105 bytes under the tag
-`engine.attestation.v1`, which `engine verify-attestation` rejects.
+A bundle under the tag `engine.attestation.v1` holds only the first four rows, 105 bytes, and
+`engine verify-attestation` rejects it. The enclave address is the key that signs the server's
+checkpoints, its signed commitments to its state, which the vault records.
 
 `engine verify-attestation` accepts a report only when all of the following hold:
 
@@ -123,8 +124,8 @@ A release from before ML-DSA keys attests the first four rows alone, 105 bytes u
   AMD's root and intermediate are named for all identify one CPU model;
 - the release lists that model, and `--processor` names its product line;
 - the release's `guest_features` include SNPActive and SecureTSC;
-- the guest policy at offset `0x08` equals the release's `policy`, which keeps debugging and the
-  migration agent disabled, and which the launch measurement does not cover;
+- the guest policy at offset `0x08` equals the release's `policy`. The policy keeps debugging and
+  the migration agent disabled, and the launch measurement does not cover it;
 - the reported firmware and microcode security versions are at or above the release's minimum for
   that CPU model. AMD numbers these versions per model, so the same number on another model can
   lack the fixes that the minimum stands for;
@@ -163,7 +164,8 @@ The launch flags must match `measurement.json`. The flags below launch the image
 host under QEMU `v11.2.0-rc2`, with 4 vCPUs of type `EPYC-v4` and `iommu_platform=on` on every
 virtio device. The guest's report then carries `measurement.json`'s launch digest.
 
-`cbitpos` is 51 on Milan and later processors. KVM sets the guest's TSC frequency to the host's,
+`cbitpos`, the position of the encryption bit in a page-table entry, is 51 on Milan and later
+processors. KVM sets the guest's TSC frequency to the host's,
 unless `tsc-frequency` names another. The guest kernel rejects virtio devices without
 `iommu_platform=on`.
 
@@ -176,8 +178,8 @@ Configuration keys call a running trading server a node, as the first key below 
 
 - `node.listen` is `0.0.0.0:8080` and `tee.provider` is `"configfs_tsm"`;
 - `tee.processor` names the product under which AMD's key distribution service issues the host's
-  certificates: `"Milan"`, or `"Genoa"` for a Genoa, Bergamo or Siena host. The server does not
-  start without it, and relays no certificate for another product;
+  certificates. It is `"Milan"` on a Milan host, and `"Genoa"` on a Genoa, Bergamo or Siena host.
+  The server does not start without it, and relays no certificate for another product;
 - `[[tee.cpu_models]]` lists the release manifest's `cpu_models`, entry for entry;
 - `node.log_dir` is `/data/log`, the log disk's mount point;
 - `history.dir`, `alerts.outbox.dir`, `custody.evm.cursor_path` and `tee.sealing.dir` are under
@@ -189,10 +191,14 @@ Configuration keys call a running trading server a node, as the first key below 
 The trading server accepts a peer enclave's report only from a CPU model that `[[tee.cpu_models]]`
 lists, at or above that model's minimum security versions. It checks a peer's report in a handover
 of the keys between releases, in a vouch for a standby key, and in a check of the log.
-[Standing as an operator candidate](../ops/runbooks/operator-candidate.md) describes all three.
 
-The first boot seals new keys, so its data disk carries `/data/new-key`. In the commands below,
-`node.toml` is the configuration described above, and the image's files are in the current
+A standby key is a key that another operator's enclave keeps ready to take over, and a vouch is a
+signed approval of it. [Standing as an operator candidate](../ops/runbooks/operator-candidate.md)
+describes all three.
+
+The first boot creates new keys and seals them, so its data disk carries `/data/new-key`. Sealing
+encrypts a key so that only the same release on the same processor can open it. In the commands
+below, `node.toml` is the configuration described above, and the image's files are in the current
 directory. The commands need `mke2fs`, `jq` and the QEMU above:
 
 ```shell
@@ -213,10 +219,10 @@ qemu-system-x86_64 -enable-kvm -cpu EPYC-v4 -smp 4 -m 4G -nographic -no-reboot \
   -device virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=
 ```
 
-The command above forwards only the API's port, 8080. A trading server configured with
-`[tee.sealing.handover]` or `[tee.sealing.secrets]` needs the ports of those listeners to reach the
-guest with each peer's own address, for example over a bridged tap device. Those listeners count
-connections per address, and `hostfwd` shows every peer as one address.
+The command above forwards only the API's port, 8080. `[tee.sealing.handover]` and
+`[tee.sealing.secrets]` configure the handover and secrets listeners. Connections to those listeners
+must reach the guest from each peer's own address, for example over a bridged tap device. The
+listeners count connections per address, and `hostfwd` shows every peer as one address.
 
 The following commands read the policy, launch digest and report data from the server's report,
 without checking its signature. They need `curl`, `jq` and `xxd`:
@@ -273,9 +279,9 @@ production's.
 
 Production runs on Arbitrum One. Staging runs each release for 24 hours before production does.
 Three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia, with contracts of
-their own, and each has its own configuration. Each configuration whose CPU floor differs from
-production's is pinned by a separate manifest. That manifest is named after the first such
-configuration.
+their own, and each has its own configuration. Configurations that share a CPU floor different from
+production's are pinned together by one manifest of their own. That manifest is named after the
+first of them, as `release-staging.toml` is.
 
 `release.toml` takes the launch digest, policy and guest features from `measurement.json`, the CPU
 models from the production configuration's `[[tee.cpu_models]]`, and the hash of each configuration
@@ -301,12 +307,14 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B } # AMD's
 ```
 
 Set each model's `minimum_tcb` in the configurations' `[[tee.cpu_models]]` from AMD's latest
-security bulletins for that model only. A verifier and a peer enclave of one deployment then take
-the same models at the same floors. The workflow rejects configurations of one vault whose tables
-differ. Accepting another CPU model is a new release, with that model's own floor.
+security bulletins for that model only. A verifier and a peer enclave of one deployment then accept
+reports from the same CPU models, at the same minimum security versions. The workflow rejects
+configurations of one vault whose tables differ. Accepting another CPU model is a new release, with
+that model's own floor.
 
 `--processor` takes the product under which AMD's key distribution service issues the host's
-certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is not supported.
+certificates. It is `Milan` for a Milan host, and `Genoa` for a Genoa, Bergamo or Siena host. Turin
+is not supported.
 
 ### Make a release
 
@@ -433,8 +441,8 @@ The steps below change the live system, and each needs its own approval.
    and serves the next attempt, and the new release retries its start. **Do not shut the running
    release down at that point. Its own copy of the keys no longer opens, so after a shutdown it
    could not serve the next attempt.**
-7. If the new release reports `handover_unconfirmed`, start it again only once the running release
-   has powered off.
+7. If the new release reports `handover_unconfirmed`, wait until the running release has powered
+   off. Then start the new release again.
 8. The old release's sealed copy of the keys stays on its disk, but never opens again. A server
    checks the vault's current release and its generation before it unseals its keys. **An upgrade
    that fixes a flaw in the old release still rotates the signing key, because the old release has
@@ -448,11 +456,15 @@ A configuration change is also a new release. The same image under another confi
 another release identity, so it takes the keys through steps 2 to 5 with the new configuration's
 hash.
 
-A first deployment deploys the vault with a placeholder signing key, has the timelock make the
-release and its configuration current, and boots with `/data/new-key`. The server seals new keys and
-serves only `/v1/attestation` until the vault names its address. Governance verifies that
-attestation before the timelock calls `setSigner`. The same applies after a compromise, once the old
-sealed file has been deleted.
+A first deployment takes these steps:
+
+1. Deploy the vault with a placeholder signing key.
+2. Have the timelock make the release and its configuration current.
+3. Boot with `/data/new-key`.
+
+The server seals new keys and serves only `/v1/attestation` until the vault names its address.
+Governance verifies that attestation before the timelock calls `setSigner`. The same applies after a
+compromise, once the old sealed file has been deleted.
 
 The attestation binds every byte of the configuration file, so the file holds no credentials. It
 names its secrets instead. The operator delivers them into the attested enclave with

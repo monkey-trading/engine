@@ -19,12 +19,12 @@ Under protocol version V24 and later, a trading account signs a professional or 
 declaration before the engine credits its first deposit or accepts an order. The
 [version list](../crates/core/src/protocol/versions.rs) describes each protocol version.
 
-A new account may deposit before it declares. The deposit then waits, pending, until the account
-records a declaration, and the engine then credits it to the account. Declarations, orders,
+A new account may deposit before it declares. The deposit stays pending until the account records a
+declaration. The engine then credits the deposit to the account. Declarations, orders,
 withdrawals and withdrawal reissue requests each require a fresh screening decision about the
 account and the client's peer, the network address that the request came from.
 
-A decision rejects the request in these cases:
+The engine rejects the request in these cases:
 
 - the peer is in the United States or a sanctioned jurisdiction;
 - the account is sanctioned;
@@ -37,11 +37,16 @@ tokens, so the custody adapter applies these checks before the engine credits a 
 The house is the account that takes the other side of every trade. Pending and held funds never
 enter trading balances or the house's net asset value (NAV).
 
-Run `./scripts/dev-access-enforcement.sh` for the isolated Anvil scenario. It configures a signed,
-loopback-only synthetic source, and submits declarations. It fills signed orders, and tests API
-rejections, direct `depositFor` funding and contract-wallet funding. It then restarts with the
-cursor removed. The fixture maps test accounts to classifications, and does not perform production
-geolocation.
+The enclave is the confidential virtual machine that the trading server runs in. A development build
+may run on a mock enclave, which simulates one.
+
+Run `./scripts/dev-access-enforcement.sh` for the isolated scenario on Anvil, a local test chain. It
+configures a signed, loopback-only synthetic source, and submits declarations. It fills signed
+orders, and tests API rejections, direct `depositFor` funding and contract-wallet funding. It then
+restarts with the custody cursor removed. The custody cursor is the custody adapter's record of how
+far it has read the vault's events.
+
+The fixture maps test accounts to classifications, and does not perform production geolocation.
 
 ## Source configuration
 
@@ -74,17 +79,16 @@ Without the section, the trading server gets no screening decisions. The engine 
 action that needs one, and deposits stay pending.
 
 The public log records the source's signing key and the freshness limit once, as the screening
-policy. A later configuration must match them. If it does not, the trading server does not start,
-and it stops before history repair or any append to the log.
+policy. A later configuration must match them. If it does not, the trading server does not start.
+It stops before it repairs its account history index, and before it appends anything to the log.
 
 Replacing an endpoint cannot replace its recorded signing authority. A log with no policy recorded
 records the first policy that it is configured with. Rotating the source's signing key, or changing
 the freshness limit, therefore needs a fresh log.
 
-The enclave is the confidential virtual machine that the trading server runs in. Its attestation is
-a report, signed by the processor, of the code and configuration that it runs. The attestation binds
-the configuration file, because its report data commits to the file's SHA-256. `engine
-verify-attestation` accepts only a hash that the release manifest lists.
+The enclave's attestation is a report, signed by the processor, of the code and configuration that
+it runs. The attestation binds the configuration file, because its report data commits to the file's
+SHA-256. `engine verify-attestation` accepts only a hash that the release manifest lists.
 
 Before relying on the screening settings, read them from the published configuration file whose
 hash the verified attestation names.
@@ -133,7 +137,8 @@ Besides its other checks, the engine rejects evidence whose time is out of range
 records it in the log. The engine rejects evidence in either of these cases:
 
 - `observed_at` is more than one second after the command's timestamp (`MAX_EVIDENCE_LEAD_MS`).
-  Venue quotes get the same lead, because the host clock that stamps commands may lag the source's.
+  Evidence may lead by up to one second, because the host clock that stamps commands may lag the
+  source's clock. Venue quotes get the same lead.
 - The evidence is older than the recorded limit at the command's timestamp, including the time spent
   waiting in queues.
 
@@ -150,19 +155,33 @@ carries that address. A proxy still needs a separate, authenticated trust model 
 geography.
 
 The socket peer itself comes from the host's network. A relay or NAT on the host can rewrite it to
-an allowed address. Jurisdiction screening is therefore not bounded against the host. Binding it to
-an assertion that the host cannot alter is a promotion requirement. The promotion requirements are
-what screening needs before it runs in production, as
-[Promotion and rollback](#promotion-and-rollback) lists.
+an allowed address. Jurisdiction screening therefore cannot establish a client's jurisdiction
+against a host that rewrites the peer. Binding the screening to an assertion that the host cannot
+alter is a promotion requirement, one of the things that screening needs before it runs in
+production.
 
 Use `engine_core::eip712::screening_hash` to sign the response. The type is
-`AccessScreening(string decision)`, under the recorded deployment domain: the name `monkeytrading`,
-version `1`, the custody chain id and the vault's address.
+`AccessScreening(string decision)`, under the recorded deployment domain. The domain has these
+fields:
 
-`decision` is canonical compact JSON, with its fields in this order: `source`, `request_hash`,
-`observed_at`, `account`, `payer`, `jurisdiction`, `account_status`, `payer_status`. It excludes
-`signature`. An API action's decision leaves out `request_hash` entirely, so a decision for a
-deposit can never be read as one for an account, or the reverse.
+- the name, `monkeytrading`;
+- the version, `1`;
+- the custody chain id;
+- the vault's address.
+
+`decision` is canonical compact JSON, with its fields in this order:
+
+1. `source`
+2. `request_hash`
+3. `observed_at`
+4. `account`
+5. `payer`
+6. `jurisdiction`
+7. `account_status`
+8. `payer_status`
+
+It excludes `signature`. An API action's decision leaves out `request_hash` entirely, so a decision
+for a deposit can never be read as one for an account, or the reverse.
 
 A deposit's request hash binds the full deposit input, including its chain reference, amount and
 funding address. An API action's decision binds the account, and the source screens the peer that
@@ -270,10 +289,13 @@ A deposit made after a recorded declaration is credited to the account at its fi
 deposit made without one stays pending, so funds sent straight to the vault are never stuck. The
 next retry after a recorded declaration credits it to the account.
 
+A session key is a short-lived key that the account's wallet registers, which signs orders and
+cancellations for the account on its own nonce sequence.
+
 Once it has declared, a never-credited account may also sign `POST` and `DELETE /v1/session-keys`,
 so that a wallet finishes its setup and deposits last. These requests are not screened again,
 because the declaration is where the account and its client are screened. A request without a
-declaration is rejected with 403 before it is recorded in the log.
+declaration is rejected with 403, and is never recorded in the log.
 
 A session key registered this way cannot act until a deposit credits the account, and every order
 that it signs is screened as usual.
@@ -288,14 +310,17 @@ A never-credited account may sign only these requests:
 - a declaration;
 - once it has declared, its session-key registrations and revocations.
 
-The account's other requests are rejected with 403 before they are recorded in the log. So are the
+The account's other requests are rejected with 403, and are never recorded in the log. So are the
 orders, cancellations and withdrawals that a session key signs for it. A session key's signature on
 a declaration or a key request is rejected with 401.
 
-Under EVM custody, an otherwise allowed withdrawal receives `payout_unavailable`, and no collateral
-is debited, when the trading server has no `[checkpoints]` section. The same happens while custody's
-reconciliation gate admits no withdrawals, as while collateral is unreconciled or the vault halts
-claims.
+Under EVM custody, an otherwise allowed withdrawal receives `payout_unavailable` in these cases, and
+no collateral is debited:
+
+- the trading server has no `[checkpoints]` section;
+- custody's reconciliation gate admits no withdrawals.
+
+The gate closes, for example, while collateral is unreconciled or while the vault halts claims.
 
 Screening at placement covers a working limit or stop order until it fills or is cancelled. The
 order is not screened again when it triggers. An order placed under protocol versions up to V23 was
@@ -304,8 +329,8 @@ cancellation remain available.
 
 A withdrawal reissue request (`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`) signs an
 approved payout again without a command in the log. Its screening is therefore judged at the
-trading server's trusted time, the clock that it checks against public time servers, and is not
-recorded in the log.
+trading server's trusted time, and is not recorded in the log. Trusted time is the clock that the
+trading server checks against public time servers.
 
 A rejected reissue gets a `403` that carries the access reason, the same reasons that a withdrawal
 gets. The approval stays debited, unpaid and held, and the account may ask again once screening
@@ -315,15 +340,16 @@ authorization that is still usable.
 ## Pending retries, holds, reconciliation and monitoring
 
 A sanctioned payer cannot fund an innocent beneficiary through `depositFor`, or fund the house. The
-vault's `Deposited` event names the payer, the actual caller that funded the vault, which may be a
-contract wallet. The outer transaction's sender is not used.
+current vault's `Deposited` event names the payer, the authenticated caller that funded the vault.
+That caller may be a contract wallet. The outer transaction's sender is not used.
 
-Legacy trader deposit events name no payer, so they cannot be screened. Under V24 and later, they
-are held with the reason `payer_missing`. The same custody reference cannot be both credited and
-held.
+A legacy vault's deposit events, also named `Deposited`, name no payer, so they cannot be screened.
+Under V24 and later, they are held with the reason `payer_missing`. The same custody reference
+cannot be both credited and held.
 
-Only a confirmed sanction of the account or payer, or a missing payer, holds a deposit for good.
-Every other rejection is curable, so the deposit stays uncredited and durably pending. These are the
+**A confirmed sanction of the account or payer, or a missing payer, places the deposit in a
+permanent hold, which has no automatic release.** Every other rejection is curable, so the deposit
+stays uncredited and durably pending. These are the
 curable cases:
 
 - the account has not declared yet;
@@ -340,8 +366,8 @@ screening that fails, or that still classifies a subject as unknown, changes not
 recorded in the log.
 
 When a retry recorded in the log carries evidence that still fails verification, the turn ends and
-the wait doubles, up to five minutes. The next turn that leaves no recorded retry pending resets the
-wait to five seconds.
+the wait doubles, up to five minutes. The wait goes back to five seconds after a turn in which no
+recorded retry leaves its deposit pending.
 
 The engine indexes pending deposits by beneficiary, and keeps the retryable ones in an ordered set
 of their own. Neither a turn nor a declaration therefore scans the backlog. Each HTTP call keeps the
@@ -352,7 +378,7 @@ independent of the retries' IO. Both mock and EVM custody resume this work from 
 a restart or a loss of the cursor.
 
 Verified clear evidence for a declared account credits the deposit once. A confirmed sanction moves
-the deposit into a permanent hold, which has no automatic release.
+the deposit into the permanent hold.
 
 `GET /v1/access/holds/{chain_ref}` exposes one hold's funding input and reason. The corresponding
 command in the log carries its signed screening evidence, or a bounded, typed failure of the source.
@@ -404,7 +430,7 @@ qualify:
   the engine state shows that the account holds a position;
 - a request to close all positions that names at least one such market;
 - a withdrawal, while that copy shows that the account has withdrawable cash;
-- a reissue of a payout that the sequencer holds unpaid.
+- a reissue of a payout that the trading server holds unpaid.
 
 Such a request may take any free slot, including one of the reserve's, but an account holds at most
 one of the reserved slots at a time. Every other request takes only the slots outside the reserve,
@@ -419,9 +445,9 @@ Declarations hold at most half the slots, rounded up. The reserve must be below 
 rounded down. However many declarations arrive, orders therefore keep a slot, and
 `access.max_in_flight` must be at least 2 for that to hold.
 
-A declaration that would take declarations past half the slots gets 503 `declaration screening is
-at capacity` with `Retry-After`, and uses no nonce. While declarations are turned away for this
-reason, `api_declaration_slots_full` is a Warning raised at most once a minute.
+A declaration that would take declarations past half the slots gets 503
+`declaration screening is at capacity` with `Retry-After`, and uses no nonce. While declarations are
+turned away for this reason, `api_declaration_slots_full` is a Warning raised at most once a minute.
 
 A production build rejects these settings:
 
@@ -434,10 +460,10 @@ A declaration or session-key request from a never-credited account takes one tok
 share, `api.fresh_accounts.per_client`. It also takes one from a budget that all clients share,
 `api.fresh_accounts.shared`.
 
-Both are token buckets. Each admitted request takes one token, a bucket refills at its rate a
-minute, and its burst is the most tokens that it can hold. The buckets are separate from
-`api.per_ip` and `api.per_account`. Tightening them therefore changes nothing for credited traders,
-and a client's share can go below one a second.
+Both are token buckets. Each admitted request takes one token from a bucket. A bucket refills at its
+rate a minute, and its burst is the most tokens that it can hold. The buckets are separate from
+`api.per_ip` and `api.per_account`, so tightening the fresh-account budgets changes nothing for
+credited traders. Because a share is counted per minute, it can go below one a second.
 
 Loading the configuration rejects a share whose rate or burst is not below the shared budget's.
 Fresh signing keys cannot multiply the budget, and no one client can take all of it.
@@ -456,11 +482,11 @@ are the only limit on what a wallet can add for free:
   while the wallet still counts as active, as [Reused decisions](#reused-decisions) describes.
 - A wallet's first declaration adds two state entries, in `eligibility` and `request_nonces`. Its
   first registration adds two, in `session_keys` and `request_nonces`. Its entry for the key in
-  `request_nonces` stays for good, so that a pruned key keeps its replay protection. Each later
+  `request_nonces` is kept permanently, so that a pruned key keeps its replay protection. Each later
   registration of a new address adds one.
 - All clients together therefore add at most `shared.per_minute` x 1,440 commands a day, plus the
   burst. They add twice that in state entries, from fresh wallets that each declare and register
-  once. Declarations alone make at most twice that many calls to the source.
+  once. Declarations alone make at most twice as many calls to the source as there are commands.
 - One client adds at most `per_client.per_minute` x 1,440 commands a day, plus its burst.
 
 When it loads the configuration, a production build rejects a budget whose rate or burst is above
@@ -480,8 +506,8 @@ most 173,040 calls to the source, when every command is a declaration. One clien
 
 Five clients using their whole share take the shared refill, and 20 clients using their whole burst
 empty the shared burst. New wallets can then be rejected for as long as those clients keep going.
-Anyone rejected sees 429
-`too many new wallets are being set up; try again later` with `Retry-After`. The request used no
+Anyone rejected sees 429 `too many new wallets are being set up; try again later` with
+`Retry-After`. The request used no
 nonce, so it stays valid to send again until its expiry.
 
 A wallet with a pending deposit has paid at least the vault's 10 USDC minimum for it. Its
@@ -489,6 +515,7 @@ declaration therefore takes nothing from the client's share or the shared budget
 still takes these:
 
 - a token from a bucket of the account's own, at the client share's rate;
+- a token from a bucket of its client's paid declarations, at the client share's rate;
 - a token from a budget that all paid declarations share, at the shared budget's rate;
 - a screening slot.
 
@@ -496,15 +523,17 @@ Only the declaration is exempt, and only until one is recorded. A declaration th
 rejects, such as one from a restricted region, leaves the wallet undeclared and exempt.
 
 A paid wallet therefore adds at most `per_client.per_minute` x 1,440 declarations a day, plus its
-burst, which is 17,286 at the production value. All paid wallets together add at most
-`shared.per_minute` x 1,440 declarations a day, plus the burst, which is 86,520. Each declaration
-makes at most two calls to the source. These declarations, and their calls to the source, come on
-top of what the unpaid budgets allow.
+burst. At the production values, that is at most 17,286 declarations a day.
+
+All paid wallets together add at most `shared.per_minute` x 1,440 declarations a day, plus the
+burst. At the production values, that is at most 86,520 declarations a day. Each declaration makes
+at most two calls to the source. These declarations, and their calls to the source, come on top of
+what the unpaid budgets allow.
 
 Each paid wallet costs a deposit of at least 10 USDC, which it recovers once it declares from an
-allowed region. Past the budget that all paid declarations share, a paid wallet is told to try again
-later, and
-`api_paid_declaration_budget_full` is a Warning raised at most once a minute. A paid wallet's
+allowed region. Past any of the three paid buckets, a paid wallet gets the same 429 and is told to
+try again later. Only the budget that all paid declarations share raises an alert,
+`api_paid_declaration_budget_full`, a Warning raised at most once a minute. A paid wallet's
 session-key requests take from both unpaid budgets.
 
 While the shared budget is exhausted, a pending deposit's wallet can still declare and be credited,
