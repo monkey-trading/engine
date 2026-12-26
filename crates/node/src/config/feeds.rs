@@ -68,6 +68,24 @@ pub struct FeedsSection {
     pub venues: Option<VenuesSection>,
 }
 
+impl FeedsSection {
+    /// Refuses, when `production` is set, a connection to a venue whose pong order is not measured:
+    /// the limit on its quotes' age rests on each pong arriving behind every quote the venue produced
+    /// before reading the ping (`feeds::venue::delay`), which nobody has checked for TraderMade.
+    /// Error cases:
+    /// - `production` is set and a connection's venue is `tradermade`
+    pub fn refuse_unmeasured_pongs(&self, production: bool) -> anyhow::Result<()> {
+        let tradermade =
+            self.venues.iter().flat_map(|venues| &venues.connections).any(|conn| conn.venue == Venue::Tradermade);
+        ensure!(
+            !production || !tradermade,
+            "a production build refuses a tradermade connection: whether TraderMade writes each pong behind the \
+             quotes it queued before the ping is not measured (#543), so the limit on its quotes' age is unverified"
+        );
+        Ok(())
+    }
+}
+
 /// Live venue feeds.
 ///
 /// This file comes from host storage, so the host chooses the venues and the symbol each market

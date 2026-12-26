@@ -1,6 +1,7 @@
 //! The config file's hash, which the attestation binds, a production build's refusal of mock
-//! providers, of fresh-account budgets, request bursts and quote markets above its values, and of an
-//! `http` origin, and its load of each config a release ships.
+//! providers, of fresh-account budgets, request bursts and quote markets above its values, of an
+//! `http` origin and of a venue whose pong order is not measured, and its load of each config a
+//! release ships.
 
 use super::*;
 
@@ -184,4 +185,27 @@ fn a_production_build_loads_each_release_config() {
     for environment in ["production.toml", "staging.toml"] {
         assert!(loaded.iter().any(|name| name == environment), "{environment} in {loaded:?}");
     }
+}
+
+// Runs in the production lane too, which filters on `production_build`.
+#[test]
+fn a_production_build_refuses_a_tradermade_connection() {
+    let mut cfg = super::feeds_tests::with_vendors();
+    cfg.feeds.refuse_unmeasured_pongs(false).unwrap();
+    let err = cfg.feeds.refuse_unmeasured_pongs(true).unwrap_err().to_string();
+    assert!(err.contains("refuses a tradermade connection") && err.contains("#543"), "{err}");
+    // The other vendors' pong order is measured, so their connections stand.
+    let venues = cfg.feeds.venues.as_mut().unwrap();
+    venues.connections.retain(|conn| conn.venue != Venue::Tradermade);
+    assert!(!venues.connections.is_empty());
+    cfg.feeds.refuse_unmeasured_pongs(true).unwrap();
+}
+
+// The production lane's own build: `load` passes `PRODUCTION_BUILD`, so this is the check it makes.
+#[cfg(feature = "production")]
+#[test]
+fn a_production_build_checks_the_pong_order_of_each_connection() {
+    let err =
+        super::feeds_tests::with_vendors().feeds.refuse_unmeasured_pongs(PRODUCTION_BUILD).unwrap_err().to_string();
+    assert!(err.contains("refuses a tradermade connection"), "{err}");
 }

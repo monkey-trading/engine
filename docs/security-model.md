@@ -793,7 +793,8 @@ Known limits:
 - Massive's futures and forex feeds price eleven markets with no second source. No divergence check
   would catch a reply written ahead of queued quotes on those feeds.
 - TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
-  either. The limit on their quotes' age rests on an order that nobody has checked. The TraderMade,
+  either. The limit on their quotes' age rests on an order that nobody has checked. A production
+  build therefore refuses a TraderMade connection when it loads its configuration. The TraderMade,
   CME and Coinbase Exchange connections re-date nothing.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no

@@ -4,7 +4,8 @@
 //!
 //! Whether TraderMade writes a pong behind every quote it produced before reading the ping is not
 //! measured, so the bound its pongs put on its quotes' age is unverified (`venue::delay`), and its
-//! connections re-date nothing. No launch config uses TraderMade.
+//! connections re-date nothing. A production build refuses a TraderMade connection at config load
+//! (`FeedsSection::refuse_unmeasured_pongs`); no launch config uses TraderMade.
 
 use chrono::NaiveDateTime;
 use engine_core::Fixed;
