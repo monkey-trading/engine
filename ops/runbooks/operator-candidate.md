@@ -1174,7 +1174,9 @@ it.
   confirm its seq, and is skipped if none does. After 30 seconds of skipped checkpoints, the next one
   waits however long a member takes, and the trading server raises `checkpoint_deferred`.
 - Through a benchmark-sync hold or a trusted-time halt, it posts held heads at the newest seq that a
-  member confirmed, so no promotion follows.
+  member confirmed, so no promotion follows. Each held head names a recent block, and the chain
+  rejects a held head when a member's witness landed after that block. The trading server then signs
+  the same head again with a newer block, and posts it about a second later, at most three times.
 - It stops by its own clock 15 seconds before the earliest block time at which a promotion could
   pass, and raises `liveness_fenced`. It resumes on the first read that moves that time on.
 

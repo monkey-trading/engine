@@ -23,6 +23,7 @@ mod tests;
 pub(crate) use chain::{HeadsChain, PostOutcome};
 mod hybrid;
 use hybrid::{sign_v1, sign_v2};
+mod marks;
 pub(crate) mod pq;
 pub(crate) use hybrid::{hybrid_head_digest, pq_bytes, pq_hash, verify as verify_head_pair};
 pub(crate) mod v2;
@@ -146,7 +147,8 @@ impl<R: HeadsChain> Poster<R> {
     /// sooner, every `TURN_READ_EVERY` with the heartbeat's inputs and at least every sixth of the heartbeat
     /// interval while a turn names the operator, and from each turn's boundary while none does or a turn it
     /// found has had no head yet; posts at most once per interval, or per half heartbeat interval in a turn, its
-    /// v2 heads paced apart from its v1 heads, once the head moves. A rollback — an on-chain head past this
+    /// v2 heads paced apart from its v1 heads, once the head moves, and a held head refused for a member's later mark
+    /// again over a newer block within that pace (`Heartbeat::post`). A rollback — an on-chain head past this
     /// node's released head, or one naming another prefix at a seq this node retains — logs Critical
     /// `log_rollback` naming it, freezes the sequencer, and returns, which stops the node.
     /// Error cases:
@@ -399,23 +401,9 @@ impl<R: HeadsChain> Poster<R> {
             if let (Some(turn), Some(heartbeat)) = (turn, &self.heartbeat) {
                 let keys = heartbeat.keys.as_ref().map(|read| read());
                 bound = v2::Assignment::held(&turn, keys).or(bound);
-                let inputs = v2::Inputs {
-                    signing: *heartbeat.signing.borrow(),
-                    tip: *heartbeat.released.borrow(),
-                    hold: *heartbeat.hold.borrow(),
-                    parent: confirmed,
-                    reached: heartbeat.trusted.reached_ms(),
-                    last_signed,
-                    epoch,
-                };
-                // Nor, through a hold, while the start check has not passed: such a node stays stopped.
-                // Nor, as checkpoints wait, at a confirmation or a tip past its own boundary from which
-                // another set may apply, whatever set this poster's own read names or a later read renewed.
-                let lapsed = !heartbeat.gate.before(inputs.signing.until());
-                if !heartbeat.gate.signs() || !heartbeat.gate.start_checked() || lapsed {
+                let Some(next) = heartbeat.head(&turn, (bound, keys), (confirmed, last_signed, epoch)) else {
                     continue;
-                }
-                let Some(next) = v2::next(&turn, bound, keys, inputs) else { continue };
+                };
                 anchors.record(next.head.seq, next.head.link);
                 let signature = match sign_v2(&self.key, &next, self.domain, epoch) {
                     Ok(signature) => signature,
@@ -434,14 +422,8 @@ impl<R: HeadsChain> Poster<R> {
                     retry = interval_at(tick + retry.period(), retry.period());
                     retry.set_missed_tick_behavior(MissedTickBehavior::Skip);
                 }
-                let signed = SignedHead {
-                    epoch,
-                    head: next,
-                    signature: signature.ecdsa.clone(),
-                    pq_signature: signature.pq.clone(),
-                };
-                heartbeat.signed.send_replace(Some(signed));
-                match self.chain.post_v2(epoch, &next, &signature).await {
+                let (signer, signed) = ((&*self.key, self.domain), (next, signature));
+                match heartbeat.post(&self.chain, signer, (epoch, bound, keys), signed, &mut last_signed).await {
                     Ok(PostOutcome::Accepted) => {
                         if std::mem::take(&mut post_failed) {
                             info!(alert_resolved = "log_head_post_failed", "posting the log head recovered");
