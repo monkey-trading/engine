@@ -2060,7 +2060,9 @@ an index: load only the rule whose hint matches the current action.
   holds of the log's syncs, timed on its sync thread (`syncs.rs`), that ran through stalls the generator's probe saw the
   storage make by itself count; the longest must reach 50 ms, and every breach is an order or stream tail over its bar
   by no more than it, or an order median over its bar by no more than their median over the window, which is itself at
-  least the bar), then
+  least the bar; or, in a window whose disks waited 0.5 ms or more for each I/O while the node wrote no more for each
+  command than in a passing run, 3,400 bytes, an order median over its bar by no more than the median hold of every sync
+  and the generator's median lateness in handing out its orders, each window printing every term), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node
   that runs the launch configuration's storage (`load_scenario/archived.rs`, `durable.rs`, `indexed.rs`: `[daily_snapshots]`

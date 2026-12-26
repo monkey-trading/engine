@@ -13,8 +13,10 @@
 //! host's tasks waited on storage and for a CPU and the I/O its disks completed, where the host
 //! reports them, so a window broken by a disk or a core stall says so. Each window also prints the
 //! storage probe's longest block, the median of its blocks and how many were stalls (reported only), the
-//! log's longest and median holds through those stalls and its longest of any (`syncs`), and whether a
-//! stall of the runner's own storage excuses it. The
+//! log's longest and median holds through those stalls and its longest of any (`syncs`), the storage's pace
+//! (`storage::Pace`), the client's order median beside its bar, the generator's median lateness in handing its orders
+//! out, the client's median less the node's request median and the most a slow pace excuses it to
+//! (`report::order_figures`), and whether the runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -27,10 +29,10 @@
 //! The launch and ten-times legs pass only within the bar, on their second run if their first broke it
 //! (`rerun`), under the tolerance for a loaded runner that `sequencer::wait_bench::price_wait_budget`
 //! grants (`report::tolerate`), also in the windows a stall of the runner's own storage, shown by a probe
-//! apart from the node and as long as the log's syncs through it held, does not excuse (`storage`); a leg
-//! with fewer than three windows left to judge once the storage's are excused, a stall's neighbours
-//! included, is inconclusive and runs again too (`rerun::inconclusive`), unless a median broke in one of
-//! them. On CI the order-to-fill and
+//! apart from the node and as long as the log's syncs through it held, or for the order median its slow pace,
+//! does not excuse (`storage`); a leg with fewer than three windows left to judge once the storage's are
+//! excused, a stall's neighbours included, is inconclusive and runs again too (`rerun::inconclusive`), unless
+//! a median broke in one of them. On CI the order-to-fill and
 //! stream-lag bars are scaled by the runner's measured speed (`ENGINE_BENCH_SCALE_TO_RUNNER`,
 //! `common::rerun`), printed on each leg's lines. They pass only
 //! if they measured what they claim (`report::unmeasured`): every request answered 200 with no
@@ -71,7 +73,9 @@ use crate::clock::now_ms;
 use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
 use crate::load_scenario::node::{Boot, Node};
 use crate::load_scenario::plan::{Leg, Line, Plan, Ramp};
-use crate::load_scenario::report::{BUDGETS, Breach, Resident, Snapshot, judge, print, unmeasured, window_figures};
+use crate::load_scenario::report::{
+    BUDGETS, Breach, Resident, Snapshot, judge, order_figures, print, unmeasured, window_figures,
+};
 use crate::load_scenario::syncs::LogSyncs;
 use crate::load_scenario::venues::Moves;
 use crate::sequencer::Request;
@@ -133,7 +137,7 @@ struct Run {
 #[derive(Clone, Debug)]
 struct Window {
     breaches: Vec<Breach>,
-    excused: Option<String>,
+    excused: Option<storage::Excuse>,
 }
 
 /// `name`'s value in the environment, or `default`.
@@ -350,7 +354,12 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 let now = Snapshot::take(&node.metrics);
                 let delta = now.since(&window);
                 let breaches = judge(&figures, &delta);
-                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held));
+                // The time the runner's storage and host held the window's orders, which a slow pace excuses.
+                let pace = storage::Pace::of(reading, &delta);
+                let lateness = Duration::from_micros(figures.order_lateness_us.p50);
+                let slow = storage::Slow { hold: held.median_any, lateness };
+                let excused =
+                    reading.and_then(|reading| storage::excuse(&breaches, reading, &held, pace.slow().then_some(slow)));
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \
@@ -359,15 +368,17 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                     probe_off_said = true;
                 }
                 // The probe's longest block, its median and slow blocks, and what its disks did, the window's
-                // pace and the log's holds.
+                // pace, the log's holds and the client's order median with every term of its excuse.
                 let probe = storage::describe(reading);
-                let pace = storage::Pace::of(reading, &delta);
                 println!(
-                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} pace={} log={} \
-                     excused={excused:?}",
+                    "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} pace={} log={} order={} \
+                     slow={} excused={:?}",
                     window_figures(&delta),
                     storage::describe_pace(&pace),
-                    syncs::describe(&held)
+                    syncs::describe(&held),
+                    order_figures(&figures, &delta, &slow),
+                    pace.slow(),
+                    excused.as_ref().map(|excuse| &excuse.reason)
                 );
                 window = now;
                 windows.push(Window { breaches, excused });

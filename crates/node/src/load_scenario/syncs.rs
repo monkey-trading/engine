@@ -12,8 +12,8 @@
 //! the window, is not. Over those, a window gives the longest hold, the sum of two syncs in a row, and the
 //! median hold over the window's time: what a command staged at a moment picked at random waited at least
 //! half the time, as the orders, which come at random moments, did, the time no such hold covers counting
-//! as none. The longest and median hold over every sync, the storage's or not, are reported beside them and
-//! excuse nothing.
+//! as none. The longest and median hold over every sync, the storage's or not, are reported beside them; the
+//! median of those bounds what a window's slow pace excuses of its order median (`storage::Slow`).
 //!
 //! A sync counts in a window as the probe's blocks do (`storage::MARGIN`): one that ended `MARGIN` or
 //! more before the generator began taking the window's samples released orders the window took, one
@@ -59,8 +59,8 @@ struct Span {
 }
 
 /// What the log's syncs did over a window: the longest hold and the median hold over the window's time of
-/// those that ran through the probe's stalls, the longest and median hold of any, reported only, and how many
-/// syncs the window counts.
+/// those that ran through the probe's stalls, the longest and median hold of any, the median bounding a slow pace's
+/// excuse (`storage::Slow`), and how many syncs the window counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Held {
     pub longest: Duration,

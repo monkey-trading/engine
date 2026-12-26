@@ -98,6 +98,11 @@ mod tests {
         Window { breaches, excused: None }
     }
 
+    /// An excuse of a window the storage stalled over.
+    fn stalled() -> storage::Excuse {
+        storage::Excuse { reason: "the storage stalled".into(), stalled: true }
+    }
+
     fn run(leg: &str, over: bool) -> Run {
         let breach = Breach { budget: "order_to_fill_us", quantile: "p50", figure: 20_000.0, bar: 5_000.0 };
         let windows = vec![unexcused(if over { vec![breach] } else { Vec::new() }); 5];
@@ -168,7 +173,7 @@ mod tests {
     #[test]
     fn a_window_the_storage_excused_is_not_judged_and_the_rest_keep_their_share_of_misses() {
         let tail = Breach { budget: "order_to_fill_us", quantile: "p99", figure: 250_000.0, bar: 36_000.0 };
-        let excused = Window { breaches: vec![tail.clone()], excused: Some("the storage stalled".into()) };
+        let excused = Window { breaches: vec![tail.clone()], excused: Some(stalled()) };
         let windows = |breached: &[bool]| -> Vec<Window> {
             breached.iter().map(|over| unexcused(if *over { vec![tail.clone()] } else { Vec::new() })).collect()
         };
@@ -192,7 +197,7 @@ mod tests {
     fn an_excused_window_fails_no_run_the_tolerance_passes_and_judged_windows_keep_their_numbers() {
         let order = Breach { budget: "order_to_fill_us", quantile: "p99", figure: 250_000.0, bar: 36_000.0 };
         let frame = Breach { budget: "stream_lag_ms", quantile: "p99", figure: 200.0, bar: 144.0 };
-        let excused = Window { breaches: vec![order.clone()], excused: Some("the storage stalled".into()) };
+        let excused = Window { breaches: vec![order.clone()], excused: Some(stalled()) };
         let mut lagging = run("launch_flow", false);
         lagging.windows[0] = excused.clone();
         (lagging.windows[1], lagging.windows[2]) = (unexcused(vec![frame.clone()]), unexcused(vec![frame]));
@@ -211,7 +216,7 @@ mod tests {
     /// Windows in order: `E` excused by the storage, `x` over the bar in its tail, `.` clean.
     fn leg(pattern: &str) -> Run {
         let window = |mark: char| match mark {
-            'E' => Window { breaches: vec![tail()], excused: Some("the storage stalled".into()) },
+            'E' => Window { breaches: vec![tail()], excused: Some(stalled()) },
             'x' => unexcused(vec![tail()]),
             _ => unexcused(Vec::new()),
         };
@@ -278,6 +283,10 @@ mod tests {
         slow.windows[2] = unexcused(vec![median]);
         assert_eq!(storage::covered(&slow.windows), [false, true, false, false, false]);
         assert_eq!(storage::covered(&leg("E.x.E").windows), [true, false, false, false, true]);
+        // A window the storage's slow pace alone excused held no tail beside it.
+        let mut paced = leg(".Ex..");
+        paced.windows[1].excused = Some(storage::Excuse { reason: "slow disks".into(), stalled: false });
+        assert_eq!(storage::covered(&paced.windows), [false, true, false, false, false]);
     }
 
     /// A median breach in a window the storage did not excuse fails the leg, even when the storage excused
