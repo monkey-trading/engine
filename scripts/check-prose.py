@@ -54,7 +54,7 @@ SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 # A list item's marker where a line's containers end: a bullet, or a number of up to nine digits and a period or
 # parenthesis, then a space or the end of the line.
-ITEM_MARKER = re.compile(r"([-+*]|(\d{1,9})[.)])(?=[ ]|$)")
+ITEM_MARKER = re.compile(r"([-+*]|([0-9]{1,9})[.)])(?=[ ]|$)")
 
 # A code span opens and closes on backtick runs of one length, neither run touching another backtick.
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
@@ -115,10 +115,11 @@ class Page:
 
     def __init__(self, lines, skipped=()):
         self.prose, self.fenced, self.unclosed = [], set(), None
-        # Each open container is ("quote", 0) or ("item", the columns its content is indented by).
+        # Each open container is ["quote", 0, True] or ["item", the columns its content is indented by, whether it
+        # holds anything yet].
         self.containers = []
         # The innermost container's block: ("paragraph", [(index, text)]), ("fence", character, length, index),
-        # ("code",), ("table",) or None.
+        # ("code",), ("row",) for a line that starts with a pipe, ("table",) or None.
         self.leaf = None
         for index, line in enumerate(lines):
             self.read(index, "" if index in skipped else line.expandtabs(4))
@@ -135,16 +136,24 @@ class Page:
 
     def read(self, index, line):
         """Reads line `index`, its tabs expanded, into the containers it continues or opens and the block it
-        continues, starts or ends."""
+        continues, starts or ends. A line with text fills every container it reaches but an item it opens empty."""
+        self.opened_empty = False
+        self.place(index, line)
+        if line.strip():
+            for container in self.containers[: len(self.containers) - self.opened_empty]:
+                container[2] = True
+
+    def place(self, index, line):
         # The containers the line continues: a quotation by its marker within three columns, a list item by
         # its content's indentation or a blank line.
         position, matched = 0, 0
-        for kind, width in self.containers:
+        for kind, width, filled in self.containers:
             rest = line[position:]
             indent = indentation(rest)
             if kind == "quote" and indent <= 3 and rest[indent : indent + 1] == ">":
                 position += indent + 1 + (rest[indent + 1 : indent + 2] == " ")
-            elif kind == "item" and not rest.strip():
+            elif kind == "item" and not rest.strip() and filled:
+                # A blank line continues an item that holds something; one that opened empty ends at it.
                 position = len(line)
             elif kind == "item" and indent >= width:
                 position += width
@@ -166,6 +175,10 @@ class Page:
             return
         if leaf == "table" and continued and rest.strip() and "|" in rest:
             return
+        if leaf == "row" and continued and "|" in rest and TABLE_DELIMITER.match(rest):
+            # A delimiter row under a line that starts with a pipe makes that line the table's header.
+            self.leaf = ("table",)
+            return
         # New containers: quotations and list items opened on this line.
         paragraph = leaf == "paragraph"
         opened = []
@@ -176,7 +189,7 @@ class Page:
                 break
             after = rest[indent:]
             if after.startswith(">"):
-                opened.append(("quote", 0))
+                opened.append(["quote", 0, True])
                 position += indent + 1 + (after[1:2] == " ")
                 continue
             marker = ITEM_MARKER.match(after)
@@ -190,9 +203,10 @@ class Page:
                 break
             spaces = indentation(content)
             gap = spaces if 1 <= spaces <= 4 and content.strip() else 1
-            opened.append(("item", indent + len(marker.group(0)) + gap))
+            opened.append(["item", indent + len(marker.group(0)) + gap, False])
             position = min(len(line), position + indent + len(marker.group(0)) + gap)
             if not content.strip():
+                self.opened_empty = True
                 break
         rest = line[position:]
         indent = indentation(rest)
@@ -229,7 +243,10 @@ class Page:
             self.leaf[1].pop()
             self.close_leaf()
             self.leaf = ("table",)
-        elif any(p.match(rest) for p in (HEADING, TABLE, RULE, HTML, LINK_DEFINITION)):
+        elif TABLE.match(rest):
+            self.close_leaf()
+            self.leaf = ("row",)
+        elif any(p.match(rest) for p in (HEADING, RULE, HTML, LINK_DEFINITION)):
             self.close_leaf()
         elif same:
             self.leaf[1].append((index, body))

@@ -513,6 +513,38 @@ Outside paragraph.
 
     echo \"can't\""
 
+# An item opened after a heading starts a list too, whatever its number.
+expect item-after-heading 1 "3: contraction: can't" "# Title
+2. A step.
+The server can't finish.
+==="
+
+# A thematic break is no list item, so the indented line after it is code.
+expect rule-not-item 0 "" "* * *
+      echo \"can't\""
+
+# An empty item cannot interrupt a paragraph, so its marker underlines a heading.
+expect empty-item-underlines 0 "" "The server can't finish.
+-"
+
+# An item opened empty holds nothing past a blank line, so the indented line after it is code.
+expect empty-item-then-code 0 "" "-
+
+    echo \"can't\""
+
+# Up to four spaces after a marker set the item's indentation, so text indented that far is the item's.
+expect spaced-item-content 1 "3: contraction: can't" "-   A step.
+
+      The server can't finish."
+
+# Five spaces after a marker open indented code in the item.
+expect item-opens-code 0 "" "-     echo \"can't\""
+
+# A table whose rows start with a pipe goes on through a row that does not.
+expect table-row-without-pipe 0 "" "| Market | Note |
+| --- | --- |
+EUR-USD | The cap isn't fixed."
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
