@@ -202,8 +202,8 @@ its known limits.
 
 monkeytrading has not launched, and none of these components holds real funds. The contracts and the
 image are in scope as they are published here. Test deployments of the contracts exist on Arbitrum
-Sepolia, and no contract is deployed on a mainnet. The image has run on SEV-SNP hardware only on a
-test host, against a local chain.
+Sepolia, with the seed relay on Ethereum Sepolia, and no contract is deployed on a mainnet. The
+image has run on SEV-SNP hardware only on a test host, against a local chain.
 
 Crypto prices come live from Coinbase and Kraken. The vendors for the other markets, and the worker
 that signs benchmark interest rates from their publishers, have been tested only against local
