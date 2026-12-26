@@ -113,6 +113,8 @@ test-inputs = [
   # `test-production` takes the image's pinned toolchain from it.
   "scripts/pinned-rust.sh",
   "research/cap-calibration/data/derived/market_mix.csv",
+  # The production genesis test derives the launch offset grid from the portfolio-margin study's results.
+  "research/portfolio-margin/results/proposal.toml", "research/portfolio-margin/results/bounds.csv",
   # The node's tests take engine-core's shared harness with its fixtures, an EIP-712 vector and its reference logs.
   "crates/core/tests/common/*", "crates/core/tests/fixtures/*", "crates/core/tests/reference/*",
   # And engine-wire's signed-answer vectors.
@@ -175,10 +177,12 @@ paths = ["scripts/release-files.py"]
 areas = ["release"]
 
 [[rules]]
-# The research studies' vectors that engine-core's agreement tests read.
+# The research studies' vectors that engine-core's agreement tests read, and the portfolio-margin study's results that
+# engine-node's production genesis test reads.
 paths = [
   "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
-  "research/benchmark-cap/results/refused.csv",
+  "research/benchmark-cap/results/refused.csv", "research/portfolio-margin/results/proposal.toml",
+  "research/portfolio-margin/results/bounds.csv",
 ]
 areas = []
 

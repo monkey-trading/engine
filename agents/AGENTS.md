@@ -1586,7 +1586,7 @@ an index: load only the rule whose hint matches the current action.
   settings), and `retry`, which repeats each download after a failure. Its `README.md` covers the
   build, the variants, the attestation layout, booting on a host, and the release steps;
   `docs/enclave.md` covers what the guest takes from the host and the guest's clock.
-- **research/** — studies that set protocol parameters from data, outside the build and CI except the close-spread study's `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's `data/derived/market_mix.csv`, which the launch book reads, and each study's `README.md`, whose change runs the prose check.
+- **research/** — studies that set protocol parameters from data, outside the build and CI except the close-spread study's `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, the cap study's `data/derived/market_mix.csv`, which the launch book reads, the portfolio-margin study's `results/proposal.toml` and `results/bounds.csv`, which engine-node's production genesis test reads, and each study's `README.md`, whose change runs the prose check.
   `cap-calibration/` calibrates the house exposure-cap floors by Monte Carlo (#111): scripts that
   fetch and derive its public data (raw pulls in gitignored `data/raw/`, the derived dataset in
   `data/derived/`), the Python model behind `run.py`, its tests, and `results/`. Its `README.md`
@@ -2283,7 +2283,8 @@ an index: load only the rule whose hint matches the current action.
   scenario's scripts run it alone. `agents/` (but for the review-delta helper in
   `agents/skills/agent-code-review/scripts/`), `research/` (but for the close-spread study's
   `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, and the cap study's
-  `data/derived/market_mix.csv`, which `engine-core` tests read, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
+  `data/derived/market_mix.csv`, which `engine-core` tests read, the portfolio-margin study's `results/proposal.toml`
+  and `results/bounds.csv`, which `engine-node`'s production genesis test reads, and each study's `README.md`), `AGENTS.md`, `CLAUDE.md`, and
   `scripts/seed-relay-fixtures.sh`, `scripts/snp-local-chain.sh` and `scripts/snp-bench-guest.sh` run nothing but
   `prose` for a Markdown page; the public pages (`docs/`, the
   root `README.md`, `SECURITY.md`, each research study's and each crate's `README.md`, and `image/`'s) run only
