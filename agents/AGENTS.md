@@ -318,8 +318,9 @@ an index: load only the rule whose hint matches the current action.
   end, a waiting change of terms and an immediate one (`notes/accrual.rs`), the staking epoch close's walk of every
   account for its reserves, its stakes' sum and its stakers' credits (`staking/close.rs`, `staking/excess.rs`), an
   award's search for its advisory and a close's payment of the awards by contiguous id (`awards.rs`,
-  `governance/voted.rs`), and the binary settlement's holders, then the debts of those paid that are flat and owe,
-  each bet sold back one a unit (`binary/settle.rs`, `closeout/`), each walk's state in `apply`'s locals and checked
+  `governance/voted.rs`), and the binary settlement's expiries past, found in order and marked one a unit
+  (`binary/windows.rs`), its holders, then the debts of those paid that are flat and owe, each bet sold back one a
+  unit (`binary/settle.rs`, `closeout/`), each walk's state in `apply`'s locals and checked
   before a unit resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a
   walk's next member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:

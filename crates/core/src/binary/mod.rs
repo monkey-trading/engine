@@ -23,6 +23,7 @@ mod settle;
 mod spec;
 mod validate;
 mod vol;
+mod windows;
 
 pub use book::{BinaryBook, FrozenModel, MIN_SET_INTERVAL_MS, SettlementWindow, VOID_MISSING_DIVISOR, VolLevel};
 pub(crate) use bounds::spend_series_notices;

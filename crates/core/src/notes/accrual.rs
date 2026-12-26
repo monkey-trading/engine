@@ -281,19 +281,25 @@ impl Engine {
     }
 
     /// Whether a walk over the epochs' ends by `by`, at most `limit`, can go on here: the epoch under way is the first
-    /// the notes have not accrued to, ended by `by`, and what it has added is no more than the claims.
+    /// the notes have not accrued to, ended by `by`, and what it has added, with what its stage's walk has gained, is no
+    /// more than the claims.
     pub(crate) fn admits_note_epochs(&self, epochs: &NoteEpochs, by: Millis, limit: u64) -> bool {
         let current_fits = |current: &EpochAccrual| {
             let Some((_, until)) = self.next_note_epoch() else { return false };
             let claims = self.notes.as_ref().map_or(Fixed::ZERO, |notes| notes.claims);
-            let stage_fits = match &current.stage {
-                EpochStage::Terms(change) => self.admits_terms_change(change, until),
-                EpochStage::Holders(walk) => self.admits_accrual(walk, until),
+            let (stage_fits, gained) = match &current.stage {
+                EpochStage::Terms(change) => {
+                    let gained = change.accrual.as_ref().map_or(Fixed::ZERO, |walk| walk.gained);
+                    (self.admits_terms_change(change, until), gained)
+                }
+                EpochStage::Holders(walk) => (self.admits_accrual(walk, until), walk.gained),
             };
+            // Both are gains already added to the claims, so together they are at most the claims.
+            let sum = current.accrued.raw().checked_add(gained.raw());
             epochs.walked > 0
                 && until <= by
                 && !current.accrued.is_negative()
-                && current.accrued <= claims
+                && sum.is_some_and(|sum| sum <= claims.raw())
                 && stage_fits
         };
         epochs.by == by
