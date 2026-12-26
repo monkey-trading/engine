@@ -39,11 +39,11 @@ clock reads. On that host, each guest of the `dev` variant serves an attestation
 carries the launch digest in that variant's `measurement.json`, and binds the bundle that the server
 serves.
 
-The browser verifier is the same attestation and signature checks, built to WebAssembly for a web
-page. A release is the image built from a tagged commit, the browser verifier, the configurations
-that the trading server runs with and a manifest, as [Release](#release) describes. A release's
-firmware floor is the lowest firmware and microcode security versions that it accepts for a
-processor.
+The browser verifier is the `engine` command-line tools' attestation and signature checks, compiled
+to WebAssembly for use in a web page. A release is the image built from a tagged commit, the browser
+verifier, the configurations that the trading server runs with and a manifest, as
+[Release](#release) describes. A release's firmware floor is the lowest firmware and microcode
+security versions that it accepts for a processor.
 
 On the EPYC 8224P host, `engine verify-attestation` verifies each `dev` guest's report up to AMD's
 root, against a release with no firmware floor.
