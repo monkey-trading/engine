@@ -69,12 +69,13 @@ pub struct FeedsSection {
 }
 
 impl FeedsSection {
-    /// Refuses, when `production` is set, a connection to a venue whose pong order is not measured:
-    /// the limit on its quotes' age rests on each pong arriving behind every quote the venue produced
-    /// before reading the ping (`feeds::venue::delay`), which nobody has checked for TraderMade.
+    /// Refuses, when `production` is set, a TraderMade connection: the limit on a venue's quotes' age
+    /// rests on each pong arriving behind every quote the venue produced before reading the ping
+    /// (`feeds::venue::delay`), which nobody has measured for TraderMade, and no launch config uses
+    /// it. CME's order is not measured either, and its connections are not refused.
     /// Error cases:
     /// - `production` is set and a connection's venue is `tradermade`
-    pub fn refuse_unmeasured_pongs(&self, production: bool) -> anyhow::Result<()> {
+    pub fn refuse_tradermade(&self, production: bool) -> anyhow::Result<()> {
         let tradermade =
             self.venues.iter().flat_map(|venues| &venues.connections).any(|conn| conn.venue == Venue::Tradermade);
         ensure!(

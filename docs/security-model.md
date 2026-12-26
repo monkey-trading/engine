@@ -775,17 +775,19 @@ Known limits:
   venue's outgoing queue would overtake them, and those older quotes would then look fresh.
 - Coinbase, Kraken and Bitstamp were measured to write the reply behind those quotes. On 2026-12-26,
   Coinbase Exchange, Massive and Alpaca were measured to do the same.
-- In each measurement, a test client stopped reading for up to two minutes, so that the venue's
-  sending backed up behind it, and then sent a ping. Every quote that arrived after the ping's reply
-  was timestamped no more than 500 ms before the ping was sent.
+- In each measurement on 2026-12-26, a test client stopped reading for up to 60 seconds, so that the
+  venue's sending backed up behind it, and then sent a ping. Every quote that arrived after the
+  ping's reply was timestamped no more than 500 ms before the ping was sent.
 - Coinbase Exchange was measured on the channel that the trading server reads. Massive and Alpaca
   were measured on their crypto feeds, which the trading server does not read.
 - The same hosts serve the forex, futures and stock feeds that the trading server reads from
   Massive and Alpaca. Those feeds have not been measured themselves, so their order is inferred from
   the crypto feeds.
 - On Massive's crypto feed, up to 5.6 MB of quotes queued ahead of a reply, and up to 37 seconds of
-  them. On Alpaca's, up to 350 KB queued, which was 60 seconds of quotes. Alpaca closed a connection
-  that was held back for 120 seconds.
+  them. On Alpaca's, up to 350 KB queued, which was 60 seconds of quotes. On Coinbase Exchange's, up
+  to 185 KB queued, which was 10 seconds of messages.
+- A connection held back for longer may be closed. Alpaca closed one that was held back for 120
+  seconds, before it could answer a ping.
 - Massive's and Alpaca's documentation says nothing of pings, heartbeats or how often a quote is
   sent. Their connections show they are alive by answering the WebSocket ping that every endpoint
   must answer (RFC 6455). A connection whose ping goes unanswered for `feeds.venues.timeout` is
@@ -793,9 +795,11 @@ Known limits:
 - Massive's futures and forex feeds price eleven markets with no second source. No divergence check
   would catch a reply written ahead of queued quotes on those feeds.
 - TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
-  either. The limit on their quotes' age rests on an order that nobody has checked. A production
-  build therefore refuses a TraderMade connection when it loads its configuration. The TraderMade,
-  CME and Coinbase Exchange connections re-date nothing.
+  either. The limit on their quotes' age rests on an order that nobody has checked.
+- A production build refuses a TraderMade connection when it loads its configuration. It does not
+  refuse a CME connection, whose limit therefore rests on the unmeasured order.
+- The TraderMade, CME and Coinbase Exchange connections re-date nothing. The `coinbase` source's
+  quiet books are re-dated by its Advanced Trade connection.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
   quote, and a connection whose stream is past `max_delay` re-dates nothing.

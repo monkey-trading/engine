@@ -31,7 +31,8 @@
 //! hosts that serve the feeds read here, which are not measured themselves (`docs/security-model.md`).
 //! Massive's and Alpaca's documentation says nothing of pings, heartbeats or quote cadence, so for
 //! them the proof of life is the RFC 6455 pong itself (their connections stay up on it). Only those
-//! five venues' connections re-date books.
+//! five venues' connections re-date books. Coinbase Exchange's order was measured too, but its
+//! connections re-date nothing: the `coinbase` source's quiet books are re-dated on Advanced Trade's.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -310,9 +311,10 @@ impl VenueFeed {
     }
 }
 
-/// Whether `venue`'s connections re-date quiet books: the crypto venues measured to write a pong
-/// behind what they produced before reading its ping, and Massive and Alpaca, measured to on their
-/// crypto feeds. TraderMade's, CME's and Coinbase Exchange's are not.
+/// Whether `venue`'s connections re-date quiet books: Coinbase's Advanced Trade, Kraken and Bitstamp,
+/// measured to write a pong behind what they produced before reading its ping, and Massive and
+/// Alpaca, measured to on their crypto feeds. TraderMade's and CME's are not, their order not
+/// measured, nor Coinbase Exchange's, whose source Advanced Trade re-dates.
 pub(super) fn redates(venue: Venue) -> bool {
     matches!(venue, Venue::Alpaca | Venue::Bitstamp | Venue::Coinbase | Venue::Kraken | Venue::Massive)
 }

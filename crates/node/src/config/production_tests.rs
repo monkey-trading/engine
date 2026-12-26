@@ -191,21 +191,42 @@ fn a_production_build_loads_each_release_config() {
 #[test]
 fn a_production_build_refuses_a_tradermade_connection() {
     let mut cfg = super::feeds_tests::with_vendors();
-    cfg.feeds.refuse_unmeasured_pongs(false).unwrap();
-    let err = cfg.feeds.refuse_unmeasured_pongs(true).unwrap_err().to_string();
+    cfg.feeds.refuse_tradermade(false).unwrap();
+    let err = cfg.feeds.refuse_tradermade(true).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection") && err.contains("#543"), "{err}");
     // The other vendors' pong order is measured, so their connections stand.
     let venues = cfg.feeds.venues.as_mut().unwrap();
     venues.connections.retain(|conn| conn.venue != Venue::Tradermade);
     assert!(!venues.connections.is_empty());
-    cfg.feeds.refuse_unmeasured_pongs(true).unwrap();
+    cfg.feeds.refuse_tradermade(true).unwrap();
 }
 
 // The production lane's own build: `load` passes `PRODUCTION_BUILD`, so this is the check it makes.
 #[cfg(feature = "production")]
 #[test]
-fn a_production_build_checks_the_pong_order_of_each_connection() {
-    let err =
-        super::feeds_tests::with_vendors().feeds.refuse_unmeasured_pongs(PRODUCTION_BUILD).unwrap_err().to_string();
+fn a_production_build_checks_each_connection_for_tradermade() {
+    let err = super::feeds_tests::with_vendors().feeds.refuse_tradermade(PRODUCTION_BUILD).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection"), "{err}");
+}
+
+// `load` makes the check: the production release config with a TraderMade connection added, which every refusal
+// before it passes, is refused naming it.
+#[cfg(feature = "production")]
+#[test]
+fn a_production_build_refuses_a_tradermade_connection_at_load() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let mut text = std::fs::read_to_string(format!("{root}/config/release/production.toml")).unwrap();
+    for part in ["config/benchmark-publishers.toml", "config/production-genesis.toml"] {
+        text.push_str(&std::fs::read_to_string(format!("{root}/{part}")).unwrap());
+    }
+    text.push_str(
+        "\n[[feeds.venues.connections]]\nvenue = \"tradermade\"\nurl = \"wss://stream.tradermade.com/feedAdv\"\n\
+         api_key_secret = \"massive_api_key\"\nsymbols = [{ market = 10, symbol = \"EURUSD\" }]\n",
+    );
+    let dir = crate::test_support::scratch_dir("production-tradermade");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("node.toml");
+    std::fs::write(&path, text).unwrap();
+    let err = NodeConfig::load(&path).unwrap_err();
+    assert!(format!("{err:#}").contains("refuses a tradermade connection"), "{err:#}");
 }
