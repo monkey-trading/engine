@@ -1939,9 +1939,9 @@ that command, every replaced receipt leaves its id before any replacement takes 
 is still on the chain is debited or closed out for holding an id that another deposit now has.
 
 The engine rejects a credit or move that would use an id that a live receipt holds. A live receipt
-is one that no reversal has removed. The engine also rejects a credit or move above the finalised
-frontier that would use an id below the frontier's deposit count. Each such id belongs to a deposit
-at or below the frontier.
+is one that no reversal or move has removed. The engine also rejects a credit or move above the
+finalised frontier that would use an id below the frontier's deposit count. Each such id belongs to
+a deposit at or below the frontier.
 
 Each moved deposit's cash nets out, and a Critical alert is still raised for each replaced receipt.
 The trading server sequences none of a reorganisation's changes until each orphaned deposit is
@@ -1982,44 +1982,48 @@ following:
   receipt;
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
-The state root also commits the exit terms. They are the deposit figures that the vault reads from
-the exit's root when [the exit](#withdrawals-and-the-exit) starts. From them, the vault reserves the
-principal that it refunds or keeps before it pays any exit claim.
+The state root also commits the exit terms, which are the deposit figures that the vault uses when
+[the exit](#withdrawals-and-the-exit) starts. The exit runs against the state root of one
+checkpoint, which this page calls the exit's root. The vault checks the exit terms against that
+root. From them, it reserves the principal that it refunds or keeps before it pays any exit claim.
 
-Each vault deposit records its payer, which is the address that sent the USDC. USDC that reaches
-the vault outside a deposit can be booked as house capital. That booking takes a deposit id but has
-no payer, so no refund pays it.
+A deposit made to the vault records its payer, which is the address that sent the USDC. Anyone can
+also book USDC that reached the vault outside a deposit. The booking takes a deposit id but records
+no payer. Screening holds the booking permanently. No refund pays it, because it has no payer.
 
 The exit terms contain these figures:
 
 | Figure | What it is |
 |---|---|
 | Frontier count | The frontier count is the deposit count at the finalised frontier. Every deposit id below it has a finalised receipt. |
-| Deposit cursor | The cursor is one past the highest deposit id that a live receipt above the finalised frontier holds. When no live receipt is above the finalised frontier, the cursor is the frontier count. |
+| Deposit cursor | The cursor is one past the highest deposit id that a live receipt above the finalised frontier holds. It is never below the frontier count. When no live receipt is above the finalised frontier, the cursor is the frontier count. |
 | Pending principal | The pending principal is the total of the pending deposits. A pending deposit is one that the trading server has not credited and may still credit, such as one for an account that has not declared. |
 | Held principal | The held principal is the total of the deposits that screening holds permanently. |
 | Receipt principal | The receipt principal is the total of the live receipts above the finalised frontier. |
-| Listed missing ids | A missing id is a deposit id that no live receipt holds, at or above the frontier count and below the cursor. The terms list up to 64 missing ids. They are the lowest ones, in increasing order. |
-| Unlisted principal | The unlisted principal is the total last recorded for the missing ids that the terms do not list. A missing id that no receipt ever held adds nothing to it. |
+| Listed missing ids | A missing id is a deposit id that no live receipt holds. Every missing id is at least the frontier count and less than the cursor. The terms list up to 64 missing ids. They are the lowest ones, in increasing order. |
+| Unlisted principal | For each missing id that the terms do not list, the unlisted principal adds the amount of the last receipt that held that id. A missing id that no receipt ever held adds nothing to it. |
 
 Missing ids arise only while the trading server is still applying a reorganisation.
 
 When the exit starts, the vault does the following with the exit terms:
 
 1. It lowers the cursor to its own deposit count, if that count is lower.
-2. It reserves a refund for every deposit with a payer at or above the cursor.
+2. It reserves a refund for every deposit that has a payer and whose id is at least the cursor.
 3. It reserves the pending principal, to refund each pending deposit to its payer.
 4. It reserves the held principal, and pays none of it out.
 5. It reserves a refund for the deposit at each listed missing id below the cursor, if that deposit
    has a payer. The refund is the amount in the vault's own deposit record.
-6. It totals its own records of the deposits with a payer, at or above the frontier count and below
-   the cursor. It subtracts the receipt principal and the listed ids' refunds from that total.
-7. It reserves the larger of that remainder and the unlisted principal. That reserve never reaches
+6. It totals its own records of the deposits that have a payer and whose ids are at least the
+   frontier count and less than the cursor. It subtracts the receipt principal and the listed ids'
+   refunds from that total. The remainder is the vault's own count of the principal at the missing
+   ids that the terms do not list.
+7. It reserves the larger of the remainder and the unlisted principal. That reserve never reaches
    the exit's claims.
 
-During the claim window, anyone can prove a pending or held receipt in the exit's root that does not
-match the vault's record at its id. The vault then releases that receipt's reservation. It refunds
-the deposit that it records at that id, if that deposit has a payer.
+The claim window is the fixed period after the exit starts, during which clients register their
+claims. During the claim window, anyone can prove a pending or held receipt in the exit's root that
+does not match the vault's record at its id. The vault then releases that receipt's reservation. It
+refunds the deposit that it records at that id, if that deposit has a payer.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
 then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
@@ -2149,21 +2153,22 @@ The exit adds a deposit's unfinalised principal to a claim only where the vault'
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
 and beneficiary.
 
-The exit refunds these deposits to their payers:
+[The signing hold](#the-signing-hold) defines the exit terms and the missing ids that this section
+uses. The exit refunds these deposits to their payers:
 
 - each deposit that the root holds as pending;
 - each deposit from the exit terms' cursor on;
 - the deposit at each missing id that the exit terms list.
 
-During the claim window, it also refunds the deposit at any id whose credited, pending or held
-receipt in the root does not match the vault's record. A receipt that a reorganisation removed is
-therefore not paid from other clients' funds.
+During the claim window, it also refunds the deposit at any id whose receipt in the root does not
+match the vault's record. That receipt may be credited, pending or held, and the deposit must have a
+payer. A receipt that a reorganisation removed is therefore not paid from other clients' funds.
 
 Known limits:
 
 - A deposit at a missing id that the exit terms do not list is neither refunded nor paid as a claim.
-  Its principal stays in the vault. This needs a reorganisation of more than 64 deposits that the
-  trading server is still applying at the exit's root.
+  Such a deposit exists only when the exit's root falls during a reorganisation that leaves more
+  than 64 missing ids.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
