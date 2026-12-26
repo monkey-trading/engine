@@ -1,13 +1,20 @@
+<!-- prose-check -->
 # Running as a standby
 
-Use this runbook when you run a standby for a registered and approved candidate, when a liveness
-promotion names your candidate, or when the operator has failed and no standby qualifies. A standby
-follows the operator in effect and is ready to take over if the operator stops. It holds no keys. It
-copies the public log, so that when the operator's checkpoints stop, the standby already holds the
-log and can resume it under new keys of its own. The takeover is a chain of steps across the
-registry, the vault and the standby, and this runbook puts them in order. Read
-[Reference](reference.md) and [Standing as an operator candidate](operator-candidate.md) first.
-Commands and their output call a running trading server a node.
+Use this runbook in three cases:
+
+- when you run a standby for a registered and approved candidate;
+- when a liveness promotion names your candidate;
+- when the operator has failed and no standby qualifies.
+
+A standby follows the current operator, and is ready to take over if the operator stops. It holds no
+keys. It copies the public log. When the operator's checkpoints stop, the standby therefore already
+holds the log, and can resume it under new keys of its own.
+
+The takeover is a chain of steps across the registry, the vault and the standby, and this runbook
+puts them in order. Read [Reference](reference.md) and
+[Standing as an operator candidate](operator-candidate.md) first. Commands and their output call a
+running trading server a node.
 
 - [How a takeover goes](#how-a-takeover-goes)
 - [Run the standby](#run-the-standby)
@@ -16,21 +23,24 @@ Commands and their output call a running trading server a node.
 
 The standby takeover applies only while rotation is on, and only to a registry that elects its
 operator. While rotation is off, a stalled operator is handled by the fallback in
-[When no standby qualifies](#when-no-standby-qualifies). A registry that names a schedule rotates
-the operator in daily turns instead. There, the registry's `promote()` reverts with
-`ScheduleNamesTurns`, and the schedule's own `promote()`, which the members' liveness callers send,
-replaces a failed operator within minutes, as
+[When no standby qualifies](#when-no-standby-qualifies).
+
+A registry that names a schedule rotates the operator in daily turns instead. There, the registry's
+`promote()` reverts with `ScheduleNamesTurns`. The schedule's own `promote()`, which the members'
+liveness callers send, replaces a failed operator within minutes, as
 [Minute-scale liveness](operator-candidate.md#minute-scale-liveness) describes.
 
 ## How a takeover goes
 
-1. The operator in effect stops posting checkpoints.
+1. The current operator stops posting checkpoints.
 2. Once the vault has gone without a checkpoint for the liveness timeout, anyone may call the
    registry's `promote()`. The timeout is 3 days at launch, and the registry's
-   `parameters().livenessTimeout` holds it. The promotion makes the top eligible standby the pending
-   operator. The top standby is the one with the most delegated stake, or the earlier registration
-   on a tie. The promotion moves the vault's current release to that standby's release at once. The
-   standby's admin key takes effect after the seven-day notice plus the finality margin.
+   `parameters().livenessTimeout` holds it.
+
+   The promotion makes the top eligible standby the pending operator. The top standby is the one
+   with the most delegated stake, or the earlier registration on a tie. The promotion moves the
+   vault's current release to that standby's release at once. The standby's admin key takes effect
+   after the seven-day notice plus the finality margin.
 3. The standby process sees the promotion, finalises its copy of the log at the last checkpoint that
    the vault accepted, drops the unsigned tail after that checkpoint, and exits.
 4. The standby's operator starts the registered release on the SEV-SNP host with `new-key`, and
@@ -40,19 +50,27 @@ replaces a failed operator within minutes, as
    with `setSigner`, after the timelock's 3-day delay. The trading server then resumes at the last
    checkpoint that the old key signed.
 
-The copy a standby or a rotation-set member goes on from stands only under the outgoing operator's identity as
-its own followers checked it, never as the copy alone shows it. With the operator's trading server's ML-DSA key
-checked, the copy must hold that operator's `pq` seals, and one that holds none is refused: its seals were stripped, or the
-operator failed before its first. With no identity checked, a promoted member builds its copy again under the key a
-follower of it checked, and refuses the promotion, under Critical `promotion_start_refused`, when it holds none; the
-next promotion passes it. A member seals the key its followers
-checked with its standby keys, so a member restarted while the operator is down still holds it, until the vault's
-signer epoch moves past it to an epoch other than the one the member's own promotion opened.
+A standby or a rotation-set member continues from its copy of the log. That copy is accepted only
+under the outgoing operator's identity as the member's own followers checked it. It is never
+accepted as the copy alone shows it.
+
+- **With the operator's trading server's ML-DSA key checked,** the copy must hold that operator's
+  `pq` seals. A copy that holds none is refused. Its seals were stripped, or the operator failed
+  before its first seal.
+- **With no identity checked,** a promoted member builds its copy again under the key that a
+  follower of it checked. If it holds no such key, it refuses the promotion under Critical
+  `promotion_start_refused`. The next promotion passes over it.
+- **A member seals the key that its followers checked** with its standby keys. A member restarted
+  while the operator is down therefore still holds the key. It holds it until the vault's signer
+  epoch moves past it, to an epoch other than the one that the member's own promotion opened.
 
 From step 1 to step 5, the vault accepts no checkpoint and no withdrawal is authorised. The vault's
-`exitPeriod`, 14 days at launch, counts throughout from the posting of the latest checkpoint whose challenge window
-has passed, so a checkpoint posted once the promotion is done holds the exit off only once its window has passed. The 3 days of the
-liveness timeout and the 3 days of the timelock's delay leave about a week of margin. **A standby
+`exitPeriod` is 14 days at launch. It counts throughout from the posting of the latest checkpoint
+whose challenge window has passed.
+
+A checkpoint posted once the promotion is done therefore holds the exit off only once its own window
+has passed. The 3 days of the liveness timeout and the 3 days of the timelock's delay leave about a
+week of margin. **A standby
 that is not ready when the promotion comes has none of that margin.**
 
 ## Run the standby
@@ -61,8 +79,9 @@ Use this procedure to set up a standby for a candidate and keep it following the
 
 The standby is an ordinary process on an ordinary host. It needs no enclave, and the image has no
 mode for it, because it holds no keys. It verifies every stream frame against the operator's enclave
-address, and the stream's chain points against the operator's ML-DSA-65 key, and copies public bytes. Run it on a host that shares no failure with the operator's
-trading server or with the operator.
+address. It verifies the stream's chain points against the operator's trading server's ML-DSA-65
+key, which `pq_key_id` names. It copies public bytes only. Run it on a host that shares no failure
+with the operator's trading server or with the operator.
 
 1. Write the standby's configuration. It is the candidate's release configuration plus a `[standby]`
    section. It is a different file from the registered release, with a different hash, and that is
@@ -99,16 +118,22 @@ trading server or with the operator.
    A production build refuses `standby.danger_accept_invalid_certs`.
 
    With `operator.rotation_enabled = true`, the standby does not keep to `operator` and `enclave`.
-   Before each stint, it reads the operator in effect from the registry, reaches it at `https://`
-   and its registered API hostname, and verifies it against the vault's signer at the latest block.
-   It therefore moves with each daily turn and each election, and with a `setSigner` replacement at
-   an unchanged hostname. That includes archive recovery and the copy's first signer. A promotion
-   replays the copy against every signer that the vault recorded, rather than against `enclave`. A
-   stint that fails within five minutes of a move logs a warning rather than paging, while the new
-   operator comes up. The mirrors and the certificate setting in `[standby]` still apply. Each stint
-   still holds the operator's served ML-DSA key to `pq_key_id`. A promotion or a replacement installs
-   another key, so set `pq_key_id` to the new operator's, verified as step 2 describes, and restart
-   the standby.
+   Before each stint, it reads the current operator from the registry. It reaches that operator at
+   `https://` and its registered API hostname. It verifies the operator against the vault's signer
+   at the latest block.
+
+   The standby therefore moves with each daily turn and each election. It also moves with a
+   `setSigner` replacement at an unchanged hostname. The standby resolves the operator the same way
+   for archive recovery and for the copy's first signer. A promotion replays the copy against every
+   signer that the vault recorded, rather than against `enclave`.
+
+   A stint that fails within five minutes of a move logs a warning rather than paging, while the new
+   operator comes up. The mirrors and the certificate setting in `[standby]` still apply.
+
+   Each stint still checks the ML-DSA key that the operator's trading server serves against
+   `pq_key_id`. A promotion or a replacement installs another key. Set `pq_key_id` to the id of the
+   new operator's trading server's ML-DSA key, verified as step 2 describes, and restart the
+   standby.
 
 2. Take the operator's enclave address and ML-DSA key id from a verified attestation, never from the
    operator's word.
@@ -120,15 +145,19 @@ trading server or with the operator.
    jq -r .enclave_address op.json
    ```
 
-   `<operator API>` is the operator's API origin, as in `standby.operator`. `op-release.toml` is the
-   release manifest that the operator published, and `--processor` is the product under which AMD's
-   key distribution service issues the operator host's certificates, `Milan`, or `Genoa` for a Genoa,
-   Bergamo or Siena host, as
-   [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin) describes.
-   `verify-attestation` exits with status 0 and prints
-   `verified: release …, enclave 0x… and ML-DSA key 0x…, config …`: the key id goes in `pq_key_id`. The
-   last command prints the enclave address to put in `enclave`. **Keep `op.json` and the release
-   manifest.** A replay across a change of signer needs one attestation per signer.
+   - `<operator API>` is the operator's API origin, as in `standby.operator`.
+   - `op-release.toml` is the release manifest that the operator published.
+   - `--processor` is the product under which AMD's key distribution service issues the operator
+     host's certificates. It is `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host, as
+     [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
+     describes.
+
+   `verify-attestation` exits with status 0, and prints
+   `verified: release …, enclave 0x… and ML-DSA key 0x…, config …`. The key id goes in `pq_key_id`.
+   The last command prints the enclave address to put in `enclave`.
+
+   **Keep `op.json` and the release manifest.** A replay across a change of signer needs one
+   attestation per signer.
 
 3. Start the standby. On this ordinary host, the webhook URLs come from the environment.
 
@@ -141,15 +170,19 @@ trading server or with the operator.
    console output.
 
    The console prints `standby following the operator in effect`, the log directory fills, and no
-   `standby_follow_failed` page arrives. A cold start first backfills the completed segments from
-   the mirrors, replays them as a takeover would, and only then follows the stream. If the backfill
-   does not replay, the standby raises `standby_backfill_refused`, sets the copy aside as
-   `<log_dir>.refused`, and backfills again from the operator alone. The first start of this
-   release checks a copy that an earlier release backfilled in the same way, which replays the
-   whole copy once. A copy that holds no checkpoint cannot be checked, so the standby sets it aside
-   as `<log_dir>.unchecked` and backfills again from the operator alone. If the operator's own copy
-   holds no checkpoint yet either, the standby sets that copy aside too, and the stream refills the
-   copy from seq 0.
+   `standby_follow_failed` page arrives.
+
+   A cold start first backfills the completed segments from the mirrors. It replays them as a
+   takeover would, and only then follows the stream. If the backfill does not replay, the standby
+   raises `standby_backfill_refused`. It sets the copy aside as `<log_dir>.refused`, and backfills
+   again from the operator alone.
+
+   The first start of this release checks a copy that an earlier release backfilled in the same
+   way, which replays the whole copy once. A copy that holds no checkpoint cannot be checked. The
+   standby sets it aside as `<log_dir>.unchecked`, and backfills again from the operator alone.
+
+   If the operator's own copy holds no checkpoint yet either, the standby sets that copy aside too.
+   The stream then refills the copy from sequence number 0.
 
 4. Check that the copy keeps up, daily and after every change of the operator's release. Copy the
    directory first, because the standby is still writing it.
@@ -159,9 +192,9 @@ trading server or with the operator.
    cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC
    ```
 
-   `replay` ends with `verified:`. Its newest checkpoint's seq is at least the vault's
-   `latestSeq()`, less the checkpoints in flight, which is one finality delay's worth. **A copy that
-   does not reach the vault's latest accepted checkpoint cannot take over.**
+   `replay` ends with `verified:`. Its newest checkpoint's sequence number is at least the vault's
+   `latestSeq()`, less the checkpoints in flight, which are one finality delay's worth. **A copy
+   that does not reach the vault's latest accepted checkpoint cannot take over.**
 
 5. Follow the operator's changes. If the operator's enclave key changes, as in a recovery that
    [Key recovery](key-recovery.md) describes, or an election hands the trading server to a new
@@ -196,7 +229,7 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    `<any>` is any funded keystore. The transaction reverts with one of these errors:
 
    - `LivenessNotDue(<time>)`, before the liveness timeout;
-   - `NoQualifiedStandby`, when no eligible candidate exists other than the operator in effect;
+   - `NoQualifiedStandby`, when no eligible candidate exists other than the current operator;
    - `ElectionPending`, when an election already waits;
    - `RotationDisabled`, while rotation is off.
 
@@ -226,26 +259,34 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    `call syncRelease (anyone may) and start again once its block is finalized`.
 
 4. Let the standby finalise its copy. Within `poll_interval` of the promotion becoming visible, the
-   standby reads the vault's signers. It then refreshes the completed segments from the mirrors,
-   replays the copy against those signers, requires the checkpoint that the vault accepted last, and
-   cuts the copy after that checkpoint. It then logs
-   `promoted: the copy ends at the latest published checkpoint …`, and exits with status 0. While
-   the read of the signers fails, the standby raises `standby_signal_failed`, and reads them again at
-   the next poll.
+   standby reads the vault's signers. It then works through these steps:
 
-   If `standby_takeover_failed` fires instead, the copy does not replay against those signers, or
-   the copy is missing the vault's last accepted checkpoint. A missing checkpoint was posted after the
-   stream last reached you, and is not yet in the mirrors' completed segments. When the segments
-   that the refresh took from the archive do not replay, they are dropped, and the takeover goes on
-   from the stream's copy, which succeeds when that copy holds the vault's last accepted checkpoint;
-   the standby's log then warns that the takeover's replay refused the segments the archive refresh
-   added. If the takeover still fails, its message says that the stream's copy does not replay
-   either, and counts the segments the refresh added. Remove the mirror that served those segments
-   from `mirrors`. Fetch the operator's archive and the mirrors again, because they may lag, and
-   then restart the standby. The cut can be resumed and repeated safely.
-   A crash in the middle of the cut leaves a `takeover.json` file. A crash during the refresh or
-   its replay leaves a `refresh.before` file. The next start finishes or drops either before
-   anything else.
+   - It refreshes the completed segments from the mirrors.
+   - It replays the copy against those signers.
+   - It requires the checkpoint that the vault accepted last.
+   - It cuts the copy after that checkpoint.
+
+   It then logs `promoted: the copy ends at the latest published checkpoint …`, and exits with
+   status 0. While the read of the signers fails, the standby raises `standby_signal_failed`, and
+   reads them again at the next poll.
+
+   `standby_takeover_failed` may fire instead. The copy then does not replay against those signers,
+   or it is missing the vault's last accepted checkpoint. A missing checkpoint was posted after the
+   stream last reached you, and is not yet in the mirrors' completed segments.
+
+   The segments that the refresh took from the archive may not replay. They are then dropped, and
+   the standby's log warns that the takeover's replay refused the segments that the archive refresh
+   added. The takeover goes on from the stream's copy. It succeeds when that copy holds the vault's
+   last accepted checkpoint.
+
+   If the takeover still fails, its message says that the stream's copy does not replay either. The
+   message also counts the segments that the refresh added. Remove the mirror that served those
+   segments from `mirrors`. Fetch the operator's archive and the mirrors again, because they may
+   lag, and then restart the standby.
+
+   The cut can be resumed and repeated safely. A crash in the middle of the cut leaves a
+   `takeover.json` file. A crash during the refresh or its replay leaves a `refresh.before` file.
+   The next start finishes or drops either file before anything else.
 
 5. Check the copy. Replay it, and read the vault's accepted checkpoint:
 
@@ -255,12 +296,14 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    cast call $VAULT 'latestRoot()(bytes32)' --rpc-url $RPC
    ```
 
-   The replay ends at a checkpoint equal to the vault's accepted one, with the same seq and root.
+   The replay ends at a checkpoint equal to the vault's accepted one, with the same sequence number
+   and root.
 
 6. Start the registered release with new keys. Copy the finalised log directory to the SEV-SNP
-   host's log disk, which the guest mounts as `/data/log`. On the data disk, put `config.toml` and an empty file named `new-key`.
-   **`config.toml` is the registered release's configuration, byte for byte, not the standby's.**
-   Boot the VM as step 2 of [First deployment](deploy-and-rollback.md#first-deployment) describes.
+   host's log disk, which the guest mounts as `/data/log`. On the data disk, put `config.toml` and
+   an empty file named `new-key`. **`config.toml` is the registered release's configuration, byte
+   for byte, not the standby's.** Boot the VM as step 2 of
+   [First deployment](deploy-and-rollback.md#first-deployment) describes.
 
    **Changes the live system.** The owner must approve the deployment.
 
@@ -272,7 +315,7 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    describes.
 
 8. Register the enclave from the candidate account. While rotation is on, the vault's `setSigner`
-   accepts only the address that the operator in effect registered.
+   accepts only the address that the current operator registered.
 
    **Changes the live system.** The owner must approve this contract call.
 
@@ -283,9 +326,10 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
 
    The second command prints `$NEW`.
 
-9. Have the timelock install the enclave's pair, with its ML-DSA key's blob deployed and checked first,
-   as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes, with this
-   target and data. **Schedule it the moment `$NEW` is known, because it waits the timelock's delay.**
+9. Deploy and check the enclave's ML-DSA key's blob, as
+   [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes. Then have
+   the timelock install the enclave's pair, with this target and data. **Schedule the `setSigner`
+   call the moment `$NEW` is known, because it waits the timelock's delay.**
 
    **Changes the live system.** The owner must approve the blob's deployment and this contract call.
 
@@ -309,14 +353,17 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
       --attestation new.json --release release.toml --processor <name>
     ```
 
-    `new.json` is the new enclave's attestation, `release.toml` is your release's manifest, and `<name>`
-    is the product under which AMD's key distribution service issues the host's certificates: `Milan`, or
-    `Genoa` for a Genoa, Bergamo or Siena host. The replay ends with `verified:`.
+    - `new.json` is the new enclave's attestation.
+    - `release.toml` is your release's manifest.
+    - `<name>` is the product under which AMD's key distribution service issues the host's
+      certificates. It is `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host.
+
+    The replay ends with `verified:`.
 
 11. Take over the admin key. From the promotion's effective time, the seven-day notice plus the
     finality margin, your admin key is the operator's. Until then, administrative instructions stay
     with the old key, which may be dead. Sign with your own key and the configuration's chain and
-    vault, without `--rotated`. To confirm the key in effect, run:
+    vault, without `--rotated`. To confirm the current key, run:
 
     ```shell
     curl -sf $API/v1/operator | jq .operator
@@ -326,9 +373,12 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
 
     **With `[benchmarks]`, the trading server's start holds for a snapshot that the old key signs.
     If that key is dead, the hold never ends, because the staking mirror that would bring your key
-    in waits behind it.** In that case, run the whole governance fallback instead, as steps 2 to 5
-    of [When no standby qualifies](#when-no-standby-qualifies) describe, with your own candidate and
+    in waits behind it.**
+
+    In that case, run the whole governance fallback instead, as steps 2 to 5 of
+    [When no standby qualifies](#when-no-standby-qualifies) describe, with your own candidate and
     key. A configuration with `operator.rotation_enabled = true` is refused once rotation is off.
+
     The fallback therefore runs another release, whose configuration has your admin key and
     `operator.rotation_enabled = false`. The timelock installs your key and names that release in
     the same batch. That release starts with `new-key`, and the timelock calls `setSigner`. Schedule
@@ -342,18 +392,20 @@ have been fetched again, or if the old key is dead and the `[benchmarks]` hold a
 
 ## When no standby qualifies
 
-Use this procedure when `promote()` reverts with `NoQualifiedStandby`, because no eligible candidate
-exists other than the operator in effect, and the failed operator cannot be brought back with
-[Restart and recovery](restart-and-recovery.md). The operator in effect continues in the role.
+Use this procedure when `promote()` reverts with `NoQualifiedStandby`, and the failed operator
+cannot be brought back with [Restart and recovery](restart-and-recovery.md). `NoQualifiedStandby`
+means that no eligible candidate exists other than the current operator. The current operator
+continues in the role.
 
 The governance fallback is the owner's decision, and it is slow. The timelock performs each step,
 with its delay, and nothing here can be shortened. **Decide the fallback before it is needed.** It
 needs a host, a built and approved release, an archive mirror that it can read, the fallback
 operator's admin key, and the people who can sign the timelock calls.
 
-1. Check the clock. The `exitPeriod` counts from the posting of the latest checkpoint whose challenge window
-   has passed, the last value `latestPastWindow()` prints, and each timelock step takes 3 days. If the exit would
-   start first, the owner decides whether to let it start.
+1. Check the clock. The `exitPeriod` counts from the posting of the latest checkpoint whose
+   challenge window has passed, which is the last value that `latestPastWindow()` prints. Each
+   timelock step takes 3 days. If the exit would start first, the owner decides whether to let it
+   start.
 
    ```shell
    cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) \
@@ -370,9 +422,11 @@ operator's admin key, and the people who can sign the timelock calls.
 
    If it prints `true`, turn it off with the pattern in
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   and this target and data, and schedule step 3's batch at the same time. If it prints `false`, go
-   to step 3. `setRotation(false)` stops draws, cancels an election that is not yet in effect, and
-   lifts the limits on `setSigner` and `setCurrentRelease` once no drawn turn names the operator.
+   and this target and data. Schedule step 3's batch at the same time. If it prints `false`, go to
+   step 3.
+
+   `setRotation(false)` stops draws, and cancels an election that has not yet taken effect. Once no
+   drawn turn names the operator, it also lifts the limits on `setSigner` and `setCurrentRelease`.
 
    **Changes the live system.** The owner must approve this contract call.
 
@@ -396,13 +450,16 @@ operator's admin key, and the people who can sign the timelock calls.
 
 3. Install the fallback's operator and name its release, in one batch, with the pattern in
    [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
-   and these calls, in this order. With rotation off, the timelock alone can seat the new
-   operator's admin key, so administrative instructions work even if the failed operator's key is
-   gone, as [The operator key is lost](key-recovery.md#the-operator-key-is-lost) describes. Once an
-   installation has ended the drawn turns, the vault names no release until the timelock names one,
-   so the batch names the fallback's release in the same transaction. The order matters:
-   `setCurrentRelease` reverts with `RotationActive` while a drawn turn names the operator, which
-   lasts until the installation.
+   and these calls, in this order.
+
+   With rotation off, the timelock alone can seat the new operator's admin key. Administrative
+   instructions therefore work even if the failed operator's key is gone, as
+   [The operator key is lost](key-recovery.md#the-operator-key-is-lost) describes.
+
+   Once an installation has ended the drawn turns, the vault names no release until the timelock
+   names one. The batch therefore names the fallback's release in the same transaction. The order
+   matters. `setCurrentRelease` reverts with `RotationActive` while a drawn turn names the operator,
+   which lasts until the installation.
 
    **Changes the live system.** The owner must approve this batch. Schedule it no later than step
    4's `setSigner`, and execute it first.
@@ -444,15 +501,20 @@ operator's admin key, and the people who can sign the timelock calls.
      The first output is no later than the second. A registry that elects names no schedule, so
      `$SCHEDULE` is the zero address, and no turn is ever drawn.
 
-   Before then the batch reverts as a whole and changes nothing: `installOperator` reverts with
-   `RotationActive` while the switch is on, and with `TurnsPending(<until>)` while drawn turns
-   still run. It also reverts with `ReleaseTaken(<owner>)` when the fallback's release belongs to
-   another candidate. A batch that reverts stays ready, and anyone with the executor role could run
-   it later, so cancel a batch you replace, as
+   Before then, the batch reverts as a whole and changes nothing. `installOperator` reverts in
+   these cases:
+
+   - with `RotationActive` while the switch is on;
+   - with `TurnsPending(<until>)` while drawn turns still run;
+   - with `ReleaseTaken(<owner>)` when the fallback's release belongs to another candidate.
+
+   A batch that reverts stays ready, and anyone with the executor role could run it later. Cancel a
+   batch that you replace, as
    [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
-   describes. On chain, the installation takes effect at once. The engine mirrors it, and the
-   installed key signs administrative instructions seven days after the mirror is logged, with no
-   further step.
+   describes.
+
+   On chain, the installation takes effect at once. The engine mirrors it. The installed key signs
+   administrative instructions seven days after the mirror is logged, with no further step.
 
    Once the batch executes, the vault names the fallback's release, folded into a new generation:
 
@@ -462,19 +524,21 @@ operator's admin key, and the people who can sign the timelock calls.
    cast call $VAULT 'syncedRelease()(bytes32)' --rpc-url $RPC
    ```
 
-   The first command names the new key pair, and its fourth field, the release, equals the output of the
-   second and the third. `curl -sf $API/v1/operator | jq .operator` shows the new key from the effective time.
+   The first command names the new key pair. Its fourth field, the release, equals the output of the
+   second and third commands. `curl -sf $API/v1/operator | jq .operator` shows the new key from the
+   effective time.
 
    The installation leaves the failed operator's candidacy listed and approved. To upgrade once
    rotation is on again, the installed operator needs a candidacy of its own, as
    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator)
-   describes. If the failed operator holds the one place past a full candidate cap, the installed
-   operator is listed only after the timelock withdraws the failed operator's approval or raises the
-   cap.
+   describes.
+
+   The failed operator may hold the one place past a full candidate cap. The installed operator is
+   then listed only after the timelock withdraws the failed operator's approval, or raises the cap.
 
 4. Boot the fallback on its own host, with the published log from a standby's copy or a mirror, and
-   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, as
-   steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
+   with `new-key`. Verify its attestation, and have the timelock call
+   `setSigner($NEW, $PQ_KEY_ID)`, as steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
 
    **Changes the live system.** The owner must approve the deployment and the contract call.
 
@@ -515,8 +579,8 @@ operator's admin key, and the people who can sign the timelock calls.
    ```
 
    **The installation leaves the failed operator's candidacy listed and approved, and the
-   delegations stay with it.** The installed operator serves no minimum term, so the next
-   `closeEpoch` would elect the failed operator if it holds the most votes, and its lost key would
+   delegations stay with it.** The installed operator serves no minimum term. The next `closeEpoch`
+   would therefore elect the failed operator if it holds the most votes. Its lost key would then
    become the admin key seven days later. A liveness promotion would also pick it as the top
    eligible standby.
 
@@ -534,10 +598,13 @@ operator's admin key, and the people who can sign the timelock calls.
    The first command prints `false`. `<i>` runs from 0 to one less than the count that the second
    command prints, and no `candidateList` entry names the failed candidate.
 
-8. Turn rotation on again only once the installed key is in effect: `curl -sf $API/v1/operator | jq
-   .operator` names the installed key, and `jq .pending_rotation` on the same answer prints `null`.
-   The engine drops an installation that is still pending when rotation turns on, and the replaced
-   key then keeps signing administrative instructions until an election moves it.
+8. Turn rotation on again only once the installed key is current. Check both of these:
+
+   - `curl -sf $API/v1/operator | jq .operator` names the installed key;
+   - `jq .pending_rotation` on the same answer prints `null`.
+
+   The engine drops an installation that is still pending when rotation turns on. The replaced key
+   then keeps signing administrative instructions until an election moves it.
 
 **How to tell it is resolved.** The fallback's trading server sequences under the installed key, and
 the release check in

@@ -1,10 +1,11 @@
+<!-- prose-check -->
 # Seed relay
 
-Use this runbook to set up the seed relayer that every member of the rotation set runs, to deploy
-the relay and receiver contracts, and to act when one of the seed relay's alerts fires. Each daily
-operator turn is drawn from a random seed taken on Ethereum, and the relayer carries that seed to
-Arbitrum, where the operator schedule reads it. Commands, configuration keys and their output call a
-running trading server a node.
+Use this runbook to set up the seed relayer that every member of the rotation set runs. Use it also
+to deploy the relay and receiver contracts, and to act when one of the seed relay's alerts fires.
+Each daily operator turn is drawn from a random seed taken on Ethereum, and the relayer carries that
+seed to Arbitrum, where the operator schedule reads it. Commands, configuration keys and their
+output call a running trading server a node.
 
 - [What a member needs](#what-a-member-needs)
 - [Variables and checks](#variables-and-checks)
@@ -79,7 +80,8 @@ Use this procedure when you set up a member's relayer, and again before you rely
    curl -s $BEACON/eth/v1/config/fork_schedule
    ```
 
-   It lists each fork's `current_version` and `epoch`, the last being the next fork or the current one.
+   It lists each fork's `current_version` and `epoch`, the last being the next fork or the current
+   one.
 
 5. Check that the relay reads the current fork's states:
 
@@ -140,15 +142,17 @@ the address the relay will have.
    cast code <receiver> --rpc-url $L1_RPC
    ```
 
-   `<receiver>` is the address from step 2. The command must print `0x`. If it prints code, stop and
-   start again from step 1 with another deployer or nonce, so that the receiver's and the relay's
-   addresses are both new, and update the planned addresses in the release configuration.
-   Arbitrum's Inbox applies the L1-to-L2 alias to a refund address with code on Ethereum, and whoever
+   `<receiver>` is the address from step 2. The command must print `0x`, and then you go on to the
+   next step. If it prints code, stop. Start again from step 1 with another deployer or nonce, so
+   that the receiver's and the relay's addresses are both new. Update the planned addresses in the
+   release configuration too.
+
+   Arbitrum's Inbox applies the L1-to-L2 alias to a refund address with code on Ethereum. Whoever
    controls that alias could then cancel a seed ticket whose redemption failed.
 
    The check holds for as long as the address stays empty. The receiver's address comes from the
-   deployer's nonce on Arbitrum, so the deployer must never deploy a contract on Ethereum at the same
-   address, which its Ethereum nonce would reach at the same value.
+   deployer's nonce on Arbitrum. The deployer must therefore never deploy a contract on Ethereum at
+   the same address, which its Ethereum nonce would reach at the same value.
 
 4. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
    inbox and the receiver.
@@ -162,7 +166,9 @@ the address the relay will have.
    versions whose states it reads, in two lists. The first holds the versions whose `BeaconState`
    fills a tree of 64 leaves, as Electra's and Fulu's do. The second holds the versions whose
    `BeaconState` is a progressive container, as Gloas's is. List a version only once its fork's
-   specification fixes its layout. On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
+   specification fixes its layout.
+
+   On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
    `0x07000000`. On Sepolia, Electra is `0x90000074`, Fulu `0x90000075` and Gloas `0x90000076`.
 
    The lists cannot change after deployment, so decide them against the network as it is now, as
@@ -189,14 +195,19 @@ trading server refuses one.
 ## What the relay accepts
 
 Use this section before you deploy a relay, and to read an alert that names a fork. `SeedRelay`
-proves a seed only against a beacon state whose `fork.current_version` it lists. It takes its
-versions at deployment, in two lists, the versions with Electra's layout (Electra and Fulu) and the
-versions with Gloas's progressive layout. Nothing adds a version afterwards. `forkLayout(bytes4)`
-prints `1` for a version in the first list, `2` for one in the second and `0` for any other, for
-which the relay reverts `ForkNotAccepted` and no relayer can relay. The relayer reads the layout
-from the relay it is configured for, and hashes only Fulu and Gloas states, so a version of any
-other fork needs a release of the trading server as well as a listing. The layouts are described in
-[The seed relay](../../docs/security-model.md#the-seed-relay).
+proves a seed only against a beacon state whose `fork.current_version` it lists.
+
+The relay takes its versions at deployment, in two lists. The first holds the versions with
+Electra's layout (Electra and Fulu), and the second the versions with Gloas's progressive layout.
+Nothing adds a version afterwards.
+
+`forkLayout(bytes4)` prints `1` for a version in the first list, `2` for one in the second, and `0`
+for any other. For a version that prints `0`, the relay reverts `ForkNotAccepted`, and no relayer
+can relay.
+
+The relayer reads the layout from the relay it is configured for, and hashes only Fulu and Gloas
+states. A version of any other fork therefore needs a release of the trading server as well as a
+listing. The layouts are described in [The seed relay](../../docs/security-model.md#the-seed-relay).
 
 The relayer proves from the beacon node's finalized state, so the relay must list the version
 that state carries now. To deploy on a network that has passed the fork an earlier relay was built
@@ -223,19 +234,25 @@ If the check prints `0` for the version the network is on, the relay was built f
 A relay that is not yet in use is deployed again, with the receiver, and the planned addresses in
 the release configuration are corrected. One already named by the operator schedule is replaced as
 [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
-describes. In both cases the turns draw from the schedule's fallback until the new receiver holds a
-seed.
+describes.
+
+In both cases the turns draw from the schedule's fallback until the new receiver holds a seed.
 
 ## Replace the relay and receiver after a fork
 
-Use this procedure when Ethereum has forked to a version the relay does not list, once a release of
-the trading server reads the new fork's state, and when a relay was deployed for an earlier fork
-than the one the network is on. The relay and the receiver are immutable, so a new
-pair replaces them, and the timelock points the operator schedule at the new receiver.
+Use this procedure in two cases:
+
+- Ethereum has forked to a version that the relay does not list, and a release of the trading server
+  reads the new fork's state;
+- a relay was deployed for an earlier fork than the one that the network is on.
+
+The relay and the receiver are immutable. A new pair therefore replaces them, and the timelock
+points the operator schedule at the new receiver.
 
 1. Deploy a new receiver and relay as steps 1 to 4 of
-   [Deploy the relay and receiver](#deploy-the-relay-and-receiver) describe, with the schedule's
-   beacon genesis time and turn length, and with the new fork's version in the list of its layout.
+   [Deploy the relay and receiver](#deploy-the-relay-and-receiver) describe. Give them the
+   schedule's beacon genesis time and turn length, and the new fork's version in the list of its
+   layout.
 
    **Changes the live system.** The owner must approve each deployment.
 
@@ -250,47 +267,54 @@ pair replaces them, and the timelock points the operator schedule at the new rec
    configuration, which is a new release, as [Deploy and rollback](deploy-and-rollback.md)
    describes.
 
-**How to tell it is resolved.** `cast call $SCHEDULE 'seedReceiver()(address)' --rpc-url $RPC` prints
-the new receiver, every check in [Variables and checks](#variables-and-checks) passes for the new
-pair, and the next turns' seeds arrive in the new receiver. Until the first one does, turns draw from
-the schedule's fallback.
+**How to tell it is resolved.** `cast call $SCHEDULE 'seedReceiver()(address)' --rpc-url $RPC`
+prints the new receiver, every check in [Variables and checks](#variables-and-checks) passes for the
+new pair, and the next turns' seeds arrive in the new receiver. Until the first one does, turns draw
+from the schedule's fallback.
 
 ## When `seed_relay_fork_unsupported` fires
 
-Use this procedure when `seed_relay_fork_unsupported` fires. The beacon node's fork schedule names an
-Ethereum fork, within `seed_relay.fork_warn_lead` (14 days by default) or already active, whose version
-the relay does not accept. The alert is Critical within `seed_relay.fork_critical_lead` (3 days). The
-alert's message gives the fork's version, epoch and unix time, and the relay.
+Use this procedure when `seed_relay_fork_unsupported` fires. The beacon node's fork schedule names
+an Ethereum fork, within `seed_relay.fork_warn_lead` (14 days by default) or already active, whose
+version the relay does not accept. The alert is Critical within `seed_relay.fork_critical_lead` (3
+days). The alert's message gives the fork's version, epoch and unix time, and the relay.
 
 1. Confirm that the relay refuses the version, with
-   `cast call <the relay in the alert> 'forkLayout(bytes4)(uint8)' <fork version> --rpc-url $L1_RPC`, which
-   prints `0` for a version the relay refuses.
+   `cast call <the relay in the alert> 'forkLayout(bytes4)(uint8)' <fork version> --rpc-url $L1_RPC`,
+   which prints `0` for a version the relay refuses.
 
 2. Check whether the fork changes the layout of the beacon state. If it does not, the relay still
    cannot prove against a version it does not list, so a new pair is needed all the same. The
    relay's lists are fixed at deployment, so the fix is always a new relay and receiver, with the
    versions chosen as [What the relay accepts](#what-the-relay-accepts) describes.
 
-3. Rehearse on staging first, which follows Sepolia's fork before mainnet's: ship a release of the trading
-   server that reads the fork's state, and replace the staging relay and receiver as
-   [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork) describes.
+3. Rehearse on staging first, which follows Sepolia's fork before mainnet's. Ship a release of the
+   trading server that reads the fork's state. Then replace the staging relay and receiver as
+   [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
+   describes.
 
-4. Do the same on production. The timelock's delay applies, so begin as soon as the fork is scheduled.
+4. Do the same on production. The timelock's delay applies, so begin as soon as the fork is
+   scheduled.
 
 **How to tell it is resolved.** The alert resolves at the first poll, after the restart onto the new
 receiver, that finds every fork in the window accepted.
 
 ## When `seed_relay_fork_watch_unreadable` fires
 
-Use this procedure when `seed_relay_fork_watch_unreadable` fires. For ten minutes the trading server has
-not read the beacon node's fork schedule, or the relay's list of accepted forks, or the schedule has named
-no fork active now, so `seed_relay_fork_unsupported` cannot warn of a fork. The message names the cause.
+Use this procedure when `seed_relay_fork_watch_unreadable` fires. It fires when, for ten minutes,
+one of these has held:
+
+- the trading server has not read the beacon node's fork schedule;
+- it has not read the relay's list of accepted forks;
+- the schedule has named no fork active now.
+
+`seed_relay_fork_unsupported` then cannot warn of a fork. The message names the cause.
 Relaying seeds is unaffected.
 
 1. Check that the beacon node serves the fork schedule, with
    `curl -s $BEACON/eth/v1/config/fork_schedule`, which lists each fork's `current_version` and
-   `epoch`. A node that answers 404 needs a release of its client that serves the route, or another
-   `seed_relay.beacon_api`.
+   `epoch`. A beacon node that answers 404 needs a release of its client that serves the route,
+   or another `seed_relay.beacon_api`.
 
 2. If the cause names the relay, check the providers as
    [When `seed_relayer_balance_unreadable` fires](#when-seed_relayer_balance_unreadable-fires)
@@ -319,8 +343,8 @@ relay succeeds.
      curl -sfo /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' $BEACON/eth/v2/debug/beacon/states/<slot>
      ```
 
-     `<slot>` is the slot that the finalized header returned. The first command prints the state's fork
-     version, and the second prints `200`.
+     `<slot>` is the slot that the finalized header returned. The first command prints the state's
+     fork version, and the second prints `200`.
 
    - **The message says a state `names fork …, not the … its beacon node named`.** The beacon node
      named one fork version for the state and served a state of another. Relaying fails until it
@@ -334,10 +358,12 @@ relay succeeds.
      relayer builds a new one at its next poll. If the revert repeats, the next attempt's gas
      estimate fails with the relay's reason, which the message names.
 
-   - **The message says `this node reads Fulu and Gloas states only` or `the relay refuses fork`,
-     or names `ForkNotAccepted`.** Ethereum has forked. Relaying resumes only with a release of the trading
-     server that reads the new fork's state. Unless the relay was deployed with the new fork's
-     version, it also needs a new relay and a new receiver that names it, as
+   - **The message says `this node reads Fulu and Gloas states only` or `the relay refuses fork`, or
+     names `ForkNotAccepted`.** Ethereum has forked. Relaying resumes only with a release of the
+     trading server that reads the new fork's state.
+
+     The relay may not list the new fork's version. Relaying then also needs a new relay, and a new
+     receiver that names it, as
      [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
      describes. Both must have the schedule's turn length and beacon genesis time, which you read
      with:
@@ -376,10 +402,13 @@ relay succeeds.
    - **The message says the relay `has not reached Arbitrum`.** The relay was sent to Ethereum, but
      no seed arrived within `seed_relay.resend_after`, and the relayer relays it again. Look up the
      relay transaction's retryable ticket on Arbitrum. If the ticket exists but its automatic
-     redemption failed, anyone may redeem it with `ArbRetryableTx.redeem`. If the message never
-     reached Arbitrum, the Arbitrum sequencer is withholding it. From 24 hours after the relay was
-     included on Ethereum, anyone may force its inclusion through the sequencer inbox, as
-     [Arbitrum's documentation](https://docs.arbitrum.io/how-arbitrum-works/sequencer) describes.
+     redemption failed, anyone may redeem it with `ArbRetryableTx.redeem`.
+
+     If the message never reached Arbitrum, the Arbitrum sequencer is withholding it. From 24 hours
+     after the relay was included on Ethereum, anyone may force its inclusion through the sequencer
+     inbox, as [Arbitrum's documentation](https://docs.arbitrum.io/how-arbitrum-works/sequencer)
+     describes.
+
      The schedule leaves two days before the draw deadline, so a relay that is forced in still lands
      in time.
 
@@ -489,11 +518,13 @@ stack may use a shorter turn, with the draw deadline one turn before the boundar
 turns before the deadline.
 
 `SeedRelay` on Ethereum proves the mix from an EIP-4788 beacon block root, and sends it to
-`SeedReceiver` on Arbitrum through Arbitrum's inbox. From the draw deadline, the receiver's answer
-for the turn is final. The answer is the relayed mix, if one arrived. If none arrived, the answer is
-the last relayed seed, hashed with the turn's number and with the hash of an Arbitrum block. That
-block is the one in which the turn's first `fixFallback` or `draw` call after the deadline landed,
-and its hash counts once a call from a later block has recorded it.
+`SeedReceiver` on Arbitrum through Arbitrum's inbox.
+
+From the draw deadline, the receiver's answer for the turn is final. The answer is the relayed mix,
+if one arrived. If none arrived, the answer is the last relayed seed, hashed with the turn's number
+and with the hash of an Arbitrum block. That block is the one in which the turn's first
+`fixFallback` or `draw` call after the deadline landed. Its hash counts once a call from a later
+block has recorded it.
 
 Anyone may relay a seed, and every relay of a turn carries the same seed. The relay therefore needs
 only one working relayer among the members of the rotation set.
