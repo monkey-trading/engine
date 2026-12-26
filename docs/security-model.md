@@ -1983,10 +1983,13 @@ following:
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
 The state root also commits the exit terms, which are the deposit figures that the vault uses when
-[the exit](#withdrawals-and-the-exit) starts. When a checkpoint has passed its challenge window, the
-exit runs against the state root of the latest such checkpoint. This page calls that root the
-exit's root. The vault checks the exit terms against it, and reserves from them the principal that
-it refunds or keeps before it pays any exit claim.
+[the exit](#withdrawals-and-the-exit) starts. A checkpoint's
+[challenge window](#the-challenge-window-and-the-cap) is the time after it is posted in which a
+watcher can have it stopped if it is false. When a checkpoint has passed its window, the exit runs
+against the state root of the latest such checkpoint. This page calls that root the exit's root.
+
+The vault checks the exit terms against the exit's root. The vault then uses the terms to set how
+much principal it reserves for refunds, or keeps, before it pays any exit claim.
 
 Several of the exit's refunds depend on whether a deposit records a payer. A deposit made to the
 vault records its payer, which is the address that sent the USDC. USDC can also reach the vault
@@ -2028,17 +2031,10 @@ When the exit starts, the vault does the following with the exit terms:
 7. It reserves the larger of the remainder and the unlisted principal. The vault keeps that reserve
    out of the funds that pay exit claims.
 
-If no checkpoint has passed its challenge window when the exit starts, the exit has no root. The
-vault then checks no exit terms, so the caller gives terms of zero. The vault refunds every deposit
-that has a payer, and registers no claims.
-
-The claim window is the fixed period after the exit starts, during which clients register their
-claims. It is 30 days at launch. During the claim window, anyone can prove that a credited, pending
-or held receipt in the exit's root does not match the vault's record at its id. The vault then
-refunds the deposit that it records at that id, if that deposit has a payer.
-
-For such a receipt, the vault adds the receipt's amount back to the remainder of step 6. It takes
-the refunded amount out of the remainder. It also releases a pending or held receipt's reservation.
+[The exit](#the-exit) describes an exit with no root, the claim window, and the refund of a deposit
+whose receipt does not match the vault's record. When the vault makes such a refund, it adds the
+receipt's amount back to the remainder of step 6. It takes the refunded amount out of the
+remainder. It also releases a pending or held receipt's reservation.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
 then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
@@ -2162,11 +2158,13 @@ an exit period ago. The exit period is 14 days at launch. The exit runs against 
 root. A checkpoint still inside its window neither becomes the exit's root nor holds the exit off.
 
 The exit ends signed withdrawals and distribution claims, and it ends checkpoints and deposits. It
-registers claims proven against that root during the claim window.
+registers claims proven against that root during the claim window. The claim window is the fixed
+period after the exit starts, during which clients register their claims. It is 30 days at launch.
 
 While no checkpoint has passed its window, the exit can start an exit period after the vault's
-deployment. Such an exit has no root. It refunds every deposit that has a payer, and registers no
-claims.
+deployment. Such an exit has no root. Whoever starts it gives a frontier count of zero in the exit
+terms, since a higher one can make the start fail. Such an exit refunds every deposit that has a
+payer, and registers no claims.
 
 The exit adds a deposit's unfinalised principal to a claim only where the vault's own record of the
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
@@ -2179,15 +2177,17 @@ uses. The exit refunds these deposits to their payers:
 - each deposit whose id is at least the exit terms' cursor;
 - the deposit at each missing id that the exit terms list.
 
-During the claim window, it also refunds the deposit at any id whose receipt in the root does not
-match the vault's record. The receipt may be credited, pending or held. The deposit must have a
-payer. A receipt that a reorganisation removed is therefore not paid from other clients' funds.
+During the claim window, anyone can prove that a credited, pending or held receipt in the root does
+not match the vault's record at its id. The vault then refunds the deposit that it records at that
+id, if that deposit has a payer. A receipt that a reorganisation removed is therefore not paid from
+other clients' funds.
 
 Known limits:
 
 - A deposit at a missing id that the exit terms do not list is neither refunded nor paid as a claim.
-  Such a deposit needs an exit's root that lists more than 64 missing ids. The signing hold keeps
-  missing ids out of every root that the trading server signs.
+  Such a deposit exists only when the exit's root has more than 64 missing ids, since the terms list
+  only the lowest 64. The signing hold keeps missing ids out of every root that the trading server
+  signs.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
