@@ -1,34 +1,50 @@
 use super::*;
 
-/// A walk that reads the launch bands `V52`'s activation writes, reached by a continuation that skipped that walk, is
-/// refused while the market it takes next has none, and admitted once that market has them, whatever the rest have.
+/// A migration whose walks still to run read the launch bands `V52`'s activation writes, `V76`'s price rule bounds and
+/// `V97`'s guaranteed stops, is admitted only while every market they take has them or `V52`'s walk still to run
+/// writes them first, so a continuation that skipped that walk, or part of it, is refused before a unit reads a market
+/// with none.
 #[test]
-fn a_walk_reading_launch_bands_is_admitted_only_while_its_next_market_has_them() {
+fn a_migration_is_admitted_only_while_every_market_its_walks_read_the_launch_bands_of_has_them() {
+    use MigrationStep as S;
     let mut engine = Engine { protocol_version: ProtocolVersion::V51, ..Engine::default() };
     for id in [1, 2] {
         engine.markets.insert(id, crate::engine::MarketState::new(spec(id)));
     }
-    let at = |step, after: Option<MarketId>, from| Migration {
-        from,
-        to: ProtocolVersion::V97,
-        step,
-        member: after.map(Member::Market),
-        carried: Carried::default(),
+    let admitted = |engine: &Engine, step, after: Option<MarketId>, to| {
+        let member = after.map(Member::Market);
+        let migration = Migration { from: engine.protocol_version, to, step, member, carried: Carried::default() };
+        engine.admits_migration(&migration)
     };
-    let admits = |engine: &Engine, after| {
-        [MigrationStep::PriceRuleBounds, MigrationStep::GuaranteedStops]
-            .map(|step| engine.admits_migration(&at(step, after, ProtocolVersion::V51)))
-    };
-    assert!(engine.admits_migration(&at(MigrationStep::LaunchBands, None, ProtocolVersion::V51)));
-    assert_eq!((admits(&engine, None), admits(&engine, Some(1))), ([false; 2], [false; 2]));
+    let (v76, v97) = (ProtocolVersion::V76, ProtocolVersion::V97);
+    // With no launch bands, `V52`'s walk writes every market's it has still to take.
+    assert!(admitted(&engine, S::LaunchBands, None, v97));
+    assert!(!admitted(&engine, S::LaunchBands, Some(1), v97), "market 1 taken, its bands not written");
+    assert!(!admitted(&engine, S::WeekendCloses, Some(2), v76), "V52's walk skipped");
+    assert!(!admitted(&engine, S::PriceRuleBounds, Some(1), v76), "market 2 still to take");
     let bands = |engine: &Engine, id: MarketId| engine.launch_of(&engine.markets[&id].spec);
     let first = bands(&engine, 1);
     engine.operator_bounds.launch_bands.insert(1, first);
-    assert_eq!((admits(&engine, None), admits(&engine, Some(1))), ([true; 2], [false; 2]));
+    assert!(admitted(&engine, S::LaunchBands, Some(1), v97), "market 2's written next");
+    assert!(!admitted(&engine, S::WeekendCloses, Some(2), v97), "market 2 has none");
+    assert!(!admitted(&engine, S::GuaranteedStops, Some(1), v97), "market 2 still to take");
+    assert!(admitted(&engine, S::GuaranteedStops, Some(2), v97), "no market left to take");
+    assert!(admitted(&engine, S::WeekendCloses, Some(2), ProtocolVersion::V75), "no walk reads them");
     let second = bands(&engine, 2);
     engine.operator_bounds.launch_bands.insert(2, second);
-    assert_eq!((admits(&engine, Some(1)), admits(&engine, Some(2))), ([true; 2], [true; 2]));
-    let other = at(MigrationStep::GuaranteedStops, None, ProtocolVersion::V50);
+    assert!(admitted(&engine, S::WeekendCloses, Some(2), v97));
+    assert!(admitted(&engine, S::PriceRuleBounds, None, v97));
+    // An activation from after `V52` writes none, so every market a later walk reads needs its own.
+    engine.protocol_version = ProtocolVersion::V55;
+    engine.operator_bounds.launch_bands.remove(&2);
+    assert!(!admitted(&engine, S::WeekendCloses, Some(1), v76), "market 2 has none");
+    let other = Migration {
+        from: ProtocolVersion::V50,
+        to: v97,
+        step: S::GuaranteedStops,
+        member: None,
+        carried: Carried::default(),
+    };
     assert!(!engine.admits_migration(&other), "another version than the one in force");
 }
 

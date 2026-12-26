@@ -13,7 +13,7 @@ use engine_core::machine::{Continuation, MigrationStep};
 use engine_core::toxicity::HORIZON_MS;
 use engine_core::types::MarketId;
 
-use super::{client_key, onboard, trade};
+use super::{client_key, last_seq, onboard, trade};
 use crate::api::access_tests::earned_leverage::wait;
 use crate::api::access_tests::spreads::{Operator, price};
 use crate::api::access_tests::sub_accounts::standing::fill_for;
@@ -177,9 +177,4 @@ fn scored(engine: &Engine, accounts: &[AccountId]) -> usize {
         .iter()
         .filter(|account| !scores[serde_json::to_value(account).unwrap().as_str().unwrap()].is_null())
         .count()
-}
-
-/// The seq of the last command the node applied.
-async fn last_seq(node: &Node) -> u64 {
-    node.state.query(|engine| engine.last_seq().expect("a command")).await.unwrap()
 }

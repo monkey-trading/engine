@@ -30,6 +30,7 @@ pub mod stress;
 pub mod sub_accounts;
 pub mod toxicity;
 mod versions;
+pub mod walks;
 pub mod weekend;
 pub mod witness;
 
