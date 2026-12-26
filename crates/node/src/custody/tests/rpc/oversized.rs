@@ -51,7 +51,7 @@ async fn a_scalar_answer_past_its_class_is_refused_not_decoded() {
 
 #[tokio::test]
 async fn a_headers_batch_past_its_classes_is_refused_not_decoded() {
-    let (url, task) = declaring(crate::rpc_transport::BLOCK_ANSWER_BYTES * 3).await;
+    let (url, task) = declaring(crate::rpc_transport::HEADER_ANSWER_BYTES * 3).await;
     let rpc = rpc_at(&url);
     let error = format!("{:#}", rpc.headers(1, 2).await.unwrap_err());
     task.abort();

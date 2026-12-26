@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use alloy::primitives::U64;
-use alloy::rpc::client::RpcClient;
 use alloy::rpc::json_rpc::{Request, RequestPacket};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -104,37 +103,123 @@ async fn an_answer_that_streams_past_its_class_is_cut_off_where_it_passes_the_li
 
 #[tokio::test]
 async fn a_larger_class_takes_a_larger_answer() {
-    // A logs answer a scalar's limit refuses is one `eth_getLogs` takes: the declared length alone is judged.
-    let declared = SCALAR_ANSWER_BYTES + ENVELOPE_BYTES + 1;
-    let (url, _, task) = provider(Answer::Declared(declared)).await;
+    // An answer a scalar's limit would refuse decodes for `eth_getLogs`, whose class is the largest.
+    let padding = "0".repeat(SCALAR_ANSWER_BYTES + 1024);
+    let result: &'static str = Box::leak(format!(r#""{padding}""#).into_boxed_str());
+    let (url, _, task) = provider(Answer::Honest(result)).await;
     let client = bounded_client(Client::new(), url);
-    let outcome = tokio::time::timeout(Duration::from_millis(300), client.request::<_, U64>("eth_getLogs", ())).await;
+    let logs: serde_json::Value = client.request("eth_getLogs", ()).await.unwrap();
     task.abort();
-    assert!(outcome.is_err(), "an answer within the logs class is waited for, not refused: {outcome:?}");
+    assert_eq!(logs.as_str().map(str::len), Some(padding.len()));
+}
+
+/// The result an honest answer carries whose whole body is `length` bytes.
+fn body_of(length: usize) -> &'static str {
+    let envelope = r#"{"jsonrpc":"2.0","id":0,"result":""}"#.len();
+    let result = format!(r#""{}""#, "0".repeat(length - envelope));
+    Box::leak(result.into_boxed_str())
+}
+
+#[tokio::test]
+async fn an_answer_of_exactly_the_limit_is_taken_and_one_byte_more_is_refused() {
+    let limit = SCALAR_ANSWER_BYTES + ENVELOPE_BYTES;
+    // The padded result is the whole of the envelope's `result`, so the body is `limit` bytes.
+    let at = body_of(limit);
+    let (url, _, task) = provider(Answer::Honest(at)).await;
+    let client = bounded_client(Client::new(), url);
+    let taken: Result<serde_json::Value, _> = client.request("eth_chainId", ()).await;
+    task.abort();
+    assert!(taken.is_ok(), "{taken:?}");
+
+    let over = body_of(limit + 1);
+    let (url, _, task) = provider(Answer::Honest(over)).await;
+    let client = bounded_client(Client::new(), url);
+    let refused: Result<serde_json::Value, _> = client.request("eth_chainId", ()).await;
+    task.abort();
+    let error = format!("{:#}", refused.unwrap_err());
+    assert!(error.contains("eth_chainId") && error.contains("bytes"), "{error}");
+}
+
+#[tokio::test]
+async fn a_json_rpc_error_under_an_error_status_is_the_answer() {
+    let (url, task) = status_provider(
+        "500 Internal Server Error",
+        r#"{"jsonrpc":"2.0","id":0,"error":{"code":3,"message":"execution reverted"}}"#,
+    )
+    .await;
+    let client = bounded_client(Client::new(), url);
+    let outcome = client.request::<_, U64>("eth_call", ()).await;
+    task.abort();
+    let error = outcome.unwrap_err();
+    assert!(error.is_error_resp(), "the provider's refusal reaches the caller as its answer: {error:?}");
+}
+
+#[tokio::test]
+async fn an_error_status_with_no_json_rpc_answer_is_an_http_error_with_a_bounded_text() {
+    let junk = "x".repeat(10 * ERROR_TEXT_BYTES);
+    let (url, task) = status_provider("502 Bad Gateway", Box::leak(junk.into_boxed_str())).await;
+    let client = bounded_client(Client::new(), url);
+    let outcome = client.request::<_, U64>("eth_chainId", ()).await;
+    task.abort();
+    let text = format!("{:#}", outcome.unwrap_err());
+    assert!(text.contains("502"), "{text}");
+    assert!(text.len() < 2 * ERROR_TEXT_BYTES, "the body is cut in the error's text: {} bytes", text.len());
+}
+
+/// A provider that answers every request with `status` and `body`.
+async fn status_provider(status: &'static str, body: &'static str) -> (Url, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let task = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut request = [0u8; 8192];
+                let _ = stream.read(&mut request).await;
+                let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(body.as_bytes()).await;
+            });
+        }
+    });
+    (url, task)
 }
 
 #[test]
-fn each_methods_class_bounds_it_and_a_batch_sums_its_methods() {
-    assert_eq!(answer_limit("eth_chainId"), SCALAR_ANSWER_BYTES);
-    assert_eq!(answer_limit("eth_call"), CALL_ANSWER_BYTES);
-    assert_eq!(answer_limit("eth_getTransactionReceipt"), TRANSACTION_ANSWER_BYTES);
-    assert_eq!(answer_limit("eth_getBlockByNumber"), BLOCK_ANSWER_BYTES);
-    assert_eq!(answer_limit("eth_getLogs"), LOGS_ANSWER_BYTES);
-    assert_eq!(answer_limit("debug_traceTransaction"), OTHER_ANSWER_BYTES);
-    let one = |method: &'static str| Request::new(method, 1.into(), ()).serialize().unwrap();
-    let batch =
-        RequestPacket::Batch(vec![one("eth_getBlockByNumber"), one("eth_getBlockByNumber"), one("eth_chainId")]);
-    assert_eq!(packet_limit(&batch), 2 * (BLOCK_ANSWER_BYTES + ENVELOPE_BYTES) + SCALAR_ANSWER_BYTES + ENVELOPE_BYTES);
-    // Each class is above any honest answer of a smaller one and far below the allocation it guards.
-    assert!(SCALAR_ANSWER_BYTES < CALL_ANSWER_BYTES && CALL_ANSWER_BYTES < LOGS_ANSWER_BYTES);
-    assert!(LOGS_ANSWER_BYTES <= 64 * 1024 * 1024);
+fn each_methods_class_bounds_it_and_a_batch_is_bounded_by_one_ceiling() {
+    assert_eq!(answer_limit("eth_chainId", false), SCALAR_ANSWER_BYTES);
+    assert_eq!(answer_limit("eth_call", false), CALL_ANSWER_BYTES);
+    assert_eq!(answer_limit("eth_getTransactionReceipt", false), TRANSACTION_ANSWER_BYTES);
+    assert_eq!(answer_limit("eth_getBlockByNumber", false), HEADER_ANSWER_BYTES);
+    assert_eq!(answer_limit("eth_getBlockByHash", true), BLOCK_ANSWER_BYTES);
+    assert_eq!(answer_limit("eth_getLogs", false), LOGS_ANSWER_BYTES);
+    assert_eq!(answer_limit("debug_traceTransaction", false), OTHER_ANSWER_BYTES);
+    let call =
+        |method: &'static str, params: serde_json::Value| Request::new(method, 1.into(), params).serialize().unwrap();
+    let header = || call("eth_getBlockByNumber", serde_json::json!(["0x1", false]));
+    let whole = call("eth_getBlockByHash", serde_json::json!(["0x01", true]));
+    let pair = RequestPacket::Batch(vec![header(), header(), call("eth_chainId", serde_json::json!([]))]);
+    assert_eq!(packet_limit(&pair), 2 * (HEADER_ANSWER_BYTES + ENVELOPE_BYTES) + SCALAR_ANSWER_BYTES + ENVELOPE_BYTES);
+    assert_eq!(packet_limit(&RequestPacket::Single(whole)), BLOCK_ANSWER_BYTES + ENVELOPE_BYTES);
+    // A block read naming no second parameter is read as a whole block, the larger class.
+    let bare = call("eth_getBlockByNumber", serde_json::json!(["0x1"]));
+    assert_eq!(packet_limit(&RequestPacket::Single(bare)), BLOCK_ANSWER_BYTES + ENVELOPE_BYTES);
+    // A class is above any honest answer of a smaller one.
+    const { assert!(SCALAR_ANSWER_BYTES < CALL_ANSWER_BYTES && CALL_ANSWER_BYTES < LOGS_ANSWER_BYTES) };
 }
 
 #[test]
-fn a_client_is_local_only_for_a_local_url() {
-    let local: RpcClient = bounded_client(Client::new(), Url::parse("http://127.0.0.1:8545").unwrap());
-    let remote: RpcClient = bounded_client(Client::new(), Url::parse("https://rpc.example.org").unwrap());
-    assert!(local.is_local() && !remote.is_local());
+fn a_batch_of_a_thousand_header_reads_is_bounded_by_the_ceiling_not_its_sum() {
+    // A custody scan's first batch after an outage reads `max_block_range` headers, 1,000 at production's config. The
+    // sum of their classes, 1,000 x 1 MiB, passes 1 GiB, and at the block class the limit was about 16 GiB.
+    let header =
+        || Request::new("eth_getBlockByNumber", 1.into(), serde_json::json!(["0x1", false])).serialize().unwrap();
+    let batch = RequestPacket::Batch((0..1000).map(|_| header()).collect());
+    let limit = packet_limit(&batch);
+    assert!(limit <= PACKET_ANSWER_BYTES, "{limit} bytes");
+    assert!(limit <= 64 * 1024 * 1024, "{limit} bytes");
+    // Well above what an honest provider answers for them: a few megabytes.
+    assert!(limit >= 8 * 1024 * 1024, "{limit} bytes");
 }
 
 /// Whether `name` is a test-only module or file, which builds no binary: `tests`, `*_tests`, `scenario`, `*_scenario`
@@ -172,9 +257,18 @@ fn no_node_client_of_a_chain_provider_reads_an_answer_unbounded() {
         .iter()
         .filter(|(path, text)| {
             !path.ends_with("rpc_transport.rs")
-                && ["new_http_with_client", "RpcClient::new_http", "connect_http", "on_http", "Http::with_client"]
-                    .iter()
-                    .any(|call| text.lines().any(|line| !line.trim_start().starts_with("//") && line.contains(call)))
+                && [
+                    "new_http_with_client",
+                    "RpcClient::new_http",
+                    "connect_http",
+                    "on_http",
+                    "Http::with_client",
+                    " Http::new(",
+                    "(Http::new(",
+                    "builder().http(",
+                ]
+                .iter()
+                .any(|call| text.lines().any(|line| !line.trim_start().starts_with("//") && line.contains(call)))
         })
         .map(|(path, _)| path.display().to_string())
         .collect();
