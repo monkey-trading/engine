@@ -545,13 +545,171 @@ expect table-row-without-pipe 0 "" "| Market | Note |
 | --- | --- |
 EUR-USD | The cap isn't fixed."
 
+# A table runs to a blank line or the start of another block, so a row without a pipe is a row.
+expect table-row-after-pipes 0 "" "Market | Note
+--- | ---
+EUR-USD isn't capped"
+
+# A list item ends a table, so its text is prose though it holds a pipe.
+expect item-ends-table 1 "3: contraction: isn't" "Market | Note
+--- | ---
+- The cap isn't fixed | below 200x."
+
+# A delimiter cell may hold one hyphen.
+expect one-hyphen-delimiter 0 "" "a | b
+-|-
+It's | here"
+
+# A delimiter row with more or fewer cells than its header makes no table, so the lines are prose.
+expect delimiter-cell-count 1 "3: contraction: It's" "a | b | c
+--- | ---
+It's | here"
+
+# An autolink alone on a line is part of the paragraph around it, so the sentence across it is measured.
+expect autolink-line 1 "1: sentence of 33 words, over 30: The report covers every market and ..." "The report covers every market and every fee that the engine charges, and it is published at
+<https://example.com/report>
+each week with the figures that the operators measured over the previous seven days of trading."
+
+# A paragraph may open with an autolink alone on its line, which is no HTML.
+expect autolink-opens-paragraph 1 "1: paragraph of 6 lines, over 5" "<https://example.com/report>
+One.
+Two.
+Three.
+Four.
+Five."
+
+# An inline tag alone on a line cannot interrupt a paragraph, so the paragraph runs on through it.
+expect inline-tag-line 1 "1: paragraph of 6 lines, over 5" "One.
+Two.
+<br>
+Three.
+Four.
+Five."
+
+# A line shaped as a link definition inside a paragraph is text.
+expect definition-in-paragraph 1 "2: contraction: can't" "Some text.
+[can't]: https://example.com"
+
+# A footnote's text is prose, its indented lines included, past a blank line too.
+expect footnote-text 1 "5: contraction: can't" "A claim.[^1]
+
+[^1]: The source.
+
+    The operator can't change it."
+
+# An alert's title line is not text, so a five-line note is a five-line paragraph.
+expect alert-title 0 "" "> [!NOTE]
+> One.
+> Two.
+> Three.
+> Four.
+> Five."
+
+# A heading or indented code ends a table too.
+expect heading-ends-table 1 "4: contraction: It's" "a | b
+--- | ---
+# Notes
+It's prose."
+expect code-ends-table 1 "4: contraction: It's" "a | b
+--- | ---
+    code
+It's prose."
+
+# A delimiter row with more cells than its header makes no table either.
+expect delimiter-more-cells 1 "3: contraction: It's" "a | b
+--- | --- | ---
+It's | here | now"
+
+# A line that opens a list item is no delimiter row, though it holds a pipe, so the line under it is the item's.
+expect item-not-delimiter 1 "3: contraction: isn't" "| Market | Note |
+- | -
+EUR-USD | The cap isn't fixed."
+
+# A line that starts with a pipe inside a paragraph is part of it.
+expect pipe-line-in-paragraph 1 "2: contraction: isn't" "The prover stops when
+| the queue is empty, which isn't rare."
+
+# A block-level tag ends a paragraph, so the text on either side of it is measured apart.
+expect block-tag-ends-paragraph 0 "" "One.
+Two.
+<div>
+Three.
+Four.
+Five."
+
+# A tag's attributes do not show, so the words in them are not prose.
+expect tag-attributes-hidden 0 "" "Some text
+<img alt=\"It's our logo\" src=\"logo.png\">"
+
+# A closing tag of a block that only its opening tag starts is part of the paragraph around it.
+expect closing-pre-in-paragraph 1 "1: paragraph of 6 lines, over 5" "One.
+Two.
+</pre>
+Three.
+Four.
+Five."
+
+# A line shaped as a link definition inside a paragraph defines no label, so a reference to it stays text.
+expect definition-in-paragraph-no-label 0 "" "Rules apply from [V98].
+[V98]: versions.md"
+
+# Only a quotation's first line can hold an alert's title.
+expect alert-title-later 1 "3: paragraph of 6 lines, over 5" "> Text.
+>
+> [!NOTE]
+> One.
+> Two.
+> Three.
+> Four.
+> Five."
+
+# A line that starts with a pipe and has no delimiter row under it is paragraph text.
+expect lone-pipe-line 1 "1: contraction: isn't" "| the queue is empty, which isn't rare.
+More."
+
+# An alert's title is left out only on the first line of a quotation at the margin, not in one inside a list item.
+expect nested-alert-title 1 "1: paragraph of 6 lines, over 5" "- > [!NOTE]
+  > One.
+  > Two.
+  > Three.
+  > Four.
+  > Five."
+
+# A footnote's definition needs no space after its colon.
+expect footnote-no-space 1 "5: contraction: can't" "A claim.[^1]
+
+[^1]:The source.
+
+    The operator can't change it."
+
+# A source tag is a block, so it ends the paragraph above it.
+expect source-tag-ends-paragraph 0 "" "One.
+Two.
+<source>
+Three.
+Four.
+Five."
+
+# A search tag is no block, so the paragraph runs on through it.
+expect search-tag-line 1 "1: paragraph of 6 lines, over 5" "One.
+Two.
+<search>
+Three.
+Four.
+Five."
+
+# A link definition needs no space after its colon, and its line is no prose.
+expect definition-no-space 0 "" "See [the docs].
+
+[can't]:https://example.com"
+
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
 $thirty extra."
 
-# Front matter after the marker is left out, as it is on the first line. It ends on an indented line,
-# so no setext heading can hide it.
-expect marker-front-matter 0 "" "<!-- prose-check -->
+# Front matter counts only on a page's first line, so after the marker it is prose, as GitHub shows it: a
+# rule, a paragraph and a list.
+expect marker-front-matter 1 "3: contraction: can't" "<!-- prose-check -->
 ---
 description: The prover can't finish on one CPU.
 tags:
