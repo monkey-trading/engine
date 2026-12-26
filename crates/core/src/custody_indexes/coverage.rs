@@ -74,8 +74,8 @@ pub(crate) struct CoverageTotals {
     /// The highest live id this exclusion is tracked at: `None` while no live receipt exists, when every missing id
     /// is past it — id 0 among them, which a zero default would conflate with "empty".
     pub(crate) tracked_max: Option<u64>,
-    /// Principal of the live receipts above the finalised frontier: every one corresponds to a refundable deposit,
-    /// and with the named gaps the terms attribute every refundable deposit below the cursor.
+    /// Principal of the live receipts above the finalised frontier, a booked surplus's held receipt included: every
+    /// one corresponds to a vault deposit, and with the named gaps the terms attribute every deposit below the cursor.
     pub(crate) held_receipts: Fixed,
 }
 
