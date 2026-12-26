@@ -1,6 +1,7 @@
 //! The trusted time task's rounds: queries, back-off, and the alerts they raise.
 
 use super::*;
+use crate::trusted_time::gate;
 
 /// Long enough for a loopback reply on a busy runner.
 const WAIT: Duration = Duration::from_secs(5);
@@ -184,6 +185,64 @@ async fn with_a_server_failing_two_replies_sharing_no_instant_make_no_sample() {
 
     servers[1].lie_ms.store(0, Ordering::SeqCst);
     assert!(sampler.round(&clock).await.unwrap().is_some());
+}
+
+/// A round's replies, signed at one true time and read back after the clock has moved on, place true time
+/// across the move too. A sample that wide, within the drift bound itself, refuses a clock a few milliseconds
+/// from true time whenever true time lies at its late end, so the sampler counts only samples that a clock
+/// within a second of true time passes. At the narrowest bound a node takes, that still counts a round of
+/// replies with a second's radius that took a second.
+#[test]
+fn a_round_counts_only_a_sample_a_clock_within_a_second_of_true_time_passes() {
+    let drift_ms = floor_millis(MIN_MAX_DRIFT);
+    let max_width_ms = sampler(&[], MIN_MAX_DRIFT).max_width_ms;
+    assert_eq!(max_width_ms, drift_ms - 1_000);
+    // Signed in second `m` with radii of one, one and two seconds, and read back `back` later.
+    let (signed_s, at) = (1_796_000_000, Instant::now());
+    let replies = |back: Duration| {
+        [1, 1, 2].map(|radius_s| Reply::new(Reading { midpoint_s: signed_s, radius_s, version: VERSION_1 }, back, at))
+    };
+    let m = signed_s as Millis * 1_000;
+    let moved = replies(Duration::from_millis(1_998)).map(Result::unwrap);
+    let sample = agree(&moved, 3, drift_ms).expect("within the drift bound itself");
+    assert_eq!((sample.earliest_ms, sample.latest_ms), (m - 1_000, m + 2_998));
+    // Signed at the end of its second, true time is now at the sample's late end, where a clock 5ms ahead of
+    // it is beyond the drift bound of the sample's earliest time.
+    let true_ms = m + 999 + 1_998;
+    assert!(gate::check_sample(&sample, drift_ms, true_ms + 5, true_ms + 5, at).is_some());
+    let err = agree(&moved, 3, max_width_ms).unwrap_err();
+    assert!(format!("{err:#}").contains("within 3998ms, wider than the 3000ms bound"), "{err:#}");
+    // As wide as the sampler counts, from a round that took a second: a clock a second either side of any time
+    // the sample allows passes it.
+    let sample = agree(&replies(Duration::from_secs(1)).map(Result::unwrap), 3, max_width_ms).expect("counted");
+    assert_eq!(sample.latest_ms - sample.earliest_ms, max_width_ms);
+    for clock_ms in [sample.earliest_ms - 1_000, sample.latest_ms + 1_000] {
+        assert!(gate::check_sample(&sample, drift_ms, clock_ms, clock_ms, at).is_none(), "{clock_ms}");
+    }
+}
+
+/// The race itself, through the servers: the host's clock moves while every reply of a round is on its way
+/// back, and the round makes no sample rather than one a clock reading true time could fail. The next round,
+/// which nothing overtakes, makes one.
+#[tokio::test]
+async fn a_round_the_clock_overtakes_on_its_way_back_makes_no_sample() {
+    let (logs, _guard) = Logs::capture();
+    let (test_clock, clock) = clocks();
+    let servers = honest_servers(&test_clock).await;
+    let mut sampler = sampler(&servers.each_ref(), MIN_MAX_DRIFT);
+    servers.iter().for_each(|s| s.held_ms.store(500, Ordering::SeqCst));
+    let moved = async {
+        // Fired before any held reply goes back, so the move falls between each request and its reply.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        test_clock.advance(Duration::from_millis(1_998));
+    };
+    let (round, ()) = tokio::join!(sampler.round(&clock), moved);
+    assert_eq!(round.unwrap(), None);
+    assert_eq!(logs.count("within 3998ms, wider than the 3000ms bound"), 1);
+
+    servers.iter().for_each(|s| s.held_ms.store(0, Ordering::SeqCst));
+    let sample = sampler.round(&clock).await.unwrap().expect("a round nothing overtakes");
+    assert_eq!(sample.latest_ms - sample.earliest_ms, 2_000);
 }
 
 #[test]

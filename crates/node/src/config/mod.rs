@@ -243,7 +243,9 @@ pub struct CustodySection {
 #[serde(deny_unknown_fields)]
 pub struct TimeSection {
     /// The most a sequenced timestamp may differ from Roughtime-verified time. A reply slower than
-    /// this cannot place the clock within it, so it is also how long each query waits.
+    /// this cannot place the clock within it, so it is also how long each query waits. A round's sample
+    /// counts only if it is at least a second narrower than this, leaving room for the clock's own error, so
+    /// it is at least `trusted_time::MIN_MAX_DRIFT`.
     #[serde(with = "humantime_serde")]
     pub max_drift: Duration,
     /// The longest time between rounds of queries to the servers, or `max_drift` and up to a second
@@ -318,8 +320,8 @@ impl NodeConfig {
     ///   the error names the line but never quotes it, since a line may hold a credential
     /// - `logging.level` is not a valid filter directive, or one that disables the node's errors
     /// - `node.tick`, `node.checkpoint_every`, `node.segment_commands`, `feeds.interval`,
-    ///   `time.max_drift`, `time.interval`, or an `api` timeout is zero, or `time.interval` plus
-    ///   twice `time.max_drift` is not under 60s
+    ///   `time.max_drift`, `time.interval`, or an `api` timeout is zero, `time.max_drift` is under
+    ///   `trusted_time::MIN_MAX_DRIFT`, or `time.interval` plus twice `time.max_drift` is not under 60s
     /// - `node.auth` is `none` with a TEE or custody provider other than `mock`
     /// - `tee.provider` is not `mock` and `operator.public_key` is a published test key, listed in
     ///   `config/test-keys.toml`

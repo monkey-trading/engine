@@ -280,6 +280,12 @@ which a sample's servers agree form the sample's interval. Each sample's second 
 second that follows the middle of that interval. On average, true time is half a second past the
 interval's middle. A sample's estimate of true time is therefore the middle of the sample's second.
 
+A round makes a sample only when its servers' readings agree on an interval at least one second
+narrower than `time.max_drift`. A clock within a second of true time is then within
+`time.max_drift` of every time in the interval. Replies slow enough to make the interval wider than
+that make no sample. A host can delay replies by that much. The trading server is then left without a
+sample, as when replies are dropped, and the sequencer halts 60 seconds after the last sample.
+
 #### How samples correct the clock
 
 A clock can be corrected in two ways. Stepping a clock jumps it to a new time. Slewing a clock runs
@@ -366,6 +372,11 @@ the timestamps before the halt.
 The host cannot forge a sample, but it can delay the replies. A delay widens a sample, and moves the
 sample's middle by up to half the delay. The host can therefore move the trading server's clock only
 within the samples' uncertainty.
+
+A host can first move the clock this way, then delay replies the other way. A later sample can then
+place true time more than `time.max_drift` from the clock. Sequencing halts with `clock_drift`,
+although the host has not changed the clock itself. The host gains nothing it could not get by
+dropping replies, which halts sequencing too.
 
 While samples keep arriving, delays that grow or shrink steadily can steer both the fitted rate and
 the slew. The host can therefore make the clock run up to 0.75% faster or slower than monotonic

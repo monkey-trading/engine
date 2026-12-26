@@ -1,7 +1,7 @@
 //! How replies make a sample: agreement among the servers, the quorum, the drift bound and back-off.
 //! The task's rounds, the gate, the alert keys and the offline dev scenario are in the modules below.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 
 use tokio::task::JoinHandle;
 
@@ -236,13 +236,15 @@ pub(crate) fn server_config(server: &FakeServer) -> RoughtimeServer {
 }
 
 /// A Roughtime server on loopback that reports `clock`'s true time, shifted by `lie_ms`. While
-/// `answering` is clear it stays silent, and while `garbled` is set its replies fail to verify.
+/// `answering` is clear it stays silent, while `garbled` is set its replies fail to verify, and each
+/// signed reply waits `held_ms` of wall time before it goes back.
 pub(crate) struct FakeServer {
     address: String,
     key: VerifyingKey,
     answering: Arc<AtomicBool>,
     garbled: Arc<AtomicBool>,
     lie_ms: Arc<AtomicI64>,
+    held_ms: Arc<AtomicU64>,
     requests: Arc<AtomicUsize>,
     task: JoinHandle<()>,
 }
@@ -264,6 +266,8 @@ impl FakeServer {
         let (answering, garbled) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
         let (lie_ms, requests) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicUsize::new(0)));
         let (answer, garble, lie, count) = (answering.clone(), garbled.clone(), lie_ms.clone(), requests.clone());
+        let held_ms = Arc::new(AtomicU64::new(0));
+        let hold = held_ms.clone();
         let task = tokio::spawn(async move {
             let mut buf = [0; 2048];
             loop {
@@ -277,10 +281,14 @@ impl FakeServer {
                         let at = reply.len() - 1;
                         reply[at] ^= 1;
                     }
+                    let held = hold.load(Ordering::SeqCst);
+                    if held > 0 {
+                        tokio::time::sleep(Duration::from_millis(held)).await;
+                    }
                     socket.send_to(&reply, from).await.unwrap();
                 }
             }
         });
-        Self { address, key, answering, garbled, lie_ms, requests, task }
+        Self { address, key, answering, garbled, lie_ms, held_ms, requests, task }
     }
 }
