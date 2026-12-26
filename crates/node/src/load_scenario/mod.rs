@@ -14,9 +14,10 @@
 //! reports them, so a window broken by a disk or a core stall says so. Each window also prints the
 //! storage probe's longest block, the median of its blocks and how many were stalls (reported only), the
 //! log's longest and median holds through those stalls and its longest of any (`syncs`), the storage's pace
-//! (`storage::Pace`), the client's order median beside its bar, the generator's median lateness in handing its orders
-//! out, the client's median less the node's request median and the most a slow pace excuses it to
-//! (`report::order_figures`), and whether the runner's own storage excuses it. The
+//! (`storage::Pace`), the client's order median beside its bar, the generator's median times before each order's
+//! write, the node's own median for its market orders that filled, the client's median less the node's and the most
+//! the node's may stand at for a slow pace to excuse the client's (`report::order_figures`), the rule that explained
+//! each breach (`storage::decide`), and whether the runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -354,12 +355,14 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 let now = Snapshot::take(&node.metrics);
                 let delta = now.since(&window);
                 let breaches = judge(&figures, &delta);
-                // The time the runner's storage and host held the window's orders, which a slow pace excuses.
+                // A slow pace excuses the order median by the log's median hold and the generator's lateness, or by
+                // the node's own time for its market orders, which includes the hold.
                 let pace = storage::Pace::of(reading, &delta);
                 let lateness = Duration::from_micros(figures.order_lateness_us.p50);
-                let slow = storage::Slow { hold: held.median_any, lateness };
-                let excused =
-                    reading.and_then(|reading| storage::excuse(&breaches, reading, &held, pace.slow().then_some(slow)));
+                let slow = storage::Slow { hold: held.median_any, lateness, node: delta.market_order.clone() };
+                let given = pace.slow().then_some(&slow);
+                let decided = storage::decide(&breaches, reading, &held, given);
+                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held, given));
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \
@@ -368,16 +371,18 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                     probe_off_said = true;
                 }
                 // The probe's longest block, its median and slow blocks, and what its disks did, the window's
-                // pace, the log's holds and the client's order median with every term of its excuse.
+                // pace, the log's holds, the client's order median with every term of its excuse, and the rule
+                // that explained each breach.
                 let probe = storage::describe(reading);
                 println!(
                     "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} pace={} log={} order={} \
-                     slow={} excused={:?}",
+                     slow={} decided={} excused={:?}",
                     window_figures(&delta),
                     storage::describe_pace(&pace),
                     syncs::describe(&held),
                     order_figures(&figures, &delta, &slow),
                     pace.slow(),
+                    storage::describe_decided(&breaches, &decided),
                     excused.as_ref().map(|excuse| &excuse.reason)
                 );
                 window = now;

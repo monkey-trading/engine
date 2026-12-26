@@ -96,26 +96,36 @@ fn a_window_prints_its_batch_and_request_medians_batch_tails_busy_share_and_host
 }
 
 /// A window's order figures give each term of its excuse, excused or not: the client's median of 18,014 µs, as in the
-/// degraded launch window `storage`'s tests take, stands 14,264 µs over the node's request median of 3,750, and its
-/// bound is the bar, the log's median hold of 10.9 ms and the generator's median lateness of 274 µs.
+/// degraded launch window `storage`'s tests take, beside the generator's times before each order's write, the most the
+/// bar, the log's median hold of 10.9 ms and the lateness excuse it to, and the node's own median for its filled
+/// market orders, 16,250 µs where its three orders replied between 15 and 17.5 ms, so 1,764 µs of the client's median
+/// was outside the node, and the most the node's median may stand at: the bar and the hold. That median is surely
+/// within 17.5 ms and not surely within less.
 #[test]
 fn a_windows_order_figures_give_every_term_of_its_excuse() {
     let metrics = Metrics::new();
     let earlier = Snapshot::take(&metrics);
+    (0..3).for_each(|_| metrics.latency.market_order.observe(0.016_5));
     metrics.latency.request.observe(0.003);
     let window = Snapshot::take(&metrics).since(&earlier);
     let quantile = |p50| Quantiles { count: 400, p50, ..Quantiles::default() };
-    let figures =
-        Figures { order_to_fill_us: quantile(18_014), order_lateness_us: quantile(274), ..Figures::default() };
-    let slow = Slow { hold: Duration::from_micros(10_900), lateness: Duration::from_micros(274) };
+    let (order_to_fill_us, order_lateness_us, order_to_write_us) = (quantile(18_014), quantile(274), quantile(1_200));
+    let figures = Figures { order_to_fill_us, order_lateness_us, order_to_write_us, ..Figures::default() };
+    let (hold, lateness) = (Duration::from_micros(10_900), Duration::from_micros(274));
+    let slow = Slow { hold, lateness, node: window.market_order.clone() };
     let bar = order_to_fill_bars()[0];
     assert_eq!(
         order_figures(&figures, &window, &slow),
         format!(
-            "[p50_us=18014 bar_us={bar} lateness_p50_us=274 client_minus_node_us=14264 slow_bound_us={}]",
-            bar + 11_174
+            "[p50_us=18014 bar_us={bar} lateness_p50_us=274 to_write_p50_us=1200 slow_bound_us={} node_p50_us=16250 \
+             node_orders=3 client_minus_node_us=1764 node_bound_us={}]",
+            bar + 11_174,
+            bar + 10_900
         )
     );
+    let node = &window.market_order;
+    assert!(node.surely_within(0.5, 0.017_5) && !node.surely_within(0.5, 0.017_4), "{node:?}");
+    assert!(!Histogram::default().surely_within(0.5, 1.0), "no orders timed");
 }
 
 /// A launch-flow window of some 3,000 batches with one 250 ms sync stall, which breaks the 25 ms

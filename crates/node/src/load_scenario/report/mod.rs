@@ -19,6 +19,7 @@ use crate::metrics::Metrics;
 /// The histograms the report reads, by their exported names.
 const PRICE_TO_STAMP: &str = "engine_price_to_stamp_seconds";
 const REQUEST: &str = "engine_api_request_seconds";
+const MARKET_ORDER: &str = "engine_api_market_order_seconds";
 const STREAM_LAG: &str = "engine_stream_lag_seconds";
 const BATCH: &str = "engine_sequencer_batch_seconds";
 /// Every budget of the launch bar `judge` holds a leg to, by name and quantile.
@@ -62,6 +63,8 @@ pub(super) struct Delta {
     pub secs: f64,
     pub price_to_stamp: Histogram,
     pub request: Histogram,
+    /// The node's own time for each market order that filled (`metrics::latency::TimedMarketOrder`).
+    pub market_order: Histogram,
     pub stream_lag: Histogram,
     pub batch: Histogram,
     pub busy_share: f64,
@@ -122,6 +125,13 @@ impl Histogram {
         let at = at.unwrap_or_else(|| panic!("{bound} is no bucket bound"));
         at as f64 >= (q * self.count as f64).ceil()
     }
+
+    /// Whether at least the `q` share of observations are within the highest bucket bound at or below `bound`, so the
+    /// `q` quantile is surely within `bound` with no interpolation in a bucket deciding it; never with no observations.
+    pub(super) fn surely_within(&self, q: f64, bound: f64) -> bool {
+        let at = self.buckets.iter().take_while(|(b, _)| *b <= bound).last().map_or(0, |(_, count)| *count);
+        self.count > 0 && at as f64 >= (q * self.count as f64).ceil()
+    }
 }
 
 impl Snapshot {
@@ -146,6 +156,7 @@ impl Snapshot {
             secs,
             price_to_stamp: histogram(PRICE_TO_STAMP),
             request: histogram(REQUEST),
+            market_order: histogram(MARKET_ORDER),
             stream_lag: histogram(STREAM_LAG),
             batch: histogram(BATCH),
             busy_share: counter(BUSY) / secs,
@@ -226,15 +237,22 @@ pub(super) fn window_figures(node: &Delta) -> String {
 }
 
 /// The client's order median in a window, excused or not: the median and its bar, the generator's median lateness in
-/// handing the orders out, the median less the node's request median, which the node's timed path leaves out, and the
-/// most a slow pace excuses it to (`storage::Slow::bound_us`).
+/// handing the orders out and median time from handing one out to writing it, the most a slow pace excuses the median
+/// to by the generator's lateness (`storage::Slow::bound_us`), the node's own median for its market orders that filled
+/// and how many it timed, the client's median less the node's, which is the time outside the node, and the most the
+/// node's median may stand at for a slow pace to excuse the client's (`storage::Slow::node_bound_us`).
 pub(super) fn order_figures(figures: &Figures, node: &Delta, slow: &Slow) -> String {
     let (p50, bar) = (figures.order_to_fill_us.p50, order_to_fill_bars()[0]);
-    let outside = p50 as f64 - node.request.quantile(0.5) * 1e6;
+    let node_p50 = node.market_order.quantile(0.5) * 1e6;
     format!(
-        "[p50_us={p50} bar_us={bar} lateness_p50_us={} client_minus_node_us={outside:.0} slow_bound_us={:.0}]",
+        "[p50_us={p50} bar_us={bar} lateness_p50_us={} to_write_p50_us={} slow_bound_us={:.0} \
+         node_p50_us={node_p50:.0} node_orders={} client_minus_node_us={:.0} node_bound_us={:.0}]",
         figures.order_lateness_us.p50,
-        slow.bound_us(bar as f64)
+        figures.order_to_write_us.p50,
+        slow.bound_us(bar as f64),
+        node.market_order.count,
+        p50 as f64 - node_p50,
+        slow.node_bound_us(bar as f64)
     )
 }
 
@@ -415,6 +433,7 @@ pub(super) fn print(leg: &str, multiple: f64, figures: &Figures, node: &Delta, r
     println!("LOAD leg={leg} queued_order_to_fill_us {}", us(&figures.queued_order_to_fill_us));
     println!("LOAD leg={leg} request_us(client) {}", us(&figures.request_us));
     println!("LOAD leg={leg} api_request_us(node) {}", node_us(&node.request));
+    println!("LOAD leg={leg} api_market_order_us(node) {}", node_us(&node.market_order));
     let bar: Vec<u64> = PRICE_TO_STAMP_S.iter().map(|s| (s * 1e6) as u64).collect();
     println!("LOAD leg={leg} price_to_stamp_us {} bar={bar:?}", node_us(&node.price_to_stamp));
     println!(

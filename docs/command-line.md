@@ -47,13 +47,14 @@ enclave. The one exception is a standby, which runs outside any enclave.
 ### Metrics under load
 
 The sequencer is the part of the trading server that puts instructions in order, and gives each a
-timestamp. Under load, an operator watches three latency histograms and a counter on the running
+timestamp. Under load, an operator watches four latency histograms and a counter on the running
 server's metrics listener. The Grafana dashboard in [`ops/grafana/`](../ops/grafana/) shows all
-four:
+five:
 
 - `engine_price_to_stamp_seconds`, the time from a venue quote's receipt until the sequencer gives
   it a timestamp;
 - `engine_api_request_seconds`, the time from the API admitting a signed request to its reply;
+- `engine_api_market_order_seconds`, the same time for each market order that filled;
 - `engine_stream_lag_seconds`, the time from a command's timestamp until the server sends it to
   each stream subscriber;
 - `engine_sequencer_busy_seconds_total`, which grows by the time that the sequencer's thread spends

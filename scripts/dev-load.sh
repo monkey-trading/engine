@@ -14,14 +14,15 @@
 # probe's longest block, the median of its blocks and how many were stalls (reported only), the log's
 # longest and median holds through those stalls and its longest and median hold of any, the storage's pace
 # (its wait for each I/O and the node's bytes for each command), the client's order median beside its bar,
-# the generator's median lateness in handing out its orders, the client's median less the node's request
-# median and the most a slow pace excuses it to, and whether the runner's own storage excuses it: only holds
-# of the log whose syncs ran through stalls the probe saw the storage make on its own count, they must reach
-# 50 ms, and every breach is an order or stream tail over its bar by no more than their longest, or an order
-# median over its bar by no more than their median over the window, which is itself at least the bar; or, in
-# a window whose disks waited 0.5 ms or more for each I/O while the node wrote no more than 3,400 bytes for
-# each command, an order median over its bar by no more than the median hold of every sync and the
-# generator's median lateness. The run's log then replays to its roots. It fails if either measured leg
+# the generator's median times before each order's write, the node's own median for its filled market orders and the
+# client's less the node's, the rule that explained each breach, and whether the runner's own storage
+# excuses it: only holds of the log whose syncs ran through stalls the probe saw the storage make on its own
+# count, they must reach 50 ms, and every breach is an order or stream tail over its bar by no more than
+# their longest, or an order median over its bar by no more than their median over the window, which is
+# itself at least the bar; or, in a window whose disks waited 0.5 ms or more for each I/O while the node
+# wrote no more than 3,400 bytes for each command, an order median within its bar, the median hold of every
+# sync and the generator's median lateness, or one whose node's own median stands within the bar and the
+# hold. The run's log then replays to its roots. It fails if either measured leg
 # breaks the bar, with a loaded runner's tolerance, also in the windows the storage does not excuse, or did
 # not measure what it claims: a
 # request refused, rejected or unanswered, a subscriber that took no frame, lost its connection or had not

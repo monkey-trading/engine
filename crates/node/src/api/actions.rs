@@ -4,12 +4,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, State};
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use engine_core::Engine;
 use engine_core::access::{AccessDeposit, AccessEvidence, EligibilityRequest, SourceFailure};
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, Command, OcoRequest, OrderRequest, PositionLevelsRequest,
-    WithdrawalRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, Command, OcoRequest, OrderKind, OrderRequest,
+    PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
     self, cancel_all_hash, cancel_hash, close_all_hash, deposit_screening_hash, eligibility_hash, oco_hash, order_hash,
@@ -24,6 +25,7 @@ use crate::access::{AccessClient, Claim, ScreeningRequest, ScreeningSlot, SlotKi
 use crate::api::state::{Admitted, BeforeCredit};
 use crate::api::{AmountBody, ApiError, ApiResult, ApiState, SessionKeyRequest, SessionKeyRevocationRequest};
 use crate::clock::now_ms;
+use crate::metrics::latency::TimedMarketOrder;
 
 /// The wait an account or client over its share of the screening slots is told to retry after: a
 /// slot is given back as soon as the source answers.
@@ -62,7 +64,8 @@ impl SlotFor {
     }
 }
 
-/// Places an order and returns the events it produced.
+/// Places an order and returns the events it produced. A market order that filled has its reply marked, so the
+/// node times it on its own (`TimedMarketOrder`).
 /// Error cases:
 /// - the request is not authorised for its account
 /// - the sequencer has stopped, or sequencing is halted
@@ -70,7 +73,7 @@ pub(super) async fn place_order(
     State(s): State<ApiState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(mut req): Json<OrderRequest>,
-) -> ApiResult<Vec<Event>> {
+) -> Result<Response, ApiError> {
     // A guaranteed trail is signed by no struct and can only be refused, so it is refused before it is admitted.
     if req.guaranteed_stop && req.trail_bps.is_some() {
         return Err(ApiError::BadRequest("a guaranteed stop needs a stop loss and no trail".into()));
@@ -80,6 +83,7 @@ pub(super) async fn place_order(
         .admit_screened(req.account, auth, true, |domain, auth| order_hash(domain, &req, auth.nonce, auth.expires_at))
         .await?;
     req.auth = admitted.auth;
+    let market = matches!(req.kind, OrderKind::Market { .. });
     let cmd = if s.access_enforced() {
         let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
         let hash = order_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
@@ -94,7 +98,13 @@ pub(super) async fn place_order(
     } else {
         Command::PlaceOrder(req)
     };
-    Ok(Json(s.submit_as_trader(cmd).await?))
+    let events = s.submit_as_trader(cmd).await?;
+    let timed = market && events.iter().any(|event| matches!(event, Event::Fill(_)));
+    let mut reply = Json(events).into_response();
+    if timed {
+        reply.extensions_mut().insert(TimedMarketOrder);
+    }
+    Ok(reply)
 }
 
 /// Rests a one-cancels-other pair, from `V99`, on one signature, one nonce and one screening; the request

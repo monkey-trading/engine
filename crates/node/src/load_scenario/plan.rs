@@ -133,6 +133,9 @@ pub(super) struct Figures {
     /// How long after they were due those orders were handed out, in microseconds: the part of their time the
     /// scheduler spent late, which the generator's host holds and the node does not.
     pub order_lateness_us: Quantiles,
+    /// How long after they were handed out the client began to send them, in microseconds: a wait behind the client's
+    /// previous request on its connection, which the node's own time leaves out.
+    pub order_to_write_us: Quantiles,
     pub cold_order_to_fill_us: Quantiles,
     pub lapsing_order_to_fill_us: Quantiles,
     pub queued_order_to_fill_us: Quantiles,

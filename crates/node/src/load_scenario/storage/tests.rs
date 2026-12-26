@@ -1,8 +1,9 @@
 use super::*;
 use crate::load_scenario::host::{DiskIo, Disks};
-use crate::load_scenario::report::Snapshot;
+use crate::load_scenario::report::{Histogram, Snapshot};
 use crate::load_scenario::syncs::Held;
 use crate::metrics::Metrics;
+use crate::metrics::latency::MARKET_ORDER_BUCKETS;
 
 /// A window of 24 s whose disks completed 300 I/Os and 3 MB a second, as a runner's do at launch flow, and
 /// whose probe's longest block, `block`, ended a second before the cut.
@@ -182,29 +183,62 @@ fn degraded_window() -> (Vec<Breach>, Storage, Held) {
     (breaches, storage, Held { longest, median: Duration::ZERO, longest_any: longest, median_any, syncs: 1_252 })
 }
 
-/// The pace excuses an order median by the log's median hold over every sync and the generator's median lateness, as
-/// far as they reach, and nothing else: in the degraded window the stall explains the tails and the median stands
-/// 274 µs past its bar and hold, so a lateness of 274 µs excuses it and one of 273 does not. With no stall, the pace
-/// excuses the median alone, holds no tail, and covers no neighbour.
+/// The node's own times for a window's market orders, `ms`, as its histogram's buckets hold them.
+fn node_times(ms: &[f64]) -> Histogram {
+    let at = |bound: f64| ms.iter().filter(|ms| **ms / 1e3 <= bound).count() as u64;
+    let buckets = MARKET_ORDER_BUCKETS.iter().chain(&[f64::INFINITY]).map(|bound| (*bound, at(*bound))).collect();
+    Histogram { buckets, sum: ms.iter().sum::<f64>() / 1e3, count: ms.len() as u64 }
+}
+
+/// A slow pace excuses the order median by the log's median hold over every sync and the generator's lateness, or else
+/// by the node's own median for its filled market orders, against the bar and the hold, which that median includes,
+/// read at the highest bucket bound at or below their sum. In the degraded window the median stands 274 µs past its
+/// bar and hold, so a lateness of 274 µs excuses it and one of 273 µs does not. The node's bound is 17.5 ms of the
+/// 17,740 µs the bar and the hold reach, so half the node's orders within 17.5 ms excuse the client's 18,014 µs, and
+/// half within 17.6 ms, within the bar and the hold but not surely, do not. The stall explains the tails. With no
+/// stall, the pace excuses the median alone, holds no tail, and covers no neighbour.
 #[test]
-fn a_slow_pace_excuses_an_order_median_by_the_logs_median_hold_and_the_generators_lateness() {
+fn a_slow_pace_excuses_the_order_median_by_the_generators_lateness_or_the_nodes_own_median() {
     let (breaches, storage, held) = degraded_window();
-    let slow = |lateness_us| Some(Slow { hold: held.median_any, lateness: Duration::from_micros(lateness_us) });
+    let slow = |median_ms| {
+        let node = node_times(&[12.0, 13.0, 14.0, 15.0, median_ms, 30.0, 40.0, 50.0, 60.0, 70.0]);
+        Slow { hold: held.median_any, lateness: Duration::ZERO, node }
+    };
+    let (within, past) = (slow(17.5), slow(17.6));
+    assert_eq!(within.node_bound_us(6_840.0), 17_740.0);
     assert_eq!(excuse(&breaches, &storage, &held, None), None, "the stall explains the tails and not the median");
-    let excused = excuse(&breaches, &storage, &held, slow(274)).expect("within its bar, the hold and the lateness");
+    let excused = excuse(&breaches, &storage, &held, Some(&within)).expect("the node's median within the bound");
     let reason = &excused.reason;
-    assert!(excused.stalled && reason.contains("blocked 345 ms") && reason.contains("of 10.9 ms"), "{reason}");
-    assert!(reason.ends_with("median lateness of 0.3 ms") && !reason.contains("at the median over"), "{reason}");
-    assert_eq!(excuse(&breaches, &storage, &held, slow(273)), None, "a microsecond past");
-    let tails = excuse(&breaches[1..], &storage, &held, slow(274)).expect("the stall alone").reason;
+    assert!(excused.stalled && reason.contains("blocked 345 ms") && reason.ends_with("hold of 10.9 ms"), "{reason}");
+    assert!(!reason.contains("at the median over"), "the stall did not explain the median: {reason}");
+    assert_eq!(excuse(&breaches, &storage, &held, Some(&past)), None, "a median its buckets do not show within");
+    let untimed = Slow { hold: held.median_any, ..Slow::default() };
+    assert_eq!(excuse(&breaches, &storage, &held, Some(&untimed)), None, "no market order the node timed");
+    assert_eq!(
+        decide(&breaches, Some(&storage), &held, Some(&within)),
+        [Rule::Node, Rule::Stall, Rule::Stall, Rule::Stall]
+    );
+    // The generator's lateness reaches the median first, whatever the node's median.
+    let late = |us| Slow { lateness: Duration::from_micros(us), ..past.clone() };
+    assert_eq!(late(274).bound_us(6_840.0), 18_014.0);
+    assert_eq!(decide(&breaches[..1], Some(&storage), &held, Some(&late(274))), [Rule::Lateness]);
+    let lateness = excuse(&breaches, &storage, &held, Some(&late(274))).expect("within the bar, hold and lateness");
+    assert!(lateness.reason.ends_with("median lateness of 0.3 ms"), "{lateness:?}");
+    assert_eq!(excuse(&breaches, &storage, &held, Some(&late(273))), None, "a microsecond past, the node's not within");
+    let refused = describe_decided(&breaches, &decide(&breaches, Some(&storage), &held, Some(&past)));
+    let line =
+        "[order_to_fill_us:p50=none order_to_fill_us:p99=stall order_to_fill_us:p999=stall stream_lag_ms:p99=stall]";
+    assert_eq!(refused, line);
+    assert_eq!(decide(&breaches, None, &held, None), [Rule::Unexplained; 4], "no probe, no pace");
+    let tails = excuse(&breaches[1..], &storage, &held, Some(&within)).expect("the stall alone").reason;
     assert!(!tails.contains("served each I/O slowly"), "a pace that excused nothing is not named: {tails}");
     // A stall that explains none of the window's breaches does not make the pace's excuse a stall's.
-    let paced = excuse(&breaches[..1], &storage, &held, slow(274)).expect("the median by the pace");
+    let paced = excuse(&breaches[..1], &storage, &held, Some(&within)).expect("the median by the pace");
     assert!(!paced.stalled && !paced.reason.contains("probe"), "{paced:?}");
     let quiet = Storage { stalls: Vec::new(), ..storage };
-    let alone = excuse(&breaches[..1], &quiet, &held, slow(274)).expect("the median alone");
+    let alone = excuse(&breaches[..1], &quiet, &held, Some(&within)).expect("the median alone");
     assert!(!alone.stalled && alone.reason.starts_with("the disks served each I/O slowly"), "{alone:?}");
-    assert_eq!(excuse(&breaches, &quiet, &held, slow(274)), None, "a slow pace holds no tail");
+    assert_eq!(excuse(&breaches, &quiet, &held, Some(&within)), None, "a slow pace holds no tail");
     let others = [
         breach("price_to_stamp_us", "p50", 1_100.0, 1_000.0),
         breach("stream_lag_ms", "p99", 138.0, 137.0),
@@ -212,7 +246,7 @@ fn a_slow_pace_excuses_an_order_median_by_the_logs_median_hold_and_the_generator
         breach("order_to_fill_us", "p999", 136_801.0, 136_800.0),
     ];
     for other in others {
-        assert_eq!(excuse(std::slice::from_ref(&other), &quiet, &held, slow(274)), None, "{other:?}");
+        assert_eq!(excuse(std::slice::from_ref(&other), &quiet, &held, Some(&within)), None, "{other:?}");
     }
 }
 
