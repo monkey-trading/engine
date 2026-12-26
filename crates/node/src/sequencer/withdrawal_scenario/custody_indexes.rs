@@ -31,10 +31,10 @@ use crate::test_support::{DEV_CONFIG, DEV_STAMP_TOLERANCE, LOADED_WAIT, checkpoi
 const HELD_DEPOSITS: u64 = 20;
 
 /// A node held at `V118` takes the house's deposit of 50 USDC and a trader's of 100, then twenty more of the trader's,
-/// and restarts onto the latest version, whose activation builds the custody indexes over those receipts. The trader
-/// buys BTC at 100, and once a checkpoint covering the trade is past its challenge window, the trader's exit proof from
-/// the API, whose terms hold every deposit, passes the verifier's reads a wallet makes, previews the trader's equity,
-/// and is the proof the public log gives at that seq.
+/// and restarts onto the latest version, whose activation builds the custody indexes over those receipts. The restarted
+/// feed moves BTC to 101 and the trader buys at it, and once a checkpoint covering the trade is past its challenge
+/// window, the trader's exit proof from the API, whose terms hold every deposit, passes the verifier's reads a wallet
+/// makes, previews the trader's equity, and is the proof the public log gives at that seq.
 /// Error cases:
 /// - any node, chain or proof step differs from the above
 pub(super) async fn exit_proof_from_the_committed_indexes() -> anyhow::Result<()> {

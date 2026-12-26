@@ -3,14 +3,20 @@
 //! and unit by unit to the same root, and to the coverage and exit terms the derived indexes gave; a credit, a reversal
 //! and a replacement then read only their own receipts, by the read tracker's record; the exit terms follow every
 //! custody command as the derived indexes' do, and an engine decoded from its encoding computes the same roots. Every
-//! unit's reads of the missing runs stay bounded (`bounds`), and a witness binds the indexes (`witness`).
+//! unit's reads of the missing runs stay bounded (`bounds`), an activation that also splits `V118`'s snapshots builds
+//! the indexes after them (`snapshots`), and a witness binds the indexes (`witness`).
 
 #[path = "custody_indexes/bounds.rs"]
 mod bounds;
 mod common;
 #[allow(dead_code)]
+#[path = "corporate_snapshots/support.rs"]
+mod corporate;
+#[allow(dead_code)]
 #[path = "deposit_reorganisation/support.rs"]
 mod reorg;
+#[path = "custody_indexes/snapshots.rs"]
+mod snapshots;
 #[allow(dead_code)]
 #[path = "staking/support.rs"]
 mod support;

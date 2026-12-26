@@ -513,11 +513,12 @@ paths = ["crates/core/src/election*", "crates/core/src/operator_bounds*", "crate
 areas = ["@member", "vault_deposits", "daily_rotation"]
 
 [[rules]]
-# Deposits, withdrawals, screened access, staking, emissions, senior notes and the state tree's proofs, which the
-# vault's scenarios prove on chain.
+# Deposits, the custody indexes, withdrawals, screened access, staking, emissions, senior notes and the state tree's
+# proofs, which the vault's scenarios prove on chain.
 paths = [
-  "crates/core/src/deposits*", "crates/core/src/withdrawal*", "crates/core/src/funds*", "crates/core/src/access*",
-  "crates/core/src/staking*", "crates/core/src/emissions*", "crates/core/src/notes*", "crates/core/src/merkle*",
+  "crates/core/src/deposits*", "crates/core/src/custody_indexes*", "crates/core/src/withdrawal*",
+  "crates/core/src/funds*", "crates/core/src/access*", "crates/core/src/staking*", "crates/core/src/emissions*",
+  "crates/core/src/notes*", "crates/core/src/merkle*",
 ]
 areas = ["@member", "vault_deposits", "sub_accounts"]
 

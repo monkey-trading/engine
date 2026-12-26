@@ -21,11 +21,12 @@
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
 //! version before `V116`, whose root commits no count; a unit of an activation's walks, `V116`'s, which writes each
-//! account's first count leaf from orders and markouts that no earlier root bounds, `V114`'s, which an activation
-//! from before `V114` runs before it, and `V119`'s, which builds the custody indexes from every receipt; and a unit
-//! that changes custody state, `V119`'s activation among them: before `V119` the exit terms read every receipt, and
-//! from it a step cannot yet show that the custody indexes' entries a custody command walks are all there are, though
-//! one that moves only a withdrawal's queue tickets and head is proven.
+//! account's first count leaf from orders and markouts that no earlier root bounds, `V114`'s, which an activation from
+//! before `V114` runs before it, and `V119`'s, which builds the custody indexes from every receipt once any `V118`
+//! snapshot split the activation also runs is done; and a unit that changes custody state, `V119`'s activation among
+//! them: before `V119` the exit terms read every receipt, and from it a step cannot yet show that the custody indexes'
+//! entries a custody command walks are all there are, though one that moves only a withdrawal's queue tickets and head
+//! is proven.
 
 mod build;
 mod classes;
@@ -332,8 +333,10 @@ impl Witness {
         let mut engine = state::sparse_engine(&self.engine, &self.given)?;
         // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the
         // ones it gives are all there are; an activation from before `V114` moves collections into leaves first, and
-        // `V119`'s builds the custody indexes from every receipt after them.
-        if engine.counts_walk.is_some() || engine.relayout.is_some() || engine.custody_build_pending() {
+        // `V119`'s builds the custody indexes from every receipt after them. `V118`'s snapshot split, which runs before
+        // the build when one activation crosses both, is proven as it is alone.
+        let building = engine.custody_build_pending() && engine.snapshot_split.is_none();
+        if engine.counts_walk.is_some() || engine.relayout.is_some() || building {
             return Err(WitnessError::Activation);
         }
         let checked = state::check(&engine, &self)?;
