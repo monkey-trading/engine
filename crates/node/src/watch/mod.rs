@@ -27,6 +27,7 @@ use tokio::time::sleep;
 use tracing::{error, info, warn};
 
 use crate::custody::{BlockRef, Observed, WatchReader};
+use crate::liveness::link::frames::KeptFrame;
 use crate::watch::chain::HeadVerdict;
 
 /// A posted head under its signer epoch: `(epoch, (seq, link))`.
@@ -37,13 +38,16 @@ pub(crate) mod availability;
 mod bucket;
 mod chain;
 mod check;
+mod client;
 mod config;
 pub use self::config::WatchConfig;
 mod evidence;
 mod following;
 mod held;
 mod judge;
+mod lines;
 mod prove;
+mod reads;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -141,6 +145,14 @@ pub(crate) struct Watcher<'a, C> {
     heads: evidence::Heads,
     /// Every signed head the stream delivers, as it arrives.
     head_rx: tokio::sync::mpsc::UnboundedReceiver<crate::log_heads::SignedHead>,
+    /// The v2 answers and frames a client handed the watcher, kept.
+    answers: evidence::Answers,
+    /// The v2 frames the stream carried at chain points, held in memory.
+    frames: evidence::Frames,
+    /// Every v2 frame at a chain point the stream delivers, as it arrives, for a watcher that proves.
+    frame_rx: Option<tokio::sync::mpsc::UnboundedReceiver<KeptFrame>>,
+    /// The client's file of v2 answers and frames, for a watcher that proves (`[prove.client]`).
+    client: Option<client::ClientFile>,
     state: StateFile,
     /// The checkpoints judged to match that this pass or the open postings still hold, so a pass over the same
     /// events asks nothing of the copy again.
@@ -287,6 +299,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         {
             follower.hold_to(ranges);
         }
+        // Only a watcher that proves asks for v2 frames, which it proves with.
+        let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
+        let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
+        let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
         let mut watcher = Self {
             availability,
             observed: Some((observed.at, observed.time)),
@@ -297,6 +313,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             following,
             heads: evidence::Heads::open(&dir.join("evidence"))?,
             head_rx,
+            answers: evidence::Answers::open(&dir.join("evidence"))?,
+            frames: evidence::Frames::default(),
+            frame_rx,
+            client,
             state,
             matched: BTreeSet::new(),
             open_postings: carried.iter().map(|posting| (*posting, judge::Seen::Carried)).collect(),
@@ -328,7 +348,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let (poll, enclave) = (self.cfg.poll_interval, self.signer);
         let range = self.cfg.custody.evm.as_ref().map_or(1, |evm| evm.max_block_range);
         let read = {
-            let Self { following, chain, scan, heads, head_rx, .. } = self;
+            let Self { following, chain, scan, heads, head_rx, frames, frame_rx, .. } = self;
             following
                 .step(enclave, poll, async {
                     let reading = async {
@@ -336,10 +356,18 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                         sleep(poll.saturating_sub(started.elapsed())).await;
                         read
                     };
-                    // Each signed head is kept as the stream delivers it, not as the newest of the poll.
+                    // Each signed head and v2 frame is kept as the stream delivers it, not as the newest of the poll.
                     let keeping = async {
-                        while let Some(head) = head_rx.recv().await {
-                            heads.keep(head);
+                        loop {
+                            tokio::select! {
+                                Some(head) = head_rx.recv() => heads.keep(head),
+                                Some(frame) = next_frame(frame_rx) => {
+                                    if let Some(signed) = prove::artefact::Signed::stream_frame(&frame) {
+                                        frames.hold(signed);
+                                    }
+                                }
+                                else => break,
+                            }
                         }
                     };
                     tokio::select! {
@@ -349,6 +377,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 })
                 .await
         };
+        // What could not be written is written at every poll, whatever the stream and the chain do.
+        self.heads.retry();
+        self.answers.retry();
         match read {
             Ok(observed) => {
                 note_readable(&mut self.unreadable);
@@ -377,50 +408,11 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     }
 }
 
-impl<C: WatchChain> Watcher<'_, C> {
-    /// Checks the ML-DSA half of the head `LogHeads` holds, once per head, when the copy does not hold its link, under
-    /// the key the copy's seals by the vault's signer verified under: a half that does not verify was signed by the
-    /// ECDSA key alone. A head whose half cannot be checked is judged as posted, its page saying so, and checked again
-    /// at the next poll.
-    pub(super) async fn check_head(&mut self, observed: &Observed) {
-        let Some((seq, link)) = observed.head else { return };
-        let head = (observed.epoch, (seq, link));
-        if self.head_checked.as_ref().is_some_and(|(checked, _)| *checked == head) {
-            return;
-        }
-        let Some(follower) = self.following.follower() else { return };
-        if follower.replica().link_at(seq).is_some_and(|held| held.link == link) {
-            return;
-        }
-        let key = follower.replica().signer_pq_key(&observed.signer).cloned();
-        match self.chain.head_verdict(observed.at, head, key.as_ref()).await {
-            Ok(verdict) => (self.head_checked, self.head_unread) = (Some((head, verdict)), None),
-            Err(e) if self.head_unread != Some(head) => {
-                warn!(seq, "the posted head's ML-DSA half could not be checked, so it is judged as posted: {e:#}");
-                self.head_unread = Some(head);
-            }
-            Err(_) => {}
-        }
-    }
-}
-
-impl<C: WatchChain> Watcher<'_, C> {
-    /// Reads what the checkpoint store keeps of each posting not yet matched or read, at most
-    /// `chain::MAX_WINDOWS_PER_POLL` a poll, at the agreed block of `observed`; a read that fails is tried at the next
-    /// poll, its posting judged only then. What a posting no longer judged had is let go.
-    pub(super) async fn read_stored(&mut self, observed: &Observed) {
-        let mut postings: BTreeSet<(u64, B256)> =
-            self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
-        postings.extend(self.open_postings.keys().copied());
-        self.stored.retain(|posting, _| postings.contains(posting));
-        let unread =
-            postings.iter().filter(|posting| !self.matched.contains(*posting) && !self.stored.contains_key(*posting));
-        for posting in unread.copied().take(chain::MAX_WINDOWS_PER_POLL).collect::<Vec<_>>() {
-            match self.chain.stored(observed.at, posting.0).await {
-                Ok(stored) => _ = self.stored.insert(posting, stored),
-                Err(e) => warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}"),
-            }
-        }
+/// The next v2 frame `frames` delivers; never, with none.
+async fn next_frame(frames: &mut Option<tokio::sync::mpsc::UnboundedReceiver<KeptFrame>>) -> Option<KeptFrame> {
+    match frames {
+        Some(frames) => frames.recv().await,
+        None => std::future::pending().await,
     }
 }
 

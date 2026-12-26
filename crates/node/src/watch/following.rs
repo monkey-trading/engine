@@ -202,6 +202,11 @@ impl Following {
         }
     }
 
+    /// Every v2 frame at a chain point the stream carries from the next stint on, which `version=2` has it carry.
+    pub(super) fn frames(&self) -> tokio::sync::mpsc::UnboundedReceiver<crate::liveness::link::frames::KeptFrame> {
+        self.link.deliver_frames()
+    }
+
     /// Every signed head the stream carries from here on, whole and in order, as `open` hands them out.
     #[cfg(test)]
     pub(super) fn heads(&self) -> tokio::sync::mpsc::UnboundedReceiver<SignedHead> {

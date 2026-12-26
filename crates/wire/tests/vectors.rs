@@ -14,6 +14,9 @@ use serde::Deserialize;
 
 const VECTORS: &str = include_str!("vectors.json");
 
+#[path = "vectors/v2.rs"]
+mod v2;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
@@ -28,6 +31,12 @@ struct Vectors {
     pq_public_key: String,
     responses: Vec<ResponseVector>,
     connections: Vec<ConnectionVector>,
+    /// The v2 answers and connections, which name their history (`v2`); absent only before `write_the_v2_vectors`
+    /// first writes them, when the replay fails.
+    #[serde(default)]
+    responses_v2: Vec<v2::ResponseVectorV2>,
+    #[serde(default)]
+    connections_v2: Vec<v2::ConnectionVectorV2>,
 }
 
 #[derive(Deserialize)]
@@ -329,7 +338,8 @@ fn kind(error: Error) -> String {
     match error {
         Error::MalformedSignature => "malformed_signature",
         Error::WrongSigner => "wrong_signer",
-        Error::UnsupportedVersion(_) => "unsupported_version",
+        Error::UnsupportedVersion { .. } => "unsupported_version",
+        Error::FrameHead => "frame_head",
         Error::OutOfSequence { .. } => "out_of_sequence",
         Error::ConnectionFailed => "connection_failed",
         Error::MissingPqSignature => "missing_pq_signature",

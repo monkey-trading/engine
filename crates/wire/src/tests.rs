@@ -91,6 +91,7 @@ fn a_received_response_needs_its_ml_dsa_header() {
         seq: Some(&seq),
         challenge: None,
         body,
+        ..Received::default()
     };
     let verified = VerifiedResponse { status: 409, time_ms: 1_792_540_800_000, head_seq: 42 };
     let check = |signer: &Signer, pq_signature| {

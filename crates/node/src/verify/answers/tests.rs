@@ -17,7 +17,8 @@ fn a_saved_response_verifies_with_header_names_in_any_case_after_an_informationa
     let headers = format!("HTTP/1.1 100 Continue\r\n\r\n{}", saved_headers("HTTP/1.1 409 Conflict", 409, BODY));
     let headers = headers.replace("x-engine-", "X-ENGINE-");
     let verified = verify_saved_response(&expected(), &order(ORDER), &headers, BODY).unwrap();
-    assert_eq!(verified, VerifiedResponse { status: 409, time_ms: 1_793_145_600_000, head_seq: 77 });
+    let response = VerifiedResponse { status: 409, time_ms: 1_793_145_600_000, head_seq: 77 };
+    assert_eq!(verified, VerifiedAnswer { response, head: None });
     // An HTTP/2 status line carries no reason phrase.
     let http2 = saved_headers("HTTP/2 409", 409, BODY);
     assert!(verify_saved_response(&expected(), &order(ORDER), &http2, BODY).is_ok());
@@ -88,7 +89,7 @@ fn a_saved_connection_verifies_and_a_removed_garbled_or_misattributed_frame_fail
     let frames = saved_frames(4, |n| n == 0 || n == 3).join("\n");
     let verify =
         |expected: &Expected, stream: &str, text: &str| verify_saved_frames(expected, stream, text, None, 1_000);
-    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None, head: None };
     assert_eq!(verify(&expected(), STREAM, &frames).unwrap(), confirmed);
 
     let mut gap: Vec<&str> = frames.lines().collect();
@@ -114,7 +115,7 @@ fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_
     let unpointed = saved_frames(4, |n| n == 0).join("\n");
     let verify = |text: &str, arrivals: Option<&[u64]>| verify_saved_frames(&expected(), STREAM, text, arrivals, 1_000);
     // A connection that ends after its last point leaves the frames since unconfirmed.
-    let tail = VerifiedFrames { count: 4, confirmed: Some(0), unconfirmed: Some((1, 3)) };
+    let tail = VerifiedFrames { count: 4, confirmed: Some(0), unconfirmed: Some((1, 3)), head: None };
     assert_eq!(verify(&unpointed, Some(&[0, 100, 200, 3_100])).unwrap(), tail);
     let (signer, key) = (EnclaveKey::test_key().address_hex(), hex::encode(test_pq_key().key_id()));
     assert_eq!(
@@ -132,7 +133,7 @@ fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_
     let pq = EnclaveKey::test_key().sign_pq(last_digest(&unpointed)).unwrap();
     let point = serde_json::json!({ "type": "point", "n": 3, "pq": pq });
     let halted = format!("{unpointed}\n{point}");
-    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None, head: None };
     assert_eq!(verify(&halted, Some(&[0, 100, 200, 3_100, 3_100])).unwrap(), confirmed);
 
     // A point by another key fails at once.
@@ -212,6 +213,7 @@ fn expected() -> Expected {
         chain_id: cfg.custody.chain_id,
         vault: cfg.custody.vault.parse().unwrap(),
         challenge: CHALLENGE,
+        version: 1,
     }
 }
 
@@ -262,7 +264,7 @@ fn saved_frames(count: u64, point: impl Fn(u64) -> bool) -> Vec<String> {
             let (time, msg) = (1_793_145_600_000 + n, format!(r#"{{"type":"heartbeat","head":"{n}:0"}}"#));
             let signed = signing().sign_frame(&connection, &previous, (n, time), &msg, point(n)).unwrap();
             previous = signed.digest;
-            let frame = SignedFrame { v: FRAME_VERSION, n, time, msg, sig: signed.sig, pq: signed.pq };
+            let frame = SignedFrame { v: FRAME_VERSION, n, time, head: None, msg, sig: signed.sig, pq: signed.pq };
             serde_json::to_string(&frame).unwrap()
         })
         .collect()

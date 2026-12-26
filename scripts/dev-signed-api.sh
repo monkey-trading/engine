@@ -15,9 +15,15 @@
 #   4. a live signed stream on the quiet log gets a verifying heartbeat, a chain point, at least every
 #      interval; the same heartbeats with their points removed after the first fail at the first that
 #      arrives more than the interval and 2 s after the oldest unconfirmed one, and with one point
-#      swapped from another heartbeat fail at that heartbeat at once.
+#      swapped from another heartbeat fail at that heartbeat at once;
+#   5. with `X-Engine-Version: 2`, GET /v1/markets names its history (signer epoch, turn, position, a log
+#      head at or before X-Engine-Seq and its prefix) and verifies with `--answer-version 2`, but not as a
+#      v1 answer, nor with its prefix altered, and a v1 answer fails as a v2 one;
+#   6. a v2 signed stream (`version=2`) of 20 frames, each naming its history, verifies with
+#      `--answer-version 2`, and fails as a v1 connection and with one frame's head altered.
 # Passes with `PASS: responses verify with both signatures and frames with their chain points; tampering,
-# replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail`.
+# replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail; v2 answers and
+# frames name their history and verify only as v2`.
 #
 # Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
 # 18280 and 19564.
@@ -292,9 +298,68 @@ fi
 grep -q "line 3" <<< "$out" && grep -q "the ML-DSA signature is not the attested key's" <<< "$out" \
   || fail "unexpected refusal: $out"
 
+step "a v2 answer names its history and verifies only as a v2 answer"
+v2="$(challenge)"
+curl -sfk -D "$work/v2.headers" -o "$work/v2.body" -H "X-Engine-Challenge: $v2" -H "X-Engine-Version: 2" \
+  "$api/v1/markets" || fail "GET /v1/markets as v2 failed"
+header() { grep -i "^$1:" "$2" | cut -d' ' -f2 | tr -d '\r\n'; }
+[[ "$(header x-engine-version "$work/v2.headers")" == 2 ]] || fail "the v2 answer does not say v2"
+head_seq="$(header x-engine-history-seq "$work/v2.headers")"
+stored="$(header x-engine-seq "$work/v2.headers")"
+[[ "$head_seq" =~ ^[0-9]+$ ]] && (( head_seq <= stored )) || fail "the head named, $head_seq, is not at or before $stored"
+[[ "$(header x-engine-prefix "$work/v2.headers")" =~ ^0x[0-9a-f]{64}$ ]] || fail "no prefix on the v2 answer"
+"$engine" verify-response "${hybrid[@]}" --answer-version 2 --challenge "$v2" --path /v1/markets \
+  --headers "$work/v2.headers" --body "$work/v2.body" > "$work/v2.verified" || fail "the v2 answer did not verify"
+grep -q ", naming signer epoch [0-9]*, turn 0 position 0, prefix 0x[0-9a-f]* at seq $head_seq, inner 0x[0-9a-f]*$" \
+  "$work/v2.verified" \
+  || fail "unexpected v2 verdict: $(cat "$work/v2.verified")"
+python3 -I - "$work/v2.headers" "$work/v2.headers.altered" <<'PY'
+import sys
+
+# newline="" keeps each header line's \r\n, as curl -D saved it.
+headers = open(sys.argv[1], newline="").read()
+start = headers.lower().index("x-engine-prefix: 0x") + len("x-engine-prefix: 0x")
+open(sys.argv[2], "w", newline="").write(headers[:start] + ("e" if headers[start] == "f" else "f") + headers[start + 1:])
+PY
+for case in "1:$work/v2.headers:not the attested key's" "2:$work/v2.headers.altered:not the attested key's" \
+  "2:$work/headers:no x-engine-epoch: the response is unsigned"; do
+  IFS=: read -r version headers expected <<< "$case"
+  body="$work/v2.body" && [[ "$headers" == "$work/headers" ]] && body="$work/body"
+  if out="$("$engine" verify-response "${hybrid[@]}" --answer-version "$version" --challenge \
+    "$( [[ "$headers" == "$work/headers" ]] && echo "$sent" || echo "$v2" )" --path /v1/markets \
+    --headers "$headers" --body "$body" 2>&1)"; then
+    fail "$headers verified as a version $version answer"
+  fi
+  grep -q "$expected" <<< "$out" || fail "unexpected refusal of $headers as version $version: $out"
+done
+
+step "a v2 signed stream names its history on every frame and verifies only as v2"
+v2_streamed="$(challenge)"
+v2_from_start="/v1/stream?from=0&signed=1&version=2&challenge=$v2_streamed"
+capture "$v2_from_start" 20 "$work/v2.frames" "$work/v2.frame-arrivals" || fail "the v2 stream could not be read"
+jq -se 'all(.[]; .v == 3 and (.head.prefix | test("^0x[0-9a-f]{64}$")))' "$work/v2.frames" > /dev/null \
+  || fail "a v2 frame names no history"
+"$engine" verify-frames "${hybrid[@]}" --answer-version 2 --challenge "$v2_streamed" --path "$v2_from_start" \
+  --frames "$work/v2.frames" --arrivals "$work/v2.frame-arrivals" --heartbeat-interval-ms 1000 \
+  > "$work/v2.frames.verified" || fail "the v2 stream did not verify"
+grep -q "; the last names signer epoch" "$work/v2.frames.verified" \
+  || fail "unexpected v2 frames verdict: $(cat "$work/v2.frames.verified")"
+if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$v2_streamed" --path "$v2_from_start" \
+  --frames "$work/v2.frames" 2>&1)"; then
+  fail "v2 frames verified as a v1 connection"
+fi
+grep -q "line 1" <<< "$out" && grep -q "frame version 3 is not 2" <<< "$out" \
+  || fail "unexpected refusal of v2 frames as v1: $out"
+jq -c 'if .n == 4 then .head.seq += 1 else . end' "$work/v2.frames" > "$work/v2.frames.altered"
+if out="$("$engine" verify-frames "${hybrid[@]}" --answer-version 2 --challenge "$v2_streamed" \
+  --path "$v2_from_start" --frames "$work/v2.frames.altered" 2>&1)"; then
+  fail "a v2 frame with its head altered verified"
+fi
+grep -q "line 5" <<< "$out" && grep -q "not the attested key's" <<< "$out" || fail "unexpected refusal: $out"
+
 step "stop the node"
 kill -TERM "$node_pid"
 wait "$node_pid" || fail "node exited with an error"
 node_pid=""
 
-echo "PASS: responses verify with both signatures and frames with their chain points; tampering, replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail"
+echo "PASS: responses verify with both signatures and frames with their chain points; tampering, replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail; v2 answers and frames name their history and verify only as v2"

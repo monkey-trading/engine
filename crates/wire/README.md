@@ -51,6 +51,10 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `PQ_POINT_INTERVAL_MS`, `PQ_POINT_FRAMES`, `PQ_POINT_BYTES` | How often a server places chain points on message frames. |
 | `Connection` | The challenge and opening request that every frame on a connection is bound to. |
 | `parse_challenge` | Accepts a challenge of exactly 64 hexadecimal characters, as the server does. |
+| `Head` | The history that a version 2 answer or frame names. It holds the signer epoch, the turn and position that the enclave holds, and a log head's sequence number and cumulative command prefix. |
+| `response_digest_v2`, `frame_digest_v2` | The version 2 digests, under the tags `engine.response.v2` and `engine.frame.v2`. Each covers the chain id, the vault and the head's fields, then a hash of what the version 1 digest covers besides the deployment. |
+| `verify_received_v2` | Checks a version 2 answer, which a client asks for with `X-Engine-Version: 2`. It rejects an answer without the head's headers, so a server cannot answer such a client in version 1. It returns the answer's `inner` hash, which a fault proof takes beside the head. |
+| `FrameVerifier::new_v2` | A verifier for a connection opened with `version=2`. It takes only `v: 3` frames that name a `head`. `inner` gives the last frame's inner hash, which a fault proof takes beside the head. |
 
 `FrameVerifier` fails the connection in these cases:
 
@@ -121,7 +125,8 @@ The [API reference](../../docs/api.md) gives the rest of what a client does with
 | `frames` | The stream frames' digest and envelope, chain points and `FrameVerifier` |
 | `hybrid` | The hybrid rule, and `Signer` and `PqPublicKey` |
 | `pq_blob` | The ML-DSA-65 key blob that the on-chain verifier reads |
-| `tests/` | The known-answer vectors in `vectors.json` and the test that replays them, and the ML-DSA-65 known-answer tests |
+| `history` | The version 2 head, its digests and the check of a version 2 answer |
+| `tests/` | The known-answer vectors in `vectors.json` and the test that replays them, and the ML-DSA-65 known-answer tests. `vectors/v2.rs` makes the version 2 vectors again from the file's keys. |
 
 ## Testing
 

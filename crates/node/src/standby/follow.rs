@@ -35,6 +35,7 @@ struct Heartbeat {
 use super::chain::{Chain, Step};
 use super::operator::Followed;
 use crate::liveness::link::Copy;
+use crate::liveness::link::frames::KeptFrame;
 use crate::log::{LogEntry, LogWriter, Offset};
 use crate::log_heads::{Head, SignedHead};
 use crate::sequencer::replay::LiveReplay;
@@ -105,8 +106,14 @@ pub(super) async fn follow_until(
     }
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill(&mut challenge);
-    let path_and_query =
-        format!("/v1/stream?signed=1&heads=1&challenge={}&from={}", hex::encode(challenge), copied.resume_seq());
+    // A link whose reader keeps v2 frames as evidence has the stream carry them, each naming its history.
+    let v2 = link.is_some_and(Copy::wants_frames);
+    let version = if v2 { "&version=2" } else { "" };
+    let path_and_query = format!(
+        "/v1/stream?signed=1&heads=1{version}&challenge={}&from={}",
+        hex::encode(challenge),
+        copied.resume_seq()
+    );
     let url = stream_url(&followed.origin, &path_and_query)?;
     let connector = tokio_tungstenite::Connector::Rustls(tls(followed.danger_accept_invalid_certs)?);
     let connect = tokio_tungstenite::connect_async_tls_with_config(
@@ -143,19 +150,22 @@ pub(super) async fn follow_until(
             let body = response.body().as_deref().map(String::from_utf8_lossy).unwrap_or_default();
             match body.contains("public archive") {
                 true => return Err(super::catch_up::BeforeServed(body.into_owned()).into()),
-                false => anyhow::bail!("connecting to {url}: the operator refused the stream: {body}"),
+                false => {
+                    if let Some(link) = link.filter(|_| v2) {
+                        link.pause_frames("the operator refused a version 2 stream");
+                    }
+                    anyhow::bail!("connecting to {url}: the operator refused the stream: {body}")
+                }
             }
         }
         Err(e) => return Err(e).with_context(|| format!("connecting to {url}")),
     };
     anyhow::ensure!(signer.address() == followed.enclave.0, "the frames' identity is not the followed enclave");
     // Whatever the operator's heartbeat interval, it is at most the longest a server may run.
-    let mut verifier = engine_wire::FrameVerifier::new(
-        signer.clone(),
-        engine_wire::Deployment { chain_id: cfg.chain_id(), vault: cfg.vault()?.0 },
-        engine_wire::Connection::new(challenge, &path_and_query),
-        MAX_HEARTBEAT_INTERVAL_MS,
-    );
+    let connection = engine_wire::Connection::new(challenge, &path_and_query);
+    let new = if v2 { engine_wire::FrameVerifier::new_v2 } else { engine_wire::FrameVerifier::new };
+    let deployment = engine_wire::Deployment { chain_id: cfg.chain_id(), vault: cfg.vault()?.0 };
+    let mut verifier = new(signer.clone(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     // The verifier's clock: milliseconds since the connection opened, on the monotonic clock.
     let opened = Instant::now();
     let elapsed = move || u64::try_from(opened.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -167,10 +177,14 @@ pub(super) async fn follow_until(
     let mut appended: Option<(Head, Option<AccountId>)> = None;
     // Every exit path syncs: a later stint resumes the stream from the copy's last command, so an
     // unwritten append would be skipped forever.
+    // A connection the host holds open but feeds nothing must not read as a working stint: no
+    // frame, no evidence of anything. A bare head or point counts as one; `signed` counts only the
+    // frames that verified, which a v2 stream that cannot name its history never sends, and `open`
+    // says the stream was still open when the stint's time ran out, as through a trusted-time halt.
+    let (mut frames, mut signed, mut open) = (0usize, 0usize, false);
+    // The last v2 frame verified, by its place, while no chain point has signed it on both halves.
+    let mut unpointed: Option<(u64, KeptFrame)> = None;
     let followed = async {
-        // A connection the host holds open but feeds nothing must not read as a working stint: no
-        // frame, no evidence of anything.
-        let mut frames = 0usize;
         // The copy is synced at most every `SYNC_EVERY` once it took entries, or once the stream stays
         // quiet for `QUIET` after one, never an entry at a time: a sync costs milliseconds, which
         // would cap how fast the copy takes the stream. With a member link its durable head is
@@ -193,7 +207,10 @@ pub(super) async fn follow_until(
             let frame = {
                 // `next` is cancellation-safe: a quiet stream's sync drops it with nothing read.
                 let message = tokio::select! {
-                    () = &mut deadline => break,
+                    () = &mut deadline => {
+                        open = true;
+                        break;
+                    }
                     _ = deadlines.tick() => {
                         verifier.check(elapsed()).context("a stream frame failed verification")?;
                         continue;
@@ -219,7 +236,12 @@ pub(super) async fn follow_until(
                 // A bare chain point, as the operator's trusted time halts its frames or before a long
                 // message, confirms the frames before it.
                 if text.starts_with(r#"{"type":"point""#) {
-                    verifier.confirm_text(&text, elapsed()).context("a stream frame failed verification")?;
+                    let point =
+                        verifier.confirm_text(&text, elapsed()).context("a stream frame failed verification")?;
+                    // Its ML-DSA half signs the last frame's digest, so with that frame's ECDSA half it is evidence.
+                    if let (Some(link), Some(frame)) = (link, unpointed.take().filter(|(n, _)| *n == point.n)) {
+                        link.frame(KeptFrame { pq: point.pq, ..frame.1 });
+                    }
                     frames += 1;
                     continue;
                 }
@@ -232,7 +254,20 @@ pub(super) async fn follow_until(
                     }
                     continue;
                 }
-                verifier.verify_text(&text, elapsed()).context("a stream frame failed verification")?
+                let frame = verifier.verify_text(&text, elapsed()).context("a stream frame failed verification")?;
+                signed += 1;
+                // A chain point's frame, which carries both halves, is evidence of the history it names; a frame
+                // between chain points becomes evidence once a bare point over it brings its ML-DSA half.
+                unpointed = None;
+                if let (Some(link), Some(head), Some(inner)) = (link, frame.head, verifier.inner()) {
+                    let kept =
+                        KeptFrame { head, inner, sig: frame.sig.clone(), pq: frame.pq.clone().unwrap_or_default() };
+                    match frame.pq {
+                        Some(_) => link.frame(kept),
+                        None => unpointed = Some((frame.n, kept)),
+                    }
+                }
+                frame
             };
             frames += 1;
             let value: serde_json::Value = serde_json::from_str(&frame.msg).context("a stream message is not JSON")?;
@@ -278,6 +313,11 @@ pub(super) async fn follow_until(
         anyhow::Ok(copied.head())
     }
     .await;
+    // A v2 stream that ended having given no frame, however it ended, as an operator with no history to name sends a
+    // bare head at most before it drops the stream.
+    if let Some(link) = link.filter(|_| v2 && signed == 0 && !open) {
+        link.pause_frames("a version 2 stream delivered no frame");
+    }
     writer.sync().context("syncing the copy")?;
     if let Some(link) = link {
         durable(link, appended);

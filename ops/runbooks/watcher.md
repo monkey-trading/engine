@@ -166,18 +166,32 @@ The watcher holds these signed records:
 - the newest log head that `LogHeads` holds, read the same way;
 - the signed heads that the operator's stream carried. These are kept in
   `<data_dir>/evidence/heads.jsonl`, with each posted head that has the form the stream carries;
-- the checkpoint entries and command seals in its copy of the log.
+- the checkpoint entries and command seals in its copy of the log;
+- the version 2 answers and frames that clients hand it, some of them kept in
+  `<data_dir>/evidence/answers.jsonl` and the rest held in memory, as
+  [Take answers from clients](#take-answers-from-clients) describes;
+- the version 2 frames that its stream carried at chain points, held in memory only.
+
+A version 2 answer or frame names the history it comes from: the signer epoch, the turn, and a log
+head's `seq` and command prefix. A watcher that proves opens its stream with `version=2`, so each
+frame names one. It holds one frame for each history that the frames name at a `seq`, the latest
+4,096 of them. That covers more than an hour of chain points.
+
+A trading server on an earlier release refuses a `version=2` stream. One that names no history yet,
+as after a restart before its start check, closes the stream before its first frame. The watcher
+then follows on version 1 for ten minutes, and asks for version 2 again after that.
 
 Two records conflict when they share a signer epoch and a sequence number, `seq`, but name a
 different state root, command prefix or seal link. The watcher compares the records it holds at
 each `seq` that a page names, such as `watch_root_mismatch`. It also compares the records at the
-`seq` of each signed head it keeps. It compares them with each other at once, and with its copy of
-the log once the copy has reached that `seq`.
+`seq` of each signed head, answer and frame it keeps or holds. It compares them with each other at
+once, and with its copy of the log once the copy has reached that `seq`.
 
-A command seal carries an ECDSA signature alone. Every other record carries both an ECDSA
-signature and an ML-DSA-65 signature. Only a pair in which both records carry both signatures can
-pay a reward, so the watcher prefers such a pair. A pair that holds a seal still strikes the epoch,
-and it can pause withdrawals, so the watcher submits it when it has nothing better.
+A command seal, and a frame between chain points, carries an ECDSA signature alone. Every other
+record carries both an ECDSA signature and an ML-DSA-65 signature. Only a pair in which both
+records carry both signatures can pay a reward, so the watcher prefers such a pair. A pair that
+holds a seal, or a frame between chain points, still strikes the epoch, and it can pause
+withdrawals. The watcher submits such a pair when it has nothing better.
 
 The watcher reads a posted checkpoint's or log head's signed form from the input of the transaction
 that posted it. It takes that form only when both signatures verify as `FaultProof` verifies them.
@@ -212,7 +226,9 @@ If a reorganisation of the chain undoes the strike or its claim, the watcher com
 again. It passes over a pair that an earlier proof leaves nothing to do only once that proof is
 final.
 
-A pair that holds a seal pays nothing, so the watcher sends its strike at once, with no commitment.
+A pair that holds an artefact signed with ECDSA alone, a seal or a frame between chain points, pays
+nothing. The watcher sends its strike at once, with no commitment.
+
 Before it sends a strike, the watcher simulates it. It does not send a strike that would revert. It
 tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. An epoch
 that an earlier proof has struck is proven again only by a pair that can claim a reward that no
@@ -258,7 +274,7 @@ reward stays in the contract until someone settles it, so a failed settlement do
 
 A proof pays nothing in these cases:
 
-- the pair holds a command seal, or neither record names a turn;
+- the pair holds a command seal or a frame between chain points, or neither record names a turn;
 - the records name no member that held a turn while that signing key was the vault's signer;
 - the member has no self-bond. The first operator is installed with none;
 - the member's self-bond could not be slashed;
@@ -318,6 +334,59 @@ A proof pays nothing in these cases:
 Keep `<data_dir>/proofs.json` across restarts, with the rest of the data directory. The file names
 the account that signed the transactions it keeps. While it keeps any, the watcher refuses to start
 with another key file, because it cannot tell whether that account's transactions will land.
+
+### Take answers from clients
+
+A client that keeps the version 2 answers and frames it received can hand them to a watcher that
+proves. The watcher then proves with them as it does with its own records.
+
+1. Add a `[prove.client]` section to the config, naming the file that clients append to:
+
+   ```toml
+   [prove.client]
+   answers = "/var/lib/engine-watch/client-answers.jsonl"
+   ```
+
+2. Have each client append one line to the file for each answer or frame. Each line is JSON with
+   these fields:
+
+   - `kind`, `answer` or `frame`;
+   - `epoch`, `turn`, `position`, `seq` and `prefix`, the history it names, the prefix in hex;
+   - `inner`, the hash of the rest of it, in hex. `engine verify-response` and `verify-frames`
+     print it with `--answer-version 2`, and the browser verifier returns it;
+   - `signature`, its ECDSA signature in hex;
+   - `pq_signature`, its ML-DSA-65 signature in hex, which a frame between chain points does not
+     have. The answer or frame carries it in base64, so decode it and write it as `0x` and hex.
+
+3. Restart the watcher. It logs `the watcher reads clients' answers`, with the file's path.
+
+At each poll, the watcher checks up to 16 new lines that parse. It reads at most 1,024 lines and
+4 MiB of the file in all. It keeps a line only when the signatures it carries verify, as
+`FaultProof` verifies them, under the vault's signing key for that epoch. It warns of a line that
+does not parse, is longer than 64 KiB or does not verify, and passes it over.
+
+The watcher holds a line in memory, with the stream's frames, when the line names the history that
+its copy of the log holds at that `seq`. The watcher writes a held line to `answers.jsonl` only at a
+poll that finds another history at that `seq`. A restart before then loses the line.
+
+The watcher writes every other line to `answers.jsonl` at once. That includes a line that names
+another history, and a line at a `seq` past the copy's tip or too far behind it to compare. When a
+line conflicts with a line or frame held in memory, the watcher writes the held one first, then the
+line, before it reads on.
+
+Once the watcher holds 4,096 client answers, it passes over a line that is older than all of them.
+A line is older when it names an earlier signer epoch, or the same epoch and a lower `seq`.
+
+The watcher reads a line again at the next poll when it cannot check the line yet:
+
+- the providers disagree;
+- the vault has begun the line's signer epoch at the latest block, but not yet at a finalized block.
+
+A line that names an epoch the vault has not begun does not verify, and is passed over. A line
+whose answer the watcher could not write yet is read again too.
+
+The watcher keeps how far it has read the file in `<data_dir>/client.json`, so a restart reads on
+from there. Clients only append to the file. To start again from an empty file, name a new one.
 
 ## The operator's watcher
 
@@ -622,9 +691,9 @@ head by hand with `engine replay --log $OPERATOR`.
 
 ### `watch_evidence_failed`
 
-Warning. A signed head that the stream carried could not be written to
-`<data_dir>/evidence/heads.jsonl`. It stays queued and is written at the next poll, and the alert
-resolves when it is.
+Warning. A signed head, or a version 2 answer or frame, could not be written to
+`<data_dir>/evidence/heads.jsonl` or `answers.jsonl`. It stays queued and is written at the next
+poll, and the alert resolves when it is.
 
 A write may fail part way and not be able to be cut back. It then leaves a partial line. The partial
 line is kept as a line of its own, and no head is written onto it. Check the data volume's free
@@ -716,7 +785,8 @@ This watcher is the first of the paid watchers' parts. It does not:
 
 - challenge false inputs, false prices or a false state root over the true history on chain;
 - recompute prices from public sources, or check the counters of the mirrored events;
-- hold a signed answer or stream frame as evidence, only the signed heads;
+- prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
+- hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;
 - check a head that the copy has passed by more than 65,536 commands, which it no longer retains.
 

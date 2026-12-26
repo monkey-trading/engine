@@ -79,6 +79,8 @@ pub(super) struct Release {
     /// thread may finish an earlier batch after a later one is staged, so the link at finish is not this
     /// batch's. With the journal, the last command a clean seal names (`released_head`).
     head: Option<crate::liveness::Released>,
+    /// The history a v2 answer or frame names at `head`.
+    history: Option<engine_wire::Head>,
     outbox: Vec<Arc<StreamMsg>>,
     marks: Vec<Report>,
     house: Option<(Vec<oneshot::Sender<HouseState>>, HouseState)>,
@@ -323,6 +325,7 @@ impl Sequencer {
             staged: _,
             charge: _,
             head,
+            history,
             outbox,
             marks,
             house,
@@ -341,6 +344,9 @@ impl Sequencer {
                 publisher.tx.send_replace(released.head);
             }
             publisher.released.send_if_modified(|was| std::mem::replace(was, released) != released);
+        }
+        if history.is_some() {
+            self.history.send_if_modified(|was| std::mem::replace(was, history) != history);
         }
         self.run_after(after)?;
         if let Some(schedule) = schedule {

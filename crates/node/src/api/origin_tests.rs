@@ -65,8 +65,9 @@ async fn a_read_from_a_listed_origin_carries_that_origin_and_vary() {
     let response = send(&app, Method::GET, "/v1/health", Some(LISTED), "").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(header(&response, ACCESS_CONTROL_ALLOW_ORIGIN), Some(LISTED));
-    let exposed =
-        "Retry-After, x-engine-signature, x-engine-signature-pq, x-engine-time, x-engine-seq, x-engine-challenge";
+    let exposed = "Retry-After, x-engine-signature, x-engine-signature-pq, x-engine-time, x-engine-seq, \
+        x-engine-challenge, x-engine-version, x-engine-epoch, x-engine-turn, x-engine-position, x-engine-history-seq, \
+        x-engine-prefix";
     assert_eq!(header(&response, ACCESS_CONTROL_EXPOSE_HEADERS), Some(exposed));
     assert_eq!(header(&response, VARY), Some("Origin"));
     assert!(response.headers().get("access-control-allow-credentials").is_none());
@@ -101,7 +102,10 @@ async fn a_preflight_from_a_listed_origin_answers_204_and_others_get_no_grant() 
         assert_eq!(response.status(), StatusCode::NO_CONTENT, "{path}");
         assert_eq!(header(&response, ACCESS_CONTROL_ALLOW_ORIGIN), Some(LISTED));
         assert_eq!(header(&response, ACCESS_CONTROL_ALLOW_METHODS), Some("GET, POST, DELETE, OPTIONS"));
-        assert_eq!(header(&response, ACCESS_CONTROL_ALLOW_HEADERS), Some("Content-Type, X-Engine-Challenge"));
+        assert_eq!(
+            header(&response, ACCESS_CONTROL_ALLOW_HEADERS),
+            Some("Content-Type, X-Engine-Challenge, X-Engine-Version")
+        );
         assert_eq!(header(&response, ACCESS_CONTROL_MAX_AGE), Some("600"));
         assert_eq!(header(&response, VARY), Some("Origin"));
     }

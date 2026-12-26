@@ -1,9 +1,11 @@
-//! What a poll proves: the artefacts the watcher holds at each seq a page or a kept head names, gathered by signer
-//! epoch and seq for the prover to judge. A posted checkpoint that differs from the copy is taken in its signed form,
-//! with the copy's checkpoint entry and seal at its seq and the heads kept there; so is a head `LogHeads` holds that
-//! the copy does not. Each head kept, those read at a start included, is judged at once against the others at its seq
-//! and the postings read there, and, where the copy holds another link or a checkpoint entry there, against the copy. A
-//! seq stays scheduled until the prover is done with it and the copy has read past it.
+//! What a poll proves: the artefacts the watcher holds at each seq a page, a kept head or a kept v2 answer or frame
+//! names, gathered by signer epoch and seq for the prover to judge. A client's v2 answers and frames are taken as
+//! `intake` says, a few a poll, and the stream's chain points are held in memory as they arrive; what memory holds at a
+//! seq is kept once an artefact there names another history. A posted checkpoint that differs from the copy is taken in
+//! its signed form, with the copy's checkpoint entry and seal at its seq and the heads kept there; so is a head
+//! `LogHeads` holds that the copy does not. Each head kept, those read at a start included, is judged at once against
+//! the others at its seq and the postings read there, and, where the copy holds another link or a checkpoint entry
+//! there, against the copy. A seq stays scheduled until the prover is done with it and the copy has read past it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +23,7 @@ use crate::watch::chain::{Scan, WatchChain};
 use crate::watch::check::Judged;
 use crate::watch::judge::Open;
 use crate::watch::prove::Prover;
-use crate::watch::prove::artefact::{Signed, Source};
+use crate::watch::prove::artefact::{Signed, Source, pairs};
 use crate::watch::prove::posted::{self, Place};
 use crate::watch::prove::search::Search;
 use crate::watch::prove::state::Locator;
@@ -47,17 +49,27 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// Error cases:
     /// - the proofs' progress cannot be kept
     pub(in crate::watch) async fn prove(&mut self, observed: &Observed) -> anyhow::Result<()> {
-        let Self { prover, chain, heads, following, open, scan, cfg, stored, .. } = self;
-        let fresh = heads.take_fresh();
+        let Self { prover, chain, heads, answers, frames, client, following, open, scan, cfg, stored, .. } = self;
+        let fresh = [heads.take_fresh(), answers.take_fresh(), frames.take_fresh()];
         let Some(prover) = prover.as_mut() else { return Ok(()) };
-        prover.wait_for(fresh);
+        for fresh in fresh {
+            prover.wait_for(fresh);
+        }
         prover.evict_stale(chain, observed).await;
+        let follower: Option<&Follower> = following.follower().map(|follower| &*follower);
+        // The client's file is read on only once what it gave is written, so its place never passes an answer a
+        // restart would lose.
+        if let Some(client) = client.as_mut().filter(|_| !answers.writing()) {
+            let stores = (&mut *answers, &mut *frames, &*heads);
+            prover.take_client_lines((chain, observed), client, stores, follower).await;
+            prover.wait_for(answers.take_fresh());
+            prover.wait_for(frames.take_fresh());
+        }
         prover.check_balance(chain, observed).await;
         if let Some(v2) = prover.keep_posted_head(chain, observed).await {
             heads.keep(v2);
             prover.wait_for(heads.take_fresh());
         }
-        let follower: Option<&Follower> = following.follower().map(|follower| &*follower);
         // Whether the copy has read past `seq`, so that a checkpoint entry there is in it.
         let passed =
             |seq: u64| follower.and_then(|follower| follower.replica().last_seq()).is_some_and(|tip| tip > seq);
@@ -85,7 +97,10 @@ impl<C: WatchChain> Watcher<'_, C> {
         // A kept head is judged against the others at its seq at once, as two heads need no commands to conflict, and
         // against the copy once the copy holds another history there.
         for (epoch, seq) in prover.waiting.clone() {
-            if follower.is_some_and(|follower| differs_from_copy(follower, heads.at(epoch, seq), seq)) {
+            let named = heads.at(epoch, seq).iter().map(|head| head.head.head.link);
+            let v2 = answers.at(epoch, seq).iter().chain(frames.at(epoch, seq));
+            let named: Vec<B256> = named.chain(v2.filter_map(|signed| signed.prefix)).collect();
+            if follower.is_some_and(|follower| differs_from_copy(follower, &named, seq)) {
                 against_copy.insert((epoch, seq));
             }
             let held = at.entry((epoch, seq)).or_default();
@@ -107,6 +122,7 @@ impl<C: WatchChain> Watcher<'_, C> {
         let copy_dir = cfg.data_dir.join("copy");
         for ((epoch, seq), mut artefacts) in at {
             artefacts.extend(heads.at(epoch, seq).iter().filter_map(|head| Signed::head_v2(head, Source::Kept).ok()));
+            artefacts.extend(answers.at(epoch, seq).iter().chain(frames.at(epoch, seq)).cloned());
             artefacts.extend(prover.held_at(epoch, seq));
             artefacts.extend(prover.aside_at(epoch, seq));
             // A read of the copy that failed leaves the seq scheduled, as its records there are judged once read.
@@ -117,8 +133,15 @@ impl<C: WatchChain> Watcher<'_, C> {
                     None => read = false,
                 }
             }
+            let artefacts = unique(artefacts);
+            // What is held in memory alone at a seq where two histories meet is evidence of the conflict, and is kept.
+            if pairs(&artefacts).next().is_some() {
+                for held in frames.at(epoch, seq) {
+                    answers.keep(held.clone());
+                }
+            }
             // The seq stays scheduled until the copy has read past it, so the copy's records there are judged too.
-            if prover.consider(chain, observed, (epoch, seq), &unique(artefacts)).await? && passed(seq) && read {
+            if prover.consider(chain, observed, (epoch, seq), &artefacts).await? && passed(seq) && read {
                 prover.waiting.remove(&(epoch, seq));
             }
         }
@@ -274,7 +297,7 @@ impl Prover {
     }
 
     /// The posted checkpoints and heads held of signer epoch `epoch` at `seq`, in their signed forms.
-    fn held_at(&self, epoch: u64, seq: u64) -> Vec<Signed> {
+    pub(super) fn held_at(&self, epoch: u64, seq: u64) -> Vec<Signed> {
         let postings =
             self.posted.values().map(|(form, ..)| form).filter(|form| form.epoch == epoch && form.seq == seq);
         let heads = self.heads.iter().filter(|((e, s, _), _)| (*e, *s) == (epoch, seq)).map(|(_, (form, _))| form);
@@ -343,11 +366,12 @@ impl Prover {
     }
 }
 
-/// Whether the copy may hold another history than `kept`, the heads at `seq`: another link at the seq where it retains
-/// one, or else a checkpoint entry there, whose prefix the heads are then compared with.
-fn differs_from_copy(follower: &Follower, kept: &[SignedHead], seq: u64) -> bool {
+/// Whether the copy may hold another history than `named`, the prefixes the heads and v2 answers and frames kept at
+/// `seq` name: another link at the seq where it retains one, or else a checkpoint entry there, whose prefix they are
+/// then compared with.
+fn differs_from_copy(follower: &Follower, named: &[B256], seq: u64) -> bool {
     match follower.replica().link_at(seq) {
-        Some(held) => kept.iter().any(|head| head.head.head.link != held.link),
+        Some(held) => named.iter().any(|link| *link != held.link),
         None => follower.replica().checkpoint_at(seq).is_some(),
     }
 }

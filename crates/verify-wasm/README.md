@@ -50,6 +50,8 @@ The package exports the following:
 | `verifyMockAttestation(attestation)` | Reads a development server's simulated attestation, which never passes `verifyAttestation`. Its result says `mock: true`. |
 | `ExpectedSigner(signer, pqPublicKey, chainId, vault, challenge)` | The verified enclave address and ML-DSA-65 key, the deployment, and the challenge that a request or connection sent. A response then verifies only with both its signatures. |
 | `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the five `X-Engine-*` header values (`null` when absent) and the body as received. It checks the ECDSA signature first, then the ML-DSA-65 signature. |
+| `verifyResponseV2(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, epoch, turn, position, historySeq, prefix, body)` | Checks a version 2 answer, which a page asks for with `X-Engine-Version: 2`. It takes the same inputs as `verifyResponse` and the five header values that name the answer's history. It returns `history`, with `epoch`, `turn`, `position`, `seq` and `prefix`. It also returns `inner`, the hash that a fault proof takes beside the history. It rejects an answer without those headers. |
+| `FrameVerifier.newV2(expected, pathAndQuery, heartbeatIntervalMs?)`, `.history`, `.inner` | A verifier for a stream opened with `version=2`, which takes only version 2 frames. `history` is what the last verified frame names, and `inner` is the hash that a fault proof takes beside it. |
 | `FrameVerifier(expected, pathAndQuery, heartbeatIntervalMs?)`, `.verifyFrame(text, nowMs)`, `.confirmPoint(text, nowMs)`, `.check(nowMs)`, `.confirmed`, `.confirmedOffset`, `.unconfirmedFrom` | Checks each frame's text in the order received, at `nowMs` on the page's monotonic clock (`performance.now()`), and returns the message. It checks each frame's ECDSA signature, and at chain points the ML-DSA-65 signature, under the expected identity. `confirmed` is the last frame that a chain point covered, which a page may hold as final. The rules that reject a connection follow the table. |
 
 `FrameVerifier` rejects the connection in these cases:
@@ -95,6 +97,7 @@ Each release publishes the package with its `SHA256SUMS` and the release's `rele
 | --- | --- |
 | `src/lib.rs` | The exported functions and classes |
 | `src/tests.rs` | The exports run natively against the attestation fixtures and the signed-answer vectors |
+| `src/v2.rs`, `src/v2/tests.rs` | The version 2 exports, run natively against the version 2 vectors |
 
 ## Testing
 

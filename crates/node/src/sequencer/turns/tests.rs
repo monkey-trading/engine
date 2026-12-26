@@ -71,6 +71,20 @@ fn a_checkpoint_names_the_release_and_generation_the_keys_are_sealed_in() {
     assert!(!Assignment { turn: turn + 1, ..assignment }.named_by(&seq.engine), "the replay refuses another turn");
 }
 
+/// A v2 answer names the epoch and the turn assignment a checkpoint at the same point signs, once the turn is taken.
+#[test]
+fn a_v2_answer_names_the_epoch_and_assignment_a_checkpoint_signs() {
+    let Holding { mut seq, turn, generations, .. } = holding("turn-history");
+    generations.send_replace(BTreeMap::from([(turn, HELD)]));
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    let at = seq.last_seq().unwrap();
+    let v3 = seq.checkpoint_v3(at, Default::default()).unwrap();
+    let head = crate::log_heads::Head { seq: at, link: v3.prefix };
+    let named = seq.history_at(head);
+    assert_eq!((named.epoch, named.turn, named.position), (v3.epoch, v3.assignment.turn, v3.assignment.position));
+    assert_eq!((named.turn, named.seq, named.prefix), (turn, at, v3.prefix.0), "the turn taken, at the head given");
+}
+
 /// A promoted start that continues its promotion into the same member's drawn turn publishes the
 /// generation of that turn as well as the promotion's, so its first command there is its `TurnTaken`
 /// before any read of the schedule's generations.

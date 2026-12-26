@@ -416,6 +416,7 @@ async fn stream(
             v: FRAME_VERSION,
             n: n as u64,
             time,
+            head: None,
             msg,
             sig: signed.ecdsa,
             pq: Some(signed.pq),

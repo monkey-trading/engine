@@ -82,7 +82,7 @@ upgrade_status() {
 step "the listed origin gets its own origin back on a preflight and a read"
 expect "preflight status" "$(status -X OPTIONS -H "Origin: $listed" -H 'Access-Control-Request-Method: POST' "$base/v1/orders")" 204
 expect "preflight origin" "$(header Access-Control-Allow-Origin -X OPTIONS -H "Origin: $listed" -H 'Access-Control-Request-Method: POST' "$base/v1/orders")" "$listed"
-expect "preflight headers" "$(header Access-Control-Allow-Headers -X OPTIONS -H "Origin: $listed" -H 'Access-Control-Request-Method: POST' "$base/v1/orders")" "Content-Type, X-Engine-Challenge"
+expect "preflight headers" "$(header Access-Control-Allow-Headers -X OPTIONS -H "Origin: $listed" -H 'Access-Control-Request-Method: POST' "$base/v1/orders")" "Content-Type, X-Engine-Challenge, X-Engine-Version"
 expect "read status" "$(status -H "Origin: $listed" "$base/v1/markets")" 200
 expect "read origin" "$(header Access-Control-Allow-Origin -H "Origin: $listed" "$base/v1/markets")" "$listed"
 expect "read vary" "$(header Vary -H "Origin: $listed" "$base/v1/markets")" "Origin"

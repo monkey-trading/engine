@@ -110,7 +110,15 @@ async fn held(
         let digest = engine_wire::frame_digest(&deployment, &connection, &previous, i as u64, time, &msg);
         let signed = key.sign_hybrid(digest).unwrap();
         previous = digest;
-        let frame = SignedFrame { v: FRAME_VERSION, n: i as u64, time, msg, sig: signed.ecdsa, pq: Some(signed.pq) };
+        let frame = SignedFrame {
+            v: FRAME_VERSION,
+            n: i as u64,
+            time,
+            head: None,
+            msg,
+            sig: signed.ecdsa,
+            pq: Some(signed.pq),
+        };
         if socket.send(Message::Text(serde_json::to_string(&frame).unwrap().into())).await.is_err() {
             return;
         }

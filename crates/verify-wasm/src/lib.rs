@@ -5,7 +5,8 @@
 //! address and ML-DSA-65 key: a response verifies only with both signatures under it, and a stream
 //! frame with its ECDSA signature and, within its deadline on the page's monotonic clock, an ML-DSA
 //! chain point after it. Inputs are the bodies and header values exactly as received; a failed check
-//! throws its message as a string.
+//! throws its message as a string. A page that asks for v2 answers and frames, which name the history they come
+//! from, verifies them with `verifyResponseV2` and `FrameVerifier.newV2` (`v2`).
 
 use anyhow::Context as _;
 use engine_verify::{Attestation, AttestationBundle, RelayedCollateral, ReleaseManifest};
@@ -283,6 +284,7 @@ pub fn verify_response(
         seq: seq.as_deref(),
         challenge: challenge.as_deref(),
         body,
+        ..Received::default()
     };
     let verified =
         engine_wire::verify_received(&expected.signer, &expected.deployment, &expected.challenge, &request, &received)
@@ -325,6 +327,9 @@ fn hex0x(bytes: &[u8]) -> String {
 fn pq_fields(key: &PqPublicKey) -> (String, String) {
     (key.to_base64(), hex0x(&key.key_id()))
 }
+
+mod v2;
+pub use v2::{History, VerifiedResponseV2, verify_response_v2};
 
 #[cfg(test)]
 mod tests;

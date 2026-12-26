@@ -192,7 +192,7 @@ enum Posted {
 }
 
 /// Whether the 65-byte ECDSA signature `signature` over `digest` recovers `signer`.
-fn recovers(digest: &[u8; 32], signature: &[u8], signer: Address) -> bool {
+pub(super) fn recovers(digest: &[u8; 32], signature: &[u8], signer: Address) -> bool {
     engine_core::eip712::Signature::try_from(signature)
         .ok()
         .and_then(|signature| engine_core::eip712::recover(&B256::from(*digest), &signature))

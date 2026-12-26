@@ -91,6 +91,10 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # recipient = "0x0000000000000000000000000000000000000000"
 # The ETH balance below which `watch_balance_low` warns.
 # min_balance = "0.05"
+# Where clients hand the watcher the v2 answers and frames they hold, so it proves with them too; optional.
+# [prove.client]
+# The file clients append to, one JSON line each, read at every poll.
+# answers = "data/watch-client-answers.jsonl"
 
 # The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
 # account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.

@@ -106,3 +106,26 @@ fn the_heads_kept_are_held_by_epoch_and_seq_across_a_restart_and_each_is_fresh_o
     assert_eq!(reopened.take_fresh().into_iter().collect::<Vec<_>>(), [(2, 7), (3, 7)], "what a start reads is fresh");
     assert!(reopened.take_fresh().is_empty());
 }
+
+#[test]
+fn a_start_reads_the_file_a_line_at_a_time_and_holds_only_its_last_heads() {
+    let dir = scratch_dir("watch-evidence-long");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A line longer than any head and one that is not UTF-8, as a damaged disk can leave, then more heads than are held.
+    let mut text = vec![b'x'; crate::watch::lines::MAX_LINE * 2];
+    text.extend(b"\n\xff\xfe\n");
+    let count = 4_096 + 10;
+    for seq in 0..count {
+        text.extend(serde_json::to_vec(&head(1, seq, 1)).unwrap());
+        text.push(b'\n');
+    }
+    std::fs::write(dir.join("heads.jsonl"), text).unwrap();
+    let mut heads = Heads::open(&dir).unwrap();
+    assert!(heads.at(1, 9).is_empty(), "the oldest heads past the bound are not held");
+    assert_eq!(heads.at(1, 10), [head(1, 10, 1)]);
+    assert_eq!(heads.at(1, count - 1), [head(1, count - 1, 1)]);
+    heads.keep(head(1, count - 1, 1));
+    let written = std::fs::read(dir.join("heads.jsonl")).unwrap();
+    let lines = written.iter().filter(|byte| **byte == b'\n').count() as u64;
+    assert_eq!(lines, count + 2, "a head the file's last lines hold is not written again");
+}

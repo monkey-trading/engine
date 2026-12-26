@@ -2,7 +2,8 @@
 // attestation fixture and each engine-wire vector with the WebAssembly package and with the
 // `engine` CLI, and fails unless every verdict and message matches and each ends as recorded. A
 // response and a connection's frames verify under the attested hybrid identity, its address and
-// ML-DSA-65 key, the frames each at its recorded arrival.
+// ML-DSA-65 key, the frames each at its recorded arrival. A v2 vector, which names the history it
+// comes from, is checked as a client that asked for v2 checks it.
 //
 // Usage: node dev-wasm-verifier.mjs <package-dir> <engine binary> <fixtures-dir> <vectors.json> <work-dir>
 
@@ -98,24 +99,37 @@ const unattested = '0x' + '11'.repeat(20);
 // An ML-DSA-65 key nothing signed with: 1,952 bytes of 0x5e, the attestation fixtures' stand-in.
 const unattestedPq = Buffer.alloc(1952, 0x5e).toString('base64');
 
-// Checks response vector `v` under `signer` and the ML-DSA key `pq`.
+// The history a v2 answer or frame names and its inner hash, as the CLI prints them.
+const history = (h, inner) =>
+  `signer epoch ${h.epoch}, turn ${h.turn} position ${h.position}, prefix ${h.prefix} at seq ${h.seq}, inner ${inner}`;
+const versionArgs = (v) => (v.head || v.path_and_query.includes('version=2') ? ['--answer-version', '2'] : []);
+
+// Checks response vector `v` under `signer` and the ML-DSA key `pq`, a v2 vector as a v2 client.
 function response(name, v, signer, pq) {
   const dir = join(work, `response-${compared}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'request'), v.request_body);
   writeFileSync(join(dir, 'body'), v.body);
   const pqHeader = v.pq_signature === null ? '' : `x-engine-signature-pq: ${v.pq_signature}\r\n`;
+  const h = v.head;
+  const v2Headers = h === undefined ? '' : `x-engine-version: 2\r\nx-engine-epoch: ${h.epoch}\r\nx-engine-turn: ${h.turn}\r\n`
+    + `x-engine-position: ${h.position}\r\nx-engine-history-seq: ${h.seq}\r\nx-engine-prefix: ${h.prefix}\r\n`;
   writeFileSync(join(dir, 'headers'), `HTTP/1.1 ${v.status} X\r\nx-engine-signature: ${v.signature}\r\n${pqHeader}`
-    + `x-engine-time: ${v.time_ms}\r\nx-engine-seq: ${v.head_seq}\r\nx-engine-challenge: ${v.challenge}\r\n\r\n`);
+    + `x-engine-time: ${v.time_ms}\r\nx-engine-seq: ${v.head_seq}\r\nx-engine-challenge: ${v.challenge}\r\n${v2Headers}\r\n`);
   writeFileSync(join(dir, 'pq-key'), pq);
-  const native = cli(['verify-response', ...answerArgs(signer, v), '--pq-key', join(dir, 'pq-key'), '--method', v.method,
+  const native = cli(['verify-response', ...answerArgs(signer, v), ...versionArgs(v), '--pq-key', join(dir, 'pq-key'), '--method', v.method,
     '--path', v.path_and_query, '--request-body', join(dir, 'request'), '--headers', join(dir, 'headers'),
     '--body', join(dir, 'body')]);
   const browser = wasmVerdict(() => {
     const expected = new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
-    const r = wasm.verifyResponse(expected, v.method, v.path_and_query, bytes(v.request_body), v.status,
-      v.signature, v.pq_signature, String(v.time_ms), String(v.head_seq), v.challenge, bytes(v.body));
-    return `verified: status ${r.status}, signed by ${signer} and ML-DSA key ${attestedPqId} at ${r.timeMs} ms, log head seq ${r.headSeq}`;
+    const r = h === undefined
+      ? wasm.verifyResponse(expected, v.method, v.path_and_query, bytes(v.request_body), v.status,
+        v.signature, v.pq_signature, String(v.time_ms), String(v.head_seq), v.challenge, bytes(v.body))
+      : wasm.verifyResponseV2(expected, v.method, v.path_and_query, bytes(v.request_body), v.status, v.signature,
+        v.pq_signature, String(v.time_ms), String(v.head_seq), v.challenge, String(h.epoch), String(h.turn),
+        String(h.position), String(h.seq), h.prefix, bytes(v.body));
+    const named = h === undefined ? '' : `, naming ${history(r.history, r.inner)}`;
+    return `verified: status ${r.status}, signed by ${signer} and ML-DSA key ${attestedPqId} at ${r.timeMs} ms, log head seq ${r.headSeq}${named}`;
   });
   check(name, native, browser, signer === attested && pq === attestedPq && v.error === null);
 }
@@ -132,12 +146,14 @@ function connection(name, v, signer, pq) {
   writeFileSync(join(dir, 'frames'), [...lines, ...point].join('\n') + '\n');
   writeFileSync(join(dir, 'arrivals'), arrivals.join('\n') + '\n');
   writeFileSync(join(dir, 'pq-key'), pq);
-  const native = cli(['verify-frames', ...answerArgs(signer, v), '--pq-key', join(dir, 'pq-key'), '--path', v.path_and_query,
+  const native = cli(['verify-frames', ...answerArgs(signer, v), ...versionArgs(v), '--pq-key', join(dir, 'pq-key'), '--path', v.path_and_query,
     '--frames', join(dir, 'frames'), '--arrivals', join(dir, 'arrivals'),
     '--heartbeat-interval-ms', String(v.heartbeat_interval_ms)]);
   const browser = wasmVerdict(() => {
     const signed = new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
-    const frames = new wasm.FrameVerifier(signed, v.path_and_query, v.heartbeat_interval_ms);
+    const v2 = versionArgs(v).length > 0;
+    const frames = v2 ? wasm.FrameVerifier.newV2(signed, v.path_and_query, v.heartbeat_interval_ms)
+      : new wasm.FrameVerifier(signed, v.path_and_query, v.heartbeat_interval_ms);
     lines.forEach((line, index) => {
       try {
         if (frames.verifyFrame(line, v.arrivals[index]) !== v.frames[index].msg) {
@@ -158,18 +174,23 @@ function connection(name, v, signer, pq) {
     const by = `ML-DSA key ${attestedPqId}`;
     const confirmed = frames.confirmed === undefined ? 'none confirmed' : `confirmed through n ${frames.confirmed}`;
     const unconfirmed = frames.unconfirmedFrom === undefined ? '' : `, n ${frames.unconfirmedFrom} to ${last} unconfirmed`;
-    return `verified: ${lines.length} frames, n 0 to ${last}, signed by ${signer} and ${by}; ${confirmed}${unconfirmed}`;
+    const named = v2 ? `; the last names ${history(frames.history, frames.inner)}` : '';
+    return `verified: ${lines.length} frames, n 0 to ${last}, signed by ${signer} and ${by}; ${confirmed}${unconfirmed}${named}`;
   });
   check(name, native, browser, signer === attested && pq === attestedPq && v.error === null);
 }
 
 for (const v of vectors.responses) response(`response: ${v.name}`, v, attested, attestedPq);
 for (const v of vectors.connections) connection(`connection: ${v.name}`, v, attested, attestedPq);
+for (const v of vectors.responses_v2) response(`v2 response: ${v.name}`, v, attested, attestedPq);
+for (const v of vectors.connections_v2) connection(`v2 connection: ${v.name}`, v, attested, attestedPq);
 const valid = (list) => list.find((v) => v.error === null);
 response('response: an unattested signer', valid(vectors.responses), unattested, attestedPq);
 response('response: an unattested ML-DSA key', valid(vectors.responses), attested, unattestedPq);
 connection('connection: an unattested signer', valid(vectors.connections), unattested, attestedPq);
 connection('connection: an unattested ML-DSA key', valid(vectors.connections), attested, unattestedPq);
+response('v2 response: an unattested signer', valid(vectors.responses_v2), unattested, attestedPq);
+connection('v2 connection: an unattested ML-DSA key', valid(vectors.connections_v2), attested, unattestedPq);
 
 // 3. The development entry point reads a mock attestation and says so; nothing else reads through it.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));

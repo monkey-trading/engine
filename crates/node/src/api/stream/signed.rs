@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
-use engine_wire::{BarePoint, Connection, FRAME_VERSION, PQ_POINT_BYTES, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS};
+use engine_wire::{
+    BarePoint, Connection, FRAME_VERSION, FRAME_VERSION_V2, PQ_POINT_BYTES, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS,
+};
 use futures_util::Sink;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -46,6 +48,8 @@ pub(super) struct Framing {
     heartbeats: Interval,
     /// The v2 heads the enclave signs, each sent once as it changes.
     heads: Option<watch::Receiver<Option<SignedHead>>>,
+    /// Whether the connection carries v2 frames, which name their history (`version=2`).
+    v2: bool,
 }
 
 /// The message a signed head's frame carries: the head, its epoch and its signature.
@@ -76,6 +80,8 @@ impl Framed {
 pub(super) enum Unsigned {
     /// Trusted time does not bound the host clock, or the liveness rule's fence stops the enclave.
     Time,
+    /// A v2 connection has no history to name (`Signing::history`).
+    NoHistory,
     /// The ML-DSA half could not be signed, which `response_signing_failed` has paged.
     Failed,
 }
@@ -114,7 +120,12 @@ impl Framing {
             heads
         });
         let (n, previous, point, unpointed) = (0, [0; 32], None, 0);
-        Self { signing, connection, manifest, n, previous, point, unpointed, heartbeats, heads }
+        Self { signing, connection, manifest, n, previous, point, unpointed, heartbeats, heads, v2: false }
+    }
+
+    /// This framing, for a connection opened with `version=2`: each frame names the history it comes from.
+    pub(super) fn v2(self) -> Self {
+        Self { v2: true, ..self }
     }
 
     /// `msg` as the connection's next data frame, signed over its place, the node's time, the
@@ -194,8 +205,10 @@ impl Framing {
     /// - see `frame`
     fn signed(&mut self, sha256: &[u8; 32], escaped: &str, point: bool) -> Result<String, Unsigned> {
         let time = self.signing.time_ms().ok_or(Unsigned::Time)?;
+        let head = if self.v2 { Some(self.signing.history().ok_or(Unsigned::NoHistory)?) } else { None };
         let place = (self.n, time);
-        let signed = self.signing.sign_frame_of_hash(&self.connection, &self.previous, place, sha256, point);
+        let message = (sha256, head.as_ref());
+        let signed = self.signing.sign_frame_of_hash(&self.connection, &self.previous, place, message, point);
         let FrameSignature { digest, sig, pq } = signed.map_err(|e| {
             error!(alert = "response_signing_failed", "signing a stream frame: {e:#}");
             Unsigned::Failed
@@ -203,7 +216,12 @@ impl Framing {
         // The bytes `serde_json` writes for a `SignedFrame`, which the frame tests hold it to.
         let sig = serde_json::to_string(&sig).expect("a string encodes");
         let mut frame = String::with_capacity(escaped.len() + sig.len() + pq.as_ref().map_or(0, String::len) + 72);
-        let _ = write!(frame, r#"{{"v":{FRAME_VERSION},"n":{},"time":{time},"msg":"#, self.n);
+        let version = if self.v2 { FRAME_VERSION_V2 } else { FRAME_VERSION };
+        let _ = write!(frame, r#"{{"v":{version},"n":{},"time":{time},"#, self.n);
+        if let Some(head) = head {
+            let _ = write!(frame, r#""head":{},"#, serde_json::to_string(&head).expect("a head encodes"));
+        }
+        frame.push_str(r#""msg":"#);
         frame.push_str(escaped);
         let _ = write!(frame, r#","sig":{sig}"#);
         match pq {
@@ -278,19 +296,22 @@ pub(super) async fn close_signed<S: Sink<Message> + Unpin>(
 }
 
 /// Ends a signed connection whose next frame, the message at `offset` or a heartbeat, could not be
-/// signed: when trusted time gave no time to sign at, after a bare chain point over the last frame sent,
-/// so none stays unconfirmed into the halt; a signing failure has paged already.
+/// signed: when trusted time gave no time to sign at, or a v2 connection no history to name, after a bare chain
+/// point over the last frame sent, so none stays unconfirmed; a signing failure has paged already.
 pub(super) async fn halted<S: Sink<Message> + Unpin>(
     sink: &mut S,
     framing: &mut Framing,
     (unsigned, offset): (Unsigned, Option<Offset>),
     send_timeout: Duration,
 ) {
-    if unsigned == Unsigned::Time {
-        info!(offset = offset.map(display), "closing a signed subscriber: trusted time does not bound the host clock");
-        if let Some(point) = framing.bare_point() {
-            let _ = send_text(sink, point, send_timeout, None).await;
-        }
+    let why = match unsigned {
+        Unsigned::Time => "trusted time does not bound the host clock",
+        Unsigned::NoHistory => "a v2 connection has no history to name",
+        Unsigned::Failed => return,
+    };
+    info!(offset = offset.map(display), "closing a signed subscriber: {why}");
+    if let Some(point) = framing.bare_point() {
+        let _ = send_text(sink, point, send_timeout, None).await;
     }
 }
 
@@ -321,3 +342,5 @@ mod bench;
 mod points_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v2_tests;

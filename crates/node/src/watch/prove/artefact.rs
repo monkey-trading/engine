@@ -1,9 +1,10 @@
 //! The signed artefacts a proof of equivocation takes, as `FaultProof.strike` reads them
-//! (`contracts/src/FaultProof.sol`): a v3 checkpoint, an `engine.log-head.v1` or `v2` head, or an
-//! `engine.command-origin.seal.v2` command seal, each with what it says of its signer epoch's history at its seq. Two
-//! conflict as the contract judges it: one epoch and seq, and a different state root, command prefix or seal link where
-//! both name one. A seal carries an ECDSA half alone, so a conflict that holds one strikes and pays nothing; every
-//! other artefact carries both halves.
+//! (`contracts/src/FaultProof.sol`): a v3 checkpoint, an `engine.log-head.v1` or `v2` head, an
+//! `engine.command-origin.seal.v2` command seal, or an `engine.response.v2` answer or `engine.frame.v2` stream frame,
+//! each with what it says of its signer epoch's history at its seq. Two conflict as the contract judges it: one epoch
+//! and seq, and a different state root, command prefix or seal link where both name one. A seal, and a frame between
+//! chain points, carries an ECDSA half alone, so a conflict that holds one strikes and pays nothing; every other
+//! artefact carries both halves.
 
 use alloy::primitives::{Address, B256, Bytes, keccak256};
 use alloy::sol;
@@ -62,6 +63,8 @@ pub(crate) enum Kind {
     HeadV1,
     HeadV2,
     Seal,
+    Answer,
+    Frame,
 }
 
 /// Where the watcher holds an artefact from.
@@ -76,6 +79,10 @@ pub(crate) enum Source {
     Copy,
     /// A signed head the watcher keeps, which the operator's stream carried or `LogHeads` took.
     Kept,
+    /// A v2 answer or frame a client handed the watcher in its file (`[prove.client]`).
+    Client,
+    /// A v2 frame the operator's stream carried at a chain point.
+    Stream,
 }
 
 /// One signed artefact, with what it says of its signer epoch's history at its seq: the state root, command prefix
@@ -106,6 +113,17 @@ impl Kind {
             Kind::HeadV1 => 1,
             Kind::HeadV2 => 2,
             Kind::Seal => 3,
+            Kind::Answer => 4,
+            Kind::Frame => 5,
+        }
+    }
+
+    /// The domain tag of a v2 answer's or frame's digest; `None` for any other kind.
+    pub(crate) fn v2_tag(self) -> Option<&'static [u8]> {
+        match self {
+            Kind::Answer => Some(engine_wire::RESPONSE_TAG_V2),
+            Kind::Frame => Some(engine_wire::FRAME_TAG_V2),
+            Kind::Checkpoint | Kind::HeadV1 | Kind::HeadV2 | Kind::Seal => None,
         }
     }
 }
@@ -199,9 +217,56 @@ impl Signed {
         }
     }
 
-    /// Whether it carries both halves of its signer's signature: all but a seal.
+    /// A v2 answer or frame (`kind`) naming `head`, whose inner hash is `inner`, with its ECDSA half and, but for a frame
+    /// between chain points, its ML-DSA half, from `source`.
+    pub(crate) fn v2(
+        kind: Kind,
+        (head, inner): (&engine_wire::Head, B256),
+        (signature, pq_signature): (Bytes, Bytes),
+        source: Source,
+    ) -> Self {
+        let fields = (head.epoch, head.turn, head.position, head.seq, B256::from(head.prefix), inner);
+        Signed {
+            kind,
+            source,
+            epoch: head.epoch,
+            seq: head.seq,
+            root: None,
+            prefix: Some(B256::from(head.prefix)),
+            seal_link: None,
+            turn: head.turn,
+            position: head.position,
+            fields: fields.abi_encode_params().into(),
+            signature,
+            pq_signature,
+        }
+    }
+
+    /// A v2 frame the operator's stream carried at a chain point; `None` if a half does not decode.
+    pub(crate) fn stream_frame(frame: &crate::liveness::link::frames::KeptFrame) -> Option<Self> {
+        let signature: Bytes = frame.sig.parse().ok()?;
+        let pq: Bytes = engine_wire::decode_pq_signature(&frame.pq).ok()?.into();
+        Some(Self::v2(Kind::Frame, (&frame.head, B256::from(frame.inner)), (signature, pq), Source::Stream))
+    }
+
+    /// The digest a v2 answer's or frame's halves sign, recomputed from its fields as `FaultProof.answerDigest` does;
+    /// `None` for any other kind, or fields that do not decode.
+    pub(crate) fn v2_digest(&self, chain_id: u64, vault: Address) -> Option<[u8; 32]> {
+        let tag = self.kind.v2_tag()?;
+        let (epoch, turn, position, seq, prefix, inner) =
+            <(u64, u64, u16, u64, B256, B256)>::abi_decode_params(&self.fields).ok()?;
+        let head = engine_wire::Head { epoch, turn, position, seq, prefix: prefix.0 };
+        let deployment = engine_wire::Deployment { chain_id, vault: vault.into_array() };
+        Some(engine_wire::digest_of_inner(tag, &deployment, &head, &inner.0))
+    }
+
+    /// Whether it carries both halves of its signer's signature: all but a seal, and a frame between chain points.
     pub(crate) fn hybrid(&self) -> bool {
-        self.kind != Kind::Seal
+        match self.kind {
+            Kind::Seal => false,
+            Kind::Answer | Kind::Frame => !self.pq_signature.is_empty(),
+            Kind::Checkpoint | Kind::HeadV1 | Kind::HeadV2 => true,
+        }
     }
 
     /// It as `FaultProof` takes it.

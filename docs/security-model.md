@@ -129,6 +129,14 @@ frame. The client can therefore also tell when a frame was dropped, repeated or 
 connection. The enclave signs each frame with ECDSA, and signs the chain with ML-DSA-65 at chain
 points. A client holds a frame as confirmed only once a chain point covers it.
 
+A client may ask for version 2 answers and frames. These also name the history they come from: the
+signer epoch, the operator turn the enclave holds, and a log head's sequence number and cumulative
+command prefix. A key that shows a client another history than the published log therefore signs
+evidence against itself.
+
+Any checkpoint, log head, or other version 2 answer or frame of its epoch that names another prefix
+at the same sequence number proves the conflict ([fault proofs](#fault-proofs)).
+
 Known limits:
 
 - Anyone between a client and the trading server can delay or drop traffic, and signatures cannot
@@ -146,7 +154,8 @@ Known limits:
 - These responses are unsigned:
   - a browser's preflight;
   - a rejection by the origin check, the rate limiter or the body read;
-  - a rejection of a malformed `X-Engine-Challenge`;
+  - a rejection of a malformed `X-Engine-Challenge` or `X-Engine-Version`;
+  - a version 2 response while the trading server has no log head to name;
   - every response while the trading server's clock is not within the limit of trusted time;
   - every response while the operator's enclave is fenced before a possible
     [promotion](#liveness-and-promotion).
@@ -163,6 +172,19 @@ Known limits:
 - A deposit made for a contract account is never credited, because the account cannot declare its
   eligibility. It stays pending, and the [exit](#withdrawals-and-the-exit) refunds it to its payer.
   A report of this alone is not a new finding.
+- Outside a turn with other members, the log head that a version 2 answer or frame names trails the
+  newest command by up to about 5 seconds. During such a turn, the head trails by up to the
+  schedule's heartbeat interval, which is 140 seconds at launch. After a pause, it can trail more.
+- A version 2 answer or frame proves a conflict only against a signed artefact at its sequence
+  number.
+- A version 2 answer or frame whose content is false but which names the true history proves
+  nothing.
+- A version 2 answer or frame names only a head at which the enclave could sign a log head itself.
+  During a turn with other members, that is the newest sequence number a member confirmed. Clients
+  therefore hold no evidence at a sequence number that the trading server's own heads could not.
+- A host that rolls the log back below a head that a version 2 answer named, and restarts the
+  enclave on it, makes the enclave sign a second history. A client's answer then proves the fault,
+  as a log head would. Outside a turn, no member is named, so the strike pauses but slashes nothing.
 - A log written before requests were signed replays its unsigned requests. A log written before
   account screening keeps the authorisation rules it recorded. In a log from before eligibility
   declarations, a balance credited to a contract account can be recovered only through the exit.
@@ -5364,28 +5386,34 @@ Known limits:
 
 Anyone can submit to `FaultProof` two signed artefacts of one signer epoch, at one sequence number,
 that cannot both be true. A signer epoch is the span in which the vault accepts one signing key. An
-artefact is one of three kinds:
+artefact is one of five kinds:
 
 - a signed `engine.checkpoint.v3` checkpoint, whether or not it was posted to the vault;
 - an `engine.log-head.v1` or `v2` head;
-- an `engine.command-origin.seal.v2` command seal.
+- an `engine.command-origin.seal.v2` command seal;
+- an `engine.response.v2` answer, as the API signs it for a client that asks for version 2;
+- an `engine.frame.v2` stream frame, as the API signs it on a connection opened with `version=2`.
 
 Two artefacts conflict when they differ in one of these values:
 
 - the state root;
-- the command prefix, the running digest of every command up to the sequence number, which a
-  checkpoint signs as its prefix and a head signs as its link;
+- the command prefix, the running digest of every command up to the sequence number. A
+  checkpoint signs it as its prefix, a head as its link, and a version 2 answer or frame as its
+  prefix;
 - the seal link, the chained digest that a command seal signs, as [Seals](#seals) describes.
 
 A seal is never compared with a prefix. When `FaultProof` accepts two conflicting artefacts, it
 strikes their signer epoch. A strike invalidates the epoch's checkpoints that are not settled, as
 described below.
 
-Checkpoints and heads carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both against
-the epoch's signing key. A seal carries an ECDSA signature alone, which is checked against the
-epoch's signing key. A posted checkpoint is submitted in its signed form, taken from the transaction
-that posted it. The signed checkpoint therefore stays valid evidence after a strike invalidates it,
-and after another checkpoint is posted at its sequence number.
+Checkpoints, heads and answers carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both
+against the epoch's signing key. A seal, and a frame between chain points, carries an ECDSA
+signature alone, which is checked against the epoch's signing key. A frame at a chain point carries
+both.
+
+A posted checkpoint is submitted in its signed form, taken from the transaction that posted it. The
+signed checkpoint therefore stays valid evidence after a strike invalidates it, and after another
+checkpoint is posted at its sequence number.
 
 **How fast a strike lands.** A strike is one transaction from anyone, and it needs no commitment
 first. It invalidates only checkpoints that are not settled. A checkpoint is settled once its
@@ -5514,7 +5542,7 @@ attempt fails.
 
 These proofs strike the epoch but earn no reward:
 
-- a proof that includes a seal;
+- a proof that includes a seal, or a frame between chain points;
 - a proof whose artefacts name two different members;
 - a proof whose artefacts name no member;
 - a proof that names a member with no self-bond.
@@ -5547,16 +5575,19 @@ while the record that it last read names no other contract.
   matter for a replay dispute.
 - A false answer that names the true history.
 - Censorship, delay, and an answered instruction left out of the published log.
-- A key used only to show clients another history in answers and frames. Answers and frames do not
-  bind the command prefix.
+- A version 1 answer or frame, which names no history. A client must ask for version 2 to hold
+  evidence.
+- A version 2 answer or frame at a sequence number where no other signed artefact of its epoch
+  stands.
 - Artefacts under different signer epochs, such as the history that a promotion discards, and
   artefacts at no shared sequence number.
 
 Known limits:
 
-- A forger that holds the ECDSA key alone can sign a seal. A seal strikes and pauses, as any
-  artefact does, but it pays nothing. Whoever holds a signing key can therefore stop payments until
-  the next signing key takes over.
+- A forger that holds the ECDSA key alone can sign a seal, or a frame between chain points. Either
+  strikes and pauses, as any artefact does, but pays nothing. A genuine answer stripped of its
+  ML-DSA half does the same.
+- Whoever holds a signing key can therefore stop payments until the next signing key takes over.
 - Whoever holds an epoch's key chooses which member a proof names, among the members that held
   office under the epoch. The key holder can therefore direct a slash at any of those members. By
   committing to its own proof first, the key holder is also paid that member's bond.
@@ -5717,11 +5748,22 @@ reward that its proofs claim. It refuses to start with a key that the vault has 
 signing key, or that the registry names as the operator's admin key.
 
 The watcher compares the signed artefacts that it holds at each sequence number that an alert
-names, and at the sequence number of each signed head that it holds. Those artefacts are:
+names. It also compares them at the sequence number of each head, answer or frame that it holds.
+Those artefacts are:
 
 - the checkpoints that the vault accepted, and the newest head that `LogHeads` holds at each poll;
-- the heads that the stream carried;
+- the heads that the stream carried, and its version 2 frames at chain points, which it holds in
+  memory;
+- the version 2 answers and frames that clients hand it in a file;
 - its copy's checkpoint entries and seals.
+
+The watcher keeps a client's answer or frame only when the signatures it carries verify as
+`FaultProof` verifies them. They must verify under the vault's signing key for the epoch that the
+answer or frame names, as a finalized block records it.
+
+The watcher checks up to 16 of the client's lines at each poll. It holds in memory a line that names
+the history its copy of the log holds. It writes such a line only at a poll that finds another
+history at its sequence number. It writes every other line at once.
 
 The watcher reads each posted checkpoint and head from the transaction that posted it. It uses a
 posted checkpoint or head only when both of that artefact's signatures, ECDSA and ML-DSA-65, verify
@@ -5741,7 +5783,8 @@ reads is the number of the Ethereum block that the chain follows. That number ad
 The watcher waits until a majority of its providers show the commitment in a block. It sends the
 strike once the block number that a contract reads is later than the commitment's.
 
-The watcher sends the strike of a pair that cannot pay at once, with no commitment.
+A pair that holds a seal, or a frame between chain points, cannot pay. The watcher sends the
+strike of a pair that cannot pay at once, with no commitment.
 
 The watcher reads what each transaction did through a majority of its providers, never from one
 provider's receipt. It raises Critical `watch_proof_submitted` for each of its strikes that takes
@@ -5773,9 +5816,10 @@ Known limits:
   availability challenge.
 - A false root over the true history, signed once, conflicts with no other artefact. As
   [Fault proofs](#fault-proofs) describes, it is left to a replay dispute.
-- The watcher looks for new conflicts among the newest 4,096 signed heads, which it holds in memory
-  and reads back from disk at a start. It finds none with an older head, although it keeps every
-  head on disk. A pair that it has already taken keeps its artefacts, whatever the memory holds.
+- The watcher looks for new conflicts among the newest 4,096 signed heads and as many client
+  answers, which it holds in memory and reads back from disk at a start. It finds none with an older
+  one, although it keeps each on disk. It holds the stream's frames in memory alone. A pair that it
+  has already taken keeps its artefacts, whatever the memory holds.
 - A strike invalidates a false checkpoint only while that checkpoint is not settled, as
   [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. Once it is
   settled, withdrawals and claims proven against the checkpoint can pay, and a strike no longer
@@ -5804,8 +5848,15 @@ Known limits:
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.
-- It does not check the mirrored events' counters, the venue prices, or a signed answer or frame. It
-  keeps only the signed heads.
+- It does not check the mirrored events' counters or the venue prices.
+- It proves a version 2 answer or frame only against another signed artefact at its sequence number.
+- Of the frames between chain points that its own stream carries, it holds only those that a bare
+  chain point then signs, with that point's ML-DSA-65 signature. It drops the rest.
+- It holds the stream's frames, and client lines that name its copy's history, in memory, the
+  latest 4,096 histories they name. It writes them only at a poll that finds another history at
+  their sequence number. A restart before then loses them.
+- A trading server that cannot serve version 2 frames is followed on version 1 for ten minutes at a
+  time. The watcher holds none of its frames meanwhile.
 - Every start replays the whole copy, which takes hours at a month of launch flow. The data
   directory holds the copy on the host that runs it.
 - A host that alters the copy changes what the watcher replays only after a start, since a start

@@ -23,11 +23,12 @@ use crate::limits::ApiLimits;
 const ADMIN_PATH: &str = "/v1/admin";
 const STREAM_PATH: &str = "/v1/stream";
 /// The response headers a page may read beyond the safelisted ones: the rate limiter's wait, and the
-/// `X-Engine-*` headers a signed answer carries (`engine_wire`).
-pub(super) const EXPOSED_HEADERS: &str =
-    "Retry-After, x-engine-signature, x-engine-signature-pq, x-engine-time, x-engine-seq, x-engine-challenge";
+/// `X-Engine-*` headers a signed answer carries, a v2 answer's included (`engine_wire`).
+pub(super) const EXPOSED_HEADERS: &str = "Retry-After, x-engine-signature, x-engine-signature-pq, x-engine-time, \
+    x-engine-seq, x-engine-challenge, x-engine-version, x-engine-epoch, x-engine-turn, x-engine-position, \
+    x-engine-history-seq, x-engine-prefix";
 const ALLOWED_METHODS: &str = "GET, POST, DELETE, OPTIONS";
-const ALLOWED_HEADERS: &str = "Content-Type, X-Engine-Challenge";
+const ALLOWED_HEADERS: &str = "Content-Type, X-Engine-Challenge, X-Engine-Version";
 /// Seconds a browser may cache a preflight answer.
 const PREFLIGHT_MAX_AGE: &str = "600";
 

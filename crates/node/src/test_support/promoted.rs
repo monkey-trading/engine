@@ -26,13 +26,13 @@ impl TestSequencer {
         let mut seq = Sequencer::recover_from(log, cfg, key, stream.clone(), withdrawals_tx).expect("it recovers");
         let stats = stats();
         seq.track_stats(stats.clone());
-        let derived = seq.derived_rows();
+        let (derived, history) = (seq.derived_rows(), seq.history());
         seq.pipeline_log_syncs().expect("log sync thread");
         seq.trust(sample_around(clock.as_ref())).expect("trusted time");
         let (marks_tx, marks_rx) = mpsc::channel(crate::history::marks::run::QUEUE);
         seq.track_marks(marks_tx);
         let (tx, rx) = mpsc::channel(64);
         let task = tokio::spawn(seq.run(rx));
-        Self { tx, stream, manifest, withdrawals, metrics, marks_rx: Some(marks_rx), stats, derived, task }
+        Self { tx, stream, manifest, withdrawals, metrics, marks_rx: Some(marks_rx), stats, derived, history, task }
     }
 }
