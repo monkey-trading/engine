@@ -567,6 +567,10 @@ def test_the_fill_test_bound_from_honest_hours():
     spread = np.std([0.7, 0.9], ddof=1)
     sampling = math.sqrt(1.0 - 0.8**2) / math.sqrt(a["independent_fills"])
     assert a["catches_bps"] == pytest.approx(0.8 + tolerance.z_for(1.0) * math.sqrt(spread**2 + sampling**2))
+    # A spread 25% wider leaves the same headroom fewer standard deviations, and honest hours fail more often.
+    wider = (a["headroom_bps"] / math.sqrt((1.25 * spread) ** 2 + sampling**2))
+    assert a["failures_if_spread_wider"] == pytest.approx(math.erfc(wider / math.sqrt(2)) / math.erfc(a["z"] / math.sqrt(2)))
+    assert a["failures_if_spread_wider"] > 1
     # One false failure a year across three markets' 26,280 hours is a one-sided p of 3.8e-5.
     assert tolerance.z_for(1.0) == pytest.approx(3.96, abs=0.01)
 

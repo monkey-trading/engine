@@ -260,12 +260,21 @@ def z_for(false_failures_per_year: float, markets: int = 3, window_h: float = 1.
 def bound_for(a: dict, window_h: float = 1.0) -> dict:
     """The test's bound over windows of `window_h` hours for one market's honest statistics (`aggregate`): the honest
     hours' mean plus `z` standard deviations of a window's statistic, from the spread of the honest hourly means, kept
-    whole for longer windows since it may not average out, and the sampling noise of the window's fills."""
+    whole for longer windows since it may not average out, and the sampling noise of the window's fills. Also how many
+    times as often honest windows fail the bound if the true spread of hourly means is `WIDER_SPREAD` times the
+    measured one (`failures_if_spread_wider`)."""
     independent = effective_fills(a["fills_per_hour"] * window_h, a["mean_fill"], a["fill_second_moment"], window_h)
     z = z_for(FALSE_FAILURES_PER_YEAR, window_h=window_h)
-    headroom = z * math.sqrt(a["hourly_spread_bps"] ** 2 + a["sd_size_bps"] ** 2 / independent)
+    sampling = a["sd_size_bps"] ** 2 / independent
+    headroom = z * math.sqrt(a["hourly_spread_bps"] ** 2 + sampling)
+    wider = headroom / math.sqrt((WIDER_SPREAD * a["hourly_spread_bps"]) ** 2 + sampling)
     return {"window_h": window_h, "independent_fills": independent, "z": z, "headroom_bps": headroom,
-            "catches_bps": a["hourly_mean_size_bps"] + headroom}
+            "catches_bps": a["hourly_mean_size_bps"] + headroom,
+            "failures_if_spread_wider": math.erfc(wider / math.sqrt(2)) / math.erfc(z / math.sqrt(2))}
+
+
+# A spread of hourly means this many times the measured one, against which each bound's failure rate is reported.
+WIDER_SPREAD = 1.25
 
 
 # The hours a volatility stratum needs before it takes a bound of its own; with fewer, the spread of its hourly means

@@ -277,8 +277,8 @@ A sell order that swept Kraken's ETH-USD book at 14:00:25 UTC on 2026-12-20 show
 trading server logged books from the middle of the sweep. They sat more than 100 bps from the last
 book that Kraken stamped in that millisecond.
 
-The index recomputed at each command's stamp, by the engine's rule, sits up to 48.6 bps from the
-log's on BTC-USD, 61.7 on ETH-USD and 36.1 on SOL-USD. This is because it also carries the gap
+The index recomputed at each command's timestamp, by the engine's rule, sits up to 48.6 bps from
+the log's on BTC-USD, 61.7 on ETH-USD and 36.1 on SOL-USD. This is because it also carries the gap
 between the trading server's clock and the venues'. A watcher's recording is evidence for the
 watcher, which challenges on it, but not for a vote, since no voter can fetch it afterwards.
 
@@ -838,9 +838,9 @@ computed against it.
 
 ## Limits
 
-- **Two vantage points, both in Europe.** Both see the venues' books at the venues' own stamps, so
-  the distances they measure are near identical. No vantage point in the United States or Asia
-  recorded, since the study held no key to create one.
+- **Two vantage points, both in Europe.** Both see the venues' books at the venues' own
+  timestamps, so the distances they measure are near identical. No vantage point in the United
+  States or Asia recorded, since the study held no key to create one.
 - **Only crypto is measured.** An FX, index, commodity or equity tolerance needs two records. One is
   the vendor's history of the market, which a voter reads. The other is the trading server's own
   log of the quotes it took from that vendor, which the history is measured against.
@@ -890,7 +890,7 @@ computed against it.
   noisier statistic, and more honest failures. The study does not measure it.
 - **Each bound rests on few hours.** A stratum's spread of hourly means comes from 14 to 89 hours of
   nine days, and neighbouring hours are not independent. If a stratum's spread is 25% wider than
-  measured, its honest hours fail 4 to 16 times as often as the bound intends.
+  measured, its honest hours fail 3.4 to 15.4 times as often as the bound intends (`report.md`).
 - **Client flow is spread evenly over the strata.** Each stratum's hours carry the same client
   flow. Trading volume usually rises with volatility, and the test binds least in volatile hours,
   so the take under the test may lean low.

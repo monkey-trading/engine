@@ -641,7 +641,7 @@ The longest each venue went without a published trade, over every fetched hour a
 
 Each trade rule's largest honest distance outside the range, in bps, over the hours in which no halt of the source's venue falls:
 
-| Rule | BTC|coinbase | BTC|kraken | ETH|coinbase | ETH|kraken | SOL|coinbase | SOL|kraken |
+| Rule | BTC coinbase | BTC kraken | ETH coinbase | ETH kraken | SOL coinbase | SOL kraken |
 |---|---|---|---|---|---|---|
 | trades±10s | 5.17 | 5.02 | 4.55 | 15.42 | 5.04 | 13.18 |
 | trades±1s | 6.56 | 9.01 | 13.45 | 15.87 | 19.73 | 29.15 |
@@ -651,42 +651,42 @@ Each trade rule's largest honest distance outside the range, in bps, over the ho
 
 The hourly fill test's honest statistic, the mean size of the index's distance over an hour's fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the bound each stratum's hours set; a stratum with too few hours sets none:
 
-| Flow | Market | Stratum | Hours | Hourly mean | Spread of hourly means | Independent fills an hour | Bound |
-|---|---|---|---|---|---|---|---|
-| 10x | BTC | all | 216 | 0.93 | 0.35 | 328 | 2.36 |
-| 10x | BTC | 0 | 31 | 0.58 | 0.12 | 328 | 1.07 |
-| 10x | BTC | 1 | 79 | 0.73 | 0.15 | 328 | 1.35 |
-| 10x | BTC | 2 | 66 | 1.00 | 0.20 | 328 | 1.83 |
-| 10x | BTC | 3 | 33 | 1.41 | 0.21 | 328 | 2.33 |
-| 10x | BTC | 4 | 7 | 1.82 | 0.28 | - | not set |
-| 10x | ETH | all | 216 | 1.07 | 0.35 | 296 | 2.52 |
-| 10x | ETH | 0 | 56 | 0.80 | 0.14 | 296 | 1.39 |
-| 10x | ETH | 1 | 89 | 0.95 | 0.14 | 296 | 1.58 |
-| 10x | ETH | 2 | 51 | 1.27 | 0.22 | 296 | 2.23 |
-| 10x | ETH | 3 | 17 | 1.78 | 0.25 | 296 | 2.96 |
-| 10x | ETH | 4 | 3 | 2.21 | 0.39 | - | not set |
-| 10x | SOL | all | 216 | 1.15 | 0.34 | 132 | 2.60 |
-| 10x | SOL | 0 | 82 | 0.96 | 0.15 | 132 | 1.64 |
-| 10x | SOL | 1 | 84 | 1.08 | 0.19 | 132 | 1.93 |
-| 10x | SOL | 2 | 36 | 1.45 | 0.31 | 132 | 2.82 |
-| 10x | SOL | 3 | 14 | 1.91 | 0.41 | 132 | 3.78 |
-| launch | BTC | all | 216 | 0.93 | 0.35 | 182 | 2.38 |
-| launch | BTC | 0 | 31 | 0.58 | 0.12 | 182 | 1.08 |
-| launch | BTC | 1 | 79 | 0.73 | 0.15 | 182 | 1.37 |
-| launch | BTC | 2 | 66 | 1.00 | 0.20 | 182 | 1.86 |
-| launch | BTC | 3 | 33 | 1.41 | 0.21 | 182 | 2.40 |
-| launch | BTC | 4 | 7 | 1.82 | 0.28 | - | not set |
-| launch | ETH | all | 216 | 1.07 | 0.35 | 113 | 2.60 |
-| launch | ETH | 0 | 56 | 0.80 | 0.14 | 113 | 1.44 |
-| launch | ETH | 1 | 89 | 0.95 | 0.14 | 113 | 1.66 |
-| launch | ETH | 2 | 51 | 1.27 | 0.22 | 113 | 2.34 |
-| launch | ETH | 3 | 17 | 1.78 | 0.25 | 113 | 3.20 |
-| launch | ETH | 4 | 3 | 2.21 | 0.39 | - | not set |
-| launch | SOL | all | 216 | 1.15 | 0.34 | 20 | 3.05 |
-| launch | SOL | 0 | 82 | 0.96 | 0.15 | 20 | 1.99 |
-| launch | SOL | 1 | 84 | 1.08 | 0.19 | 20 | 2.35 |
-| launch | SOL | 2 | 36 | 1.45 | 0.31 | 20 | 3.42 |
-| launch | SOL | 3 | 14 | 1.91 | 0.41 | 20 | 4.83 |
+| Flow | Market | Stratum | Hours | Hourly mean | Spread of hourly means | Independent fills an hour | Bound | Failures if the spread is 25% wider |
+|---|---|---|---|---|---|---|---|---|
+| 10x | BTC | all | 216 | 0.93 | 0.35 | 328 | 2.36 | 18.8 |
+| 10x | BTC | 0 | 31 | 0.58 | 0.12 | 328 | 1.07 | 17.4 |
+| 10x | BTC | 1 | 79 | 0.73 | 0.15 | 328 | 1.35 | 17.0 |
+| 10x | BTC | 2 | 66 | 1.00 | 0.20 | 328 | 1.83 | 16.9 |
+| 10x | BTC | 3 | 33 | 1.41 | 0.21 | 328 | 2.33 | 13.9 |
+| 10x | BTC | 4 | 7 | 1.82 | 0.28 | - | not set | - |
+| 10x | ETH | all | 216 | 1.07 | 0.35 | 296 | 2.52 | 17.6 |
+| 10x | ETH | 0 | 56 | 0.80 | 0.14 | 296 | 1.39 | 16.1 |
+| 10x | ETH | 1 | 89 | 0.95 | 0.14 | 296 | 1.58 | 14.2 |
+| 10x | ETH | 2 | 51 | 1.27 | 0.22 | 296 | 2.23 | 14.6 |
+| 10x | ETH | 3 | 17 | 1.78 | 0.25 | 296 | 2.96 | 11.1 |
+| 10x | ETH | 4 | 3 | 2.21 | 0.39 | - | not set | - |
+| 10x | SOL | all | 216 | 1.15 | 0.34 | 132 | 2.60 | 15.7 |
+| 10x | SOL | 0 | 82 | 0.96 | 0.15 | 132 | 1.64 | 12.6 |
+| 10x | SOL | 1 | 84 | 1.08 | 0.19 | 132 | 1.93 | 12.7 |
+| 10x | SOL | 2 | 36 | 1.45 | 0.31 | 132 | 2.82 | 13.7 |
+| 10x | SOL | 3 | 14 | 1.91 | 0.41 | 132 | 3.78 | 11.9 |
+| launch | BTC | all | 216 | 0.93 | 0.35 | 182 | 2.38 | 17.7 |
+| launch | BTC | 0 | 31 | 0.58 | 0.12 | 182 | 1.08 | 15.4 |
+| launch | BTC | 1 | 79 | 0.73 | 0.15 | 182 | 1.37 | 14.9 |
+| launch | BTC | 2 | 66 | 1.00 | 0.20 | 182 | 1.86 | 14.7 |
+| launch | BTC | 3 | 33 | 1.41 | 0.21 | 182 | 2.40 | 11.0 |
+| launch | BTC | 4 | 7 | 1.82 | 0.28 | - | not set | - |
+| launch | ETH | all | 216 | 1.07 | 0.35 | 113 | 2.60 | 14.3 |
+| launch | ETH | 0 | 56 | 0.80 | 0.14 | 113 | 1.44 | 11.9 |
+| launch | ETH | 1 | 89 | 0.95 | 0.14 | 113 | 1.66 | 9.2 |
+| launch | ETH | 2 | 51 | 1.27 | 0.22 | 113 | 2.34 | 9.8 |
+| launch | ETH | 3 | 17 | 1.78 | 0.25 | 113 | 3.20 | 6.1 |
+| launch | ETH | 4 | 3 | 2.21 | 0.39 | - | not set | - |
+| launch | SOL | all | 216 | 1.15 | 0.34 | 20 | 3.05 | 6.3 |
+| launch | SOL | 0 | 82 | 0.96 | 0.15 | 20 | 1.99 | 3.8 |
+| launch | SOL | 1 | 84 | 1.08 | 0.19 | 20 | 2.35 | 3.8 |
+| launch | SOL | 2 | 36 | 1.45 | 0.31 | 20 | 3.42 | 4.5 |
+| launch | SOL | 3 | 14 | 1.91 | 0.41 | 20 | 4.83 | 3.4 |
 
 Proposal: {"crypto": 15.0, "crypto_room_bps": 22.88, "crypto_rule": "trades\u00b130s"}
 

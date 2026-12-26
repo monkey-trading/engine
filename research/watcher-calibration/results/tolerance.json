@@ -21,6 +21,7 @@
      }
     },
     "catches_bps": 2.3616874439517708,
+    "failures_if_spread_wider": 18.78902126610349,
     "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 55411.92512999626,
     "headroom_bps": 1.4324202445183094,
@@ -37,6 +38,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.065374403367471,
+      "failures_if_spread_wider": 17.357125389405116,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 55411.92512999626,
       "headroom_bps": 0.48542378556965726,
@@ -55,6 +57,7 @@
      },
      "1": {
       "catches_bps": 1.3485696043511486,
+      "failures_if_spread_wider": 16.987603911013906,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 55411.92512999626,
       "headroom_bps": 0.6170969140395296,
@@ -73,6 +76,7 @@
      },
      "2": {
       "catches_bps": 1.8310102633784278,
+      "failures_if_spread_wider": 16.871589783704167,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 55411.92512999626,
       "headroom_bps": 0.8358624205805688,
@@ -91,6 +95,7 @@
      },
      "3": {
       "catches_bps": 2.330581331088958,
+      "failures_if_spread_wider": 13.94270207869503,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 55411.92512999626,
       "headroom_bps": 0.921399939034933,
@@ -144,6 +149,7 @@
      }
     },
     "catches_bps": 2.515022102018263,
+    "failures_if_spread_wider": 17.622267682453728,
     "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 24859.777737066823,
     "headroom_bps": 1.4444834206733876,
@@ -160,6 +166,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.3875635219772608,
+      "failures_if_spread_wider": 16.12992688240248,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 24859.777737066823,
       "headroom_bps": 0.5916457871775651,
@@ -178,6 +185,7 @@
      },
      "1": {
       "catches_bps": 1.5791135722994278,
+      "failures_if_spread_wider": 14.165493488805925,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 24859.777737066823,
       "headroom_bps": 0.6241354309281079,
@@ -196,6 +204,7 @@
      },
      "2": {
       "catches_bps": 2.2256811597807555,
+      "failures_if_spread_wider": 14.641274730064117,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 24859.777737066823,
       "headroom_bps": 0.9554523416754909,
@@ -214,6 +223,7 @@
      },
      "3": {
       "catches_bps": 2.960528129000446,
+      "failures_if_spread_wider": 11.059022812641444,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 24859.777737066823,
       "headroom_bps": 1.1813145631989752,
@@ -267,6 +277,7 @@
      }
     },
     "catches_bps": 2.600838985199922,
+    "failures_if_spread_wider": 15.695283917377997,
     "fill_second_moment": 4520489539.967178,
     "fills_per_hour": 6268.354785105856,
     "headroom_bps": 1.4490801490843659,
@@ -283,6 +294,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.6372376022565223,
+      "failures_if_spread_wider": 12.553019850680043,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 6268.354785105856,
       "headroom_bps": 0.6794083533883933,
@@ -301,6 +313,7 @@
      },
      "1": {
       "catches_bps": 1.925700448416654,
+      "failures_if_spread_wider": 12.672276598975293,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 6268.354785105856,
       "headroom_bps": 0.8408375543872976,
@@ -319,6 +332,7 @@
      },
      "2": {
       "catches_bps": 2.8206990609232077,
+      "failures_if_spread_wider": 13.735610971105638,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 6268.354785105856,
       "headroom_bps": 1.3670560916868042,
@@ -337,6 +351,7 @@
      },
      "3": {
       "catches_bps": 3.782455060693297,
+      "failures_if_spread_wider": 11.891556567577835,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 6268.354785105856,
       "headroom_bps": 1.8697207604935,
@@ -379,6 +394,7 @@
      }
     },
     "catches_bps": 2.3848812551299408,
+    "failures_if_spread_wider": 17.663712470036966,
     "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 5541.192512999624,
     "headroom_bps": 1.4556140556964794,
@@ -395,6 +411,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.0806080169866599,
+      "failures_if_spread_wider": 15.447651353649006,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 5541.192512999624,
       "headroom_bps": 0.5006573991888462,
@@ -413,6 +430,7 @@
      },
      "1": {
       "catches_bps": 1.3704126802150753,
+      "failures_if_spread_wider": 14.909486456455875,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 5541.192512999624,
       "headroom_bps": 0.6389399899034564,
@@ -431,6 +449,7 @@
      },
      "2": {
       "catches_bps": 1.8616575026367341,
+      "failures_if_spread_wider": 14.743274229661354,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 5541.192512999624,
       "headroom_bps": 0.8665096598388751,
@@ -449,6 +468,7 @@
      },
      "3": {
       "catches_bps": 2.3953049008423224,
+      "failures_if_spread_wider": 10.95454972518256,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 5541.192512999624,
       "headroom_bps": 0.9861235087882975,
@@ -502,6 +522,7 @@
      }
     },
     "catches_bps": 2.596681477011119,
+    "failures_if_spread_wider": 14.338714613180233,
     "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 2485.977773706682,
     "headroom_bps": 1.5261427956662437,
@@ -518,6 +539,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.4398001260381563,
+      "failures_if_spread_wider": 11.851670874473538,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 2485.977773706682,
       "headroom_bps": 0.6438823912384607,
@@ -536,6 +558,7 @@
      },
      "1": {
       "catches_bps": 1.661299321490907,
+      "failures_if_spread_wider": 9.209332459795277,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 2485.977773706682,
       "headroom_bps": 0.7063211801195871,
@@ -554,6 +577,7 @@
      },
      "2": {
       "catches_bps": 2.3412711642401236,
+      "failures_if_spread_wider": 9.7919785106555,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 2485.977773706682,
       "headroom_bps": 1.071042346134859,
@@ -572,6 +596,7 @@
      },
      "3": {
       "catches_bps": 3.2032617160686554,
+      "failures_if_spread_wider": 6.12524721611466,
       "fill_second_moment": 122404006880.25995,
       "fills_per_hour": 2485.977773706682,
       "headroom_bps": 1.4240481502671845,
@@ -625,6 +650,7 @@
      }
     },
     "catches_bps": 3.054617790700374,
+    "failures_if_spread_wider": 6.333213221514302,
     "fill_second_moment": 4520489539.967178,
     "fills_per_hour": 626.8354785105857,
     "headroom_bps": 1.9028589545848174,
@@ -641,6 +667,7 @@
     "strata": {
      "0": {
       "catches_bps": 1.9872162151620936,
+      "failures_if_spread_wider": 3.754036710076387,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 626.8354785105857,
       "headroom_bps": 1.0293869662939645,
@@ -659,6 +686,7 @@
      },
      "1": {
       "catches_bps": 2.3523453859936074,
+      "failures_if_spread_wider": 3.820031712938189,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 626.8354785105857,
       "headroom_bps": 1.267482491964251,
@@ -677,6 +705,7 @@
      },
      "2": {
       "catches_bps": 3.420731096587273,
+      "failures_if_spread_wider": 4.496106933305912,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 626.8354785105857,
       "headroom_bps": 1.9670881273508694,
@@ -695,6 +724,7 @@
      },
      "3": {
       "catches_bps": 4.826000368807417,
+      "failures_if_spread_wider": 3.417782783109331,
       "fill_second_moment": 4520489539.967178,
       "fills_per_hour": 626.8354785105857,
       "headroom_bps": 2.9132660686076193,

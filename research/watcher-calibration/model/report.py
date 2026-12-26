@@ -181,24 +181,27 @@ def tolerance_section(results: Path) -> str:
         out.append("\nEach trade rule's largest honest distance outside the range, in bps, over the hours in which "
                    "no halt of the source's venue falls:\n")
         markets = sorted({m for v in t["largest_outside_halts"].values() for m in v})
-        out.append(table(["Rule"] + markets, [[rule] + [values.get(m, math.nan) for m in markets]
+        out.append(table(["Rule"] + [m.replace("|", " ") for m in markets],
+                         [[rule] + [values.get(m, math.nan) for m in markets]
                                               for rule, values in sorted(t["largest_outside_halts"].items())]))
     rows = []
     for flow_name, tests in t.get("aggregate", {}).items():
         for symbol, a in tests.items():
             rows.append([flow_name, symbol, "all", a["hours"], f"{a['hourly_mean_size_bps']:.2f}",
-                         f"{a['hourly_spread_bps']:.2f}", f"{a['independent_fills']:.0f}", f"{a['catches_bps']:.2f}"])
+                         f"{a['hourly_spread_bps']:.2f}", f"{a['independent_fills']:.0f}", f"{a['catches_bps']:.2f}",
+                         f"{a['failures_if_spread_wider']:.1f}"])
             for k, b in sorted(a.get("strata", {}).items()):
                 bound = f"{b['catches_bps']:.2f}" if "catches_bps" in b else "not set"
                 fills = f"{b['independent_fills']:.0f}" if "independent_fills" in b else "-"
+                wider = f"{b['failures_if_spread_wider']:.1f}" if "failures_if_spread_wider" in b else "-"
                 rows.append([flow_name, symbol, k, b["hours"], f"{b['hourly_mean_size_bps']:.2f}",
-                             f"{b['hourly_spread_bps']:.2f}", fills, bound])
+                             f"{b['hourly_spread_bps']:.2f}", fills, bound, wider])
     if rows:
         out.append("\nThe hourly fill test's honest statistic, the mean size of the index's distance over an hour's "
                    "fills in bps, by volatility stratum (0 the calm half of the year's hours, 4 the top 1%), and the "
                    "bound each stratum's hours set; a stratum with too few hours sets none:\n")
         out.append(table(["Flow", "Market", "Stratum", "Hours", "Hourly mean", "Spread of hourly means",
-                          "Independent fills an hour", "Bound"], rows))
+                          "Independent fills an hour", "Bound", "Failures if the spread is 25% wider"], rows))
     out.append(f"\nProposal: {json.dumps(t['proposal'])}")
     return "\n".join(out)
 
