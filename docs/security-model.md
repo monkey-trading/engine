@@ -1938,9 +1938,9 @@ id. The trading server therefore applies all of one reorganisation's moves in a 
 that command, every replaced receipt leaves its id before any replacement takes one. No deposit that
 is still on the chain is debited or closed out for holding an id that another deposit now has.
 
-The engine rejects a credit or move that would use an id that a live receipt holds. It also
-rejects one above the finalised frontier that would use an id that the frontier counts, which
-belongs to a deposit at or below it.
+The engine rejects a credit or move that would use an id that a live receipt holds. A live receipt
+is one that no reversal has removed. The engine also rejects a credit or move above the finalised
+frontier that would use an id that the frontier counts, which belongs to a deposit at or below it.
 
 Each moved deposit's cash nets out, and a Critical alert is still raised for each replaced receipt.
 The trading server sequences none of a reorganisation's changes until each orphaned deposit is
@@ -1981,30 +1981,31 @@ following:
   receipt;
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
+The state root also commits the exit terms. They are the deposit figures that the vault reads from
+the exit's root when [the exit](#withdrawals-and-the-exit) starts. From them, the vault reserves the
+principal that it refunds or keeps before it pays any exit claim.
+
+A deposit has a payer unless it is USDC sent to the vault outside a deposit and booked as house
+capital. The exit terms contain these figures:
+
+| Figure | What it is | What the vault does with it |
+|---|---|---|
+| Frontier count | The deposit count at the finalised frontier. Every deposit id below it has a finalised receipt. | It compares its own records with the receipts and the listed missing ids only from this count up to the cursor. |
+| Deposit cursor | One past the highest deposit id that a live receipt above the finalised frontier holds. It is never below the frontier count. | It lowers the cursor to its own deposit count, if that is lower. It refunds every deposit from the cursor on that has a payer. |
+| Pending principal | The principal of the pending deposits, which the trading server has not credited. | It reserves this principal to refund each pending deposit to its payer. |
+| Held principal | The principal of the deposits that screening holds permanently. | It reserves this principal and pays none of it out. |
+| Receipt principal | The principal of the live receipts above the finalised frontier. | It subtracts this principal from its own records of the deposits from the frontier count up to the cursor. |
+| Listed missing ids | A missing id is a deposit id from the frontier count up to the cursor that no live receipt holds. The terms list the lowest, at most 64, in increasing order. | It refunds each listed id below its cursor that has a payer, at its own record of the amount. It also subtracts their principal from its records. |
+| Unlisted principal | The principal last recorded for the missing ids that the terms do not list. | It keeps the larger of this principal and what its records leave after both subtractions. That amount never reaches the exit's claims. |
+
+Missing ids arise only while the trading server is still applying a reorganisation. A pending or
+held receipt that does not match the vault's record at its id loses its reservation. The vault
+refunds the deposit that it records at that id instead, as [the exit](#the-exit) describes.
+
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
-then refreshes the exit terms. The exit terms are the deposit figures that the vault reads when
-[the exit](#withdrawals-and-the-exit) starts. From them, it sets aside the deposits that it refunds
-or keeps before it pays any exit claim. The exit terms hold the following:
-
-- the deposit cursor, which is one past the highest deposit id that the state root holds, and never
-  below the deposit count at the finalised frontier. The exit refunds every deposit from the cursor
-  on to its payer;
-- the deposit count at the finalised frontier. Every deposit below that count has settled, so the
-  exit accounts only for the deposits from it up to the cursor;
-- the principal of the pending deposits, which the exit refunds to their payers;
-- the principal of the held deposits, which the exit never pays;
-- the principal of the receipts above the finalised frontier that the state root holds;
-- the missing ids that the exit terms list. A missing id is a deposit id from the frontier's count
-  up to the cursor that no receipt holds. The exit refunds each listed one at the vault's own record
-  of its amount;
-- the unheld principal, which is the last recorded principal of the missing ids that the exit terms
-  do not list. The vault keeps the larger of that principal and the principal of the deposits from
-  the frontier to the cursor that the receipts and the listed ids do not explain. What it keeps
-  never reaches the exit's claims.
-
-The refresh reads the entries of deposit ids that no receipt holds. It reads those that the
-instruction changes, and those between the highest deposit id that a receipt holds before the
-instruction and after it.
+then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
+It reads those that the instruction changes, and those between the highest deposit id that a
+receipt holds before the instruction and after it.
 
 The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
 missing ids, the lowest first.
@@ -2131,10 +2132,15 @@ The exit adds a deposit's unfinalised principal to a claim only where the vault'
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
 and beneficiary.
 
-The exit refunds to its payer each deposit that the root holds as pending, or does not hold. It also
-refunds the deposit at any id whose credited, pending or held receipt in the root does not match the
-vault's record. A receipt that a reorganisation removed is therefore not paid from other clients'
-funds.
+The exit refunds these deposits to their payers:
+
+- each deposit that the root holds as pending;
+- each deposit from the exit terms' cursor on;
+- the deposit at each missing id that the exit terms list.
+
+It also refunds the deposit at any id whose credited, pending or held receipt in the root does not
+match the vault's record. A receipt that a reorganisation removed is therefore not paid from other
+clients' funds.
 
 Known limits:
 
@@ -2404,8 +2410,8 @@ witness gives all of that account's pending markouts once the step reads the acc
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
 | Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
 
-The exit terms are a single leaf, which holds every field that
-[the signing hold](#the-signing-hold) lists for them.
+The exit terms are a single leaf, which contains every figure that the section on
+[the signing hold](#the-signing-hold) lists.
 
 ### Why a superset gives the same result
 
