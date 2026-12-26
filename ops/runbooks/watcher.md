@@ -286,7 +286,7 @@ A proof pays nothing in these cases:
    gas. On Arbitrum each also pays a charge for its data on Ethereum.
 
    A provider takes a transaction only while the account holds its gas limit at its fee cap, and a
-   strike's gas limit is at least 15 million. Fund the account for at least two strikes at that
+   strike's gas limit is at least 18 million. Fund the account for at least two strikes at that
    limit, at twice the chain's usual gas price.
 
 3. Add the `[prove]` section to the config:
