@@ -5396,26 +5396,26 @@ published log does not produce, whoever signed it. Nobody has to replay the log 
 an alert on a log that does not replay to its own checkpoints (`watch_replay_refused`). It raises an
 alert on an operator whose log stops extending its copy (`operator_log_rollback`).
 
-A watcher whose config has a `[prove]` section also proves on chain each conflict between two signed
-artefacts that it holds, and collects the rewards of its proofs. It refuses to start with a key
-that the vault records as a signer, or that the registry names as the operator's admin key.
+A watcher whose config has a `[prove]` section also strikes, on chain, each signer epoch in which it
+holds two conflicting signed artefacts, and collects the rewards of its proofs. It refuses to start
+with a key that the vault has recorded as a signing key, or that the registry names as the
+operator's admin key.
 
-It compares the signed artefacts that it holds at each sequence number that an alert names, and at
-the sequence number of each signed head that it keeps. Those artefacts are:
+The watcher compares the signed artefacts that it holds at each sequence number that an alert
+names, and at the sequence number of each signed head that it keeps. Those artefacts are:
 
-- the checkpoints that the vault accepted, and the heads that `LogHeads` took;
+- the checkpoints that the vault accepted, and the heads that `LogHeads` accepted;
 - the heads that the stream carried;
 - its copy's checkpoint entries and seals.
 
-The watcher reads each checkpoint and head that the chain holds from the transaction that posted
-it. It takes one only when both its ECDSA and ML-DSA-65 signatures verify as `FaultProof` verifies
+The watcher reads each posted checkpoint and head from the transaction that posted it. The watcher
+uses one only when both of its signatures, ECDSA and ML-DSA-65, verify as `FaultProof` verifies
 them.
 
-Two artefacts conflict when they share a signer epoch and a sequence number but differ in the state
-root, command prefix or seal link. For each signer epoch, the watcher submits one conflicting pair
-at a time to `FaultProof`, which [Fault proofs](#fault-proofs) describes. It prefers a pair that can
-pay. A pair can pay when both artefacts carry both signatures and one of them names a turn. An epoch
-that is already struck is proven again only to claim a reward that no proof has claimed.
+Two artefacts conflict as [Fault proofs](#fault-proofs) defines. For each signer epoch, the watcher
+submits one conflicting pair at a time to `FaultProof`, and prefers a pair that can pay. A pair can
+pay when both artefacts carry both signatures and one of them names a turn. An epoch that is already
+struck is proven again only to claim a reward that no proof has claimed.
 
 Before it submits a pair that can pay, the watcher commits to the pair and to the recipient that
 its config names. `FaultProof` pays only a strike whose block number is later than its
@@ -5430,8 +5430,8 @@ The watcher reads what each transaction did through the same quorum. It takes a 
 majority of its providers show the same one. It raises Critical `watch_proof_submitted` for each
 strike that lands.
 
-It keeps the proof until the strike's block is final. If a reorganisation undoes the strike or its
-claim, the watcher strikes again. Once the reward is due, the watcher calls `FaultProof.settle`,
+The watcher keeps each pair that it struck until the strike's block is final. If a reorganisation
+undoes the strike or its claim, the watcher strikes again. Once the reward is due, the watcher calls `FaultProof.settle`,
 which pays the reward to its recipient. The watcher tracks the reward until a final block shows it
 paid.
 
@@ -5440,23 +5440,26 @@ or sends the same signed transaction again.
 
 Known limits:
 
-- A watcher whose config has no `[prove]` section only raises alerts. Each of its alerts is acted on
-  only as fast as the person who reads it. The guardian's pause and retirement are then the only
-  response.
-- A watcher with a `[prove]` section proves only two signed artefacts that conflict. Commands that
-  nobody serves, or a false root over the true history, give it no conflict by themselves. It
-  proves such a checkpoint only when it holds a signed record that conflicts with it, such as a head
-  at the same sequence number.
-- An alert about a checkpoint that the watcher cannot prove is acted on only as fast as the person
-  who reads it. The guardian's pause and retirement are then the only response.
-- A strike refuses a false checkpoint only while that checkpoint is inside its challenge window, as
-  [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. To refuse it, the
-  watcher's strike must land before that window ends.
-- The watcher's account must hold enough ETH to pay for the gas of its proofs.
-- A checkpoint posted through another contract carries its signed form only inside the
-  transaction. The watcher reads it from a provider's call trace, `debug_traceTransaction`. If none
-  of its providers offers traces, it cannot use the checkpoint in a proof, and raises Critical
-  `watch_proof_failed`.
+- The watcher acts on chain only when its config has a `[prove]` section and it can prove a
+  conflict. It opens no availability, price or replay challenge, and posts no bond.
+- Every other alert is acted on only as fast as the person who reads it. That person can submit a
+  proof or a challenge, or ask the guardian to pause withdrawals and retire the signing key.
+- A checkpoint over commands that nobody serves, or a false root over the true history, gives the
+  watcher no conflict by itself. A head conflicts with such a checkpoint only when the head names
+  another command prefix at the same sequence number.
+- A false root over the true history conflicts only with an artefact of the same signer epoch that
+  names another state root at that sequence number.
+- A strike invalidates a false checkpoint only while that checkpoint is inside its challenge window,
+  as [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. To invalidate
+  it, the watcher's strike must land before that window ends.
+- A strike has a gas limit of at least 15 million. A strike that the watcher's account cannot pay
+  for does not land, and the watcher raises Critical `watch_proof_failed`. It raises Warning
+  `watch_balance_low` while the balance is below the config's `min_balance`.
+- A checkpoint posted through another contract reaches the checkpoint store in an internal call.
+  Its signed form is then in that call's input, not in the transaction's own input. The watcher
+  reads it from a provider's call trace, `debug_traceTransaction`.
+- If none of the watcher's providers offers traces, the watcher cannot use such a checkpoint in a
+  proof, and raises Critical `watch_proof_failed`.
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
