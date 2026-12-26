@@ -1982,8 +1982,11 @@ following:
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
-then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
-It reads those that the instruction changes, and those between the highest deposit id that a
+then refreshes the exit terms. The exit terms are the figures the vault reads before it pays exit
+claims, as [Withdrawals and the exit](#withdrawals-and-the-exit) describes. They hold the highest
+deposit id the state counts, the missing ids below it, and the amounts the vault sets aside for
+pending, held and missing deposits. The refresh reads the entries of deposit ids that no receipt
+holds. It reads those that the instruction changes, and those between the highest deposit id that a
 receipt holds before the instruction and after it.
 
 The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
@@ -2600,7 +2603,8 @@ each forgery with the error that names it.
 - A step that changes custody state is rejected, because a witness cannot yet show that the index
   entries a custody instruction walks are all the entries there are. A step that only moves the
   withdrawal queue is not rejected. Under protocol versions up to V118, the exit terms at every root
-  read every receipt above the finalised frontier, so no such step can be proven there.
+  read every receipt above the finalised frontier. No step that changes custody state can therefore
+  be proven there.
 - A step of a command under protocol versions up to V115 is rejected, because the root that it
   starts from commits to no count. A dispute over a command in that part of a log cannot be settled
   from a witness.

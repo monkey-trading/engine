@@ -1,7 +1,7 @@
 //! One activation from `V117` over a captured dividend's holders and receipts above the frontier: `V118`'s split moves
 //! each holder into its leaf, then `V119`'s build takes the receipts, in the one command, whole and unit by unit to the
 //! same root and to the coverage and exit terms the derived indexes gave; each unit of the split proves from its
-//! witness, while the build's units are refused.
+//! witness, while every unit of the build is refused.
 
 use engine_core::machine::{Phase, Read, ReadMode};
 use engine_core::protocol::ProtocolVersion;
@@ -48,11 +48,14 @@ fn an_activation_across_v118_splits_the_snapshots_then_builds_the_indexes() {
         .filter(|(phase, _)| *phase == Phase::Early)
         .map(|(_, reads)| walked(reads))
         .collect();
-    // Every holder, then the receipts, each walked over twice, before the build names the exit terms' gaps.
+    // Every holder, then the receipts, each walked over twice, before the build names the exit terms' gaps in its last
+    // unit.
     let first_receipt = order.iter().position(|unit| *unit == Walked::Receipt).expect("the build takes the receipts");
+    let build = &order[first_receipt..];
     assert_eq!(order.iter().filter(|unit| **unit == Walked::Holder).count(), HOLDERS, "{order:?}");
-    assert!(!order[first_receipt..].contains(&Walked::Holder), "the split ends before the build: {order:?}");
-    assert!(order.iter().filter(|unit| **unit == Walked::Receipt).count() as u64 >= 2 * RECEIPTS, "{order:?}");
+    assert!(!build.contains(&Walked::Holder), "the split ends before the build: {order:?}");
+    assert_eq!(build.iter().filter(|unit| **unit == Walked::Receipt).count() as u64, 2 * RECEIPTS, "{order:?}");
+    assert_eq!(build.last(), Some(&Walked::Other), "the build ends naming the gaps: {order:?}");
 
     let mut stepped = decoded(&h.engine);
     let units = step_through(&mut stepped, &activation, None, false, true);
@@ -63,7 +66,7 @@ fn an_activation_across_v118_splits_the_snapshots_then_builds_the_indexes() {
     assert_eq!(h.engine.custody_deposit_coverage(), coverage);
     assert_eq!(super::terms(&mut h.engine), terms, "the committed coverage gives the derived one's terms");
 
-    // The units that prove from their witnesses; the step refuses the others as an activation's walk.
+    // The units that prove from their witnesses; the step refuses every unit of the build as an activation's walk.
     let mut split = 0;
     let proved = prove_log(&h.log, |unit| {
         if unit.input.sequenced().seq == activation.seq && unit.outcome.report.phase == Phase::Early {
@@ -71,7 +74,7 @@ fn an_activation_across_v118_splits_the_snapshots_then_builds_the_indexes() {
         }
     });
     assert_eq!(split, HOLDERS, "each split unit proves from its witness: {proved:?}");
-    assert!(proved.activation >= 2 * RECEIPTS, "the build's units are refused: {proved:?}");
+    assert_eq!(proved.activation, build.len() as u64, "every unit of the build is refused: {proved:?}");
 }
 
 /// What the early unit whose reads are `reads` walked.
