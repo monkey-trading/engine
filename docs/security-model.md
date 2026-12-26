@@ -1982,17 +1982,12 @@ following:
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
-then refreshes the exit terms, which the vault reads before it pays exit claims, as
-[Withdrawals and the exit](#withdrawals-and-the-exit) describes.
+then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
+It reads those that the instruction changes, and those between the highest deposit id that a
+receipt holds before the instruction and after it.
 
-The exit terms hold the deposit count at the finalised frontier, and a cursor: one past the highest
-deposit id that the state holds, but never below that count. They list the missing ids between the
-two, at most 64, the lowest first. They also hold the principal of the pending, held and missing
-deposits, and of the live receipts that the state holds.
-
-The refresh reads the entries of deposit ids that no receipt holds. It reads those that the
-instruction changes, and those between the highest deposit id that a receipt holds before the
-instruction and after it. It also reads the missing ids that the exit terms list.
+The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
+missing ids, the lowest first.
 
 Anyone who checks one such instruction needs those entries, not every receipt the state holds. The
 exit terms change only with an instruction that changes a receipt or the finalised frontier.
