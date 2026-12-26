@@ -357,6 +357,11 @@ paths = ["crates/node/src/api/access_tests/sub_accounts/*"]
 areas = ["sub_accounts"]
 
 [[rules]]
+# The custody indexes scenario's leg on a dev node, which the vault deposits job runs beside its Anvil leg.
+paths = ["crates/node/src/api/access_tests/custody_indexes.rs"]
+areas = ["vault_deposits"]
+
+[[rules]]
 paths = [
   "crates/node/src/api/access_tests*", "crates/node/src/api/benchmark_tests*",
   "crates/node/src/sequencer/wait_bench.rs",
