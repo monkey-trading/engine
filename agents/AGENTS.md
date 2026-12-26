@@ -72,7 +72,7 @@ an index: load only the rule whose hint matches the current action.
   marks when the gap starts, a boundary the corporate timeline walks to like the reopening; moved
   only by a seven-day listing notice, or while rotation is on a passed vote, with no gap within
   seven days narrowed or removed, nor a held market's added or brought forward, by the operator's
-  calendar change), overnight financing (`financing/`: from `V18` each market's terms read once and each
+  calendar change), overnight financing (`financing/`: from `V18` each market's terms read at the rollover and each
   account's balance written once, and from `V80` one `financing_applied` per rollover with a keccak Merkle root
   over each account's charges, the per-position rows the command's derived output, `Engine::take_derived`,
   `tests/financing_aggregate.rs`), trading
@@ -339,19 +339,30 @@ an index: load only the rule whose hint matches the current action.
   before its outcome, each walk over the accounts, markets, bound listings, session keys, sub-accounts, stakes, receipts
   or markouts one member a unit from a cursor and sums the continuation holds; the checks over the listed markets, the
   custody finality activation's lock of its legacy credits and the tail, whose index rebuild runs untracked, one unit
-  each; `tests/activation_steps.rs`, and at 100k accounts `tests/mass_events_benchmark/migrations.rs`); the live path
-  runs each to its end, every other walk one unit, the corporate timeline's boundaries, a weekend gap's close-outs and a
-  rollover's close-out check included, among them until #1872 nests these tasks, new parameters' toxicity history clamp
-  over every account until #2005, and from `V11` to `V53` a markout queued behind later ones moves those in its unit;
+  each; `tests/activation_steps.rs`, and at 100k accounts `tests/mass_events_benchmark/migrations.rs`); and from #1872
+  the corporate timeline (`machine/program.rs` over `corporate/timeline.rs`: the pending actions read one a unit for
+  the next boundary, the `V33` bound counted in the walk, each boundary a task reading one action due at it a unit,
+  `corporate/boundary.rs`, calling a weekend gap's close-outs one candidate a unit, each capture one holder a unit into
+  its leaf, `corporate/capture.rs`, each dividend, which checks every transfer and running total one holder a unit
+  before it pays one a unit, `corporate/cash.rs`, each split, which checks every holder, resting order's owner (from the
+  trigger book's owner counts, `hot_indexes/triggers.rs`) and pending markout one a unit before it scales one a unit,
+  the trail index passing over a stop whose record price it lost until it scales the stop's account, `corporate/split/`,
+  every market brought to it, the close-outs its openings call for and its rollover, which charges one account a unit,
+  the financing root built from its frontier, `financing/walk.rs`, as the stamp's rollover after the prices does); the
+  live path runs each to its end, every other walk one unit, among them before `V23` the rollovers, new parameters'
+  toxicity history clamp over every account until #2005, and from `V11` to `V53` a markout queued behind later ones
+  moves those in its unit;
   derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
   and the trigger index against full scans; every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
   whose declared buffers are an admin command's last event and a multi-order's group, held across its legs' units
-  (`tests/micro_steps.rs` and `tests/micro_steps/`, whose `mass.rs` holds a crash and a stress change on the launch
-  book to unit reads that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
-  and `tests/reference_logs.rs` replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold each unit of their walks
-  to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
+  (`tests/micro_steps.rs` and `tests/micro_steps/`, whose `mass.rs` holds a crash and a stress change, and
+  `timeline_mass.rs` a weekend gap's start, a cash dividend and a two-for-one split, on the launch book to unit reads
+  that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
+  `tests/corporate_actions/support.rs` runs each of its ticks whole and unit by unit, and `tests/reference_logs.rs`
+  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual and binary settlement hold
+  each unit of their walks to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
@@ -394,8 +405,9 @@ an index: load only the rule whose hint matches the current action.
   `merkle/corporate.rs`), the action's leaf keeping its instruction and holder count, every scan of the pending actions
   one walk of them all (`Engine::pending_corporate`), counted by `V116`'s set counts, a read of one action's holders
   counted by that action's count (`TrackedMap::counted_range`), which a step's witness gives whole against it
-  (`witness::Class::CountedGroup`), and the activation splitting each snapshot captured before it one holder a unit
-  (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
+  (`witness::Class::CountedGroup`), while from #1872 a step walks them one holding a unit (`TrackedMap::first_in`),
+  which the witness gives alone as a counted walk's member (`witness::reads::group`), and the activation splitting
+  each snapshot captured before it one holder a unit (`tests/corporate_snapshots.rs` and `tests/corporate_snapshots/`),
   `admin/`, `stress.rs`, `auth.rs`). `withdrawal.rs` reserves FIFO requests and creates
   whole-USDC partial approvals under the V22 rules; `merkle/withdrawal.rs` proves each approval
   against a root. `tests/corporate_actions/` exercises cash, calendars, splits and replay. Unit

@@ -192,14 +192,7 @@ impl Engine {
     /// listing others convert at, whenever it has an index, as a price update does, and from `V112`
     /// a market whose pre-open window has ended, at its reopening. From `V21`, markets priced from
     /// futures roll first where a roll is due. Its cost per command grows with the listed markets,
-    /// which only operator commands add.
-    pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Events) {
-        let indices = self.begin_advance(priced, events);
-        self.run_task(Task::Indices(indices), events);
-    }
-
-    /// `advance_markets` up to the marks: every session refreshed, futures rolled, reopenings opened and every
-    /// changed market marked, with what the marks set off left to the task it gives.
+    /// which only operator commands add. What the marks set off is left to the task it gives.
     pub(crate) fn begin_advance(&mut self, priced: &[MarketId], events: &mut Events) -> Indices {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {

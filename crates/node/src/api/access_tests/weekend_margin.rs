@@ -131,6 +131,7 @@ async fn dev_scenario_wti_meets_its_weekend_margin_from_two_hours_before_the_clo
     // state, and a restart recovers the root it replays to.
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());
+    node.replays_unit_by_unit();
     let mut replayed = replay_with_signer(&node.entries(), domain, signer).unwrap().engine;
     let live = node.state.query(move |engine| [a_id, b_id].map(|id| engine.accounts()[&id].clone())).await.unwrap();
     assert_eq!([a_id, b_id].map(|id| replayed.accounts()[&id].clone()), live);

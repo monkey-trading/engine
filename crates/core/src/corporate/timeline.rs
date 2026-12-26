@@ -1,13 +1,66 @@
-//! Corporate cutoffs, ex-date openings and financing share one chronological transition loop.
+//! Corporate cutoffs, ex-date openings and financing share one chronological walk, the corporate timeline, which a
+//! command takes from the engine's time before it to its own stamp. It finds the next boundary by reading the pending
+//! actions in id order, one a unit, then runs that boundary as a task of its own (`boundary`), and so on until no
+//! boundary is left before the stamp. From `V33` a command more than `MAX_CATCH_UP_BOUNDARIES` counted boundaries
+//! behind is deferred instead, once it has walked that many.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::corporate::{Adjustment, MAX_CATCH_UP_BOUNDARIES};
+use serde::{Deserialize, Serialize};
+
+use crate::corporate::boundary::Boundary;
+use crate::corporate::{CorporateEntitlement, MAX_CATCH_UP_BOUNDARIES};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::work::{Outcome, Step, Task};
 use crate::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
+
+/// The corporate timeline under way to `target`, the command's stamp: from `V33` how many boundaries its bound counts
+/// it has walked before the stamp, and where it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Timeline {
+    pub(crate) target: Millis,
+    #[serde(default)]
+    pub(crate) walked: u64,
+    pub(crate) stage: TimelineStage,
+}
+
+/// Where the corporate timeline is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum TimelineStage {
+    /// Reading the pending actions in id order for the next boundary: the last read, the earliest boundary of those
+    /// read that have not failed, and the ones due at it, in id order.
+    Discover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earliest: Option<Millis>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        due: Vec<String>,
+    },
+    /// A boundary under way.
+    Boundary,
+    /// Deferred: the check of the accounts the walked boundaries' fills touched under way.
+    Deferred,
+}
+
+impl TimelineStage {
+    /// The search for the next boundary, not begun.
+    fn discover() -> Self {
+        TimelineStage::Discover { after: None, earliest: None, due: Vec::new() }
+    }
+}
+
+impl CorporateEntitlement {
+    /// The action's next boundary: its previous close until it is captured, then its ex-date open.
+    pub(crate) fn boundary(&self) -> Millis {
+        if self.captured() { self.instruction.ex_open } else { self.instruction.previous_close }
+    }
+}
 
 impl Engine {
     /// Whether, from `V33`, a command stamped `ts` would be deferred: more than `MAX_CATCH_UP_BOUNDARIES` distinct
@@ -48,130 +101,79 @@ impl Engine {
             || self.note_epochs_behind(ts) > 0
     }
 
-    /// Advances past boundaries at recorded prices; target-time execution waits for the incoming
-    /// quote. From `V60` the start of a market's weekend gap, where its weekend close-outs run first,
-    /// and its reopening are boundaries too, though ones the `V33` bound does not count. Returns
-    /// whether target-time adjustments require an account-wide margin check, or `None` when, from
-    /// `V33`, more than `MAX_CATCH_UP_BOUNDARIES` boundaries precede `target`: the rest wait for later
-    /// commands and this one does nothing else.
-    pub(crate) fn run_corporate_timeline(
-        &mut self,
-        previous: Millis,
-        target: Millis,
-        events: &mut Events,
-    ) -> Option<bool> {
+    /// Starts the corporate timeline from `previous`, the engine's time before the command, to `target`, its stamp:
+    /// it advances past boundaries at recorded prices, and target-time execution waits for the incoming quote.
+    pub(crate) fn begin_timeline(&mut self, previous: Millis, target: Millis) -> Timeline {
         self.now = previous;
-        let bounded = self.protocol_version >= ProtocolVersion::V33;
-        let mut walked = 0;
+        Timeline { target, walked: 0, stage: TimelineStage::discover() }
+    }
+
+    /// One step of the corporate timeline: the next pending action read, a unit's end; once every one is read, the
+    /// next boundary at or before the stamp called (`boundary`), from `V60` a weekend gap's start or reopening among
+    /// them, though the `V33` bound does not count it; and once none is left, the time brought to the stamp, handing
+    /// back whether the stamp's own adjustments call for a check of every account's margin. From `V33`, when more
+    /// than `MAX_CATCH_UP_BOUNDARIES` counted boundaries precede the stamp, the walk stops at the next once it has
+    /// walked that many, and once it has checked the accounts their fills touched, hands back none: the rest wait for
+    /// later commands and this one does nothing else.
+    pub(crate) fn step_timeline(
+        &mut self,
+        task: &mut Timeline,
+        outcome: Option<Outcome>,
+        events: &mut Events,
+        stepping: bool,
+    ) -> Step {
+        match task.stage {
+            TimelineStage::Boundary => {
+                if let Some(adjusted) = outcome.and_then(Outcome::adjusted) {
+                    return Step::Return(Outcome::CaughtUp(Some(adjusted)));
+                }
+                task.stage = TimelineStage::discover();
+            }
+            TimelineStage::Deferred => return Step::Return(Outcome::CaughtUp(None)),
+            TimelineStage::Discover { .. } => {}
+        }
+        let TimelineStage::Discover { after, earliest, due } = &mut task.stage else { unreachable!("set above") };
         loop {
-            let corporate = self
-                .pending_corporate()
-                .filter(|(_, p)| p.failure.is_none())
-                .map(|(_, p)| if p.captured() { p.instruction.ex_open } else { p.instruction.previous_close })
-                .min();
-            let counted = corporate.into_iter().chain(self.next_rollover).filter(|at| *at <= target).min();
-            // From `V60` a weekend gap's start and reopening are boundaries, though not ones the bound
-            // counts.
-            let weekend = self.next_weekend_boundary().filter(|at| *at <= target);
-            let Some(at) = counted.into_iter().chain(weekend).min() else { break };
-            if bounded && at < target && counted == Some(at) {
-                if walked == MAX_CATCH_UP_BOUNDARIES {
-                    events.push(Event::CatchUpDeferred { due: at });
-                    self.now = target;
-                    return None;
+            let read = self.corporate_actions.next_after(after.as_ref());
+            let Some((id, at)) =
+                read.map(|(id, pending)| (id.clone(), pending.failure.is_none().then(|| pending.boundary())))
+            else {
+                break;
+            };
+            match (at, *earliest) {
+                (Some(at), Some(first)) if at == first => due.push(id.clone()),
+                (Some(at), first) if first.is_none_or(|first| at < first) => {
+                    (*earliest, *due) = (Some(at), vec![id.clone()])
                 }
-                walked += 1;
+                _ => {}
             }
-            self.now = at;
-            // A floor or restriction still in force at this boundary prices what the boundary does.
-            self.lapse_stress_floors(events);
-            self.lapse_restrictions(events);
-            // A weekend gap's close-outs run at its start, after the lapses above and before the
-            // captures, session refresh and rollover at it; a gap's reopening moves it on.
-            self.run_weekend_boundaries(at, events);
-            let captures: Vec<_> = self
-                .pending_corporate()
-                .filter(|(_, p)| p.failure.is_none() && !p.captured() && p.instruction.previous_close == at)
-                .map(|(id, p)| (id.clone(), p.instruction.market))
-                .collect();
-            for (id, market) in captures {
-                let quantities = self
-                    .hot_indexes
-                    .as_ref()
-                    .expect("apply builds derived indexes")
-                    .holders
-                    .get(&market)
-                    .into_iter()
-                    .flat_map(|holders| holders.iter())
-                    .map(|account| (*account, self.accounts[account].positions[&market].qty))
-                    .collect::<BTreeMap<_, _>>();
-                events.push(Event::CorporateEntitlementsCaptured {
-                    id: id.clone(),
-                    market,
-                    at,
-                    accounts: quantities.len(),
-                });
-                self.capture_holdings(&id, quantities);
-            }
-            self.refresh_all_sessions(events);
-            // Same-open dividends pay the holdings captured at the previous close, in those share
-            // units, before any split. Stable market/id ordering resolves ties across markets.
-            let mut openings: Vec<_> = self
-                .pending_corporate()
-                .filter(|(_, p)| p.failure.is_none() && p.captured() && p.instruction.ex_open == at)
-                .map(|(id, p)| {
-                    (matches!(p.instruction.adjustment, Adjustment::Split { .. }), p.instruction.market, id.clone())
-                })
-                .collect();
-            openings.sort();
-            let adjusted = !openings.is_empty();
-            for (_, market, id) in openings {
-                let pending = self.corporate_actions[&id].clone();
-                let result = if self.markets[&market].corporate_action_blocked {
-                    Err("a failed split has blocked this market".into())
-                } else {
-                    match pending.instruction.adjustment {
-                        Adjustment::Dividend { .. } => self.apply_corporate_dividend(&pending, events),
-                        Adjustment::Split { new_units, old_units } => {
-                            self.apply_corporate_split(&pending.instruction, new_units, old_units, events)
-                        }
-                    }
-                };
-                match result {
-                    Ok(()) => {
-                        self.forget_corporate_action(&id);
-                        events.push(Event::CorporateActionApplied { id, market, at });
-                    }
-                    // A failed dividend pays nothing and leaves dealing open; a failed split leaves
-                    // share units ambiguous, so its market stops dealing and stays locked.
-                    Err(reason) if matches!(pending.instruction.adjustment, Adjustment::Split { .. }) => {
-                        self.corporate_actions.get_mut(&id).expect("pending action exists").failure =
-                            Some(reason.clone());
-                        self.markets.get_mut(&market).expect("pending market exists").corporate_action_blocked = true;
-                        events.push(Event::CorporateActionFailed { id, market, at, reason });
-                        self.refresh_session(market, events);
-                    }
-                    Err(reason) => {
-                        self.forget_corporate_action(&id);
-                        events.push(Event::CorporateActionFailed { id, market, at, reason });
-                    }
-                }
-            }
-            if at == target {
-                return Some(adjusted);
-            }
-            // No opening margin check may see another market's pre-split books at this instant.
-            self.advance_markets(&[], events);
-            if adjusted {
-                self.check_all_closeouts(events);
-            }
-            if self.next_rollover == Some(at) {
-                self.run_one_rollover(events);
+            *after = Some(id);
+            if stepping {
+                return Step::Yield;
             }
         }
-        self.now = target;
-        self.lapse_stress_floors(events);
-        self.lapse_restrictions(events);
-        Some(false)
+        let (earliest, due, target) = (*earliest, std::mem::take(due), task.target);
+        let counted = earliest.into_iter().chain(self.next_rollover).filter(|at| *at <= target).min();
+        // From `V60` a weekend gap's start and reopening are boundaries, though not ones the bound counts.
+        let weekend = self.next_weekend_boundary().filter(|at| *at <= target);
+        let Some(at) = counted.into_iter().chain(weekend).min() else {
+            self.now = target;
+            self.lapse_stress_floors(events);
+            self.lapse_restrictions(events);
+            return Step::Return(Outcome::CaughtUp(Some(false)));
+        };
+        if self.protocol_version >= ProtocolVersion::V33 && at < target && counted == Some(at) {
+            if task.walked >= MAX_CATCH_UP_BOUNDARIES as u64 {
+                events.push(Event::CatchUpDeferred { due: at });
+                self.now = target;
+                task.stage = TimelineStage::Deferred;
+                // The boundaries it walked may have filled triggered orders and levels, whose accounts it checks.
+                return self.begin_filled_check(None, events).map_or(Step::Return(Outcome::CaughtUp(None)), Step::Call);
+            }
+            task.walked += 1;
+        }
+        task.stage = TimelineStage::Boundary;
+        let due = if earliest == Some(at) { due } else { Vec::new() };
+        Step::Call(Task::Boundary(Boundary::new(at, at == target, due)))
     }
 }

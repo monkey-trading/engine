@@ -52,11 +52,6 @@ impl Events {
         self.list.push(event);
     }
 
-    /// Makes room for `additional` more events.
-    pub(crate) fn reserve(&mut self, additional: usize) {
-        self.list.reserve(additional);
-    }
-
     /// Appends each of `events` in turn.
     pub(crate) fn extend(&mut self, events: impl IntoIterator<Item = Event>) {
         self.list.extend(events);

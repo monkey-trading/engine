@@ -48,7 +48,8 @@ const COUNTED: [&str; 17] = [
 ///   does not decide or holds but the engine given does not
 /// - a read of the size of a set the root does not commit
 /// - a read of every member of a set given whole that the witness gives only some of
-/// - a read of a group whose members the witness does not give as many of as the group's leaf counts
+/// - a read of a group whose members the witness does not give as many of as the group's leaf counts, which a walk's
+///   step through the group is not
 pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &Part) -> Result<(), WitnessError> {
     for read in reads {
         let unclassed =
@@ -92,8 +93,17 @@ fn whole(engine: &Engine, kind: LeafKind, collection: &str) -> Result<(), Witnes
 }
 
 /// Checks a read of one group's members, which names the group: before the unit the witness gave as many as the
-/// group's own leaf counted, a corporate action's holders as its leaf counted them, which a payment then removes.
+/// group's own leaf counted, a corporate action's holders as its leaf counted them, which a payment then removes. A
+/// walk's step instead names the holding it reached (`TrackedMap::first_in`), or none when it reached none, and is
+/// a counted walk's (`Class::CountedWalk`).
 fn group(read: &Read, checked: &Checked) -> Result<(), WitnessError> {
+    let walked = match read.key.as_deref() {
+        Some(key) => parse::<(String, AccountId)>(key).is_some(),
+        None => read.entries == 0,
+    };
+    if walked {
+        return Ok(());
+    }
     let id: String = read.key.as_deref().and_then(parse).ok_or_else(|| malformed(read.collection))?;
     if checked.holders_left_out.contains(&id) {
         return Err(WitnessError::Incomplete(read.collection.to_owned()));
@@ -170,4 +180,34 @@ fn parse<T: DeserializeOwned>(key: &str) -> Option<T> {
 /// The refusal of a read whose key does not parse as its collection's.
 fn malformed(collection: &str) -> WitnessError {
     WitnessError::Malformed(format!("a read of {collection} names a key of another kind"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::witness::state::Checked;
+
+    /// An iteration of the holdings naming `key`, covering `entries`.
+    fn read(key: Option<String>, entries: u64) -> Read {
+        Read { collection: "corporate_holdings", mode: ReadMode::Iteration, key, entries }
+    }
+
+    #[test]
+    fn a_group_read_needs_the_whole_group_while_a_walk_through_it_does_not() {
+        let checked = Checked {
+            leaves: BTreeMap::new(),
+            closure: BTreeSet::new(),
+            weights: [0; 2],
+            holders_left_out: BTreeSet::from(["partial".to_owned()]),
+        };
+        let group = |id: &str| read(Some(serde_json::to_string(id).expect("an id encodes")), 2);
+        assert!(matches!(super::group(&group("partial"), &checked), Err(WitnessError::Incomplete(_))));
+        assert!(super::group(&group("whole"), &checked).is_ok());
+        let holding = serde_json::to_string(&("partial", AccountId([1; 20]))).expect("a holding encodes");
+        assert!(super::group(&read(Some(holding), 1), &checked).is_ok(), "a walk's step names its holding");
+        assert!(super::group(&read(None, 0), &checked).is_ok(), "a walk that reached no holding");
+        assert!(matches!(super::group(&read(None, 3), &checked), Err(WitnessError::Malformed(_))));
+    }
 }

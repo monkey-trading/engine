@@ -36,6 +36,19 @@ fn every_charged_accounts_proof_verifies_at_every_tree_size_and_odd_carry() {
 }
 
 #[test]
+fn the_frontier_gives_the_root_over_every_count_of_leaves() {
+    let leaves: Vec<B256> = (0..70u8).map(|seed| keccak(&[&[seed]])).collect();
+    let mut frontier = Vec::new();
+    assert_eq!(frontier_root(&frontier), root_of(Vec::new()));
+    for (count, leaf) in leaves.iter().enumerate() {
+        push_leaf(&mut frontier, count as u64, *leaf);
+        // One whole subtree for each bit of the count, and the root the levels give.
+        assert_eq!(frontier.len() as u32, (count as u64 + 1).count_ones(), "{} leaves", count + 1);
+        assert_eq!(frontier_root(&frontier), root_of(leaves[..=count].to_vec()), "{} leaves", count + 1);
+    }
+}
+
+#[test]
 fn a_proof_fails_for_any_changed_charge_account_place_or_path() {
     let rows = rows(5);
     let root = root_of(charges_of(&rows).iter().map(|(account, charges)| leaf_hash(*account, charges)).collect());

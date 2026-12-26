@@ -9,15 +9,17 @@ use crate::account::Account;
 use crate::admin::walks::Walk;
 use crate::closeout::{BadDebt, CloseOut, Context, Site};
 use crate::command::{Command, OrderKind};
+use crate::corporate::{Adjustment, BoundaryStage, DividendStage, MAX_CATCH_UP_BOUNDARIES, SplitStage, TimelineStage};
 use crate::engine::Engine;
 use crate::execution::{Booking, TriggerStage};
+use crate::financing::RolloverStage;
 use crate::fixed::Rounding;
 use crate::levels::{LevelFire, PositionLevels};
 use crate::machine::Phase;
 use crate::machine::work::{Task, Work};
 use crate::pre_open::{Awaiting, ReopenStage};
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MarketId};
+use crate::types::{AccountId, MAX_STAMP_MS, MarketId};
 
 impl Work {
     /// Whether these walks' first, at dispatch, is the walk `cmd` sets off, with what it keeps of the command: a
@@ -55,7 +57,11 @@ impl Work {
                 let order = matches!(first, Task::Place(_) | Task::CloseAll(_) | Task::Oco(_) | Task::Multi(_));
                 order || matches!(first, Task::Indices(_) | Task::Admin(_))
             }
-            Phase::CorporateTail => matches!(first, Task::Closeouts(walk) if matches!(walk.site, Site::All)),
+            Phase::Timeline => matches!(first, Task::Timeline(_)),
+            Phase::CorporateTail => {
+                matches!(first, Task::Closeouts(walk) if matches!(walk.site, Site::All))
+                    || matches!(first, Task::Rollover(_))
+            }
             Phase::FilledCheck => matches!(first, Task::FilledCheck(_)),
             Phase::Markouts => matches!(first, Task::Markouts(_)),
             _ => false,
@@ -97,6 +103,35 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
             (Some(Walk::Advance(_) | Walk::Reprice(_)), Task::Indices(_))
                 | (Some(Walk::Closeouts(_)), Task::Closeouts(_))
         ),
+        (Task::Timeline(timeline), Task::Boundary(boundary)) => {
+            timeline.stage == TimelineStage::Boundary
+                && boundary.at <= timeline.target
+                && boundary.last == (boundary.at == timeline.target)
+        }
+        (Task::Timeline(timeline), Task::FilledCheck(_)) => timeline.stage == TimelineStage::Deferred,
+        (Task::Boundary(boundary), child) => {
+            let taken = boundary.taken.checked_sub(1);
+            let named = |ids: &[String], id: &String| taken.and_then(|at| ids.get(at)) == Some(id);
+            let opening =
+                |id: &String| taken.and_then(|at| boundary.openings.get(at)).is_some_and(|(_, _, at)| at == id);
+            match (boundary.stage, child) {
+                (BoundaryStage::Weekend, Task::Closeouts(walk)) => {
+                    matches!(&walk.site, Site::Weekend { at, .. } if *at == boundary.at)
+                }
+                (BoundaryStage::Captures, Task::Capture(capture)) => named(&boundary.due, &capture.id),
+                (BoundaryStage::Openings, Task::Dividend(dividend)) => opening(&dividend.id),
+                (BoundaryStage::Openings, Task::Split(split)) => opening(&split.id),
+                (BoundaryStage::Advance, Task::Indices(_)) => true,
+                (BoundaryStage::Closeouts, Task::Closeouts(walk)) => {
+                    matches!(walk.site, Site::All) && !boundary.openings.is_empty()
+                }
+                (BoundaryStage::Rollover, Task::Rollover(rollover)) => rollover.at == boundary.at,
+                _ => false,
+            }
+        }
+        (Task::Rollover(rollover), Task::Closeouts(walk)) => {
+            rollover.stage == RolloverStage::Closeouts && matches!(walk.site, Site::All)
+        }
         (Task::Reopen(reopening), child) => {
             let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
             let in_round = || reopening.round.as_ref().is_some_and(|round| round.at < round.due.len());
@@ -143,6 +178,25 @@ fn rests(task: &Task) -> bool {
         }
         Task::Markouts(pass) => !pass.restoring || pass.attempted > 0,
         Task::Admin(walks) => walks.at <= walks.walks.len(),
+        Task::Timeline(timeline) => {
+            matches!(timeline.stage, TimelineStage::Discover { .. })
+                && timeline.walked <= MAX_CATCH_UP_BOUNDARIES as u64
+        }
+        Task::Capture(capture) => capture.begun,
+        Task::Dividend(dividend) => dividend.stage != DividendStage::Begin,
+        Task::Split(split) => split.stage != SplitStage::Begin,
+        Task::Rollover(rollover) => match &rollover.stage {
+            RolloverStage::Charge { positions, accounts, frontier, .. } => {
+                frontier.len() as u32 == accounts.count_ones() && accounts <= positions && *positions < u64::MAX / 2
+            }
+            RolloverStage::Closeouts => false,
+        },
+        // A boundary rests only once it has read an action due at it and called nothing for it.
+        Task::Boundary(boundary) => match boundary.stage {
+            BoundaryStage::Captures => (1..=boundary.due.len()).contains(&boundary.taken),
+            BoundaryStage::Openings => (1..=boundary.openings.len()).contains(&boundary.taken),
+            _ => false,
+        },
         Task::Indices(_) | Task::LevelFire(_) | Task::Trigger(_) | Task::OrderFill(_) | Task::Place(_) => false,
     }
 }
@@ -264,7 +318,55 @@ impl Engine {
                 Walk::Reprice(market) => listed(market),
                 Walk::Closeouts(site) => self.admits_site(site),
             }),
+            Task::Timeline(timeline) => timeline.target <= MAX_STAMP_MS && self.admits_discovery(&timeline.stage),
+            // From its first step, which runs in the unit that calls it, the boundary's time is the engine's.
+            Task::Boundary(boundary) => self.now == boundary.at,
+            Task::Capture(capture) => self
+                .corporate_actions
+                .get(&capture.id)
+                .is_some_and(|pending| pending.instruction.market == capture.market),
+            Task::Dividend(dividend) => {
+                let gross = match &dividend.stage {
+                    DividendStage::Check { gross, .. } | DividendStage::Pay { gross } => *gross,
+                    DividendStage::Begin | DividendStage::Forget { .. } => Fixed::ZERO,
+                };
+                let pending = self.corporate_actions.get(&dividend.id);
+                pending.is_some_and(|pending| matches!(pending.instruction.adjustment, Adjustment::Dividend { .. }))
+                    && in_bound(Some(gross))
+            }
+            Task::Split(split) => self.corporate_actions.get(&split.id).is_some_and(|pending| {
+                matches!(pending.instruction.adjustment, Adjustment::Split { .. })
+                    && listed(&pending.instruction.market)
+            }),
+            // A rollover charges at its own time, which stays the one due until it has charged, and its net stays in
+            // range.
+            Task::Rollover(rollover) => match &rollover.stage {
+                RolloverStage::Charge { net, .. } => {
+                    self.params.is_some() && self.next_rollover == Some(rollover.at) && in_bound(Some(*net))
+                }
+                RolloverStage::Closeouts => self.params.is_some(),
+            },
         }
+    }
+
+    /// Whether the timeline's search for the next boundary, when under way, holds what it found: the actions due at
+    /// its earliest boundary in id order, none past the last it read, and the first of them pending, not failed and
+    /// next at that boundary, which is then an action's own, as the instruction bounds it, though after a deferral it
+    /// may precede the engine's time; none due before any is found. It reads that one action, among the unit's
+    /// reads: the boundary reads each of the others again as it takes it, passing over any not due there.
+    fn admits_discovery(&self, stage: &TimelineStage) -> bool {
+        let TimelineStage::Discover { after, earliest, due } = stage else { return true };
+        let in_order = due.windows(2).all(|pair| pair[0] < pair[1])
+            && due.last().is_none_or(|last| after.as_ref().is_some_and(|after| last <= after));
+        let first_due = match (earliest, due.first()) {
+            (Some(at), Some(id)) => self
+                .corporate_actions
+                .get(id)
+                .is_some_and(|pending| pending.failure.is_none() && pending.boundary() == *at),
+            (None, None) => true,
+            _ => false,
+        };
+        in_order && first_due
     }
 
     /// Whether the state holds what a close-out check at `site` reads: its market listed, the parameters set, and a

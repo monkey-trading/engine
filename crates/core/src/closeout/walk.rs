@@ -79,12 +79,6 @@ impl CloseoutWalk {
 }
 
 impl Engine {
-    /// Closes out every account holding any position that has fallen below the close-out level, in account order,
-    /// as the close-out index names them.
-    pub(crate) fn check_all_closeouts(&mut self, events: &mut Events) {
-        self.run_task(Task::Closeouts(CloseoutWalk::new(Site::All)), events);
-    }
-
     /// One step of a check site's walk: the close-out under way taken up, a unit's end; or the next account after the
     /// last called on its close-out, the index's next below its level in the live path and the rule's next in a
     /// micro-step; or none left.
@@ -127,7 +121,7 @@ impl Engine {
 
     /// The first account after `after` that `site`'s rule visits, in account order: a holder of its market, of any
     /// market, or of a market whose weekend gap starts, from the holders index.
-    fn next_holder(&mut self, site: &Site, after: Option<AccountId>) -> Option<AccountId> {
+    pub(crate) fn next_holder(&mut self, site: &Site, after: Option<AccountId>) -> Option<AccountId> {
         self.ensure_hot_indexes();
         let holders = &self.hot_indexes.as_ref().expect("built above").holders;
         let next = |market: &MarketId| {

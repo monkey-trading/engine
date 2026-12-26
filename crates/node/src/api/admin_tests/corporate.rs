@@ -187,6 +187,9 @@ async fn corporate_actions_dev_scenario_signed_dividend_split_restart_and_replay
     let dividend_at = entries.iter().position(|entry| matches!(entry, LogEntry::Command(c) if c.events.iter().flatten().any(|e| matches!(e, Event::CorporateDividend { .. })))).unwrap();
     let split_at = entries.iter().position(|entry| matches!(entry, LogEntry::Command(c) if c.events.iter().flatten().any(|e| matches!(e, Event::CorporateSplit { .. })))).unwrap();
     assert!(dividend_at < split_at);
+    // Every command replays unit by unit, as a replay dispute dissects it, to its events, digest and checkpoint roots.
+    let commands = crate::micro_steps::replay(&node.dir, |_| {}).expect("the log replays unit by unit");
+    println!("    the log replays unit by unit: {commands} commands");
     let mut replayed = replay(&entries).unwrap().engine;
     let root = replayed.state_root();
     server.abort();

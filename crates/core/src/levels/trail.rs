@@ -329,10 +329,8 @@ impl Engine {
             return;
         };
         let ceiling = self.close_spread_ceiling(market);
-        let (seq, peak) = self.markets[&market]
-            .trail_peaks
-            .covering(trail.long, trail.since)
-            .expect("a trail's entry holds while it does");
+        // A split under way drops a stop whose entry its scaling lost only as it scales the stop's account.
+        let Some((seq, peak)) = self.markets[&market].trail_peaks.covering(trail.long, trail.since) else { return };
         let trails = &mut self.hot_indexes.as_mut().expect("checked above").levels.trails;
         trails.add(market, trail.long, ceiling, seq, peak.price, (trail.bps, account));
     }
@@ -349,7 +347,9 @@ impl Engine {
         for (account, market, trail) in held {
             let ceiling = self.close_spread_ceiling(market);
             let peaks = &self.markets[&market].trail_peaks;
-            let (seq, peak) = peaks.covering(trail.long, trail.since).expect("a trail's entry holds while it does");
+            // A split under way drops a stop whose entry its scaling lost only as it scales the stop's account, and the
+            // split indexes its market again once it has dropped them all.
+            let Some((seq, peak)) = peaks.covering(trail.long, trail.since) else { continue };
             let trails = &mut self.hot_indexes.as_mut().expect("built before the levels").levels.trails;
             trails.add(market, trail.long, ceiling, seq, peak.price, (trail.bps, account));
         }

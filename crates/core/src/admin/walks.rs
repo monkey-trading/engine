@@ -18,7 +18,7 @@ use crate::types::MarketId;
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Walk {
     /// Every market brought to the sequenced time, the markets named processed as a price update does
-    /// (`Engine::advance_markets`).
+    /// (`Engine::begin_advance`).
     Advance(Vec<MarketId>),
     /// Before `V12`, a listing's price update of a market others convert at (`Engine::reprice`).
     Reprice(MarketId),

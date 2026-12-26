@@ -143,16 +143,21 @@ impl Engine {
         if self.apply_alone(&run.cmd.cmd, &mut run.events) { Flow::Done } else { Flow::Next }
     }
 
-    /// From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of
-    /// a benchmark batch already applied. The boundaries it walked may have filled triggered orders and levels, whose
-    /// accounts it checks first.
+    /// From `V23` the corporate timeline to the command's stamp, one boundary a task (`corporate::Timeline`). From
+    /// `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of a
+    /// benchmark batch already applied, once the timeline has checked the accounts its boundaries' fills touched.
     fn timeline(&mut self, run: &mut Run<'_>) -> Flow {
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
-        let (last_now, ts) = (run.program.locals.last_now, run.cmd.ts);
-        let Some(margin) = self.run_corporate_timeline(last_now, ts, &mut run.events) else {
-            self.check_filled_accounts(None, &mut run.events);
+        if run.program.work.is_empty() {
+            let timeline = self.begin_timeline(run.program.locals.last_now, run.cmd.ts);
+            run.program.work.tasks.push(Task::Timeline(timeline));
+        }
+        let Some(outcome) = self.finish_work(&mut run.program.work, &mut run.events, run.stepping) else {
+            return Flow::More;
+        };
+        let Some(margin) = outcome.caught_up() else {
             run.events.extend(run.program.locals.early_outcome.take());
             return Flow::Done;
         };
@@ -176,20 +181,20 @@ impl Engine {
         })
     }
 
-    /// From `V23`, the close-outs a corporate boundary's margin calls for, then a rollover due at the sequenced time.
+    /// From `V23`, the close-outs a corporate boundary's margin calls for, then a rollover due at the sequenced time,
+    /// each a walk.
     fn corporate_tail(&mut self, run: &mut Run<'_>) -> Flow {
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
         let margin = run.program.locals.corporate_margin;
         let flow = self.walk_phase(run, |_, _| margin.then(|| Task::Closeouts(CloseoutWalk::new(Site::All))));
-        if matches!(flow, Flow::More) {
+        if matches!(flow, Flow::More) || self.next_rollover != Some(self.now) {
             return flow;
         }
-        if self.next_rollover == Some(self.now) {
-            self.run_one_rollover(&mut run.events);
-        }
-        Flow::Next
+        // The rollover is due at the stamp once the check is done: its walk runs from the unit that ends the check,
+        // and once it has run the next rollover is later.
+        self.walk_phase(run, |engine, run| Some(Task::Rollover(engine.begin_rollover(&mut run.events))))
     }
 
     /// Before `V23`, the rollovers due, but for a benchmark batch's or a dated-rate activation's command.

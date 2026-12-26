@@ -4,7 +4,8 @@
 # tier 0 each hold a winning BTC-USD position 45 minutes and pay 9% and 10% of the gain; each holds
 # one over a rollover and the tier 2 wallet's markup is a tenth lower; each closes one after 2 minutes
 # and both pay the hold curve's rate; each loses the same in one MONKEY period and the tier 2 wallet's
-# weight is 1.25 times its loss; the public log replays to the same state, and a restart recovers it.
+# weight is 1.25 times its loss; the public log replays unit by unit, as a replay dispute dissects each
+# command, to its events, digests and roots, and whole to the same state, and a restart recovers it.
 # The node's tier table is dev's with the activation's benefits and thresholds a few fills reach.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

@@ -345,7 +345,7 @@ fn trade_waiting(h: &mut Harness, a: &Client) -> OrderId {
 
 /// Steps `engine` from each case's edit of `taken`, checking each is refused as malformed with nothing changed, then
 /// from `taken` itself.
-fn refused(engine: &mut Engine, input: &CommandInput, taken: &serde_json::Value, cases: &[Case]) {
+pub(crate) fn refused(engine: &mut Engine, input: &CommandInput, taken: &serde_json::Value, cases: &[Case]) {
     let root = engine.state_root();
     for (case, edit) in cases {
         let mut value = taken.clone();

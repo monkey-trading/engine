@@ -438,9 +438,10 @@ areas = ["short_turns"]
 
 [[rules]]
 # The micro-steps test binary, whose ignored crash case only the micro-steps scenario runs, with the withdrawal set-up
-# it takes by `#[path]`.
+# and the corporate snapshots' support it takes by `#[path]`.
 paths = [
   "crates/core/tests/micro_steps.rs", "crates/core/tests/micro_steps/*", "crates/core/tests/withdrawals/setup.rs",
+  "crates/core/tests/corporate_snapshots/support.rs",
 ]
 areas = ["scenario_tests"]
 

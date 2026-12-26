@@ -1,8 +1,11 @@
 //! The walks a phase nests: a command's price consequences, its close-outs and fills, the walks an admin command's
-//! action sets off, its post-fill checks and its markout pass. Each walk is a task holding its own locals; a task that calls another pushes it, and the one it
-//! called hands back what it did (`Outcome`). A unit ends where a task yields, after one member of a walk: a market,
-//! an order, a level round's candidate, an account's close-out step, a markout a fill matches or one the pass
-//! scores. `Engine::apply` runs every task to its end in one call, as the engine ran these walks before they were
+//! action sets off, its post-fill checks and its markout pass, and the corporate timeline with its boundaries'
+//! captures, dividends, splits and rollovers. Each walk is a task holding its own locals; a task that calls another
+//! pushes it, and the one it called hands back what it did (`Outcome`). A unit ends where a task yields, after one
+//! member of a walk: a market, an order, a level round's candidate, an account's close-out step, a markout a fill
+//! matches or one the pass scores, a pending action the timeline reads, a holder a capture takes, a dividend checks,
+//! pays or forgets, an account a split checks or scales or a rollover charges, and a markout a split checks or
+//! scales. `Engine::apply` runs every task to its end in one call, as the engine ran these walks before they were
 //! tasks, and a micro-step runs until the first task yields, its stack committed in the continuation.
 
 mod shape;
@@ -13,11 +16,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::admin::walks::AdminWalks;
 use crate::closeout::{CloseOut, CloseoutWalk, FilledCheck};
+use crate::corporate::{Boundary, CaptureWalk, DividendWalk, SplitWalk, Timeline};
 use crate::engine::Engine;
 use crate::event::{Events, Fill, Reject};
 use crate::execution::{
     Booking, CloseAllWalk, MultiOrderWalk, OcoTriggers, OrderFill, OrderTrigger, Placing, RestingWalk,
 };
+use crate::financing::RolloverWalk;
 use crate::levels::{LevelFire, LevelRound};
 use crate::machine::{Flow, Run};
 use crate::markouts::MarkoutPass;
@@ -64,6 +69,18 @@ pub(crate) enum Task {
     Markouts(MarkoutPass),
     /// The walks an admin command's action set off, then its outcome (`admin::walks::AdminWalks`).
     Admin(AdminWalks),
+    /// The corporate timeline to the command's stamp (`corporate::Timeline`).
+    Timeline(Timeline),
+    /// One boundary of the corporate timeline (`corporate::Boundary`).
+    Boundary(Boundary),
+    /// A pending action's capture at its previous close (`corporate::CaptureWalk`).
+    Capture(CaptureWalk),
+    /// A cash dividend at its ex-date open (`corporate::DividendWalk`).
+    Dividend(DividendWalk),
+    /// A split at its ex-date open (`corporate::SplitWalk`).
+    Split(SplitWalk),
+    /// A rollover's financing charge and close-out check (`financing::RolloverWalk`).
+    Rollover(RolloverWalk),
 }
 
 /// What a task's step did.
@@ -86,6 +103,12 @@ pub(crate) enum Outcome {
     Booked(Box<Fill>),
     /// A market order the fill refused at its price (`Task::OrderFill`).
     Refused(Reject),
+    /// A boundary walked (`Task::Boundary`): at the command's stamp, whether its adjustments call for a check of every
+    /// account's margin.
+    Boundary(Option<bool>),
+    /// The corporate timeline walked (`Task::Timeline`): whether the stamp's adjustments call for a check of every
+    /// account's margin, or none when the command is deferred.
+    CaughtUp(Option<bool>),
 }
 
 /// A phase's walks under way, innermost last.
@@ -108,15 +131,31 @@ impl Outcome {
         let Outcome::Booked(fill) = self else { panic!("a booking hands back its fill") };
         *fill
     }
+
+    /// Whether a boundary at the command's stamp found adjustments that call for a margin check; none from any other.
+    pub(crate) fn adjusted(self) -> Option<bool> {
+        if let Outcome::Boundary(adjusted) = self { adjusted } else { None }
+    }
+
+    /// What the corporate timeline handed back: whether the stamp's adjustments call for a margin check, or none when
+    /// the command is deferred; the deferral too from any other outcome.
+    pub(crate) fn caught_up(self) -> Option<bool> {
+        if let Outcome::CaughtUp(margin) = self { margin } else { None }
+    }
 }
 
 impl Engine {
     /// Runs `work` to its end, or when stepping until a task yields: whether it is done.
     pub(crate) fn run_work(&mut self, work: &mut Work, events: &mut Events, stepping: bool) -> bool {
+        self.finish_work(work, events, stepping).is_some()
+    }
+
+    /// Runs `work` as `run_work` does, handing back, once it is done, what the walk it began with handed back.
+    pub(crate) fn finish_work(&mut self, work: &mut Work, events: &mut Events, stepping: bool) -> Option<Outcome> {
         let mut outcome = None;
         while let Some(task) = work.tasks.last_mut() {
             match self.step_task(task, outcome.take(), events, stepping) {
-                Step::Yield if stepping => return false,
+                Step::Yield if stepping => return None,
                 Step::Yield => {}
                 Step::Call(child) => work.tasks.push(child),
                 Step::Return(done) => {
@@ -125,7 +164,7 @@ impl Engine {
                 }
             }
         }
-        true
+        Some(outcome.unwrap_or(Outcome::Done))
     }
 
     /// Runs `task` to its end at once: for a walk its caller does not step through.
@@ -168,6 +207,12 @@ impl Engine {
             Task::Reopen(reopening) => self.step_reopening(reopening, outcome, events, stepping),
             Task::Markouts(pass) => self.step_markouts(pass),
             Task::Admin(walks) => self.step_admin_walks(walks, events),
+            Task::Timeline(timeline) => self.step_timeline(timeline, outcome, events, stepping),
+            Task::Boundary(boundary) => self.step_boundary(boundary, outcome, events, stepping),
+            Task::Capture(capture) => self.step_capture(capture, events, stepping),
+            Task::Dividend(dividend) => self.step_dividend(dividend, events, stepping),
+            Task::Split(split) => self.step_split(split, events, stepping),
+            Task::Rollover(rollover) => self.step_rollover(rollover, events, stepping),
         }
     }
 }

@@ -6,10 +6,10 @@
 //! sub-accounts derived from the factory, each with every leaf keyed by it given or proven absent, and its orders,
 //! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
 //! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
-//! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads, against the count the
-//! action's leaf holds (`corporate::holdings`); and each other entry the unit reads. Its part of the state tree
-//! (`Part`) proves all of it against the claim's root, and takes each subtree off its paths by its two children's
-//! hashes.
+//! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads as a group, against the
+//! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); and each other
+//! entry the unit reads. Its part of the state tree (`Part`) proves all of it against the claim's root, and takes each
+//! subtree off its paths by its two children's hashes.
 //!
 //! The step checks the witness, runs the unit on it with every read recorded but those a check makes of entries the
 //! witness gives whole for another reason (`Engine::unrecorded`: a multi-order's matched markouts, its account's own),

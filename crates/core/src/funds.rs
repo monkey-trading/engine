@@ -172,37 +172,11 @@ impl Engine {
         }
     }
 
-    /// Applies exactly the scheduled rollover, for chronological corporate-action catch-up. From `V76`
-    /// it charges a day's financing per day of the time since the last rollover (`Engine::rollover_span`).
-    pub(crate) fn run_one_rollover(&mut self, events: &mut Events) {
-        let params = self.params.as_ref().expect("scheduled rollover has parameters");
-        let rollover = params.rollover.clone();
-        let at = self.next_rollover.expect("caller checks scheduled rollover");
-        self.charge_financing(self.rollover_span(at), events);
-        self.record_rollover(at);
-        if self.protocol_version >= ProtocolVersion::V18 {
-            self.prune_benchmark_history(self.benchmark_date(at));
-        }
-        self.next_rollover = Some(rollover.next_after(at));
-        if self.protocol_version >= ProtocolVersion::V6 {
-            self.check_all_closeouts(events);
-        }
-    }
-
-    /// One day of overnight financing on every open position, over `span` of a day from `V76`. Longs pay
-    /// benchmark + markup; shorts receive benchmark - markup. From `V14` each benchmark with no rate is
-    /// recorded with the markets that use it, which accrue nothing. From `V18` the charge reads each
-    /// market's terms once (`Engine::charge_at_terms`), with the markup less the account's tier's
-    /// financing discount from `V68`, the tier read at the rollover.
-    fn charge_financing(&mut self, span: Millis, events: &mut Events) {
-        if self.protocol_version >= ProtocolVersion::V18 {
-            self.benchmark_status(
-                self.benchmark_date(self.next_rollover.expect("charging a scheduled rollover")),
-                events,
-            );
-            self.charge_at_terms(span, events);
-            return;
-        }
+    /// One day of overnight financing on every open position before `V18`, over `span` of a day from `V76`. Longs
+    /// pay benchmark + markup; shorts receive benchmark - markup. From `V14` each benchmark with no rate is recorded
+    /// with the markets that use it, which accrue nothing. From `V18` the rollover charges each account at each
+    /// market's terms instead (`financing::walk`).
+    pub(crate) fn charge_before_v18(&mut self, span: Millis, events: &mut Events) {
         if self.protocol_version >= ProtocolVersion::V14 {
             let unrated = self
                 .markets

@@ -5,6 +5,7 @@
 use super::*;
 use common::batch::{close_all, closes};
 use common::close_spread::{reduce, rest};
+use common::micro::cmd_both_ways;
 use common::portfolio::group;
 use common::portfolio::member;
 use common::quote;
@@ -157,8 +158,10 @@ fn a_deferred_catch_ups_own_fill_is_checked_before_the_command_ends() {
     // A halt past `MAX_CATCH_UP_BOUNDARIES` rollovers: the first fills the limit, and the command is deferred
     // after the last it may walk. The accounts its fills touched are checked before it ends, so none is
     // left for the next command, which a node restored from a snapshot taken here could not see.
+    // The deferred command, and the next, which catches up from boundaries before the engine's time, each run whole
+    // and unit by unit to the same events and root.
     h.advance_to(rollover + (MAX_CATCH_UP_BOUNDARIES as i64 + 1) * DAY + 1);
-    let events = h.cmd(Command::Tick);
+    let events = cmd_both_ways(&mut h, Command::Tick);
     assert!(events.iter().any(|e| matches!(e, Event::CatchUpDeferred { .. })), "{events:?}");
     let filled: Vec<(MarketId, bool)> = fills(&events)
         .into_iter()
@@ -166,5 +169,5 @@ fn a_deferred_catch_ups_own_fill_is_checked_before_the_command_ends() {
         .map(|f| (f.market, f.liquidation))
         .collect();
     assert_eq!(filled.first(), Some(&(BTC, false)), "{events:?}");
-    h.cmd(Command::Tick);
+    cmd_both_ways(&mut h, Command::Tick);
 }

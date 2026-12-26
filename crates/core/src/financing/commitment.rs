@@ -157,6 +157,27 @@ pub fn node_hash(left: B256, right: B256) -> B256 {
     keccak(&[NODE_TAG, left.as_slice(), right.as_slice()])
 }
 
+/// Puts `leaf`, the leaf after `count` others, into `frontier`, the roots of the whole subtrees over the leaves so
+/// far, tallest first, one for each bit set in `count`: the pairs it completes join, as the tree's levels pair them.
+pub(crate) fn push_leaf(frontier: &mut Vec<B256>, count: u64, leaf: B256) {
+    let mut joined = leaf;
+    let mut pairs = count.trailing_ones();
+    while pairs > 0 {
+        let Some(left) = frontier.pop() else { break };
+        joined = node_hash(left, joined);
+        pairs -= 1;
+    }
+    frontier.push(joined);
+}
+
+/// The root over the leaves `frontier` holds (`push_leaf`), as `root_of` gives it: a level's odd last node carries up,
+/// so each shorter subtree joins the next taller as its right child. Zero for none.
+pub(crate) fn frontier_root(frontier: &[B256]) -> B256 {
+    let mut subtrees = frontier.iter().rev();
+    let Some(shortest) = subtrees.next() else { return B256::ZERO };
+    subtrees.fold(*shortest, |right, left| node_hash(*left, right))
+}
+
 /// The root over `leaves`, in order; zero for none.
 pub fn root_of(mut leaves: Vec<B256>) -> B256 {
     while leaves.len() > 1 {

@@ -182,7 +182,9 @@ pub fn honest_lists(engine: &Engine, now: Millis, reads: &UnitReads) -> (Vec<Lis
                 } else {
                     point(&mut keep, read.collection, key);
                     let walked = matches!(mode, ReadMode::First | ReadMode::Last | ReadMode::Iteration);
-                    if walked && classes.contains(&Class::CountedWalk) {
+                    // A group's read names its group, no leaf, and lists nothing (`Class::CountedGroup`).
+                    let names_leaf = crate::witness::reads::leaf_key(read.collection, key).is_some();
+                    if walked && names_leaf && classes.contains(&Class::CountedWalk) {
                         keys.insert((read.collection.to_owned(), key.clone()));
                     }
                 }
@@ -218,6 +220,11 @@ fn whole_set(engine: &Engine, collection: &str, accounts: &mut BTreeSet<AccountI
         ),
         "withdrawal_queue" => keep.withdrawal_queue.extend((*engine.withdrawal_queue).keys()),
         "markouts" => keep.markouts.extend((0..(*engine.markouts).len() as u64).map(|at| engine.markout_base + at)),
+        // A read of every holding, which no step makes, gives every action's, so it records as many as there are and
+        // the step refuses it rather than pass a witness that gives none (`reads::group`).
+        "corporate_holdings" => {
+            keep.corporate_holdings.extend((*engine.corporate_holdings).keys().map(|(id, _)| id.clone()))
+        }
         _ => {}
     }
 }
@@ -251,8 +258,9 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "credited_refs" => keep.credited_refs.extend(text()),
         "staking_refs" => keep.staking_refs.extend(text()),
         "corporate_refs" => keep.corporate_refs.extend(text()),
-        // A group's read names the corporate action, whose holders are then given whole; a read by key names a holding
-        // that a capture or the activation's split writes, or a removal takes, whose leaf the part reaches.
+        // A group's read names the corporate action, whose holders are then given whole; a read by key, or a walk's
+        // step, names a holding that a capture or the activation's split writes, a walk reaches or a removal takes,
+        // whose leaf the part reaches and which the witness gives when it is held.
         "corporate_holdings" => match serde_json::from_str::<(String, AccountId)>(key) {
             Ok(holding) => {
                 keep.holding_keys.insert(holding);

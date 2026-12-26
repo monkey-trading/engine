@@ -6,6 +6,7 @@ use engine_core::event::Event;
 use engine_core::types::{MarketId, Millis, Side};
 use engine_core::{Engine, Fixed};
 
+use crate::common::micro::cmd_both_ways;
 use crate::common::*;
 
 pub fn fixture() -> Harness {
@@ -95,9 +96,10 @@ pub fn assert_fill(events: &[Event]) {
     assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
 }
 
+/// A `Tick` at `at`, applied whole and unit by unit to the same events and root.
 pub fn tick(h: &mut Harness, at: Millis) -> Vec<Event> {
     h.advance_to(at);
-    h.cmd(Command::Tick)
+    cmd_both_ways(h, Command::Tick)
 }
 
 pub fn payment(events: &[Event], who: u8) -> Fixed {

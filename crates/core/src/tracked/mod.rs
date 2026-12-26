@@ -18,6 +18,7 @@ use crate::machine::ReadMode;
 
 mod counted;
 mod queue;
+mod walk;
 pub use queue::{Slot, TrackedQueue};
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
@@ -345,14 +346,6 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
         self.map.range(range)
-    }
-
-    /// The entry with the least key after `cursor`, or the first with none: a walk's next member, recorded as an
-    /// iteration over that entry alone, with its key.
-    pub fn next_after(&self, cursor: Option<&K>) -> Option<(&K, &V)> {
-        let next = self.map.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded)).next();
-        self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
-        next
     }
 
     /// How many entries the map holds.

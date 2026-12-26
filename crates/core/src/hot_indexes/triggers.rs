@@ -5,6 +5,7 @@
 //! orders waiting for the market's reopening, which no price triggers.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use crate::Fixed;
 use crate::account::RestingOrder;
@@ -31,6 +32,23 @@ pub(super) struct Triggers {
     rate: i64,
     /// From `V112`, the market orders waiting for the market's reopening, which no price triggers.
     waiting: BTreeMap<OrderId, AccountId>,
+    /// How many orders each account rests in the market, so a walk finds the next owner without scanning the book.
+    owners: BTreeMap<AccountId, u32>,
+}
+
+impl Triggers {
+    /// Counts an order `account` rests in the book in, or one it no longer rests out.
+    fn own(&mut self, account: AccountId, rests: bool) {
+        let count = self.owners.entry(account).or_default();
+        if rests {
+            *count += 1;
+        } else {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.owners.remove(&account);
+            }
+        }
+    }
 }
 
 impl HotIndexes {
@@ -45,6 +63,13 @@ impl HotIndexes {
             .collect();
         orders.sort_unstable_by_key(|(id, _)| *id);
         orders
+    }
+
+    /// The first account after `after`, or the first, that rests an order in `market`.
+    pub(crate) fn next_resting_owner(&self, market: MarketId, after: Option<AccountId>) -> Option<AccountId> {
+        let owners = &self.triggers.get(&market)?.owners;
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        owners.range((from, Bound::Unbounded)).next().map(|(account, _)| *account)
     }
 
     /// The market orders waiting in `market` for its reopening, in order id order.
@@ -90,11 +115,13 @@ impl HotIndexes {
     /// below it.
     pub(super) fn order(&mut self, account: AccountId, order: &RestingOrder, insert: bool) {
         if matches!(order.kind, OrderKind::Market { .. }) {
-            let waiting = &mut self.triggers.entry(order.market).or_default().waiting;
+            let book = self.triggers.entry(order.market).or_default();
             if insert {
-                waiting.insert(order.order_id, account);
-            } else {
-                waiting.remove(&order.order_id);
+                if book.waiting.insert(order.order_id, account).is_none() {
+                    book.own(account, true);
+                }
+            } else if book.waiting.remove(&order.order_id).is_some() {
+                book.own(account, false);
             }
             return;
         }
@@ -103,6 +130,7 @@ impl HotIndexes {
             if let Some((key, below)) = book.keys.remove(&order.order_id) {
                 let index = if below { &mut book.below } else { &mut book.above };
                 index.remove(&(key, order.order_id));
+                book.own(account, false);
             }
             return;
         }
@@ -114,7 +142,9 @@ impl HotIndexes {
         };
         let index = if below { &mut book.below } else { &mut book.above };
         index.insert((key, order.order_id), account);
-        book.keys.insert(order.order_id, (key, below));
+        if book.keys.insert(order.order_id, (key, below)).is_none() {
+            book.own(account, true);
+        }
     }
 }
 
