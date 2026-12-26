@@ -45,24 +45,24 @@ FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
 # A closing fence holds its delimiter alone.
 CLOSING_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
 HEADING = re.compile(r"^\s*#{1,6}(\s|$)")
-TABLE = re.compile(r"^\s*\|")
 TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 # A line that holds one HTML tag alone. An autolink, such as `<https://example.com>`, is no tag.
 HTML = re.compile(r"^\s*</?([A-Za-z][A-Za-z0-9-]*)(?:\s[^>]*)?/?>\s*$")
-# The tags whose line can interrupt a paragraph, as CommonMark's HTML blocks of the sixth kind, opening or
-# closing, and of the first kind, opening only; any other tag alone on a line is part of the paragraph around it.
+# The tags whose line can interrupt a paragraph, as the HTML blocks of the sixth kind, opening or closing, and of
+# the first kind, opening only, as GitHub renders them; any other tag alone on a line is part of the paragraph
+# around it.
 BLOCK_TAGS = set(
     "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl"
     " dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend"
-    " li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td"
+    " li link main menu menuitem nav noframes ol optgroup option p param section source summary table tbody td"
     " tfoot th thead title tr track ul".split()
 )
 OPENING_TAGS = {"pre", "script", "style", "textarea"}
-# A link definition: a label that is no footnote's, then a colon and a space.
-LINK_DEFINITION = re.compile(r"^\s*\[(?!\^)([^\]]+)\]:\s")
+# A link definition: a label that is no footnote's, then a colon, with or without a space after it.
+LINK_DEFINITION = re.compile(r"^\s*\[(?!\^)([^\]]+)\]:")
 # A footnote's definition, whose text GitHub shows at the page's foot, and the lines indented under it.
-FOOTNOTE = re.compile(r"\[\^[^\]\s]+\]:(?: |$)")
+FOOTNOTE = re.compile(r"\[\^[^\]\s]+\]:[ ]*")
 # An alert's title, alone on a quotation's first line, which GitHub shows as the alert's heading.
 ALERT = re.compile(r"(?i)\[!(?:note|tip|important|warning|caution)\]$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
@@ -158,7 +158,7 @@ class Page:
         # a quotation ("quote", 0), a list item ("item") or a footnote's definition ("note", 4).
         self.containers = []
         # The innermost container's block: ("paragraph", [(index, text)]), ("fence", character, length, index),
-        # ("code",), ("row", text) for a line that starts with a pipe, ("table",) or None.
+        # ("code",), ("table",) or None.
         self.leaf = None
         for index, line in enumerate(lines):
             self.read(index, "" if index in skipped else line.expandtabs(4))
@@ -256,10 +256,6 @@ class Page:
         # A table runs to a blank line or the start of another block, each line between a row.
         if leaf == "table" and continued and not opened and body and indent < 4 and not starts:
             return
-        if leaf == "row" and continued and not opened and indent < 4 and delimits(rest, self.leaf[1]):
-            # A delimiter row under a line that starts with a pipe makes that line the table's header.
-            self.leaf = ("table",)
-            return
         if not continued or opened:
             self.close_leaf()
             del self.containers[matched:]
@@ -291,16 +287,13 @@ class Page:
         elif same:
             # A tag of an inline kind or a link definition's shape inside a paragraph is part of it.
             self.leaf[1].append((index, paragraph_text(rest)))
-        elif TABLE.match(rest):
-            self.close_leaf()
-            self.leaf = ("row", body)
         elif HTML.match(rest):
             self.close_leaf()
         elif LINK_DEFINITION.match(rest):
             self.close_leaf()
             self.labels.add(label_key(LINK_DEFINITION.match(rest).group(1)))
-        elif self.containers and self.containers[-1][0] == "quote" and not self.containers[-1][2] and ALERT.match(body):
-            # An alert's title opens its quotation and is no part of the alert's text.
+        elif [c[0] for c in self.containers] == ["quote"] and not self.containers[0][2] and ALERT.match(body):
+            # An alert's title opens a quotation at the page's margin and is no part of the alert's text.
             self.close_leaf()
         else:
             self.close_leaf()

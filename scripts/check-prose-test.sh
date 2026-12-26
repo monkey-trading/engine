@@ -588,7 +588,7 @@ Five."
 
 # A line shaped as a link definition inside a paragraph is text.
 expect definition-in-paragraph 1 "2: contraction: can't" "Some text.
-[label]: https://example.com can't define here."
+[can't]: https://example.com"
 
 # A footnote's text is prose, its indented lines included, past a blank line too.
 expect footnote-text 1 "5: contraction: can't" "A claim.[^1]
@@ -629,7 +629,7 @@ EUR-USD | The cap isn't fixed."
 expect pipe-line-in-paragraph 1 "2: contraction: isn't" "The prover stops when
 | the queue is empty, which isn't rare."
 
-# A block-level tag ends a paragraph, so the paragraphs on either side are measured apart.
+# A block-level tag ends a paragraph, so the text on either side of it is measured apart.
 expect block-tag-ends-paragraph 0 "" "One.
 Two.
 <div>
@@ -662,6 +662,46 @@ expect alert-title-later 1 "3: paragraph of 6 lines, over 5" "> Text.
 > Three.
 > Four.
 > Five."
+
+# A line that starts with a pipe and has no delimiter row under it is paragraph text.
+expect lone-pipe-line 1 "1: contraction: isn't" "| the queue is empty, which isn't rare.
+More."
+
+# An alert's title is left out only on the first line of a quotation at the margin, not in one inside a list item.
+expect nested-alert-title 1 "1: paragraph of 6 lines, over 5" "- > [!NOTE]
+  > One.
+  > Two.
+  > Three.
+  > Four.
+  > Five."
+
+# A footnote's definition needs no space after its colon.
+expect footnote-no-space 1 "5: contraction: can't" "A claim.[^1]
+
+[^1]:The source.
+
+    The operator can't change it."
+
+# A source tag is a block, so it ends the paragraph above it.
+expect source-tag-ends-paragraph 0 "" "One.
+Two.
+<source>
+Three.
+Four.
+Five."
+
+# A search tag is no block, so the paragraph runs on through it.
+expect search-tag-line 1 "1: paragraph of 6 lines, over 5" "One.
+Two.
+<search>
+Three.
+Four.
+Five."
+
+# A link definition needs no space after its colon, and its line is no prose.
+expect definition-no-space 0 "" "See [the docs].
+
+[can't]:https://example.com"
 
 # A marked page's first line is a comment, which the check leaves out, so its findings keep their lines.
 expect marker 1 "2: sentence of 31 words, over 30: One two three four five six ..." "<!-- prose-check -->
