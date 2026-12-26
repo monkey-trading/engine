@@ -1,13 +1,14 @@
+<!-- prose-check -->
 # Make markets reduce-only
 
 Use this runbook to stop new risk in one market or in every market, and to lift that restriction
-once its cause has gone. While a market is reduce-only, the engine refuses any order that would open
+once its cause has gone. While a market is reduce-only, the engine rejects any order that would open
 or increase a position in it, with the reason `reduce_only`. Orders that reduce or close a position
-are still executed. Reduce-only is the quickest way to cap the house's exposure without stopping
-trading.
+are still executed. Reduce-only is the quickest way to cap the exposure of the house, the account
+that takes the other side of every trade, without stopping trading.
 
-Reduce-only is set by an administrative instruction that the operator's key signs, and the public
-log records it like any other instruction. The steps use the shell variables that
+Reduce-only is set by an administrative instruction that the operator's key signs. The public log
+records it like any other instruction. The steps use the shell variables that
 [Variables](reference.md#variables) sets up. Commands and their output call a running trading server
 a node.
 
@@ -23,14 +24,14 @@ a node.
 | You want no new risk during an upgrade, a handover or a recovery. | Every market, lifted once the change is complete. |
 | An incident you cannot yet explain, as [Incident response](incident-response.md) describes. | Every market. Reduce-only can be lifted at any time, and setting it loses nothing. |
 
-To widen a market's spreads instead of refusing orders, raise its stress floor with
+To widen a market's spreads instead of rejecting orders, raise its stress floor with
 `set-stress-floor`. This runbook does not cover the stress floor.
 
 ## Stop new risk
 
 Use this procedure when one of the situations above applies.
 
-Reduce-only refuses every order that would open or increase a position in the market, whoever sends
+Reduce-only rejects every order that would open or increase a position in the market, whoever sends
 it. It has limits that you need to know before you set it:
 
 - It closes nothing. Open positions stay open, continue to accrue financing, and are closed out
@@ -40,8 +41,9 @@ it. It has limits that you need to know before you set it:
   [Tell users](incident-response.md#tell-users) describes, and remove the notice when you lift it.
 - There are two independent switches, one for each market and one for every market. A market is
   reduce-only while either its own switch or the global switch is on.
-- Reduce-only on an underlying of binary options, such as BTC-USD, also stops new bets on all of its binaries, so the
-  one instruction closes the underlying's ladders to new risk. Sales back, and a close-out's, go on.
+- Reduce-only on an underlying of binary options, such as BTC-USD, also stops new bets on all of its
+  binary options. The one instruction therefore closes every strike of the underlying to new risk. A
+  holder can still sell a bet back, and a close-out can still sell an account's bets back.
 
 1. Choose the scope. To list each market's id and symbol, run:
 
@@ -72,7 +74,9 @@ it. It has limits that you need to know before you set it:
    The command reads the operator's key from the file that `--key-file` or `OPERATOR_KEY_FILE`
    names, or from `OPERATOR_KEY`. It prints the signed instruction, and then the events that the
    instruction produced. The instruction has been applied when the last line is
-   `[{"type":"admin_applied"}]`. If the engine rejected it, the command ends with
+   `[{"type":"admin_applied"}]`.
+
+   If the engine rejected the instruction, the command ends with
    `Error: the engine rejected the command: <reason>` instead, and the switch is unchanged.
    [If the command fails](#if-the-command-fails) lists the other errors.
 
@@ -85,7 +89,7 @@ it. It has limits that you need to know before you set it:
    The output lists every market that you meant to restrict. After the instruction for every market,
    it lists all of them.
 
-4. After a minute of client traffic, confirm that orders are being refused:
+4. After a minute of client traffic, confirm that orders are being rejected:
 
    ```shell
    curl -s http://<metrics host>:9464/metrics | grep 'engine_rejections_total{event="order_rejected",reason="reduce_only"}'
@@ -94,8 +98,8 @@ it. It has limits that you need to know before you set it:
    `<metrics host>` is the address of the trading server's metrics listener. The counter rises while
    clients send orders that would increase a position.
 
-**How to tell it is resolved.** Reduce-only is in force once step 3 lists the markets you chose.
-Keep it in force until its cause has gone, and then follow
+**How to tell it is resolved.** Reduce-only applies once step 3 lists the markets you chose.
+Keep it in place until its cause has gone, and then follow
 [Resume normal trading](#resume-normal-trading).
 
 **When to escalate.** If you cannot reach the trading server, reduce-only cannot be set. The only
@@ -113,7 +117,7 @@ Use this procedure once the cause of the restriction has gone.
    - `engine_market_priced` reads 1 for the market;
    - the house's exposure is back under its cap.
 
-   A market's `mark` in `/v1/markets` is the last stored price, and it remains after live pricing is
+   A market's `mark` in `/v1/markets` is the last stored price. It remains after live pricing is
    lost, so it does not show that the market has a price.
 
 2. Send the same instruction with `false`, for the same scope.
@@ -159,4 +163,4 @@ Remove the status notice that you posted.
 | `the node URL must be https://host:port` | `--node` has a path, or a scheme other than `https`. | Use `$API`, with no trailing path. |
 | `401 Unauthorized {"error":"invalid signature"}` | The key is not the one that the log records, or the configuration's chain and vault are not the log's. | Use the operator's key and the configuration that the trading server runs. After a rotation, add `--rotated`. |
 | `the engine rejected the command: unknown market` | The market id is not listed. | Use an id from `/v1/markets`. |
-| `no answer within 10s` | The trading server is down, or its sequencer has stalled. | Follow [Restart and recovery](restart-and-recovery.md). While `sequencer_stalled` or `clock_drift` is firing, no instruction can be sequenced, this one included. |
+| `no answer within 10s` | The trading server is down, or its sequencer has stalled. | Follow [Restart and recovery](restart-and-recovery.md). While `sequencer_stalled` or `clock_drift` is firing, no instruction can be sequenced, including this one. |

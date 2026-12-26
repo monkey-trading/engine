@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Withdrawal stalls and `checkpoint_backlog`
 
 Use this runbook when an account's withdrawal is not being paid, when `engine_withdrawals_paused`
@@ -46,14 +47,14 @@ Use this procedure first, whenever a withdrawal seems stuck.
    The first number is the sequence number of the last posted checkpoint. The second is the last one
    that is final.
 
-3. Read the vault's signer and its pause:
+3. Read the vault's signing key and its pause:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
    cast call $VAULT 'withdrawalsPaused()(bool)' --rpc-url $RPC
    ```
 
-   A signer of `0x0000000000000000000000000000000000000000` means that the guardian retired it.
+   A signing key of `0x0000000000000000000000000000000000000000` means that the guardian retired it.
    `true` means that withdrawals are paused.
 
 4. Find what you see in the table, together with the open alerts, and go to the section it names.
@@ -61,8 +62,8 @@ Use this procedure first, whenever a withdrawal seems stuck.
 | What you see | What it means | Where to go |
 | --- | --- | --- |
 | `engine_withdrawals_paused 1` just after a start | The first reconciliation has not run yet. | Wait a few minutes, then read the metric again. |
-| `engine_withdrawals_paused 0`, and the account is still waiting | A normal wait, or the account's authorisation expired unclaimed. | [How long a withdrawal takes](#how-long-a-withdrawal-takes). An expired authorisation is signed again only when the account asks for it. |
-| `vault_withdrawals_halted` | The vault refuses withdrawals, because it is paused or has no signer. | [The vault is paused or has no signer](#the-vault-is-paused-or-has-no-signer) |
+| `engine_withdrawals_paused 0`, and the account is still waiting | This is a normal wait, or the account's authorisation expired unclaimed. | [How long a withdrawal takes](#how-long-a-withdrawal-takes). An expired authorisation is signed again only when the account asks for it. |
+| `vault_withdrawals_halted` | The vault rejects withdrawals, because it is paused or has no signing key. | [The vault is paused or has no signer](#the-vault-is-paused-or-has-no-signer) |
 | `collateral_pending_deposits` | The checkpoint's deposit coverage is not yet proven. | [Collateral does not reconcile](#collateral-does-not-reconcile) |
 | `collateral_mismatch` | The books and the vault disagree. | [Collateral does not reconcile](#collateral-does-not-reconcile) |
 | `checkpoint_withheld` | The trading server is not signing or posting a checkpoint. The alert's `cause` field says why. | [Checkpoints are held](#checkpoints-are-held) |
@@ -70,9 +71,9 @@ Use this procedure first, whenever a withdrawal seems stuck.
 | `checkpoint_post_failed` | A post failed, and it is retried every `checkpoints.retry_interval`. | [Posting fails](#posting-fails) |
 | `checkpoint_conflict` or `vault_exit_started` | The trading server has stopped itself. | [The trading server has stopped](#the-trading-server-has-stopped) |
 | `custody_deposits_stalled`, `custody_finality_stalled`, `custody_head_stale` or `custody_rpc_quorum_lost` | Reads of the chain are failing or lagging. | [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers) |
-| Clients receive `payout_unavailable` | New withdrawals are refused while the gate is paused. | The row for the alert that is open. |
-| The account's payouts read names a `check` | The approval is waiting for a log check. | [The log check before withdrawals](#the-log-check-before-withdrawals) |
-| The vault refuses the account's withdrawal with `ChallengeWindowOpen` or `YoungCheckpointCapReached` | A normal wait: its checkpoint's challenge window has not passed, or payments against young checkpoints have taken their cap. | [How long a withdrawal takes](#how-long-a-withdrawal-takes) |
+| Clients receive `payout_unavailable` | New withdrawals are rejected while the gate is paused. | The row for the alert that is open. |
+| The account's payouts endpoint names a `check` | The approval is waiting for a log check. | [The log check before withdrawals](#the-log-check-before-withdrawals) |
+| The vault rejects the account's withdrawal with `ChallengeWindowOpen` or `YoungCheckpointCapReached` | This is a normal wait. Its checkpoint's challenge window has not passed, or payments against young checkpoints have taken their cap. | [How long a withdrawal takes](#how-long-a-withdrawal-takes) |
 | `log_check_pending` | No member has verified the checkpoint that the operator's log check names. | [The log check before withdrawals](#the-log-check-before-withdrawals) |
 
 ## The vault is paused or has no signer
@@ -108,13 +109,14 @@ it.
 
 ### The cause is `signer_retired`
 
-The guardian has cleared the vault's signer. The vault accepts no checkpoint, so the trading server
-signs none and raises `checkpoint_withheld` with the cause `signer_retired`. The trading server
-keeps sequencing instructions.
+The guardian has cleared the vault's signing key. The vault accepts no checkpoint, so the trading
+server signs none and raises `checkpoint_withheld` with the cause `signer_retired`. The trading
+server keeps sequencing instructions.
 
-1. Have the timelock install a signer, as [New keys](key-recovery.md#new-keys) describes. To install
-   the same trading server's key again, the timelock calls `setSigner(<address>, <PQ key id>)`, where
-   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds.
+1. Have the timelock install a signing key, as [New keys](key-recovery.md#new-keys) describes. To
+   install the same trading server's key again, the timelock calls
+   `setSigner(<address>, <PQ key id>)`, where `<address>` and `<PQ key id>` are that key's pair,
+   whose blob the key store already holds.
 
    **Changes the live system.** The owner must approve this timelock call.
 
@@ -122,7 +124,7 @@ keeps sequencing instructions.
    `checkpoint_conflict`.**
 
 **How to tell it is resolved.** The alert resolves once the timelock's call is final and the vault
-names a signer.
+names a signing key.
 
 ## Collateral does not reconcile
 
@@ -184,7 +186,8 @@ The vault has paid stakers more than the engine's ledger allocated.
 
 This Warning means that the vault holds USDC that no deposit brought in. Nothing is paused.
 
-1. Anyone may book the surplus as house capital:
+1. Anyone may book the surplus as house capital, the capital of the account that takes the other side
+   of every trade:
 
    ```shell
    cast send $VAULT 'bookSurplus()' --rpc-url $RPC --account <account>
@@ -207,10 +210,10 @@ and each episode resolves when its hold clears.
 | `cause` | What it means | What to do |
 | --- | --- | --- |
 | `collateral` | No checkpoint was signed at the sequence number in the message, because collateral is not yet validated or has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
-| `custody_prefix` | The custody prefix is waiting for a canonical scan, or a deposit was reversed and the next finalised custody frontier has not yet applied. | Follow [`collateral_pending_deposits`](#collateral_pending_deposits). After `deposit_reversed`, the hold clears at the next finalised frontier. If it does not, follow the `custody_deposits_stalled` and `custody_finality_stalled` rows in [Find the cause](#find-the-cause). |
-| `points` | The checkpoint's prefix points cannot be computed, because the trading server holds no prefix at the checkpoint's parent. Critical `checkpoint_points_unavailable` fires with it, and the trading server keeps sequencing. | Tell the owner, and do not restart the trading server until told: see `checkpoint_points_unavailable` in [Alerts](alerts.md). |
+| `custody_prefix` | The custody prefix is waiting for a canonical scan. Or a deposit was reversed, and the next finalised custody frontier has not yet applied. That frontier is the point to which the vault's deposits are proven final. | Follow [`collateral_pending_deposits`](#collateral_pending_deposits). After `deposit_reversed`, the hold clears at the next finalised frontier. If it does not, follow the `custody_deposits_stalled` and `custody_finality_stalled` rows in [Find the cause](#find-the-cause). |
+| `points` | The checkpoint's prefix points cannot be computed, because the trading server holds no prefix at the checkpoint's parent. Critical `checkpoint_points_unavailable` fires with it, and the trading server keeps sequencing. | Tell the owner, and do not restart the trading server until told. See `checkpoint_points_unavailable` in [Alerts](alerts.md). |
 | `post_diverged` | A checkpoint is not posted while the reconciliation has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
-| `signer_retired` | The vault's signer has been retired. | Follow [The cause is `signer_retired`](#the-cause-is-signer_retired). |
+| `signer_retired` | The vault's signing key has been retired. | Follow [The cause is `signer_retired`](#the-cause-is-signer_retired). |
 
 ## `checkpoint_backlog`
 
@@ -218,9 +221,9 @@ Use this procedure when `checkpoint_backlog` fires. The trading server keeps seq
 approvals wait for the next checkpoint. The Warning's message names one of two cases:
 
 - **"none has become final for …"**. A checkpoint has been held back, waiting for the previous one
-  to become final, for longer than `custody.evm.finality_stalled_after`, which is 30 minutes in the
-  production template, and no checkpoint has become final. A normal wait is about one finality
-  delay, so either the chain or a post is stuck.
+  to become final, for longer than `custody.evm.finality_stalled_after`. No checkpoint has become
+  final in that time. That limit is 30 minutes in the production template. A normal wait is about
+  one finality delay, so either the chain or a post is stuck.
 - **"the posting queue is full"**. Checkpoints are being signed faster than they can be posted.
 
 Work through the steps in order.
@@ -239,9 +242,9 @@ Work through the steps in order.
    with `latestSeq()` at the `finalized` block, using the commands in step 2 of
    [Find the cause](#find-the-cause).
 
-   The latest block being one checkpoint ahead of the `finalized` block is a normal wait. When the
-   latest block holds the trading server's newest signed checkpoint and that checkpoint is not yet
-   final, the post has been mined and the chain has not yet finalised it.
+   The latest block being one checkpoint ahead of the `finalized` block is a normal wait. The latest
+   block may hold the trading server's newest signed checkpoint while that checkpoint is not yet
+   final. The post has then been mined, and the chain has not yet finalised it.
 
 3. If `latestSeq()` at the latest block is behind the trading server's newest signed checkpoint,
    check whether the relayer's transaction is waiting to be mined:
@@ -265,7 +268,7 @@ Work through the steps in order.
    relayer's funds.
 
    **Do not replace the transaction with a different one, such as a zero-value transfer to cancel
-   it. The trading server refuses a nonce that any transaction other than its own call has used.**
+   it. The trading server rejects a nonce that any transaction other than its own call has used.**
 
 **How to tell it is resolved.** The alert resolves when the vault accepts the next signed
 checkpoint.
@@ -279,70 +282,91 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
 
    - **A transport or send error.** The checkpoint endpoint is down, or the relayer cannot pay.
      Follow [Checkpoint endpoint](feed-and-custody-failures.md#checkpoint-endpoint).
-   - **A conflicting posted root or signer, or a vault checkpoint that this trading server did not
-     sign.** The first time, the trading server retries the post as a failed one, because a single
-     read can be torn across a block that the endpoint is still mining. If the next retry's fresh
-     read shows the same conflict, the trading server stops with `checkpoint_conflict`. Follow
+   - **A conflicting posted root or signing key, or a vault checkpoint that this trading server did
+     not sign.** The first time, the trading server retries the post as a failed one, because a
+     single read can be torn across a block that the endpoint is still mining. If the next retry's
+     fresh read shows the same conflict, the trading server stops with `checkpoint_conflict`. Follow
      [The trading server has stopped](#the-trading-server-has-stopped).
    - **Pending work at the relayer that is not the trading server's, or a nonce that another
      transaction has used.** Posting pauses until you act. Follow step 4 of
      [`checkpoint_backlog`](#checkpoint_backlog).
-   - **A revert with `StampOutOfBounds`, `StampBeforeParent` or `EpochNotCurrent`.** The checkpoint store
-     refused the checkpoint's stamp or epoch. `StampOutOfBounds` names the stamp, in milliseconds, and the
-     block's time, in seconds: the stamp lies more than `stampTolerance()` seconds from it. A stamp behind block
-     time follows a post held back that long, as by an unfunded relayer or a stalled endpoint, and once the
-     finalized block is past the stamp by more than the tolerance, the trading server supersedes the checkpoint
-     with Warning `checkpoint_superseded` and signs the next over its parent, so fix what held the post and wait
-     for that. A handover's or a shutdown's final checkpoint is signed at once, so with finality slower than the
-     tolerance it can be superseded this way after its parent finalizes; its successor's first checkpoint then waits for
-     the next to be signed and posted. A reservation that already holds sixteen superseded calls that may consume its
-     nonce hands it to no further checkpoint: the post fails with "already holds 16 superseded calls" under
-     `checkpoint_post_failed` until the nonce is consumed, so look at the relayer's transactions for it. Only a send
-     the endpoint may have broadcast counts toward the sixteen. A stamp ahead of block time means the chain's clock
-     or the trading server's trusted time is wrong: compare the latest block's time with the time `/v1/status` reports, and tell the owner. `EpochNotCurrent`
-     follows a signer change: the trading server supersedes the checkpoint the same way once the change is final.
-     `StampBeforeParent` should not occur, as each checkpoint's stamp is its last command's: tell the owner.
-   - **A revert with `InvalidPqSignature`.** The checkpoint store refused the checkpoint's ML-DSA half. A post whose
-     gas limit is too low for the ML-DSA check, about 1.6 million gas of it, reverts with the same error;
-     the trading server's own posts take their estimate and a quarter more. Otherwise, in this order:
-     - If `checkpointSignerPq()` is not the attested key's id, the vault holds another key: install the
-       pair as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
-     - If `$PQ_KEY_STORE`'s `blobs` names no blob for that id, deploy and check it as steps 2 and 3 of
-       [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describe. No `setSigner`
-       is needed, and none should run, since it would start a new epoch.
-     - Otherwise check the refused checkpoint off chain, the one whose parent seq and root are the vault's
-       `latestSeq()` and `latestRoot()`. The public archive holds completed segments only, so replay a copy
-       of the trading server's log that holds the segment it is still writing, from its host, as
-       [Where things live on the host](reference.md#where-things-live-on-the-host) describes, with
-       `--custody-config <copy of the node config> --signer $SIGNER --pq-key pq-key`, which checks
-       each checkpoint's pair against the vault's epochs with the Rust verifier. The copy's
-       `[checkpoints] rpc_url` is a read-only endpoint with its key written in, as
-       [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
-       describes. If the replay prints `newest checkpoint: seq <that seq>, signer epoch <the epoch in force>:
-       both halves verify`, the vault's verifier refuses a valid signature: follow
-       [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier). If it fails
-       naming that seq's ML-DSA half, the enclave signed it wrongly, which no repoint fixes: tell the owner
-       at once.
+   - **A revert with `StampOutOfBounds`, `StampBeforeParent` or `EpochNotCurrent`.** The checkpoint
+     store rejected the checkpoint's timestamp or epoch.
+     - **`StampOutOfBounds`** names the checkpoint's timestamp, in milliseconds, and the block's
+       time, in seconds. The timestamp lies more than `stampTolerance()` seconds from it.
+       - **A timestamp behind block time** follows a post held back that long, as by an unfunded
+         relayer or a stalled endpoint. Once the finalized block is past the timestamp by more than
+         the tolerance, the trading server supersedes the checkpoint with Warning
+         `checkpoint_superseded`. It then signs the next checkpoint over its parent, so fix what
+         held the post, and wait for that.
+
+         A handover's or a shutdown's final checkpoint is signed at once, and posted only once its
+         parent is final. When finality is slower than the tolerance, it can therefore be
+         superseded this way. Its successor's first checkpoint then waits for the next to be signed
+         and posted.
+       - **A timestamp ahead of block time** means that the chain's clock or the trading server's
+         trusted time is wrong. Compare the latest block's time with the time that `/v1/status`
+         reports, and tell the owner.
+     - **`EpochNotCurrent`** follows a change of signing key. The trading server supersedes the
+       checkpoint the same way once the change is final.
+     - **`StampBeforeParent`** should not occur, as each checkpoint's timestamp is that of its last
+       command. Tell the owner.
+   - **A post that fails with "already holds 16 superseded calls".** The trading server reserves a
+     relayer nonce for each checkpoint post. It keeps the calls of superseded checkpoints that it
+     sent at that nonce, because any of them may still use the nonce.
+
+     A reservation that already holds sixteen such calls hands the nonce to no further checkpoint,
+     so the post fails under `checkpoint_post_failed` until the nonce is used. Look at the relayer's
+     transactions for it. Only a send that the endpoint may have broadcast counts toward the sixteen.
+   - **A revert with `InvalidPqSignature`.** The checkpoint store rejected the checkpoint's ML-DSA
+     half. A post whose gas limit is too low for the ML-DSA check, about 1.6 million gas of it,
+     reverts with the same error. The trading server's own posts take their estimate and a quarter
+     more. Otherwise, check these in order:
+     - If `checkpointSignerPq()` is not the attested key's id, the vault holds another key. Install
+       the pair as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key)
+       describes.
+     - If `$PQ_KEY_STORE`'s `blobs` names no blob for that id, deploy and check it as steps 2 and 3
+       of [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describe. No
+       `setSigner` is needed, and none should run, since it would start a new epoch.
+     - Otherwise, check the rejected checkpoint off chain. It is the one whose parent sequence
+       number and root are the vault's `latestSeq()` and `latestRoot()`.
+       - The public archive holds completed segments only. Replay a copy of the trading server's
+         log that holds the segment it is still writing, from its host, as
+         [Where things live on the host](reference.md#where-things-live-on-the-host) describes.
+       - Replay with `--custody-config <copy of the node config> --signer $SIGNER --pq-key pq-key`.
+         That checks each checkpoint's pair against the vault's epochs with the Rust verifier. The
+         copy's `[checkpoints] rpc_url` is a read-only endpoint with its key written in, as
+         [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
+         describes.
+       - The replay may print
+         `newest checkpoint: seq <that seq>, signer epoch <the current epoch>: both halves verify`.
+         The vault's verifier then rejects a valid signature. Follow
+         [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier).
+       - The replay may instead fail, naming the ML-DSA half at that sequence number. The enclave
+         then signed it wrongly, which no repoint fixes. Tell the owner at once.
 
 **How to tell it is resolved.** The alert resolves when a post succeeds.
 
 ## The log check before withdrawals
 
-Use this procedure when an account's payouts read names a `check` for a waiting approval, or when
-`log_check_pending`, `log_check_unattributable`, `log_check_unavailable` or
+Use this procedure when an account's payouts endpoint names a `check` for a waiting approval, or
+when `log_check_pending`, `log_check_unattributable`, `log_check_unavailable` or
 `log_check_awaiting_installation` fires.
 
-The check applies while a daily turn is in effect whose rotation set names two or more members.
+The check applies while the current daily turn's rotation set names two or more members.
 While it applies, the trading server signs an authorisation only for an approval at or below the
-head of the log that the last check verified. The trading server that holds the turn asks for a
-check at a boundary through which it keeps its turn, and within the turn whenever a checkpoint that
-it writes covers an approval waiting past the verified head. An approval therefore waits for the
-check of its own checkpoint, which usually lands before the vault holds that checkpoint. That wait is
-the rule, not a stall. Turning rotation off leaves the drawn turns in effect, and the check with them,
-until the timelock's installation of an operator ends the turns. The holder of the last drawn turn
-keeps asking for checks. A trading server that does not hold that turn asks for none, so an approval
-that it holds waits for the installation. Its payouts read then shows `waits` as `installation`, and
-`log_check_awaiting_installation` pages while any approval waits so.
+head of the log that the last check verified.
+
+The trading server that holds the turn asks for a check at a boundary through which it keeps its
+turn. Within the turn, it asks whenever a checkpoint that it writes covers an approval waiting past
+the verified head. An approval therefore waits for the check of its own checkpoint, which usually
+lands before the vault holds that checkpoint.
+
+That wait is the rule, not a stall. Turning rotation off leaves the drawn turns in place, and the
+check with them, until the timelock's installation of an operator ends the turns. The holder of the
+last drawn turn keeps asking for checks. A trading server that does not hold that turn asks for
+none, so an approval that it holds waits for the installation. Its payouts endpoint then shows
+`waits` as `installation`, and `log_check_awaiting_installation` pages while any approval waits so.
 
 1. Find which check each of an account's waiting approvals depends on:
 
@@ -351,37 +375,46 @@ that it holds waits for the installation. Its payouts read then shows `waits` as
    ```
 
    `<address>` is the account's address. For each approval that is still waiting, the answer's
-   `check` says what will cover it. With `waits` as `check`, this trading server holds the turn and
-   asks for the check: `checkpoint_seq` names the checkpoint whose check is due and covers the
-   approval, or is `null` while that checkpoint is not written yet or while an earlier checkpoint's
-   check is asked for first. With `waits` as `boundary`, nobody has taken the turn in effect yet, or
-   this trading server does not hold it, and it names the turn and the `boundary_ms` of the check that
-   will cover the approval. With `waits` as `installation`, rotation is off, no turn after the last
-   drawn one is assigned and this trading server does not hold it, so the approval waits for the
-   timelock's installation of an operator.
+   `check` says what will cover it:
+
+   - **`waits` as `check`.** This trading server holds the turn and asks for the check.
+     `checkpoint_seq` names the checkpoint whose check is due and covers the approval. It is `null`
+     while that checkpoint is not written yet, or while an earlier checkpoint's check is asked for
+     first.
+   - **`waits` as `boundary`.** Nobody has taken the current turn yet, or this trading server does
+     not hold it. The answer names the turn, and the `boundary_ms` of the check that will cover the
+     approval.
+   - **`waits` as `installation`.** Rotation is off, no turn after the last drawn one is assigned,
+     and this trading server does not hold it. The approval therefore waits for the timelock's
+     installation of an operator.
 
 2. Find how the check runs, and act on it:
 
    - **Waiting for the installation,** no check that this trading server asks for will cover the
-     approval, and `log_check_awaiting_installation` fires while one waits. If a promotion into the
-     last drawn turn waits for finality, the approvals wait for the check that this trading server
-     asks for once it takes the turn. Otherwise, carry on with the governance fallback in
-     [When no standby qualifies](standby.md#when-no-standby-qualifies): the approvals are signed once
-     the installation ends the turns.
+     approval, and `log_check_awaiting_installation` fires while one waits.
+
+     If a promotion into the last drawn turn waits for finality, the approvals wait for the check
+     that this trading server asks for once it takes the turn. Otherwise, carry on with the
+     governance fallback in [When no standby qualifies](standby.md#when-no-standby-qualifies). The
+     approvals are signed once the installation ends the turns.
    - **At a handover,** the successor's trading server is the check. It verified the log through the
      checkpoint it was handed before it started. Nothing needs to be done.
    - **While the operator holds its turn,** the operator's trading server asks the members of the
-     turn's order, first to last, to verify a checkpoint: at a boundary through which it keeps its
-     turn, the one that it wrote after its `TurnTaken`, and within the turn, the latest one written once
-     a checkpoint covers the earliest approval waiting past the verified head. It keeps asking about
-     that checkpoint until a member verifies it, and approvals after it then wait for the next check.
-     Its enclave signs each question, and each answer is an attested verification. It skips its own
-     candidate, each member with no handover endpoint, and each member that sequenced part of the
-     range since the last verified head under any release, or that runs a release that did.
-     `log_check_pending` fires when no member has verified the checkpoint for 30 minutes. Check that
-     the members' trading servers follow the operator, and that their registered handover endpoints
-     are reachable from the operator's trading server. A member answers only once its replica has
-     verified that checkpoint, so a member that lags answers once it catches up.
+     turn's order, first to last, to verify a checkpoint.
+     - **At a boundary through which it keeps its turn,** the checkpoint is the one that it wrote
+       after its `TurnTaken`.
+     - **Within the turn,** the checkpoint is the latest one written once a checkpoint covers the
+       earliest approval waiting past the verified head. The trading server keeps asking about that
+       checkpoint until a member verifies it. Approvals after it then wait for the next check.
+     - **The questions and answers.** The operator's enclave signs each question, and each answer is
+       an attested verification. The operator's trading server skips its own candidate, and each
+       member with no handover endpoint. It also skips each member that sequenced part of the range
+       since the last verified head under any release, or that runs a release that did.
+     - **`log_check_pending`** fires when no member has verified the checkpoint for 30 minutes.
+       Check that the members' trading servers follow the operator, and that their registered
+       handover endpoints are reachable from the operator's trading server.
+     - **A member that lags.** A member answers only once its replica has verified that checkpoint,
+       so a member that lags answers once it catches up.
    - **After a restart,** the trading server restores the verified head that it sealed with its
      keys, if its log holds that checkpoint. Otherwise, it asks for the check again.
    - **After a start from a snapshot past the verified head,** the trading server cannot tell who
@@ -390,8 +423,10 @@ that it holds waits for the installation. Its payouts read then shows `waits` as
 
      **Changes the live system.** The owner must approve the restart.
 
-   - **With no verified head at all,** as when the host has kept back the sealed one, the next check
-     covers the latest holding, so it needs a member other than the one that held that turn.
+   - **With no verified head at all,** the next check covers the range from the latest `TurnTaken`
+     to the checkpoint that it checks. It therefore needs a member other than the one that held that
+     turn. The trading server has no verified head, for example, when the host has kept back the
+     sealed one.
    - **When `log_check_unavailable` fires,** this trading server runs without
      `operator.rotation_enabled` or without `[tee.sealing]` while the check applies, so it can
      neither take a turn nor ask for a check. Restart it with both set, as
@@ -409,9 +444,10 @@ for example once an installation ends the turns.
 Use this procedure when `checkpoint_conflict` or `vault_exit_started` fires. Both are Critical, and
 in both cases the trading server stops itself.
 
-- **`checkpoint_conflict`.** The vault holds a root or a signer that the log does not hold. Either a
-  second copy of the trading server is running from a copy of the disk, in which case every copy but
-  one stops with this alert, or the log or the vault's view has been altered.
+- **`checkpoint_conflict`.** The vault holds a root or a signing key that the log does not hold.
+  There are two possible causes. A second copy of the trading server may be running from a copy of
+  the disk, in which case every copy but one stops with this alert. Or the log or the vault's view
+  has been altered.
 
   1. Find the other copy before you do anything else. The host must show which virtual machines are
      running.
@@ -421,9 +457,9 @@ in both cases the trading server stops itself.
   2. If there is no other copy, treat it as an integrity incident, as
      [The books look wrong](incident-response.md#the-books-look-wrong) describes.
 
-- **`vault_exit_started`.** The vault's exit against the latest checkpoint past its challenge window has begun. No checkpoint
-  can follow it, so signed withdrawals, checkpoints and distribution claims have ended for good.
-  Accounts recover their funds with proofs, as
+- **`vault_exit_started`.** The vault's exit against the latest checkpoint past its challenge window
+  has begun. No checkpoint can follow it, so signed withdrawals, checkpoints and distribution claims
+  have ended for good. Accounts recover their funds with proofs, as
   [Checkpoints cannot resume](incident-response.md#checkpoints-cannot-resume) describes.
 
 ## How a withdrawal moves
@@ -438,42 +474,55 @@ in both cases the trading server stops itself.
    for that checkpoint, and then for its own.
 3. When the covering checkpoint is final and collateral reconciles, the trading server signs an
    authorisation that is valid for 24 hours, and streams it to the account. Anyone may submit the
-   authorisation to the vault, which pays the account. While the log check applies, the trading
-   server also waits until a check has verified the log through the approval, which usually happens
-   while the covering checkpoint is on its way, as
+   authorisation to the vault, which pays the account.
+
+   While the log check applies, the trading server also waits until a check has verified the log
+   through the approval. That usually happens while the covering checkpoint is on its way, as
    [The log check before withdrawals](#the-log-check-before-withdrawals) describes.
 4. The vault pays an authorisation once the challenge window of the checkpoint it proves against has
-   passed, 60 minutes at launch counted from the checkpoint's posting, and before then refuses it with
-   `ChallengeWindowOpen`. While that checkpoint is younger than a day, the payment counts against a
-   cap shared with distribution claims, a tenth of the vault's USDC per rolling 24 hours at launch, each
-   payment counting for 24 to 25 hours;
-   past it, the vault refuses it with `YoungCheckpointCapReached` until the checkpoint is a day old.
-   The account's payouts read gives both times, `payable_from` and `uncapped_from`.
-5. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
-   new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs. A
-   withdrawal that waited out the cap has only the minutes between its checkpoint becoming a day old
-   and its authorisation's expiry; the reissued authorisation proves against the same checkpoint and
-   pays with no cap. This also holds after the trading server restarts or a daily turn hands over, because
-   the server rebuilds the proof from the authorisation it logged.
+   passed. The window is 60 minutes at launch, counted from the checkpoint's posting. Before then,
+   the vault rejects the authorisation with `ChallengeWindowOpen`.
 
-   If a logged proof does not verify, the server proves the approval again at the checkpoint it holds when it
-   restarts, raises the Warning `payout_proof_unusable` and marks the payout `reproved: true`. A reissue then waits
-   for that checkpoint's challenge window and, if the cap is reached, until the checkpoint is a day old. Restore the
-   damaged log segment from the archive. An authorisation whose `expires_at` falls before its `uncapped_from`,
-   as when block time runs ahead of the server's, is signed again once it expires, and then pays.
+   While that checkpoint is younger than a day, the payment counts against a cap shared with
+   distribution claims. The cap is a tenth of the vault's USDC per rolling 24 hours at launch, and
+   each payment counts for 24 to 25 hours.
+
+   Past the cap, the vault rejects the payment with `YoungCheckpointCapReached` until the checkpoint
+   is a day old. The account's payouts endpoint gives both times, `payable_from` and
+   `uncapped_from`.
+5. An authorisation that expires unclaimed is not signed again automatically. Its account asks for a
+   new one with `POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`, which the account signs.
+
+   A withdrawal that waited out the cap has only the minutes between its checkpoint becoming a day
+   old and its authorisation's expiry. The reissued authorisation is proven against the same
+   checkpoint, and pays with no cap. That also holds after the trading server restarts or a daily
+   turn hands over, because the server rebuilds the proof from the authorisation that it logged.
+
+   If a logged proof does not verify, the server proves the approval again at the checkpoint that it
+   holds when it restarts. It raises the Warning `payout_proof_unusable` and marks the payout
+   `reproved: true`. A reissue then waits for that checkpoint's challenge window. If the cap is
+   reached, it also waits until the checkpoint is a day old. Restore the damaged log segment from
+   the archive.
+
+   An authorisation's `expires_at` can fall before its `uncapped_from`, as when block time runs
+   ahead of the server's. That authorisation is signed again once it expires, and then pays.
 
 ### How long a withdrawal takes
 
 On Arbitrum One, a block reaches the `finalized` tag about one Ethereum finality period, around 15
 minutes, after its batch is posted to Ethereum. A simulation that assumed Ethereum's 13-minute
 finality and `checkpoint_every = 1000` found that an approval is authorised 13 to 27 minutes after
-it is made. The wait has not been measured on Arbitrum One, where the time until a block's batch is
-posted comes on top. Measure the wait on the launch deployment, and replace these figures with
-the measurement.
+it is made.
 
-The challenge window adds 60 minutes to that wait, counted from the checkpoint's posting, and a
-withdrawal past the cap on payments against young checkpoints waits until its checkpoint is a day old.
-To see whether the cap binds now, read the USDC that payments against young checkpoints may still take:
+The wait has not been measured on Arbitrum One, where the time until a block's batch is posted comes
+on top. Measure the wait on the launch deployment, and replace these figures with the measurement.
+
+The challenge window adds 60 minutes to that wait, counted from the checkpoint's posting. A
+withdrawal past the cap on payments against young checkpoints waits until its checkpoint is a day
+old.
+
+To see whether the cap binds now, read the USDC that payments against young checkpoints may still
+take:
 
 ```shell
 cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) 'youngCapRoom()(uint256)' --rpc-url $RPC
