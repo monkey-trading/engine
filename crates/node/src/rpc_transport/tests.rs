@@ -144,7 +144,9 @@ async fn an_answer_of_exactly_the_limit_is_taken_and_one_byte_more_is_refused() 
 async fn a_json_rpc_error_under_an_error_status_is_the_answer() {
     let (url, task) = status_provider(
         "500 Internal Server Error",
+        "",
         r#"{"jsonrpc":"2.0","id":0,"error":{"code":3,"message":"execution reverted"}}"#,
+        None,
     )
     .await;
     let client = bounded_client(Client::new(), url);
@@ -157,7 +159,7 @@ async fn a_json_rpc_error_under_an_error_status_is_the_answer() {
 #[tokio::test]
 async fn an_error_status_with_no_json_rpc_answer_is_an_http_error_with_a_bounded_text() {
     let junk = "x".repeat(10 * ERROR_TEXT_BYTES);
-    let (url, task) = status_provider("502 Bad Gateway", Box::leak(junk.into_boxed_str())).await;
+    let (url, task) = status_provider("502 Bad Gateway", "", Box::leak(junk.into_boxed_str()), None).await;
     let client = bounded_client(Client::new(), url);
     let outcome = client.request::<_, U64>("eth_chainId", ()).await;
     task.abort();
@@ -166,8 +168,14 @@ async fn an_error_status_with_no_json_rpc_answer_is_an_http_error_with_a_bounded
     assert!(text.len() < 2 * ERROR_TEXT_BYTES, "the body is cut in the error's text: {} bytes", text.len());
 }
 
-/// A provider that answers every request with `status` and `body`.
-async fn status_provider(status: &'static str, body: &'static str) -> (Url, JoinHandle<()>) {
+/// A provider that answers every request with `status`, `headers` and `body`, declaring `declared` bytes of body when it
+/// is given, so a body shorter than it ends in a failed read.
+async fn status_provider(
+    status: &'static str,
+    headers: &'static str,
+    body: &'static str,
+    declared: Option<usize>,
+) -> (Url, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let task = tokio::spawn(async move {
@@ -176,13 +184,41 @@ async fn status_provider(status: &'static str, body: &'static str) -> (Url, Join
             tokio::spawn(async move {
                 let mut request = [0u8; 8192];
                 let _ = stream.read(&mut request).await;
-                let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n", body.len());
+                let length = declared.unwrap_or(body.len());
+                let head = format!("HTTP/1.1 {status}\r\n{headers}content-length: {length}\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes()).await;
                 let _ = stream.write_all(body.as_bytes()).await;
+                // A body shorter than declared ends with the connection.
+                let _ = stream.shutdown().await;
             });
         }
     });
     (url, task)
+}
+
+#[tokio::test]
+async fn an_error_status_keeps_its_retry_after_and_a_body_that_fails_to_read_is_an_http_error() {
+    use std::time::Duration;
+    // Complete junk body under 502 with the delay named.
+    let (url, task) = status_provider("502 Bad Gateway", "retry-after: 7\r\n", "bad gateway", None).await;
+    let client = bounded_client(Client::new(), url);
+    let outcome = client.request::<_, U64>("eth_chainId", ()).await;
+    task.abort();
+    let error = outcome.unwrap_err();
+    let alloy::transports::RpcError::Transport(transport) = &error else { panic!("a transport error: {error:?}") };
+    assert_eq!(transport.as_http_error().map(|http| http.status), Some(502));
+    assert_eq!(transport.retry_after(), Some(Duration::from_secs(7)));
+
+    // A body that ends before its declared length, under 503: the status and the delay survive the failed read.
+    let (url, task) = status_provider("503 Service Unavailable", "retry-after: 3\r\n", "0123456789", Some(100)).await;
+    let client = bounded_client(Client::new(), url);
+    let outcome = client.request::<_, U64>("eth_chainId", ()).await;
+    task.abort();
+    let error = outcome.unwrap_err();
+    let alloy::transports::RpcError::Transport(transport) = &error else { panic!("a transport error: {error:?}") };
+    assert_eq!(transport.as_http_error().map(|http| http.status), Some(503));
+    assert_eq!(transport.retry_after(), Some(Duration::from_secs(3)));
+    assert!(transport.as_http_error().unwrap().body.contains("failed to read response body"));
 }
 
 #[test]
@@ -211,7 +247,7 @@ fn each_methods_class_bounds_it_and_a_batch_is_bounded_by_one_ceiling() {
 #[test]
 fn a_batch_of_a_thousand_header_reads_is_bounded_by_the_ceiling_not_its_sum() {
     // A custody scan's first batch after an outage reads `max_block_range` headers, 1,000 at production's config. The
-    // sum of their classes, 1,000 x 1 MiB, passes 1 GiB, and at the block class the limit was about 16 GiB.
+    // sum of their classes, 1,000 x 1 MiB, passes 1 GB, and at the block class the limit was about 16 GiB.
     let header =
         || Request::new("eth_getBlockByNumber", 1.into(), serde_json::json!(["0x1", false])).serialize().unwrap();
     let batch = RequestPacket::Batch((0..1000).map(|_| header()).collect());

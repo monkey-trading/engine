@@ -5,13 +5,13 @@
 
 use std::fmt;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use alloy::rpc::client::RpcClient;
 use alloy::rpc::json_rpc::{RequestPacket, ResponsePacket, SerializedRequest};
 use alloy::transports::utils::guess_local_url;
 use alloy::transports::{TransportError, TransportErrorKind, TransportFut};
 use reqwest::{Client, Url};
-use std::time::Duration;
 use tower_service::Service;
 
 /// The most bytes of an answer that names one number, a hash or a quantity: the chain id, the head, a balance, a nonce,
@@ -34,8 +34,9 @@ pub(crate) const OTHER_ANSWER_BYTES: usize = 1024 * 1024;
 /// The bytes a JSON-RPC envelope adds to each answer of a batch: its version, id and braces.
 const ENVELOPE_BYTES: usize = 256;
 /// The most bytes any answer has, a batch's included: the largest class and its envelope. A thousand headers an
-/// honest provider batches are a few megabytes, far under it.
-pub(crate) const PACKET_ANSWER_BYTES: usize = LOGS_ANSWER_BYTES + ENVELOPE_BYTES;
+/// honest provider batches are a few megabytes, far under it, and the custody scan's range limit, which a production
+/// build holds to 10,000 blocks, only meets it at its largest, where the scan halves the batch and reads again.
+const PACKET_ANSWER_BYTES: usize = LOGS_ANSWER_BYTES + ENVELOPE_BYTES;
 /// The most bytes of an error answer's body kept in an error's text.
 const ERROR_TEXT_BYTES: usize = 1024;
 
@@ -60,7 +61,8 @@ fn answer_limit(method: &str, whole: bool) -> usize {
     }
 }
 
-/// Whether `request`, a block read, asks for its transactions whole: its second parameter is `true`.
+/// Whether `request`, a block read, asks for its transactions whole: its second parameter is `true`, or is missing or
+/// not a boolean, which takes the larger class, the safe side.
 fn asks_whole(request: &SerializedRequest) -> bool {
     serde_json::from_str::<serde_json::Value>(request.serialized().get())
         .ok()
@@ -110,7 +112,8 @@ impl BoundedHttp {
     /// - the request cannot be sent or the body cannot be read
     /// - the answer is longer than `packet_limit` allows (`OversizedAnswer`), which is refused before a byte past the
     ///   limit is kept
-    /// - the status is not a success, or the body does not decode as an answer
+    /// - the status is not a success, and its body is no JSON-RPC error answer (that is the answer), or the body of a
+    ///   success does not decode as an answer; a body past the limit is refused as oversized under any status
     async fn send(self, request: RequestPacket) -> Result<ResponsePacket, TransportError> {
         let limit = packet_limit(&request);
         let oversized = || {
