@@ -796,8 +796,8 @@ Known limits:
   would catch a reply written ahead of queued quotes on those feeds.
 - TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
   either. The limit on their quotes' age rests on an order that nobody has checked.
-- A production build refuses a TraderMade connection when it loads its configuration. It does not
-  refuse a CME connection, whose limit therefore rests on the unmeasured order.
+- A production build refuses a TraderMade or CME connection when it loads its configuration, as it
+  refuses any venue whose ping replies have not been measured.
 - The TraderMade, CME and Coinbase Exchange connections re-date nothing. The `coinbase` source's
   quiet books are re-dated by its Advanced Trade connection.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the

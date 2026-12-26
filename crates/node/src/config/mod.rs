@@ -351,8 +351,8 @@ impl NodeConfig {
     ///   reserve below it (see `AccessSection::refuse_dev_screening_slots`),
     ///   a genesis market is quoted by fewer venues than its `min_sources` (see
     ///   `refuse_unmet_min_sources`), an enabled vendor backfill has no keyed connection of its venue (see
-    ///   `refuse_unkeyed_backfills`), a connection is TraderMade's, whose pong order is not measured
-    ///   (see `FeedsSection::refuse_tradermade`), or a field reads a secret from the environment (see
+    ///   `refuse_unkeyed_backfills`), a connection's venue has no measured pong order (see
+    ///   `FeedsSection::refuse_unmeasured_pong_order`), or a field reads a secret from the environment (see
     ///   `refuse_environment_secrets`)
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -365,7 +365,9 @@ impl NodeConfig {
         cfg.refuse_mocks(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_unmet_min_sources(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_unkeyed_backfills(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
-        cfg.feeds.refuse_tradermade(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
+        cfg.feeds
+            .refuse_unmeasured_pong_order(PRODUCTION_BUILD)
+            .with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_self_signed(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_unsafe_proxy(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_dev_fresh_budgets(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;

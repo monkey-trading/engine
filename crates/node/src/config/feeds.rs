@@ -69,21 +69,22 @@ pub struct FeedsSection {
 }
 
 impl FeedsSection {
-    /// Refuses, when `production` is set, a TraderMade connection: the limit on a venue's quotes' age
-    /// rests on each pong arriving behind every quote the venue produced before reading the ping
-    /// (`feeds::venue::delay`), which nobody has measured for TraderMade, and no launch config uses
-    /// it. CME's order is not measured either, and its connections are not refused.
+    /// Refuses, when `production` is set, a connection to a venue whose pong order is not measured
+    /// (`Venue::pong_order_measured`): the limit on a venue's quotes' age rests on each pong arriving
+    /// behind every quote the venue produced before reading the ping (`feeds::venue::delay`).
     /// Error cases:
-    /// - `production` is set and a connection's venue is `tradermade`
-    pub fn refuse_tradermade(&self, production: bool) -> anyhow::Result<()> {
-        let tradermade =
-            self.venues.iter().flat_map(|venues| &venues.connections).any(|conn| conn.venue == Venue::Tradermade);
-        ensure!(
-            !production || !tradermade,
-            "a production build refuses a tradermade connection: whether TraderMade writes each pong behind the \
-             quotes it queued before the ping is not measured (#543), so the limit on its quotes' age is unverified"
-        );
-        Ok(())
+    /// - `production` is set and a connection's venue is `tradermade` or `cme`
+    pub fn refuse_unmeasured_pong_order(&self, production: bool) -> anyhow::Result<()> {
+        let unmeasured =
+            self.venues.iter().flat_map(|venues| &venues.connections).find(|conn| !conn.venue.pong_order_measured());
+        match unmeasured {
+            Some(conn) if production => Err(anyhow!(
+                "a production build refuses a {} connection: that venue's pong order is not measured (#543), so the \
+                 limit on its quotes' age is unverified",
+                conn.venue.name()
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -251,6 +252,13 @@ impl Venue {
     /// Whether `host` is the venue's domain or one of its subdomains.
     fn serves(self, host: &str) -> bool {
         host.strip_suffix(self.domain()).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+    }
+
+    /// Whether the venue was measured to write each pong behind every frame it produced before reading
+    /// the ping (`docs/security-model.md`), on which the limit on its quotes' age rests
+    /// (`feeds::venue::delay`). TraderMade and CME, which no launch config uses, were not.
+    pub fn pong_order_measured(self) -> bool {
+        !matches!(self, Venue::Tradermade | Venue::Cme)
     }
 
     /// Whether the venue's feed needs an API key.

@@ -189,23 +189,33 @@ fn a_production_build_loads_each_release_config() {
 
 // Runs in the production lane too, which filters on `production_build`.
 #[test]
-fn a_production_build_refuses_a_tradermade_connection() {
+fn a_production_build_refuses_a_venue_whose_pong_order_is_unmeasured() {
+    use Venue::*;
+    let measured = [Alpaca, Bitstamp, Coinbase, CoinbaseExchange, Kraken, Massive];
+    assert!(measured.into_iter().all(Venue::pong_order_measured));
+    assert!(![Cme, Tradermade].into_iter().any(Venue::pong_order_measured));
     let mut cfg = super::feeds_tests::with_vendors();
-    cfg.feeds.refuse_tradermade(false).unwrap();
-    let err = cfg.feeds.refuse_tradermade(true).unwrap_err().to_string();
+    cfg.feeds.refuse_unmeasured_pong_order(false).unwrap();
+    let err = cfg.feeds.refuse_unmeasured_pong_order(true).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection") && err.contains("#543"), "{err}");
+    let venues = cfg.feeds.venues.as_mut().unwrap();
+    let tradermade = venues.connections.iter().position(|conn| conn.venue == Tradermade).unwrap();
+    venues.connections[tradermade].venue = Cme;
+    let err = cfg.feeds.refuse_unmeasured_pong_order(true).unwrap_err().to_string();
+    assert!(err.contains("refuses a cme connection"), "{err}");
     // The other vendors' pong order is measured, so their connections stand.
     let venues = cfg.feeds.venues.as_mut().unwrap();
-    venues.connections.retain(|conn| conn.venue != Venue::Tradermade);
+    venues.connections.retain(|conn| conn.venue.pong_order_measured());
     assert!(!venues.connections.is_empty());
-    cfg.feeds.refuse_tradermade(true).unwrap();
+    cfg.feeds.refuse_unmeasured_pong_order(true).unwrap();
 }
 
 // The production lane's own build: `load` passes `PRODUCTION_BUILD`, so this is the check it makes.
 #[cfg(feature = "production")]
 #[test]
-fn a_production_build_checks_each_connection_for_tradermade() {
-    let err = super::feeds_tests::with_vendors().feeds.refuse_tradermade(PRODUCTION_BUILD).unwrap_err().to_string();
+fn a_production_build_checks_each_connection_for_an_unmeasured_pong_order() {
+    let cfg = super::feeds_tests::with_vendors();
+    let err = cfg.feeds.refuse_unmeasured_pong_order(PRODUCTION_BUILD).unwrap_err().to_string();
     assert!(err.contains("refuses a tradermade connection"), "{err}");
 }
 
