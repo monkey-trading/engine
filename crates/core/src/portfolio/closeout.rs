@@ -48,7 +48,7 @@ use crate::levels::FillCause;
 use crate::portfolio::{Basis, PortfolioGrid, at_mark};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis, Side};
-use crate::volume_tier::ClosedOut;
+use crate::volume_tier::{ClosedOut, VolumeTier};
 
 /// Where a portfolio close-out runs.
 #[derive(Clone, Copy, Debug)]
@@ -152,8 +152,13 @@ impl Engine {
             return None;
         }
         let slack = equity - threshold;
-        // A position's best-price share and profit fee rate at the tier the account trades at now.
-        let terms_now = |id: MarketId| (self.best_price_share(account), self.close_fee_terms(account, id).1);
+        // A position's best-price share and profit fee rate at a tier. The tier the account trades at now is read
+        // once a step, which asks for these terms many times over, and each read builds the volume window.
+        let terms_at = |id: MarketId, tier: Option<&VolumeTier>| {
+            (tier.map(|tier| tier.best_price_share_bps), self.close_fee_terms_at(account, id, tier).1)
+        };
+        let tier_now = self.tier_in_force(account);
+        let terms_now = |id: MarketId| terms_at(id, tier_now);
         // The stress level a fill in a market pays at a house NAV: on a price move the level its own stress
         // refresh sets first, at a weekend gap's start the level a weekend close-out pays.
         // From `V105` after the members of a group closed before it, whose closes move a family's exposure.
@@ -230,10 +235,7 @@ impl Engine {
                 let terms = match index {
                     0 => terms_now(*id),
                     _ if !tiered => terms_now(*id),
-                    _ => {
-                        let tier = self.tier_after_closeouts(account, &counted);
-                        (tier.map(|tier| tier.best_price_share_bps), self.close_fee_terms_at(account, *id, tier).1)
-                    }
+                    _ => terms_at(*id, self.tier_after_closeouts(account, &counted)),
                 };
                 let closing = if at == level && terms == terms_now(*id) { scored_now } else { close(*id, at, terms)? };
                 gain += closing.change;
