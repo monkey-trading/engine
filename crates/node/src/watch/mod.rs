@@ -5,8 +5,9 @@
 //! Critical `watch_head_mismatch` for a head whose link the copy does not hold, Critical `watch_head_forged` for such a
 //! head whose ML-DSA half does not verify, Critical `watch_checkpoint_mismatch` for a posted checkpoint whose fields the
 //! vault's checkpoint store keeps differ from the copy's checkpoint entry at its seq, and Warning `watch_log_missing`
-//! for commands a posting names that the copy cannot get. It keeps the signed heads it sees. It proves and submits
-//! nothing yet.
+//! for commands a posting names that the copy cannot get. It keeps the signed heads it sees. With `[prove]`, it proves
+//! on chain each conflict between two signed artefacts of one signer epoch it holds and collects the rewards its
+//! proofs claim (`prove`).
 //!
 //! The chain is read through the custody providers as a strict-majority quorum (`custody::WatchReader`), and the
 //! copy is the one a standby builds (`standby::Follower`): the host that carries a connection can delay or drop
@@ -41,6 +42,7 @@ mod evidence;
 mod following;
 mod held;
 mod judge;
+mod prove;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -128,7 +130,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
 }
 
 /// What the watcher holds.
-pub(super) struct Watcher<'a, C> {
+pub(crate) struct Watcher<'a, C> {
     cfg: &'a WatchConfig,
     chain: C,
     scan: Scan,
@@ -160,14 +162,42 @@ pub(super) struct Watcher<'a, C> {
     head_unread: Option<EpochHead>,
     /// What the vault's checkpoint store keeps of each posting not yet matched, read before it is judged.
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
+    /// The proofs of a watcher that proves (`[prove]`).
+    prover: Option<prove::Prover>,
 }
+
+/// The copy of the log a test opens a watcher over, which nothing else can give.
+#[cfg(test)]
+type GivenCopy = crate::standby::Follower;
+#[cfg(not(test))]
+type GivenCopy = std::convert::Infallible;
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Reads the vault until the providers agree, opens the copy for the signers it records, and picks up the
-    /// progress a previous run kept.
+    /// progress a previous run kept, the proofs' included.
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
+    /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
+        Self::open_from(cfg, chain, None).await
+    }
+
+    /// `open`, over `copy`, a copy of the log already open rather than one fetched from an operator's archive.
+    /// Error cases:
+    /// - as `open`'s
+    #[cfg(test)]
+    pub(crate) async fn open_over(
+        cfg: &'a WatchConfig,
+        chain: C,
+        copy: crate::standby::Follower,
+    ) -> anyhow::Result<Self> {
+        Self::open_from(cfg, chain, Some(copy)).await
+    }
+
+    /// `open`, over `copy` when a test gives one, else over the copy `Following::open` opens and follows.
+    /// Error cases:
+    /// - as `open`'s
+    async fn open_from(cfg: &'a WatchConfig, chain: C, copy: Option<GivenCopy>) -> anyhow::Result<Self> {
         let dir = &cfg.data_dir;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let state = StateFile::in_dir(dir);
@@ -180,8 +210,16 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers) = loop {
-            match read_start(&chain, &mut scan, range).await {
+        let (observed, signers, refused) = loop {
+            let read = async {
+                let (observed, signers) = read_start(&chain, &mut scan, range).await?;
+                let refused = match &cfg.prove {
+                    Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
+                    None => Vec::new(),
+                };
+                anyhow::Ok((observed, signers, refused))
+            };
+            match read.await {
                 Ok(read) => break read,
                 Err(e) => {
                     note_unreadable(&mut unreadable, cfg.log_grace, &e);
@@ -190,6 +228,14 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             }
         };
         note_readable(&mut unreadable);
+        let prover = cfg
+            .prove
+            .as_ref()
+            .map(|prove| {
+                let deployment = (cfg.custody.chain_id, vault.0.into(), cfg.log_heads);
+                prove::Prover::open(prove, deployment, (range, evm.start_block), dir, &refused)
+            })
+            .transpose()?;
         let deployment = Deployment { chain_id: cfg.custody.chain_id, vault };
         // The replay of the copy keeps the checkpoint and link at each seq the vault has posted, and the link at the
         // posted head's, which it would drop once past its retention windows: a seq it has passed with no entry holds
@@ -201,14 +247,21 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             .chain(observed.latest)
             .chain(carried.iter().copied())
             .collect();
-        let (following, head_rx) = Following::open(
-            &dir.join("copy"),
-            deployment,
-            &cfg.follow,
-            (observed.signer, &signers),
-            (&posted, observed.head.map(|(seq, _)| seq)),
-        )
-        .await?;
+        let (following, head_rx) = match copy {
+            #[cfg(test)]
+            Some(copy) => {
+                let following = Following::over(copy, deployment, cfg.follow.clone());
+                let heads = following.heads();
+                (following, heads)
+            }
+            #[cfg(not(test))]
+            Some(never) => match never {},
+            None => {
+                let at_start = (&posted[..], observed.head.map(|(seq, _)| seq));
+                Following::open(&dir.join("copy"), deployment, &cfg.follow, (observed.signer, &signers), at_start)
+                    .await?
+            }
+        };
         let mut watcher = Self {
             cfg,
             chain,
@@ -228,19 +281,22 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_checked: None,
             head_unread: None,
             stored: BTreeMap::new(),
+            prover,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
         watcher.judge(&observed)?;
+        watcher.prove(&observed).await?;
         Ok(watcher)
     }
 
-    /// One poll: reads the chain while the copy follows the operator, then judges what the chain shows.
+    /// One poll: reads the chain while the copy follows the operator, then judges what the chain shows and proves
+    /// what it can.
     /// Error cases:
-    /// - the progress or a head cannot be written
-    pub(super) async fn step(&mut self) -> anyhow::Result<()> {
+    /// - the progress, a head or the proofs' progress cannot be written
+    pub(crate) async fn step(&mut self) -> anyhow::Result<()> {
         let started = Instant::now();
         let (poll, enclave) = (self.cfg.poll_interval, self.signer);
         let range = self.cfg.custody.evm.as_ref().map_or(1, |evm| evm.max_block_range);
@@ -282,7 +338,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 self.following.catch_up_from_bucket(&posted).await;
                 self.check_head(&observed).await;
                 self.read_stored(&observed).await;
-                self.judge(&observed)
+                self.judge(&observed)?;
+                self.prove(&observed).await
             }
             Err(e) => {
                 note_unreadable(&mut self.unreadable, self.cfg.log_grace, &e);

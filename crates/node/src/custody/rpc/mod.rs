@@ -73,7 +73,7 @@ mod heads;
 pub(super) use decode::decode_count;
 mod record;
 mod staking;
-
+pub(crate) mod transactions;
 /// Historical vault events cannot authenticate a trader's funding address.
 pub(super) mod legacy {
     use alloy::sol;

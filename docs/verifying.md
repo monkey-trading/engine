@@ -65,8 +65,12 @@ alert `watch_root_mismatch` when a checkpoint that the vault accepted does not m
 A log head is a pair of values: the sequence number of the server's newest instruction, and a
 running digest of every instruction up to that one. The server signs each log head and posts it on
 chain. The watcher also compares each log head that the `LogHeads` contract holds with the replay.
-It raises the Critical alert `watch_head_mismatch` when one does not match. The watcher sends no
-transaction, and it does not yet start a challenge. To run a watcher, use this command:
+It raises the Critical alert `watch_head_mismatch` when one does not match.
+
+A watcher can also hold two signed records from one signing key that cannot both be true. If its
+config names an account of its own, it submits them on chain as a proof. The proof can pause the
+vault's withdrawals, and it can pay a reward to a recipient that the config names. The watcher does
+not yet start a challenge. To run a watcher, use this command:
 
 ```shell
 cargo run -p engine-node -- watch --config <config>

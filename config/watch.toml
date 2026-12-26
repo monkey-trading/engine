@@ -1,6 +1,7 @@
 # `engine watch --config config/watch.toml --allow-mock`: follows the operator's log, replays it and pages when a
 # checkpoint the vault accepted, or a head the LogHeads contract holds, does not match the replay. It runs
-# outside the enclave, on a host apart from every trading server, and holds no key of the node's. This file is
+# outside the enclave, on a host apart from every trading server, and holds no key of the node's. With `[prove]` it
+# also proves on chain what it finds, from an account of its own. This file is
 # the development setup against `config/anvil.toml`'s deployment on a local Anvil chain; a real deployment
 # takes its contract addresses, providers and operators from the operator's published watcher config
 # (`ops/runbooks/watcher.md`). Every key is required unless it shows a default; every section rejects unknown keys.
@@ -75,3 +76,18 @@ episode_quiet = "10m"
 url_env = "ENGINE_WATCH_CRITICAL_URL"
 [alerts.warning]
 url_env = "ENGINE_WATCH_WARNING_URL"
+
+# A watcher that proves what it finds: each conflict between two signed artefacts of one signer epoch that it holds goes
+# to the fault proof contract, which strikes the epoch, and the reward a proof claims is collected to `recipient`.
+# Without this section the watcher only pages. `ops/runbooks/watcher.md` says how to fund the account and what a reward
+# pays. Uncomment it with the deployment's values.
+# [prove]
+# The deployment's FaultProof contract, one of the vault's dispute contracts.
+# fault_proof = "0x0000000000000000000000000000000000000000"
+# The file holding the submitting account's private key in hex: an account of the watcher's own, never an operator's
+# key or a trading server's. The watcher refuses to start on a key the vault or the registry names.
+# key_file = "data/watch-key"
+# The address each proof commits its reward to.
+# recipient = "0x0000000000000000000000000000000000000000"
+# The ETH balance below which `watch_balance_low` warns.
+# min_balance = "0.05"

@@ -16,7 +16,7 @@ engine-wire = { path = "crates/wire", version = "0.1.0" }
 alloy-dyn-abi = { version = "1.7.3", default-features = false, features = ["std", "eip712"] }
 alloy-primitives = { version = "1.7.3", default-features = false, features = ["std", "serde"] }
 alloy-sol-types = { version = "1.7.3", default-features = false, features = ["std"] }
-alloy = { version = "2.5", default-features = false, features = ["std", "rpc-client", "rpc-types", "sol-types", "eips"] }
+alloy = { version = "2.5", default-features = false, features = ["std", "rpc-client", "rpc-types", "sol-types", "eips", "consensus"] }
 # Enable HTTP/TLS on the components without the aggregate provider feature forwarding.
 alloy-rpc-client = { version = "2.5", default-features = false, features = ["reqwest"] }
 alloy-transport-http = { version = "2.5", default-features = false, features = ["reqwest", "reqwest-rustls-tls"] }

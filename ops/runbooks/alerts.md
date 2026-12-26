@@ -535,6 +535,9 @@ covers.
 | `watch_head_forged` | Critical | A log head on `LogHeads` that the watcher's copy does not hold carries an ML-DSA half that does not verify. The half is checked under the ML-DSA key that the vault records for its current signing key pair. The enclave's ECDSA key therefore signed the head alone, so that key is exposed. Follow [`watch_head_forged`](watcher.md#watch_head_forged). |
 | `watch_head_unchecked` | Warning | The head `LogHeads` holds is older than the commands whose links the watcher retains, so it cannot be compared. Follow [`watch_head_unchecked`](watcher.md#watch_head_unchecked). |
 | `watch_chain_unreadable` | Critical | The custody providers gave no strict-majority answer for longer than `log_grace`, so nothing the vault posts is being checked. Follow [`watch_chain_unreadable`](watcher.md#watch_chain_unreadable). |
+| `watch_proof_submitted` | Critical | A proof that the watcher submitted landed. The vault struck the named signer epoch's checkpoints that were inside their challenge window. It may also have retired the signer and paused withdrawals. The alert names the strike's transaction. Follow [`watch_proof_submitted`](watcher.md#watch_proof_submitted). |
+| `watch_proof_failed` | Critical | The watcher holds two conflicting signed records of the named signer epoch but has not proven them, so the false checkpoint is not struck. The message gives the reason. Follow [`watch_proof_failed`](watcher.md#watch_proof_failed). |
+| `watch_balance_low` | Warning | The watcher's submitting account holds less ETH than `prove.min_balance`, so it may not be able to pay for a proof. Follow [`watch_balance_low`](watcher.md#watch_balance_low). |
 | `watch_stopped` | Critical | The watcher stopped, so the vault is no longer watched. Follow [`watch_stopped`](watcher.md#watch_stopped). |
 
 ## Operator, release and standby

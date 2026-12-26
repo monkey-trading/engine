@@ -52,6 +52,7 @@ mod registry;
 mod release_reads;
 pub(crate) use release_reads::ReleaseReader;
 mod rpc;
+pub(crate) use rpc::transactions::Receipt;
 pub(crate) mod staking;
 mod staking_terms;
 pub(crate) use crate::custody::evm::VaultReader;

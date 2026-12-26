@@ -4,12 +4,14 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::Context;
+use alloy::primitives::{Address, Bytes, U256};
+use alloy::rpc::types::Filter;
+use anyhow::{Context, bail};
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
 
-use crate::custody::{BlockRef, Observed, PostedCheckpoint, VaultReader, WatchReader};
+use crate::custody::{BlockRef, Observed, PostedCheckpoint, Receipt, WatchReader};
 pub(crate) use crate::log_heads::pq::Verdict as HeadVerdict;
 
 /// The most windows one poll reads while it catches up on the vault's history.
@@ -57,9 +59,98 @@ pub(crate) trait WatchChain {
         head: (u64, (u64, B256)),
         key: Option<&PqPublicKey>,
     ) -> anyhow::Result<HeadVerdict>;
+
+    /// The return data of the view call `data` to `to`, voted at the agreed block `at` under `operation`.
+    /// Error cases:
+    /// - no quorum, or a chain that makes no proofs
+    async fn view(&self, at: BlockRef, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+        let _ = (at, operation, to, data);
+        bail!("this chain makes no proofs")
+    }
+
+    /// The least `block.number` a contract reads in a transaction mined after the agreed block `at`, voted.
+    /// Error cases:
+    /// - no quorum, or a chain that makes no proofs
+    async fn next_block_number(&self, at: BlockRef) -> anyhow::Result<u64> {
+        let _ = at;
+        bail!("this chain makes no proofs")
+    }
+
+    /// The ETH balance of `account`, voted at the agreed block `at`.
+    /// Error cases:
+    /// - no quorum, or a chain that makes no proofs
+    async fn balance(&self, at: BlockRef, account: Address) -> anyhow::Result<U256> {
+        let _ = (at, account);
+        bail!("this chain makes no proofs")
+    }
+
+    /// The contract called and the input of each transaction that emitted a log `filter` matches, and of each call to
+    /// `contract` one that did not call it itself made, and whether a strict majority of the providers read in full.
+    /// Error cases:
+    /// - no provider answers, or a chain that makes no proofs
+    async fn emitting_inputs(
+        &self,
+        filter: &Filter,
+        contract: Address,
+    ) -> anyhow::Result<(Vec<(Option<Address>, Bytes)>, bool)> {
+        let _ = (filter, contract);
+        bail!("this chain makes no proofs")
+    }
+
+    /// How many transactions `account` has had mined, voted at the agreed block `at`.
+    /// Error cases:
+    /// - no strict majority, or a chain that makes no proofs
+    async fn mined_nonce(&self, at: BlockRef, account: Address) -> anyhow::Result<u64> {
+        let _ = (at, account);
+        bail!("this chain makes no proofs")
+    }
+
+    /// The gas `data` sent from `from` to `to` would take at the latest block.
+    /// Error cases:
+    /// - no provider estimates it, or a chain that makes no proofs
+    async fn estimate_gas(&self, from_to: (Address, Address), data: Bytes) -> anyhow::Result<u64> {
+        let _ = (from_to, data);
+        bail!("this chain makes no proofs")
+    }
+
+    /// The gas price and the suggested priority fee, in wei.
+    /// Error cases:
+    /// - no provider answers, or a chain that makes no proofs
+    async fn fees(&self) -> anyhow::Result<(u128, u128)> {
+        bail!("this chain makes no proofs")
+    }
+
+    /// Sends the signed transaction `raw`.
+    /// Error cases:
+    /// - every provider refuses it, or a chain that makes no proofs
+    async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<()> {
+        let _ = raw;
+        bail!("this chain makes no proofs")
+    }
+
+    /// The receipt of transaction `hash`, none while it has not landed.
+    /// Error cases:
+    /// - no provider answers, or a chain that makes no proofs
+    async fn receipt(&self, hash: B256) -> anyhow::Result<Option<Receipt>> {
+        let _ = hash;
+        bail!("this chain makes no proofs")
+    }
+
+    /// `data` sent from `from` to `to` with `gas`, simulated at the latest block: its return data, or its revert data.
+    /// Error cases:
+    /// - no provider runs it, or a chain that makes no proofs
+    async fn simulate(
+        &self,
+        from_to: (Address, Address),
+        data: Bytes,
+        gas: u64,
+    ) -> anyhow::Result<Result<Bytes, Bytes>> {
+        let _ = (from_to, data, gas);
+        bail!("this chain makes no proofs")
+    }
 }
 
-impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
+impl WatchChain for WatchReader {
     /// See `WatchReader::observe`.
     async fn observe(&self) -> anyhow::Result<Observed> {
         WatchReader::observe(self).await
@@ -99,6 +190,65 @@ impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
         key: Option<&PqPublicKey>,
     ) -> anyhow::Result<HeadVerdict> {
         WatchReader::head_verdict(self, at, head, key).await
+    }
+
+    /// See `WatchReader::view`.
+    async fn view(&self, at: BlockRef, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+        WatchReader::view(self, at, operation, to, data).await
+    }
+
+    /// See `WatchReader::next_block_number`.
+    async fn next_block_number(&self, at: BlockRef) -> anyhow::Result<u64> {
+        WatchReader::next_block_number(self, at).await
+    }
+
+    /// See `WatchReader::balance`.
+    async fn balance(&self, at: BlockRef, account: Address) -> anyhow::Result<U256> {
+        WatchReader::balance(self, at, account).await
+    }
+
+    /// See `WatchReader::emitting_inputs`.
+    async fn emitting_inputs(
+        &self,
+        filter: &Filter,
+        contract: Address,
+    ) -> anyhow::Result<(Vec<(Option<Address>, Bytes)>, bool)> {
+        WatchReader::emitting_inputs(self, filter, contract).await
+    }
+
+    /// See `WatchReader::mined_nonce`.
+    async fn mined_nonce(&self, at: BlockRef, account: Address) -> anyhow::Result<u64> {
+        WatchReader::mined_nonce(self, at, account).await
+    }
+
+    /// See `WatchReader::estimate_gas`.
+    async fn estimate_gas(&self, from_to: (Address, Address), data: Bytes) -> anyhow::Result<u64> {
+        WatchReader::estimate_gas(self, from_to, data).await
+    }
+
+    /// See `WatchReader::fees`.
+    async fn fees(&self) -> anyhow::Result<(u128, u128)> {
+        WatchReader::fees(self).await
+    }
+
+    /// See `WatchReader::send_raw`.
+    async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<()> {
+        WatchReader::send_raw(self, raw).await
+    }
+
+    /// See `WatchReader::receipt`.
+    async fn receipt(&self, hash: B256) -> anyhow::Result<Option<Receipt>> {
+        WatchReader::receipt(self, hash).await
+    }
+
+    /// See `WatchReader::simulate`.
+    async fn simulate(
+        &self,
+        from_to: (Address, Address),
+        data: Bytes,
+        gas: u64,
+    ) -> anyhow::Result<Result<Bytes, Bytes>> {
+        WatchReader::simulate(self, from_to, data, gas).await
     }
 }
 
