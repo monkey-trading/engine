@@ -1982,9 +1982,29 @@ following:
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
-then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
-It reads those that the instruction changes, and those between the highest deposit id that a
-receipt holds before the instruction and after it.
+then refreshes the exit terms. The exit terms are the deposit figures that the vault reads when
+[the exit](#withdrawals-and-the-exit) starts. From them, it sets aside the deposits that it refunds
+or keeps before it pays any exit claim. The exit terms hold the following:
+
+- the deposit cursor, which is one past the highest deposit id that the state root holds, and never
+  below the deposit count at the finalised frontier. The exit refunds every deposit from the cursor
+  on to its payer;
+- the deposit count at the finalised frontier. Every deposit below that count has settled, so the
+  exit accounts only for the deposits from it up to the cursor;
+- the principal of the pending deposits, which the exit refunds to their payers;
+- the principal of the held deposits, which the exit never pays;
+- the principal of the receipts above the finalised frontier that the state root holds;
+- the missing ids that the exit terms list. A missing id is a deposit id from the frontier's count
+  up to the cursor that no receipt holds. The exit refunds each listed one at the vault's own record
+  of its amount;
+- the unheld principal, which is the last recorded principal of the missing ids that the exit terms
+  do not list. The vault keeps the larger of that principal and the principal of the deposits from
+  the frontier to the cursor that the receipts and the listed ids do not explain. What it keeps
+  never reaches the exit's claims.
+
+The refresh reads the entries of deposit ids that no receipt holds. It reads those that the
+instruction changes, and those between the highest deposit id that a receipt holds before the
+instruction and after it.
 
 The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
 missing ids, the lowest first.
@@ -2384,8 +2404,8 @@ witness gives all of that account's pending markouts once the step reads the acc
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
 | Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
 
-The exit terms are the leaf that holds the deposit totals that the vault's exit checks, such as the
-principal of pending and held deposits.
+The exit terms are a single leaf, which holds every field that
+[the signing hold](#the-signing-hold) lists for them.
 
 ### Why a superset gives the same result
 
