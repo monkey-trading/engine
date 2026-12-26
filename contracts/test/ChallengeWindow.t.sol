@@ -11,6 +11,7 @@ import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {CHALLENGE_WINDOW, STAMP_TOLERANCE, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// Nothing proven against a checkpoint pays inside its challenge window, and withdrawals and distribution claims
 /// against checkpoints younger than a day share a cap of a tenth of what the vault would hold without them per
@@ -499,7 +500,7 @@ contract ChallengeWindowTest is WithdrawalTest {
     /// @dev A vault under `quick` with a two-hour challenge window and `exitPeriod`.
     function _quickVault(TimelockController quick, uint64 exitPeriod) internal returns (Vault) {
         CheckpointStore.Terms memory terms = CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR);
-        return new Vault(
+        return Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -515,7 +516,7 @@ contract ChallengeWindowTest is WithdrawalTest {
     }
 
     function _deploy(MockUSDC token, CheckpointStore.Terms memory terms) internal returns (Vault) {
-        return new Vault(
+        return Vaults.deploy(
             token,
             vm.addr(KEY),
             TEST_PQ_KEY,

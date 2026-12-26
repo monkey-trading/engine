@@ -6,6 +6,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 import {checkpointTerms, pastWindow, postNextCheckpoint} from "./CheckpointSigning.sol";
+import {Vaults} from "./Vaults.sol";
 
 abstract contract WithdrawalTest is GovernanceTest {
     uint256 internal constant KEY = 0x1234;
@@ -17,7 +18,7 @@ abstract contract WithdrawalTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,

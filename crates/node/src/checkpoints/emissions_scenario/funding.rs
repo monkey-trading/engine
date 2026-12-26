@@ -23,11 +23,12 @@ sol! {
     function depositFor(address account, uint256 amount) external returns (uint256);
 }
 
-/// The Vault's constructor arguments: token, signer pair, `PqVerifier`, governance, guardian, a thirty-day exit, and
-/// the stamp tolerance its checkpoint store holds stamps to.
+/// The Vault's constructor arguments: token, signer pair, `PqVerifier`, exit verifier blueprint, governance, guardian,
+/// a thirty-day exit, and the stamp tolerance its checkpoint store holds stamps to.
 pub(super) fn vault_args(
     usdc: Address,
     signer: (Address, B256, Address),
+    blueprint: Address,
     governance: Address,
     guardian: Address,
 ) -> Vec<u8> {
@@ -35,7 +36,7 @@ pub(super) fn vault_args(
     let (tolerance, _, cap, young) = crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
     let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young);
     let disputes: Vec<Address> = Vec::new();
-    (usdc, signer, signer_pq, pq_verifier, governance, guardian, exit.0, exit.1, exit.2, terms, disputes)
+    (usdc, signer, signer_pq, pq_verifier, blueprint, governance, guardian, exit.0, exit.1, exit.2, terms, disputes)
         .abi_encode_params()
 }
 

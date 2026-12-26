@@ -13,6 +13,7 @@ import {MockWallet} from "./mocks/MockWallet.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, nextCheckpoint, pastWindow, signCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// @notice A contract that relays a claim for someone else.
 contract ClaimRelayer {
@@ -97,7 +98,7 @@ contract ClaimRootsTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             vm.addr(KEY),
             TEST_PQ_KEY,
@@ -298,7 +299,7 @@ contract ClaimRootsTest is GovernanceTest {
 
     function test_ReenteringAClaimAtAnotherRootIsRefusedAfterTheAccountingMoved() public {
         ClaimReentrantToken token = new ClaimReentrantToken();
-        Vault target = new Vault(
+        Vault target = Vaults.deploy(
             token,
             vm.addr(KEY),
             TEST_PQ_KEY,

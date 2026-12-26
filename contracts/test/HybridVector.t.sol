@@ -8,6 +8,7 @@ import {MlDsa65Harness} from "./helpers/MlDsa65Harness.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {CHALLENGE_WINDOW, checkpointPreimage, checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// `test/fixtures/hybrid.json` is the vector the node's hybrid signer and this vault share: the first
 /// `engine.checkpoint.v3` checkpoint at `test/fixtures/withdrawal.json`'s root and that file's withdrawal, each signed
@@ -52,11 +53,10 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
                 signer,
                 keyId,
                 pq,
+                Vaults.exitVerifierBlueprint(),
                 governance,
                 multisig,
-                EXIT_PERIOD,
-                CLAIM_WINDOW,
-                STALE_AFTER,
+                Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
                 checkpointTerms(),
                 new address[](0)
             ),

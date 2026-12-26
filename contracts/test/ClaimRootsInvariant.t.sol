@@ -11,6 +11,7 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms, pastWindow, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// @dev Posts checkpoints whose cumulative amounts only grow, claims at any recorded one, emissions
 /// through a minter that follows the vault, and changes the signer. A claim the vault should refuse is
@@ -156,7 +157,7 @@ contract ClaimRootsInvariantTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(
+        vault = Vaults.deploy(
             usdc,
             vm.addr(0x1234),
             TEST_PQ_KEY,

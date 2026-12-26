@@ -26,7 +26,8 @@ remappings = [
 # inline. Nothing else imports them: `PqVerifier` and the tests reach them by address. The verifier imports
 # `sstore2/` and `InterfaceVerifier/` by those names, and they sit at the project root, where the imports
 # resolve with no remapping: every remapping enters every contract's metadata, so adding one would change
-# the sub-account factory's code that the release configurations pin (`test/SubAccountCode.t.sol`).
+# the sub-account factory's code that the release configurations pin (`test/SubAccountCode.t.sol`) and the exit
+# verifier's blueprint hash the vault pins (`test/ExitVerifierBlueprint.t.sol`).
 additional_compiler_profiles = [{ name = "pq", via_ir = true, optimizer_runs = 1000000 }]
 compilation_restrictions = [
     { paths = "src/pq/**", via_ir = true, optimizer_runs = 1000000 },

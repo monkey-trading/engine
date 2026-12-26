@@ -10,6 +10,7 @@ import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {STAMP_TOLERANCE, YOUNG_CAP_BPS, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {Vaults} from "./helpers/Vaults.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
 /// `crates/core/tests/fixtures/emissions_released.json` holds what the engine finalised by a command
@@ -225,7 +226,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
     }
 
     function _vault(uint256 key) private returns (Vault) {
-        return new Vault(
+        return Vaults.deploy(
             IERC20(address(1)),
             vm.addr(key),
             TEST_PQ_KEY,
