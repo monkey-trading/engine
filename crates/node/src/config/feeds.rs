@@ -254,9 +254,11 @@ impl Venue {
         host.strip_suffix(self.domain()).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
     }
 
-    /// Whether the venue was measured to write each pong behind every frame it produced before reading
-    /// the ping (`docs/security-model.md`), on which the limit on its quotes' age rests
-    /// (`feeds::venue::delay`). TraderMade and CME, which no launch config uses, were not.
+    /// Whether the venue was measured, on at least one of its feeds, to write each pong behind every
+    /// frame it produced before reading the ping (`docs/security-model.md`), on which the limit on
+    /// its quotes' age rests (`feeds::venue::delay`). Massive and Alpaca were measured on their crypto
+    /// feeds, and their order on the feeds a node reads is inferred from those. TraderMade and CME,
+    /// which no launch config uses, were measured on none.
     pub fn pong_order_measured(self) -> bool {
         !matches!(self, Venue::Tradermade | Venue::Cme)
     }
