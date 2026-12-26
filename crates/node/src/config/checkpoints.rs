@@ -41,7 +41,7 @@ pub struct RelayerGasSection {
 }
 
 /// Reads a decimal ether amount as wei.
-fn ether<'de, D: Deserializer<'de>>(deserializer: D) -> Result<U256, D::Error> {
+pub(crate) fn ether<'de, D: Deserializer<'de>>(deserializer: D) -> Result<U256, D::Error> {
     let amount = String::deserialize(deserializer)?;
     parse_ether(&amount).map_err(serde::de::Error::custom)
 }

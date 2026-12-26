@@ -18,7 +18,12 @@
 #   5. a watcher that starts after the node has refused the foreign checkpoint and stopped reads the archive's bucket
 #      alone (`scripts/dev-watch-late.sh`, an engine-node lib test on the in-process bucket stand-in, as
 #      `dev-log-tail.sh` is): it matches the node's checkpoints, and the false checkpoint, which extends the vault's
-#      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them.
+#      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them;
+#   6. a watcher configured to prove, on a chain of its own with rotation on and members bonded
+#      (`scripts/dev-watch-proves.sh`, an engine-node lib test on the strike scenario's Anvil stage): a checkpoint
+#      forged with epoch 2's key at a seq the node's log seals otherwise, against the node's head there on LogHeads,
+#      is committed to in the next block and struck in the one after, the vault strikes and pauses, a copier of the
+#      submitted proof is paid nothing, and the watcher's recipient holds the member's self-bond once the window passes.
 #
 # Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
 # timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.
@@ -32,7 +37,8 @@
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
-# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does. ANVIL_PORT, RPC_{A,B,C}_PORT,
+# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE and
+# WATCH_SKIP_PROVES skip legs 5 and 6, which compile the node's lib tests. ANVIL_PORT, RPC_{A,B,C}_PORT,
 # API_PORT, METRICS_PORT, WATCH_METRICS_PORT and ACCESS_SOURCE_PORT override 20545, 20546-20548, 20443, 20464, 20465
 # and 20466. SCENARIO_LOG_DIR keeps the logs.
 set -euo pipefail
@@ -654,12 +660,22 @@ step "Leg 5 (a late start): a watcher that starts after the node has stopped rea
 # CI's prebuilt lane has no compiled lib tests, and `dev-scenario-tests` runs the same test on its cached build.
 if [[ -n "${WATCH_SKIP_LATE:-}" ]]; then
   echo "SKIP: leg 5 (late start): WATCH_SKIP_LATE is set; scripts/dev-watch-late.sh runs it"
-  echo "dev-watch: all legs passed"
-  exit 0
+else
+  # The in-process legs: a real sequencer uploads to the loopback bucket stand-in under a stand-in vault, a false
+  # checkpoint is posted, the node stops, and a watcher with nothing kept reads the bucket (scripts/dev-watch-late.sh).
+  "$root/scripts/dev-watch-late.sh" >"$work/late.log" 2>&1 || { tail -n 30 "$work/late.log" >&2; fail "the late-start test failed"; }
+  grep -q '^PASS: a late watcher reads the bucket alone' "$work/late.log" || fail "the late-start test did not pass"
+  echo "PASS: leg 5 (late start): $(grep '^PASS: a late watcher' "$work/late.log")"
 fi
-# The in-process legs: a real sequencer uploads to the loopback bucket stand-in under a stand-in vault, a false
-# checkpoint is posted, the node stops, and a watcher with nothing kept reads the bucket (scripts/dev-watch-late.sh).
-"$root/scripts/dev-watch-late.sh" >"$work/late.log" 2>&1 || { tail -n 30 "$work/late.log" >&2; fail "the late-start test failed"; }
-grep -q '^PASS: a late watcher reads the bucket alone' "$work/late.log" || fail "the late-start test did not pass"
-echo "PASS: leg 5 (late start): $(grep '^PASS: a late watcher' "$work/late.log")"
+
+step "Leg 6 (proves and is paid): a watcher proves a forged checkpoint on chain and collects the struck member's bond"
+# CI's prebuilt lane has no compiled lib tests; `dev-daily-rotation` runs the same test beside the strike scenario.
+if [[ -n "${WATCH_SKIP_PROVES:-}" ]]; then
+  echo "SKIP: leg 6 (proves and is paid): WATCH_SKIP_PROVES is set; scripts/dev-watch-proves.sh runs it"
+else
+  "$root/scripts/dev-watch-proves.sh" >"$work/proves.log" 2>&1 || { tail -n 40 "$work/proves.log" >&2; fail "the proof test failed"; }
+  grep -q '^PASS: past the challenge window the watcher settled the reward' "$work/proves.log" || fail "the proof test did not pass"
+  grep '^PASS:' "$work/proves.log"
+  echo "PASS: leg 6 (proves and is paid)"
+fi
 echo "dev-watch: all legs passed"
