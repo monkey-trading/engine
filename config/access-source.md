@@ -24,12 +24,12 @@ declaration before the engine credits its first deposit or accepts an order. The
 [version list](../crates/core/src/protocol/versions.rs) describes each protocol version.
 
 A new account may deposit before it declares. The deposit stays pending until the account records a
-declaration, unless a confirmed sanction holds it first. The engine then credits the deposit to the
-account. Declarations, orders,
-withdrawals and withdrawal reissue requests each require a fresh screening decision about the
-account and the client's peer, the network address that the request came from.
+declaration, and the engine then credits the deposit to the account. A confirmed sanction holds the
+deposit instead.
 
-The engine rejects the request in these cases:
+Declarations, orders, withdrawals and withdrawal reissue requests each require a fresh screening
+decision about the account and the client's peer, the network address that the request came from.
+The trading server rejects the request in these cases:
 
 - the peer is in the United States or a sanctioned jurisdiction;
 - the account is sanctioned;
@@ -45,11 +45,13 @@ enter trading balances or the house's net asset value (NAV).
 The enclave is the confidential virtual machine that the trading server runs in. A development build
 may run on a mock enclave, which simulates one.
 
-Run `./scripts/dev-access-enforcement.sh` for the isolated scenario on Anvil, a local test chain. It
-configures a signed, loopback-only synthetic source, and submits declarations. It fills signed
-orders, and tests API rejections, direct `depositFor` funding and contract-wallet funding. It then
-restarts with the custody cursor removed. The custody cursor is the custody adapter's record of how
-far it has read the vault's events.
+`./scripts/dev-access-enforcement.sh` runs a self-contained test of access screening on Anvil, a
+local test chain. It configures a signed, loopback-only synthetic source, and submits declarations.
+It fills signed orders, and tests API rejections, direct `depositFor` funding and contract-wallet
+funding.
+
+It then restarts with the custody cursor removed. The custody cursor is the custody adapter's record
+of how far it has read the vault's events.
 
 The synthetic source maps test accounts to classifications, and does not perform production
 geolocation.
@@ -81,11 +83,12 @@ limits above are examples for local testing. Select production limits with the a
 - On a real enclave, the trading server rejects the repository's published test keys as screening
   authorities.
 
-Without the section, the trading server gets no screening decisions. The engine then rejects every
-action that needs one, and deposits stay pending.
+On a log with no screening policy recorded, a configuration without the section gets no screening
+decisions. The engine then rejects every action that needs one, and deposits stay pending.
 
 The public log records the source's signing key and the freshness limit once, as the screening
-policy. A later configuration must match them. If it does not, the trading server does not start.
+policy. A later configuration must match them. If it removes the section or changes either value,
+the trading server does not start.
 It stops before it repairs its account history index, and before it appends anything to the log.
 
 Replacing an endpoint cannot replace its recorded signing authority. A log with no policy recorded
@@ -144,8 +147,7 @@ records it in the log. The engine rejects evidence in either of these cases:
 
 - `observed_at` is more than one second after the command's timestamp (`MAX_EVIDENCE_LEAD_MS`).
   Evidence may lead by up to one second, because the host clock that gives commands their
-  timestamps may lag the
-  source's clock. Venue quotes get the same lead.
+  timestamps may lag the source's clock. Venue quotes get the same lead.
 - The evidence is older than the recorded limit at the command's timestamp, including the time spent
   waiting in queues.
 
@@ -195,8 +197,8 @@ funding address. An API action's decision binds the account, and the source scre
 its query names.
 
 `crates/core/tests/fixtures/access-eip712.json` holds signing test vectors, generated apart from the
-engine. They give one decision of each form and a signed declaration request, with the test key that
-signs them.
+engine. They give one decision of each form and a signed declaration request for each class, with
+the test key that signs them.
 
 Each key that signs for an account has a nonce, a counter that each of its signed requests uses
 once.
@@ -271,8 +273,9 @@ countries. These remain promotion requirements:
 ## Signed declarations and refusals
 
 To declare, POST `/v1/eligibility` with `account`, `class` (`professional` or `eligible_client`) and
-the mandatory `auth`. The exact signed statement is "I attest that I am a professional client." or
-"I attest that I am an eligible client." It adds no further claim of qualification.
+the mandatory `auth`. `auth` is the request's signature, with its nonce and expiry. The exact signed
+statement is "I attest that I am a professional client." or "I attest that I am an eligible client."
+It adds no further claim of qualification.
 
 Use the recorded EIP-712 deployment domain, the account's nonce and an expiry. Declarations require
 signatures, even in development logs that recorded unsigned client authentication. Under protocol
@@ -295,19 +298,20 @@ A declaration from the United States or a sanctioned jurisdiction is rejected. S
 unknown, unavailable, stale, mismatched or forged evidence. The public log records the rejection
 with its reason (`eligibility_rejected`), and the declaration uses its nonce.
 
-Any deposit for the account stays pending. If the worker's re-screen finds a confirmed sanction, it
-holds the deposit instead, as
+Any deposit for the account stays pending. If the background worker that re-screens pending deposits
+finds a confirmed sanction, it holds the deposit instead, as
 [Pending retries, holds, reconciliation and monitoring](#pending-retries-holds-reconciliation-and-monitoring)
 describes.
 
 The account may declare again. Each attempt counts against the account's request rate. Unless the
 account has a pending deposit, each attempt also counts against its client's share of fresh-account
-admissions, and against the shared budget.
+admissions, and against the budget that all clients share.
+[Screening slots and admission budgets](#screening-slots-and-admission-budgets) describes both.
 
 A deposit made after a recorded declaration is credited to the account at its first screening. A
-deposit made without one stays pending, unless a confirmed sanction holds it, so funds sent straight
-to the vault are never stuck. The
-next retry after a recorded declaration credits it to the account.
+deposit made without a declaration stays pending. The next retry after a recorded declaration
+credits it to the account, so a missing declaration never strands funds sent straight to the vault.
+A confirmed sanction holds the deposit instead.
 
 A session key is a short-lived key, registered by the account's wallet, that signs orders and
 cancellations for the account on its own nonce sequence.
@@ -340,7 +344,8 @@ no collateral is debited:
 - the trading server has no `[checkpoints]` section, which configures how it posts checkpoints;
 - custody's reconciliation gate admits no withdrawals.
 
-The gate closes, for example, while collateral is unreconciled or while the vault halts claims. A
+The gate closes, for example, while collateral is unreconciled. It also closes while the vault halts
+claims. A
 checkpoint is the trading server's signed commitment to its state root, a fingerprint of its whole
 state, which it posts on chain.
 
@@ -351,9 +356,11 @@ and client cancellation remain available.
 
 In answer to a withdrawal reissue request
 (`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`), the trading server signs a new
-authorization for an approved payout, without a command in the log. Its screening is therefore
-judged at the trading server's trusted time, and is not recorded in the log. Trusted time is the
-clock that the trading server checks against public time servers.
+authorization for an approved payout, without a command in the log. The trading server therefore
+judges the reissue request's screening decision at its trusted time, and does not record that
+decision in the log.
+
+Trusted time is the clock that the trading server checks against public time servers.
 
 A rejected reissue gets a `403` that carries the same screening reason that a withdrawal would get.
 The approved amount stays deducted from the account, and its payout stays unpaid and held. The
@@ -392,8 +399,7 @@ recorded in the log.
 
 Every twelfth turn, the worker also re-screens up to eight deposits whose account has not declared.
 That is about once a minute while turns run every five seconds, and less often while the wait has
-grown. It holds any of them with a confirmed sanction, and leaves the others
-pending.
+grown. It holds any of them with a confirmed sanction, and leaves the others pending.
 
 When a retry recorded in the log carries evidence that still fails verification, the turn ends and
 the wait doubles, up to five minutes. The wait goes back to five seconds after a turn in which no
@@ -574,8 +580,8 @@ allowed region. When any of the three paid buckets has no token left, a paid wal
 declarations share raises an alert, `api_paid_declaration_budget_full`, a Warning raised at most
 once a minute. A paid wallet's session-key requests take from both unpaid budgets.
 
-While the shared budget is exhausted, a pending deposit's wallet can still declare and be credited,
-and credited accounts are unaffected. While the shared budget stays exhausted,
+While the unpaid shared budget is exhausted, a pending deposit's wallet can still declare and be
+credited, and credited accounts are unaffected. While the unpaid shared budget stays exhausted,
 `api_initial_budget_full` is a Warning raised at most once a minute.
 
 ## Promotion and rollback

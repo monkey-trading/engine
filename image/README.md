@@ -20,8 +20,10 @@ OVMF firmware that boots them. Anyone can rebuild the image from a tagged commit
 bytes, and therefore the same launch measurement. The launch measurement, or launch digest, is the
 hash of the image that the processor records as it launches the enclave.
 
-An attestation report, which the processor signs, carries the launch measurement. The server's
-report binds that measurement to a bundle of four values:
+An attestation report, which the processor signs, carries the launch measurement. The enclave
+address is the address of the key that signs the server's checkpoints and withdrawals. A checkpoint
+is the server's signed commitment to its state, which it posts to the vault's checkpoint store. The
+server's report binds the launch measurement to a bundle of four values:
 
 - the server's enclave address;
 - the SHA-256 of its configuration file;
@@ -37,15 +39,18 @@ clock reads. On that host, each guest of the `dev` variant serves an attestation
 carries the launch digest in that variant's `measurement.json`, and binds the bundle that the server
 serves.
 
-A release is the image built from a tagged commit, the browser verifier, the configurations that the
-trading server runs with and a manifest, as [Release](#release) describes. A release's firmware
-floor is the lowest firmware and microcode security versions that it accepts for a processor. On the
-EPYC 8224P host, `engine verify-attestation` verifies each `dev` guest's report up to AMD's root,
-against a release with no firmware floor.
+The browser verifier is the same attestation and signature checks, built to WebAssembly for a web
+page. A release is the image built from a tagged commit, the browser verifier, the configurations
+that the trading server runs with and a manifest, as [Release](#release) describes. A release's
+firmware floor is the lowest firmware and microcode security versions that it accepts for a
+processor.
+
+On the EPYC 8224P host, `engine verify-attestation` verifies each `dev` guest's report up to AMD's
+root, against a release with no firmware floor.
 
 The EPYC 8224P host's firmware is below the floor that the release configurations set for its
-processor, so a release at that floor rejects its guests. The production variant launches on the
-same host, and rejects the simulated providers before it serves a report.
+processor, so a release at that floor rejects the reports of that host's guests. The production
+variant launches on the same host, and rejects the simulated providers before it serves a report.
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host reports.
 
 ## Build
@@ -101,9 +106,6 @@ measurement, but it launches with the same guest features and kernel command lin
 keeps the host from altering the rate of its clock.
 
 ## Attestation
-
-The enclave address is the address of the key that signs checkpoints and withdrawals. A checkpoint
-is the server's signed commitment to its state, which it posts to the vault's checkpoint store.
 
 `GET /v1/attestation` returns the attestation report, its 64 bytes of report data, the bundle that
 the report data commits to, and the enclave's ML-DSA-65 public key in base64. Bytes 0 to 32 of the
@@ -162,7 +164,8 @@ The host needs:
 - a KVM host kernel that offers Secure TSC to SNP guests, such as Linux 6.18;
 - a QEMU whose `sev-snp-guest` object has the `secure-tsc` property. QEMU's 11.2.0 release
   candidates have it, and no release up to 11.1.3 does. QEMU's commit
-  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c) added the property.
+  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c) implements the
+  property.
 
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) sets up such a host, checks it with
 `scripts/snp-host-check.sh`, and launches the image with `scripts/snp-launch.sh`, which builds the
@@ -205,9 +208,11 @@ describes the handover, the vouch and the log check.
 
 The first boot creates new keys and seals them, so its data disk carries `/data/new-key`. Sealing
 encrypts a key so that only the same release, on the same processor and in the same release
-generation, can open it. In the commands below, `node.toml` is the configuration described above,
-and the image's files are in the current directory. The commands need `mke2fs`, `jq` and the QEMU
-above:
+generation, can open it. A release generation is a counter in the vault that each change of the
+current release raises, so a key sealed before the change no longer opens.
+
+In the commands below, `node.toml` is the configuration described above, and the image's files are
+in the current directory. The commands need `mke2fs`, `jq` and the QEMU above:
 
 ```shell
 mkdir disk && cp node.toml disk/config.toml && touch disk/new-key
@@ -429,8 +434,8 @@ cat config/release/production.toml config/benchmark-publishers.toml \
 The steps below change the live system, and each needs its own approval.
 
 1. Before the release goes live, publish a console build that pins this `release.toml`, beside the
-   previous release's, and the verifier's SHA-256. The attestation binds the configuration file, so
-   a console that does not pin the new manifest rejects the new server.
+   previous release's, and the browser verifier's SHA-256. The attestation binds the configuration
+   file, so a console that does not pin the new manifest rejects the new server.
 2. Have the deployment's multisig schedule the vault's
    `setCurrentRelease(<launch_digest>, <config_sha256>)` through its timelock. Use
    `measurement.json`'s 48-byte `launch_digest`, and the SHA-256 of the environment's
