@@ -2,8 +2,8 @@
 # Close-spread ceiling representation: a proposal
 
 A market's close-spread ceiling is the most that the engine may charge, in basis points of the
-index price, when a trader closes a position. This page is the proposal for how the engine should
-store and apply those ceilings. It answers five choices for the owner to decide, with the evidence
+index price, when a trader closes a position. This page is the proposal, as it was put to the owner,
+for how the engine should store and apply those ceilings. It answers five choices, with the evidence
 for each.
 
 The engine applies the five choices that this proposal recommends. It adopts a new market's ceiling
@@ -147,10 +147,10 @@ reversing trades that a ceiling rejects:
 | Elevated | 4.5% | 1.1% |
 | Top | 24.5% | 13.1% |
 
-A ceiling reduces what the house can recover by only a little. Consider a 5% gap on EUR-USD, with no
-house capital. An uncapped charge for closing of 105 bps would cut the house's shortfall by a fifth
-to a third. That part of the shortfall is what the ceiling costs the house, and the ceiling is not a
-tool against gap risk (`results/ceiling_effects.csv`).
+An uncapped charge for closing would protect the house only weakly against a gap. Consider a 5% gap
+on EUR-USD, with no house capital. An uncapped charge of 105 bps would cut the house's shortfall by
+only a fifth to a third. That part of the shortfall is what the ceiling costs the house, and the
+ceiling is not a tool against gap risk (`results/ceiling_effects.csv`).
 
 ## 3. Reversals: reject, and still allow closing
 
@@ -213,8 +213,9 @@ adjustment to `index_raw * ceiling_bps / 10_000` meets the check exactly.
   unit of quantity.
 
 An allowance would need a tolerance in every test and proof, and an unscaled allowance of one unit
-is huge at an index of one unit. The floor needs neither. A fill reports its spread in
-`Fill.spread_bps`, truncated to a whole value, so that field must not be the quantity checked.
+is huge at an index of one unit. Flooring meets the exact limit with no tolerance and no allowance.
+A fill reports its spread in `Fill.spread_bps`, truncated to a whole value, so that field must not
+be the quantity checked.
 
 ## 5. A listing with no ceiling: reject
 
@@ -237,7 +238,7 @@ leaves the owner to set the notice and any limit on the ceiling.
 
 ## Decisions for the owner
 
-The proposal puts these decisions to the owner:
+The proposal put these decisions to the owner:
 
 - Adopt or amend the objective. Its parts are the floor of 13 bps, the 30% limit, the step of 5 bps
   and the tail statistic. A market's ceiling is its need, rounded up to a multiple of the step and
@@ -262,6 +263,6 @@ and the configuration for Anvil carries labelled ones. They exercise these cases
 - a rejected unlisted market;
 - closing a position at a tiny price.
 
-Those values are fixtures, never calibrated estimates. Applying the representation changes the
-engine's rules, so it needs a new protocol version with its own reference log. The research itself
-changes no protocol, log or configuration.
+Those values are fixtures, never calibrated estimates. The engine applies the representation under a
+protocol version of its own, with its own reference log. The research itself changes no protocol,
+log or configuration.

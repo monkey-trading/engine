@@ -11,10 +11,15 @@ Deribit lists BTC and ETH options with weekly, monthly and daily expiries. It is
 volatility index (DVOL) the market quotes. Every endpoint below is a plain GET, with no key and no
 login.
 
-Implied volatility (IV) is the volatility at which an option's price fits the Black-Scholes model.
-An option's Greeks are its sensitivities to its inputs. Its mark is the venue's fair price for it. A
-volatility surface is IV across strikes and expiries, and a smile is one expiry's slice of it.
-An option's forward is the price agreed now for delivery of the underlying at its expiry.
+The page uses these terms:
+
+- **Implied volatility (IV)** is the volatility at which an option's price fits the Black-Scholes
+  model.
+- **An option's Greeks** are its sensitivities to its inputs.
+- **An option's mark** is the venue's fair price for it.
+- **A volatility surface** is IV across strikes and expiries, and **a smile** is one expiry's slice
+  of it.
+- **An option's forward** is the price agreed now for delivery of the underlying at its expiry.
 
 Deribit serves these, and needs no key for any of them:
 
@@ -54,8 +59,8 @@ public endpoints, but the host that its documentation names was unreachable on 1
 | Binance (`eapi.binance.com/eapi/v1/mark`) | mark IV, bid and ask IV, Greeks | none public |
 | Aevo (`api.aevo.xyz/markets`), Thalex (`thalex.com/api/v2/public/instruments`) | instruments, marks | none public |
 
-None of the alternatives keeps a history of IVs. A calibration to them would therefore start from
-the day that the study began recording them. Of the venues, Deribit alone serves enough history to
+None of the alternatives keeps a history of IVs. A calibration to an alternative venue would
+therefore need that venue's IVs recorded from the day that recording began. Of the venues, Deribit alone serves enough history to
 rebuild five years of expiry-level smiles, and the study uses it.
 
 ## What this study did with the data
@@ -67,5 +72,5 @@ volatility index, and not the daily fits derived from them.
 `results/` carries the study's own summary figures and its proposals, `results/proposal.toml` for
 the options and `results/binary_proposal.toml` for the binary bets. The figures include quantiles,
 the proposed limits, and how often history broke each limit. To run the stages again, first pull the
-data with `fetch.py`, following the commands in [the README's re-running
-section](../README.md#re-running).
+data with `fetch.py`, following the commands in
+[the README's re-running section](../README.md#re-running).
