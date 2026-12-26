@@ -46,7 +46,8 @@ orders, and tests API rejections, direct `depositFor` funding and contract-walle
 restarts with the custody cursor removed. The custody cursor is the custody adapter's record of how
 far it has read the vault's events.
 
-The fixture maps test accounts to classifications, and does not perform production geolocation.
+The synthetic source maps test accounts to classifications, and does not perform production
+geolocation.
 
 ## Source configuration
 
@@ -185,14 +186,17 @@ for a deposit can never be read as one for an account, or the reverse.
 
 A deposit's request hash binds the full deposit input, including its chain reference, amount and
 funding address. An API action's decision binds the account, and the source screens the peer that
-its query names. The independent wallet vectors, one decision of each form, are in
-`crates/core/tests/fixtures/access-eip712.json`.
+its query names. `crates/core/tests/fixtures/access-eip712.json` holds signing test vectors,
+generated apart from the engine. They give one decision of each form, and the declarations, with the
+test key that signs them.
 
-An account's nonce is a counter that each of its signed requests uses once. The engine also
-accepts, for one action, a decision that names the digest of that signed action, including its nonce
-and expiry. A log under protocol versions up to V84 accepts only that form. On such a log, the
-trading server queries the source that way, and keeps no decision, until it first sees the log at
-V85.
+Each key that signs for an account has a nonce, a counter that each of its signed requests uses
+once.
+
+The engine also accepts, for one action, a decision that names the digest of that signed action,
+including its nonce and expiry. A log under protocol versions up to V84 accepts only that form. On
+such a log, the trading server queries the source that way, and keeps no decision, until it first
+sees the log at V85.
 
 ## Reused decisions
 
@@ -279,7 +283,7 @@ engine records the declaration only on verified, fresh, allowed and clear eviden
 A declaration from the United States or a sanctioned jurisdiction is rejected. So is one with
 unknown, unavailable, stale, mismatched or forged evidence. The public log records the rejection
 with its reason (`eligibility_rejected`), and the declaration uses its nonce. Any deposit for the
-account stays pending, and is not retried.
+account stays pending until the account records a declaration.
 
 The account may declare again. Each attempt counts against its rate. Unless the account has a
 pending deposit, each attempt also counts against its client's share of fresh-account admissions,
@@ -289,7 +293,7 @@ A deposit made after a recorded declaration is credited to the account at its fi
 deposit made without one stays pending, so funds sent straight to the vault are never stuck. The
 next retry after a recorded declaration credits it to the account.
 
-A session key is a short-lived key that the account's wallet registers, which signs orders and
+A session key is a short-lived key, registered by the account's wallet, that signs orders and
 cancellations for the account on its own nonce sequence.
 
 Once it has declared, a never-credited account may also sign `POST` and `DELETE /v1/session-keys`,
@@ -317,10 +321,12 @@ a declaration or a key request is rejected with 401.
 Under EVM custody, an otherwise allowed withdrawal receives `payout_unavailable` in these cases, and
 no collateral is debited:
 
-- the trading server has no `[checkpoints]` section;
+- the trading server has no `[checkpoints]` section, which configures how it posts checkpoints;
 - custody's reconciliation gate admits no withdrawals.
 
-The gate closes, for example, while collateral is unreconciled or while the vault halts claims.
+The gate closes, for example, while collateral is unreconciled or while the vault halts claims. A
+checkpoint is the trading server's signed commitment to its state root, a fingerprint of its whole
+state, which it posts on chain.
 
 Screening at placement covers a working limit or stop order until it fills or is cancelled. The
 order is not screened again when it triggers. An order placed under protocol versions up to V23 was
@@ -332,10 +338,10 @@ approved payout again without a command in the log. Its screening is therefore j
 trading server's trusted time, and is not recorded in the log. Trusted time is the clock that the
 trading server checks against public time servers.
 
-A rejected reissue gets a `403` that carries the access reason, the same reasons that a withdrawal
-gets. The approval stays debited, unpaid and held, and the account may ask again once screening
-clears it. A signing key rotation, which has no client request to screen, replaces only an
-authorization that is still usable.
+A rejected reissue gets a `403` that carries the same screening reason that a withdrawal would get.
+The approved amount stays deducted from the account, and its payout stays unpaid and held. The
+account may ask again once screening clears it. A signing key rotation, which has no client request
+to screen, replaces only an authorization that is still usable.
 
 ## Pending retries, holds, reconciliation and monitoring
 
@@ -349,8 +355,7 @@ cannot be both credited and held.
 
 **A confirmed sanction of the account or payer, or a missing payer, places the deposit in a
 permanent hold, which has no automatic release.** Every other rejection is curable, so the deposit
-stays uncredited and durably pending. These are the
-curable cases:
+stays uncredited and durably pending. These are the curable cases:
 
 - the account has not declared yet;
 - the source classifies the account or the payer as unknown;
@@ -365,6 +370,10 @@ screens at most eight, in a fair circular scan. It skips deposits whose account 
 screening that fails, or that still classifies a subject as unknown, changes nothing, and is not
 recorded in the log.
 
+About once a minute while retries are quiet, the worker also re-screens up to eight deposits whose
+account has not declared. It holds any of them with a confirmed sanction, and leaves the others
+pending.
+
 When a retry recorded in the log carries evidence that still fails verification, the turn ends and
 the wait doubles, up to five minutes. The wait goes back to five seconds after a turn in which no
 recorded retry leaves its deposit pending.
@@ -373,24 +382,28 @@ The engine indexes pending deposits by beneficiary, and keeps the retryable ones
 of their own. Neither a turn nor a declaration therefore scans the backlog. Each HTTP call keeps the
 configured deadline and size limits.
 
-The ingestion cursor can advance once the pending command is durable in the log, and its progress is
+The custody cursor can advance once the pending command is durable in the log, and its progress is
 independent of the retries' IO. Both mock and EVM custody resume this work from the public log after
-a restart or a loss of the cursor.
+a restart or a loss of the custody cursor.
 
 Verified clear evidence for a declared account credits the deposit once. A confirmed sanction moves
 the deposit into the permanent hold.
 
 `GET /v1/access/holds/{chain_ref}` exposes one hold's funding input and reason. The corresponding
-command in the log carries its signed screening evidence, or a bounded, typed failure of the source.
-No raw IP address, endpoint, credential or raw provider response enters the public log. A replay
-rebuilds holds and declarations, and checks the same source proofs and state roots.
+command in the log carries its signed screening evidence. If the source failed, the command carries
+one of a fixed set of failure categories instead, with no detail of the transport error. No raw IP
+address, endpoint, credential or raw provider response enters the public log.
 
-Checkpoint reconciliation reserves pending and held collateral, including the vault's deposit count.
-That collateral stays outside trading cash and the house's NAV. A lost cursor, a restart of the
-process and a later clear decision from the source cannot release sanctioned funds.
+A replay of the log processes its commands again. It rebuilds holds and declarations, and checks the
+same source proofs and state roots.
+
+Checkpoint reconciliation compares the vault's collateral and deposit count with the engine's
+records. It reserves the collateral of pending and held deposits, which the vault's deposit count
+includes. That collateral stays outside trading cash and the house's NAV. A lost custody cursor, a
+restart of the process and a later clear decision from the source cannot release sanctioned funds.
 
 There is no release or refund command. Handling that counsel directs needs an approved
-implementation of its own. Keep the public log and the cursor for investigation.
+implementation of its own. Keep the public log and the custody cursor for investigation.
 
 A plain token transfer to the vault has no vault deposit event. Reconciliation sees it as
 unexplained collateral, rather than as a deposit that it can attribute.
@@ -461,9 +474,10 @@ share, `api.fresh_accounts.per_client`. It also takes one from a budget that all
 `api.fresh_accounts.shared`.
 
 Both are token buckets. Each admitted request takes one token from a bucket. A bucket refills at its
-rate a minute, and its burst is the most tokens that it can hold. The buckets are separate from
-`api.per_ip` and `api.per_account`, so tightening the fresh-account budgets changes nothing for
-credited traders. Because a share is counted per minute, it can go below one a second.
+rate, in tokens a minute, and its burst is the most tokens that it can hold. The buckets are
+separate from `api.per_ip` and `api.per_account`, so tightening the fresh-account budgets changes
+nothing for credited traders. Because a share is counted per minute, the rate that it allows can be
+below one request a second.
 
 Loading the configuration rejects a share whose rate or burst is not below the shared budget's.
 Fresh signing keys cannot multiply the budget, and no one client can take all of it.
@@ -498,17 +512,18 @@ requests a minute:
 | `api.fresh_accounts.shared` | 60 a minute, burst 120 | 3,000 a minute, burst 100 |
 | `api.fresh_accounts.per_client` | 12 a minute, burst 6 | 600 a minute, burst 20 |
 
-At the production values, all clients together add at most 86,520 commands a day. That is about 93
-MB of log, at the measured 1,265 bytes a declaration and 896 a registration. They also add at most
-173,040 state entries, from at most 43,260 wallets that each declare and register once. They make at
-most 173,040 calls to the source, when every command is a declaration. One client adds at most
-17,286 commands a day.
+At the production values, all clients together add at most 86,520 commands a day. At the measured
+1,265 bytes a declaration and 896 a registration, that is about 93 MB of log when 43,260 wallets
+each declare and register once. If every command is a declaration, it is about 109 MB.
+
+They also add at most 173,040 state entries, from at most 43,260 wallets that each declare and
+register once. They make at most 173,040 calls to the source, when every command is a declaration.
+One client adds at most 17,286 commands a day.
 
 Five clients using their whole share take the shared refill, and 20 clients using their whole burst
 empty the shared burst. New wallets can then be rejected for as long as those clients keep going.
 Anyone rejected sees 429 `too many new wallets are being set up; try again later` with
-`Retry-After`. The request used no
-nonce, so it stays valid to send again until its expiry.
+`Retry-After`. The request used no nonce, so it stays valid to send again until its expiry.
 
 A wallet with a pending deposit has paid at least the vault's 10 USDC minimum for it. Its
 declaration therefore takes nothing from the client's share or the shared budget. The declaration
@@ -564,5 +579,5 @@ Earlier commands keep their earlier roots and events, and every historical refer
 unchanged byte for byte.
 
 A build that does not implement V24 cannot replay a log that activated it. A rollback requires an
-approved plan for the log and custody. It does not allow regenerating reference fixtures, or
-deleting funded history.
+approved plan for the log and custody. A rollback never regenerates reference fixtures or deletes
+funded history.

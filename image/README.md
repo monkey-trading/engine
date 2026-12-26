@@ -28,15 +28,19 @@ report binds that measurement to a bundle of four values:
 - the hash of its TLS key;
 - the hash of its ML-DSA-65 public key.
 
+The image comes in two variants, described under [Variants](#variants). The production variant
+rejects the simulated enclave, custody and price providers that the `dev` variant can run on.
+
 The image boots as an SEV-SNP guest with Secure TSC on an AMD EPYC 8224P host, an OVHcloud
 Advance-5. Secure TSC keeps the host from altering the guest's timestamp counter, which the guest's
 clock reads. On that host, each guest of the `dev` variant serves an attestation report. The report
 carries the launch digest in that variant's `measurement.json`, and binds the bundle that the server
 serves.
 
-`engine verify-attestation` verifies each report up to AMD's root, against a release with no
-firmware floor. A release's firmware floor is the lowest firmware and microcode security versions
-that it accepts for a processor.
+A release is an image built from a tagged commit, with the configurations that it runs with, as
+[Release](#release) describes. `engine verify-attestation` verifies each report up to AMD's root,
+against a release with no firmware floor. A release's firmware floor is the lowest firmware and
+microcode security versions that it accepts for a processor.
 
 The EPYC 8224P host's firmware is below the floor that the release configurations set for its
 processor, so a release at that floor rejects its guests. The production variant launches on the
@@ -97,6 +101,9 @@ keeps the host from altering the rate of its clock.
 
 ## Attestation
 
+The enclave address is the address of the key that signs checkpoints and withdrawals. A checkpoint
+is the server's signed commitment to its state, which it posts to the vault's checkpoint store.
+
 `GET /v1/attestation` returns the attestation report, its 64 bytes of report data, the bundle that
 the report data commits to, and the enclave's ML-DSA-65 public key in base64. Bytes 0 to 32 of the
 report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bundle is 137 bytes
@@ -111,15 +118,15 @@ long:
 | 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
 
 A bundle under the tag `engine.attestation.v1` holds only the first four rows, 105 bytes, and
-`engine verify-attestation` rejects it. The enclave address is the key that signs the server's
-checkpoints, its signed commitments to its state, which the vault records.
+`engine verify-attestation` rejects it.
 
+The chip's certificate, the VCEK, is the certificate whose key signs the attestation report.
 `engine verify-attestation` accepts a report only when all of the following hold:
 
 - the report is of version 3 to 6, names the VCEK as its signing key, and names a processor of
   CPUID family 19h (Milan, Genoa, Bergamo or Siena);
-- the report's signature verifies against the chip's certificate (the VCEK), and that certificate's
-  chain leads to an AMD root compiled into the binary;
+- the report's signature verifies against the VCEK, and that certificate's chain leads to an AMD
+  root compiled into the binary;
 - the report's CPUID family, model and stepping, the VCEK's product name, and the product line that
   AMD's root and intermediate are named for all identify one CPU model;
 - the release lists that model, and `--processor` names its product line;
@@ -152,9 +159,9 @@ The host needs:
 - SEV-SNP enabled in its firmware, on a processor that reports Secure TSC (CPUID Fn8000_001F_EAX
   bit 8);
 - a KVM host kernel that offers Secure TSC to SNP guests, such as Linux 6.18;
-- a QEMU whose `sev-snp-guest` object has the `secure-tsc` property, which commit
-  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c) added. That commit
-  is in QEMU's 11.2.0 release candidates, and in no release up to 11.1.3.
+- a QEMU whose `sev-snp-guest` object has the `secure-tsc` property. QEMU's 11.2.0 release
+  candidates have it, and no release up to 11.1.3 does. The property is QEMU's commit
+  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c).
 
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) sets up such a host, checks it with
 `scripts/snp-host-check.sh`, and launches the image with `scripts/snp-launch.sh`, which builds the
@@ -165,9 +172,8 @@ host under QEMU `v11.2.0-rc2`, with 4 vCPUs of type `EPYC-v4` and `iommu_platfor
 virtio device. The guest's report then carries `measurement.json`'s launch digest.
 
 `cbitpos`, the position of the encryption bit in a page-table entry, is 51 on Milan and later
-processors. KVM sets the guest's TSC frequency to the host's,
-unless `tsc-frequency` names another. The guest kernel rejects virtio devices without
-`iommu_platform=on`.
+processors. KVM sets the guest's TSC frequency to the host's, unless `tsc-frequency` names another.
+The guest kernel rejects virtio devices without `iommu_platform=on`.
 
 The guest takes two disks. The data disk, the first, holds the configuration as `config.toml`. The
 log disk, the second, is mounted at `/data/log` and holds the log alone. Otherwise, writes by the
@@ -194,12 +200,13 @@ of the keys between releases, in a vouch for a standby key, and in a check of th
 
 A standby key is a key that another operator's enclave keeps ready to take over, and a vouch is a
 signed approval of it. [Standing as an operator candidate](../ops/runbooks/operator-candidate.md)
-describes all three.
+describes the handover, the vouch and the log check.
 
 The first boot creates new keys and seals them, so its data disk carries `/data/new-key`. Sealing
-encrypts a key so that only the same release on the same processor can open it. In the commands
-below, `node.toml` is the configuration described above, and the image's files are in the current
-directory. The commands need `mke2fs`, `jq` and the QEMU above:
+encrypts a key so that only the same release, on the same processor and in the same release
+generation, can open it. In the commands below, `node.toml` is the configuration described above,
+and the image's files are in the current directory. The commands need `mke2fs`, `jq` and the QEMU
+above:
 
 ```shell
 mkdir disk && cp node.toml disk/config.toml && touch disk/new-key
@@ -279,9 +286,9 @@ production's.
 
 Production runs on Arbitrum One. Staging runs each release for 24 hours before production does.
 Three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia, with contracts of
-their own, and each has its own configuration. Configurations that share a CPU floor different from
-production's are pinned together by one manifest of their own. That manifest is named after the
-first of them, as `release-staging.toml` is.
+their own, and each has its own configuration. Configurations whose `[[tee.cpu_models]]` tables are
+identical, and differ from production's, are pinned together by one manifest of their own. That
+manifest is named after the first of them, as `release-staging.toml` is.
 
 `release.toml` takes the launch digest, policy and guest features from `measurement.json`, the CPU
 models from the production configuration's `[[tee.cpu_models]]`, and the hash of each configuration
@@ -337,13 +344,13 @@ is not supported.
    run's summary. It reports as warnings what would reject a tag, such as a commit that is not on
    `main` or a marker left in a configuration.
 5. Tag the commit `v<MAJOR>.<MINOR>.<PATCH>`, starting at `v0.1.0`, and push the tag. Each tag needs
-   the owner's approval. **A tag runs the release workflow of its own commit, so the workflow's
-   checks bind only the tags that are allowed. The repository's tag ruleset must therefore limit
-   `v*` tags to the owner's account.**
+   the owner's approval. **A tag runs the release workflow stored in its own commit, so whoever may
+   create a tag chooses the workflow that checks it. The repository's tag ruleset must therefore
+   limit `v*` tags to the owner's account.**
 6. The workflow rejects a tag that is not a `v` followed by three numbers. It also rejects a commit
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
-   rejected the tag only because that CI run had not finished, wait for the run to pass. Then run
-   the workflow again.
+   rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
+   the workflow run that the tag started.
 7. The workflow then builds the production image and the browser verifier twice each, on separate
    runners, and stops if either pair differs by a byte. It writes the configurations and the
    manifest, and gives every file a GitHub artifact attestation. It creates a draft release whose
@@ -396,19 +403,19 @@ git merge-base --is-ancestor v<version> origin/main && echo "on main"
 The second command prints `on main` when the tag's commit is on `main`.
 
 The attestation shows only where a file was built. Before you boot a release on a host, rebuild the
-image from the tag on that host. `<dir>` is a new output directory:
+image from the tag on that host:
 
 ```shell
 scripts/build-image.sh --ref v<version> --no-cache <dir>
 diff <dir>/SHA256SUMS SHA256SUMS
 ```
 
-`diff` prints nothing when the builds match. **If the sums differ, reject the release.**
+`<dir>` is a new output directory. `diff` prints nothing when the builds match. **If the sums
+differ, reject the release.**
 
-A build of the browser verifier from the tag on another
-x86_64 Linux machine, with `scripts/build-wasm-verifier.sh`, must produce
-`engine-verify.SHA256SUMS`. Each configuration's hash in `release.toml` is that of its files at the
-tag, for example:
+A build of the browser verifier from the tag on another x86_64 Linux machine, with
+`scripts/build-wasm-verifier.sh`, must produce `engine-verify.SHA256SUMS`. Each configuration's hash
+in `release.toml` is that of its files at the tag, for example:
 
 ```shell
 git checkout v<version>
@@ -431,22 +438,24 @@ The steps below change the live system, and each needs its own approval.
    final. **From then on, the running release keeps processing commands, but would reject its own
    keys after a restart.**
 4. Boot the new release's VM with the running release's `tee.sealing.handover.listen` address in
-   `/data/predecessor`. When an election in the operator registry names the new release's
-   operator, leave that file out. The new release then finds the running release's endpoint in the
-   registry, and fetches the published log itself.
+   `/data/predecessor`. When the new release takes office through an election in the operator
+   registry, leave that file out. The new release then finds the outgoing operator's endpoint in the
+   registry, and fetches the published log itself. An operator already in office that upgrades its
+   own release keeps the file.
 5. The running release checks the new release's report, and stops processing commands. It hands
    over the keys, and every log segment past the new release's last entry. The new release writes
    them to disk and confirms, and the running release then powers off.
-6. A transfer that fails is rejected before the confirmation. The running release then stays stopped
-   and serves the next attempt, and the new release retries its start. **Do not shut the running
-   release down at that point. Its own copy of the keys no longer opens, so after a shutdown it
-   could not serve the next attempt.**
+6. If the transfer fails a check, the new release rejects it before it sends the confirmation. The
+   running release then stays stopped and serves the next attempt, and the new release retries its
+   start. **Do not shut the running release down at that point. Its own copy of the keys no longer
+   opens, so after a shutdown it could not serve the next attempt.**
 7. If the new release reports `handover_unconfirmed`, wait until the running release has powered
    off. Then start the new release again.
 8. The old release's sealed copy of the keys stays on its disk, but never opens again. A server
-   checks the vault's current release and its generation before it unseals its keys. **An upgrade
-   that fixes a flaw in the old release still rotates the signing key, because the old release has
-   held it.**
+   checks the vault's current release and its generation before it unseals its keys. **If the
+   upgrade fixes a flaw in the old release, also replace the signing key, as
+   [New keys](../ops/runbooks/key-recovery.md#new-keys) describes, because the old release has held
+   it.**
 
 To call the upgrade off after step 3, have the timelock make the running release current again.
 Each call to `setCurrentRelease` starts a new release generation. The running release then hands its
@@ -462,9 +471,9 @@ A first deployment takes these steps:
 2. Have the timelock make the release and its configuration current.
 3. Boot with `/data/new-key`.
 
-The server seals new keys and serves only `/v1/attestation` until the vault names its address.
-Governance verifies that attestation before the timelock calls `setSigner`. The same applies after a
-compromise, once the old sealed file has been deleted.
+The server seals new keys and serves only `/v1/attestation` until the vault names the server's
+address. Governance verifies that attestation before the timelock calls `setSigner`. The same
+applies after a compromise, once the old sealed file has been deleted.
 
 The attestation binds every byte of the configuration file, so the file holds no credentials. It
 names its secrets instead. The operator delivers them into the attested enclave with
