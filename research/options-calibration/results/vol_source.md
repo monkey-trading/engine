@@ -9,7 +9,7 @@ Deribit lists BTC and ETH options with weekly, monthly and daily expiries. It is
 volatility index (DVOL) the market quotes. Every endpoint below is a plain GET, with no key and no
 login.
 
-Implied volatility (IV) is the volatility at which an option's price fits the option model. An
+Implied volatility (IV) is the volatility at which an option's price fits the Black-Scholes model. An
 option's Greeks are its sensitivities to its inputs, and its mark is the venue's fair price for it.
 A volatility surface is IV across strikes and expiries, and a smile is one expiry's slice of it.
 
@@ -20,7 +20,7 @@ A volatility surface is IV across strikes and expiries, and a smile is one expir
 | Volatility index | `public/get_volatility_index_data` serves DVOL, the 30-day index. It is hourly from 10 April 2021, per minute for about six months (from 21 May 2026), and per second for the most recent hours. A call returns the newest 1,000 buckets of its range. |
 | History of IVs | The venue stores no surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017. A surface is rebuilt from the trades. |
 | Key | None, for any call above. |
-| Rate limit | The documentation's Rate Limits article says that "Public, non-authorized API requests are rate-limited on a per-IP basis". Requests that do not reach the matching engine cost 500 credits each, from a pool of 50,000 that refills by 10,000 a second, which is 20 requests a second. Past that rate, a request is "temporarily rejected or the connection disconnected". This study paced itself at about three requests a second, and met no rejection across several thousand calls. |
+| Rate limit | The documentation's Rate Limits article says that "Public, non-authorized API requests are rate-limited on a per-IP basis". A request that does not reach the matching engine costs 500 credits. The credits come from a pool of 50,000, which refills by 10,000 a second. That is 20 requests a second. Past that rate, a request is "temporarily rejected or the connection disconnected". This study paced itself at about three requests a second, and met no rejection across several thousand calls. |
 
 ## Alternatives with the same facts
 
@@ -45,4 +45,5 @@ The study pulled the data by hand, at a slow pace, for research only. It wrote t
 volatility index, and not the daily fits derived from them.
 
 `results/` carries the study's own summary figures (quantiles, bounds and hit counts) and the
-proposal. To run the stages again, run `fetch.py` against the venue first.
+proposal. To run the stages again, first pull the data with `fetch.py`, as
+[the README's re-running section](../README.md#re-running) gives.

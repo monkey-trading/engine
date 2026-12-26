@@ -4,15 +4,17 @@
 A market's close-spread ceiling is the most that the engine may charge, in basis points of the
 index price, when a trader closes a position. This page recommends how the engine should store and
 apply those ceilings. It answers five open choices, with the evidence for each. It is a proposal,
-and the owner decides each choice.
+and the owner decides each choice. The engine applies the representation that it recommends, as
+[How the engine applies a ceiling](README.md#how-the-engine-applies-a-ceiling) describes.
 
 The figures here come from the calibration that the proposal was written against. That calibration
 had 37 launch markets and a lowest ceiling of 13 bps. The current ceilings, recomputed for the
-current launch parameters, are in [results/report.md](results/report.md). The study's
-[README](README.md) describes what the engine applies.
+current launch parameters, are in [results/report.md](results/report.md).
 
 Every figure below traces to `results/ceilings.json`, `results/reversal_blended_spread.csv` or
-`results/ceiling_effects.csv`, as that calibration wrote them.
+`results/ceiling_effects.csv`, as that calibration wrote them. The repository holds them as
+[the calibration's results](https://github.com/monkey-trading/engine/tree/100230fd07a562dd8354e4397fb5e357e8d59d76/research/close-spread-calibration/results)
+of 3 November 2026.
 
 ## Terms
 
@@ -34,7 +36,7 @@ The page uses these terms, beside those of the study's [README](README.md#terms)
 |---|---|---|
 | 1 | Registry or global | A per-market registry, kept apart from `MarketSpec` |
 | 2 | Global `SetParams` | Clamp each charge for closing a position to its market's ceiling, and do not reject a `SetParams` against the strictest ceiling |
-| 3 | Reversals | Reject a trade that reverses a position when its blended spread exceeds the ceiling, and keep trades that only close a position open |
+| 3 | Reversals | Reject a trade that reverses a position when its blended spread exceeds the ceiling, and still accept trades that only close a position |
 | 4 | Rounding | Floor the adjustment to the exact limit, with no allowance of one unit |
 | 5 | Listing without a ceiling | Reject it, with no fallback |
 
@@ -44,11 +46,13 @@ Choices 1 and 2 depend on each other, as the second section explains.
 
 The proposed ceilings span 13 to 35 bps by class:
 
-- FX, 13;
-- indices, 13 to 15;
-- commodities, 15 to 20;
-- shares, 15 to 20;
-- crypto, 30 to 35.
+| Asset class | Proposed ceiling (bps) |
+|---|---|
+| FX | 13 |
+| Indices | 13 to 15 |
+| Commodities | 15 to 20 |
+| Shares | 15 to 20 |
+| Crypto | 30 to 35 |
 
 The ceilings differ because the genesis price rules do. The divergence limit is 5 bps for FX, 10 for
 indices, commodities and shares, and 25 for crypto. A market's ceiling covers that limit plus the
@@ -59,15 +63,17 @@ one-second tail. One global value fails whichever way it is set:
   margin. On EUR-USD, whose minimum margin is 50 bps, closing would cost 70% of that margin.
 - At the strictest value, 13 bps, 30 of 37 markets may charge less than their reference risk needs.
 
-This page calls the first limit the cap of 30% of margin on the cost of closing.
+This page calls the limit of 30% of margin in the first item the cap of 30% of margin on the cost of
+closing.
 
-The recommended representation:
+The recommended representation has these parts:
 
-- A list of `{ market_id, max_close_spread_bps }` in genesis. The engine stores it in its state
-  apart from `MarketSpec`, so `UpsertMarket` cannot replace, erase or raise an entry. The calibrated
-  values stay in `results/ceilings.csv`, and the protocol carries only the number.
+- Genesis carries a list of `{ market_id, max_close_spread_bps }` entries. The engine stores it in
+  its state apart from `MarketSpec`, so `UpsertMarket` cannot replace, erase or raise an entry. The
+  calibrated values stay in `results/ceilings.csv`, and the protocol carries only the number.
 - Genesis rejects a duplicate id, an id with no listed market and a listed market with no entry. It
-  also rejects a value outside 0 to 9,999, which is an arithmetic limit and not an economic range.
+  also rejects a ceiling outside 0 to 9,999 bps, which is an arithmetic limit and not an economic
+  range.
 - Genesis also rejects a value below the genesis parameters' largest charge for closing a position.
   That charge is the stress minimum plus the top toxicity add-on, 13 bps here. No charge for closing
   a position at launch is therefore clamped by more than the rounding unit.
@@ -88,8 +94,9 @@ The recommended representation:
 
 ## 2. Clamp, not reject
 
-A trade that only closes a position is charged the stress minimum plus the toxicity add-on. That
-charge is therefore a function of the global parameters alone, at most 13 bps on every market.
+Under the calibration's parameters, a trade that only closes a position is charged the stress
+minimum plus the toxicity add-on. That charge is therefore a function of the global parameters
+alone, at most 13 bps on every market.
 
 Rejecting a `SetParams` whose largest charge for closing exceeds the strictest ceiling would hold
 that sum at 13 bps for every market, whatever the registry says. For trades that only close a
@@ -109,13 +116,15 @@ the launch parameters is above 13 bps, and every ceiling is at least 13. At a ce
 though, flooring the adjustment to the exact limit trims the engine's upward-rounding unit. Closing
 a position at launch then costs one raw unit less than it does without the floor.
 
-The cost is a change to the development scenario of the engine feature that stores and enforces the
-ceilings. A signed `SetParams` that would raise a charge for closing above its ceiling is accepted,
-instead of being rejected as `admin_rejected`. The trade pays the ceiling, and the fill records the
+The cost is a change in what the engine does with one instruction. A signed `SetParams` that would
+raise a charge for closing above its ceiling is accepted, instead of being rejected as
+`admin_rejected`. The trade pays the ceiling, and the fill records the
 charge actually paid.
 
 If the owner wants the rejection, it is sound, and the registry still matters for reversing trades.
-This table gives the share of the grid's reversing trades that a ceiling rejects:
+The study priced a grid of reversing trades for each market, with 6 position sizes and 4 opening
+fractions. The grid is not a distribution of flow. This table gives the share of the grid's
+reversing trades that a ceiling rejects:
 
 | Stress level | Every ceiling at 13 bps | With the registry |
 |---|---|---|
@@ -128,16 +137,15 @@ house capital. An uncapped charge for closing of 105 bps would cut the house's s
 to a third. That part of the shortfall is what the ceiling costs the house, and the ceiling is not a
 tool against gap risk (`results/ceiling_effects.csv`).
 
-## 3. Reversals: reject, and keep closing open
+## 3. Reversals: reject, and still allow closing
 
 A trade that reverses a position fills at one blended price. The opening slice's size spread is
 divided over the whole quantity, so it lands on the closing slice too.
 
-The study took a grid of 6 position sizes and 4 opening fractions per market. The share of reversing
-trades whose blended spread exceeds the market's ceiling is 0% at the calm level, 1.1% at the
-elevated stress level and 13.1% at the top level. At the top level, it is 23% for shares, 3% for
-commodities, 2% for indices, and 0% for FX and crypto. The grid is not a distribution of flow, but
-it shows that rejection costs nothing in normal conditions.
+On the grid, the share of reversing trades whose blended spread exceeds the market's ceiling is 0%
+at the calm level. It is 1.1% at the elevated stress level and 13.1% at the top level. At the top
+level, it is 23% for shares, 3% for commodities, 2% for indices, and 0% for FX and crypto. None of
+the grid's reversing trades is rejected at the calm level.
 
 The recommended rule has two steps. First, clamp the stress and toxicity part, which applies to
 every fill. Then reject a reversing trade when that part plus the opening slice's size cost per unit
@@ -149,17 +157,18 @@ size charge and passes the admission checks. The protection therefore never trap
 person is present to close.
 
 A working stop order that triggers as a reversing trade has no such person to send the two orders.
-The engine cancels a triggered order as `Unfillable` on any rejection except for slippage. A
-rejected stop-and-reverse order would therefore cancel, and leave the position open.
+Without a rule of its own, the engine would cancel a triggered order as `Unfillable` on any
+rejection except for slippage. A rejected stop-and-reverse order would then cancel, and leave the
+position open.
 
 The recommendation for a triggered order is to fill the closing slice and cancel the rest. That is a
 small addition to the rejection. If the owner would rather not add it, splitting the reversing trade
 is the alternative that handles the case naturally.
 
 Splitting a reversing trade into a closing fill and an opening fill gives the same protection, and
-still reverses the position. It turns one order into two fills, though. That is a new event shape
-for the trading server's history index, stream and markouts, to serve a case that arises mostly at
-the top stress level.
+still reverses the position. It turns one order into two fills, though. The account history, the
+stream and the markouts would each have to handle that second fill, to serve a case that arises
+mostly at the top stress level. A markout measures how far the index moves after a fill.
 
 Clamping the blended spread instead would silently discard size spread that the house priced to
 cover large openings. Rejection is the smallest exact change.
@@ -167,10 +176,15 @@ cover large openings. Rejection is the smallest exact change.
 ## 4. Rounding: floor to the exact limit
 
 Charges round upward at nine decimals, so a charge for closing can sit one raw unit above its
-nominal basis points. The exact check is `adjustment_raw * 10_000 <= index_raw * ceiling_bps`, in
-checked wide arithmetic, where `adjustment_raw` is the charge's adjustment to the price and
-`index_raw` the index, both in raw units. Flooring the adjustment to
-`index_raw * ceiling_bps / 10_000` meets the check exactly.
+nominal basis points. `adjustment_raw` is the charge's adjustment to the price, and `index_raw` is
+the index, both in raw units. The exact check is this:
+
+```text
+adjustment_raw * 10_000 <= index_raw * ceiling_bps
+```
+
+The check needs integers wide enough for the products, with a check for overflow. Flooring the
+adjustment to `index_raw * ceiling_bps / 10_000` meets the check exactly.
 
 - A seeded search of 20,000 trades that only close a position found at most 1 raw unit above the
   exact limit.
@@ -181,8 +195,8 @@ checked wide arithmetic, where `adjustment_raw` is the charge's adjustment to th
   unit of quantity.
 
 An allowance would need a tolerance in every test and proof, and an unscaled allowance of one unit
-is huge at an index of one unit. The floor needs neither. The truncated `Fill.spread_bps` must not
-be the checked quantity.
+is huge at an index of one unit. The floor needs neither. A fill reports its spread in
+`Fill.spread_bps`, truncated to a whole value, so that field must not be the quantity checked.
 
 ## 5. A listing with no ceiling: reject
 
@@ -191,26 +205,27 @@ in section 1 show that no fallback is defensible. A single value of 35 bps break
 margin on the cost of closing for 16 markets. A value of 13 bps is below the need of 30 markets.
 
 A fallback by class would extend one asset class's evidence to an instrument that was never
-calibrated. An `UpsertMarket` instruction for an id with no entry, sent after genesis, is therefore
-rejected.
+calibrated. After genesis, the engine therefore rejects an `UpsertMarket` instruction for an id
+with no entry.
 
-That leaves a policy question that this research cannot answer: how an entry for a new market is
-adopted. Letting the operator assign any new ceiling would let it raise what closing a position
-costs, which the limits on the operator's powers prevent.
+That leaves a policy question that this research cannot answer. The question is how an entry for a
+new market is adopted. Letting the operator assign any new ceiling would let it raise what closing a
+position costs, which the limits on the operator's powers prevent.
 
 One candidate is a signed instruction that carries the market id and its ceiling, after the notice
 period that the operator's other limits use. The value would come from this pipeline, run on the new
-instrument. The owner decides the signer, the notice and any limit before the feature that stores
-and enforces the ceilings is designed.
+instrument. The owner decides who may sign the adoption, the notice and any limit.
 
 ## Decisions for the owner
 
-- Adopt or amend the objective: the floor of 13 bps, the cap of 30% of margin on the cost of
-  closing, the step of 5 bps and the tail statistic.
+- Adopt or amend the objective. Its parts are the floor of 13 bps, the cap of 30% of margin on the
+  cost of closing, the step of 5 bps and the tail statistic. A ceiling is its need rounded up to a
+  multiple of the step. The tail statistic is the upper end of a bootstrap interval around the
+  hourly 99th percentile move, as [the README's method](README.md#the-need) describes.
 - The FX ceilings and the US500, US30 and UK100 ceilings sit at 26% of their 50-bp margin, because
   the launch charge for closing itself does. Consider a lower launch stress minimum for them.
-- Adopt the per-market values, or ask for specific markets to wait for reference data at the horizon
-  of execution. DE40 and UK100 are of low confidence.
+- Adopt the per-market values, or ask for specific markets to wait for reference data measured at
+  the horizon at which a close executes. DE40 and UK100 are of low confidence.
 - Decide the five choices above, and the path for a new market's entry.
 
 ## Development, migration and promotion
@@ -219,7 +234,7 @@ The development configuration, and the configuration for Anvil, a local test cha
 labelled test ceilings. They exercise these cases:
 
 - a clamped charge for closing under raised parameters;
-- a rejected reversing trade, with closing the position still open;
+- a rejected reversing trade, after which a trade that only closes the position is still accepted;
 - an `UpsertMarket` that tries to change an entry;
 - a rejected unlisted market;
 - closing a position at a tiny price.
