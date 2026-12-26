@@ -85,7 +85,7 @@ deploy these contracts to a local chain, and drive them with the trading server.
 | `src/`, seeds | `SeedSchedule`, `SeedRelay` on Ethereum, and `SeedReceiver` |
 | `src/`, sub-accounts | `SubAccountFactory`, and the `SubAccount` clone, which pays only its owner |
 | `src/`, Arbitrum | `ArbSys`, the interface to Arbitrum's system contract |
-| `src/pq/` | ZKNox's ML-DSA-65 verifier and its Keccak-f[1600] helper, vendored unchanged from their upstream commits with their licences. **The verifier is unaudited, so the vault also requires the ECDSA signature.** |
+| `src/pq/` | `ZKNOX_dilithium65`, ZKNox's ML-DSA-65 verifier from ZKNoxHQ/ETHDILITHIUM's `mldsa-65` at `4c370bb`, and the Keccak-f[1600] helper that it binds by code hash. Both are vendored unchanged from their upstream commits with their licences. **The verifier is unaudited, so the vault also requires the ECDSA signature.** |
 | `sstore2/`, `InterfaceVerifier/` | The verifier's two vendored dependencies, which sit where its imports find them, since a remapping would change every contract's code |
 | `test/` | A test file for each contract or area, with unit, fuzz and invariant tests |
 | `test/helpers/` | Shared test bases, a builder for state trees and a signer of checkpoints |
