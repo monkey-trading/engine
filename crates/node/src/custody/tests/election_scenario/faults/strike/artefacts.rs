@@ -23,6 +23,7 @@ sol! {
     function commitmentOf(Artefact a, Artefact b, address recipient) external view returns (bytes32);
     function strike(Artefact a, Artefact b, address recipient) external returns (uint64, address, uint256);
     function strikePaused() external view returns (bool);
+    function PROMOTION_GAS() external view returns (uint256);
     function epochStruck(uint64 epoch) external view returns (bool);
     function hasCheckpointAt(uint64 seq) external view returns (bool);
     function checkpointEpochAt(uint64 seq) external view returns (uint64);

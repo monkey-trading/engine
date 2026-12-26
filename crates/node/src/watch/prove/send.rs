@@ -10,14 +10,16 @@
 //! hint of its events.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
+use anyhow::Context;
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
 use crate::custody::{BlockRef, Observed, Receipt};
 use crate::watch::chain::WatchChain;
 use crate::watch::prove::account::{Account, Gas, Sent};
-use crate::watch::prove::state::Stage;
-use crate::watch::prove::{LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
+use crate::watch::prove::artefact;
+use crate::watch::prove::state::{Proof, Stage};
+use crate::watch::prove::{FILL_GAS, LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
 
 /// What became of a kept transaction.
 pub(super) enum Kept {
@@ -210,6 +212,51 @@ impl Prover {
 }
 
 impl Prover {
+    /// The orphan that is a strike of `proof`, one a reorganisation left behind the commitment it followed, which may
+    /// still land, or has.
+    pub(super) fn orphaned_strike(&self, proof: &Proof) -> Option<Sent> {
+        let strike = (proof.fault_proof, Bytes::from(artefact::strike_call(&proof.a, &proof.b, proof.recipient)));
+        self.proofs.orphans.iter().find(|sent| Account::call_of(sent).is_some_and(|call| call == strike)).cloned()
+    }
+
+    /// Takes `sent` back from the orphans, for a stage that keeps it.
+    pub(super) fn unorphan(&mut self, sent: &Sent) {
+        self.proofs.orphans.retain(|kept| kept.hash != sent.hash);
+    }
+
+    /// Fills the lowest nonce below `nonce` that no kept transaction holds, if the mined nonce at the agreed block
+    /// `now`'s leaves one, with a transfer of nothing to the account itself, kept as an orphan, so a transaction at
+    /// `nonce` can land.
+    /// Error cases:
+    /// - the nonce, the fees or the transfer's gas estimate have no quorum, or the progress cannot be kept
+    ///   (`ProgressUnsaved`)
+    pub(super) async fn fill_below(
+        &mut self,
+        chain: &impl WatchChain,
+        now: &Observed,
+        nonce: u64,
+    ) -> anyhow::Result<()> {
+        let mined = chain.mined_nonce(now.at, self.account.address).await?;
+        let kept = self.proofs.kept_nonces();
+        if !(mined..nonce).any(|free| !kept.contains(&free)) {
+            return Ok(());
+        }
+        let to = self.account.address;
+        // A floor alone could be too little where a chain charges for its data besides, and a transfer refused for it
+        // would hold the nonce: none is signed until the providers agree on an estimate.
+        let estimate = chain.estimate_gas((to, to), Bytes::new()).await.context("estimating a transfer's gas")?;
+        let gas = FILL_GAS.max(estimate.saturating_add(estimate / 4));
+        let filler = self.sign(chain, now.at, to, Bytes::new(), gas).await?;
+        self.orphan(&filler);
+        self.save()?;
+        let (transaction, nonce) = (filler.hash, filler.nonce);
+        warn!(%transaction, nonce, "a nonce no kept transaction holds is filled with a transfer of nothing");
+        if let Err(e) = self.broadcast(chain, &filler).await {
+            debug!(%transaction, "sending the transfer that fills a nonce failed: {e:#}");
+        }
+        Ok(())
+    }
+
     /// Keeps `sent`, whose work is done with or signed again, as an orphan: it holds its nonce, and is sent again,
     /// until the mined nonce passes it, as it may still land.
     pub(super) fn orphan(&mut self, sent: &Sent) {
@@ -235,7 +282,18 @@ impl Prover {
             }
         };
         let before = self.proofs.orphans.len();
-        self.proofs.orphans.retain(|sent| sent.nonce >= mined);
+        // A strike a proof under way will follow again stays until it does, whether or not it has landed.
+        let followed: Vec<(Address, Bytes)> = self
+            .proofs
+            .epochs
+            .values()
+            .filter_map(|held| held.proof.as_ref())
+            .filter(|proof| !matches!(proof.stage, Stage::Landed { .. }))
+            .map(|proof| (proof.fault_proof, Bytes::from(artefact::strike_call(&proof.a, &proof.b, proof.recipient))))
+            .collect();
+        self.proofs
+            .orphans
+            .retain(|sent| sent.nonce >= mined || Account::call_of(sent).is_some_and(|call| followed.contains(&call)));
         if self.proofs.orphans.len() != before {
             self.save()?;
         }

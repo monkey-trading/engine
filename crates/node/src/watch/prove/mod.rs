@@ -36,8 +36,8 @@ use crate::watch::config::ProveSection;
 use crate::watch::prove::account::Account;
 use crate::watch::prove::artefact::{Signed, commitCall, pair_id, pays, revert_reason};
 use crate::watch::prove::outcome::Earlier;
-use crate::watch::prove::posted::{Deployment, Signers};
-use crate::watch::prove::state::{Epoch, Proof, Proofs, ProofsFile, Stage};
+use crate::watch::prove::posted::{Deployment, Pair, Signers};
+use crate::watch::prove::state::{Aside, Epoch, Proof, Proofs, ProofsFile, Stage};
 
 pub(crate) mod account;
 pub(crate) mod artefact;
@@ -55,13 +55,17 @@ pub(crate) mod state;
 mod tests;
 
 /// A strike's least gas limit: two ML-DSA verifications of about 1.6M gas each, the strike, the slash and the promotion
-/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (6M) for. A chain's own charges, such as an
-/// L1 data charge, come on top of the estimate (`send::gas_limit`). Unused gas is not paid for.
-const STRIKE_GAS: u64 = 15_000_000;
-/// The gas `FaultProof.strike` keeps for the promotion a strike that pauses asks for, beyond what an estimate sees.
-const PROMOTION_GAS: u64 = 6_000_000;
+/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (6M) for, and room for a chain's own charge,
+/// such as Arbitrum's L1 data charge, which it takes from the limit, when the providers agree on no estimate. Over an
+/// estimate, the charge comes on top (`send::gas_limit`). Unused gas is not paid for.
+const STRIKE_GAS: u64 = 18_000_000;
+/// The gas `FaultProof.strike` keeps for the promotion a strike that pauses asks for, beyond what an estimate sees: its
+/// `PROMOTION_GAS`, which the proof scenario reads from the deployed contract to hold this to.
+pub(super) const PROMOTION_GAS: u64 = 6_000_000;
 /// A commitment's and a settlement's least gas limit, well above what each takes.
 const COMMIT_GAS: u64 = 200_000;
+/// The least gas a transfer of nothing that fills a nonce takes.
+const FILL_GAS: u64 = 21_000;
 const SETTLE_GAS: u64 = 300_000;
 /// How long a poll waits for a transaction it sent to land before it goes on, so a commitment's strike goes from the
 /// next block it can reach rather than the next poll.
@@ -74,6 +78,8 @@ const RESEND_AFTER: Duration = Duration::from_secs(30);
 const STUCK_AFTER: Duration = Duration::from_secs(300);
 /// How long a proof, or a pair, that failed waits before it is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// How many pairs set aside are kept for each signer epoch.
+const ASIDE_HELD: usize = 16;
 /// How often the submitting account's balance is read while it is not low, besides after each transaction.
 const BALANCE_EVERY: Duration = Duration::from_secs(300);
 
@@ -91,12 +97,13 @@ pub(crate) struct Prover {
     proofs: Proofs,
     signers: Signers,
     /// The signed forms of the postings read so far, by seq and root, each with the hash of the block a read of its
-    /// event named, none for one a search found; and the postings whose form could not be read, with when to try again
-    /// and how far back the search for their block has gone.
-    posted: BTreeMap<(u64, B256), (Signed, Option<B256>)>,
+    /// event named, none for one a search found, and the pair it verified under; and the postings whose form could not
+    /// be read, with when to try again and how far back the search for their block has gone.
+    posted: BTreeMap<(u64, B256), (Signed, Option<B256>, Pair)>,
     unreadable: BTreeMap<(u64, B256), search::Search>,
-    /// The signed forms of the posted heads read so far, by epoch, seq and link, and the search for the newest one.
-    heads: BTreeMap<(u64, u64, B256), Signed>,
+    /// The signed forms of the posted heads read so far, by epoch, seq and link, with the pair each verified under, and
+    /// the search for the newest one.
+    heads: BTreeMap<(u64, u64, B256), (Signed, Pair)>,
     head_search: Option<((u64, u64, B256), search::Search)>,
     /// What the copy holds at each seq read so far.
     copy: BTreeMap<u64, Vec<Signed>>,
@@ -176,14 +183,28 @@ impl Prover {
         let store = crate::checkpoints::store::address(engine_core::types::AccountId(vault.0.0));
         info!(account = %account.address, recipient = %cfg.recipient, "the watcher proves what it finds");
         // A strike's page an earlier run queued may have been lost to a crash: sent again until the strike is final.
-        for (epoch, held) in &proofs.epochs {
-            if let Some((seq, Stage::Landed { paged: Some(transaction), .. })) =
-                held.proof.as_ref().map(|proof| (proof.seq, &proof.stage))
-            {
+        for (epoch, proof) in proofs.epochs.iter().filter_map(|(epoch, held)| Some((epoch, held.proof.as_ref()?))) {
+            let paged = match &proof.stage {
+                Stage::Landed { paged, .. } => *paged,
+                _ => proof.restruck,
+            };
+            if let Some(transaction) = paged {
                 error!(
-                    alert = "watch_proof_submitted", epoch, seq, %transaction,
-                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {seq}; an earlier run \
-                     paged this strike, which is not final yet"
+                    alert = "watch_proof_submitted", epoch, seq = proof.seq, %transaction,
+                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {}; an earlier run \
+                     paged this strike, which is not final yet",
+                    proof.seq
+                );
+            }
+        }
+        for (epoch, aside) in proofs.aside.iter().flat_map(|(epoch, kept)| kept.iter().map(move |aside| (epoch, aside)))
+        {
+            if let Some(transaction) = aside.paged {
+                error!(
+                    alert = "watch_proof_submitted", epoch, seq = aside.seq, %transaction,
+                    "the watcher proved that signer epoch {epoch}'s key signed two histories at seq {}; an earlier run \
+                     paged this strike, which claimed nothing and is to be sent once more",
+                    aside.seq
                 );
             }
         }
@@ -297,6 +318,16 @@ impl Prover {
                     let Some(proof) = self.proofs.epochs.get(&epoch).and_then(|held| held.proof.clone()) else {
                         return Ok(());
                     };
+                    // A strike of this proof that a reorganisation left behind its commitment may land behind the new
+                    // one: it is followed, not signed again, once every nonce below it is held, as a commitment another
+                    // account sent leaves the account's own nonce unused.
+                    if let Some(earlier) = self.orphaned_strike(&proof) {
+                        self.fill_below(chain, now, earlier.nonce).await?;
+                        self.unorphan(&earlier);
+                        info!(epoch, transaction = %earlier.hash, "the proof's earlier strike is followed again");
+                        self.set_stage(epoch, Stage::Striking { sent: earlier })?;
+                        continue;
+                    }
                     return self.strike(chain, now, epoch, &proof).await;
                 }
                 Stage::Striking { sent } => {
@@ -422,6 +453,22 @@ impl Prover {
     fn set_aside(&mut self, epoch: u64, proof: &Proof) -> anyhow::Result<()> {
         let id = pair_id(&proof.a, &proof.b);
         self.failed_pairs.insert(id, Instant::now() + RETRY_AFTER);
+        let aside = self.proofs.aside.entry(epoch).or_default();
+        if !aside.iter().any(|kept| pair_id(&kept.a, &kept.b) == id) {
+            // At the bound a pair kept stays: a new one that pays takes the place of one that pays nothing, if there is
+            // one, and is otherwise left to the caches that gave it.
+            let full = aside.len() >= ASIDE_HELD;
+            let replaced = (full && pays(&proof.a, &proof.b))
+                .then(|| aside.iter().position(|kept| !pays(&kept.a, &kept.b)))
+                .flatten();
+            if let Some(at) = replaced {
+                aside.remove(at);
+            }
+            if !full || replaced.is_some() {
+                let paged = proof.restruck;
+                aside.push(Aside { seq: proof.seq, a: proof.a.clone(), b: proof.b.clone(), paged });
+            }
+        }
         if let Some(held) = self.proofs.epochs.get_mut(&epoch) {
             held.tried.remove(&id);
             held.proof = None;

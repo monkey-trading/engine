@@ -34,11 +34,16 @@ sol! {
     );
 }
 
-/// A head `LogHeads` took, signed: as an artefact, and as a v2 head the watcher keeps with the stream's.
+/// A head `LogHeads` took, signed: as an artefact, as a v2 head the watcher keeps with the stream's, and the pair it
+/// verified under.
 pub(crate) struct PostedHead {
     pub signed: Signed,
     pub v2: Option<SignedHead>,
+    pub pair: Pair,
 }
+
+/// A signer epoch's pair: the vault's signer and its ML-DSA key id.
+pub(crate) type Pair = (Address, B256);
 
 /// The deployment the forms are signed for.
 #[derive(Clone, Copy, Debug)]
@@ -59,8 +64,8 @@ pub(crate) enum Place {
 /// The signed form of `posting`, `(seq, root)`, from the input of a direct `postCheckpoint` call at `place` that posted
 /// it, both of whose halves verify under the vault's signer of the epoch it names, as `signers` holds it or the agreed
 /// block `observed`'s reads it. Every provider's answer is tried, so a provider that changes an input cannot hide
-/// another's, the calls a provider's trace shows a post made through another contract to make included. None when no
-/// transaction there is such a call.
+/// another's, the calls a provider's trace shows a post made through another contract to make included, with the pair
+/// it verified under. None when no transaction there is such a call.
 /// Error cases:
 /// - no provider answers, too few read in full to show the call is not there, or a read of the vault or its
 ///   verifier has no quorum
@@ -70,7 +75,7 @@ pub(crate) async fn checkpoint(
     (seq, root): (u64, B256),
     place: Place,
     (observed, signers): (&Observed, &mut Signers),
-) -> anyhow::Result<Option<Signed>> {
+) -> anyhow::Result<Option<(Signed, Pair)>> {
     let filter = Filter::new()
         .address(deployment.store)
         .event_signature(CheckpointPosted::SIGNATURE_HASH)
@@ -95,8 +100,10 @@ pub(crate) async fn checkpoint(
         if !recovers(&digest, &call.signature, signer) {
             continue;
         }
-        if signers.pq_accepts(chain, observed, deployment.vault, c.epoch, (digest, &call.pqSignature)).await? {
-            return Ok(Some(Signed::checkpoint(&call, Source::Vault)));
+        if let Some(key) =
+            signers.pq_accepts(chain, observed, deployment.vault, c.epoch, (digest, &call.pqSignature)).await?
+        {
+            return Ok(Some((Signed::checkpoint(&call, Source::Vault), (signer, key))));
         }
     }
     anyhow::ensure!(conclusive, "too few providers read the postings' transactions in full to show none is there");
@@ -165,12 +172,13 @@ pub(crate) async fn head(
         if !recovers(&hybrid_head_digest(digest, keccak256(&pq).0), &signature, signer) {
             continue;
         }
-        if !signers.pq_accepts(chain, observed, deployment.vault, epoch, (digest, &pq)).await? {
+        let Some(key) = signers.pq_accepts(chain, observed, deployment.vault, epoch, (digest, &pq)).await? else {
             continue;
-        }
+        };
+        let pair = (signer, key);
         return Ok(Some(match head {
-            Posted::V2(v2) => PostedHead { signed: Signed::head_v2(&v2, Source::LogHeads)?, v2: Some(v2) },
-            Posted::V1(call) => PostedHead { signed: Signed::head_v1(epoch, &call), v2: None },
+            Posted::V2(v2) => PostedHead { signed: Signed::head_v2(&v2, Source::LogHeads)?, v2: Some(v2), pair },
+            Posted::V1(call) => PostedHead { signed: Signed::head_v1(epoch, &call), v2: None, pair },
         }));
     }
     anyhow::ensure!(conclusive, "too few providers read the head's transactions in full to show none is there");
@@ -200,6 +208,11 @@ pub(crate) struct Signers {
 }
 
 impl Signers {
+    /// Epoch `epoch`'s pair, once both halves were read at a final block.
+    pub(crate) fn final_pair(&self, epoch: u64) -> Option<Pair> {
+        Some((*self.signers.get(&epoch)?, *self.keys.get(&epoch)?))
+    }
+
     /// The vault's signer of `epoch`, as kept, or read at the agreed block `observed`'s and kept once that is final.
     /// Error cases:
     /// - no quorum, or the answer does not decode
@@ -223,9 +236,9 @@ impl Signers {
         Ok(signer)
     }
 
-    /// Whether `pq` is the ML-DSA-65 signature over `digest` of epoch `epoch`'s key, as the vault's verifier judges it
-    /// at the agreed block `observed`'s, read through the quorum: the check `FaultProof` makes of an artefact's ML-DSA
-    /// half. The epoch's key id is kept once read at a final block.
+    /// Epoch `epoch`'s key id when `pq` is the ML-DSA-65 signature over `digest` of that key, as the vault's verifier
+    /// judges it at the agreed block `observed`'s, read through the quorum: the check `FaultProof` makes of an
+    /// artefact's ML-DSA half. The epoch's key id is kept once read at a final block.
     /// Error cases:
     /// - no quorum, or an answer does not decode
     pub(crate) async fn pq_accepts(
@@ -235,7 +248,7 @@ impl Signers {
         vault: Address,
         epoch: u64,
         (digest, pq): ([u8; 32], &[u8]),
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<B256>> {
         let key_id = match self.keys.get(&epoch) {
             Some(key_id) => *key_id,
             None => {
@@ -244,7 +257,7 @@ impl Signers {
                 let key_id = signerPqAtEpochCall::abi_decode_returns(&out).context("decoding an epoch's PQ key id")?;
                 // An epoch the vault has not begun has no key yet, and gets one when it begins.
                 if key_id.is_zero() {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 if is_final(observed) {
                     self.keys.insert(epoch, key_id);
@@ -257,7 +270,33 @@ impl Signers {
         let call = verifyCall { keyId: key_id, digest: B256::from(digest), signature: pq.to_vec().into() };
         let out = chain.view(observed.at, "watch_proof_pq_verify", verifier, call.abi_encode().into()).await?;
         let verdict = verifyCall::abi_decode_returns(&out).context("decoding the ML-DSA verifier's verdict")?;
-        Ok(verdict.0 == verifyCall::SELECTOR)
+        Ok((verdict.0 == verifyCall::SELECTOR).then_some(key_id))
+    }
+
+    /// Epoch `epoch`'s pair, as kept, or read at the agreed block `observed`'s, each half kept once that is final.
+    /// Error cases:
+    /// - no quorum, or an answer does not decode
+    pub(crate) async fn pair(
+        &mut self,
+        chain: &impl WatchChain,
+        observed: &Observed,
+        vault: Address,
+        epoch: u64,
+    ) -> anyhow::Result<Pair> {
+        let signer = self.of(chain, observed, vault, epoch).await?;
+        let key = match self.keys.get(&epoch) {
+            Some(key) => *key,
+            None => {
+                let call = signerPqAtEpochCall { epoch }.abi_encode().into();
+                let out = chain.view(observed.at, "watch_proof_signer_pq", vault, call).await?;
+                let key = signerPqAtEpochCall::abi_decode_returns(&out).context("decoding an epoch's PQ key id")?;
+                if !key.is_zero() && is_final(observed) {
+                    self.keys.insert(epoch, key);
+                }
+                key
+            }
+        };
+        Ok((signer, key))
     }
 }
 

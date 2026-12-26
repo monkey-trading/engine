@@ -166,6 +166,11 @@ pub(crate) struct Watcher<'a, C> {
     prover: Option<prove::Prover>,
 }
 
+/// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
+/// `FaultProof.PROMOTION_GAS`.
+#[cfg(test)]
+pub(crate) const PROMOTION_GAS: u64 = prove::PROMOTION_GAS;
+
 /// The copy of the log a test opens a watcher over, which nothing else can give.
 #[cfg(test)]
 type GivenCopy = crate::standby::Follower;

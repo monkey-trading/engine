@@ -760,13 +760,10 @@ areas = [
 ]
 
 [[rules]]
-# The log watcher's reads and transactions through the custody quorum, which also carry the daily rotation job's proof
-# scenario.
+# The log watcher's reads and transactions through the custody quorum, which only the watcher and its proof scenario
+# use.
 paths = ["crates/node/src/custody/watch_reader*", "crates/node/src/custody/rpc/transactions.rs"]
-areas = [
-  "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",
-  "recovery_scale", "daily_rotation",
-]
+areas = ["watch", "scenario_tests", "daily_rotation"]
 
 [[rules]]
 # Custody: the vault's deposits, checkpoints, withdrawals and payouts, the exit, and screened access.
@@ -879,8 +876,9 @@ paths = ["config/anvil.toml"]
 areas = ["@lib_tests", "acme", "production_secrets", "log_heads", "watch"]
 
 [[rules]]
-# The log watcher's config, which the proof scenario starts its watcher from: a test of the election scenario's
-# module, which the daily rotation and vault deposit jobs run.
+# The log watcher's config, which the proof scenario starts its watcher from. `scripts/ci-areas-test.py` counts every
+# test-only module below `election_scenario.rs` as reached by the test the vault deposit job runs from that file, the
+# proof scenario's included, so the vault deposit job runs too.
 paths = ["config/watch.toml"]
 areas = ["watch", "daily_rotation", "vault_deposits"]
 

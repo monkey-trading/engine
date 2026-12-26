@@ -1176,21 +1176,30 @@ an index: load only the rule whose hint matches the current action.
   input, or from a provider's call trace (`debug_traceTransaction`) for a post made through another contract, every
   provider's distinct inputs tried and an absence taken only from a strict majority's complete answers, through the
   signatures' check too, located by the
-  scan's event (kept as a `Locator` in `proofs.json`, a form cached by the block it was read in) or searched for
+  scan's event (kept as a `Locator` in `proofs.json`, a form cached by the block it was read in, a searched one read
+  again from its event's block once the walk reads it) or searched for
   backwards, a head once (`search.rs`), its ECDSA half checked against
   the vault's signer of its epoch and its ML-DSA half by the vault's `pqVerifier` under `signerPqAtEpoch`, called
-  through the quorum, the pair kept once read at a final block (`posted.rs`), the copy's checkpoint entry and v2 seal,
+  through the quorum, the pair kept once read at a final block (`posted.rs`) and each form held with the pair it
+  verified under, let go when its epoch's pair on the chain differs (`evict_stale`, read at the finalized block once
+  the epoch has begun there), the copy's checkpoint entry and v2 seal,
   the seal chain walked from the last checkpoint entry before it (`copy.rs`), and the kept heads; the local conflict
   rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
   (`artefact.rs`); a pair that pays committed under a commitment computed locally, so no provider sees the proof first,
   and struck once a voted read shows the commitment in an agreed block and a later transaction reads a later
   `block.number` than the commitment's (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay
   struck at once, its commitment read again before the pair is revealed, a pair whose strike would revert set aside and
-  taken again after 30 s, a struck epoch proven again only to claim an unclaimed reward and a pair passed over for good
-  only once the earlier proof is final, which is then kept by epoch (`consider.rs`); what each transaction did read from voted state once the voted mined nonce
+  taken again after 30 s, kept with its artefacts in `proofs.json` (`Aside`, 16 an epoch, a kept pair never displaced but one that pays
+  nothing by a new one that pays, with the page of a strike that landed and claimed nothing) so a restart takes it
+  again, a struck
+  epoch (`FaultProof.strikes`, not the store's `epochStruck`, which another epoch's pausing strike also sets) proven
+  again only to claim an unclaimed reward and a pair passed over for good only once the earlier proof is final, which
+  is then kept by epoch, a seq kept scheduled while its epoch's strike is not final (`consider.rs`); what each transaction did read from voted state once the voted mined nonce
   shows its nonce used, a receipt taken only as a strict majority of the providers show it alike, a landed strike's
-  proof kept until its block is final and struck again if a reorganisation undid it or its claim, a fair takeover by an
-  earlier commitment let go, its page's transaction kept so a start pages it again until final (`outcome.rs`); each transaction signed from the key file (`account.rs`, alloy consensus with `eip712::sign`)
+  proof kept until its block is final and struck again if a reorganisation undid it or its claim, a strike left behind
+  a commitment a reorganisation undid followed again rather than signed anew, any unused nonce below it filled first
+  with a transfer of nothing (`fill_below`), a paying strike that claimed nothing while the reward was unclaimed sent
+  once more (`restruck`, whose hash a start pages again until the next strike lands), a fair takeover by an earlier commitment let go, its page's transaction kept so a start pages it again until final (`outcome.rs`); each transaction signed from the key file (`account.rs`, alloy consensus with `eip712::sign`)
   at the lowest nonce from the voted mined nonce that no kept one holds, each epoch's from the newest agreed block the
   poll has read, at fees and over a gas estimate a strict majority of the providers agree on within a factor of two,
   kept in `proofs.json` with the account that signed it before it is sent to every custody provider, sent again every

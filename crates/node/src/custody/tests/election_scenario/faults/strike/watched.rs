@@ -31,8 +31,8 @@ use super::super::heads::{abi, enclave_head, heads_rpc};
 use super::super::{BOUNDARY_OFFSET_SECS, DAY_SECS, SET_CLOSE_SECS, SET_EFFECTIVE_SECS};
 use super::super::{postV2Call, signerEpochCall, turnOfCall};
 use super::artefacts::{self, EquivocationProven, balanceOfCall, commitmentOfCall, epochStruckCall, lockedBondCall};
+use super::artefacts::{PROMOTION_GASCall, strike_call, strikePausedCall};
 use super::artefacts::{checkpointEpochAtCall, commitCall, forge, latestRootCall, latestSeqCall, sealed_at};
-use super::artefacts::{strike_call, strikePausedCall};
 use super::{WINDOW_SECS, promote_untaken, replay_copy, stage};
 use crate::custody::WatchReader;
 use crate::liveness::Released;
@@ -173,6 +173,8 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
         .view(chain.dispute_fault_proof, commitmentOfCall { a: call.a.clone(), b: call.b.clone(), recipient })
         .await;
     let committed = chain.view(chain.dispute_fault_proof, commitmentsCall { commitment }).await.to::<u64>();
+    let kept = chain.view(chain.dispute_fault_proof, PROMOTION_GASCall {}).await;
+    assert_eq!(kept, U256::from(crate::watch::PROMOTION_GAS), "the watcher keeps the promotion's gas FaultProof keeps");
     let struck = strike.block_number.expect("a mined strike");
     assert_eq!(committed, posted + 1, "the commitment lands in the block after the posting's");
     assert_eq!(struck, committed + 1, "the strike goes from the block after the commitment's");

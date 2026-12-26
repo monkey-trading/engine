@@ -112,6 +112,13 @@ impl Account {
         Ok(Gas { max_fee: tx.max_fee_per_gas, priority: tx.max_priority_fee_per_gas, limit: tx.gas_limit })
     }
 
+    /// The contract `sent` calls and its input; none for bytes that hold no EIP-1559 call.
+    pub(crate) fn call_of(sent: &Sent) -> Option<(Address, Bytes)> {
+        let tx = eip1559(sent).ok()?;
+        let TxKind::Call(to) = tx.to else { return None };
+        Some((to, tx.input))
+    }
+
     /// `tx` signed, replacing the transactions `superseded` names.
     #[expect(
         clippy::disallowed_methods,

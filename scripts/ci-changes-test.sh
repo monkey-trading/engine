@@ -216,8 +216,8 @@ each pull_request "$node_code $custody engine_build" crates/node/src/custody/quo
 each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
 case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
 case_ pull_request "$node_code $custody short_turns engine_build" crates/node/src/checkpoints/store.rs
-# The log watcher's reads and transactions through the custody quorum carry its proof scenario too.
-each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/custody/watch_reader.rs \
+# The log watcher's reads and transactions through the custody quorum, which only the watcher uses.
+each pull_request "$node_code watch scenario_tests daily_rotation engine_build" crates/node/src/custody/watch_reader.rs \
   crates/node/src/custody/watch_reader/proofs.rs crates/node/src/custody/rpc/transactions.rs
 # A route a scenario requests, from its scripts or its ignored tests, runs that scenario.
 case_ pull_request "$node_code $api daily_rotation loss_trigger production_secrets short_turns snapshot_restart toxicity \

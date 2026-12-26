@@ -155,8 +155,9 @@ struck a checkpoint.
 The watcher holds these signed records:
 
 - the checkpoints that the vault accepted, read from the transactions that posted them;
-- the log heads that `LogHeads` holds, read the same way, and the signed heads that the operator's
-  stream carried, all kept in `<data_dir>/evidence/heads.jsonl`;
+- the newest log head that `LogHeads` holds, read the same way;
+- the signed heads that the operator's stream carried. These are kept in
+  `<data_dir>/evidence/heads.jsonl`, with each posted head that has the form the stream carries;
 - the checkpoint entries and command seals in its copy of the log.
 
 Two records conflict when they share a signer epoch and a sequence number, `seq`, but name a
@@ -167,13 +168,16 @@ the log once the copy has reached that `seq`.
 
 A command seal carries an ECDSA signature alone. Every other record carries both an ECDSA
 signature and an ML-DSA-65 signature. Only a pair in which both records carry both signatures can
-pay a reward, so the watcher prefers such a pair. A pair that holds a seal still strikes the epoch
-and pauses withdrawals, so the watcher submits it when it has nothing better.
+pay a reward, so the watcher prefers such a pair. A pair that holds a seal still strikes the epoch,
+and it can pause withdrawals, so the watcher submits it when it has nothing better.
 
 The watcher reads a posted checkpoint's or log head's signed form from the input of the transaction
 that posted it. It takes that form only when both signatures verify as `FaultProof` verifies them.
 The ECDSA signature must recover the epoch's signing key. The vault's ML-DSA-65 verifier must accept
 the ML-DSA-65 signature. The watcher asks the verifier through a majority of its custody providers.
+
+If a reorganisation gives the epoch another signing key, or moves the posting to another block, the
+watcher reads the form again.
 
 A checkpoint posted through another contract carries its signed form only inside the transaction.
 The watcher reads it from a provider's call trace, `debug_traceTransaction`, so at least one of its
@@ -205,6 +209,21 @@ Before it sends a strike, the watcher simulates it. It does not send a strike th
 tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. An epoch
 that an earlier proof has struck is proven again only by a pair that can claim a reward that no
 proof has claimed yet.
+
+The watcher keeps a pair whose strike would revert in `<data_dir>/proofs.json`, with both its
+records. It tries the pair again after a restart. It does so even when its other stores no longer
+hold the records. It keeps up to 16 such pairs for each signing key, and prefers pairs that can pay
+a reward.
+
+A strike that claims nothing, while its commitment is on chain and the reward is unclaimed, is sent
+once more from a later block. If a reorganisation undoes a commitment while its strike waits, the
+watcher commits again and follows the strike it already sent, which can still land. It signs no
+second strike for the same pair unless the first one claimed nothing.
+
+A strike can wait behind an unused nonce of the watcher's account, for example when another account
+sent the same commitment. The watcher then fills that nonce with a zero-value transfer from its
+account to itself. It signs that transfer only over a gas estimate that a majority of its custody
+providers agree on. The transfer costs only gas and moves no funds.
 
 The watcher keeps each transaction in `<data_dir>/proofs.json` before it sends it, so a restart
 finds the transaction on chain or sends the same signed bytes again. Each transaction's fee cap is
@@ -268,7 +287,7 @@ A proof pays nothing in these cases:
    gas. On Arbitrum each also pays a charge for its data on Ethereum.
 
    A provider takes a transaction only while the account holds its gas limit at its fee cap, and a
-   strike's gas limit is at least 15 million. Fund the account for at least two strikes at that
+   strike's gas limit is at least 18 million. Fund the account for at least two strikes at that
    limit, at twice the chain's usual gas price.
 
 3. Add the `[prove]` section to the config:
