@@ -3,8 +3,8 @@
 //! it, each market opens and closes on its venue's hours through weeks with holidays and early
 //! closes. `caps` checks the exposure-cap floors and level 1's utilisation, `divergence` the stress
 //! levels each market reaches, `futures` the contracts the index and commodity markets roll
-//! through, `spreads` their size spreads and `guaranteed` their guaranteed-stop values. The senior notes
-//! start closed.
+//! through, `spreads` their size spreads, `guaranteed` their guaranteed-stop values and `portfolio` the offset
+//! grid's residual shocks against the study. The senior notes start closed.
 
 #[path = "../common/access.rs"]
 pub mod access;
@@ -13,6 +13,7 @@ mod divergence;
 mod futures;
 mod guaranteed;
 mod knock_outs;
+mod portfolio;
 mod spreads;
 
 use std::collections::BTreeMap;

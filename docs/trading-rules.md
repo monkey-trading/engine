@@ -667,6 +667,9 @@ A credit reduces the margin that matched exposure requires. The credit is the ma
 margin, less an allowance for each market's own move and for the cost of closing the position. The
 credit is never more than that margin less the group's floor share of it.
 
+The allowance for a market's own move is its residual shock, a number of basis points of the matched
+part of the position's value. It is not a number of basis points of that value times the loading.
+
 Your portfolio requirement is the margin of all your positions at the market's bands, less every
 group's credit. Exposure that offsets nothing keeps its full margin. The portfolio requirement is
 therefore never above the margin at the market's bands.
