@@ -9,6 +9,7 @@
 //! epoch's key and its own alone, the struck epoch's past the fixed checkpoint cut.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256};
@@ -24,7 +25,7 @@ use crate::custody::tests::election_scenario::faults::strike::artefacts::{forged
 use crate::custody::tests::election_scenario::liveness::{checkpointSignerCall, signerEpochCall};
 use crate::log::CheckpointDomain;
 use crate::sequencer::replay_path_with_attested;
-use crate::sequencer::withdrawal_scenario::client::User;
+use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::tee::EnclaveKey;
 
@@ -35,6 +36,17 @@ alloy::sol! {
 /// How long the third member may take from the strike to its first order: its start from its copy, and the first
 /// operator's start as a member, which follows it and confirms its log.
 const STRUCK_START_BUDGET: Duration = Duration::from_secs(240);
+
+/// How often an order goes to the struck member until it refuses one: within its per-account rate, and short beside
+/// the time between its read of the strike and its read of the promotion.
+const REFUSAL_POLL: Duration = Duration::from_millis(100);
+
+/// What the struck member logs as it reads the strike, which freezes its API, or the promotion the same transaction
+/// made, which ends its run and closes its API.
+const READS_OF_THE_STRIKE: [&str; 2] = [
+    "client requests stopped: the vault retired this node's signer",
+    "the vault names another key than this enclave's: ending this run",
+];
 
 /// Strikes signer epoch `epoch`, whose key the member `seats[p]` holds since the liveness promotion, on `chain` with the
 /// stand-ins `services`, and checks the third member's start past the strike, `trader` ordering through it; `first` is
@@ -55,6 +67,8 @@ pub(super) async fn strike_and_resume(
     let seq = chain.view(vault, latestSeqCall {}).await + 1;
     let a = forged_seal(chain, &seats[p].standby_signing, (seq, epoch), B256::repeat_byte(0xa1));
     let b = forged_seal(chain, &seats[p].standby_signing, (seq, epoch), B256::repeat_byte(0xa2));
+    let log = seats[p].log();
+    let from = std::fs::metadata(&log).map_or(0, |metadata| metadata.len());
     send(chain, chain.accounts[0], chain.dispute_fault_proof, strike_call(&a, &b, Address::ZERO)).await;
     let promoted = chain.view(vault, signerEpochCall {}).await;
     let signer = AccountId(chain.view(vault, checkpointSignerCall {}).await.into());
@@ -66,13 +80,26 @@ pub(super) async fn strike_and_resume(
         "PASS: the proof struck {struck}'s epoch {epoch} and promoted {next} in epoch {promoted} past seq {fixed}"
     );
 
-    // The struck member reads the strike and refuses client requests.
+    // The struck member reads the strike and refuses client requests. It answers the strike's 503 only until it reads
+    // the promotion and ends its run, which closes its API and can come at once, so a refused connection counts too
+    // once its log shows either read.
     let refusing = seats[p].client(vault)?;
-    until("the struck member to refuse orders", Duration::from_secs(60), seats, async || {
-        let refused = refusing.order(trader, Side::Buy, "1").await.err()?;
-        format!("{refused:#}").contains("503").then_some(())
+    let mut answer = String::new();
+    let waited = timeout(Duration::from_secs(60), async {
+        loop {
+            for seat in seats.iter_mut() {
+                seat.check()?;
+            }
+            match refusing.order(trader, Side::Buy, "1").await {
+                Err(refused) if refuses_as_struck(&refused, (&log, from)) => return anyhow::Ok(()),
+                Err(refused) => answer = format!("{refused:#}"),
+                Ok(_) => answer = "it took the order".to_owned(),
+            }
+            sleep(REFUSAL_POLL).await;
+        }
     })
-    .await?;
+    .await;
+    waited.with_context(|| format!("waiting for the struck member to refuse orders; its last answer: {answer}"))??;
     println!("PASS: {struck} refuses client requests once its key is struck");
 
     // The failed first operator's host starts it again: as a member, it follows the operator in effect and confirms
@@ -124,4 +151,59 @@ pub(super) async fn strike_and_resume(
     );
     println!("PASS: {next}'s first checkpoint landed over seq {fixed}, and its log keeps no struck checkpoint past it");
     Ok(())
+}
+
+/// Whether `refused`, the struck member's answer to an order, refuses it for the strike: the strike's 503, or a refused
+/// connection once the member's log at `log`, from byte `from` on, shows it read the strike or the promotion.
+fn refuses_as_struck(refused: &anyhow::Error, (log, from): (&Path, u64)) -> bool {
+    if format!("{refused:#}").contains(crate::api::frozen::STRUCK) {
+        return true;
+    }
+    let unreachable =
+        refused.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect));
+    let logged = || {
+        let written = std::fs::read(log).unwrap_or_default();
+        let since = written.get(usize::try_from(from).unwrap_or(usize::MAX)..).unwrap_or_default();
+        let since = String::from_utf8_lossy(since);
+        READS_OF_THE_STRIKE.iter().any(|line| since.contains(line))
+    };
+    unreachable && logged()
+}
+
+/// A refusal counts as the strike's only as the strike's 503, or as a refused connection once the member's log shows,
+/// after the strike, that it read the strike or the promotion: another 503, another failure, or a log line written
+/// before the strike counts as nothing.
+#[tokio::test]
+async fn only_the_strikes_refusal_counts() {
+    let dir = crate::test_support::scratch_dir("struck-refusal");
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("node.log");
+    let struck = anyhow::anyhow!(
+        "local API /v1/orders returned 503 Service Unavailable: {}",
+        serde_json::json!({ "error": crate::api::frozen::STRUCK })
+    );
+    let busy = anyhow::anyhow!(
+        "local API /v1/orders returned 503 Service Unavailable: {}",
+        serde_json::json!({ "error": "engine unavailable" })
+    );
+    // A port nothing listens on, as the struck member's once its run ends.
+    let closed = crate::test_support::quiet_addr().port();
+    let unreachable =
+        Client::new(closed, Address::ZERO).unwrap().order(&User::new(7).unwrap(), Side::Buy, "1").await.unwrap_err();
+    let other = anyhow::anyhow!("decoding the order's events");
+
+    let before = format!("{}\n", READS_OF_THE_STRIKE[1]);
+    std::fs::write(&log, &before).unwrap();
+    let from = u64::try_from(before.len()).unwrap();
+    assert!(refuses_as_struck(&struck, (&log, from)), "the strike's 503 counts");
+    assert!(!refuses_as_struck(&busy, (&log, from)), "another 503 counts as nothing");
+    assert!(!refuses_as_struck(&unreachable, (&log, from)), "a log line from before the strike counts as nothing");
+    for read in READS_OF_THE_STRIKE {
+        std::fs::write(&log, format!("{before}2026-12-26T17:11:53.467667Z  INFO engine_node: {read} epoch=2\n"))
+            .unwrap();
+        assert!(refuses_as_struck(&unreachable, (&log, from)), "a refused connection counts after {read:?}");
+        assert!(!refuses_as_struck(&other, (&log, from)), "another failure counts as nothing after {read:?}");
+    }
+    std::fs::remove_file(&log).unwrap();
+    assert!(!refuses_as_struck(&unreachable, (&log, from)), "with no log, a refused connection counts as nothing");
 }
