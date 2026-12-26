@@ -95,6 +95,29 @@ fn a_window_prints_its_batch_and_request_medians_batch_tails_busy_share_and_host
     );
 }
 
+/// A window's order figures give each term of its excuse, excused or not: the client's median of 18,014 µs, as in the
+/// degraded launch window `storage`'s tests take, stands 14,264 µs over the node's request median of 3,750, and its
+/// bound is the bar, the log's median hold of 10.9 ms and the generator's median lateness of 274 µs.
+#[test]
+fn a_windows_order_figures_give_every_term_of_its_excuse() {
+    let metrics = Metrics::new();
+    let earlier = Snapshot::take(&metrics);
+    metrics.latency.request.observe(0.003);
+    let window = Snapshot::take(&metrics).since(&earlier);
+    let quantile = |p50| Quantiles { count: 400, p50, ..Quantiles::default() };
+    let figures =
+        Figures { order_to_fill_us: quantile(18_014), order_lateness_us: quantile(274), ..Figures::default() };
+    let slow = Slow { hold: Duration::from_micros(10_900), lateness: Duration::from_micros(274) };
+    let bar = order_to_fill_bars()[0];
+    assert_eq!(
+        order_figures(&figures, &window, &slow),
+        format!(
+            "[p50_us=18014 bar_us={bar} lateness_p50_us=274 client_minus_node_us=14264 slow_bound_us={}]",
+            bar + 11_174
+        )
+    );
+}
+
 /// A launch-flow window of some 3,000 batches with one 250 ms sync stall, which breaks the 25 ms
 /// order-to-fill p99 bar with the one order it catches: the 32 batches formed while the sync is held
 /// wait from 250 ms down to nothing. The p999 names the stall, and the p99 stays under the bar.

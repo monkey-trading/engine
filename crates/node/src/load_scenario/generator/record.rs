@@ -13,6 +13,8 @@ pub(super) struct Samples {
     pub replies: BTreeMap<String, u64>,
     pub fills: u64,
     pub order_to_fill_us: Vec<u64>,
+    /// How long after it was due each of `order_to_fill_us`' orders was handed out.
+    pub order_lateness_us: Vec<u64>,
     pub cold_order_to_fill_us: Vec<u64>,
     pub lapsing_order_to_fill_us: Vec<u64>,
     pub queued_order_to_fill_us: Vec<u64>,
@@ -52,6 +54,7 @@ impl Samples {
         self.subscribers = self.subscribers.max(other.subscribers);
         self.fills += other.fills;
         self.order_to_fill_us.extend(other.order_to_fill_us);
+        self.order_lateness_us.extend(other.order_lateness_us);
         self.cold_order_to_fill_us.extend(other.cold_order_to_fill_us);
         self.lapsing_order_to_fill_us.extend(other.lapsing_order_to_fill_us);
         self.queued_order_to_fill_us.extend(other.queued_order_to_fill_us);
@@ -67,6 +70,22 @@ impl Samples {
         self.behind += other.behind;
     }
 
+    /// Records a filled market order that took `waited` from when it was due and was handed out `lateness` after it, by
+    /// its trader's standing (`traders::Client::send`): a fresh trader's with its lateness, unless `queued` behind
+    /// another trader's wait on its client's connection, and any other's as `cold` or lapsing.
+    pub(super) fn filled(&mut self, waited: u64, lateness: u64, fresh: bool, queued: bool, cold: bool) {
+        let into = match (fresh, queued, cold) {
+            (true, false, _) => {
+                self.order_lateness_us.push(lateness);
+                &mut self.order_to_fill_us
+            }
+            (true, true, _) => &mut self.queued_order_to_fill_us,
+            (false, _, true) => &mut self.cold_order_to_fill_us,
+            (false, _, false) => &mut self.lapsing_order_to_fill_us,
+        };
+        into.push(waited);
+    }
+
     /// What the samples show: the stream's lag over every frame, and the slowest subscriber's p99,
     /// which the launch bar holds every subscriber to.
     pub(super) fn figures(&self) -> Figures {
@@ -77,6 +96,7 @@ impl Samples {
             replies: self.replies.clone(),
             fills: self.fills,
             order_to_fill_us: Quantiles::of(&mut self.order_to_fill_us.clone()),
+            order_lateness_us: Quantiles::of(&mut self.order_lateness_us.clone()),
             cold_order_to_fill_us: Quantiles::of(&mut self.cold_order_to_fill_us.clone()),
             lapsing_order_to_fill_us: Quantiles::of(&mut self.lapsing_order_to_fill_us.clone()),
             queued_order_to_fill_us: Quantiles::of(&mut self.queued_order_to_fill_us.clone()),
@@ -168,6 +188,29 @@ mod tests {
             (figures.order_to_fill_us.count, figures.order_to_fill_us.p50, figures.order_to_fill_us.max),
             (3, 3, 5)
         );
+    }
+
+    /// A fresh trader's filled market order counts with how late it was handed out, so the window's lateness is that of
+    /// the orders the bar holds; a queued, cold or lapsing trader's counts apart and adds none.
+    #[test]
+    fn a_fresh_orders_lateness_counts_beside_its_time_and_no_other_orders_does() {
+        let mut samples = Samples::default();
+        samples.filled(9_000, 4_000, true, false, false);
+        samples.filled(7_000, 2_000, true, false, true);
+        samples.filled(50_000, 30_000, true, true, false);
+        samples.filled(60_000, 40_000, false, false, true);
+        samples.filled(70_000, 50_000, false, false, false);
+        assert_eq!(
+            (samples.order_to_fill_us.as_slice(), samples.order_lateness_us.as_slice()),
+            (&[9_000, 7_000][..], &[4_000, 2_000][..])
+        );
+        let one = (&samples.queued_order_to_fill_us, &samples.cold_order_to_fill_us, &samples.lapsing_order_to_fill_us);
+        assert_eq!(one, (&vec![50_000], &vec![60_000], &vec![70_000]));
+        let mut later = Samples::default();
+        later.filled(8_000, 3_000, true, false, false);
+        samples.merge(later);
+        let figures = samples.figures();
+        assert_eq!((figures.order_lateness_us.count, figures.order_lateness_us.p50), (3, 3_000), "merged and taken");
     }
 
     #[test]

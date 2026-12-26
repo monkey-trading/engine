@@ -13,6 +13,7 @@ use crate::load_scenario::host::{Waited, Waits};
 use crate::load_scenario::plan::{
     BUSY_SHARE, Figures, ORDER_TO_FILL_US, PRICE_TO_STAMP_S, Quantiles, STREAM_LAG_P99_MS,
 };
+use crate::load_scenario::storage::Slow;
 use crate::metrics::Metrics;
 
 /// The histograms the report reads, by their exported names.
@@ -221,6 +222,19 @@ pub(super) fn window_figures(node: &Delta) -> String {
         "batch_p50_us={p50:.0} batch_p99_us={p99:.0} batch_p999_us={p999:.0} request_p50_us={request:.0} \
          busy_share={:.3} {}",
         node.busy_share, node.host
+    )
+}
+
+/// The client's order median in a window, excused or not: the median and its bar, the generator's median lateness in
+/// handing the orders out, the median less the node's request median, which the node's timed path leaves out, and the
+/// most a slow pace excuses it to (`storage::Slow::bound_us`).
+pub(super) fn order_figures(figures: &Figures, node: &Delta, slow: &Slow) -> String {
+    let (p50, bar) = (figures.order_to_fill_us.p50, order_to_fill_bars()[0]);
+    let outside = p50 as f64 - node.request.quantile(0.5) * 1e6;
+    format!(
+        "[p50_us={p50} bar_us={bar} lateness_p50_us={} client_minus_node_us={outside:.0} slow_bound_us={:.0}]",
+        figures.order_lateness_us.p50,
+        slow.bound_us(bar as f64)
     )
 }
 

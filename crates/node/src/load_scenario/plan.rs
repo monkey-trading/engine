@@ -130,6 +130,9 @@ pub(super) struct Figures {
     /// a trader it keeps none for, which waits for the source, from one between them, and from a fresh
     /// trader queued on its client's connection behind another's wait (`generator::traders::Client::send`).
     pub order_to_fill_us: Quantiles,
+    /// How long after they were due those orders were handed out, in microseconds: the part of their time the
+    /// scheduler spent late, which the generator's host holds and the node does not.
+    pub order_lateness_us: Quantiles,
     pub cold_order_to_fill_us: Quantiles,
     pub lapsing_order_to_fill_us: Quantiles,
     pub queued_order_to_fill_us: Quantiles,

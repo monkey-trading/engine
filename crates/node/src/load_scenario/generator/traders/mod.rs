@@ -477,13 +477,8 @@ impl Client {
         samples.request_us.push(waited);
         samples.fills += fills;
         if job.kind == Kind::Market && fills > 0 {
-            let into = match (fresh, queued, cold) {
-                (true, false, _) => &mut samples.order_to_fill_us,
-                (true, true, _) => &mut samples.queued_order_to_fill_us,
-                (false, _, true) => &mut samples.cold_order_to_fill_us,
-                (false, _, false) => &mut samples.lapsing_order_to_fill_us,
-            };
-            into.push(waited);
+            let lateness = job.dispatched.saturating_duration_since(job.due).as_micros() as u64;
+            samples.filled(waited, lateness, fresh, queued, cold);
         }
     }
 }
