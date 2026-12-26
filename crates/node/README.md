@@ -95,7 +95,7 @@ default. Every section rejects keys that it does not know.
   [`benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
   [`production-genesis.toml`](../../config/production-genesis.toml) to each, and ships the result.
 
-**The server refuses a log recorded under another `[genesis]`, so change it only on an empty log.**
+**A log made under another `[genesis]` is rejected, so change `[genesis]` only on an empty log.**
 
 The crate has three features:
 

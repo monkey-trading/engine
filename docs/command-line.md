@@ -148,8 +148,9 @@ A continuation is the saved state of a command between two of its units. Each un
 witness must reach the same state root, and the same hash of its continuation, as the whole replay.
 
 An activation is the command that moves a log to a new protocol version. Two kinds of activation
-run as a walk, a pass over the state that spans many units. One walk counts each account's orders,
-markouts and bets, and the other moves stored collections into a new layout.
+run as a walk, a pass over the state that spans many units. A markout is the measure of how far the
+index moves after a fill. One walk counts each account's orders, markouts and bets, and the other
+moves stored collections into a new layout.
 
 A unit run from a witness is rejected when it is part of either walk. It is also rejected when it
 changes the custody state, the engine's record of the vault's deposits. The replay counts the

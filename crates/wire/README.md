@@ -16,8 +16,8 @@ that frame and every frame before it on the connection.
 Trusted time is the time that the server takes from signed Roughtime readings. The server signs the
 time of its host's clock only while that clock is within the server's drift limit, `time.max_drift`,
 of trusted time. A signed time is therefore accurate to within that limit. Without trusted time, the
-server signs no answer and no new frame, as [When an answer is
-unsigned](../../docs/api.md#when-an-answer-is-unsigned) describes.
+server signs no answer and no new frame, as
+[When an answer is unsigned](../../docs/api.md#when-an-answer-is-unsigned) describes.
 
 `engine-wire` defines these parts:
 
