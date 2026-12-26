@@ -5402,38 +5402,41 @@ with a key that the vault has recorded as a signing key, or that the registry na
 operator's admin key.
 
 The watcher compares the signed artefacts that it holds at each sequence number that an alert
-names, and at the sequence number of each signed head that it keeps. Those artefacts are:
+names, and at the sequence number of each signed head that it holds. Those artefacts are:
 
-- the checkpoints that the vault accepted, and the heads that `LogHeads` accepted;
+- the checkpoints that the vault accepted, and the newest head that `LogHeads` holds at each poll;
 - the heads that the stream carried;
 - its copy's checkpoint entries and seals.
 
 The watcher reads each posted checkpoint and head from the transaction that posted it. The watcher
-uses one only when both of its signatures, ECDSA and ML-DSA-65, verify as `FaultProof` verifies
-them.
+uses a posted checkpoint or head only when both of its signatures, ECDSA and ML-DSA-65, verify as
+`FaultProof` verifies them.
 
 Two artefacts conflict as [Fault proofs](#fault-proofs) defines. For each signer epoch, the watcher
 submits one conflicting pair at a time to `FaultProof`, and prefers a pair that can pay. A pair can
-pay when both artefacts carry both signatures and one of them names a turn. An epoch that is already
-struck is proven again only to claim a reward that no proof has claimed.
+pay only when both artefacts carry both signatures. One of them must also name a turn. An epoch that
+is already struck is proven again only to claim a reward that no proof has claimed.
 
-Before it submits a pair that can pay, the watcher commits to the pair and to the recipient that
+Before the watcher submits a pair that can pay, it commits to the pair and to the recipient that
 its config names. `FaultProof` pays only a strike whose block number is later than its
 commitment's. The watcher therefore waits until a majority of its providers agree that the
-commitment is in a block. It then waits until a new transaction would read a later block number,
-and sends the strike.
+commitment is in a block.
 
-A pair that holds a seal, or in which neither artefact names a turn, pays nothing. The watcher
-sends its strike at once, with no commitment.
+On Arbitrum, a contract reads the number of the Ethereum block that the chain follows, which
+advances about every 12 seconds. The watcher sends the strike once that number is later than the
+commitment's.
+
+A pair that holds a seal pays nothing. Nor does a pair in which neither artefact names a turn. The
+watcher sends the strike of such a pair at once, with no commitment.
 
 The watcher reads what each transaction did through the same quorum. It takes a receipt only when a
-majority of its providers show the same one. It raises Critical `watch_proof_submitted` for each
-strike that lands.
+majority of its providers show the same one. It raises Critical `watch_proof_submitted` for each of
+its strikes that strikes the epoch.
 
 The watcher keeps each pair that it struck until the strike's block is final. If a reorganisation
-undoes the strike or its claim, the watcher strikes again. Once the reward is due, the watcher calls `FaultProof.settle`,
-which pays the reward to its recipient. The watcher tracks the reward until a final block shows it
-paid.
+undoes the strike or its claim, the watcher strikes again. Once the reward is due, the watcher calls
+`FaultProof.settle`, which pays the reward to its recipient. The watcher tracks the reward until a
+final block shows it paid.
 
 Each transaction is kept on disk before it is sent. A restart finds each kept transaction on chain,
 or sends the same signed transaction again.
@@ -5442,19 +5445,24 @@ Known limits:
 
 - The watcher acts on chain only when its config has a `[prove]` section and it can prove a
   conflict. It opens no availability, price or replay challenge, and posts no bond.
-- Every other alert is acted on only as fast as the person who reads it. That person can submit a
-  proof or a challenge, or ask the guardian to pause withdrawals and retire the signing key.
-- A checkpoint over commands that nobody serves, or a false root over the true history, gives the
-  watcher no conflict by itself. A head conflicts with such a checkpoint only when the head names
-  another command prefix at the same sequence number.
-- A false root over the true history conflicts only with an artefact of the same signer epoch that
-  names another state root at that sequence number.
+- An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
+  person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
+  signing key.
+- A checkpoint over commands that nobody serves gives the watcher no conflict by itself. A head of
+  the same signer epoch conflicts with it only when the head names another command prefix at the
+  same sequence number.
+- A false root over the true history conflicts only with another artefact of its signer epoch at
+  that sequence number, such as the log's checkpoint entry there.
+- The watcher holds the newest 4,096 signed heads, and reads that many back at a start. It compares
+  no older head, although each one stays in its evidence file.
 - A strike invalidates a false checkpoint only while that checkpoint is inside its challenge window,
   as [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. To invalidate
   it, the watcher's strike must land before that window ends.
-- A strike has a gas limit of at least 15 million. A strike that the watcher's account cannot pay
-  for does not land, and the watcher raises Critical `watch_proof_failed`. It raises Warning
-  `watch_balance_low` while the balance is below the config's `min_balance`.
+- A provider accepts a strike only while the watcher's account holds enough ETH to pay the strike's
+  gas limit, at least 15 million gas, at its fee cap. A strike that the account cannot pay for does
+  not land, and the watcher raises Critical `watch_proof_failed`.
+- The watcher raises Warning `watch_balance_low` while its account's balance is below the config's
+  `min_balance`.
 - A checkpoint posted through another contract reaches the checkpoint store in an internal call.
   Its signed form is then in that call's input, not in the transaction's own input. The watcher
   reads it from a provider's call trace, `debug_traceTransaction`.
