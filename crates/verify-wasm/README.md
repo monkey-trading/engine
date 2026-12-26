@@ -35,7 +35,14 @@ verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status
 ```
 
 `randomHex` stands for any source of 32 random bytes in hexadecimal, such as
-`crypto.getRandomValues`. The package exports the following:
+`crypto.getRandomValues`.
+
+A bare message is one that the server sends on its own, outside any frame. A chain point is a frame,
+or a bare message, that carries an ML-DSA-65 signature over one frame's digest. The signature covers
+that frame and every frame before it on the connection, as the [wire README](../wire/README.md)
+describes.
+
+The package exports the following:
 
 | Export | Purpose |
 | --- | --- |
@@ -44,11 +51,6 @@ verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status
 | `ExpectedSigner(signer, pqPublicKey, chainId, vault, challenge)` | The verified enclave address and ML-DSA-65 key, the deployment, and the challenge that a request or connection sent. A response then verifies only with both its signatures. |
 | `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the five `X-Engine-*` header values (`null` when absent) and the body as received. It checks the ECDSA signature first, then the ML-DSA-65 signature. |
 | `FrameVerifier(expected, pathAndQuery, heartbeatIntervalMs?)`, `.verifyFrame(text, nowMs)`, `.confirmPoint(text, nowMs)`, `.check(nowMs)`, `.confirmed`, `.confirmedOffset`, `.unconfirmedFrom` | Checks each frame's text in the order received, at `nowMs` on the page's monotonic clock (`performance.now()`), and returns the message. It checks each frame's ECDSA signature, and at chain points the ML-DSA-65 signature, under the expected identity. `confirmed` is the last frame that a chain point covered, which a page may hold as final. The rules that reject a connection follow the table. |
-
-A bare message is one that the server sends on its own, outside any frame. A chain point is a frame,
-or a bare message, that carries an ML-DSA-65 signature over one frame's digest. The signature covers
-that frame and every frame before it on the connection, as the [wire README](../wire/README.md)
-describes.
 
 `FrameVerifier` rejects the connection in these cases:
 

@@ -22,7 +22,10 @@ The crate performs no input or output, reads no clock and builds no C code. As a
 
 ## Usage
 
-`verify_attestation` passes only if all of the following hold:
+The server's attestation binds a bundle that it serves beside the report. The bundle holds the
+enclave address, the SHA-256 of the configuration file and the hash of the TLS key. A v2 bundle also
+holds the post-quantum (PQ) key id of the server's ML-DSA-65 key. `verify_attestation` passes only
+if all of the following hold:
 
 - The report is of version 3, 5 or 6, as revision 1.59 of AMD's SEV-SNP firmware specification
   defines them, or of version 4. AMD has not published version 4, and the crate reads it as
@@ -35,12 +38,11 @@ The crate performs no input or output, reads no clock and builds no C code. As a
   are named for identify one CPU model.
 - The root's revocation list is current, and does not revoke the intermediate certificate.
 - The report names the VCEK as its signing key, and the VCEK signed it.
-- The report data binds the bundle that the server serves. In a v2 bundle, the bundle's
-  post-quantum (PQ) key id is the keccak-256 hash of the ML-DSA-65 key that the server serves beside
-  it.
+- The report data binds the bundle that the server serves. In a v2 bundle, the PQ key id is the
+  keccak-256 hash of the ML-DSA-65 key that the server serves beside it.
 - A release in the list admits the report by its launch measurement, guest policy, configuration
-  hashes and CPU model. The release lists each CPU model with the minimum security version that it
-  takes from that model.
+  hashes and CPU model. For each CPU model that it accepts, the release sets the minimum security
+  version that a report must meet.
 
 AMD numbers security versions per CPU model. A report's versions are therefore compared only with
 the minimum that its own model's entry sets. A model that a release does not list is rejected,

@@ -9,15 +9,17 @@ without the `production` feature.
 The [`engine-node` README](../crates/node/README.md) lists every subcommand, and
 `engine <command> --help` lists each command's options. Configuration keys and commands call a
 running trading server a node. The trading server runs inside an enclave, a virtual machine whose
-memory the host machine can neither read nor change. A log's genesis is the commands that start it.
+memory the host machine can neither read nor change. The vault is the on-chain contract that holds
+clients' funds, and a log's genesis is the commands that start it.
 
 ## `engine run`
 
 `engine run` runs the trading server. It takes these options:
 
 - `--new-key` creates and seals new keys for a release that has none. Sealing encrypts a key so that
-  only the same release can open it, and only on the same processor. **The vault must then register
-  the new signing key, so use `--new-key` only for a first deployment or after a compromise.**
+  only the same release can open it, on the same processor and in the same release generation. **The
+  vault must then register the new signing key, so use `--new-key` only for a first deployment or
+  after a compromise.**
 - `--predecessor <host:port>` makes the release being started take the keys from the running
   release at that address. The vault must first make the release being started current.
 - `--standby` follows the current operator as a standby copy.
@@ -60,12 +62,14 @@ log. `--log` names the log, in any of these forms:
 - the archive at a trading server's URL, which the replay downloads through the server and the
   bucket that the server redirects to;
 - a log's URL in the archive's bucket, `<public origin>/log/<chain id>/<vault>/`, which the replay
-  reads from the bucket alone. `--seq` and `--state-root` then give the vault's latest checkpoint,
-  its `latestSeq` and `latestRoot`. The replay reads the log from the bucket up to that checkpoint.
+  reads from the bucket alone. `<public origin>` is the bucket's public URL, `<chain id>` is the
+  chain's id, and `<vault>` is the vault's address in lower case. `--seq` and `--state-root` then
+  give the vault's latest checkpoint, its `latestSeq` and `latestRoot`. The replay reads the log
+  from the bucket up to that checkpoint.
 
-The enclave signs each command. A command's seal is the enclave's signature over a chained digest of
-the command, its timestamp and its events. A run is the longest stretch of consecutive commands,
-within one checkpoint interval, that one signing key sealed.
+The enclave signs each command. A command's seal is the enclave's ECDSA signature over a chained
+digest of the command, its timestamp and its events. A run is the longest stretch of consecutive
+commands, within one checkpoint interval, that one signing key sealed.
 
 The replay checks every command's chained digest and every seal's format. It checks in full the
 first and last seal of each run, and the last seal authenticates every command in the run. The
@@ -80,8 +84,8 @@ The main options are these, and `engine replay --help` lists every option:
   the code that an enclave runs and the keys that it holds. `--processor` names the processor's
   product line.
 - With `--attestation`, each key's `pq` seals must verify under the ML-DSA key that its attestation
-  names. The commands after the last `pq` seal have their ECDSA seals alone, and the output line
-  counts them.
+  names. The commands after the last `pq` seal are covered only by their ECDSA seals, and the
+  output line counts them.
 - `--signer` pins one signing key, and `--pq-key` names that key's ML-DSA key file.
 - `--every-seal` checks every seal in full, on one thread per core, or on the number of threads that
   `--replay-workers` names.
@@ -118,7 +122,7 @@ its own.
 
 A replay dispute would challenge a checkpoint whose root the published commands do not produce. It
 narrows the disagreement to one command, and then to one unit of that command, a step that a proof
-can check. No dispute contract or prover runs one yet, as
+can check. No dispute contract or prover runs one, as
 [Replay disputes](security-model.md#replay-disputes) describes. `engine replay` makes the same
 checks on the replaying machine.
 
@@ -165,10 +169,10 @@ each trade's markout, which compares the index when the trade filled with the in
 The horizon is how long after the fill that later time is, and the report's horizons are 5 seconds,
 1 hour and 1 day.
 
-The report settles each horizon at the first command, at or after the horizon, that measures
-markouts while the market has an index. That command's index sets the markout. If no such command
-comes within 5 seconds of the horizon, the report marks the market as unable to trade at the
-horizon.
+The trading server measures markouts in some of the commands that it processes. The report takes
+each horizon's markout from the first such command at or after the horizon in which the market has
+an index. That command settles the horizon, and its index sets the markout. If no such command comes
+within 5 seconds of the horizon, the report marks the market as unable to trade at the horizon.
 
 The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
 The report computes each markout as the score does, and clamps it to 1,000 basis points either way.
@@ -194,6 +198,8 @@ These options set the report:
   168 hours by default.
 - `--out` names the file to write, which must not exist yet. Without it, the report goes to standard
   output.
+- `--archive-config <node config>` first puts back the segments that a trading server's local window
+  removed from a log directory, as `engine replay` does.
 
 The report applies the log's commands, but does not check the log's signatures or roots, which
 `engine replay` does.
@@ -205,18 +211,24 @@ account claims its funds through the vault's exit. The log can be a directory, a
 URL, or the archive's bucket alone.
 
 If the trading server stops posting checkpoints for long enough, anyone can start the exit. A
-checkpoint's challenge window is the time in which anyone can dispute it. Each account then
-registers its claim against the latest checkpoint whose challenge window has passed. The vault pays
+checkpoint's challenge window is the time after its posting during which nothing proven against it
+pays, so that a proof of fault can land first. Each account then registers its claim against the
+latest checkpoint whose challenge window has passed. The vault pays
 the registered claims in proportion from the funds that it holds.
 
-Distributions are the USDC that the house owes its stakers and other recipients from its surplus.
+The house is the account that takes the other side of every trade. Distributions are the USDC that
+the house owes its stakers and other recipients from its surplus.
 Clients' claims rank before distributions. The checkpoint store is the vault's contract that keeps
 its checkpoints.
 
-`--seq` names the exit's checkpoint. That is the vault's `exitSeq`, or, before the exit starts, the
-`seq` that the store's `latestPastWindow()` returns. Before the exit, that call must also return
-`found` as true. With the archive's bucket, `--state-root` also names that checkpoint's root. That
-root is the vault's `exitRoot`, or the `root` that `latestPastWindow()` returns.
+`--seq` names the exit's checkpoint, and with the archive's bucket `--state-root` names its root.
+After the exit starts, they are the vault's `exitSeq` and `exitRoot`. Before the exit starts, they
+are the `seq` and `root` that the store's `latestPastWindow()` returns, and that call must return
+`found` as true.
+
+`--account` names the account whose proofs to build. In its place, `--house` builds the refunds of
+the house's pending deposits, and `--deposit <id>` builds the refund of the vault's deposit at that
+id.
 
 ## `engine admin`
 

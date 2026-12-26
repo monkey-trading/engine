@@ -30,8 +30,8 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 | `engine verify-response`, `engine verify-frames` | Check a saved signed answer, or a saved signed stream connection with the ML-DSA-65 signatures that cover its frames, against the attested address and ML-DSA-65 key. |
 | `engine admin` | Signs the operator's administrative instructions and submits them over TLS pinned to the attested key. It also delivers secrets into the enclave. |
 | `engine ct-watch` | Watches Certificate Transparency logs for a certificate for the API's domain whose key no verified attestation names. It runs outside the enclave. |
-| `engine <command> --help` | Lists every option of a command. |
 | `engine watch` | Follows the operator's log into its own copy, and replays it. A log head is a signed record of the log's length and digest. The watcher raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. It runs outside the enclave and holds no key. |
+| `engine <command> --help` | Lists every option of a command. |
 
 [The `engine` command line](../../docs/command-line.md) describes the options of `run`, `replay`,
 `carry`, `flow-report`, `exit-proof` and `admin`. It also gives the metrics that an operator watches
@@ -58,11 +58,11 @@ with its request body and answer, and describes how to sign a request and verify
 | Area | Modules | Responsibility |
 | --- | --- | --- |
 | Startup | `node/`, `config/`, `telemetry`, `sequencer_thread` | These modules load and check the configuration, and start each part of the server in order. They also run the thread of the sequencer, the part of the server that orders instructions. |
-| Sequencing and the log | `sequencer/`, `root_worker/`, `log/`, `archive/`, `snapshot/`, `daily_snapshots/`, `authenticated/`, `replay_audit/` | These modules order and apply commands, and run the state root's worker thread. They write the segmented public log and its archive in object storage. The log carries ML-DSA-65 signatures over its commands, and message authentication codes (MACs) that a key inside the enclave computes over its entries. They also handle recovery, snapshots, the daily snapshots and their archive, and replay. |
+| Sequencing and the log | `sequencer/`, `root_worker/`, `log/`, `archive/`, `snapshot/`, `daily_snapshots/`, `authenticated/`, `replay_audit/` | These modules order and apply commands, and run the state root's worker thread. They write the segmented public log and its archive in object storage. The log carries ML-DSA-65 signatures over its commands, and message authentication codes (MACs) that a key inside the enclave computes over its entries. These modules also handle recovery, snapshots, the daily snapshots and their archive, and replay. |
 | API | `api/`, `tls/`, `limits/`, `access/`, `withdrawals/` | The REST API and stream, TLS with a certificate from an ACME authority, rate limits, account screening and withdrawal authorisations |
 | Reads | `history/`, `stats/`, `status`, `flow_report/` | The account history index, the price history cache, the dashboard statistics, the operating status, and the flow report |
 | Enclave and time | `tee/`, `secrets/`, `handover/`, `clock`, `trusted_time/`, `roughtime/`, `verify/` | Attestation, sealed keys, delivered secrets, handing the keys to the next release, trusted time and attestation checks |
-| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | These modules read deposits through a quorum of RPC providers, post and reconcile checkpoints, and post log heads on chain. They run the log check before withdrawals, and build exit proofs and the carry into a new log at a move to a new vault. They also relay the random seed from Ethereum that draws each daily operator turn. |
+| Custody and the chain | `custody/`, `checkpoints/`, `log_heads/`, `log_check/`, `exit/`, `carry/`, `seed_relay/` | These modules read deposits through a quorum of RPC providers, post and reconcile checkpoints, and post log heads on chain. They run the log check before withdrawals, and build exit proofs and the carry file for a move to a new vault. They also relay the random seed from Ethereum that draws each daily operator turn. |
 | Operator rotation | `standby/`, `standby_key/`, `liveness/` | Operators take daily turns at running the trading server. These modules follow the current operator, and keep standby keys, which a promotion can make the vault's signing key. They run the liveness rule that promotes a standby once the operator misses its heartbeats. When no relayer has delivered a turn's seed from Ethereum, they set a substitute seed for it. |
 | Prices | `feeds/`, `benchmarks/` | Venue and market-data feeds, and the fetches behind dated benchmark rates |
 | Operations | `metrics/`, `monitor/`, `storage/`, `alerts/`, `episodes`, `throttle`, `admin/`, `ct_watch/`, `watch/` | Metrics, self-monitoring, disk alerts, alert routing, `engine admin`, `engine ct-watch` and `engine watch` |
@@ -132,7 +132,7 @@ scripts' headers list the variables that size a smaller run, and the `load_scena
 | Load | Sends orders from 2,000 traders behind 100 client addresses through the API, while subscribers read the stream and local stand-ins quote every market. It fails when a latency, or the share of time that the sequencer is busy, exceeds its limit. At full size, it takes about 4 GB of memory and about five cores. |
 | Recovery | Writes a log, then times each way that the server recovers from it, and prints each recovery time against its limit. Its first leg runs at launch flow for `RECOVERY_LAUNCH_SECS` seconds, which is 30 days by default. Its second leg runs at ten times launch flow for `RECOVERY_TEN_TIMES_SECS` seconds, by default a tenth of the first. It then saves a recovery cache, and writes five more minutes of flow. |
 
-The load test prints each leg's latencies and busy share against their limits:
+The load test prints each limit that it checks, for both runs, beside the value it measured:
 
 ```shell
 nice ./scripts/dev-load.sh
