@@ -31,6 +31,8 @@ mod submission;
 mod takeover;
 mod times;
 use crate::checkpoints::rpc::submission::SubmissionStore;
+#[cfg(test)]
+pub(super) use observation::missed_posting;
 pub(crate) use submission::Superseded;
 
 sol! {
